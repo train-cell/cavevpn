@@ -194,6 +194,14 @@ export function LocationExplorer(): ReactElement {
   );
   const sections = useMemo(() => build(wanted), [build, wanted]);
 
+  const preview = (found: readonly Section[]): boolean => {
+    const first = found[0]?.rows[0];
+    if (!query.trim() || !first) return false;
+    if (first.kind === "exit") previewExit(app, first.exit);
+    else previewPlace(app, first.place.id);
+    return true;
+  };
+
   const toggle = useCallback((row: Row, open: boolean): boolean => {
     if (row.kind !== "country" || !row.expandable || row.open === open) return false;
     setOpened((old) => new Map(old).set(row.place.id, open));
@@ -257,11 +265,11 @@ export function LocationExplorer(): ReactElement {
               } else if (event.key === "Enter") {
                 event.preventDefault();
                 // The list may still be one key behind. Enter answers what the field says now.
-                const first = (wanted === query ? sections : build(query))[0]?.rows[0];
-                if (query.trim() && first) {
-                  if (first.kind === "exit") previewExit(app, first.exit);
-                  else previewPlace(app, first.place.id);
-                }
+                if (preview(build(query)) || geoIndex.hasCities) return;
+                // Right after the start the city names may still be on their way.
+                void loadCities().then(() => {
+                  if (app.ui.get().query === query) preview(build(query));
+                }, () => undefined);
               } else if (event.key === "Escape" && query) {
                 event.preventDefault();
                 event.stopPropagation();
