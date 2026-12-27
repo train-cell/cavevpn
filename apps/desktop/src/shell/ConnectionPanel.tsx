@@ -14,7 +14,7 @@ import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
 import { missingText, stageName } from "../state/status";
-import { StatusIcon } from "./StatusStrip";
+import { StatusIcon, useProofClock } from "./StatusStrip";
 
 const T = texts({
   panel: ["Σύνδεση", "Connection"],
@@ -72,6 +72,7 @@ export function ConnectionPanel(): ReactElement {
   const lang = useLang();
   const panel = usePanel();
   const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+  const now = useProofClock();
   const pending = usePending(CONNECTION);
   const cancelling = usePending("cancel");
   const linking = usePending("link");
@@ -109,7 +110,7 @@ export function ConnectionPanel(): ReactElement {
       </div>
       <div className="panel__bottom">
         <dl className="facts">
-          {factsOf({ link, snapshot }, panel.active, lang).map((fact) => (
+          {factsOf({ link, snapshot }, panel.active, now, lang).map((fact) => (
             <div key={fact.id} className="facts__item" data-testid={`fact-${fact.id}`} data-tone={fact.tone}>
               <dt>{fact.label}</dt>
               <dd>
