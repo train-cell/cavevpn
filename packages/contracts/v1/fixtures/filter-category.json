@@ -1,0 +1,11 @@
+{
+  "category": "malware",
+  "enabled": true,
+  "listState": "bundled",
+  "source": "urlhaus-cc0-snapshot",
+  "license": "CC0-1.0",
+  "version": "2026.12.28",
+  "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "ruleCount": 120,
+  "lastGoodFetch": "2026-12-28T09:00:00Z"
+}

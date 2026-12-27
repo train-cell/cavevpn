@@ -1,0 +1,9 @@
+{
+  "deviceId": "dev-laptop-01",
+  "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  "peerAddress": "10.77.100.2/32",
+  "group": "home",
+  "status": "active",
+  "expiresAt": null,
+  "fingerprint": "sha256:0123456789abcdef0123456789abcdef"
+}

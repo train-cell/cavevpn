@@ -1,0 +1,11 @@
+{
+  "profileId": "prof-combined-01",
+  "displayName": "Συνδυασμένη προστασία",
+  "routingMode": "GATEWAY_EXIT",
+  "dnsPolicy": "gateway",
+  "failureMode": "block",
+  "preferredExitId": "exit-lab-01",
+  "lanAccess": false,
+  "preset": "combined",
+  "revision": 2
+}

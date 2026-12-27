@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/exception.schema.json",
+  "title": "Exception",
+  "type": "object",
+  "required": ["id", "scope", "category", "expiresAt"],
+  "properties": {
+    "id": {"type": "string"},
+    "scope": {"type": "string", "description": "specific domain or service"},
+    "category": {"enum": ["ads", "trackers", "phishing", "malware"]},
+    "expiresAt": {"type": "string", "format": "date-time"},
+    "owner": {"type": "string"},
+    "revision": {"type": "integer"}
+  },
+  "additionalProperties": false
+}

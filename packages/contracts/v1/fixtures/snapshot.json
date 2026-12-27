@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "revision": 19,
+  "generation": 7,
+  "state": "CHECKING",
+  "desired": "DIRECT",
+  "activeExitId": null,
+  "requestedExitId": "exit-example",
+  "checks": {
+    "tunnel": "pass",
+    "dns": "pending",
+    "egressV4": "unknown",
+    "egressV6": "unknown",
+    "block": "pass"
+  }
+}

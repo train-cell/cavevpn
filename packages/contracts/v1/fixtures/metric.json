@@ -1,0 +1,12 @@
+{
+  "name": "vpn_transfer_bytes_total",
+  "value": 1048576,
+  "unit": "bytes",
+  "at": "2026-12-28T10:00:00Z",
+  "labels": {
+    "direction": "rx",
+    "leg": "exit",
+    "family": "v4",
+    "outcome": "ok"
+  }
+}

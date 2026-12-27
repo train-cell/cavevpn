@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "platform": "lab",
+  "items": [
+    {
+      "name": "strict-killswitch",
+      "supported": true,
+      "configured": true,
+      "verified": true,
+      "lastCheckedAt": "2026-12-28T10:00:00Z",
+      "reasonCode": null,
+      "requirements": ["nftables", "wireguard"]
+    },
+    {
+      "name": "ipv6-egress",
+      "supported": true,
+      "configured": true,
+      "verified": false,
+      "lastCheckedAt": null,
+      "reasonCode": "VERIFIER_UNREACHABLE",
+      "requirements": ["exit-ipv6"]
+    }
+  ]
+}

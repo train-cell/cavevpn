@@ -1,0 +1,14 @@
+{
+  "exitId": "exit-lab-01",
+  "label": "Lab Exit Frankfurt",
+  "locationId": "DE-FRA",
+  "locationKind": "declared",
+  "transport": "wireguard",
+  "capabilities": ["ipv4", "ipv6", "filters", "dns"],
+  "enabled": true,
+  "health": "up",
+  "lastCheckedAt": "2026-12-28T10:00:00Z",
+  "rttMs": 14,
+  "publicIpVerified": false,
+  "costNote": "Self-hosted lab exit"
+}

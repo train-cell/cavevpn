@@ -1,0 +1,16 @@
+{
+  "name": "@cavevpn/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "types": "./ts/types.d.ts",
+  "exports": {
+    ".": "./ts/index.ts",
+    "./types": "./ts/types.d.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit",
+    "test": "python3 ../../tools/contract_check.py"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/operation.schema.json",
+  "title": "Operation",
+  "type": "object",
+  "required": ["operationId", "type", "stage", "generation"],
+  "properties": {
+    "operationId": {"type": "string"},
+    "idempotencyKey": {"type": ["string", "null"]},
+    "type": {"enum": ["connect", "disconnect", "switch", "pause", "resume", "policy-apply", "policy-rollback", "filter-update", "update-install"]},
+    "revision": {"type": "integer"},
+    "stage": {"enum": ["PREFLIGHT", "PREPARING", "GUARDED", "TUNNELING", "VERIFYING", "COMMITTING", "MONITORING", "DISCONNECTING", "done", "failed", "cancelled"]},
+    "generation": {"type": "integer"},
+    "result": {"enum": ["ok", "error", "cancelled", "pending", "null"]},
+    "reasonCode": {"type": ["string", "null"]}
+  },
+  "additionalProperties": false
+}

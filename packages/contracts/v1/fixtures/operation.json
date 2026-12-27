@@ -1,0 +1,10 @@
+{
+  "operationId": "op-test-0007",
+  "idempotencyKey": "test-key-0007",
+  "type": "connect",
+  "revision": 19,
+  "stage": "VERIFYING",
+  "generation": 7,
+  "result": "pending",
+  "reasonCode": null
+}

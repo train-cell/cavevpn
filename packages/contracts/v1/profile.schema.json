@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/profile.schema.json",
+  "title": "Profile",
+  "type": "object",
+  "required": ["profileId", "displayName", "routingMode"],
+  "properties": {
+    "profileId": {"type": "string", "minLength": 1},
+    "displayName": {"type": "string"},
+    "routingMode": {"enum": ["LOCAL_FILTER", "DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT"]},
+    "dnsPolicy": {"enum": ["gateway", "local-filter", "tunnel"]},
+    "failureMode": {"enum": ["block", "keep-last"]},
+    "preferredExitId": {"type": ["string", "null"]},
+    "lanAccess": {"type": "boolean"},
+    "preset": {"enum": ["none", "movie", "combined"]},
+    "revision": {"type": "integer"}
+  },
+  "additionalProperties": false
+}
