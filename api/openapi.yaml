@@ -1,0 +1,236 @@
+openapi: 3.1.0
+info:
+  title: Cave VPN Gateway Admin & Self-Health API
+  version: 1.0.0
+  description: >
+    Loopback-only admin API (127.0.0.1 / ::1; remote access via verified SSH
+    tunnel only) plus strictly separated tunnel-only /v1/self/health listener.
+servers:
+  - url: http://localhost:7879
+    description: Loopback admin listener only (never bound to LAN/WAN)
+  - url: http://10.77.100.1:7880
+    description: Tunnel-only self-health listener (GET /v1/self/health exclusively)
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: cvpn_session
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  schemas:
+    ApiError:
+      type: object
+      required: [schemaVersion, reasonCode, retryable]
+      properties:
+        schemaVersion: {type: integer, const: 1}
+        reasonCode:
+          type: string
+          enum: [PERMISSION_DENIED, POLICY_MANAGED, AGENT_UNREACHABLE, PROFILE_UNSUPPORTED, STALE_REVISION, NO_SAFE_EXIT, DNS_UNAVAILABLE, EXIT_MISMATCH, VERIFIER_UNREACHABLE, UPDATE_REJECTED, RESTORE_CONFLICT, STORAGE_FULL]
+        retryable: {type: boolean}
+  responses:
+    Unauthorized:
+      description: Missing or expired admin session
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {schemaVersion: 1, reasonCode: PERMISSION_DENIED, retryable: false}
+    Forbidden:
+      description: Invalid CSRF token, Origin, Host, or peer identity
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {schemaVersion: 1, reasonCode: PERMISSION_DENIED, retryable: false}
+    Conflict:
+      description: Revision conflict (If-Match), duplicate key, or already initialized
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {schemaVersion: 1, reasonCode: STALE_REVISION, retryable: true}
+    Unprocessable:
+      description: Invalid schema or field bounds
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {schemaVersion: 1, reasonCode: PROFILE_UNSUPPORTED, retryable: false}
+    TooManyRequests:
+      description: Login rate limit exceeded
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {schemaVersion: 1, reasonCode: PERMISSION_DENIED, retryable: true}
+    ServiceUnavailable:
+      description: Gateway not yet initialized or dependency unavailable
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+          example: {schemaVersion: 1, reasonCode: AGENT_UNREACHABLE, retryable: true}
+paths:
+  /v1/setup:
+    post:
+      summary: One-time setup with console OTP and Argon2id password; closes with 409 after success.
+      responses:
+        "200": {description: Setup completed; returns gateway fingerprint}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "409": {$ref: '#/components/responses/Conflict'}
+        "422": {$ref: '#/components/responses/Unprocessable'}
+  /v1/session:
+    post:
+      summary: Authenticate admin via Argon2id; sets HttpOnly/SameSite=Strict cookie + returns CSRF token.
+      responses:
+        "200": {description: Session created}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "422": {$ref: '#/components/responses/Unprocessable'}
+        "429": {$ref: '#/components/responses/TooManyRequests'}
+        "503": {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      summary: Revoke current admin session.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Session revoked}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+  /v1/status:
+    get:
+      summary: Active policy revision and real service health.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Current gateway status}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+  /v1/capabilities:
+    get:
+      summary: Documented capabilities per profile.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Capabilities}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+  /v1/enrollments:
+    post:
+      summary: Start 5-minute pending enrollment with client-generated public key.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "201": {description: Pending enrollment with fingerprint}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "409": {$ref: '#/components/responses/Conflict'}
+        "422": {$ref: '#/components/responses/Unprocessable'}
+  /v1/enrollments/{id}/confirm:
+    post:
+      summary: Confirm two-sided fingerprint and return public-only config pack (never private key).
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Active device and public config pack}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "409": {$ref: '#/components/responses/Conflict'}
+  /v1/devices:
+    get:
+      summary: List minimal device bindings without private keys.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Device list}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+  /v1/devices/{id}/rotate-key:
+    post:
+      summary: Rotate device public key without gateway restart.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Rotated device}
+        "409": {$ref: '#/components/responses/Conflict'}
+  /v1/devices/{id}/revoke:
+    post:
+      summary: Immediately revoke peer (persists across restart and rollback).
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Peer revoked}
+  /v1/groups:
+    get:
+      summary: List device groups and their policies.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Group list}
+  /v1/groups/{id}:
+    put:
+      summary: Update group policy strictly via /v1/changes transaction.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Updated group}
+        "409": {$ref: '#/components/responses/Conflict'}
+  /v1/audit:
+    get:
+      summary: Minimal 7-day admin audit log (UTC time, action, role, result, revision).
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Audit events}
+  /v1/backups:
+    post:
+      summary: Export policy and public-metadata backup (strictly excludes private keys and stats).
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "201": {description: Sanitized backup}
+  /v1/profiles:
+    get:
+      summary: Available gateway routing profiles.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Profiles}
+  /v1/exits:
+    get:
+      summary: Configured external exits and health status.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Exits}
+  /v1/changes/preview:
+    post:
+      summary: Preview firewall/DNS/profile/exception diff, risks, affected count, expiry and ID.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Preview created}
+        "422": {$ref: '#/components/responses/Unprocessable'}
+  /v1/changes/{id}/apply:
+    post:
+      summary: Apply previewed change once with mandatory If-Match revision header; arms 60s watchdog.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Change applied, awaiting confirmation}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "409": {$ref: '#/components/responses/Conflict'}
+  /v1/changes/{id}/confirm:
+    post:
+      summary: Confirm applied change from independent management channel.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Confirmed}
+        "409": {$ref: '#/components/responses/Conflict'}
+  /v1/changes/{id}/rollback:
+    post:
+      summary: Roll back to last safe policy while preserving all peer revocations.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: Rolled back}
+  /v1/metrics/summary:
+    get:
+      summary: Bounded aggregate metrics summary (session/24h/7d).
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: Metrics summary}
+  /v1/events:
+    get:
+      summary: Server-Sent Events stream with sequence cursor and allowlisted fields.
+      security: [{sessionCookie: []}]
+      responses:
+        "200": {description: text/event-stream}
+  /v1/metrics/history:
+    delete:
+      summary: Delete local opt-in metrics history immediately.
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        "200": {description: History cleared}
+  /v1/self/health:
+    get:
+      summary: Tunnel-only peer self-health (separate listener; peer authenticated by tunnel IP only).
+      responses:
+        "200": {description: Peer's own policy and health}
+        "403": {$ref: '#/components/responses/Forbidden'}
