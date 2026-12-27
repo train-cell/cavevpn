@@ -13,7 +13,8 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 | Report | only on request | A short list of settings and codes, shown first | The preview expires after 10 minutes |
 
 - `history.db` lives in the private folder of the service and only the service can read it. It never grows beyond 32 MiB. A full history is about a tenth of that.
-- Turning history off deletes the file at once. So does "Delete history". SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
+- Stopping and deleting are two separate actions. When history is turned off, nothing more is written from that moment. What is already stored stays readable and keeps expiring after 24 hours and 7 days, also when the service was not running in between: expired rows are removed at the next start, before anything can read them.
+- "Delete history" removes the file at once and leaves the switch as it is. SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
 - The list of administrative changes is separate. It belongs to the service and has its own switch.
 - When something goes wrong with a measurement, the value is missing. The connection does not notice.
 
@@ -69,7 +70,8 @@ What the numbers do not say:
 - When somebody sets the clock back, points that would lie in the future are removed. Sleep is a pause.
 - `latency` is the round trip of the IPv4 and IPv6 checks. The histograms of all points are added before the percentiles are taken, so p95 is a real p95 and off by at most an eighth. `enough` is true from 20 samples.
 - `dns.blockedRatio` goes from 0 to 1. It is missing when one of the two counters is missing or nobody asked anything.
-- A series without values has `available: false` and a reason: `NO_SESSION`, `NOT_MEASURED`, `HISTORY_OFF` or `HISTORY_UNUSABLE`.
+- `24h` and `7d` show what is stored even while history is off. `historyEnabled` tells whether more is being added.
+- A series without values has `available: false` and a reason: `NO_SESSION`, `NOT_MEASURED`, `HISTORY_OFF` (history is off and nothing is stored) or `HISTORY_UNUSABLE`.
 - `events` is the timeline of the session: `CONNECTED`, `CONNECT_FAILED`, `RECONNECTED`, `PROTECTION_LIMITED`, `PROTECTION_RESTORED`, `PROTECTION_UNCONFIRMED`, `TRAFFIC_BLOCKED`, `PAUSED`, `SETTINGS_ROLLED_BACK`. An event may carry `seconds` and a `reasonCode`, nothing else.
 
 While a window is open, `metrics.tick` carries the totals of the session. They keep growing through a restarted counter. Without a window nothing is sent, and without a connection nothing is read.
@@ -104,7 +106,7 @@ Without an action of the person, neither the app nor the service calls anything 
 | The chosen DNS provider, TLS | While filters or a provider are on | Encrypted DNS questions |
 | The sources of filter lists, HTTPS | On an update of the lists | A plain request without identifiers |
 | The address for checking the exit, HTTPS | Only if the person entered one | A plain request |
-| The source of updates, HTTPS | Only if the person turned update checks on or asks for one | A plain request without identifiers |
+| The source of updates, HTTPS | Only if the person turned update checks on | A plain request without identifiers |
 
 ## Checking it yourself
 
