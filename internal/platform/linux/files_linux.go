@@ -1,7 +1,6 @@
 package linux
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -23,51 +23,6 @@ const (
 
 	srcValidMark = "/proc/sys/net/ipv4/conf/all/src_valid_mark"
 )
-
-// writeFile replaces a file so that a crash leaves the old or the new content.
-func writeFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".new-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		return err
-	}
-	return syncDir(dir)
-}
-
-func removeFile(path string) error {
-	if err := os.Remove(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	return syncDir(filepath.Dir(path))
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
 
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
@@ -91,7 +46,7 @@ func noteGuard(runDir string, g liveGuard) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(filepath.Join(runDir, digestFile), b)
+	return local.WriteFile(filepath.Join(runDir, digestFile), b)
 }
 
 func readNoted(runDir string) noted {
@@ -117,19 +72,6 @@ func LoadBootGuard(stateDir, runDir string) (loaded bool, err error) {
 	return true, noteGuard(runDir, live)
 }
 
-// identityKey makes network IDs meaningless outside this installation.
-func identityKey(stateDir string) ([]byte, error) {
-	path := filepath.Join(stateDir, keyFile)
-	if b, err := os.ReadFile(path); err == nil && len(b) == 32 {
-		return b, nil
-	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	return b, writeFile(path, b)
-}
-
 // allowMarkedReplies is needed where the uplink checks reverse paths strictly:
 // replies from the exit would otherwise be dropped before WireGuard sees them.
 func (a *Adapter) allowMarkedReplies(rec platform.Recorder) error {
@@ -141,7 +83,7 @@ func (a *Adapter) allowMarkedReplies(rec platform.Recorder) error {
 	if err := rec.Intend(r); err != nil {
 		return err
 	}
-	if err := writeFile(filepath.Join(a.o.StateDir, sysctlFile), []byte(before)); err != nil {
+	if err := local.WriteFile(filepath.Join(a.o.StateDir, sysctlFile), []byte(before)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(srcValidMark, []byte("1"), 0o644); err != nil {
@@ -160,7 +102,7 @@ func (a *Adapter) restoreMarkedReplies(previous string) error {
 			return err
 		}
 	}
-	return removeFile(saved)
+	return local.RemoveFile(saved)
 }
 
 // bootID changes with every restart.

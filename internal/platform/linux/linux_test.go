@@ -88,23 +88,6 @@ func TestClassifyResolvConf(t *testing.T) {
 	}
 }
 
-func TestNetworkIDNeedsMoreThanTheName(t *testing.T) {
-	k := []byte("0123456789abcdef0123456789abcdef")
-	home := networkID(k, "wifi", "Home", "02:00:00:00:00:01")
-	if home == "" || home != networkID(k, "wifi", "Home", "02:00:00:00:00:01") {
-		t.Fatal("the same network must keep its ID")
-	}
-	if home == networkID(k, "wifi", "Home", "02:00:00:00:00:02") {
-		t.Error("a copied name behind another router must not look like home")
-	}
-	if home == networkID([]byte("another key another key another "), "wifi", "Home", "02:00:00:00:00:01") {
-		t.Error("the ID must depend on the local key")
-	}
-	if networkID(k, "wifi", "Home", "") != "" {
-		t.Error("an unknown router must not produce an ID")
-	}
-}
-
 func TestOnBattery(t *testing.T) {
 	if onBattery([]powerSupply{{"Mains", "1", ""}}) != nil {
 		t.Error("a desktop has no battery state")

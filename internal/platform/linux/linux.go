@@ -6,7 +6,6 @@
 package linux
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -201,21 +200,6 @@ func Choose(f Facts) Choice {
 		c.MissingDNS = []string{"systemd-resolved"}
 	}
 	return c
-}
-
-// networkID identifies a network without storing its name. The name alone is
-// not enough, because anyone can copy it: the router's hardware address is part
-// of the hash.
-func networkID(key []byte, kind, name, routerMAC string) string {
-	if routerMAC == "" || len(key) == 0 {
-		return ""
-	}
-	m := hmac.New(sha256.New, key)
-	for _, part := range []string{"cavevpn-network-v1", kind, name, strings.ToLower(routerMAC)} {
-		m.Write([]byte{byte(len(part))})
-		m.Write([]byte(part))
-	}
-	return "net_" + hex.EncodeToString(m.Sum(nil)[:16])
 }
 
 // powerSupply is one entry below /sys/class/power_supply.
