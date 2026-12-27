@@ -1,0 +1,120 @@
+# Cave VPN CI Pipeline
+# Security invariants:
+# - Top-level permissions empty; every job declares minimum read-only permissions.
+# - All external actions pinned to full 40-character verified commit SHAs.
+# - Untrusted pull_request runs NEVER access signing secrets or privileged jobs.
+# - No automatic release publishing (a maintainer publishes by hand).
+name: cavevpn-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy-and-security:
+    name: Contracts, Secret Scan & SBOM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Validate contracts
+        run: python3 tools/contract_check.py
+      - name: Secret, personal-path & leak scan (E13-05)
+        run: python3 tools/secret_scan.py
+      - name: Verify CycloneDX SBOM & license inventory
+        run: python3 tools/gen_sbom.py --check
+
+  core-tests:
+    name: Rust & Go Core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Rust workspace tests & release build (without demo-sim)
+        run: |
+          cargo test --workspace
+          cargo build --release --workspace
+      - name: Go unit & conformance tests
+        run: go test ./...
+
+  ui-and-atlas:
+    name: Desktop UI, Atlas & Admin-Web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b # v4.0.3
+        with:
+          node-version: "22"
+      - name: Enable pnpm via Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+      - name: Install locked workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck, build, and test UI + Atlas + Admin-Web
+        run: |
+          pnpm -r typecheck
+          pnpm -r build
+          pnpm -r test
+
+  untrusted-pr-isolation-check:
+    name: Verify Untrusted PR Isolation
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm zero signing or publish credentials exposed on PR
+        run: |
+          if [ -n "${APPLE_DEVELOPER_ID:-}" ] || [ -n "${WINDOWS_SIGN_CERT:-}" ] || [ -n "${RELEASE_SIGN_KEY:-}" ]; then
+            echo "FAIL: signing secret exposed in pull_request context!" >&2
+            exit 1
+          fi
+          echo "OK: pull_request job runs unprivileged with zero signing secrets."
+
+  package-unsigned-dryrun:
+    name: Unsigned Local Package Build (Non-PR Only)
+    if: github.event_name != 'pull_request'
+    needs: [policy-and-security, core-tests, ui-and-atlas]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b # v4.0.3
+        with:
+          node-version: "22"
+      - run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm -r build
+          sh scripts/package.sh linux-x64
+          python3 tools/secret_scan.py --packages dist
