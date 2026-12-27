@@ -101,6 +101,12 @@ type Attention interface {
 	Watched() bool // true while an app window is on screen
 }
 
+// Waker is optional for a Module. The engine calls it when the first window
+// becomes visible, so the module does not wait for its next slow tick.
+type Waker interface {
+	Wake()
+}
+
 // Counters is one reading of the tunnel. A nil field means "not available",
 // which is different from zero.
 type Counters struct {

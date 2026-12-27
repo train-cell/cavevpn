@@ -3,19 +3,94 @@
   "$id": "https://cavevpn.local/contracts/v1/metric.schema.json",
   "title": "Metric",
   "type": "object",
-  "required": ["name", "value", "unit", "at"],
+  "required": [
+    "name",
+    "value",
+    "unit",
+    "at"
+  ],
   "properties": {
-    "name": {"enum": ["vpn_tunnel_up", "vpn_handshake_age_seconds", "vpn_transfer_bytes_total", "vpn_connect_duration_seconds", "vpn_reconnects_total", "vpn_probe_duration_seconds", "vpn_probe_failures_total", "vpn_dns_queries_total", "vpn_dns_blocked_total", "vpn_dns_lookup_duration_seconds", "vpn_firewall_drops_total", "vpn_protection_check", "vpn_policy_rollbacks_total", "vpn_filter_age_seconds", "vpn_process_cpu_seconds_total", "vpn_memory_bytes"]},
-    "value": {"type": ["number", "null"]},
-    "unit": {"type": "string"},
-    "at": {"type": "string", "format": "date-time"},
+    "name": {
+      "enum": [
+        "vpn_tunnel_up",
+        "vpn_handshake_age_seconds",
+        "vpn_transfer_bytes_total",
+        "vpn_connect_duration_seconds",
+        "vpn_reconnects_total",
+        "vpn_probe_duration_seconds",
+        "vpn_probe_failures_total",
+        "vpn_dns_queries_total",
+        "vpn_dns_blocked_total",
+        "vpn_dns_lookup_duration_seconds",
+        "vpn_firewall_drops_total",
+        "vpn_protection_check",
+        "vpn_policy_rollbacks_total",
+        "vpn_filter_age_seconds",
+        "vpn_process_cpu_seconds_total",
+        "vpn_memory_bytes"
+      ]
+    },
+    "value": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "unit": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "labels": {
       "type": "object",
       "properties": {
-        "direction": {"enum": ["rx", "tx"]},
-        "leg": {"enum": ["local", "exit"]},
-        "family": {"enum": ["v4", "v6"]},
-        "outcome": {"enum": ["ok", "error", "timeout"]}
+        "direction": {
+          "enum": [
+            "rx",
+            "tx"
+          ]
+        },
+        "leg": {
+          "enum": [
+            "local",
+            "exit"
+          ]
+        },
+        "family": {
+          "enum": [
+            "v4",
+            "v6"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "ok",
+            "error",
+            "timeout"
+          ]
+        },
+        "check": {
+          "enum": [
+            "tunnel",
+            "dns",
+            "egress",
+            "block"
+          ]
+        },
+        "cause": {
+          "enum": [
+            "dns",
+            "exit",
+            "other"
+          ]
+        },
+        "process": {
+          "enum": [
+            "agent"
+          ]
+        }
       },
       "additionalProperties": false
     }
