@@ -7,6 +7,6 @@ root=$(cd "$here/../.." && pwd)
 image=cveng-go:dev
 docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$here" >/dev/null
 modcache=$(go env GOMODCACHE)
-exec docker run --rm --network none --name "cveng-run-$$" \
+exec docker run --rm --network none --cap-add SYS_PTRACE --name "cveng-run-$$" \
   -v "$root:/src:ro" -v "$modcache:/go/pkg/mod:ro" -v cveng-gocache:/root/.cache/go-build \
   --tmpfs /tmp:exec "$image" "$@"

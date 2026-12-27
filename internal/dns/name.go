@@ -88,10 +88,15 @@ const sep = 0x01
 // AppendKey appends the key of a name: its labels in reverse order. Names from
 // the network may contain any byte. Bytes that never occur in a rule become one
 // that matches nothing.
-func AppendKey(key []byte, name string) []byte {
-	name = strings.TrimSuffix(name, ".")
+func AppendKey[T string | []byte](key []byte, name T) []byte {
+	if n := len(name); n > 0 && name[n-1] == '.' {
+		name = name[:n-1]
+	}
 	for end := len(name); end > 0; {
-		start := strings.LastIndexByte(name[:end], '.') + 1
+		start := end
+		for start > 0 && name[start-1] != '.' {
+			start--
+		}
 		if end != len(name) {
 			key = append(key, sep)
 		}
