@@ -2,7 +2,7 @@
 # users, so sockets can be handed to a child without root rights.
 FROM golang:1.27.2-trixie
 RUN apt-get update \
- && apt-get install -y --no-install-recommends unbound openssl ca-certificates procps \
+ && apt-get install -y --no-install-recommends unbound openssl ca-certificates procps iproute2 ldnsutils \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --no-create-home --shell /usr/sbin/nologin cavevpn-dns \
  && useradd --create-home --uid 1501 alice \
