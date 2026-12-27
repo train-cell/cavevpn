@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "version": "2026.12.28-ne50m-110m",
+  "builtAt": "2026-12-28T00:00:00Z",
+  "source": "Natural Earth 50m & 110m Cultural Vectors (via world-atlas 2.0.2)",
+  "termsUrl": "https://www.naturalearthdata.com/about/terms-of-use/",
+  "license": "Public Domain (Natural Earth) / ISC (world-atlas)",
+  "file": "atlas-v1.json",
+  "sha256": "d149deffb889efd5073b26dcb2f1975ef2e7d5fa7ec2730089f9f04279cd6051",
+  "bytes": 204117,
+  "countryCount": 240,
+  "cityCount": 35,
+  "polygonCount": 177,
+  "ringCount": 285,
+  "recipe": "node tools/build_atlas.mjs"
+}
