@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 SKIP_DIRS = {
     ".git", "node_modules", "target", ".project", "dist", "reports",
-    "__pycache__", ".vite",
+    "__pycache__", ".vite", ".claude",
 }
 SKIP_FILES = set()
 TEXT_EXTS = {
