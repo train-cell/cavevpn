@@ -1,9 +1,15 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import type { AgentEvent, Command, LinkState, Snapshot } from "@cavevpn/contracts";
 import type {} from "../src/demo/start";
 import type { SceneName } from "../src/demo/data";
 
-export { expect };
+/** The finished release build. Playwright runs in the folder of the app. */
+export const DIST = `${process.cwd()}/dist/`;
+
+/** For the release build, which has no scripted agent to talk to. */
+export const plain = base;
+export { AxeBuilder, expect };
 export type { Locator, Page };
 
 /** The height of the demo banner, which a release does not have. */
@@ -67,9 +73,20 @@ export class Cave {
     return this.page.locator(".places [data-row]").filter({ hasText: name });
   }
 
+  /**
+   * Types into the search. On the first page of a cold start, WebKit under test
+   * sometimes drops typed text before the page sees any event, so this looks again.
+   */
+  async find(text: string): Promise<void> {
+    await expect(async () => {
+      await this.search.fill(text);
+      await expect(this.search).toHaveValue(text, { timeout: 300 });
+    }).toPass({ timeout: 5000 });
+  }
+
   /** Chooses an exit the way a person does who knows its name. */
   async pick(name: string): Promise<void> {
-    await this.search.fill(name);
+    await this.find(name);
     await this.row(name).first().click();
     await this.search.fill("");
   }
