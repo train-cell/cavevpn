@@ -37,7 +37,11 @@ func (t *Tx) SavePolicy(p netstate.Policy) error {
 	if _, err := t.exec("UPDATE policy_revisions SET state = 'replaced' WHERE state = 'active'"); err != nil {
 		return err
 	}
-	_, err = t.exec("INSERT INTO policy_revisions (revision, parent, policy, state, created_at) VALUES (?, ?, ?, 'active', ?)", int64(p.Revision), parent, string(raw), t.now.UnixMilli())
+	// The helper decides which number is in force. After its files were lost it
+	// counts from the beginning again and may meet an old number here.
+	_, err = t.exec(`INSERT INTO policy_revisions (revision, parent, policy, state, created_at) VALUES (?, ?, ?, 'active', ?)
+		ON CONFLICT (revision) DO UPDATE SET parent = excluded.parent, policy = excluded.policy, state = 'active', created_at = excluded.created_at`,
+		int64(p.Revision), parent, string(raw), t.now.UnixMilli())
 	return err
 }
 
