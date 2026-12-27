@@ -1,0 +1,8 @@
+$TTL 60
+@ IN SOA localhost. root.localhost. 2026122801 3600 900 86400 60
+@ IN NS localhost.
+blocked.test CNAME .
+*.blocked.test CNAME .
+malware.test CNAME .
+*.malware.test CNAME .
+ads-malware.test CNAME .
