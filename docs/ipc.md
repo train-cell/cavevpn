@@ -52,10 +52,11 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 
 - **Your own exit server.** `exits.deviceKey` creates this computer's key and returns only the public part, because the server needs it before it can write the import file. `exits.inspect` with the format `cavevpn-exit` then matches the file to that key.
 - **A home gateway.** `invite` in `gateway.inspect` and `gateway.enroll` is either the public invitation text or a handle from `exits.inspect` with the format `gateway-invite`.
-- **Gateway administration.** `gatewayAdmin.open` opens the pinned channel and nothing more. Signing in is `POST /v1/session` through `gatewayAdmin.request`. The agent keeps cookies and CSRF tokens in memory and never returns them.
+- **Gateway administration.** `gatewayAdmin.open` opens the pinned channel and nothing more. Signing in is `POST /v1/session` through `gatewayAdmin.request`. The agent keeps cookies and CSRF tokens in memory and never returns them. `ifMatch` and `idempotencyKey` inside the request are the gateway's own, not the agent's: create one key for each thing the person does and reuse it on a retry. Query values for a `GET` travel in `body`.
 - **Editing an exit.** `exits.save` needs a `handle` for new content. With `replaceExitId` and no `handle` it changes only the label, location and cost note.
 - **Comparing exits.** `exits.measure` makes a real WireGuard handshake without touching routes. It runs only when the person asks, at a limited rate. It skips the exit in use, because a second handshake with the same key would disturb it, and it is refused while a strict guard is active.
 - **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
+- **Fingerprints.** Every part shows a public key through [`internal/fingerprint`](../internal/fingerprint/fingerprint.go), so the text is the same on both sides.
 
 ## Modules inside the agent
 

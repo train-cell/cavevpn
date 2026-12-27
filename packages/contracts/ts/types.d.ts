@@ -647,6 +647,8 @@ export interface CommandMap {
       method: "GET" | "POST" | "PUT" | "DELETE";
       path: string;
       body?: Record<string, unknown>;
+      ifMatch?: number;
+      idempotencyKey?: string;
     };
     response: {
       status: number;

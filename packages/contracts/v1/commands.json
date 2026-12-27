@@ -1558,6 +1558,14 @@
           },
           "body": {
             "type": "object"
+          },
+          "ifMatch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "additionalProperties": false
