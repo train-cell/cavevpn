@@ -1,0 +1,258 @@
+//go:build linux
+
+package hostsetup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/gatewayhost"
+	"github.com/train-cell/cavevpn/internal/nethelper"
+	"github.com/train-cell/cavevpn/internal/netstate"
+)
+
+const (
+	helperUnit  = "cavevpn-net-helper.service"
+	gatewayUnit = "cavevpn-gatewayd.service"
+	guardUnit   = "cavevpn-setup-guard.service"
+	undoUnit    = "cavevpn-setup-undo"
+	program     = "/usr/bin/cavectl"
+)
+
+func units(r netstate.Role) []string {
+	if r == netstate.RoleGateway {
+		return []string{helperUnit, gatewayUnit}
+	}
+	return []string{helperUnit}
+}
+
+func systemctl(ctx context.Context, args ...string) error {
+	c := exec.CommandContext(ctx, "systemctl", args...)
+	out, err := c.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Apply puts a plan in force and arms the way back first. Units are started
+// but not enabled, so a restart of the machine also goes back.
+func Apply(ctx context.Context, p Plan, f Facts, before *netstate.Host, within time.Duration) error {
+	if old, err := LoadPending(); err != nil {
+		return err
+	} else if old != nil && old.Boot == bootID() {
+		return stop("already-waiting", "")
+	}
+	pending := Pending{Boot: bootID(), Until: time.Now().Add(within).UTC(), SSH: f.SSH != nil, Previous: before}
+	write := func() error {
+		b, err := json.Marshal(pending)
+		if err != nil {
+			return err
+		}
+		return nethelper.WriteFile(pendingFile, b, 0o600)
+	}
+	if err := os.MkdirAll(Folder, 0o700); err != nil {
+		return err
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	disarm()
+	arm := exec.CommandContext(ctx, "systemd-run", "--quiet", "--unit="+undoUnit, fmt.Sprintf("--on-active=%d", int(within/time.Second)),
+		"--timer-property=AccuracySec=1s", "--property=Type=oneshot", "--description=Cave VPN goes back to the earlier setup", program, "setup-undo")
+	if out, err := arm.CombinedOutput(); err != nil {
+		return errors.Join(fmt.Errorf("the way back could not be prepared, so nothing was changed: %w: %s", err, strings.TrimSpace(string(out))), os.Remove(pendingFile))
+	}
+	// The package lists them for every start of the machine. This is the first
+	// time. What is built into the kernel needs no module, so an error means
+	// little here, and the helper finds out what is really missing.
+	_ = exec.CommandContext(ctx, "modprobe", "--all", "wireguard", "nf_tables", "nf_conntrack", "nf_conntrack_netlink", "veth", "dummy").Run()
+	err := func() error {
+		if err := saveHost(p.Host); err != nil {
+			return err
+		}
+		if err := systemctl(ctx, append([]string{"restart"}, units(p.Host.Role)...)...); err != nil {
+			return err
+		}
+		if err := Ready(ctx, 40*time.Second); err != nil {
+			return err
+		}
+		// A connection counts as new from this moment on.
+		n, err := ticks()
+		if err != nil {
+			return err
+		}
+		pending.Applied = n
+		return write()
+	}()
+	if err != nil {
+		back, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		return errors.Join(err, Undo(back))
+	}
+	return nil
+}
+
+// Ready waits until the helper has built everything and says so.
+func Ready(ctx context.Context, patience time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	c := nethelper.NewClient(nethelper.Socket)
+	defer c.Close()
+	last := errors.New("the network helper did not start")
+	for ctx.Err() == nil {
+		st, err := c.Status(ctx)
+		switch {
+		case err != nil:
+			last = err
+		case !st.TunnelUp:
+			last = errors.New("the tunnel did not start")
+		case st.RulesIntact == nil || !*st.RulesIntact:
+			last = errors.New("the firewall rules are not in force")
+		default:
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return last
+}
+
+func disarm() {
+	_ = exec.Command("systemctl", "stop", undoUnit+".timer").Run()
+	_ = exec.Command("systemctl", "reset-failed", undoUnit+".service", undoUnit+".timer").Run()
+}
+
+// Confirm keeps the setup and lets it start with the machine.
+func Confirm(ctx context.Context) error {
+	p, err := LoadPending()
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return stop("nothing-waits", "")
+	}
+	if err := p.Accepts(bootID(), session(os.Getpid())); err != nil {
+		return err
+	}
+	h, err := gatewayhost.LoadHost(gatewayhost.HostFile)
+	if err != nil {
+		return err
+	}
+	if err := Ready(ctx, 5*time.Second); err != nil {
+		return err
+	}
+	disarm()
+	// The timer may have fired a moment ago. Then it has the last word.
+	if p, err = LoadPending(); err != nil || p == nil {
+		return errors.Join(err, stop("nothing-waits", ""))
+	}
+	if err := systemctl(ctx, append([]string{"enable", guardUnit}, units(h.Role)...)...); err != nil {
+		return err
+	}
+	return os.Remove(pendingFile)
+}
+
+// Undo goes back to the setup before, or to none.
+func Undo(ctx context.Context) error {
+	p, err := LoadPending()
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return stop("nothing-waits", "")
+	}
+	if p.Previous != nil {
+		if err := saveHost(*p.Previous); err != nil {
+			return err
+		}
+		if err := systemctl(ctx, append([]string{"restart"}, units(p.Previous.Role)...)...); err != nil {
+			return err
+		}
+	} else if err := Off(ctx); err != nil {
+		return err
+	}
+	if err := os.Remove(pendingFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	disarm()
+	return nil
+}
+
+// AfterBoot puts the earlier setup back when the machine restarted before
+// anybody confirmed the new one. A unit runs it before the helper starts.
+func AfterBoot() error {
+	p, err := LoadPending()
+	if err != nil || p == nil || p.Boot == bootID() {
+		return err
+	}
+	if p.Previous != nil {
+		if err := saveHost(*p.Previous); err != nil {
+			return err
+		}
+	} else if err := os.Remove(gatewayhost.HostFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Remove(pendingFile)
+}
+
+// Off takes the project off the network and stops it. Keys and records stay.
+func Off(ctx context.Context) error {
+	h, err := gatewayhost.LoadHost(gatewayhost.HostFile)
+	if errors.Is(err, gatewayhost.ErrNotSetUp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c := nethelper.NewClient(nethelper.Socket)
+	err = c.RemoveAll(ctx)
+	c.Close()
+	_ = systemctl(ctx, "disable", guardUnit, helperUnit, gatewayUnit)
+	if e := systemctl(ctx, "stop", gatewayUnit, helperUnit); e != nil {
+		return e
+	}
+	if err != nil {
+		// Without the helper the same steps run here.
+		l, e := nethelper.NewLinux(h, nethelper.DefaultFolders)
+		if e != nil {
+			return e
+		}
+		if e := l.Remove(ctx); e != nil {
+			return e
+		}
+	}
+	_ = systemctl(ctx, "stop", "cavevpn-resolver@*.service", "cavevpn-netns@*.service")
+	return os.Remove(gatewayhost.HostFile)
+}
+
+// Folders lists everything the project keeps on the machine.
+func Folders() []string {
+	d := nethelper.DefaultFolders
+	return []string{gatewayhost.ConfigDir, gatewayhost.DaemonState, d.State, d.Filters, d.DNSState, Folder}
+}
+
+// Uninstall removes the project's setup. Without keep, also keys and records.
+func Uninstall(ctx context.Context, keep bool) error {
+	disarm()
+	if err := Off(ctx); err != nil {
+		return err
+	}
+	if err := os.Remove(pendingFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if keep {
+		return nil
+	}
+	var errs []error
+	for _, d := range Folders() {
+		errs = append(errs, os.RemoveAll(d))
+	}
+	return errors.Join(errs...)
+}
