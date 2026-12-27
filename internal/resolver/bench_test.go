@@ -3,6 +3,7 @@
 package resolver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,7 +28,16 @@ import (
 )
 
 // TestCompareFilterDesigns measures filtering in Unbound (A) against filtering
-// in the relay (B). It takes minutes, so it only runs when asked for:
+// in the relay (B). Both start from the file a download left on the disk, a zone
+// file for A and an index file for B, and the clock stops at the first correct
+// answer to a blocked and to an allowed name. What it takes to make those files
+// from a downloaded list is measured on its own, because it happens once per
+// download and not at every start.
+//
+// The pause is the longest time without an answer. Questions go out about every
+// millisecond at best, so nothing below roughly 5 ms can be told apart.
+//
+// It takes a minute, so it only runs when asked for:
 //
 //	CAVEVPN_BENCH=1 tools/lab-engine/run.sh go test -v -timeout 20m -run CompareFilterDesigns ./internal/resolver
 func TestCompareFilterDesigns(t *testing.T) {
@@ -35,35 +45,74 @@ func TestCompareFilterDesigns(t *testing.T) {
 		t.Skip("set CAVEVPN_BENCH=1")
 	}
 	p := startProvider(t, "dns.provider.test")
-	t.Logf("%-22s %9s %9s %9s %9s %9s %9s %9s", "design", "rules", "start", "memory", "pause", "p50", "p99", "per s")
+	t.Logf("%-22s %9s %9s %9s %9s %9s %9s %9s %9s", "design", "rules", "make file", "start", "memory", "pause", "p50", "p99", "per s")
 	for _, n := range []int{0, 100_000, 300_000, 1_000_000} {
-		var b dns.Builder
+		list := &bytes.Buffer{}
 		r := mrand.New(mrand.NewSource(1))
 		for i := 0; i < n; i++ {
-			b.Add(fmt.Sprintf("ads%d.site%d.lab", i, r.Intn(n/3+1)), true)
+			fmt.Fprintf(list, "ads%d.site%d.lab\n", i, r.Intn(n/3+1))
 		}
-		x := b.Build()
-		lists := map[string]*dns.Index{dns.Ads: x}
-		row := func(design string, start time.Duration, mem int64, pause time.Duration, at netip.AddrPort) {
+		row := func(design string, file, start time.Duration, mem int64, pause time.Duration, at netip.AddrPort) {
 			p50, p99 := latency(t, at)
-			t.Logf("%-22s %9d %9s %8dM %9s %9s %9s %9d", design, n, start.Round(time.Millisecond), mem>>20, pause.Round(100*time.Microsecond), p50.Round(time.Microsecond), p99.Round(time.Microsecond), rate(t, at))
+			t.Logf("%-22s %9d %9s %9s %8dM %9s %9s %9s %9d", design, n, file.Round(time.Millisecond), start.Round(time.Millisecond), mem>>20,
+				pause.Round(100*time.Microsecond), p50.Round(time.Microsecond), p99.Round(time.Microsecond), rate(t, at))
+		}
+		build := func() *dns.Index {
+			var b dns.Builder
+			if n > 0 {
+				if _, err := dns.Parse(bytes.NewReader(list.Bytes()), dns.ParseOptions{Below: true}, &b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return b.Build()
+		}
+		save := func(path string, write func(*os.File) error) {
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(write(f), f.Sync(), f.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dir, blocked := t.TempDir(), ""
+		if n > 0 {
+			blocked, _ = build().Rule(n / 2)
 		}
 
 		// A: the zones are part of the resolver.
+		zone := filepath.Join(dir, "ads.zone")
 		begin := time.Now()
-		at, pid, reload, stop := zoneBench(t, p, x)
+		save(zone, func(f *os.File) error { return dns.WriteZone(f, build(), 1) })
+		file := time.Since(begin)
+		begin = time.Now()
+		at, pid, reload, stop := zoneBench(t, p, zone, n)
+		correct(t, at, blocked)
 		start := time.Since(begin)
 		pause := longestPause(t, at, reload)
-		row("A zones in Unbound", start, resident(t, pid), pause, at)
+		row("A zones in Unbound", file, start, resident(t, pid), pause, at)
 		stop()
 
 		// B: the relay holds the index.
+		index := filepath.Join(dir, "ads.idx")
+		begin = time.Now()
+		save(index, func(f *os.File) error { _, err := build().WriteTo(f); return err })
+		file = time.Since(begin)
 		s := service(t, p, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		begin = time.Now()
-		if err := errors.Join(s.SetRules(ctx, lists, nil), s.Start(ctx, p.Provider, false)); err != nil {
+		raw, err := os.ReadFile(index)
+		if err != nil {
 			t.Fatal(err)
 		}
+		x, err := dns.OpenIndex(raw) // checks every byte
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(s.SetRules(ctx, map[string]*dns.Index{dns.Ads: x}, nil), s.Start(ctx, p.Provider, false)); err != nil {
+			t.Fatal(err)
+		}
+		correct(t, s.Addrs()[0], blocked)
 		start = time.Since(begin)
 		var b2 dns.Builder
 		x.Each(nil, func(name string, below bool) { b2.Add(name, below) })
@@ -75,30 +124,40 @@ func TestCompareFilterDesigns(t *testing.T) {
 			}
 		})
 		mem := resident(t, s.proc.PID()) + resident(t, s.back.cmd.Process.Pid)
-		row("B relay before Unbound", start, mem, pause, s.Addrs()[0])
+		row("B relay before Unbound", file, start, mem, pause, s.Addrs()[0])
 		s.Stop()
 		cancel()
 	}
 }
 
-func zoneBench(t *testing.T, p *provider, x *dns.Index) (at netip.AddrPort, pid int, reload func(), stop func()) {
+// correct returns once both kinds of names get the right answer.
+func correct(t *testing.T, at netip.AddrPort, blocked string) {
+	t.Helper()
+	for name, want := range map[string]dnsmessage.RCode{"www.site.lab": dnsmessage.RCodeSuccess, blocked: dnsmessage.RCodeNameError} {
+		if name == "" {
+			continue
+		}
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+			if r, err := dns.Exchange(short(t, time.Second), "udp", at, name, dnsmessage.TypeA); err == nil && r.RCode == want {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("%s never got the right answer", name)
+			}
+		}
+	}
+}
+
+func zoneBench(t *testing.T, p *provider, zone string, rules int) (at netip.AddrPort, pid int, reload func(), stop func()) {
 	t.Helper()
 	dir := t.TempDir()
 	at, err := freePort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dir, "ads.zone")
-	f, err := os.Create(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(dns.WriteZone(f, x, 1), f.Close()); err != nil {
-		t.Fatal(err)
-	}
 	c := Config{Dir: dir, Listen: []netip.AddrPort{at}, Provider: p.Provider, CABundle: p.ca}
-	if x.Len() > 0 {
-		c.Zones = []Zone{{Name: "ads.rpz.cavevpn", File: file}}
+	if rules > 0 {
+		c.Zones = []Zone{{Name: "ads.rpz.cavevpn", File: zone}}
 	}
 	text, err := c.render([]string{p.anchor})
 	if err != nil {
