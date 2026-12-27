@@ -10,6 +10,9 @@
         "properties": {
           "subscribe": {
             "type": "boolean"
+          },
+          "visible": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -19,7 +22,8 @@
       },
       "example": {
         "request": {
-          "subscribe": true
+          "subscribe": true,
+          "visible": true
         },
         "response": {
           "schemaVersion": 1,

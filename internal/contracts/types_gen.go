@@ -172,6 +172,7 @@ type ConnectionSwitchResponse struct {
 
 type CoreSnapshotRequest struct {
 	Subscribe *bool `json:"subscribe,omitempty"`
+	Visible   *bool `json:"visible,omitempty"`
 }
 
 type DNSExplainRequest struct {
