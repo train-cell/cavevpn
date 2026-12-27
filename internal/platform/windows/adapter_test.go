@@ -1,0 +1,341 @@
+package windows
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/policy"
+)
+
+// pc is a pretend computer. It keeps the state that Windows would keep, so the
+// tests look at the result and at the order of the steps.
+type pc struct {
+	run, boot []filter
+	serial    int
+	foreign   int
+	servers   []netip.Addr
+	link      *fakeWire
+	otherLink bool
+	lacks     []string
+	leaky     bool // the filters are listed but do not decide
+	detour    []netip.Prefix
+	changes   chan change
+	log       []string
+	failOn    string
+}
+
+func (m *pc) step(s string) error {
+	m.log = append(m.log, s)
+	if s == m.failOn {
+		return errors.New("refused")
+	}
+	return nil
+}
+
+func (m *pc) admin() bool       { return true }
+func (m *pc) missing() []string { return m.lacks }
+func (m *pc) filters() (filterState, error) {
+	st := filterState{boot: len(m.boot), foreign: m.foreign}
+	for i := range m.run {
+		st.ids = append(st.ids, fmt.Sprint(m.serial, "-", i))
+	}
+	return st, nil
+}
+func (m *pc) setFilters(run, boot []filter) error {
+	if err := m.step("guard"); err != nil {
+		return err
+	}
+	m.run, m.boot = run, boot
+	m.serial++
+	return nil
+}
+func (m *pc) clearBoot() error { m.boot = nil; return m.step("clear boot") }
+func (m *pc) clearFilters() error {
+	m.run, m.boot = nil, nil
+	if err := m.step("clear guard"); err != nil {
+		return err
+	}
+	if m.foreign > 0 {
+		return errForeignFilters
+	}
+	return nil
+}
+func (m *pc) openTunnel() (wire, error) {
+	if err := m.step("open"); err != nil {
+		return nil, err
+	}
+	m.link = &fakeWire{m: m}
+	return m.link, nil
+}
+func (m *pc) linkExists() bool            { return m.link != nil || m.otherLink }
+func (m *pc) dns() ([]netip.Addr, bool)   { return m.servers, m.servers != nil }
+func (m *pc) setDNS(s []netip.Addr) error { m.servers = s; return m.step("dns") }
+func (m *pc) clearDNS() error             { m.servers = nil; return m.step("clear dns") }
+func (m *pc) uplink(bool) (uplink, error) {
+	return uplink{index: 5, mtu: 1500, gateway: addr("192.168.1.1")}, nil
+}
+func (m *pc) nets() []policy.LocalNet              { return nil }
+func (m *pc) routesTo(uint64, netip.Addr) bool     { return m.link != nil }
+func (m *pc) bypass(uint64) []netip.Prefix         { return m.detour }
+func (m *pc) ask(context.Context, netip.Addr) bool { return true }
+func (m *pc) network(uplink) (string, string, string, *bool) {
+	return "wifi", "Home", "02:00:00:00:00:01", nil
+}
+func (m *pc) battery() *bool                               { return nil }
+func (m *pc) watch(context.Context) (<-chan change, error) { return m.changes, nil }
+func (m *pc) probe(_ uint32, v6 bool) error {
+	l, to := connectV4, "192.0.2.1"
+	if v6 {
+		l, to = connectV6, "2001:db8::1"
+	}
+	pk := policy.Packet{Link: policy.LinkOutside, From: policy.AccountAgent, Protocol: "udp", Remote: addr(to), RemotePort: 9, LocalPort: 40000}
+	if !m.leaky && !decide(append(slices.Clone(m.run), m.boot...), l, pk) {
+		return errBlocked
+	}
+	return nil
+}
+
+type fakeWire struct {
+	m        *pc
+	endpoint netip.AddrPort
+	dropped  int
+}
+
+func (w *fakeWire) link() uint64 { return tunnelLUID }
+func (w *fakeWire) configure(t *platform.Tunnel) error {
+	w.endpoint = t.Endpoint
+	return w.m.step("peer")
+}
+func (w *fakeWire) network(*platform.Tunnel, int, []netip.Addr) error { return w.m.step("network") }
+func (w *fakeWire) dropStaged() error                                 { w.dropped++; return nil }
+func (w *fakeWire) stats() (wireStats, error) {
+	return wireStats{endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
+}
+func (w *fakeWire) close() error { w.m.link = nil; return w.m.step("close") }
+
+type journal map[string]platform.Resource
+
+func (j journal) Intend(r platform.Resource) error   { j[r.ID] = r; return nil }
+func (j journal) Observed(r platform.Resource) error { j[r.ID] = r; return nil }
+func (j journal) Released(id string) error           { delete(j, id); return nil }
+func (j journal) list() (rs []platform.Resource) {
+	for _, r := range j {
+		rs = append(rs, r)
+	}
+	return rs
+}
+
+func code(err error) string {
+	var ae *agentapi.Error
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return fmt.Sprint(err)
+}
+
+func strictPlan() platform.Plan { p := testPlan(); p.Strict = true; return p }
+
+func connect(t *testing.T, a *Adapter, p platform.Plan, j journal) platform.Verification {
+	t.Helper()
+	ctx := context.Background()
+	for _, step := range []func(context.Context, platform.Plan, platform.Recorder) error{a.Prepare, a.Guard, a.Activate} {
+		if err := step(ctx, p, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := a.Verify(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestConnectCrashAndRestore(t *testing.T) {
+	m, j, ctx := &pc{}, journal{}, context.Background()
+	a := newAdapter(t.TempDir(), m)
+	v := connect(t, a, strictPlan(), j)
+	for name, f := range map[string]platform.Finding{"tunnel": v.Tunnel, "route": v.Route, "dns": v.DNS, "block": v.Block, "v4": v.EgressV4} {
+		if f.Status != "pass" {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+	if want := []string{"guard", "open", "network", "guard", "peer", "dns"}; !slices.Equal(m.log, want) {
+		t.Errorf("steps %v, want %v", m.log, want)
+	}
+	if len(j) != 4 || len(m.boot) == 0 {
+		t.Errorf("journal %v, %d filters for the next start", j, len(m.boot))
+	}
+
+	// After a restart only the filters for the next start are left.
+	m.link, m.run = nil, nil
+	next := newAdapter(a.dir, m)
+	if m.probe(5, false) == nil {
+		t.Fatal("the network is open after a restart")
+	}
+	if states, _ := next.Inspect(ctx, nil); len(states) != 2 || states[1].Resource.ID != resBoot || states[1].State != owned {
+		t.Errorf("found by marks alone: %+v", states)
+	}
+	if _, err := next.Restore(ctx, j.list(), false, j); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.run)+len(m.boot) != 0 || m.servers != nil || len(j) != 0 {
+		t.Errorf("left: %d %d %v %v", len(m.run), len(m.boot), m.servers, j)
+	}
+	if err := next.RemoveOwned(ctx); err != nil {
+		t.Error("running it twice is safe:", err)
+	}
+}
+
+func TestRecoveryIsNotUndoneByARestart(t *testing.T) {
+	m, ctx := &pc{}, context.Background()
+	a := newAdapter(t.TempDir(), m)
+	connect(t, a, strictPlan(), journal{})
+	m.log, m.failOn = nil, "clear guard" // interrupted in the middle
+	if a.RemoveOwned(ctx) == nil {
+		t.Fatal("the failure must be reported")
+	}
+	if m.log[0] != "clear boot" || len(m.boot) != 0 {
+		t.Errorf("the next start would close the network again: %v", m.log)
+	}
+}
+
+func TestVerifyLooksAtTraffic(t *testing.T) {
+	m := &pc{leaky: true}
+	a := newAdapter(t.TempDir(), m)
+	if v := connect(t, a, testPlan(), journal{}); v.Block.Status != "fail" {
+		t.Errorf("filters that decide nothing were believed: %+v", v.Block)
+	}
+	m.leaky = false
+	m.run = m.run[1:]
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Block.ReasonCode != reasonGuardTampered {
+		t.Errorf("%+v", v.Block)
+	}
+	if !a.repairGuard(false) {
+		t.Error("the guard was not put back")
+	}
+	if a.repairGuard(false) {
+		t.Error("an intact guard was written again")
+	}
+	m.detour = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/25")}
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonBypassRoute || v.Block.Status != "pass" {
+		t.Errorf("%+v", v)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		pc   pc
+		want string
+	}{
+		"driver missing":  {pc{lacks: []string{"signed-wireguard-driver"}}, "PROFILE_UNSUPPORTED"},
+		"link name taken": {pc{otherLink: true}, "CONFLICT"},
+	} {
+		a := newAdapter(t.TempDir(), &c.pc)
+		if err := a.Prepare(ctx, testPlan(), nil); code(err) != c.want || len(c.pc.log) != 0 {
+			t.Errorf("%s: %v, steps %v", name, err, c.pc.log)
+		}
+	}
+}
+
+func TestForeignFiltersStay(t *testing.T) {
+	m := &pc{}
+	a := newAdapter(t.TempDir(), m)
+	connect(t, a, testPlan(), journal{})
+	m.foreign = 1
+	if err := a.RemoveOwned(context.Background()); code(err) != "RESTORE_CONFLICT" {
+		t.Error(err)
+	}
+	if m.link != nil || m.servers != nil || len(m.run) != 0 {
+		t.Error("the rest must be removed all the same")
+	}
+}
+
+func TestSwitchAndHold(t *testing.T) {
+	m, ctx := &pc{}, context.Background()
+	a := newAdapter(t.TempDir(), m)
+	connect(t, a, testPlan(), journal{})
+	next := testPlan()
+	next.Hold = true
+	next.Tunnel.Endpoint = netip.MustParseAddrPort("203.0.113.8:51820")
+	has := func(ip string) bool {
+		return slices.ContainsFunc(m.run, func(f filter) bool { return f.permit && f.remote == netip.PrefixFrom(addr(ip), 32) })
+	}
+	if err := a.Guard(ctx, next, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !has("203.0.113.7") || !has("203.0.113.8") {
+		t.Error("the old exit must work until the new one takes over")
+	}
+	if m.link.dropped != 1 {
+		t.Error("packets of applications still wait inside the tunnel")
+	}
+	app := policy.Packet{Link: policy.LinkTunnel, Protocol: "tcp", Remote: addr("198.51.100.1"), RemotePort: 443}
+	if decide(m.run, connectV4, app) {
+		t.Error("an application can use the tunnel during the hold")
+	}
+	if err := a.Activate(ctx, next, nil); err != nil {
+		t.Fatal(err)
+	}
+	if has("203.0.113.7") {
+		t.Error("the old exit is still open")
+	}
+	next.Hold = false
+	if err := a.Guard(ctx, next, nil); err != nil || !decide(m.run, connectV4, app) {
+		t.Errorf("applications stay out after the hold: %v", err)
+	}
+}
+
+func TestObserve(t *testing.T) {
+	m := &pc{changes: make(chan change, 4)}
+	a := newAdapter(t.TempDir(), m)
+	ctx, cancel := context.WithCancel(context.Background())
+	ev, err := a.Observe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := <-ev; e.Kind != platform.EventNetworkChanged || !strings.HasPrefix(e.Network.ID, "net_") || e.Network.Label != "Home" {
+		t.Errorf("%+v", e)
+	}
+	for c, want := range map[change]platform.EventKind{changeSuspend: platform.EventSuspend, changeResume: platform.EventResume, changeUser: platform.EventUserSwitched} {
+		m.changes <- c
+		if e := <-ev; e.Kind != want {
+			t.Errorf("%+v, want %s", e, want)
+		}
+	}
+	m.changes <- changeNetwork // nothing really changed
+	select {
+	case e := <-ev:
+		t.Errorf("an event without a change: %+v", e)
+	case <-time.After(3 * settle):
+	}
+	cancel()
+	for range ev { // the stream must end
+	}
+}
+
+func TestParseWifi(t *testing.T) {
+	b := make([]byte, 604)
+	binary.LittleEndian.PutUint32(b[520:], 4)
+	copy(b[524:], "Home")
+	binary.LittleEndian.PutUint32(b[588:], 1)
+	if name, secured := parseWifi(b); name != "Home" || secured == nil || !*secured {
+		t.Errorf("%q %v", name, secured)
+	}
+	binary.LittleEndian.PutUint32(b[520:], 400) // a length from outside must not be trusted
+	if name, _ := parseWifi(b); name != "" {
+		t.Errorf("%q", name)
+	}
+	if name, secured := parseWifi(b[:100]); name != "" || secured != nil {
+		t.Error("half an answer")
+	}
+}
