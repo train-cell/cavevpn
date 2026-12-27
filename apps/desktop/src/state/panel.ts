@@ -48,11 +48,18 @@ export interface PanelInput {
 
 const byId = <T, K extends keyof T>(items: readonly T[] | null, key: K, id: T[K] | null): T | null => (id === null ? null : (items?.find((item) => item[key] === id) ?? null));
 
+/** After an attempt that failed, "try again" means the same exit and not the usual one. */
+function attemptedExit(snapshot: Snapshot | null): string | null {
+  if (!snapshot) return null;
+  const failed = snapshot.operation?.result === "error" || snapshot.state === "BLOCKED" || snapshot.state === "ERROR";
+  return failed ? (snapshot.requestedExitId ?? snapshot.activeExitId) : null;
+}
+
 export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
   const exits = agent.exits.data ?? [];
   const snapshot: Snapshot | null = isConfirmed(agent) ? agent.snapshot : null;
   const tunnel = usesTunnel(profile);
-  const chosen = tunnel ? (byId(exits, "exitId", exitId) ?? (exitId === null ? defaultExit(exits, profile, now) : null)) : null;
+  const chosen = tunnel ? (byId(exits, "exitId", exitId) ?? (exitId === null ? (byId(exits, "exitId", attemptedExit(snapshot)) ?? defaultExit(exits, profile, now)) : null)) : null;
   const activeProfile = snapshot ? byId(agent.profiles.data, "profileId", snapshot.activeProfileId) : null;
   const base: Panel = {
     kind: "ready",
@@ -111,7 +118,9 @@ export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
   const filtersOn = snapshot.state === "LOCAL_FILTERS";
   if (profile && !tunnel) return { ...base, kind: "filters", main: { action: filtersOn ? "disable-filters" : "enable-filters", enabled: true } };
   const others: ActionId[] = filtersOn ? ["disable-filters"] : [];
-  if (exits.length === 0) return { ...base, kind: "empty", main: { action: "add-exit", enabled: agent.exits.data !== null }, others: filtersOn ? others : ["enable-filters"] };
+  // An unread list is not an empty one.
+  if (agent.exits.data === null) return { ...base, main: { action: "connect", enabled: false }, others };
+  if (exits.length === 0) return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : ["enable-filters"] };
   if (!profile || !chosen) return { ...base, kind: "choose", main: { action: "choose-exit", enabled: true }, others };
   const unverified = profile.blockWithoutExitIp === true && chosen.exitIpStatus === "not-configured";
   return { ...base, main: { action: unverified ? "connect-unverified" : "connect", enabled: base.mismatches.length === 0 }, others };

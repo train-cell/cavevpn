@@ -6,7 +6,7 @@ import { SCENES, at, demoExits, demoProfiles } from "../../src/demo/data";
 import { factsOf } from "../../src/state/facts";
 import { panelOf, type Panel } from "../../src/state/panel";
 import { statusOf } from "../../src/state/status";
-import { carryingExit, neverAnswered } from "../../src/state/connection";
+import { carryingExit, defaultProfile, neverAnswered } from "../../src/state/connection";
 import { loaded, stateWith } from "./helpers";
 
 const profile = (id: string) => demoProfiles().find((p) => p.profileId === id)!;
@@ -35,6 +35,18 @@ describe("the connection panel", () => {
     const exits = demoExits().map((e) => ({ ...e, rank: null }));
     const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(exits) }), profile: { ...profile("prof-exit"), preferredExitId: null }, exitId: null, now: DEMO_START });
     expect([p.kind, p.main.action, p.chosen]).toEqual(["choose", "choose-exit", null]);
+  });
+  it("does not call an unread list empty", () => {
+    const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded<Exit[]>(null) }), profile: profile("prof-exit"), exitId: null, now: DEMO_START });
+    expect([p.kind, p.main]).toEqual(["ready", { action: "connect", enabled: false }]);
+  });
+  it("speaks about an exit first when the person has not chosen anything", () => {
+    expect(defaultProfile({ profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), snapshot: SCENES.OFF() }, null, DEMO_START)?.profileId).toBe("prof-exit");
+    expect(defaultProfile({ profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), snapshot: SCENES.OFF() }, "prof-local", DEMO_START)?.profileId).toBe("prof-local");
+  });
+  it("tries the same exit again after a failed attempt", () => {
+    expect(panel(SCENES.silent()).chosen?.exitId).toBe("exit-new");
+    expect(panel(SCENES.silent(), { exitId: "exit-sto" }).chosen?.exitId).toBe("exit-sto");
   });
   it("says that the system asks for permission, and lets the person cancel", () => {
     const p = panel(SCENES.permission());
