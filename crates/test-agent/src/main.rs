@@ -470,7 +470,7 @@ async fn main() -> std::io::Result<()> {
     };
     let agent = Arc::new(Agent {
         world: Mutex::new(World::new(state.as_deref().unwrap_or("OFF"))),
-        pushes: broadcast::channel(4096).0,
+        pushes: broadcast::channel(16 * 1024).0,
         tick: Notify::new(),
     });
     tokio::spawn(agent.clone().obey());
