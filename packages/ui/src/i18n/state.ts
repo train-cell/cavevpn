@@ -1,4 +1,5 @@
 import type { ApiError, Snapshot } from "@cavevpn/contracts";
+import { moreReasons } from "./reasons";
 import type { Lang } from "./translate";
 
 export type ConnectionState = Snapshot["state"];
@@ -91,19 +92,16 @@ const REASONS: Record<Lang, Record<ErrorCode, ReasonText> & Record<string, Reaso
   },
 };
 
-export function hasReason(code: string): boolean {
-  return code in REASONS.en;
-}
+Object.assign(REASONS.el, moreReasons("el"));
+Object.assign(REASONS.en, moreReasons("en"));
 
-/** More codes, for example those that explain a state. Later calls win. */
-export function addReasons(lang: Lang, more: Record<string, ReasonText>): void {
-  Object.assign(REASONS[lang], more);
+export function hasReason(code: string): boolean {
+  return Object.hasOwn(REASONS.en, code);
 }
 
 /** An unknown code still gives a sentence and shows the code, so it can be looked up. */
 export function reasonText(code: string, lang: Lang): ReasonText {
-  const known = REASONS[lang][code];
-  if (known) return known;
+  if (hasReason(code)) return REASONS[lang][code]!;
   return lang === "el"
     ? { title: "Η υπηρεσία ανέφερε έναν λόγο που δεν γνωρίζω", next: `Κωδικός ${code}. Ενημέρωσε την εφαρμογή ή αναζήτησε τον κωδικό στη βοήθεια.` }
     : { title: "The service gave a reason this app does not know", next: `Code ${code}. Update the app, or look the code up in Help.` };
