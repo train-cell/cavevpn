@@ -9,7 +9,8 @@ export type { Locator, Page };
 /** The height of the demo banner, which a release does not have. */
 export const BANNER = 32;
 
-type Query = Record<string, string | number | true | undefined>;
+/** `null` leaves a default out. */
+type Query = Record<string, string | number | true | null>;
 
 export class Cave {
   readonly problems: string[] = [];
@@ -37,7 +38,11 @@ export class Cave {
 
   /** Opens the demo with a stopped clock. A page name goes behind the `#`. */
   async open(query: Query = {}, view = ""): Promise<void> {
-    const all = new URLSearchParams({ freeze: "", motion: "off", ...Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, v === true ? "" : String(v)])) });
+    const all = new URLSearchParams(
+      Object.entries({ freeze: true, motion: "off", ...query } as Query)
+        .filter(([, value]) => value !== null)
+        .map(([name, value]) => [name, value === true ? "" : String(value)]),
+    );
     await this.page.goto(`/?${all.toString()}${view ? `#/${view}` : ""}`);
     await this.page.locator(".app").waitFor();
     await this.page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -62,6 +67,13 @@ export class Cave {
     return this.page.locator(".places [data-row]").filter({ hasText: name });
   }
 
+  /** Chooses an exit the way a person does who knows its name. */
+  async pick(name: string): Promise<void> {
+    await this.search.fill(name);
+    await this.row(name).first().click();
+    await this.search.fill("");
+  }
+
   /** Commands that the window sent, without the reading ones. */
   async sent(): Promise<{ command: Command; payload: unknown }[]> {
     const all = await this.page.evaluate(() => window.caveDemo!.agent.log.map((entry) => ({ command: entry.command, payload: entry.payload })));
@@ -82,13 +94,13 @@ export class Cave {
   }
   /** The map has drawn and rests. */
   async mapReady(): Promise<void> {
-    await expect(this.page.getByTestId("map")).toHaveAttribute("data-status", /globe|flat/, { timeout: 15_000 });
-    await this.page.waitForFunction(async () => {
-      const frames = (): number => [...window.caveDemo!.maps].reduce((sum, map) => sum + map.frames, 0);
-      const before = frames();
-      await new Promise((done) => setTimeout(done, 250));
-      return before > 0 && frames() === before;
+    await this.page.waitForFunction(() => {
+      const { maps, index } = window.caveDemo!;
+      return maps.size > 0 && index.hasCities && [...maps].every((map) => map.settled);
     }, undefined, { timeout: 15_000 });
+    // One more turn of the page, so that what arrived last is drawn as well.
+    await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await this.page.waitForFunction(() => [...window.caveDemo!.maps].every((map) => map.settled));
   }
   async picture(target: Page | Locator, name: string, options: { fullPage?: boolean; mask?: Locator[]; maxDiffPixelRatio?: number } = {}): Promise<void> {
     this.picturing = true;

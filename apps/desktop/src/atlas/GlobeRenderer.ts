@@ -297,6 +297,7 @@ export class GlobeRenderer {
     this.relief.dispose();
     this.scene.clear();
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    // A context that is already gone cannot be given back.
+    if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();
   }
 }
