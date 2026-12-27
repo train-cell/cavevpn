@@ -6,6 +6,7 @@ import { texts } from "../lib/text";
 import { LocationExplorer, MeasureButton } from "../places/LocationExplorer";
 import { PlaceCard } from "../places/PlaceCard";
 import { viewFromHash, type View } from "../state/ui";
+import { watchLaterInstall } from "../state/updates";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { useDocumentLook, useWidth } from "./look";
 import { MapView } from "./MapView";
@@ -66,6 +67,7 @@ export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
   const firstRun = useAgent((s) => s.link === "ready" && s.service.data?.preferences.onboardingDone === false);
   useDocumentLook();
   useTray();
+  useEffect(() => watchLaterInstall(app), [app]);
   useShortcuts();
 
   // The first run opens once, and only when the service says it is the first.

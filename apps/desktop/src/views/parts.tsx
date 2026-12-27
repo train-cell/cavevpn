@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowRight, Copy } from "lucide-react";
 import type { ApiError, ChangePreview, RequestOf } from "@cavevpn/contracts";
-import { Alert, Badge, Button, IconButton, Modal, Skeleton, reasonText, useToast, type Lang } from "@cavevpn/ui";
+import { Alert, Badge, Button, IconButton, Modal, Skeleton, hasReason, reasonText, useToast, type Lang } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatTime } from "../lib/format";
@@ -72,7 +72,10 @@ export function Problem({ code, onRetry, children }: { code: string; onRetry?: (
 /** Shows the last problem of a named action and nothing when there is none. */
 export function FailureOf({ name }: { name: string }): ReactElement | null {
   const failure = useFailure(name);
-  return failure ? <Problem code={failure.reasonCode} /> : null;
+  if (!failure) return null;
+  // A refused update says exactly what did not fit.
+  const exact = failure.reasonCode === "UPDATE_REJECTED" ? failure.safeParams?.["reason"] : null;
+  return <Problem code={typeof exact === "string" && hasReason(exact) ? exact : failure.reasonCode} />;
 }
 
 export function Group({ title, text, actions, wide = false, children }: { title: string; text?: ReactNode; actions?: ReactNode; /** For tables, which need the whole line. */ wide?: boolean; children: ReactNode }): ReactElement {

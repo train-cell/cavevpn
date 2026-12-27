@@ -1,3 +1,4 @@
+import type { LaterInstall } from "./updates";
 import type { Preferences } from "@cavevpn/contracts";
 import type { Lang, ThemeName } from "@cavevpn/ui";
 import { isRecord, isString, keep, kept } from "../lib/keep";
@@ -32,6 +33,8 @@ export interface UiState {
   /** Last known preferences, so the window looks right before the agent answers. */
   look: Look;
   recents: readonly string[];
+  /** An installation that waits until the person disconnects. It lasts as long as the window. */
+  later: LaterInstall | null;
 }
 
 export interface Look {
@@ -66,6 +69,7 @@ export function createUi(): Store<UiState> {
     mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
     recents: kept("recents", isIdList) ?? [],
+    later: null,
   });
   let before = store.get();
   store.subscribe(() => {

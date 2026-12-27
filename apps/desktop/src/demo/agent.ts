@@ -1,7 +1,7 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import type { DemoClock } from "./clock";
-import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type SceneName } from "./data";
+import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -18,6 +18,8 @@ export interface DemoOptions {
   recovery: boolean;
   /** What the file picker gives back. */
   file: "good" | "problems" | "duplicate" | "cancel";
+  /** What the build can do about new versions. */
+  updates: UpdateMode;
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
@@ -47,7 +49,7 @@ export class DemoAgent implements Bridge {
   private filters = demoFilters();
   private preferences: Preferences;
   private rules = demoRules();
-  private updates = demoUpdates();
+  private updates: UpdateStatus[];
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
   private binding: ResponseOf<"gateway.inspect">["binding"];
@@ -64,6 +66,7 @@ export class DemoAgent implements Bridge {
     this.link = options.link;
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
+    this.updates = demoUpdates(options.updates);
     this.preferences = { ...demoPreferences(), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
     this.stored = options.history || options.stored;
     this.binding =
@@ -237,6 +240,17 @@ export class DemoAgent implements Bridge {
     return { operationId: operation.operationId, operation };
   }
 
+  /** Says at once that the work has begun. The result comes as an event, as in the real service. */
+  private update(channel: UpdateStatus["channel"], now: UpdateStatus["state"], then: Partial<UpdateStatus>): UpdateStatus {
+    const put = (change: Partial<UpdateStatus>): UpdateStatus => {
+      const next = { ...this.updates.find((u) => u.channel === channel)!, reasonCode: null, ...change };
+      this.updates = this.updates.map((u) => (u.channel === channel ? next : u));
+      return next;
+    };
+    this.clock.after(700, () => this.emit("updates.changed", put(then)));
+    return put({ state: now });
+  }
+
   private done(type: Operation["type"]): { operationId: string; operation: Operation } {
     const operation: Operation = { ...this.operation(type), stage: "done", result: "ok" };
     return { operationId: operation.operationId, operation };
@@ -375,13 +389,14 @@ export class DemoAgent implements Bridge {
       if (path === "/v1/status") return { status: 200, body: { revision: 7 } };
       return { status: 200, body: {} };
     },
-    "updates.check": ({ channel }) => {
-      const next = { ...this.updates.find((u) => u.channel === channel)!, state: "available", availableVersion: "0.2.0", lastCheckedAt: at(0), sourceUrl: "https://github.com/train-cell/cave-vpn/releases" } as const;
-      this.updates = this.updates.map((u) => (u.channel === channel ? next : u));
-      return next;
+    "updates.check": ({ channel }) => this.update(channel, "checking", { state: "available", availableVersion: "0.2.0", lastCheckedAt: at(0), sourceUrl: "https://example.org/cavevpn/stable" }),
+    "updates.verify": ({ channel }) => this.update(channel, "verifying", { state: "ready", signatureOk: true }),
+    "updates.install": ({ channel, allowDisconnect }) => {
+      const update = this.updates.find((u) => u.channel === channel)!;
+      if (update.requiresDisconnect && !allowDisconnect && this.snapshot.state !== "OFF") throw new AgentError({ ...apiError("BUSY"), safeParams: { reason: "ACTIVE_CONNECTION" }, nextAction: "choose-time" });
+      this.update(channel, "installing", { state: "idle", currentVersion: update.availableVersion ?? update.currentVersion, availableVersion: null, signatureOk: null });
+      return this.done("update-install");
     },
-    "updates.verify": ({ channel }) => ({ ...this.updates.find((u) => u.channel === channel)!, state: "ready", availableVersion: "0.2.0", signatureOk: true }),
-    "updates.install": () => this.done("update-install"),
     "exits.deviceKey": () => ({ handle: "key-demo", publicKey: "DEMO0000000000000000000000000000000000000000=", fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
     "exits.save": ({ label, locationId, locationKind, costNote, replaceExitId }) => {
       const old = this.exits.find((e) => e.exitId === replaceExitId);

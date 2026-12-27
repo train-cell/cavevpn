@@ -321,3 +321,69 @@ test("every page says honestly that the service is away", async ({ cave }) => {
     await expect(cave.page.getByRole("switch", { checked: true }), page).toHaveCount(0);
   }
 });
+
+test.describe("updates", () => {
+  const service = (cave: import("../../apps/desktop/e2e/harness").Cave) => cave.page.getByTestId("update-service");
+
+  test("an installation that would interrupt the connection is a choice, and waiting changes nothing now", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", updates: "ready" }, "settings");
+    await service(cave).getByRole("button", { name: "Install" }).click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog.getByRole("radio", { name: /Install when I disconnect/ })).toBeChecked();
+    // The active profile of the demo lets traffic go on, so the sentence says that.
+    await expect(dialog).toContainText("Traffic leaves without the VPN, with your usual IP");
+    await dialog.getByRole("button", { name: "OK" }).click();
+    await expect(service(cave)).toContainText("will be installed as soon as you disconnect");
+    expect(await cave.commands()).toEqual([]);
+    await cave.page.evaluate(() => (window.location.hash = "#/map"));
+    await cave.main.click();
+    await cave.advance(5000);
+    await expect(cave.status).toContainText("VPN is off");
+    await expect.poll(async () => (await cave.sent()).at(-1)).toEqual({ command: "updates.install", payload: { channel: "service", version: "0.2.0", allowDisconnect: false } });
+  });
+
+  test("installing now is said and sent as what it is", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", updates: "ready" }, "settings");
+    await service(cave).getByRole("button", { name: "Install" }).click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.locator('input[value="now"]').check({ force: true });
+    await dialog.getByRole("button", { name: "Install" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await cave.sent()).toEqual([{ command: "updates.install", payload: { channel: "service", version: "0.2.0", allowDisconnect: true } }]);
+  });
+
+  test("the person can take the wish back", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", updates: "ready" }, "settings");
+    await service(cave).getByRole("button", { name: "Install" }).click();
+    await cave.page.getByRole("dialog").getByRole("button", { name: "OK" }).click();
+    await service(cave).getByRole("button", { name: "Do not install it" }).click();
+    await expect(service(cave).getByRole("button", { name: "Install" })).toBeVisible();
+  });
+
+  test("a check says that it runs, and its result arrives on its own", async ({ cave }) => {
+    await cave.open({ lang: "en", updates: "idle" }, "settings");
+    const atlas = cave.page.getByTestId("update-atlas");
+    await atlas.getByRole("button", { name: "Check now" }).click();
+    await expect(atlas).toContainText("Checking…");
+    await expect(atlas.getByRole("button")).toHaveCount(0);
+    await cave.advance(1000);
+    await expect(atlas).toContainText("0.2.0 is available");
+    await atlas.getByRole("button", { name: "Download and check" }).click();
+    await expect(atlas).toContainText("Downloading and checking the signature…");
+    await cave.advance(1000);
+    await expect(atlas.getByRole("button", { name: "Install" })).toBeVisible();
+  });
+
+  test("a build without a key, and a system that updates by itself, say so and offer no button", async ({ cave }) => {
+    await cave.open({ lang: "en", updates: "nokey" }, "settings");
+    const section = cave.page.getByRole("region", { name: "Updates" });
+    await expect(section).toContainText("This build does not update itself");
+    await expect(section.getByRole("button")).toHaveCount(0);
+    await expect(section.getByRole("switch")).toHaveCount(0);
+    await expect(section.getByRole("alert")).toHaveCount(0);
+    await expect(section.locator('[data-tone="bad"], .cv-badge--bad')).toHaveCount(0);
+    await cave.open({ lang: "en", updates: "system" }, "settings");
+    await expect(section).toContainText("The package manager of your computer installed it");
+    await expect(section.getByRole("button")).toHaveCount(0);
+  });
+});
