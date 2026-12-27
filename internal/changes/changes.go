@@ -70,6 +70,14 @@ type State struct {
 	SettledAt   *time.Time `json:"settledAt"`
 }
 
+// By is who asks for a change.
+type By struct {
+	Role  string
+	Login string // empty on the console
+	// Fresh means that the password was given a moment ago.
+	Fresh bool
+}
+
 // Service runs changes.
 type Service struct {
 	Store   *gatewaystore.Store
@@ -78,6 +86,21 @@ type Service struct {
 	Changed func()
 
 	settle sync.Mutex // the event and the answer to a request may arrive together
+
+	mu     sync.Mutex
+	flying string // the change this process is handing to the helper right now
+}
+
+func (s *Service) fly(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flying = id
+}
+
+func (s *Service) isFlying(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flying == id
 }
 
 func (s *Service) changed() {
@@ -105,7 +128,7 @@ var contractKind = map[string]string{
 
 // Preview works out what a request would do, lets the machine test it and
 // keeps it for a few minutes. Nothing changes.
-func (s *Service) Preview(ctx context.Context, base uint64, r Request) (Preview, error) {
+func (s *Service) Preview(ctx context.Context, by By, base uint64, r Request) (Preview, error) {
 	st, err := s.state(ctx)
 	if err != nil {
 		return Preview{}, err
@@ -124,7 +147,7 @@ func (s *Service) Preview(ctx context.Context, base uint64, r Request) (Preview,
 			kind = "filters"
 		}
 	}
-	return s.keep(ctx, st, kind, next, n)
+	return s.keep(ctx, by, st, kind, next, n, nil)
 }
 
 func (s *Service) state(ctx context.Context) (state, error) {
@@ -140,7 +163,7 @@ func (s *Service) state(ctx context.Context) (state, error) {
 	return st, translate(err)
 }
 
-func (s *Service) keep(ctx context.Context, st state, kind string, next netstate.Policy, n names) (Preview, error) {
+func (s *Service) keep(ctx context.Context, by By, st state, kind string, next netstate.Policy, n names, notes []string) (Preview, error) {
 	if err := s.Helper.Check(ctx, next); err != nil {
 		return Preview{}, err
 	}
@@ -169,7 +192,7 @@ func (s *Service) keep(ctx context.Context, st state, kind string, next netstate
 		}
 	}
 	p.NeedsConfirmation = nethelper.NeedsConfirmation(st.policy, next, peers)
-	p.Warnings = warnings(st.policy, next, p)
+	p.Warnings = append(warnings(st.policy, next, p), notes...)
 	preview, err := json.Marshal(p)
 	if err != nil {
 		return p, err
@@ -179,7 +202,7 @@ func (s *Service) keep(ctx context.Context, st state, kind string, next netstate
 		return p, err
 	}
 	return p, translate(s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
-		return t.AddOperation(gatewaystore.Operation{ID: p.ChangeID, Kind: kind, BaseRevision: p.BaseRevision, Policy: next, Preview: preview, Names: extra, CreatedAt: st.now, ExpiresAt: p.ExpiresAt})
+		return t.AddOperation(gatewaystore.Operation{ID: p.ChangeID, Kind: kind, Login: by.Login, BaseRevision: p.BaseRevision, Policy: next, Preview: preview, Names: extra, CreatedAt: st.now, ExpiresAt: p.ExpiresAt})
 	}))
 }
 
@@ -296,9 +319,9 @@ func (s *Service) view(ctx context.Context, o gatewaystore.Operation) (State, er
 	return st, nil
 }
 
-// Apply carries out a preview once. fresh tells whether the password was given
-// a moment ago.
-func (s *Service) Apply(ctx context.Context, id string, fresh bool, role string) (State, error) {
+// Apply carries out a preview once, for the sign-in that saw it. Whoever signs
+// in again looks at a new preview first.
+func (s *Service) Apply(ctx context.Context, by By, id string) (State, error) {
 	var o gatewaystore.Operation
 	var p Preview
 	err := s.Store.Do(ctx, func(t *gatewaystore.Tx) (err error) {
@@ -311,9 +334,9 @@ func (s *Service) Apply(ctx context.Context, id string, fresh bool, role string)
 		switch {
 		case o.Stage != gatewaystore.Previewed:
 			return refuse("CONFLICT", "change-used")
-		case !t.Now().Before(o.ExpiresAt):
+		case !t.Now().Before(o.ExpiresAt), o.Login != by.Login:
 			return refuse("CONFLICT", "preview-expired")
-		case p.Critical() && !fresh:
+		case p.Critical() && !by.Fresh:
 			return refuse("PERMISSION_DENIED", "password-again")
 		}
 		active, err := t.ActivePolicy()
@@ -337,12 +360,14 @@ func (s *Service) Apply(ctx context.Context, id string, fresh bool, role string)
 	s.changed()
 	// Whoever asked may leave. The change still has to end properly.
 	ctx = context.WithoutCancel(ctx)
+	s.fly(id)
+	defer s.fly("")
 	wait := time.Duration(0)
 	if p.NeedsConfirmation {
 		wait = ConfirmWithin
 	}
 	if _, err := s.Helper.Apply(ctx, nethelper.ApplyArgs{ChangeID: id, Policy: o.Policy, ConfirmWithin: wait}); err != nil {
-		if serr := s.failed(ctx, id, role, err); serr != nil {
+		if serr := s.failed(ctx, id, by.Role, err); serr != nil {
 			return State{}, serr
 		}
 		return State{}, err
@@ -354,7 +379,7 @@ func (s *Service) Apply(ctx context.Context, id string, fresh bool, role string)
 		return s.Get(ctx, id)
 	}
 	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
-		if err := t.Audit(gatewaystore.Event{Type: "change.applied", Role: role, Result: "waiting", Revision: &o.Policy.Revision}); err != nil {
+		if err := t.Audit(gatewaystore.Event{Type: "change.applied", Role: by.Role, Result: "waiting", Revision: &o.Policy.Revision}); err != nil {
 			return err
 		}
 		return t.Advance(id, []string{gatewaystore.Applying}, gatewaystore.Waiting, "")
@@ -425,12 +450,19 @@ func (s *Service) Confirm(ctx context.Context, id string, opened time.Time) (Sta
 
 // Rollback goes back now.
 func (s *Service) Rollback(ctx context.Context, id string) (State, error) {
+	st, err := s.Get(ctx, id)
+	if err != nil || st.Stage == gatewaystore.RolledBack {
+		return st, err
+	}
+	if st.Stage != gatewaystore.Waiting {
+		return st, refuse("CONFLICT", "change-over")
+	}
 	settled, err := s.Helper.Rollback(ctx, id)
 	if err != nil {
-		return State{}, err
+		return st, err
 	}
 	if err := s.Settled(ctx, settled, ""); err != nil {
-		return State{}, err
+		return st, err
 	}
 	return s.Get(ctx, id)
 }
@@ -562,6 +594,7 @@ func (s *Service) Adopt(ctx context.Context) error {
 			})
 		case st.LastSettled != nil && st.LastSettled.ChangeID == open.ID:
 			err = s.Settled(ctx, *st.LastSettled, "")
+		case s.isFlying(open.ID): // on its way
 		default: // the helper never heard of it
 			err = s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
 				return t.Advance(open.ID, []string{gatewaystore.Applying, gatewaystore.Waiting}, gatewaystore.Failed, "AGENT_UNREACHABLE")
@@ -617,13 +650,46 @@ func (s *Service) Reopen(ctx context.Context, group, role string) error {
 	}))
 }
 
-// Replace previews a complete policy, for a restored backup.
-func (s *Service) Replace(ctx context.Context, p netstate.Policy) (Preview, error) {
+// Replace previews a complete policy, for a restored backup. What the machine
+// cannot do any more becomes stricter, never weaker: a profile whose exit is
+// missing gets no way out until the owner chooses one.
+func (s *Service) Replace(ctx context.Context, by By, p netstate.Policy) (Preview, error) {
 	st, err := s.state(ctx)
 	if err != nil {
 		return Preview{}, err
 	}
+	h, err := s.Helper.Status(ctx)
+	if err != nil {
+		return Preview{}, err
+	}
+	notes := []string{}
+	note := func(w string) {
+		if !slices.Contains(notes, w) {
+			notes = append(notes, w)
+		}
+	}
+	ready := func(c string) bool {
+		return slices.ContainsFunc(h.Filters, func(f nethelper.Filter) bool { return f.Category == c && f.State == "ready" })
+	}
 	p = p.Clone()
 	p.Revision = st.policy.Revision + 1
-	return s.keep(ctx, st, "profile", p, names{})
+	for i := range p.Profiles {
+		x := &p.Profiles[i]
+		had := len(x.Filters)
+		x.Filters = slices.DeleteFunc(x.Filters, func(c string) bool { return !ready(c) })
+		if len(x.Filters) < had {
+			note("filter-needs-download")
+		}
+		exit := x.Mode != netstate.ModeExit || slices.ContainsFunc(h.Exits, func(e netstate.Exit) bool { return e.ID == x.ExitID })
+		if !exit || x.Combined && len(x.Filters) < had {
+			x.Mode, x.ExitID, x.Combined = netstate.ModeDNSOnly, "", false
+			note("exit-missing")
+		}
+	}
+	had := len(p.Rules)
+	p.Rules = slices.DeleteFunc(p.Rules, func(r netstate.Rule) bool { return !netstate.LocalTarget(s.Host, r.Destination) })
+	if len(p.Rules) < had {
+		note("rule-for-another-network")
+	}
+	return s.keep(ctx, by, st, "profile", p.WithoutExpired(st.now), names{}, notes)
 }
