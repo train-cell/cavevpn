@@ -154,12 +154,13 @@ describe("search", () => {
     expect(a[0]!.match).toBe(1);
   });
 
-  it("puts the exits of a place before the place, and still finds the place without any", () => {
+  it("gives the place, then its exits, then longer names, and finds the place without any", () => {
     index.setExits([
       { exitId: "x-2", label: "Server", locationId: "city-gr-athens" },
       { exitId: "x-1", label: "Αθηναϊκός", locationId: null },
     ]);
-    expect(index.search("Αθηνα", "el").hits.slice(0, 2).map((h) => h.id)).toEqual(["x-2", "city-gr-athens"]);
+    expect(index.search("Αθηνα", "el").hits.slice(0, 3).map((h) => h.id)).toEqual(["city-gr-athens", "x-2", "x-1"]);
+    expect(first("Server")).toBe("x-2");
     expect(index.exitsIn("country-gr")).toEqual(["x-2"]);
     index.setExits([]);
     expect(first("Αθηνα")).toBe("city-gr-athens");
@@ -169,7 +170,7 @@ describe("search", () => {
   it("works with countries only, before the cities have loaded", () => {
     const early = new GeoIndex(countries);
     early.setExits([{ exitId: "x", label: "Server", locationId: "city-gr-athens" }]);
-    expect(early.search("Ελλαδα", "el").hits.map((h) => h.id)).toEqual(["x", "country-gr"]);
+    expect(early.search("Ελλαδα", "el").hits.map((h) => h.id)).toEqual(["country-gr", "x"]);
     expect(early.exitsIn("country-gr")).toEqual(["x"]);
     expect(early.pointOf("city-gr-athens")).toBeNull();
   });
