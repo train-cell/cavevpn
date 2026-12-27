@@ -1,15 +1,53 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cavevpn.local/contracts/v1/error.schema.json",
-  "title": "Error",
+  "title": "ApiError",
   "type": "object",
-  "required": ["schemaVersion", "reasonCode", "retryable"],
+  "required": [
+    "schemaVersion",
+    "reasonCode",
+    "retryable"
+  ],
   "properties": {
-    "schemaVersion": {"const": 1},
-    "reasonCode": {"enum": ["PERMISSION_DENIED", "POLICY_MANAGED", "AGENT_UNREACHABLE", "PROFILE_UNSUPPORTED", "STALE_REVISION", "NO_SAFE_EXIT", "DNS_UNAVAILABLE", "EXIT_MISMATCH", "VERIFIER_UNREACHABLE", "UPDATE_REJECTED", "RESTORE_CONFLICT", "STORAGE_FULL"]},
-    "safeParams": {"type": "object"},
-    "retryable": {"type": "boolean"},
-    "nextAction": {"type": ["string", "null"]}
+    "schemaVersion": {
+      "const": 1
+    },
+    "reasonCode": {
+      "enum": [
+        "PERMISSION_DENIED",
+        "POLICY_MANAGED",
+        "AGENT_UNREACHABLE",
+        "PROFILE_UNSUPPORTED",
+        "STALE_REVISION",
+        "NO_SAFE_EXIT",
+        "DNS_UNAVAILABLE",
+        "EXIT_MISMATCH",
+        "VERIFIER_UNREACHABLE",
+        "UPDATE_REJECTED",
+        "RESTORE_CONFLICT",
+        "STORAGE_FULL",
+        "INVALID_REQUEST",
+        "NOT_FOUND",
+        "CONFLICT",
+        "BUSY",
+        "TIMEOUT",
+        "SCHEMA_UNSUPPORTED",
+        "NOT_IMPLEMENTED",
+        "INTERNAL"
+      ]
+    },
+    "safeParams": {
+      "type": "object"
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "nextAction": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
   },
   "additionalProperties": false
 }

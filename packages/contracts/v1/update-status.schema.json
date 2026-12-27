@@ -3,14 +3,77 @@
   "$id": "https://cavevpn.local/contracts/v1/update-status.schema.json",
   "title": "UpdateStatus",
   "type": "object",
-  "required": ["channel", "currentVersion", "state"],
+  "required": [
+    "channel",
+    "currentVersion",
+    "state",
+    "availableVersion",
+    "signatureOk",
+    "reasonCode",
+    "sourceUrl",
+    "lastCheckedAt",
+    "requiresDisconnect"
+  ],
   "properties": {
-    "channel": {"enum": ["app", "service", "atlas", "filters"]},
-    "currentVersion": {"type": "string"},
-    "state": {"enum": ["idle", "checking", "available", "verifying", "installing", "rejected", "rolled-back"]},
-    "availableVersion": {"type": ["string", "null"]},
-    "signatureOk": {"type": ["boolean", "null"]},
-    "reason": {"type": ["string", "null"]}
+    "channel": {
+      "enum": [
+        "app",
+        "service",
+        "atlas",
+        "filters"
+      ]
+    },
+    "currentVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "state": {
+      "enum": [
+        "disabled",
+        "idle",
+        "checking",
+        "available",
+        "verifying",
+        "ready",
+        "installing",
+        "rejected",
+        "rolled-back"
+      ]
+    },
+    "availableVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signatureOk": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "reasonCode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sourceUrl": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "lastCheckedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "requiresDisconnect": {
+      "type": "boolean"
+    }
   },
   "additionalProperties": false
 }

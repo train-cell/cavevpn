@@ -1,11 +1,13 @@
 {
-  "category": "malware",
+  "category": "ads",
   "enabled": true,
   "listState": "bundled",
-  "source": "urlhaus-cc0-snapshot",
+  "source": "curated-permissive-ads-baseline",
   "license": "CC0-1.0",
   "version": "2026.12.28",
-  "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "ruleCount": 120,
-  "lastGoodFetch": "2026-12-28T09:00:00Z"
+  "hash": "example-hash",
+  "ruleCount": 123,
+  "lastGoodFetch": "2026-12-28T00:00:00Z",
+  "reasonCode": null,
+  "availableSources": []
 }

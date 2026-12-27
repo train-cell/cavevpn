@@ -3,16 +3,89 @@
   "$id": "https://cavevpn.local/contracts/v1/operation.schema.json",
   "title": "Operation",
   "type": "object",
-  "required": ["operationId", "type", "stage", "generation"],
+  "required": [
+    "operationId",
+    "type",
+    "stage",
+    "generation",
+    "startedAt",
+    "result"
+  ],
   "properties": {
-    "operationId": {"type": "string"},
-    "idempotencyKey": {"type": ["string", "null"]},
-    "type": {"enum": ["connect", "disconnect", "switch", "pause", "resume", "policy-apply", "policy-rollback", "filter-update", "update-install"]},
-    "revision": {"type": "integer"},
-    "stage": {"enum": ["PREFLIGHT", "PREPARING", "GUARDED", "TUNNELING", "VERIFYING", "COMMITTING", "MONITORING", "DISCONNECTING", "done", "failed", "cancelled"]},
-    "generation": {"type": "integer"},
-    "result": {"enum": ["ok", "error", "cancelled", "pending", "null"]},
-    "reasonCode": {"type": ["string", "null"]}
+    "operationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "type": {
+      "enum": [
+        "connect",
+        "disconnect",
+        "switch",
+        "pause",
+        "resume",
+        "cancel",
+        "policy-apply",
+        "policy-rollback",
+        "filter-update",
+        "gateway-enroll",
+        "update-install",
+        "recovery-restore"
+      ]
+    },
+    "stage": {
+      "enum": [
+        "PREFLIGHT",
+        "PREPARING",
+        "GUARDED",
+        "TUNNELING",
+        "VERIFYING",
+        "COMMITTING",
+        "MONITORING",
+        "DISCONNECTING",
+        "done",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "result": {
+      "enum": [
+        "ok",
+        "error",
+        "cancelled",
+        "pending"
+      ]
+    },
+    "finishedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "idempotencyKey": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reasonCode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
   },
   "additionalProperties": false
 }

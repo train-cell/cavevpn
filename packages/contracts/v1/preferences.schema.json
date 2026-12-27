@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/preferences.schema.json",
+  "title": "Preferences",
+  "type": "object",
+  "required": [
+    "language",
+    "theme",
+    "reducedMotion",
+    "launchAtLogin",
+    "closeToTray",
+    "historyEnabled",
+    "updateChecks",
+    "auditLog",
+    "homeLocationId",
+    "resolverId",
+    "exitIpVerifierUrl",
+    "onboardingDone",
+    "notifications"
+  ],
+  "properties": {
+    "language": {
+      "enum": [
+        "el",
+        "en",
+        "system"
+      ]
+    },
+    "theme": {
+      "enum": [
+        "dark",
+        "light",
+        "system",
+        "high-contrast"
+      ]
+    },
+    "reducedMotion": {
+      "enum": [
+        "system",
+        "on",
+        "off"
+      ]
+    },
+    "launchAtLogin": {
+      "type": "boolean"
+    },
+    "closeToTray": {
+      "type": "boolean"
+    },
+    "historyEnabled": {
+      "type": "boolean"
+    },
+    "updateChecks": {
+      "type": "boolean"
+    },
+    "auditLog": {
+      "type": "boolean"
+    },
+    "homeLocationId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "resolverId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "exitIpVerifierUrl": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "onboardingDone": {
+      "type": "boolean"
+    },
+    "notifications": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}

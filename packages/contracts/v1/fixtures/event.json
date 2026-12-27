@@ -7,16 +7,51 @@
   "event": "connection.state",
   "operationId": "op-test-0007",
   "data": {
+    "schemaVersion": 1,
+    "streamId": "stream-test",
+    "sequence": 83,
+    "revision": 19,
+    "generation": 7,
+    "state": "CHECKING",
     "desired": "DIRECT",
-    "observed": "CHECKING",
+    "activeProfileId": null,
+    "requestedProfileId": "prof-example",
     "activeExitId": null,
-    "requestedExitId": "exit-lab-01",
+    "requestedExitId": "exit-example",
     "checks": {
       "tunnel": "pass",
       "dns": "pending",
       "egressV4": "unknown",
       "egressV6": "unknown",
       "block": "pass"
-    }
+    },
+    "evidence": [
+      {
+        "check": "tunnel",
+        "status": "pass",
+        "checkedAt": "2026-12-29T10:00:00Z",
+        "expiresAt": "2026-12-29T10:01:30Z",
+        "reasonCode": null
+      }
+    ],
+    "exitIp": {
+      "status": "not-configured",
+      "checkedAt": null
+    },
+    "filtersActive": [
+      "ads",
+      "trackers"
+    ],
+    "operation": {
+      "operationId": "op-test-0007",
+      "type": "connect",
+      "stage": "VERIFYING",
+      "generation": 7,
+      "startedAt": "2026-12-29T10:00:00Z",
+      "result": "pending"
+    },
+    "reasonCode": null,
+    "pausedUntil": null,
+    "pendingConfirmation": null
   }
 }

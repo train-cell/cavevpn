@@ -3,26 +3,302 @@
   "$id": "https://cavevpn.local/contracts/v1/snapshot.schema.json",
   "title": "Snapshot",
   "type": "object",
-  "required": ["schemaVersion", "revision", "generation", "state", "checks"],
+  "required": [
+    "schemaVersion",
+    "streamId",
+    "sequence",
+    "revision",
+    "generation",
+    "state",
+    "desired",
+    "activeProfileId",
+    "requestedProfileId",
+    "activeExitId",
+    "requestedExitId",
+    "checks",
+    "evidence",
+    "exitIp",
+    "filtersActive",
+    "operation",
+    "reasonCode",
+    "pausedUntil",
+    "pendingConfirmation"
+  ],
   "properties": {
-    "schemaVersion": {"const": 1},
-    "revision": {"type": "integer"},
-    "generation": {"type": "integer"},
-    "state": {"enum": ["OFF", "LOCAL_FILTERS", "PAUSED", "RECOVERING", "DISCONNECTING", "CONNECTING", "CHECKING", "HOME_ACTIVE", "EXIT_ACTIVE", "DEGRADED", "BLOCKED", "ERROR"]},
-    "desired": {"enum": ["OFF", "LOCAL_FILTERS", "DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT"]},
-    "activeExitId": {"type": ["string", "null"]},
-    "requestedExitId": {"type": ["string", "null"]},
+    "schemaVersion": {
+      "const": 1
+    },
+    "streamId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "state": {
+      "enum": [
+        "OFF",
+        "LOCAL_FILTERS",
+        "PAUSED",
+        "RECOVERING",
+        "DISCONNECTING",
+        "CONNECTING",
+        "CHECKING",
+        "HOME_ACTIVE",
+        "EXIT_ACTIVE",
+        "DEGRADED",
+        "BLOCKED",
+        "ERROR"
+      ]
+    },
+    "desired": {
+      "enum": [
+        "OFF",
+        "LOCAL_FILTERS",
+        "DIRECT",
+        "HOME_GATEWAY",
+        "GATEWAY_EXIT"
+      ]
+    },
+    "activeProfileId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "requestedProfileId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "activeExitId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "requestedExitId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "checks": {
       "type": "object",
-      "required": ["tunnel", "dns", "egressV4", "egressV6", "block"],
+      "required": [
+        "tunnel",
+        "dns",
+        "egressV4",
+        "egressV6",
+        "block"
+      ],
       "properties": {
-        "tunnel": {"enum": ["pass", "fail", "pending", "unknown"]},
-        "dns": {"enum": ["pass", "fail", "pending", "unknown"]},
-        "egressV4": {"enum": ["pass", "fail", "unknown"]},
-        "egressV6": {"enum": ["pass", "fail", "unknown"]},
-        "block": {"enum": ["pass", "fail", "pending", "unknown"]}
+        "tunnel": {
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "unknown",
+            "unsupported"
+          ]
+        },
+        "dns": {
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "unknown",
+            "unsupported"
+          ]
+        },
+        "egressV4": {
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "unknown",
+            "unsupported"
+          ]
+        },
+        "egressV6": {
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "unknown",
+            "unsupported"
+          ]
+        },
+        "block": {
+          "enum": [
+            "pass",
+            "fail",
+            "pending",
+            "unknown",
+            "unsupported"
+          ]
+        }
       },
       "additionalProperties": false
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "check",
+          "status",
+          "checkedAt",
+          "expiresAt",
+          "reasonCode"
+        ],
+        "properties": {
+          "check": {
+            "enum": [
+              "tunnel",
+              "route",
+              "dns",
+              "egressV4",
+              "egressV6",
+              "block",
+              "exitIp"
+            ]
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "fail",
+              "pending",
+              "unknown",
+              "unsupported"
+            ]
+          },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reasonCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "exitIp": {
+      "type": "object",
+      "required": [
+        "status",
+        "checkedAt"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "not-configured",
+            "pending",
+            "verified",
+            "observed",
+            "stale",
+            "mismatch",
+            "unreachable"
+          ]
+        },
+        "checkedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    },
+    "filtersActive": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "ads",
+          "trackers",
+          "phishing",
+          "malware",
+          "personal"
+        ]
+      }
+    },
+    "operation": {
+      "anyOf": [
+        {
+          "$ref": "operation.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reasonCode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pausedUntil": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "pendingConfirmation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "changeId",
+            "expiresAt",
+            "remainingSeconds"
+          ],
+          "properties": {
+            "changeId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "remainingSeconds": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false

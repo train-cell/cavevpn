@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/exit-draft.schema.json",
+  "title": "ExitDraft",
+  "type": "object",
+  "required": [
+    "handle",
+    "expiresAt",
+    "suggestedLabel",
+    "kind",
+    "families",
+    "providesDns",
+    "supportedModes",
+    "hasPresharedKey",
+    "warnings",
+    "problems",
+    "duplicateOfExitId",
+    "expectedExitIpDeclared"
+  ],
+  "properties": {
+    "handle": {
+      "type": "string",
+      "minLength": 1
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "suggestedLabel": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "wireguard-profile",
+        "own-server",
+        "home-gateway"
+      ]
+    },
+    "families": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "ipv4",
+          "ipv6"
+        ]
+      }
+    },
+    "providesDns": {
+      "type": "boolean"
+    },
+    "supportedModes": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "DIRECT",
+          "HOME_GATEWAY",
+          "GATEWAY_EXIT"
+        ]
+      }
+    },
+    "hasPresharedKey": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "code",
+          "line"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "duplicateOfExitId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "expectedExitIpDeclared": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}

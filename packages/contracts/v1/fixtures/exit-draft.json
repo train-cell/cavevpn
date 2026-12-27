@@ -1,0 +1,20 @@
+{
+  "handle": "draft-one-time",
+  "expiresAt": "2026-12-29T10:15:00Z",
+  "suggestedLabel": "my-exit",
+  "kind": "wireguard-profile",
+  "families": [
+    "ipv4"
+  ],
+  "providesDns": true,
+  "supportedModes": [
+    "DIRECT"
+  ],
+  "hasPresharedKey": false,
+  "warnings": [
+    "NO_IPV6"
+  ],
+  "problems": [],
+  "duplicateOfExitId": null,
+  "expectedExitIpDeclared": false
+}

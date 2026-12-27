@@ -1,53 +1,3196 @@
 {
+  "schemaVersion": 1,
   "commands": [
-    {"command": "core.snapshot", "payload": "snapshot"},
-    {"command": "capabilities.get", "payload": "capabilities"},
-    {"command": "operations.get", "payload": "operation"},
-    {"command": "profiles.list", "payload": "profile"},
-    {"command": "exits.list", "payload": "exit"},
-    {"command": "favorites.set", "payload": "object"},
-    {"command": "preferences.patch", "payload": "object"},
-    {"command": "profiles.save", "payload": "profile"},
-    {"command": "profiles.clone", "payload": "profile"},
-    {"command": "profiles.remove", "payload": "object"},
-    {"command": "filters.list", "payload": "filter-category"},
-    {"command": "filters.setCategory", "payload": "filter-category"},
-    {"command": "filters.update", "payload": "filter-category"},
-    {"command": "resolver.setUpstream", "payload": "object"},
-    {"command": "exceptions.list", "payload": "exception"},
-    {"command": "exceptions.add", "payload": "exception"},
-    {"command": "exceptions.remove", "payload": "object"},
-    {"command": "gateway.inspect", "payload": "gateway-binding"},
-    {"command": "gateway.enroll", "payload": "gateway-binding"},
-    {"command": "gateway.confirm", "payload": "gateway-binding"},
-    {"command": "gateway.leave", "payload": "object"},
-    {"command": "gatewayAdmin.open", "payload": "object"},
-    {"command": "gatewayAdmin.close", "payload": "object"},
-    {"command": "gatewayAdmin.request", "payload": "object"},
-    {"command": "updates.check", "payload": "update-status"},
-    {"command": "updates.verify", "payload": "update-status"},
-    {"command": "updates.install", "payload": "update-status"},
-    {"command": "exits.inspect", "payload": "exit"},
-    {"command": "exits.save", "payload": "exit"},
-    {"command": "exits.remove", "payload": "object"},
-    {"command": "connection.connect", "payload": "profile"},
-    {"command": "connection.switch", "payload": "object"},
-    {"command": "connection.cancel", "payload": "object"},
-    {"command": "connection.disconnect", "payload": "object"},
-    {"command": "connection.pause", "payload": "object"},
-    {"command": "connection.resume", "payload": "object"},
-    {"command": "policy.preview", "payload": "object"},
-    {"command": "policy.apply", "payload": "object"},
-    {"command": "policy.confirm", "payload": "object"},
-    {"command": "policy.rollback", "payload": "object"},
-    {"command": "health.run", "payload": "object"},
-    {"command": "dns.explain", "payload": "object"},
-    {"command": "metrics.summary", "payload": "metric"},
-    {"command": "history.clear", "payload": "object"},
-    {"command": "diagnostics.preview", "payload": "object"},
-    {"command": "diagnostics.save", "payload": "object"},
-    {"command": "recovery.inspect", "payload": "object"},
-    {"command": "recovery.restore", "payload": "object"},
-    {"command": "service.status", "payload": "object"}
+    {
+      "command": "core.snapshot",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "subscribe": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "snapshot.schema.json"
+      },
+      "example": {
+        "request": {
+          "subscribe": true
+        },
+        "response": {
+          "schemaVersion": 1,
+          "streamId": "stream-test",
+          "sequence": 83,
+          "revision": 19,
+          "generation": 7,
+          "state": "CHECKING",
+          "desired": "DIRECT",
+          "activeProfileId": null,
+          "requestedProfileId": "prof-example",
+          "activeExitId": null,
+          "requestedExitId": "exit-example",
+          "checks": {
+            "tunnel": "pass",
+            "dns": "pending",
+            "egressV4": "unknown",
+            "egressV6": "unknown",
+            "block": "pass"
+          },
+          "evidence": [
+            {
+              "check": "tunnel",
+              "status": "pass",
+              "checkedAt": "2026-12-29T10:00:00Z",
+              "expiresAt": "2026-12-29T10:01:30Z",
+              "reasonCode": null
+            }
+          ],
+          "exitIp": {
+            "status": "not-configured",
+            "checkedAt": null
+          },
+          "filtersActive": [
+            "ads",
+            "trackers"
+          ],
+          "operation": {
+            "operationId": "op-test-0007",
+            "type": "connect",
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "result": "pending"
+          },
+          "reasonCode": null,
+          "pausedUntil": null,
+          "pendingConfirmation": null
+        }
+      }
+    },
+    {
+      "command": "capabilities.get",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "capabilities.schema.json"
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "schemaVersion": 1,
+          "platform": "lab",
+          "items": [
+            {
+              "name": "strict-killswitch",
+              "supported": true,
+              "configured": true,
+              "verified": true,
+              "lastCheckedAt": "2026-12-28T10:00:00Z",
+              "reasonCode": null,
+              "requirements": [
+                "nftables",
+                "wireguard"
+              ]
+            },
+            {
+              "name": "ipv6-egress",
+              "supported": true,
+              "configured": true,
+              "verified": false,
+              "lastCheckedAt": null,
+              "reasonCode": "VERIFIER_UNREACHABLE",
+              "requirements": [
+                "exit-ipv6"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "operations.get",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [
+          "operationId"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "operation.schema.json"
+      },
+      "example": {
+        "request": {
+          "operationId": "op-test-0007"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "idempotencyKey": "test-key-0007",
+          "type": "connect",
+          "revision": 19,
+          "stage": "VERIFYING",
+          "generation": 7,
+          "startedAt": "2026-12-29T10:00:00Z",
+          "finishedAt": null,
+          "result": "pending",
+          "reasonCode": null
+        }
+      }
+    },
+    {
+      "command": "profiles.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "profile.schema.json"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "items": [
+            {
+              "profileId": "prof-combined-01",
+              "displayName": "Συνδυασμένη προστασία",
+              "routingMode": "GATEWAY_EXIT",
+              "dnsPolicy": "gateway",
+              "failureMode": "strict",
+              "preferredExitId": "exit-example",
+              "allowedExitIds": [
+                "exit-example"
+              ],
+              "lanAccess": false,
+              "preset": "combined",
+              "revision": 3,
+              "autoConnect": {
+                "onLogin": false,
+                "onUntrustedWifi": false,
+                "trustedNetworkIds": [],
+                "onlyOnAcPower": false
+              },
+              "blockWithoutExitIp": false,
+              "gatewayId": null,
+              "managed": false
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "command": "exits.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "exit.schema.json"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "items": [
+            {
+              "exitId": "exit-example",
+              "label": "Ο server μου",
+              "kind": "own-server",
+              "locationId": "city-gr-athens",
+              "locationKind": "declared",
+              "transport": "wireguard",
+              "families": [
+                "ipv4",
+                "ipv6"
+              ],
+              "providesDns": true,
+              "enabled": true,
+              "favorite": true,
+              "health": "unknown",
+              "lastCheckedAt": null,
+              "rttMs": null,
+              "exitIpStatus": "not-configured",
+              "costNote": null,
+              "validUntil": null,
+              "usedByProfileIds": [
+                "prof-combined-01"
+              ]
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "command": "favorites.set",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "exitId",
+          "favorite"
+        ],
+        "properties": {
+          "exitId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "favorite": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "exitId": "exit-example",
+          "favorite": true
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "preferences.patch",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "language": {
+            "enum": [
+              "el",
+              "en",
+              "system"
+            ]
+          },
+          "theme": {
+            "enum": [
+              "dark",
+              "light",
+              "system",
+              "high-contrast"
+            ]
+          },
+          "reducedMotion": {
+            "enum": [
+              "system",
+              "on",
+              "off"
+            ]
+          },
+          "launchAtLogin": {
+            "type": "boolean"
+          },
+          "closeToTray": {
+            "type": "boolean"
+          },
+          "historyEnabled": {
+            "type": "boolean"
+          },
+          "updateChecks": {
+            "type": "boolean"
+          },
+          "auditLog": {
+            "type": "boolean"
+          },
+          "homeLocationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolverId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exitIpVerifierUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onboardingDone": {
+            "type": "boolean"
+          },
+          "notifications": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "preferences.schema.json"
+      },
+      "example": {
+        "request": {
+          "theme": "dark"
+        },
+        "response": {
+          "language": "system",
+          "theme": "system",
+          "reducedMotion": "system",
+          "launchAtLogin": false,
+          "closeToTray": true,
+          "historyEnabled": false,
+          "updateChecks": false,
+          "auditLog": true,
+          "homeLocationId": null,
+          "resolverId": null,
+          "exitIpVerifierUrl": null,
+          "onboardingDone": false,
+          "notifications": true
+        }
+      }
+    },
+    {
+      "command": "profiles.save",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "$ref": "profile.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "profile.schema.json"
+      },
+      "example": {
+        "request": {
+          "profile": {
+            "profileId": "prof-combined-01",
+            "displayName": "Συνδυασμένη προστασία",
+            "routingMode": "GATEWAY_EXIT",
+            "dnsPolicy": "gateway",
+            "failureMode": "strict",
+            "preferredExitId": "exit-example",
+            "allowedExitIds": [
+              "exit-example"
+            ],
+            "lanAccess": false,
+            "preset": "combined",
+            "revision": 3,
+            "autoConnect": {
+              "onLogin": false,
+              "onUntrustedWifi": false,
+              "trustedNetworkIds": [],
+              "onlyOnAcPower": false
+            },
+            "blockWithoutExitIp": false,
+            "gatewayId": null,
+            "managed": false
+          }
+        },
+        "response": {
+          "profileId": "prof-combined-01",
+          "displayName": "Συνδυασμένη προστασία",
+          "routingMode": "GATEWAY_EXIT",
+          "dnsPolicy": "gateway",
+          "failureMode": "strict",
+          "preferredExitId": "exit-example",
+          "allowedExitIds": [
+            "exit-example"
+          ],
+          "lanAccess": false,
+          "preset": "combined",
+          "revision": 3,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null,
+          "managed": false
+        }
+      }
+    },
+    {
+      "command": "profiles.clone",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "profileId",
+          "displayName"
+        ],
+        "properties": {
+          "profileId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "profile.schema.json"
+      },
+      "example": {
+        "request": {
+          "profileId": "prof-combined-01",
+          "displayName": "Αντίγραφο"
+        },
+        "response": {
+          "profileId": "prof-combined-01",
+          "displayName": "Συνδυασμένη προστασία",
+          "routingMode": "GATEWAY_EXIT",
+          "dnsPolicy": "gateway",
+          "failureMode": "strict",
+          "preferredExitId": "exit-example",
+          "allowedExitIds": [
+            "exit-example"
+          ],
+          "lanAccess": false,
+          "preset": "combined",
+          "revision": 3,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null,
+          "managed": false
+        }
+      }
+    },
+    {
+      "command": "profiles.remove",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "profileId"
+        ],
+        "properties": {
+          "profileId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "profileId": "prof-combined-01"
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "filters.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "categories",
+          "resolverId",
+          "answeredBy",
+          "providers"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "filter-category.schema.json"
+            }
+          },
+          "resolverId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "answeredBy": {
+            "enum": [
+              "system",
+              "local",
+              "gateway",
+              "tunnel"
+            ]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "resolverId",
+                "name",
+                "policyUrl",
+                "sees"
+              ],
+              "properties": {
+                "resolverId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string"
+                },
+                "policyUrl": {
+                  "type": "string"
+                },
+                "sees": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "categories": [
+            {
+              "category": "ads",
+              "enabled": true,
+              "listState": "bundled",
+              "source": "curated-permissive-ads-baseline",
+              "license": "CC0-1.0",
+              "version": "2026.12.28",
+              "hash": "example-hash",
+              "ruleCount": 123,
+              "lastGoodFetch": "2026-12-28T00:00:00Z",
+              "reasonCode": null,
+              "availableSources": []
+            }
+          ],
+          "resolverId": null,
+          "answeredBy": "system",
+          "providers": [
+            {
+              "resolverId": "quad9",
+              "name": "Quad9",
+              "policyUrl": "https://quad9.net/privacy/policy/",
+              "sees": [
+                "queries",
+                "exit-ip"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "filters.setCategory",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "category",
+          "enabled"
+        ],
+        "properties": {
+          "category": {
+            "enum": [
+              "ads",
+              "trackers",
+              "phishing",
+              "malware",
+              "personal"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "filter-category.schema.json"
+      },
+      "example": {
+        "request": {
+          "category": "ads",
+          "enabled": true
+        },
+        "response": {
+          "category": "ads",
+          "enabled": true,
+          "listState": "bundled",
+          "source": "curated-permissive-ads-baseline",
+          "license": "CC0-1.0",
+          "version": "2026.12.28",
+          "hash": "example-hash",
+          "ruleCount": 123,
+          "lastGoodFetch": "2026-12-28T00:00:00Z",
+          "reasonCode": null,
+          "availableSources": []
+        }
+      }
+    },
+    {
+      "command": "filters.update",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "category",
+          "sourceId"
+        ],
+        "properties": {
+          "category": {
+            "enum": [
+              "ads",
+              "trackers",
+              "phishing",
+              "malware",
+              "personal"
+            ]
+          },
+          "sourceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "category": "ads",
+          "sourceId": "stevenblack-base"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "resolver.setUpstream",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "resolverId"
+        ],
+        "properties": {
+          "resolverId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "resolverId": "quad9"
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "exceptions.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "exception.schema.json"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "items": [
+            {
+              "id": "exc-1",
+              "domain": "example.com",
+              "includeSubdomains": true,
+              "categories": [
+                "ads"
+              ],
+              "createdAt": "2026-12-29T10:00:00Z",
+              "expiresAt": "2026-12-29T10:15:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "exceptions.add",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "domain",
+          "includeSubdomains",
+          "categories",
+          "minutes"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1
+          },
+          "includeSubdomains": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "ads",
+                "trackers"
+              ]
+            }
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "exception.schema.json"
+      },
+      "example": {
+        "request": {
+          "domain": "example.com",
+          "includeSubdomains": true,
+          "categories": [
+            "ads"
+          ],
+          "minutes": 15
+        },
+        "response": {
+          "id": "exc-1",
+          "domain": "example.com",
+          "includeSubdomains": true,
+          "categories": [
+            "ads"
+          ],
+          "createdAt": "2026-12-29T10:00:00Z",
+          "expiresAt": "2026-12-29T10:15:00Z"
+        }
+      }
+    },
+    {
+      "command": "exceptions.remove",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "id": "exc-1"
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "gateway.inspect",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "invite": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "binding",
+          "offer"
+        ],
+        "properties": {
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "gateway-binding.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "gatewayId",
+                  "label",
+                  "gatewayFingerprint",
+                  "expiresAt"
+                ],
+                "properties": {
+                  "gatewayId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "gatewayFingerprint": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "binding": {
+            "gatewayId": "gw-1",
+            "label": "Σπίτι",
+            "status": "pending",
+            "gatewayFingerprint": "AA11-BB22-CC33",
+            "devicePublicKey": "synthetic-public-key",
+            "deviceFingerprint": "DD44-EE55-FF66",
+            "peerAddresses": [
+              "10.77.100.2"
+            ],
+            "expiresAt": "2026-12-29T10:15:00Z",
+            "group": null
+          },
+          "offer": null
+        }
+      }
+    },
+    {
+      "command": "gateway.enroll",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "invite",
+          "label"
+        ],
+        "properties": {
+          "invite": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "gateway-binding.schema.json"
+      },
+      "example": {
+        "request": {
+          "invite": "public-invite",
+          "label": "Σπίτι"
+        },
+        "response": {
+          "gatewayId": "gw-1",
+          "label": "Σπίτι",
+          "status": "pending",
+          "gatewayFingerprint": "AA11-BB22-CC33",
+          "devicePublicKey": "synthetic-public-key",
+          "deviceFingerprint": "DD44-EE55-FF66",
+          "peerAddresses": [
+            "10.77.100.2"
+          ],
+          "expiresAt": "2026-12-29T10:15:00Z",
+          "group": null
+        }
+      }
+    },
+    {
+      "command": "gateway.confirm",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "gatewayId",
+          "gatewayFingerprint"
+        ],
+        "properties": {
+          "gatewayId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gatewayFingerprint": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "gateway-binding.schema.json"
+      },
+      "example": {
+        "request": {
+          "gatewayId": "gw-1",
+          "gatewayFingerprint": "AA11-BB22-CC33"
+        },
+        "response": {
+          "gatewayId": "gw-1",
+          "label": "Σπίτι",
+          "status": "pending",
+          "gatewayFingerprint": "AA11-BB22-CC33",
+          "devicePublicKey": "synthetic-public-key",
+          "deviceFingerprint": "DD44-EE55-FF66",
+          "peerAddresses": [
+            "10.77.100.2"
+          ],
+          "expiresAt": "2026-12-29T10:15:00Z",
+          "group": null
+        }
+      }
+    },
+    {
+      "command": "gateway.leave",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "gatewayId"
+        ],
+        "properties": {
+          "gatewayId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "gatewayId": "gw-1"
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "gatewayAdmin.open",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "gatewayId",
+          "fingerprint"
+        ],
+        "properties": {
+          "gatewayId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fingerprint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sshTarget": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "expiresAt"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "gatewayId": "gw-1",
+          "fingerprint": "AA11-BB22-CC33"
+        },
+        "response": {
+          "sessionId": "adm-1",
+          "expiresAt": "2026-12-29T10:15:00Z"
+        }
+      }
+    },
+    {
+      "command": "gatewayAdmin.close",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "sessionId": "adm-1"
+        },
+        "response": {}
+      }
+    },
+    {
+      "command": "gatewayAdmin.request",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "method",
+          "path"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/v1/[a-z0-9/_-]+$"
+          },
+          "body": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "status",
+          "body"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer"
+          },
+          "body": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "sessionId": "adm-1",
+          "method": "GET",
+          "path": "/v1/devices"
+        },
+        "response": {
+          "status": 200,
+          "body": {}
+        }
+      }
+    },
+    {
+      "command": "updates.check",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "enum": [
+              "app",
+              "service",
+              "atlas",
+              "filters"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "update-status.schema.json"
+      },
+      "example": {
+        "request": {
+          "channel": "app"
+        },
+        "response": {
+          "channel": "app",
+          "currentVersion": "0.1.0",
+          "state": "disabled",
+          "availableVersion": null,
+          "signatureOk": null,
+          "reasonCode": null,
+          "sourceUrl": null,
+          "lastCheckedAt": null,
+          "requiresDisconnect": false
+        }
+      }
+    },
+    {
+      "command": "updates.verify",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "enum": [
+              "app",
+              "service",
+              "atlas",
+              "filters"
+            ]
+          },
+          "packageHandle": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "update-status.schema.json"
+      },
+      "example": {
+        "request": {
+          "channel": "app"
+        },
+        "response": {
+          "channel": "app",
+          "currentVersion": "0.1.0",
+          "state": "disabled",
+          "availableVersion": null,
+          "signatureOk": null,
+          "reasonCode": null,
+          "sourceUrl": null,
+          "lastCheckedAt": null,
+          "requiresDisconnect": false
+        }
+      }
+    },
+    {
+      "command": "updates.install",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "channel",
+          "version",
+          "allowDisconnect"
+        ],
+        "properties": {
+          "channel": {
+            "enum": [
+              "app",
+              "service",
+              "atlas",
+              "filters"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowDisconnect": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "channel": "app",
+          "version": "0.1.1",
+          "allowDisconnect": false
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "exits.inspect",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "format",
+          "content"
+        ],
+        "properties": {
+          "format": {
+            "enum": [
+              "wireguard",
+              "cavevpn-exit",
+              "gateway-invite"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fileName": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "exit-draft.schema.json"
+      },
+      "example": {
+        "request": {
+          "format": "wireguard",
+          "content": "synthetic-content"
+        },
+        "response": {
+          "handle": "draft-one-time",
+          "expiresAt": "2026-12-29T10:15:00Z",
+          "suggestedLabel": "my-exit",
+          "kind": "wireguard-profile",
+          "families": [
+            "ipv4"
+          ],
+          "providesDns": true,
+          "supportedModes": [
+            "DIRECT"
+          ],
+          "hasPresharedKey": false,
+          "warnings": [
+            "NO_IPV6"
+          ],
+          "problems": [],
+          "duplicateOfExitId": null,
+          "expectedExitIpDeclared": false
+        }
+      }
+    },
+    {
+      "command": "exits.save",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "handle",
+          "label",
+          "locationId",
+          "locationKind"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "locationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locationKind": {
+            "enum": [
+              "physical",
+              "declared",
+              "unknown"
+            ]
+          },
+          "costNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replaceExitId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "exit.schema.json"
+      },
+      "example": {
+        "request": {
+          "handle": "draft-one-time",
+          "label": "Ο server μου",
+          "locationId": null,
+          "locationKind": "unknown"
+        },
+        "response": {
+          "exitId": "exit-example",
+          "label": "Ο server μου",
+          "kind": "own-server",
+          "locationId": "city-gr-athens",
+          "locationKind": "declared",
+          "transport": "wireguard",
+          "families": [
+            "ipv4",
+            "ipv6"
+          ],
+          "providesDns": true,
+          "enabled": true,
+          "favorite": true,
+          "health": "unknown",
+          "lastCheckedAt": null,
+          "rttMs": null,
+          "exitIpStatus": "not-configured",
+          "costNote": null,
+          "validUntil": null,
+          "usedByProfileIds": [
+            "prof-combined-01"
+          ]
+        }
+      }
+    },
+    {
+      "command": "exits.remove",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "exitId"
+        ],
+        "properties": {
+          "exitId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "removed",
+          "affectedProfileIds"
+        ],
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          },
+          "affectedProfileIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "exitId": "exit-example",
+          "dryRun": true
+        },
+        "response": {
+          "removed": false,
+          "affectedProfileIds": [
+            "prof-combined-01"
+          ]
+        }
+      }
+    },
+    {
+      "command": "connection.connect",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "profileId"
+        ],
+        "properties": {
+          "profileId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exitId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "profileId": "prof-example",
+          "exitId": "exit-example"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "connection.switch",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "exitId"
+        ],
+        "properties": {
+          "exitId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profileId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "exitId": "exit-example"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "connection.cancel",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "operationId"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "operationId": "op-test-0007"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "connection.disconnect",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "keepFilters": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "keepFilters": true
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "connection.pause",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "properties": {
+          "minutes": {
+            "enum": [
+              5,
+              15,
+              30
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "minutes": 5
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "connection.resume",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "policy.preview",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "profile",
+              "firewall-rule",
+              "filters",
+              "resolver",
+              "exit"
+            ]
+          },
+          "profile": {
+            "$ref": "profile.schema.json"
+          },
+          "rule": {
+            "type": "object",
+            "required": [
+              "source",
+              "destination",
+              "service",
+              "action",
+              "minutes",
+              "reason"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "this-device",
+                  "lan-group"
+                ]
+              },
+              "destination": {
+                "type": "string"
+              },
+              "service": {
+                "enum": [
+                  "any-lan",
+                  "printer",
+                  "cast",
+                  "ssh",
+                  "custom-port"
+                ]
+              },
+              "action": {
+                "enum": [
+                  "allow",
+                  "block"
+                ]
+              },
+              "minutes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "port": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "protocol": {
+                "enum": [
+                  "tcp",
+                  "udp"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "removeRuleId": {
+            "type": "string"
+          },
+          "resolverId": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "category",
+                "enabled"
+              ],
+              "properties": {
+                "category": {
+                  "enum": [
+                    "ads",
+                    "trackers",
+                    "phishing",
+                    "malware",
+                    "personal"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "change-preview.schema.json"
+      },
+      "example": {
+        "request": {
+          "kind": "profile",
+          "profile": {
+            "profileId": "prof-combined-01",
+            "displayName": "Συνδυασμένη προστασία",
+            "routingMode": "GATEWAY_EXIT",
+            "dnsPolicy": "gateway",
+            "failureMode": "strict",
+            "preferredExitId": "exit-example",
+            "allowedExitIds": [
+              "exit-example"
+            ],
+            "lanAccess": false,
+            "preset": "combined",
+            "revision": 3,
+            "autoConnect": {
+              "onLogin": false,
+              "onUntrustedWifi": false,
+              "trustedNetworkIds": [],
+              "onlyOnAcPower": false
+            },
+            "blockWithoutExitIp": false,
+            "gatewayId": null,
+            "managed": false
+          }
+        },
+        "response": {
+          "changeId": "chg-1",
+          "kind": "profile",
+          "draftHash": "example-hash",
+          "baseRevision": 19,
+          "lines": [
+            {
+              "path": "lanAccess",
+              "before": "false",
+              "after": "true",
+              "risk": "reduces-protection"
+            }
+          ],
+          "warnings": [
+            "LAN_ACCESS_OPENED"
+          ],
+          "affectedDevices": 1,
+          "expiresAt": "2026-12-29T10:15:00Z",
+          "needsConfirmation": true
+        }
+      }
+    },
+    {
+      "command": "policy.apply",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "changeId",
+          "draftHash"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draftHash": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "changeId": "chg-1",
+          "draftHash": "example-hash"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "policy.confirm",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "changeId"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "changeId": "chg-1"
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "policy.rollback",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "changeId"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "changeId": "chg-1"
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "health.run",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "checks"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "tunnel",
+                "route",
+                "dns",
+                "egressV4",
+                "egressV6",
+                "block",
+                "exitIp"
+              ]
+            }
+          },
+          "revealExitIp": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "snapshot",
+          "exitIpV4",
+          "exitIpV6"
+        ],
+        "properties": {
+          "snapshot": {
+            "$ref": "snapshot.schema.json"
+          },
+          "exitIpV4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exitIpV6": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "checks": [
+            "dns"
+          ]
+        },
+        "response": {
+          "snapshot": {
+            "schemaVersion": 1,
+            "streamId": "stream-test",
+            "sequence": 83,
+            "revision": 19,
+            "generation": 7,
+            "state": "CHECKING",
+            "desired": "DIRECT",
+            "activeProfileId": null,
+            "requestedProfileId": "prof-example",
+            "activeExitId": null,
+            "requestedExitId": "exit-example",
+            "checks": {
+              "tunnel": "pass",
+              "dns": "pending",
+              "egressV4": "unknown",
+              "egressV6": "unknown",
+              "block": "pass"
+            },
+            "evidence": [
+              {
+                "check": "tunnel",
+                "status": "pass",
+                "checkedAt": "2026-12-29T10:00:00Z",
+                "expiresAt": "2026-12-29T10:01:30Z",
+                "reasonCode": null
+              }
+            ],
+            "exitIp": {
+              "status": "not-configured",
+              "checkedAt": null
+            },
+            "filtersActive": [
+              "ads",
+              "trackers"
+            ],
+            "operation": {
+              "operationId": "op-test-0007",
+              "type": "connect",
+              "stage": "VERIFYING",
+              "generation": 7,
+              "startedAt": "2026-12-29T10:00:00Z",
+              "result": "pending"
+            },
+            "reasonCode": null,
+            "pausedUntil": null,
+            "pendingConfirmation": null
+          },
+          "exitIpV4": null,
+          "exitIpV6": null
+        }
+      }
+    },
+    {
+      "command": "dns.explain",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "dns-explanation.schema.json"
+      },
+      "example": {
+        "request": {
+          "name": "ads.example"
+        },
+        "response": {
+          "name": "ads.example",
+          "decision": "blocked",
+          "category": "ads",
+          "matchedRule": "ads.example",
+          "listSource": "curated-permissive-ads-baseline",
+          "listVersion": "2026.12.28",
+          "exceptionId": null,
+          "policyRevision": 19,
+          "resolver": "local",
+          "reasonCodes": []
+        }
+      }
+    },
+    {
+      "command": "metrics.summary",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [
+          "window"
+        ],
+        "properties": {
+          "window": {
+            "enum": [
+              "session",
+              "24h",
+              "7d"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "metric-summary.schema.json"
+      },
+      "example": {
+        "request": {
+          "window": "session"
+        },
+        "response": {
+          "window": "session",
+          "resolutionSeconds": 5,
+          "historyEnabled": false,
+          "sessionStartedAt": "2026-12-29T10:00:00Z",
+          "lastSampleAt": "2026-12-29T10:00:00Z",
+          "series": [
+            {
+              "name": "vpn_transfer_bytes_total",
+              "unit": "bytes",
+              "labels": {
+                "direction": "rx",
+                "leg": "local"
+              },
+              "points": [
+                {
+                  "at": "2026-12-29T10:00:00Z",
+                  "value": 1024
+                },
+                {
+                  "at": "2026-12-29T10:00:05Z",
+                  "value": null
+                }
+              ],
+              "sampleCount": 1,
+              "available": true,
+              "reasonCode": null
+            }
+          ],
+          "latency": {
+            "p50Ms": null,
+            "p95Ms": null,
+            "sampleCount": 0,
+            "enough": false
+          },
+          "dns": {
+            "queries": null,
+            "blocked": null,
+            "blockedRatio": null,
+            "available": false
+          },
+          "events": []
+        }
+      }
+    },
+    {
+      "command": "history.clear",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "metrics",
+              "audit",
+              "all"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "cleared"
+        ],
+        "properties": {
+          "cleared": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "metrics",
+                "audit"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "scope": "metrics"
+        },
+        "response": {
+          "cleared": [
+            "metrics"
+          ]
+        }
+      }
+    },
+    {
+      "command": "diagnostics.preview",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "includeRecentCodes": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "diagnostics-preview.schema.json"
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "previewId": "diag-1",
+          "expiresAt": "2026-12-29T10:15:00Z",
+          "fields": [
+            {
+              "name": "platform",
+              "value": "lab"
+            }
+          ],
+          "excluded": [
+            "ip-addresses",
+            "domains",
+            "keys",
+            "network-names",
+            "file-paths"
+          ],
+          "byteSize": 64
+        }
+      }
+    },
+    {
+      "command": "diagnostics.save",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "previewId"
+        ],
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "fileName",
+          "content"
+        ],
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "previewId": "diag-1"
+        },
+        "response": {
+          "fileName": "cavevpn-diagnostics.json",
+          "content": "{}"
+        }
+      }
+    },
+    {
+      "command": "recovery.inspect",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "recovery-report.schema.json"
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "needed": true,
+          "pendingOperations": [],
+          "ownedResources": [
+            {
+              "id": "nft-table-inet-cavevpn",
+              "kind": "firewall",
+              "state": "owned",
+              "recommendedAction": "restore"
+            }
+          ],
+          "conflicts": [],
+          "guardActive": true
+        }
+      }
+    },
+    {
+      "command": "recovery.restore",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [
+          "resourceIds",
+          "overrideConflicts"
+        ],
+        "properties": {
+          "resourceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "overrideConflicts": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "resourceIds": [
+            "nft-table-inet-cavevpn"
+          ],
+          "overrideConflicts": false
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "service.status",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "service",
+          "preferences",
+          "updates",
+          "rules"
+        ],
+        "properties": {
+          "service": {
+            "$ref": "service-status.schema.json"
+          },
+          "preferences": {
+            "$ref": "preferences.schema.json"
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "update-status.schema.json"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "ruleId",
+                "source",
+                "destination",
+                "service",
+                "action",
+                "expiresAt",
+                "reason",
+                "builtin"
+              ],
+              "properties": {
+                "ruleId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "type": "string"
+                },
+                "destination": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "allow",
+                    "block"
+                  ]
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "builtin": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "service": {
+            "agentVersion": "0.1.0",
+            "schemaVersion": 1,
+            "platform": "lab",
+            "startedAt": "2026-12-29T10:00:00Z",
+            "installedForUser": true,
+            "managedByOther": false,
+            "resolver": "stopped",
+            "secretStore": "ready",
+            "storage": "ok"
+          },
+          "preferences": {
+            "language": "system",
+            "theme": "system",
+            "reducedMotion": "system",
+            "launchAtLogin": false,
+            "closeToTray": true,
+            "historyEnabled": false,
+            "updateChecks": false,
+            "auditLog": true,
+            "homeLocationId": null,
+            "resolverId": null,
+            "exitIpVerifierUrl": null,
+            "onboardingDone": false,
+            "notifications": true
+          },
+          "updates": [
+            {
+              "channel": "app",
+              "currentVersion": "0.1.0",
+              "state": "disabled",
+              "availableVersion": null,
+              "signatureOk": null,
+              "reasonCode": null,
+              "sourceUrl": null,
+              "lastCheckedAt": null,
+              "requiresDisconnect": false
+            }
+          ],
+          "rules": []
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": "connection.state",
+      "terminal": true,
+      "data": {
+        "$ref": "snapshot.schema.json"
+      },
+      "example": {
+        "schemaVersion": 1,
+        "streamId": "stream-test",
+        "sequence": 83,
+        "revision": 19,
+        "generation": 7,
+        "state": "CHECKING",
+        "desired": "DIRECT",
+        "activeProfileId": null,
+        "requestedProfileId": "prof-example",
+        "activeExitId": null,
+        "requestedExitId": "exit-example",
+        "checks": {
+          "tunnel": "pass",
+          "dns": "pending",
+          "egressV4": "unknown",
+          "egressV6": "unknown",
+          "block": "pass"
+        },
+        "evidence": [
+          {
+            "check": "tunnel",
+            "status": "pass",
+            "checkedAt": "2026-12-29T10:00:00Z",
+            "expiresAt": "2026-12-29T10:01:30Z",
+            "reasonCode": null
+          }
+        ],
+        "exitIp": {
+          "status": "not-configured",
+          "checkedAt": null
+        },
+        "filtersActive": [
+          "ads",
+          "trackers"
+        ],
+        "operation": {
+          "operationId": "op-test-0007",
+          "type": "connect",
+          "stage": "VERIFYING",
+          "generation": 7,
+          "startedAt": "2026-12-29T10:00:00Z",
+          "result": "pending"
+        },
+        "reasonCode": null,
+        "pausedUntil": null,
+        "pendingConfirmation": null
+      }
+    },
+    {
+      "event": "operation.progress",
+      "terminal": false,
+      "data": {
+        "$ref": "operation.schema.json"
+      },
+      "example": {
+        "operationId": "op-test-0007",
+        "idempotencyKey": "test-key-0007",
+        "type": "connect",
+        "revision": 19,
+        "stage": "VERIFYING",
+        "generation": 7,
+        "startedAt": "2026-12-29T10:00:00Z",
+        "finishedAt": null,
+        "result": "pending",
+        "reasonCode": null
+      }
+    },
+    {
+      "event": "exits.changed",
+      "terminal": false,
+      "data": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "example": {}
+    },
+    {
+      "event": "profiles.changed",
+      "terminal": false,
+      "data": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "example": {}
+    },
+    {
+      "event": "filters.changed",
+      "terminal": false,
+      "data": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "example": {}
+    },
+    {
+      "event": "preferences.changed",
+      "terminal": false,
+      "data": {
+        "$ref": "preferences.schema.json"
+      },
+      "example": {
+        "language": "system",
+        "theme": "system",
+        "reducedMotion": "system",
+        "launchAtLogin": false,
+        "closeToTray": true,
+        "historyEnabled": false,
+        "updateChecks": false,
+        "auditLog": true,
+        "homeLocationId": null,
+        "resolverId": null,
+        "exitIpVerifierUrl": null,
+        "onboardingDone": false,
+        "notifications": true
+      }
+    },
+    {
+      "event": "policy.pending",
+      "terminal": true,
+      "data": {
+        "type": "object",
+        "required": [
+          "changeId",
+          "expiresAt",
+          "remainingSeconds"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "remainingSeconds": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "changeId": "chg-1",
+        "expiresAt": "2026-12-29T10:15:00Z",
+        "remainingSeconds": 60
+      }
+    },
+    {
+      "event": "policy.settled",
+      "terminal": true,
+      "data": {
+        "type": "object",
+        "required": [
+          "changeId",
+          "outcome"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outcome": {
+            "enum": [
+              "confirmed",
+              "rolled-back"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "changeId": "chg-1",
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "event": "metrics.tick",
+      "terminal": false,
+      "data": {
+        "type": "object",
+        "required": [
+          "at",
+          "rxBytes",
+          "txBytes",
+          "handshakeAgeSeconds"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rxBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "txBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "handshakeAgeSeconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "at": "2026-12-29T10:00:00Z",
+        "rxBytes": 1024,
+        "txBytes": 512,
+        "handshakeAgeSeconds": 12.5
+      }
+    },
+    {
+      "event": "updates.changed",
+      "terminal": false,
+      "data": {
+        "$ref": "update-status.schema.json"
+      },
+      "example": {
+        "channel": "app",
+        "currentVersion": "0.1.0",
+        "state": "disabled",
+        "availableVersion": null,
+        "signatureOk": null,
+        "reasonCode": null,
+        "sourceUrl": null,
+        "lastCheckedAt": null,
+        "requiresDisconnect": false
+      }
+    },
+    {
+      "event": "recovery.needed",
+      "terminal": true,
+      "data": {
+        "$ref": "recovery-report.schema.json"
+      },
+      "example": {
+        "needed": true,
+        "pendingOperations": [],
+        "ownedResources": [
+          {
+            "id": "nft-table-inet-cavevpn",
+            "kind": "firewall",
+            "state": "owned",
+            "recommendedAction": "restore"
+          }
+        ],
+        "conflicts": [],
+        "guardActive": true
+      }
+    }
   ]
 }
