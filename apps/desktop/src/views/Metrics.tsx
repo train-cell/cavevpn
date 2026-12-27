@@ -230,7 +230,7 @@ function Shown({ summary }: { summary: MetricSummary }): ReactElement {
               </>
             ) : (
               <>
-                <dd className="tile__value">—</dd>
+                <dd className="tile__value">{t("notAvailableShort")}</dd>
                 <dd className="tile__note">{latency.sampleCount ? t("fewSamples", { n: latency.sampleCount }) : t("noLatency")}</dd>
               </>
             )}
