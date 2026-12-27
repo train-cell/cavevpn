@@ -1,0 +1,118 @@
+import { expect, test } from "../../apps/desktop/e2e/harness";
+
+const first = ".places [data-row]";
+
+test("finds places in Greek and English, with and without accents", async ({ cave }) => {
+  await cave.open({ lang: "el" });
+  for (const [query, answer] of [["Αθηνα", "Αθήνα"], ["athens", "Αθήνα"], ["ΙΑΠΩΝΙΑ", "Ιαπωνία"], ["japan", "Ιαπωνία"], ["Φρανκφ", "Φρανκφούρτη"], ["ηπα", "Ηνωμένες Πολιτείες"], ["Τουβαλού", "Τουβαλού"], ["åland", "Νήσοι Όλαντ"]] as const) {
+    await cave.search.fill(query);
+    await expect(cave.page.locator(first).first(), query).toContainText(answer);
+  }
+});
+
+test("a place without an exit is found, and says so instead of inventing one", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.search.fill("Portugal");
+  await expect(cave.page.locator(first).first()).toContainText("No exit");
+  await cave.page.getByRole("radio", { name: "Available" }).check({ force: true });
+  await expect(cave.page.locator(".places")).toContainText("No exit is available for this search");
+  await cave.page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(cave.page.locator(first).first()).toBeVisible();
+});
+
+test("Control or Command and K reaches the field from every page, and Enter only previews", async ({ cave, browserName }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "filters");
+  await cave.page.keyboard.press(browserName === "webkit" ? "Meta+K" : "Control+K");
+  await expect(cave.search).toBeFocused();
+  await cave.page.keyboard.type("Στοκ");
+  await cave.page.keyboard.press("Enter");
+  await expect(cave.panel).toHaveAttribute("data-kind", "change");
+  expect(await cave.commands()).toEqual([]);
+  // Escape first clears the text and leaves the field where it is.
+  await cave.page.keyboard.press("Escape");
+  await expect(cave.search).toHaveValue("");
+  await expect(cave.search).toBeFocused();
+});
+
+test("arrows walk through the list with one tab stop", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.search.focus();
+  await cave.page.keyboard.press("ArrowDown");
+  const focused = () => cave.page.evaluate(() => document.activeElement?.textContent ?? "");
+  const start = await focused();
+  await cave.page.keyboard.press("ArrowDown");
+  expect(await focused()).not.toBe(start);
+  await cave.page.keyboard.press("Home");
+  expect(await focused()).toBe(start);
+  await cave.page.keyboard.press("End");
+  expect(await focused()).not.toBe(start);
+  await expect(cave.page.locator('.places [data-row][tabindex="0"]')).toHaveCount(1);
+  expect(await cave.commands()).toEqual([]);
+});
+
+test("letters that are still being composed stay whole, and their Enter selects nothing", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.search.focus();
+  await cave.search.evaluate((field: HTMLInputElement) => {
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Αθή");
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }));
+  });
+  await expect(cave.search).toHaveValue("Αθή");
+  await expect(cave.page.locator('[aria-current="true"][data-row]')).toHaveCount(0);
+  await cave.search.evaluate((field) => field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await cave.page.keyboard.press("Enter");
+  await expect(cave.page.locator('[aria-current="true"][data-row]').first()).toBeVisible();
+});
+
+test("the star changes the favorite and nothing else", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.page.getByRole("button", { name: "Add Στοκχόλμη to favorites" }).first().click();
+  await expect(cave.page.getByRole("button", { name: "Remove Στοκχόλμη from favorites" }).first()).toHaveAttribute("aria-pressed", "true");
+  expect(await cave.sent()).toEqual([{ command: "favorites.set", payload: { exitId: "exit-sto", favorite: true } }]);
+  await expect(cave.page.locator('[aria-current="true"][data-row]')).toHaveCount(0);
+});
+
+test("a thousand exits keep their order and only the visible ones are in the page", async ({ cave }) => {
+  await cave.open({ exits: 1000, lang: "en" });
+  await cave.search.fill("server");
+  await expect(cave.page.locator(".places")).toContainText("300 of 1,000");
+  const names = (): Promise<string[]> => cave.page.locator(`${first} .place__name`).allInnerTexts();
+  const before = await names();
+  expect(before.length).toBeLessThan(60);
+  await cave.page.evaluate(() => window.caveDemo!.agent.setExits((all) => [...all].reverse().map((e) => ({ ...e, rttMs: 3 }))));
+  await expect(cave.page.locator(first).first()).toContainText("3");
+  expect(await names()).toEqual(before);
+});
+
+test("a failed refresh keeps the old list and says how old it is", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await expect(cave.row("Στοκχόλμη").first()).toBeVisible();
+  await cave.page.evaluate(() => {
+    window.caveDemo!.agent.setFailure("exits.list", "TIMEOUT");
+    window.caveDemo!.agent.setExits((all) => all);
+  });
+  await expect(cave.page.locator(".places__notice")).toContainText("The list was not refreshed");
+  await expect(cave.row("Στοκχόλμη").first()).toBeVisible();
+});
+
+test("no exit at all explains what is needed", async ({ cave }) => {
+  await cave.open({ exits: 0, lang: "en" });
+  await expect(cave.panel).toHaveAttribute("data-kind", "empty");
+  await expect(cave.main).toHaveText("Add exit");
+  await cave.main.click();
+  await expect(cave.page.getByRole("dialog")).toBeVisible();
+});
+
+test("below 1000 pixels the list opens in a drawer and Escape closes it", async ({ cave }) => {
+  await cave.page.setViewportSize({ width: 880, height: 632 });
+  await cave.open({ lang: "el" });
+  await expect(cave.search).toBeHidden();
+  const button = cave.page.getByRole("button", { name: "Τοποθεσίες" });
+  await button.click();
+  await expect(cave.search).toBeVisible();
+  await cave.page.keyboard.press("Escape");
+  await expect(cave.search).toBeHidden();
+  await expect(button).toBeFocused();
+});
