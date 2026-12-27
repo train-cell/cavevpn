@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   angularDistance, clusterPoints, formatCoordinates, greatCircle, projectFlat, splitAtAntimeridian, toLonLat, toVec, unprojectFlat, validPoint, wrapLon, type LonLat,
-} from "../src/index.ts";
+} from "../src/index";
 
 const POINTS: LonLat[] = [[0, 0], [23.7, 38], [-74, 40.7], [179.9, -18], [-179.9, 66], [139.7, 35.7], [18, -34], [-58, -34.6], [0, 89.9], [90, -89.9], [-180, 10]];
 

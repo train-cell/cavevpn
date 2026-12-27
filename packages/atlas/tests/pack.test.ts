@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CountryPicker, decodeGeo, GeoIndex, LAKE_SLOT, LINE, normalizeName, parseCities, parseCountries, toDegLat, toDegLon,
-} from "../src/index.ts";
+} from "../src/index";
 
 const file = (name: string) => fs.readFileSync(new URL(`../pack/${name}`, import.meta.url));
 const buffer = (name: string) => {

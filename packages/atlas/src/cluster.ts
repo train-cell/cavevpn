@@ -1,4 +1,4 @@
-import { angularDistance, type LonLat } from "./geo.ts";
+import { angularDistance, type LonLat } from "./geo";
 
 export interface ClusterPoint {
   readonly id: string;
