@@ -252,6 +252,9 @@ type Health struct {
 	// Address compares what the owner's service sees with what the exit
 	// declared. Unknown while no service was chosen.
 	Address Finding `json:"address"`
+	// UpstreamMs is how long the encrypted resolver took to answer, zero when
+	// it did not.
+	UpstreamMs float64 `json:"upstreamMs"`
 }
 
 // Local reports whether everything that depends on this machine and its second

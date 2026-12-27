@@ -143,6 +143,7 @@ func (l *Linux) Probe(ctx context.Context, v netstate.View, p netstate.Profile) 
 		// The root's own record is signed and says nothing about anybody. It is
 		// removed from the cache first, so the answer proves a working path now.
 		_, _ = l.command(p.Slot, "flush_type . SOA")
+		begin := time.Now()
 		a, err := l.ask(ctx, v, p, ".", dnsmessage.TypeSOA)
 		switch {
 		case err != nil || a.records == 0:
@@ -151,6 +152,7 @@ func (l *Linux) Probe(ctx context.Context, v netstate.View, p netstate.Profile) 
 			h.Upstream = failed("DNS_UNAVAILABLE", now)
 		default:
 			h.Upstream = pass(now)
+			h.UpstreamMs = float64(time.Since(begin).Microseconds()) / 1000
 		}
 	}
 
