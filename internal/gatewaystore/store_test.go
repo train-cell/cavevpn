@@ -214,7 +214,7 @@ func TestSessionsEnd(t *testing.T) {
 	token := ""
 	start := func() {
 		token = NewID("tok")
-		do(t, s, func(tx *Tx) error { _, err := tx.StartSession(token, "csrf", "admin"); return err })
+		do(t, s, func(tx *Tx) error { _, err := tx.StartSession(token, "csrf", "admin", ""); return err })
 	}
 	use := func(touch bool) error {
 		return s.Do(bg, func(tx *Tx) error {
@@ -266,7 +266,7 @@ func TestSecretsAreNotInTheFile(t *testing.T) {
 		if err := errors.Join(tx.SaveAdmin("argon"), tx.PutCode("setup", "one-time-value", time.Minute)); err != nil {
 			return err
 		}
-		_, err := tx.StartSession("session-value", "request-value", "admin")
+		_, err := tx.StartSession("session-value", "request-value", "admin", "")
 		return err
 	})
 	s.Close()
@@ -520,7 +520,7 @@ func BenchmarkSession(b *testing.B) {
 		if err := tx.SaveAdmin("h"); err != nil {
 			return err
 		}
-		_, err := tx.StartSession("tok", "csrf", "admin")
+		_, err := tx.StartSession("tok", "csrf", "admin", "")
 		return err
 	}); err != nil {
 		b.Fatal(err)

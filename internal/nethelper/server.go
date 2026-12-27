@@ -35,7 +35,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		s.Log = slog.New(slog.DiscardHandler)
 	}
 	if s.Caller == nil {
-		s.Caller = callerUID
+		s.Caller = CallerUID
 	}
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()

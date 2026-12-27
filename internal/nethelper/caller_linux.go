@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// callerUID asks the kernel which user opened the connection.
-func callerUID(c net.Conn) (int, error) {
+// CallerUID asks the kernel which user opened the connection.
+func CallerUID(c net.Conn) (int, error) {
 	u, ok := c.(*net.UnixConn)
 	if !ok {
 		return -1, errors.New("not a local socket")

@@ -121,7 +121,7 @@ func (v View) Resolver(pr Profile, f ResolverFiles) (string, error) {
 	w.line(1, "control-use-cert: no")
 
 	for _, zone := range pr.Zones() {
-		if zone != "malware" && zone != OwnBlocks {
+		if zone != "malware" && zone != OwnBlocks && !pr.Combined { // combined protection has no exceptions
 			w.rpz(ExceptionName(zone), path.Join(f.FilterDir, ExceptionFile(zone)))
 		}
 		w.rpz(ZoneName(zone), path.Join(f.FilterDir, ZoneFile(zone)))

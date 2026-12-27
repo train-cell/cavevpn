@@ -7,6 +7,6 @@ import (
 	"net"
 )
 
-// callerUID exists only on Linux, where the helper runs. Everywhere else every
+// CallerUID exists only on Linux, where the helper runs. Everywhere else every
 // caller is refused.
-func callerUID(net.Conn) (int, error) { return -1, errors.New("not supported on this system") }
+func CallerUID(net.Conn) (int, error) { return -1, errors.New("not supported on this system") }

@@ -32,6 +32,8 @@ CREATE TABLE admin_sessions (
   csrf_hash    BLOB NOT NULL,
   admin_id     TEXT NOT NULL REFERENCES admins (id) ON DELETE CASCADE,
   role         TEXT NOT NULL,
+  -- Stays the same when the password is given again within one sign-in.
+  login        TEXT NOT NULL,
   created_at   INTEGER NOT NULL,
   seen_at      INTEGER NOT NULL,
   expires_at   INTEGER NOT NULL,
@@ -85,6 +87,7 @@ CREATE UNIQUE INDEX one_active_policy ON policy_revisions (state) WHERE state = 
 CREATE TABLE operations (
   id            TEXT PRIMARY KEY,
   kind          TEXT NOT NULL,
+  login         TEXT NOT NULL,
   base_revision INTEGER NOT NULL,
   policy        TEXT NOT NULL CHECK (json_valid(policy)),
   preview       TEXT NOT NULL CHECK (json_valid(preview)),
