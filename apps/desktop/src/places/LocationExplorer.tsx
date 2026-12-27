@@ -1,0 +1,395 @@
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Search, Server, Star, X } from "lucide-react";
+import { placeName, type Place } from "@cavevpn/atlas";
+import type { Exit } from "@cavevpn/contracts";
+import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, reasonText, type Lang } from "@cavevpn/ui";
+import { openDialog, previewExit, previewPlace, setQuery, useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi, type App } from "../app";
+import { atlas, geoIndex, loadCities } from "../atlas/assets";
+import { clock } from "../lib/clock";
+import { formatAge, formatMs } from "../lib/format";
+import { useStore } from "../lib/store";
+import { texts } from "../lib/text";
+import { carryingExit } from "../state/connection";
+import type { PlaceTab } from "../state/ui";
+import { AccessibleLocationList, type ListHandle } from "./AccessibleLocationList";
+import { exitKind, noPlace, rankText } from "./exitText";
+import { buildSections, isUsable, rowTarget, type Row, type Section } from "./sections";
+
+const T = texts({
+  search: ["Αναζήτηση", "Search"],
+  placeholder: ["Χώρα, πόλη ή όνομα εξόδου", "Country, city or exit name"],
+  clear: ["Καθαρισμός αναζήτησης", "Clear the search"],
+  filter: ["Φίλτρο λίστας", "List filter"],
+  all: ["Όλες", "All"],
+  available: ["Διαθέσιμες", "Available"],
+  favorites: ["Αγαπημένα", "Favorites"],
+  list: ["Τοποθεσίες και έξοδοι. Τα βέλη μετακινούν, το Enter δείχνει στον χάρτη.", "Places and exits. Arrow keys move, Enter shows on the map."],
+  "group.recommended": ["Προτεινόμενη", "Recommended"],
+  "group.home": ["Σπίτι", "Home"],
+  "group.favorites": ["Αγαπημένα", "Favorites"],
+  "group.recent": ["Πρόσφατες", "Recent"],
+  "group.available": ["Διαθέσιμες χώρες", "Available countries"],
+  "group.unplaced": ["Έξοδοι χωρίς τοποθεσία", "Exits without a location"],
+  "group.countries": ["Χώρες χωρίς έξοδο", "Countries without an exit"],
+  "group.all": ["Χώρες", "Countries"],
+  "group.results": ["Αποτελέσματα", "Results"],
+  shown: ["{shown} από {n}", "{shown} of {n}"],
+  exits: ["{n} {n|έξοδος|έξοδοι}", "{n} {n|exit|exits}"],
+  noExit: ["Χωρίς έξοδο", "No exit"],
+  region: ["Η περιοχή που δήλωσες", "The region you declared"],
+  unknown: ["Άγνωστο", "Unknown"],
+  off: ["Ανενεργή", "Off"],
+  live: ["Σε χρήση τώρα", "In use now"],
+  open: ["Άνοιγμα: {name}", "Open {name}"],
+  close: ["Κλείσιμο: {name}", "Close {name}"],
+  favorite: ["Στα αγαπημένα: {name}", "Add {name} to favorites"],
+  unfavorite: ["Εκτός αγαπημένων: {name}", "Remove {name} from favorites"],
+  noAvailable: ["Δεν υπάρχει διαθέσιμη έξοδος για αυτή την αναζήτηση", "No exit is available for this search"],
+  noAvailableText: ["Χρειάζεται δεύτερο δίκτυο εξόδου. Πρόσθεσε έναν server ή ένα αρχείο WireGuard που έχεις.", "You need a second network to exit from. Add a server or a WireGuard file that you have."],
+  noExits: ["Δεν έχεις προσθέσει έξοδο", "You have not added an exit"],
+  noFavorites: ["Κανένα αγαπημένο ακόμη", "No favorites yet"],
+  noFavoritesText: ["Πάτησε το αστέρι δίπλα σε μια έξοδο για να τη βρίσκεις εδώ.", "Press the star next to an exit to find it here."],
+  noResults: ["Κανένα αποτέλεσμα για «{query}»", "No results for “{query}”"],
+  noResultsText: ["Δοκίμασε άλλη γραφή, στα ελληνικά ή στα αγγλικά.", "Try another spelling, in Greek or in English."],
+  clearFilters: ["Άρση φίλτρων", "Clear filters"],
+  add: ["Προσθήκη εξόδου", "Add exit"],
+  loading: ["Φόρτωση εξόδων", "Loading exits"],
+  failed: ["Οι έξοδοι δεν φορτώθηκαν", "The exits did not load"],
+  waiting: ["Οι έξοδοί σου δεν φαίνονται ακόμη", "Your exits are not shown yet"],
+  waitingText: ["Τις κρατά η υπηρεσία. Θα εμφανιστούν μόλις απαντήσει.", "The service holds them. They appear as soon as it answers."],
+  stale: ["Η λίστα δεν ανανεώθηκε", "The list was not refreshed"],
+  staleText: ["Βλέπεις όσα ήξερα {age}.", "You see what was known {age}."],
+  again: ["Δοκιμή ξανά", "Try again"],
+  found: ["{n} {n|αποτέλεσμα|αποτελέσματα}", "{n} {n|result|results}"],
+  measure: ["Μέτρηση εξόδων", "Measure exits"],
+  measuring: ["Μέτρηση…", "Measuring…"],
+});
+
+function Icon({ exit }: { exit: Exit }): ReactElement {
+  const Shape = exit.kind === "home-gateway" ? House : exit.kind === "own-server" ? Server : Globe2;
+  return <Shape size={20} aria-hidden="true" />;
+}
+
+function where(place: Place | null, lang: Lang): string {
+  if (!place) return noPlace(lang);
+  if (place.kind === "country") return placeName(place, lang);
+  const country = geoIndex.countryOf(place.id);
+  return country ? `${placeName(place, lang)}, ${placeName(country, lang)}` : placeName(place, lang);
+}
+
+interface RowProps {
+  app: App;
+  row: Row;
+  active: boolean;
+  selected: boolean;
+  live: boolean;
+  lang: Lang;
+  recommended: boolean;
+  onToggle: (row: Row, open: boolean) => boolean;
+}
+
+/** One line of the list. The star and the arrow do only their own job. */
+const PlaceRow = memo(function PlaceRow({ app, row, active, selected, live, lang, recommended, onToggle }: RowProps): ReactElement {
+  const t = useText(T);
+  const ready = useReady();
+  // Without an answer from the service nobody knows which countries have an exit.
+  const known = useAgent((s) => s.exits.data !== null);
+  const tab = active ? 0 : -1;
+  if (row.kind === "exit") {
+    const { exit } = row;
+    const usable = isUsable(exit, clock().now());
+    const second = recommended ? rankText(exit, lang) : row.place || exit.kind !== "home-gateway" ? where(row.place, lang) : exitKind(exit, lang);
+    return (
+      <div className={cx("place", row.depth === 1 && "place--inner", selected && "place--selected")}>
+        <button type="button" data-row className="place__main" tabIndex={tab} aria-current={selected || undefined} onClick={() => previewExit(app, exit)}>
+          <span className="place__icon" data-live={live || undefined}>
+            <Icon exit={exit} />
+          </span>
+          <span className="place__text">
+            <span className="place__name" title={exit.label}>
+              {exit.label}
+            </span>
+            <span className="place__more">{live ? t("live") : second}</span>
+          </span>
+          <span className="place__side cv-num">{usable ? (exit.rttMs === null ? t("unknown") : formatMs(exit.rttMs, lang)) : t("off")}</span>
+        </button>
+        <button
+          type="button"
+          className="place__star"
+          tabIndex={tab}
+          disabled={!ready}
+          aria-pressed={exit.favorite}
+          aria-label={t(exit.favorite ? "unfavorite" : "favorite", { name: exit.label })}
+          onClick={() => {
+            void app.actions.call(`favorite:${exit.exitId}`, "favorites.set", { exitId: exit.exitId, favorite: !exit.favorite }).then((result) => {
+              if (result.ok) app.agent.patch("exits", (all) => all.map((e) => (e.exitId === exit.exitId ? { ...e, favorite: !exit.favorite } : e)));
+            });
+          }}
+        >
+          <Star size={18} aria-hidden="true" fill={exit.favorite ? "currentColor" : "none"} />
+        </button>
+      </div>
+    );
+  }
+  const name = placeName(row.place, lang);
+  const country = row.kind === "city" && row.depth === 0 ? geoIndex.countryOf(row.place.id) : null;
+  const second = row.kind === "country" ? (row.exits ? t("exits", { n: row.exits }) : known ? t("noExit") : null) : row.kind === "region" ? t("region") : country ? placeName(country, lang) : null;
+  return (
+    <div className={cx("place", row.depth === 1 && "place--inner", selected && "place--selected")}>
+      <button
+        type="button"
+        data-row
+        className="place__main"
+        tabIndex={tab}
+        aria-current={selected || undefined}
+        onClick={() => previewPlace(app, row.place.id)}
+      >
+        <span className="place__icon">{row.kind === "country" ? <span className="place__code">{row.place.code}</span> : row.kind === "region" ? <House size={20} aria-hidden="true" /> : <MapPin size={18} aria-hidden="true" />}</span>
+        <span className="place__text">
+          <span className="place__name" title={name}>
+            {name}
+          </span>
+          {second ? <span className="place__more">{second}</span> : null}
+        </span>
+      </button>
+      {row.kind === "country" && row.expandable ? (
+        <button type="button" className="place__star place__open" tabIndex={tab} aria-expanded={row.open} aria-label={t(row.open ? "close" : "open", { name })} onClick={() => onToggle(row, !row.open)}>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+});
+
+const hasCities = (s: { cities: boolean }): boolean => s.cities;
+
+export function LocationExplorer(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const exits = useAgent((s) => s.exits);
+  const homeLocationId = useAgent((s) => s.service.data?.preferences.homeLocationId ?? null);
+  const activeExitId = useAgent(carryingExit);
+  const { tab, query, exitId, placeId, recents } = useUi((s) => ({ tab: s.tab, query: s.query, exitId: s.exitId, placeId: s.placeId, recents: s.recents }));
+  const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const cities = useStore(atlas, hasCities);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<ListHandle>(null);
+  const composing = useRef(false);
+
+  // The map asks for the cities after the first picture. A search needs them at once.
+  useEffect(() => {
+    if (!cities && query) void loadCities().catch(() => undefined);
+  }, [cities, query]);
+
+  // The field shows every key at once. The list may follow a moment later.
+  const wanted = useDeferredValue(query);
+  const build = useCallback(
+    (text: string) => {
+      void cities;
+      geoIndex.setExits(exits.data ?? []);
+      return buildSections({ exits: exits.data ?? [], index: geoIndex, lang, tab, query: text, opened, homeLocationId, recents, now: clock().now() });
+    },
+    [exits.data, lang, tab, opened, homeLocationId, recents, cities],
+  );
+  const sections = useMemo(() => build(wanted), [build, wanted]);
+
+  const toggle = useCallback((row: Row, open: boolean): boolean => {
+    if (row.kind !== "country" || !row.expandable || row.open === open) return false;
+    setOpened((old) => new Map(old).set(row.place.id, open));
+    return true;
+  }, []);
+
+  const renderRow = useCallback(
+    (row: Row, active: boolean) => {
+      const id = row.kind === "exit" ? row.exit.exitId : row.place.id;
+      const selected = row.kind === "exit" ? id === exitId : exitId === null && id === placeId;
+      return <PlaceRow app={app} row={row} active={active} selected={selected} live={id === activeExitId} lang={lang} recommended={row.key.startsWith("recommended:")} onToggle={toggle} />;
+    },
+    [app, exitId, placeId, activeExitId, lang, toggle],
+  );
+
+  // A choice made on the map shows in the list too. The card below the list has taken its room by then.
+  const rows = useRef(sections);
+  rows.current = sections;
+  useEffect(() => {
+    const target = exitId ?? placeId;
+    if (target === null) return undefined;
+    const frame = requestAnimationFrame(() => {
+      list.current?.reveal(rows.current.flatMap((s) => s.rows.filter((r) => rowTarget(r) === target).map((r) => r.key)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [exitId, placeId]);
+
+  const total = sections.reduce((sum, s) => sum + s.count, 0);
+  const empty = sections.length === 0;
+  const tabs = (["all", "available", "favorites"] as const).map((value) => ({ value, label: t(value) }));
+
+  return (
+    <div className="places">
+      <div className="places__tools" role="search">
+        <div className="search">
+          <Search size={18} aria-hidden="true" />
+          <input
+            ref={input}
+            id="place-search"
+            className="search__input"
+            type="text"
+            inputMode="search"
+            aria-label={t("search")}
+            placeholder={t("placeholder")}
+            aria-keyshortcuts="Control+K Meta+K"
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(event) => setQuery(app, event.target.value)}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onKeyDown={(event) => {
+              // While an input method builds a letter, its keys belong to it.
+              if (composing.current || event.nativeEvent.isComposing) return;
+              if (event.key === "ArrowDown") {
+                if (list.current?.enter()) event.preventDefault();
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                // The list may still be one key behind. Enter answers what the field says now.
+                const first = (wanted === query ? sections : build(query))[0]?.rows[0];
+                if (query.trim() && first) {
+                  if (first.kind === "exit") previewExit(app, first.exit);
+                  else previewPlace(app, first.place.id);
+                }
+              } else if (event.key === "Escape" && query) {
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery(app, "");
+              }
+            }}
+          />
+          {query ? (
+            <IconButton
+              label={t("clear")}
+              icon={<X size={18} aria-hidden="true" />}
+              onClick={() => {
+                setQuery(app, "");
+                input.current?.focus();
+              }}
+            />
+          ) : null}
+        </div>
+        <Segmented<PlaceTab> label={t("filter")} name="places" className="places__tabs" value={tab} choices={tabs} onChange={(value) => app.ui.set({ tab: value })} />
+        <p className="cv-hidden" role="status">
+          {query ? t("found", { n: total }) : ""}
+        </p>
+      </div>
+      <ListNotice app={app} />
+      {empty ? (
+        <div className="places__empty">
+          <NoPlaces app={app} tab={tab} query={query} loading={exits.data === null && exits.error === null} />
+        </div>
+      ) : (
+        <AccessibleLocationList<Row>
+          ref={list}
+          label={t("list")}
+          sections={sections}
+          title={(section) => t(section.id === "countries" && exits.data === null ? "group.all" : `group.${(section as Section).id}`)}
+          countText={(section) => (query && section.rows.length < section.count ? t("shown", { shown: section.rows.length, n: section.count }) : String(section.count))}
+          renderRow={renderRow}
+          onExpand={toggle}
+          onLeave={() => input.current?.focus()}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A refresh that failed says so. The old list stays, with its age. */
+function ListNotice({ app }: { app: App }): ReactElement | null {
+  const t = useText(T);
+  const lang = useLang();
+  const { error, at, data } = useAgent((s) => s.exits);
+  const linked = useReady();
+  const favorite = useFailureOf("favorite:");
+  if (favorite) return <Alert className="places__notice" tone="bad" live="alert" title={reasonText(favorite, lang).title}>{reasonText(favorite, lang).next}</Alert>;
+  if (data === null && error === null && !linked) {
+    return (
+      <Alert className="places__notice" tone="neutral" title={t("waiting")}>
+        {t("waitingText")}
+      </Alert>
+    );
+  }
+  if (!error) return null;
+  return (
+    <Alert
+      className="places__notice"
+      tone="wait"
+      title={t(data ? "stale" : "failed")}
+      actions={<Button onClick={() => void app.agent.load("exits")}>{t("again")}</Button>}
+    >
+      {data && at ? t("staleText", { age: formatAge(new Date(at).toISOString(), clock().now(), lang) }) : reasonText(error.reasonCode, lang).next}
+    </Alert>
+  );
+}
+
+const useFailureOf = (prefix: string): string | null =>
+  useStore(useApp().actions.store, (s) => Object.entries(s.failures).find(([name]) => name.startsWith(prefix))?.[1].reasonCode ?? null);
+
+function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query: string; loading: boolean }): ReactElement {
+  const t = useText(T);
+  if (loading) return <Skeleton label={t("loading")} rows={5} />;
+  const add = (
+    <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => openDialog(app, { kind: "exit-add" })}>
+      {t("add")}
+    </Button>
+  );
+  if (tab === "favorites" && !query) {
+    return (
+      <EmptyState compact title={t("noFavorites")}>
+        {t("noFavoritesText")}
+      </EmptyState>
+    );
+  }
+  if (tab === "available") {
+    return (
+      <EmptyState
+        compact
+        title={t(query ? "noAvailable" : "noExits")}
+        actions={
+          <>
+            {add}
+            {query ? <Button onClick={() => app.ui.set({ tab: "all", query: "" })}>{t("clearFilters")}</Button> : null}
+          </>
+        }
+      >
+        {t("noAvailableText")}
+      </EmptyState>
+    );
+  }
+  return (
+    <EmptyState compact title={t("noResults", { query })} actions={<Button onClick={() => app.ui.set({ tab: "all", query: "" })}>{t("clearFilters")}</Button>}>
+      {t("noResultsText")}
+    </EmptyState>
+  );
+}
+
+/** Asks the service to time every exit. Nothing is measured without this press. */
+export function MeasureButton(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const ready = useReady();
+  const pending = usePending("measure");
+  const failure = useFailure("measure");
+  const running = useAgent((s) => Object.values(s.operations).some((o) => o.type === "exit-measure" && o.result === "pending"));
+  return (
+    <IconButton
+      label={failure ? reasonText(failure.reasonCode, lang).title : t(pending || running ? "measuring" : "measure")}
+      icon={<Gauge size={20} aria-hidden="true" />}
+      disabled={!ready || pending || running}
+      onClick={() => void app.actions.call("measure", "exits.measure", {})}
+    />
+  );
+}
