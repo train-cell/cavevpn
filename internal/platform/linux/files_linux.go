@@ -72,7 +72,7 @@ func LoadBootGuard(stateDir, runDir string) (loaded bool, err error) {
 	return true, noteGuard(runDir, live)
 }
 
-// allowMarkedReplies is needed where the uplink checks reverse paths strictly:
+// allowMarkedReplies is needed where the uplink checks reverse paths:
 // replies from the exit would otherwise be dropped before WireGuard sees them.
 func (a *Adapter) allowMarkedReplies(rec platform.Recorder) error {
 	before := readTrim(srcValidMark)
