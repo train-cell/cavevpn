@@ -108,7 +108,7 @@ h2:focus,
 }
 
 .cv-muted {
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 ::selection {

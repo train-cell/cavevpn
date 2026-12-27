@@ -1,4 +1,5 @@
 import { useId, type ReactElement } from "react";
+import { cx } from "../cx";
 import { contour } from "./geometry";
 
 export function Mark({ size = 32, label }: { size?: number; label?: string }): ReactElement {
@@ -19,7 +20,7 @@ export function Mark({ size = 32, label }: { size?: number; label?: string }): R
 
 export type Scene = "open" | "empty" | "closed";
 
-const LINES = [0.55, 1.05, 1.62, 2.28, 3.05, 3.95];
+const LINES = [0.55, 1.05, 1.62, 2.28];
 
 /**
  * A quiet drawing for the first run and for empty pages: the same rock, larger.
@@ -31,15 +32,29 @@ export function CaveScene({ scene = "open", width = 240 }: { scene?: Scene; widt
   return (
     <svg className={`cv-scene cv-scene--${scene}`} width={width} height={(width * 2) / 3} viewBox="0 0 240 160" fill="none" aria-hidden="true">
       <clipPath id={clip}>
-        <rect width="240" height="160" rx="16" />
+        <rect width="240" height="160" />
       </clipPath>
       <g clipPath={`url(#${clip})`}>
         {LINES.map((distance, i) => (
-          <path key={distance} className="cv-scene__line" style={{ opacity: 1 - i * 0.14 }} d={contour(distance, 4.6, 39, 9)} />
+          <path key={distance} className="cv-scene__line" opacity={1 - i * 0.2} d={contour(distance, 5, 31, 6, 4)} />
         ))}
-        <path className="cv-scene__opening" d={`${contour(0, 4.6, 39, 9)}V170H92Z`} />
-        {scene === "empty" ? <path className="cv-scene__path" d="M121 160V118" /> : null}
+        <path className="cv-scene__opening" d={`${contour(0, 5, 31, 6)}V170H90Z`} />
+        {scene === "empty" ? <path className="cv-scene__path" d="M120 160V118" /> : null}
       </g>
+    </svg>
+  );
+}
+
+const FAR_LINES = [0.6, 1.2, 1.85, 2.55, 3.3, 4.1, 4.95, 5.85, 6.8, 7.8];
+
+/** The rock as the ground of a whole panel. It fills its box and runs off every edge. */
+export function CaveBackdrop({ className }: { className?: string }): ReactElement {
+  return (
+    <svg className={cx("cv-scene cv-scene--open", className)} viewBox="0 0 360 420" preserveAspectRatio="xMidYMax slice" fill="none" aria-hidden="true">
+      {FAR_LINES.map((distance, i) => (
+        <path key={distance} className="cv-scene__line" opacity={1 - i * 0.085} d={contour(distance, 11, -16, 84, 8)} />
+      ))}
+      <path className="cv-scene__opening" d={`${contour(0, 11, -16, 84, 1)}V440H80Z`} />
     </svg>
   );
 }
