@@ -6,3 +6,12 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+
+# One small program that starts fast matters more than build time here. A
+# panic ends the app at once; the agent and the connection go on without it.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+panic = "abort"
+strip = "symbols"
