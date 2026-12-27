@@ -20,6 +20,12 @@ type Plan struct {
 	Generation  uint64
 	// Strict keeps traffic blocked across crashes, sleep and restarts.
 	Strict bool
+	// Hold lets only the agent and its DNS children use the tunnel. The engine
+	// sets it while it checks a new tunnel, then calls Guard again without it to
+	// let applications through. An adapter that cannot tell them apart reports
+	// the capability "hold-until-verified" as unsupported and refuses such a plan
+	// with PROFILE_UNSUPPORTED. It never ignores the flag.
+	Hold bool
 	// Tunnel is nil for local filters without a VPN.
 	Tunnel *Tunnel
 	DNS    DNS
