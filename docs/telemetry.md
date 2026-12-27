@@ -1,70 +1,113 @@
-# Τηλεμετρία, Ιδιωτικότητα και Συμβόλαιο Μετρικών (`docs/telemetry.md` · Ενότητα 7)
+# Measurements and privacy
 
-Το Cave VPN λειτουργεί 100% χωρίς κεντρικό συλλέκτη, SaaS analytics, crash uploads ή κλήσεις προς τον δημιουργό.
+Ελληνικά: [docs/el/telemetry.md](el/telemetry.md)
 
-## 1. Τρία ανεξάρτητα επίπεδα
+Cave VPN measures the connection for the person who uses it. The numbers stay on the computer. There is no collector, no analytics, no crash upload and no call to the authors.
 
-| Επίπεδο | Προεπιλογή | Αποθήκευση & Διατήρηση |
+## What is kept, and for how long
+
+| Level | Default | Content | Ends |
+|---|---|---|---|
+| Current session | on | Numbers of the running connection, in memory | When the connection ends |
+| History | off | The same numbers per minute and per hour, in `history.db` | Minutes after 24 hours, hours after 7 days |
+| Report | only on request | A short list of settings and codes, shown first | The preview expires after 10 minutes |
+
+- `history.db` lives in the private folder of the service and only the service can read it. It never grows beyond 32 MiB. A full history is about a tenth of that.
+- Turning history off deletes the file at once. So does "Delete history". SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
+- The list of administrative changes is separate. It belongs to the service and has its own switch.
+- When something goes wrong with a measurement, the value is missing. The connection does not notice.
+
+## Why no name or address can get in
+
+Every value belongs to one of the series below and is a number. The code has no field for text, so a server name, a domain or an address has nowhere to go. Reports are lists of fixed codes and numbers, and each field accepts only the values it knows. Anything else becomes `other`. A test feeds made-up names into every input and then looks for them in every output, including the raw bytes of the history file.
+
+## Dictionary
+
+`total` is the amount added during a point's time. `last` is the latest reading. `lowest` is the worst one, so a short failure stays visible. `spread` is a histogram; a point shows its median.
+
+| Name | Unit | Kind | Labels | Source | Reading, with a window / without |
+|---|---|---|---|---|---|
+| `vpn_tunnel_up` | ratio | lowest | `leg` | tunnel interface | 5 s / 30 s |
+| `vpn_handshake_age_seconds` | seconds | last | `leg` | WireGuard | 15 s / 30 s |
+| `vpn_transfer_bytes_total` | bytes | total | `direction`, `leg` | WireGuard | 5 s / 30 s |
+| `vpn_connect_duration_seconds` | seconds | spread | `outcome` | connection attempts | each attempt |
+| `vpn_reconnects_total` | count | total | `cause` | connection state | each reconnect |
+| `vpn_probe_duration_seconds` | seconds | spread | `family`, `outcome` | health checks | each check |
+| `vpn_probe_failures_total` | count | total | `family`, `outcome` | health checks | each check |
+| `vpn_dns_queries_total` | count | total | | resolver statistics | 30 s / 30 s |
+| `vpn_dns_blocked_total` | count | total | | resolver statistics | 30 s / 30 s |
+| `vpn_dns_lookup_duration_seconds` | seconds | spread | `outcome` | DNS health check | each check |
+| `vpn_firewall_drops_total` | count | total | | firewall counters | 30 s / 30 s |
+| `vpn_protection_check` | ratio | lowest | `check`, `family` | connection state | each change, and with every reading |
+| `vpn_policy_rollbacks_total` | count | total | | policy changes | each rollback |
+| `vpn_filter_age_seconds` | seconds | last | | filter lists | 1 h / 1 h |
+| `vpn_process_cpu_seconds_total` | seconds | total | `process` | agent process | 30 s / 30 s |
+| `vpn_memory_bytes` | bytes | last | `process` | agent process | 30 s / 30 s |
+
+Labels have fixed values: `leg` is `local` for the way to a home gateway and `exit` for the way to an exit server, `direction` is `rx` or `tx`, `family` is `v4` or `v6`, `outcome` is `ok`, `error` or `timeout`, `cause` is `dns`, `exit` or `other`, `check` is `tunnel`, `dns`, `egress` or `block`, `process` is `agent`. Together they make 34 series, and there can never be more.
+
+What the numbers do not say:
+
+- `vpn_tunnel_up` means the interface exists. It says nothing about the Internet.
+- A failed check is not packet loss.
+- Dropped packets are not attacks.
+- Blocked DNS questions are counted only when the resolver counts them itself. Names that do not exist are never counted as blocked.
+- Traffic is counted on this computer's own tunnel. The gateway's way to the exit is not added to it.
+- On macOS and Windows the memory of the agent is what its Go runtime holds, because the exact figure needs system libraries.
+
+## How `metrics.summary` answers
+
+| Window | A point covers | Comes from |
 |---|---|---|
-| Τρέχουσα κατάσταση | **Ενεργό** | Μόνο στη RAM· μηδενίζεται στη λήξη συνεδρίας. |
-| Τοπικό ιστορικό | **Ανενεργό (opt-in)** | Ξεχωριστή βάση `history.db` (όριο 32 MiB)· ανά λεπτό για 24 ώρες, ανά ώρα για 7 ημέρες, αυτόματη διαγραφή. |
-| Διαγνωστικά | **Μόνο με ενέργεια χρήστη** | Επιτρεπόμενοι κωδικοί στη RAM για έως 10 λεπτά, προεπισκόπηση πριν από τοπική αποθήκευση, μηδέν αυτόματη αποστολή. |
+| `session` | 5 s at first. Long sessions use wider points, so there are never more than 360 | memory |
+| `24h` | 5 minutes | minutes |
+| `7d` | 1 hour | hours |
 
-Ξεχωριστό από αυτά είναι το ελάχιστο διοικητικό audit (ώρα UTC, τύπος ενέργειας, ρόλος, αποτέλεσμα, αναθεώρηση· ≤7 ημέρες· χωρίς diff, κλειδιά, domains ή στοιχεία περιήγησης).
+- Points start at UTC times. The app shows local time. A change to summer time leaves no hole and no double hour.
+- The speed of a point is `8 × value / resolutionSeconds / 1 000 000` Mbps.
+- A pause, a failed reading or a restarted counter is a point with the value `null`. It is never zero and never a spike.
+- When somebody sets the clock back, points that would lie in the future are removed. Sleep is a pause.
+- `latency` is the round trip of the IPv4 and IPv6 checks. The histograms of all points are added before the percentiles are taken, so p95 is a real p95 and off by at most an eighth. `enough` is true from 20 samples.
+- `dns.blockedRatio` goes from 0 to 1. It is missing when one of the two counters is missing or nobody asked anything.
+- A series without values has `available: false` and a reason: `NO_SESSION`, `NOT_MEASURED`, `HISTORY_OFF` or `HISTORY_UNUSABLE`.
+- `events` is the timeline of the session: `CONNECTED`, `CONNECT_FAILED`, `RECONNECTED`, `PROTECTION_LIMITED`, `PROTECTION_RESTORED`, `PROTECTION_UNCONFIRMED`, `TRAFFIC_BLOCKED`, `PAUSED`, `SETTINGS_ROLLED_BACK`. An event may carry `seconds` and a `reasonCode`, nothing else.
 
-## 2. Κλειστό λεξικό 16 μετρικών & allowlist ετικετών
+While a window is open, `metrics.tick` carries the totals of the session. They keep growing through a restarted counter. Without a window nothing is sent, and without a connection nothing is read.
 
-Επιτρεπόμενα ονόματα (`internal/metrics/metrics.go` & `packages/contracts/v1/metric.schema.json`):
-`vpn_tunnel_up`, `vpn_handshake_age_seconds`, `vpn_transfer_bytes_total`, `vpn_connect_duration_seconds`, `vpn_reconnects_total`, `vpn_probe_duration_seconds`, `vpn_probe_failures_total`, `vpn_dns_queries_total`, `vpn_dns_blocked_total`, `vpn_dns_lookup_duration_seconds`, `vpn_firewall_drops_total`, `vpn_protection_check`, `vpn_policy_rollbacks_total`, `vpn_filter_age_seconds`, `vpn_process_cpu_seconds_total`, `vpn_memory_bytes`.
+## The report
 
-Επιτρεπόμενες ετικέτες (κλειστά σύνολα μόνο):
-- `direction`: `rx` | `tx`
-- `leg`: `local` | `exit`
-- `family`: `v4` | `v6`
-- `outcome`: `ok` | `error` | `timeout`
-
-**Απαγορεύονται αυστηρά** σε labels, logs και exports: peer ID, IP, URL, domain name, SSID, BSSID, MAC, hostname, όνομα εφαρμογής, file paths, public/private keys, raw error strings.
-
-## 3. Υπολογισμοί και όρια
-
-- **Mbps**: `8 × Δbytes / Δseconds / 1_000_000` με μονοτονικό ρολόι. Reset counter (`cur < prev`) παράγει κενό δείγμα (E10-02).
-- **Ποσοστό DNS αποκλεισμών**: μόνο με συμβατούς μετρητές, ίδια περίοδο και `queries > 0` (E10-04).
-- **Histograms**: συγχώνευση buckets πριν τον υπολογισμό p50/p95, με εμφάνιση πλήθους δειγμάτων.
-- **Χρόνος**: αποθήκευση σε UTC, προβολή στην τοπική ζώνη (E10-03).
-
-## 4. Συνθετικό παράδειγμα ασφαλούς export
+`diagnostics.preview` shows every field before anything is saved, and `diagnostics.save` returns exactly the text that was shown. The person chooses where the file goes. Nothing is sent.
 
 ```json
 {
   "schemaVersion": 1,
-  "historyOptIn": false,
-  "sampleCount": 1,
-  "samples": [
-    {
-      "name": "vpn_transfer_bytes_total",
-      "value": 1048576,
-      "unit": "bytes",
-      "labels": {"direction": "rx", "leg": "exit", "family": "v4"},
-      "atUtc": "2026-12-28T12:00:00Z"
-    }
-  ]
+  "fields": [
+    { "name": "system", "value": "linux" },
+    { "name": "state", "value": "DEGRADED" },
+    { "name": "checkDns", "value": "fail" },
+    { "name": "sessionMinutes", "value": "42.5" },
+    { "name": "recentCode", "value": "95s PROTECTION_LIMITED DNS_UNAVAILABLE" }
+  ],
+  "excluded": ["ip-addresses", "domains", "keys", "network-names", "file-paths", "server-names", "locations"]
 }
 ```
 
-## 5. Επαλήθευση ιδιωτικότητας (T10 / E10-05)
+`recentCode` appears only when asked for. It says how many seconds ago something happened, not at what time.
 
-Η δοκιμή `internal/metrics/metrics_test.go::TestPrivacyAllowlistCanariesResetGapAndHistogramMerge` εισάγει συνθετικά canaries (`CANARY_PEER_9981`, `canary-secret-site.test`, `203.0.113.77`, `CANARY_HOME_WIFI`, `CANARY_RAW_ERR`) και αποδεικνύει απόρριψη πριν την αποθήκευση και πλήρη απουσία από κάθε export.
+## Calls to the outside
 
-## 6. Πλήρης κατάλογος επιτρεπόμενων outbound προορισμών (T10 / P10-06)
+Without an action of the person, neither the app nor the service calls anything on the Internet.
 
-Χωρίς ρητή ενέργεια χρήστη, το desktop και η πύλη κάνουν **μηδέν** εξωτερικές κλήσεις.
+| Destination | When | What is sent |
+|---|---|---|
+| The chosen WireGuard server, UDP | While connected | Encrypted packets |
+| The chosen DNS provider, TLS | While filters or a provider are on | Encrypted DNS questions |
+| The sources of filter lists, HTTPS | On an update of the lists | A plain request without identifiers |
+| The address for checking the exit, HTTPS | Only if the person entered one | A plain request |
+| The source of updates, HTTPS | Only if the person turned update checks on or asks for one | A plain request without identifiers |
 
-| Προορισμός | Πότε ενεργοποιείται | Τι στέλνεται | Αιτιολόγηση |
-|---|---|---|---|
-| `127.0.0.1` / `::1` (IPC, `gatewayd`, Unbound) | Πάντα τοπικά | Εντολές ελέγχου & snapshots | Τοπική λειτουργία εφαρμογής/πύλης |
-| Επιλεγμένο WireGuard endpoint (`UDP`) | Μόνο όταν ο χρήστης συνδέεται | Κρυπτογραφημένα WireGuard πακέτα | Μεταφορά σήραγγας VPN |
-| Επιλεγμένος DoT resolver (`dns.quad9.net:853`, `dns.mullvad.net:853`, `1.1.1.1:853`) | Μόνο όταν ενεργοποιηθούν τοπικά φίλτρα ή επιλεγεί πάροχος | Κρυπτογραφημένα DNS-over-TLS ερωτήματα | Επίλυση DNS με επικύρωση TLS |
-| Επιτρεπόμενες πηγές λιστών φίλτρων (`HTTPS`) | Μόνο σε ρητή/προγραμματισμένη ενημέρωση λιστών | HTTP GET χωρίς αναγνωριστικά/cookies | Ανανέωση λιστών αποκλεισμού (`E06-05`) |
-| Προαιρετικός Verifier (`HTTPS`) | **Μόνο με ρητό opt-in χρήστη** (`verify.run`) | Ελάχιστο HTTPS GET χωρίς redirects (`E12-06`) | Επαλήθευση παρατηρούμενης εξόδου IPv4/IPv6 |
-| Προαιρετικός Updater (`HTTPS`) | Μόνο με ρητή επιλογή ελέγχου ενημερώσεων | Ελάχιστο GET signed manifest (`E10-07`) | Έλεγχος υπογεγραμμένης νέας έκδοσης |
-| Τηλεμετρία / Crash uploads / Maps CDN / Google Fonts | **ΠΟΤΕ (0 κλήσεις)** | Τίποτα | Πλήρης offline-first ιδιωτικότητα (`E00-04`) |
+## Checking it yourself
+
+```sh
+go test ./internal/telemetry -run 'E10|Report|Catalog|Dictionary' -v
+```
