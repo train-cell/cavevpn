@@ -5,11 +5,15 @@
 //! window placement should be. The Tauri shell only connects these parts to the
 //! operating system. The agent stays the only authority for connection state.
 pub mod address;
+pub mod autostart;
 pub mod glyph;
 pub mod help;
 pub mod import;
+pub mod instance;
 pub mod link;
 pub mod outbox;
+pub mod placement;
+pub mod store;
 pub mod stream;
 pub mod tray;
 pub mod web;
