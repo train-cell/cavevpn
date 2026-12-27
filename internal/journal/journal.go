@@ -1,250 +1,399 @@
-// Package journal is the durable write-ahead record of agent resource changes
-// (BE-08, P05-02): atomic fsync writes, ownership registry, external-change
-// conflict detection (RESTORE_CONFLICT), persistent peer revocations that
-// survive crash/rollback, and an independent watchdog interface.
+// Package journal is the durable record of what the agent changed on this
+// computer and of what the person asked for. It is a separate file, so a
+// damaged database never hides how to undo a network change.
+//
+// The file is an append-only log. A line is written and flushed to disk before
+// the change it describes. Notes about finished work are written without a
+// flush: if a power cut loses them, the resource is simply inspected again.
 package journal
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 var (
-	ErrRestoreConflict = errors.New("RESTORE_CONFLICT: resource modified externally since agent write")
-	ErrStorageFull     = errors.New("STORAGE_FULL: cannot safely persist journal")
+	// ErrFull means the record could not be written, so the change it was for
+	// must not happen.
+	ErrFull = errors.New("journal cannot be written")
+	// ErrCorrupt means a line in the middle of the log is damaged. The file
+	// stays where it is.
+	ErrCorrupt = errors.New("journal is damaged")
 )
 
-type Entry struct {
-	OpID         string `json:"op_id"`
-	ResourceKey  string `json:"resource_key"` // e.g. "nft:cavevpn", "dns:eth0", "wg:wg0"
-	Intent       string `json:"intent"`
-	Owner        string `json:"owner"`
-	PrevValue    string `json:"prev_value"`
-	AppliedValue string `json:"applied_value"`
-	Undo         string `json:"undo"`
-	Stage        string `json:"stage"`
-	Generation   uint64 `json:"generation"`
-	Done         bool   `json:"done"`
+// Op is a transition that started and did not finish.
+type Op struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	Generation uint64    `json:"gen"`
+	StartedAt  time.Time `json:"at"`
 }
 
-type State struct {
-	Entries      []Entry           `json:"entries"`
-	Owned        map[string]string `json:"owned"`         // resource_key -> last applied value by Cave VPN
-	RevokedPeers map[string]bool   `json:"revoked_peers"` // never cleared by rollback or crash recovery
+// Owned is one system resource the project created or changed.
+type Owned struct {
+	Resource platform.Resource `json:"r"`
+	OpID     string            `json:"op"`
+	// Observed is false when only the intention was recorded, so the change may
+	// or may not have happened.
+	Observed bool `json:"ok"`
 }
 
+// Desired is what the person asked for. It decides what a restart does.
+type Desired struct {
+	Mode      string `json:"mode"` // OFF or a routing mode of the snapshot
+	ProfileID string `json:"profile,omitempty"`
+	ExitID    string `json:"exit,omitempty"`
+	Strict    bool   `json:"strict,omitempty"`
+	// Boot identifies the system start in which the request was made.
+	Boot string `json:"boot,omitempty"`
+}
+
+type line struct {
+	T       string             `json:"t"`
+	Op      *Op                `json:"op,omitempty"`
+	ID      string             `json:"id,omitempty"`
+	Res     *platform.Resource `json:"res,omitempty"`
+	OK      bool               `json:"ok,omitempty"`
+	Desired *Desired           `json:"want,omitempty"`
+}
+
+const (
+	lineBegin    = "begin"
+	lineEnd      = "end"
+	lineIntend   = "intend"
+	lineObserved = "observed"
+	lineReleased = "released"
+	lineDesired  = "desired"
+
+	compactAt = 128 << 10
+)
+
+// Options tune a journal. The zero value is right for the product.
+type Options struct {
+	MaxBytes int64 // 0 means 1 MiB
+}
+
+// Journal is safe for concurrent use.
 type Journal struct {
-	mu       sync.Mutex
-	path     string
-	maxBytes int64
-	state    State
+	mu      sync.Mutex
+	path    string
+	max     int64
+	f       *os.File
+	size    int64
+	ops     map[string]Op
+	owned   map[string]Owned
+	order   []string // resource IDs in the order they were created
+	desired Desired
 }
 
-func Open(path string) (*Journal, error) {
-	return OpenWithLimit(path, 4*1024*1024)
-}
-
-func OpenWithLimit(path string, maxBytes int64) (*Journal, error) {
-	j := &Journal{
-		path:     path,
-		maxBytes: maxBytes,
-		state: State{
-			Owned:        map[string]string{},
-			RevokedPeers: map[string]bool{},
-		},
+// Open reads the log. A half-written last line is what a power cut leaves and
+// is dropped. Damage anywhere else returns ErrCorrupt.
+func Open(path string, o Options) (*Journal, error) {
+	if o.MaxBytes == 0 {
+		o.MaxBytes = 1 << 20
 	}
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-		if err := json.Unmarshal(b, &j.state); err != nil {
-			return nil, fmt.Errorf("corrupt journal: %w", err)
-		}
-		if j.state.Owned == nil {
-			j.state.Owned = map[string]string{}
-		}
-		if j.state.RevokedPeers == nil {
-			j.state.RevokedPeers = map[string]bool{}
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	j := &Journal{path: path, max: o.MaxBytes, f: f, ops: map[string]Op{}, owned: map[string]Owned{}, desired: Desired{Mode: "OFF"}}
+	if err := j.replay(); err != nil {
+		f.Close()
+		return nil, err
 	}
 	return j, nil
 }
 
-// Append records intent BEFORE an irreversible OS change; idempotent by OpID
-// so two consecutive crashes never duplicate the same owned resource (P05-02).
-func (j *Journal) Append(e Entry) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	for i := range j.state.Entries {
-		if j.state.Entries[i].OpID == e.OpID && j.state.Entries[i].ResourceKey == e.ResourceKey {
-			j.state.Entries[i] = e
-			if e.ResourceKey != "" {
-				j.state.Owned[e.ResourceKey] = e.AppliedValue
+func (j *Journal) replay() error {
+	r := bufio.NewReader(j.f)
+	var good int64
+	for {
+		b, err := r.ReadBytes('\n')
+		if err == io.EOF {
+			if len(b) > 0 {
+				if err := j.f.Truncate(good); err != nil {
+					return err
+				}
 			}
-			return j.flushLocked()
+			break
+		}
+		if err != nil {
+			return err
+		}
+		l, ok := parse(b)
+		if !ok {
+			// Only the very last line can be the victim of a power cut.
+			if _, err := r.Peek(1); err != io.EOF {
+				return ErrCorrupt
+			}
+			if err := j.f.Truncate(good); err != nil {
+				return err
+			}
+			break
+		}
+		j.apply(l)
+		good += int64(len(b))
+	}
+	j.size = good
+	_, err := j.f.Seek(good, io.SeekStart)
+	return err
+}
+
+func render(l line) ([]byte, error) {
+	b, err := json.Marshal(l)
+	if err != nil {
+		return nil, err
+	}
+	return append(fmt.Appendf(nil, "%08x ", crc32.ChecksumIEEE(b)), append(b, '\n')...), nil
+}
+
+func parse(b []byte) (line, bool) {
+	var l line
+	if len(b) < 11 || b[8] != ' ' {
+		return l, false
+	}
+	sum, err := strconv.ParseUint(string(b[:8]), 16, 32)
+	body := b[9 : len(b)-1]
+	if err != nil || uint32(sum) != crc32.ChecksumIEEE(body) || json.Unmarshal(body, &l) != nil {
+		return l, false
+	}
+	return l, true
+}
+
+func (j *Journal) apply(l line) {
+	switch l.T {
+	case lineBegin:
+		if l.Op != nil {
+			j.ops[l.Op.ID] = *l.Op
+		}
+	case lineEnd:
+		delete(j.ops, l.ID)
+	case lineIntend:
+		if l.Res == nil {
+			return
+		}
+		o := Owned{Resource: *l.Res, OpID: l.ID, Observed: l.OK}
+		if old, ok := j.owned[l.Res.ID]; ok {
+			// Changing something twice must still lead back to the state from
+			// before the first change.
+			o.Resource.Previous = old.Resource.Previous
+		} else {
+			j.order = append(j.order, l.Res.ID)
+		}
+		j.owned[l.Res.ID] = o
+	case lineObserved:
+		if l.Res == nil {
+			return
+		}
+		if o, ok := j.owned[l.Res.ID]; ok {
+			o.Resource.Written, o.Observed = l.Res.Written, true
+			j.owned[l.Res.ID] = o
+		}
+	case lineReleased:
+		if _, ok := j.owned[l.ID]; ok {
+			delete(j.owned, l.ID)
+			for i, id := range j.order {
+				if id == l.ID {
+					j.order = append(j.order[:i:i], j.order[i+1:]...)
+					break
+				}
+			}
+		}
+	case lineDesired:
+		if l.Desired != nil {
+			j.desired = *l.Desired
 		}
 	}
-	j.state.Entries = append(j.state.Entries, e)
-	if e.ResourceKey != "" {
-		j.state.Owned[e.ResourceKey] = e.AppliedValue
-	}
-	return j.flushLocked()
 }
 
-func (j *Journal) MarkDone(opID string) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	for i := range j.state.Entries {
-		if j.state.Entries[i].OpID == opID {
-			j.state.Entries[i].Done = true
-		}
-	}
-	return j.flushLocked()
-}
-
-func (j *Journal) Pending() []Entry {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	var out []Entry
-	for _, e := range j.state.Entries {
-		if !e.Done {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-// RecordRevocation persists a revoked peer ID so rollback/crash recovery
-// NEVER restores a stolen/revoked peer (section 4 & P05-02).
-func (j *Journal) RecordRevocation(peerID string) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.state.RevokedPeers[peerID] = true
-	return j.flushLocked()
-}
-
-func (j *Journal) IsRevoked(peerID string) bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.state.RevokedPeers[peerID]
-}
-
-// Reconcile compares pending entries against current observed OS state.
-// If currentOS[resourceKey] differs from what Cave VPN wrote, it reports
-// RESTORE_CONFLICT instead of clobbering third-party changes (BE-08).
-// Returns undo actions safe to execute and any conflicting resource keys.
-func (j *Journal) Reconcile(currentOS map[string]string) (undo []Entry, conflicts []string) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	seenRes := map[string]bool{}
-	for i := len(j.state.Entries) - 1; i >= 0; i-- {
-		e := j.state.Entries[i]
-		if e.Done || seenRes[e.ResourceKey] {
-			continue
-		}
-		seenRes[e.ResourceKey] = true
-		if cur, ok := currentOS[e.ResourceKey]; ok && e.AppliedValue != "" && cur != e.AppliedValue && cur != e.PrevValue {
-			conflicts = append(conflicts, e.ResourceKey)
-			continue
-		}
-		undo = append(undo, e)
-	}
-	return undo, conflicts
-}
-
-func (j *Journal) ReleaseOwned(resourceKey string) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	delete(j.state.Owned, resourceKey)
-	return j.flushLocked()
-}
-
-func (j *Journal) OwnedKeys() []string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	out := make([]string, 0, len(j.state.Owned))
-	for k := range j.state.Owned {
-		out = append(out, k)
-	}
-	return out
-}
-
-func (j *Journal) flushLocked() error {
-	b, err := json.MarshalIndent(j.state, "", "  ")
+// write appends one line. With flush the line is on disk before it returns, and
+// a failure means the change must not happen. Without flush the line only notes
+// something that is already true, so a full disk cannot stop an undo.
+func (j *Journal) write(l line, flush bool) error {
+	b, err := render(l)
 	if err != nil {
 		return err
 	}
-	if j.maxBytes > 0 && int64(len(b)) > j.maxBytes {
-		return ErrStorageFull
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.f == nil {
+		return os.ErrClosed
 	}
-	if err := os.MkdirAll(filepath.Dir(j.path), 0o700); err != nil {
+	if !flush {
+		j.apply(l)
+	}
+	n := int64(len(b))
+	if j.size+n > min(compactAt, j.max) {
+		if err := j.compact(); !flush {
+			return nil // the compacted log already contains the note
+		} else if err != nil || j.size+n > j.max {
+			return ErrFull
+		}
+	}
+	_, err = j.f.Write(b)
+	if err == nil && flush {
+		err = flushFile(j.f)
+	}
+	if err != nil {
+		// Leave no half line behind that a later write would bury.
+		_ = j.f.Truncate(j.size)
+		_, _ = j.f.Seek(j.size, io.SeekStart)
+		if flush {
+			return ErrFull
+		}
+		return nil
+	}
+	j.size += n
+	if flush {
+		j.apply(l)
+	}
+	return nil
+}
+
+// compact rewrites the log so it holds only what still matters.
+func (j *Journal) compact() error {
+	var out []byte
+	add := func(l line) error {
+		b, err := render(l)
+		out = append(out, b...)
 		return err
 	}
-	tmp := j.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err := add(line{T: lineDesired, Desired: &j.desired}); err != nil {
+		return err
+	}
+	for _, o := range j.ops {
+		if err := add(line{T: lineBegin, Op: &o}); err != nil {
+			return err
+		}
+	}
+	for _, id := range j.order {
+		o := j.owned[id]
+		if err := add(line{T: lineIntend, ID: o.OpID, Res: &o.Resource, OK: o.Observed}); err != nil {
+			return err
+		}
+	}
+	tmp := j.path + ".new"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(b); err != nil {
+	if _, err = f.Write(out); err == nil {
+		err = flushFile(f)
+	}
+	if err == nil {
+		err = os.Rename(tmp, j.path)
+	}
+	if err != nil {
 		f.Close()
 		os.Remove(tmp)
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, j.path)
+	syncDir(filepath.Dir(j.path))
+	j.f.Close()
+	j.f, j.size = f, int64(len(out))
+	return nil
 }
 
-// Watchdog runs an independent confirmation deadline; closing the UI never
-// cancels an armed watchdog (BE-08).
-type Watchdog struct {
-	mu       sync.Mutex
-	timer    *time.Timer
-	armedOp  string
-	onExpire func(opID string)
+// Begin records that a transition starts. Nothing may be changed before it
+// returns without an error.
+func (j *Journal) Begin(op Op) error { return j.write(line{T: lineBegin, Op: &op}, true) }
+
+// End records that a transition finished or was undone completely.
+func (j *Journal) End(opID string) error { return j.write(line{T: lineEnd, ID: opID}, false) }
+
+// SetDesired records what the person asked for.
+func (j *Journal) SetDesired(d Desired) error {
+	if j.Desired() == d {
+		return nil
+	}
+	return j.write(line{T: lineDesired, Desired: &d}, true)
 }
 
-func NewWatchdog(onExpire func(opID string)) *Watchdog {
-	return &Watchdog{onExpire: onExpire}
+// Desired returns what the person asked for last.
+func (j *Journal) Desired() Desired {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.desired
 }
 
-func (w *Watchdog) Arm(opID string, d time.Duration) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.timer != nil {
-		w.timer.Stop()
+// Pending lists transitions that started and never finished.
+func (j *Journal) Pending() []Op {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make([]Op, 0, len(j.ops))
+	for _, o := range j.ops {
+		out = append(out, o)
 	}
-	w.armedOp = opID
-	w.timer = time.AfterFunc(d, func() {
-		w.mu.Lock()
-		op := w.armedOp
-		w.armedOp = ""
-		w.mu.Unlock()
-		if op != "" && w.onExpire != nil {
-			w.onExpire(op)
-		}
-	})
+	sort.Slice(out, func(a, b int) bool { return out[a].Generation < out[b].Generation })
+	return out
 }
 
-func (w *Watchdog) Confirm(opID string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.armedOp != opID {
-		return false
+// Owned lists the resources the project holds, oldest first.
+func (j *Journal) Owned() []Owned {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make([]Owned, 0, len(j.order))
+	for _, id := range j.order {
+		out = append(out, j.owned[id])
 	}
-	if w.timer != nil {
-		w.timer.Stop()
-		w.timer = nil
-	}
-	w.armedOp = ""
-	return true
+	return out
 }
+
+// Resources is Owned without the bookkeeping, newest first, which is the order
+// for undoing.
+func (j *Journal) Resources() []platform.Resource {
+	owned := j.Owned()
+	out := make([]platform.Resource, len(owned))
+	for i, o := range owned {
+		out[len(owned)-1-i] = o.Resource
+	}
+	return out
+}
+
+// Close closes the file.
+func (j *Journal) Close() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.f == nil {
+		return nil
+	}
+	err := j.f.Close()
+	j.f = nil
+	return err
+}
+
+// Recorder returns the view an adapter gets for one operation.
+func (j *Journal) Recorder(opID string) platform.Recorder { return recorder{j, opID} }
+
+type recorder struct {
+	j  *Journal
+	op string
+}
+
+func (r recorder) Intend(res platform.Resource) error {
+	if res.ID == "" || res.Kind == "" {
+		return errors.New("resource without identity")
+	}
+	return r.j.write(line{T: lineIntend, ID: r.op, Res: &res}, true)
+}
+
+func (r recorder) Observed(res platform.Resource) error {
+	return r.j.write(line{T: lineObserved, ID: r.op, Res: &res}, false)
+}
+
+func (r recorder) Released(id string) error { return r.j.write(line{T: lineReleased, ID: id}, false) }
