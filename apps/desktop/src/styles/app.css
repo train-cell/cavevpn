@@ -480,6 +480,11 @@
   font: var(--cv-type-exit);
 }
 
+.card-place__hint {
+  font: var(--cv-type-small);
+  color: var(--cv-wait);
+}
+
 .card-place__facts {
   display: flex;
   flex-wrap: wrap;

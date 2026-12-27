@@ -7,7 +7,8 @@ import { geoIndex } from "../atlas/assets";
 import { clock } from "../lib/clock";
 import { formatAge, formatDate, formatMs } from "../lib/format";
 import { texts } from "../lib/text";
-import { exitKind, healthText, placeKind } from "./exitText";
+import { neverAnswered } from "../state/connection";
+import { confirmHint, exitKind, healthText, placeKind } from "./exitText";
 
 const T = texts({
   close: ["Κλείσιμο", "Close"],
@@ -57,6 +58,7 @@ export function PlaceCard(): ReactElement | null {
             {exit.costNote ? <Badge>{t("cost", { note: exit.costNote })}</Badge> : null}
             {exit.validUntil ? <Badge>{t("until", { date: formatDate(exit.validUntil, lang) })}</Badge> : null}
           </p>
+          {exit.health === "down" && neverAnswered(exit) ? <p className="card-place__hint">{confirmHint(lang)}</p> : null}
           <div className="card-place__actions">
             <Button icon={<Pencil size={16} aria-hidden="true" />} onClick={() => openDialog(app, { kind: "exit-edit", exitId: exit.exitId })}>
               {t("edit")}

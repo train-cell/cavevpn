@@ -20,8 +20,9 @@ export const RECOVERY: Record<System, { inspect: string; restore: string }> = {
   windows: { inspect: `${WINDOWS} doctor`, restore: `${WINDOWS} recover` },
 };
 
-/** On an exit server. */
+/** On an exit server. `install` runs in the folder that holds the package. */
 export const EXIT_SERVER = {
+  install: "sudo apt install ./cavevpn-gateway_<version>_<arch>.deb",
   init: (publicKey: string): string => `sudo cavectl exit init --device-key ${publicKey}`,
   add: (publicKey: string): string => `sudo cavectl exit add --device-key ${publicKey}`,
   confirm: "sudo cavectl exit confirm",

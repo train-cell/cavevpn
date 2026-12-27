@@ -56,6 +56,12 @@ export function runningOperation(state: Pick<AgentState, "link" | "snapshot" | "
 }
 
 export const ACTIVE_STATES: readonly Snapshot["state"][] = ["HOME_ACTIVE", "EXIT_ACTIVE", "DEGRADED"];
+/**
+ * An own server that has never answered. The usual reason is that nobody
+ * confirmed its setup in time, so the server went back to its earlier state.
+ */
+export const neverAnswered = (exit: Exit): boolean => exit.kind === "own-server" && exit.rttMs === null && !["verified", "observed"].includes(exit.exitIpStatus);
+
 /** The exit that carries traffic now. Never while paused, blocked or unconfirmed. */
 export const carryingExit = (state: Pick<AgentState, "link" | "snapshot">): string | null => (isConfirmed(state) && ACTIVE_STATES.includes(state.snapshot.state) ? state.snapshot.activeExitId : null);
 export const MOVING_STATES: readonly Snapshot["state"][] = ["CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING"];

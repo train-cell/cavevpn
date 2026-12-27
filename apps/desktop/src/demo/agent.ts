@@ -108,8 +108,8 @@ export class DemoAgent implements Bridge {
       providesDns: true,
       supportedModes: bad ? [] : ["DIRECT"],
       hasPresharedKey: true,
-      warnings: ["NO_IPV6"],
-      problems: bad ? [{ field: "PostUp", code: "HOOK_NOT_ALLOWED", line: 6 }, { field: "Endpoint", code: "MISSING", line: null }] : [],
+      warnings: ["IPV6_BLOCKED"],
+      problems: bad ? [{ field: "PostUp", code: "FORBIDDEN_DIRECTIVE", line: 6 }, { field: "Endpoint", code: "MISSING", line: null }] : [],
       duplicateOfExitId: this.options.file === "duplicate" ? "exit-ams" : null,
       expectedExitIpDeclared: false,
     };

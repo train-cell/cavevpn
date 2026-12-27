@@ -34,11 +34,14 @@ const T = texts({
   whichPc: ["Ποιος υπολογιστής είναι αυτός για τον server;", "Which computer is this for the server?"],
   first: ["Ο πρώτος", "The first one"],
   another: ["Ένας ακόμη", "One more"],
+  installTitle: ["Εγκατάστησε το πακέτο στον server", "Install the package on the server"],
+  // The one place that says where the package comes from.
+  installText: ["Το πακέτο Cave VPN για server βγαίνει από τις εκδόσεις του έργου ή από δική σου κατασκευή του κώδικα. Αντέγραψέ το στον server και τρέξε την εντολή στον φάκελο που το περιέχει, με το πραγματικό όνομα του αρχείου. Αν υπάρχει ήδη, προχώρα.", "The Cave VPN package for servers comes from the releases of the project or from your own build of the source. Copy it to the server and run the command in the folder that holds it, with the real name of the file. If it is installed already, go on."],
   keyTitle: ["Δώσε στον server το δημόσιο κλειδί σου", "Give the server your public key"],
   keyText: ["Τρέξε την εντολή στον server. Το δημόσιο κλειδί δεν είναι μυστικό.", "Run the command on the server. The public key is not a secret."],
   compare: ["Η εντολή δείχνει ένα αποτύπωμα και ρωτά αν είναι ίδιο με αυτό. Απάντησε ναι μόνο αν συμπίπτουν όλα τα ψηφία.", "The command shows a fingerprint and asks if it is the same as this one. Say yes only if every digit matches."],
   confirmTitle: ["Επιβεβαίωσε από νέα σύνδεση SSH", "Confirm from a new SSH connection"],
-  confirmText: ["Άνοιξε δεύτερη σύνδεση SSH και τρέξε αυτή την εντολή. Είναι βήμα ασφαλείας: αποδεικνύει ότι μπαίνεις ακόμη στον server. Χωρίς αυτήν ο server επιστρέφει μόνος του στην προηγούμενη κατάσταση και η έξοδος δεν θα λειτουργεί.", "Open a second SSH connection and run this command. It is a safety step: it proves that you can still get into the server. Without it the server returns to its earlier state by itself and the exit will not work."],
+  confirmText: ["Άνοιξε δεύτερη σύνδεση SSH και τρέξε αυτή την εντολή. Είναι βήμα ασφαλείας: αποδεικνύει ότι μπαίνεις ακόμη στον server. Αν δεν τρέξει εγκαίρως, ο server επιστρέφει μόνος του στην προηγούμενη κατάσταση και το αρχείο δεν οδηγεί πουθενά. Τότε ξεκίνα ξανά από το προηγούμενο βήμα: με το ίδιο κλειδί ο υπολογιστής κρατά τη θέση του.", "Open a second SSH connection and run this command. It is a safety step: it proves that you can still get into the server. If it does not run in time, the server returns to its earlier state by itself and the file leads nowhere. Then start again from the step before: with the same key this computer keeps its place."],
   print: ["Αποτύπωμα κλειδιού", "Key fingerprint"],
   fileTitle: ["Φέρε εδώ το αρχείο που έφτιαξε ο server", "Bring the file that the server made"],
   fileText: ["Η εντολή γράφει το cavevpn-exit.json στον φάκελο όπου την έτρεξες. Αντέγραψέ το σε αυτόν τον υπολογιστή και άνοιξέ το με την «Επιλογή αρχείου». Περιέχει μόνο δημόσια στοιχεία.", "The command writes cavevpn-exit.json in the folder where you ran it. Copy it to this computer and open it with “Choose file”. It holds public details only."],
@@ -97,23 +100,32 @@ const T = texts({
   removing: ["Αφαίρεση…", "Removing…"],
   removed: ["Η έξοδος αφαιρέθηκε.", "The exit was removed."],
   // Warnings of the import
-  NO_IPV6: ["Η έξοδος δεν δίνει IPv6. Το IPv6 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv6. IPv6 stays off while you are connected."],
+  IPV4_BLOCKED: ["Η έξοδος δεν δίνει IPv4. Το IPv4 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv4. IPv4 stays off while you are connected."],
+  IPV6_BLOCKED: ["Η έξοδος δεν δίνει IPv6. Το IPv6 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv6. IPv6 stays off while you are connected."],
   NO_DNS: ["Το αρχείο δεν ορίζει DNS. Θα χρησιμοποιηθούν τα τοπικά φίλτρα.", "The file sets no DNS. The local filters will be used."],
-  PARTIAL_ROUTES: ["Το αρχείο δεν καλύπτει όλη την κίνηση.", "The file does not cover all traffic."],
-  EXPIRES_SOON: ["Η έξοδος λήγει σύντομα.", "The exit expires soon."],
-  HOOKS_REMOVED: ["Το αρχείο έχει εντολές που δεν θα εκτελεστούν ποτέ.", "The file has commands that will never run."],
+  ENDPOINT_BY_NAME: ["Ο server έχει όνομα και όχι διεύθυνση IP. Για να τον βρει, ο υπολογιστής ρωτά το DNS πριν ανοίξει η σήραγγα.", "The server has a name and not an IP address. To find it, this computer asks DNS before the tunnel opens."],
+  SEARCH_DOMAIN_IGNORED: ["Το αρχείο ορίζει domain αναζήτησης. Δεν χρησιμοποιείται.", "The file sets a search domain. It is not used."],
+  LISTEN_PORT_IGNORED: ["Το αρχείο ορίζει τοπική θύρα. Δεν χρησιμοποιείται.", "The file sets a local port. It is not used."],
   // Problems of the import
-  MISSING: ["Λείπει το πεδίο", "The field is missing"],
-  MISSING_FIELD: ["Λείπει το πεδίο", "The field is missing"],
-  INVALID: ["Η τιμή δεν είναι έγκυρη", "The value is not valid"],
-  INVALID_VALUE: ["Η τιμή δεν είναι έγκυρη", "The value is not valid"],
-  HOOK_NOT_ALLOWED: ["Περιέχει εντολή που εκτελείται στον υπολογιστή", "It holds a command that would run on this computer"],
-  UNSUPPORTED_HOOK: ["Περιέχει εντολή που εκτελείται στον υπολογιστή", "It holds a command that would run on this computer"],
-  UNSUPPORTED_FIELD: ["Το πεδίο δεν υποστηρίζεται", "The field is not supported"],
-  DUPLICATE_ENDPOINT: ["Υπάρχει ήδη έξοδος με την ίδια διεύθυνση", "An exit with the same address already exists"],
-  MULTIPLE_PEERS: ["Περιέχει πάνω από έναν server", "It holds more than one server"],
-  PRIVATE_KEY_PRESENT: ["Περιέχει ιδιωτικό κλειδί, που δεν επιτρέπεται εδώ", "It holds a private key, which is not allowed here"],
+  EMPTY: ["Το αρχείο είναι κενό", "The file is empty"],
   TOO_LARGE: ["Το αρχείο είναι πολύ μεγάλο", "The file is too large"],
+  NOT_TEXT: ["Δεν είναι αρχείο κειμένου", "It is not a text file"],
+  FORBIDDEN_DIRECTIVE: ["Εκτελεί εντολές ή αλλάζει δρομολόγηση μόνο του, και αυτό δεν επιτρέπεται", "It runs commands or changes routing by itself, which is not allowed"],
+  UNKNOWN_DIRECTIVE: ["Το πεδίο δεν υποστηρίζεται", "The field is not supported"],
+  UNKNOWN_SECTION: ["Το τμήμα δεν υποστηρίζεται", "The section is not supported"],
+  MALFORMED_LINE: ["Δεν έχει τη σωστή μορφή", "It does not have the right form"],
+  DUPLICATE: ["Υπάρχει δύο φορές", "It is there twice"],
+  MISSING: ["Λείπει", "It is missing"],
+  INVALID_KEY: ["Δεν είναι έγκυρο κλειδί", "It is not a valid key"],
+  INVALID_ADDRESS: ["Δεν είναι έγκυρη διεύθυνση", "It is not a valid address"],
+  INVALID_ENDPOINT: ["Δεν είναι έγκυρη διεύθυνση server με θύρα", "It is not a valid server address with a port"],
+  INVALID_NUMBER: ["Ο αριθμός είναι εκτός ορίων", "The number is out of range"],
+  MULTIPLE_PEERS: ["Περιέχει πάνω από έναν server", "It holds more than one server"],
+  NO_DEFAULT_ROUTE: ["Δεν καλύπτει όλη την κίνηση, άρα μέρος της θα έμενε έξω από τη σήραγγα", "It does not cover all traffic, so part of it would stay outside the tunnel"],
+  CONTAINS_SECRET: ["Περιέχει μυστικό κλειδί. Ένα αρχείο server δεν πρέπει ποτέ να έχει. Φτιάξε το ξανά με την εντολή του οδηγού", "It holds a secret key. A server file must never have one. Make it again with the command of this guide"],
+  OTHER_DEVICE: ["Φτιάχτηκε για άλλον υπολογιστή. Τρέξε στον server την εντολή με το κλειδί αυτού του υπολογιστή", "It was made for another computer. Run the command on the server with the key of this computer"],
+  NEWER_VERSION: ["Φτιάχτηκε από νεότερη έκδοση. Ενημέρωσε την εφαρμογή", "It was made by a newer version. Update the app"],
+  EXPIRED: ["Έχει λήξει", "It has expired"],
 });
 
 type Key = keyof typeof T;
@@ -305,6 +317,13 @@ function ServerSteps(): ReactElement {
         <Segmented label={t("whichPc")} name="server-pc" value={pc} onChange={setPc} choices={(["first", "another"] as const).map((value) => ({ value, label: t(value) }))} />
       </div>
       <ol className="guide">
+        {pc === "first" ? (
+          <li>
+            <h3>{t("installTitle")}</h3>
+            <p className="cv-muted">{t("installText")}</p>
+            <CommandLine text={EXIT_SERVER.install} />
+          </li>
+        ) : null}
         <li>
           <h3>{t("keyTitle")}</h3>
           <p className="cv-muted">{t("keyText")}</p>
