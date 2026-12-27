@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "role": "exit",
+  "label": "My server",
+  "endpoint": "exit.example:51820",
+  "exitPublicKey": "synthetic-exit-public-key",
+  "devicePublicKey": "synthetic-device-public-key",
+  "deviceAddresses": [
+    "10.64.0.2/32",
+    "fd64::2/128"
+  ],
+  "tunnelDns": [
+    "10.64.0.1"
+  ],
+  "allowedIps": [
+    "0.0.0.0/0",
+    "::/0"
+  ],
+  "expectedEgressV4": "192.0.2.10",
+  "expectedEgressV6": "2001:db8::10",
+  "mtu": 1420,
+  "keepalive": 25,
+  "validUntil": "2027-12-29T10:00:00Z"
+}

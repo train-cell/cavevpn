@@ -111,6 +111,23 @@ export interface ExitDraft {
   expectedExitIpDeclared: boolean;
 }
 
+export interface ExitFile {
+  schemaVersion: 1;
+  role: "exit";
+  endpoint: string;
+  exitPublicKey: string;
+  devicePublicKey: string;
+  deviceAddresses: Array<string>;
+  allowedIps: Array<string>;
+  label?: string;
+  tunnelDns?: Array<string>;
+  expectedEgressV4?: string;
+  expectedEgressV6?: string;
+  mtu?: number;
+  keepalive?: number;
+  validUntil?: string;
+}
+
 export interface Exit {
   exitId: string;
   label: string;
@@ -129,6 +146,8 @@ export interface Exit {
   costNote?: string | null;
   validUntil?: string | null;
   usedByProfileIds?: Array<string>;
+  rank?: number | null;
+  rankReason?: string | null;
 }
 
 export interface FilterCategory {
@@ -215,7 +234,7 @@ export interface Metric {
 
 export interface Operation {
   operationId: string;
-  type: "connect" | "disconnect" | "switch" | "pause" | "resume" | "cancel" | "policy-apply" | "policy-rollback" | "filter-update" | "gateway-enroll" | "update-install" | "recovery-restore";
+  type: "connect" | "disconnect" | "switch" | "pause" | "resume" | "cancel" | "policy-apply" | "policy-rollback" | "filter-update" | "gateway-enroll" | "update-install" | "recovery-restore" | "exit-measure";
   stage: "PREFLIGHT" | "PREPARING" | "GUARDED" | "TUNNELING" | "VERIFYING" | "COMMITTING" | "MONITORING" | "DISCONNECTING" | "done" | "failed" | "cancelled";
   generation: number;
   startedAt: string;
@@ -698,6 +717,16 @@ export interface CommandMap {
       exitId: string;
     };
     response: Exit;
+  };
+  "exits.measure": {
+    kind: "operation";
+    request: {
+      exitIds?: Array<string>;
+    };
+    response: {
+      operationId: string;
+      operation: Operation;
+    };
   };
   "exits.remove": {
     kind: "mutate";

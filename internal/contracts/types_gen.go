@@ -39,6 +39,7 @@ var CommandKind = map[string]string{
 	"exits.deviceKey":       "mutate",
 	"exits.save":            "mutate",
 	"exits.confirmIp":       "mutate",
+	"exits.measure":         "operation",
 	"exits.remove":          "mutate",
 	"connection.connect":    "operation",
 	"connection.switch":     "operation",
@@ -267,6 +268,8 @@ type Exit struct {
 	CostNote         *string  `json:"costNote,omitempty"`
 	ValidUntil       *string  `json:"validUntil,omitempty"`
 	UsedByProfileIDs []string `json:"usedByProfileIds,omitempty"`
+	Rank             *int64   `json:"rank,omitempty"`
+	RankReason       *string  `json:"rankReason,omitempty"`
 }
 
 type ExitDraft struct {
@@ -288,6 +291,23 @@ type ExitDraftProblemsItem struct {
 	Field string `json:"field"`
 	Code  string `json:"code"`
 	Line  *int64 `json:"line"`
+}
+
+type ExitFile struct {
+	SchemaVersion    int      `json:"schemaVersion"`
+	Role             string   `json:"role"`
+	Endpoint         string   `json:"endpoint"`
+	ExitPublicKey    string   `json:"exitPublicKey"`
+	DevicePublicKey  string   `json:"devicePublicKey"`
+	DeviceAddresses  []string `json:"deviceAddresses"`
+	AllowedIps       []string `json:"allowedIps"`
+	Label            *string  `json:"label,omitempty"`
+	TunnelDNS        []string `json:"tunnelDns,omitempty"`
+	ExpectedEgressV4 *string  `json:"expectedEgressV4,omitempty"`
+	ExpectedEgressV6 *string  `json:"expectedEgressV6,omitempty"`
+	Mtu              *int64   `json:"mtu,omitempty"`
+	Keepalive        *int64   `json:"keepalive,omitempty"`
+	ValidUntil       *string  `json:"validUntil,omitempty"`
 }
 
 type ExitsChangedEvent struct {
@@ -321,6 +341,15 @@ type ExitsListRequest struct {
 type ExitsListResponse struct {
 	Items      []Exit  `json:"items"`
 	NextCursor *string `json:"nextCursor"`
+}
+
+type ExitsMeasureRequest struct {
+	ExitIDs []string `json:"exitIds,omitempty"`
+}
+
+type ExitsMeasureResponse struct {
+	OperationID string    `json:"operationId"`
+	Operation   Operation `json:"operation"`
 }
 
 type ExitsRemoveRequest struct {

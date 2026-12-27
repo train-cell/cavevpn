@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/exit-file.schema.json",
+  "title": "ExitFile",
+  "description": "Written by cavectl on an exit server and imported by the desktop. Public data only: a file with a private or preshared key is refused.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "role",
+    "endpoint",
+    "exitPublicKey",
+    "devicePublicKey",
+    "deviceAddresses",
+    "allowedIps"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "role": {
+      "enum": [
+        "exit"
+      ]
+    },
+    "endpoint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "exitPublicKey": {
+      "type": "string",
+      "minLength": 1
+    },
+    "devicePublicKey": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deviceAddresses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "allowedIps": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "label": {
+      "type": "string"
+    },
+    "tunnelDns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "expectedEgressV4": {
+      "type": "string",
+      "minLength": 1
+    },
+    "expectedEgressV6": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mtu": {
+      "type": "integer",
+      "minimum": 1280
+    },
+    "keepalive": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "validUntil": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false
+}

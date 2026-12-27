@@ -30,6 +30,7 @@ The agent asks the operating system who is on the other end. It accepts root and
 | `operation` | Same as `mutate`, and the answer carries an `operationId`. Accepted does not mean finished. |
 
 - An unknown major `schemaVersion` is refused with `SCHEMA_UNSUPPORTED` before anything happens.
+- The revision grows only when an accepted command changes stored settings or the requested connection. Opening a file, running a check, a dry run and gateway administration leave it alone.
 - A wrong `expectedRevision` is refused with `STALE_REVISION`. Every response carries the current `revision`.
 - The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`.
 - `gatewayAdmin.request` can carry a password. Keep its idempotency record in memory only and never write its payload, or a hash of it, to disk.
@@ -53,6 +54,7 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 - **A home gateway.** `invite` in `gateway.inspect` and `gateway.enroll` is either the public invitation text or a handle from `exits.inspect` with the format `gateway-invite`.
 - **Gateway administration.** `gatewayAdmin.open` opens the pinned channel and nothing more. Signing in is `POST /v1/session` through `gatewayAdmin.request`. The agent keeps cookies and CSRF tokens in memory and never returns them.
 - **Editing an exit.** `exits.save` needs a `handle` for new content. With `replaceExitId` and no `handle` it changes only the label, location and cost note.
+- **Comparing exits.** `exits.measure` makes a real WireGuard handshake without touching routes. It runs only when the person asks, at a limited rate. It skips the exit in use, because a second handshake with the same key would disturb it, and it is refused while a strict guard is active.
 - **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
 
 ## Modules inside the agent

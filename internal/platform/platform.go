@@ -58,7 +58,8 @@ type LANAllow struct {
 	ExpiresAt *time.Time
 }
 
-// Bootstrap is one address and port that may be reached without the tunnel.
+// Bootstrap is one address and port that may be reached without the tunnel: a
+// DNS-over-TLS provider, or the host of a list download the person asked for.
 type Bootstrap struct {
 	Address  netip.AddrPort
 	Protocol string
@@ -146,7 +147,8 @@ type Adapter interface {
 	Guard(ctx context.Context, p Plan, rec Recorder) error
 	Activate(ctx context.Context, p Plan, rec Recorder) error
 	Verify(ctx context.Context, p Plan) (Verification, error)
-	// Observe streams system changes until ctx ends.
+	// Observe streams system changes until ctx ends. It sends one
+	// network-changed event with the current network right after it starts.
 	Observe(ctx context.Context) (<-chan Event, error)
 	// Restore undoes the given resources. It leaves a resource alone and
 	// reports it when somebody else changed it, unless override is set.
