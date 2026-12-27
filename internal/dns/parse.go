@@ -6,6 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
@@ -26,6 +29,7 @@ var (
 	ErrListEmpty    = errors.New("list has no rules")
 	ErrListBroken   = errors.New("list is not in the expected format")
 	ErrListTooLarge = errors.New("list is too large")
+	ErrListShort    = errors.New("list has fewer entries than it says")
 )
 
 const maxLineBytes = 1024
@@ -42,6 +46,9 @@ type ParseOptions struct {
 type ParseStats struct {
 	Rules   int // accepted names
 	Skipped int // lines that are not a usable name
+	// Version and Declared come from the comments many lists start with.
+	Version  string
+	Declared int // number of entries the list says it has
 }
 
 // Parse reads a list as a stream and adds its rules to b. It fails when more
@@ -82,10 +89,29 @@ func Parse(r io.Reader, o ParseOptions, b *Builder) (ParseStats, error) {
 	if st.Rules == 0 {
 		return st, ErrListEmpty
 	}
+	if st.Rules+st.Skipped < st.Declared-st.Declared/50 {
+		return st, ErrListShort
+	}
 	return st, nil
 }
 
+var (
+	versionLine  = regexp.MustCompile(`^# Version: ([0-9A-Za-z.-]{1,40})\s*$`)
+	declaredLine = regexp.MustCompile(`^# Number of (?:entries|unique domains): ([0-9,]{1,12})\s*$`)
+)
+
+func parseHeader(line []byte, st *ParseStats) {
+	if m := versionLine.FindSubmatch(line); m != nil {
+		st.Version = string(m[1])
+	} else if m := declaredLine.FindSubmatch(line); m != nil {
+		st.Declared, _ = strconv.Atoi(strings.ReplaceAll(string(m[1]), ",", ""))
+	}
+}
+
 func parseLine(line []byte, o ParseOptions, b *Builder, st *ParseStats) bool {
+	if line[0] == '#' && st.Rules == 0 {
+		parseHeader(line, st)
+	}
 	if i := bytes.IndexByte(line, '#'); i >= 0 {
 		line = line[:i]
 	}
