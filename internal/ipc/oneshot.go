@@ -1,8 +1,6 @@
-// Package ipc is the core↔agent authenticated local channel (BE-02, P05-03):
-// Unix domain socket with OS peer-credential verification (SO_PEERCRED on
-// Linux, LOCAL_PEERCRED on macOS), strict schemaVersion check (E01-01),
-// 64 KiB payload cap, command allowlist, revision locking (STALE_REVISION),
-// idempotency replay vs conflict (E01-02), and bounded timeouts. No TCP.
+// The one-shot protocol of net-helper: one request, one answer, then the
+// connection closes. The agent uses Server instead.
+
 package ipc
 
 import (
@@ -46,7 +44,7 @@ type idemRecord struct {
 
 type Handler func(cred PeerCred, cmd string, payload json.RawMessage) (json.RawMessage, string, bool)
 
-type Server struct {
+type OneShotServer struct {
 	ln       net.Listener
 	h        Handler
 	allowed  map[string]bool
@@ -56,7 +54,7 @@ type Server struct {
 	closed   chan struct{}
 }
 
-func Serve(path string, allowedCommands []string, h Handler) (*Server, error) {
+func Serve(path string, allowedCommands []string, h Handler) (*OneShotServer, error) {
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -70,7 +68,7 @@ func Serve(path string, allowedCommands []string, h Handler) (*Server, error) {
 	for _, c := range allowedCommands {
 		allow[c] = true
 	}
-	s := &Server{
+	s := &OneShotServer{
 		ln:      ln,
 		h:       h,
 		allowed: allow,
@@ -81,7 +79,7 @@ func Serve(path string, allowedCommands []string, h Handler) (*Server, error) {
 	return s, nil
 }
 
-func (s *Server) Close() {
+func (s *OneShotServer) Close() {
 	select {
 	case <-s.closed:
 	default:
@@ -90,13 +88,13 @@ func (s *Server) Close() {
 	_ = s.ln.Close()
 }
 
-func (s *Server) Revision() uint64 {
+func (s *OneShotServer) Revision() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.revision
 }
 
-func (s *Server) accept() {
+func (s *OneShotServer) accept() {
 	for {
 		c, err := s.ln.Accept()
 		if err != nil {
@@ -114,7 +112,7 @@ func digestPayload(cmd string, payload json.RawMessage) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (s *Server) handle(c net.Conn) {
+func (s *OneShotServer) handle(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 
