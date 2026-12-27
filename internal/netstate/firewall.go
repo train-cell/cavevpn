@@ -190,6 +190,11 @@ func (v View) Main() string {
 		w.line(2, "iifname != %s ip daddr %s counter name drop_spoofed drop", quoted(inside), h.Tunnel4)
 		w.line(2, "iifname != %s ip6 saddr %s counter name drop_spoofed drop", quoted(inside), h.Tunnel6)
 		w.line(2, "iifname != %s ip6 daddr %s counter name drop_spoofed drop", quoted(inside), h.Tunnel6)
+		// The kernel asks whether an answer may arrive on the link it came in on.
+		// It asks from the side of the device, where a packet without the mark of
+		// a profile has no route at all.
+		w.line(2, "iifname != %s ct direction reply meta mark set ct original ip saddr map @peer4", quoted(inside))
+		w.line(2, "iifname != %s ct direction reply meta mark set ct original ip6 saddr map @peer6", quoted(inside))
 	})
 	w.chain("mark_device", "", func() {
 		w.line(2, "ip saddr != %s counter name drop_spoofed drop", h.Tunnel4)
@@ -471,6 +476,9 @@ func (v View) output(w *writer) {
 		w.line(2, "counter name drop_other drop")
 	})
 	w.chain("own_programs", "type filter hook output priority filter; policy accept;", func() {
+		// An encrypted packet still belongs to the program that wrote the one
+		// inside it. The kernel holds this port, so no program can send from it.
+		w.line(2, `oifname != "%s" udp sport %d accept`, TunnelLink, v.Host.ListenPort)
 		// The project's own programs get no more network than they need.
 		if v.DaemonUID > 0 {
 			w.line(2, `meta skuid %d oifname != { "lo", "%s" } counter name drop_other drop`, v.DaemonUID, TunnelLink)

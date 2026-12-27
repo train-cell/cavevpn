@@ -51,6 +51,7 @@ func (e *Engine) watchMachine(ctx context.Context, changes <-chan string) {
 		case "rules":
 			e.rulesTouched(ctx)
 		}
+		e.keepSettings(ctx)
 		e.mu.RLock()
 		healthy := e.healthy
 		e.mu.RUnlock()
@@ -62,6 +63,21 @@ func (e *Engine) watchMachine(ctx context.Context, changes <-chan string) {
 			retry = checkBroken
 		}
 		delay = e.checkAll(ctx)
+	}
+}
+
+// keepSettings turns forwarding on again when another program reset it, for
+// example by loading the settings of the whole system. Nobody is interrupted.
+func (e *Engine) keepSettings(ctx context.Context) {
+	if m, err := e.sys.Machine(); err != nil || !m.SettingsLost {
+		return
+	}
+	e.change.Lock()
+	defer e.change.Unlock()
+	e.log.Warn("another program changed kernel settings the gateway needs, they are being put back")
+	if err := e.sys.Base(ctx, e.view()); err != nil {
+		e.log.Error("the settings could not be put back", "cause", cause(err))
+		e.setHealthy(false)
 	}
 }
 

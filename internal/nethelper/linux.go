@@ -124,6 +124,17 @@ func quiet(name, value string) error {
 	return os.WriteFile(filepath.Join("/proc/sys", name), []byte(value), 0o644)
 }
 
+// settings are the switches that have to be on for packets to pass. The last
+// ones let the check of the way back see the profile of an answer. They change
+// nothing for packets that carry no mark.
+func (l *Linux) settings() []string {
+	out := []string{"net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding", "net/ipv4/conf/" + l.host.WANIface + "/src_valid_mark"}
+	if l.host.LANIface != "" && l.host.LANIface != l.host.WANIface {
+		out = append(out, "net/ipv4/conf/"+l.host.LANIface+"/src_valid_mark")
+	}
+	return out
+}
+
 // Machine reads facts the rules depend on.
 func (l *Linux) Machine() (Machine, error) {
 	var m Machine
@@ -136,6 +147,11 @@ func (l *Linux) Machine() (Machine, error) {
 		was = strings.TrimSpace(string(b))
 	}
 	m.OnlyOwnForwarding = was == "0"
+	for _, s := range l.settings() {
+		if b, err := os.ReadFile(filepath.Join("/proc/sys", s)); err == nil && strings.TrimSpace(string(b)) != "1" {
+			m.SettingsLost = true
+		}
+	}
 	if l.host.Role != netstate.RoleGateway {
 		return m, nil // the other machines in a data centre are strangers, and so are their websites
 	}
@@ -185,9 +201,9 @@ func (l *Linux) Base(_ context.Context, v netstate.View) error {
 			return err
 		}
 	}
-	for _, s := range [][2]string{{"net/ipv4/ip_forward", "1"}, {"net/ipv6/conf/all/forwarding", "1"}} {
-		if err := l.sysctl(s[0], s[1]); err != nil {
-			return fmt.Errorf("%s: %w", s[0], err)
+	for _, s := range l.settings() {
+		if err := l.sysctl(s, "1"); err != nil {
+			return fmt.Errorf("%s: %w", s, err)
 		}
 	}
 
@@ -462,7 +478,7 @@ func (l *Linux) PutPeer(_ context.Context, v netstate.View, p netstate.Peer) err
 
 // DropPeer removes a device from the tunnel, the rules and the table of open
 // connections, in this order.
-func (l *Linux) DropPeer(ctx context.Context, p netstate.Peer) error {
+func (l *Linux) DropPeer(_ context.Context, p netstate.Peer) error {
 	k, err := wgtypes.ParseKey(p.PublicKey)
 	if err != nil {
 		return errors.New("device key")
@@ -473,28 +489,41 @@ func (l *Linux) DropPeer(ctx context.Context, p netstate.Peer) error {
 	}
 	defer c.Close()
 	err = c.ConfigureDevice(netstate.TunnelLink, wgtypes.Config{Peers: []wgtypes.PeerConfig{{PublicKey: k, Remove: true, UpdateOnly: true}}})
-	return errors.Join(err, l.mapDevice(p, 0, false), l.ForgetFlows(ctx, addresses(p)))
+	return errors.Join(err, l.mapDevice(p, 0, false), forget(addresses(p), nil))
 }
 
-type flowsOf map[netip.Addr]bool
+// flows picks connections of some devices.
+type flows struct {
+	of   map[netip.Addr]bool
+	keep []netip.Addr // the gateway's own addresses, where self service answers
+}
 
-func (f flowsOf) MatchConntrackFlow(c *netlink.ConntrackFlow) bool {
+func (f flows) MatchConntrackFlow(c *netlink.ConntrackFlow) bool {
+	if to, ok := netip.AddrFromSlice(c.Forward.DstIP); ok && c.Forward.Protocol == unix.IPPROTO_TCP && c.Forward.DstPort == netstate.SelfPort && slices.Contains(f.keep, to.Unmap()) {
+		return false
+	}
 	for _, ip := range []net.IP{c.Forward.SrcIP, c.Forward.DstIP, c.Reverse.SrcIP, c.Reverse.DstIP} {
-		if a, ok := netip.AddrFromSlice(ip); ok && f[a.Unmap()] {
+		if a, ok := netip.AddrFromSlice(ip); ok && f.of[a.Unmap()] {
 			return true
 		}
 	}
 	return false
 }
 
-// ForgetFlows ends connections here and inside every exit.
+// ForgetFlows ends connections here and inside every exit. The connection of a
+// device to its own status page stays, because it takes no path that could
+// change, and it often carries the very request that led here.
 func (l *Linux) ForgetFlows(_ context.Context, devices []netip.Addr) error {
+	return forget(devices, []netip.Addr{l.host.Gateway4(), l.host.Gateway6()})
+}
+
+func forget(devices, keep []netip.Addr) error {
 	if len(devices) == 0 {
 		return nil
 	}
-	match := flowsOf{}
+	match := flows{of: map[netip.Addr]bool{}, keep: keep}
 	for _, a := range devices {
-		match[a] = true
+		match.of[a] = true
 	}
 	drop := func() error {
 		for _, fam := range []netlink.InetFamily{unix.AF_INET, unix.AF_INET6} {
@@ -671,7 +700,7 @@ func prepareHop(h *netlink.Handle, link netlink.Link, addr netip.Addr) error {
 	if err := quiet("net/ipv6/conf/"+name+"/disable_ipv6", "0"); err != nil {
 		return err
 	}
-	if err := quiet("net/ipv4/conf/"+name+"/rp_filter", "2"); err != nil {
+	if err := errors.Join(quiet("net/ipv4/conf/"+name+"/rp_filter", "2"), quiet("net/ipv4/conf/"+name+"/src_valid_mark", "1")); err != nil {
 		return err
 	}
 	if link.Attrs().OperState != netlink.OperUp {
