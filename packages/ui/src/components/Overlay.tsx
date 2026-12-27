@@ -59,14 +59,14 @@ export function Modal({ open, title, closeLabel, onClose, children, footer, lock
       }}
     >
       <div className="cv-modal__frame">
-        <header className="cv-modal__head">
+        <div className="cv-modal__head">
           <h2 id={heading} tabIndex={-1} data-first-focus>
             {title}
           </h2>
           {locked ? null : <IconButton label={closeLabel} icon={<X size={20} aria-hidden="true" />} side="left" onClick={onClose} />}
-        </header>
+        </div>
         <div className="cv-modal__body">{children}</div>
-        {footer ? <footer className="cv-modal__foot">{footer}</footer> : null}
+        {footer ? <div className="cv-modal__foot">{footer}</div> : null}
       </div>
     </dialog>
   );
@@ -85,7 +85,7 @@ interface DrawerProps {
 /** A side panel. The page behind it stays usable, and closing it returns the focus. */
 export function Drawer({ open, title, closeLabel, onClose, children, side = "right", className }: DrawerProps): ReactElement | null {
   const heading = useRef<HTMLHeadingElement>(null);
-  const root = useRef<HTMLElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const id = useId();
   useEffect(() => {
     if (!open) return undefined;
@@ -108,15 +108,15 @@ export function Drawer({ open, title, closeLabel, onClose, children, side = "rig
   );
   if (!open) return null;
   return (
-    <aside ref={root} className={cx("cv-drawer", `cv-drawer--${side}`, className)} role="dialog" aria-modal="false" aria-labelledby={id} onKeyDown={onKey}>
-      <header className="cv-drawer__head">
+    <div ref={root} className={cx("cv-drawer", `cv-drawer--${side}`, className)} role="dialog" aria-modal="false" aria-labelledby={id} onKeyDown={onKey}>
+      <div className="cv-drawer__head">
         <h2 id={id} ref={heading} tabIndex={-1}>
           {title}
         </h2>
         <IconButton label={closeLabel} icon={<X size={20} aria-hidden="true" />} side="left" onClick={onClose} />
-      </header>
+      </div>
       <div className="cv-drawer__body">{children}</div>
-    </aside>
+    </div>
   );
 }
 
