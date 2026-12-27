@@ -50,6 +50,7 @@ type Engine struct {
 	pending  *pendingChange
 	closed   map[int]bool // slots shut by a running change or missing proof
 	health   map[string]Health
+	seen     map[string]ExitIP // by exit
 	machine  Machine
 	gen      uint64 // grows with every change, so late probes are ignored
 	healthy  bool   // the last full build succeeded
@@ -86,7 +87,7 @@ func New(o Options) (*Engine, error) {
 	}
 	e := &Engine{
 		o: o, sys: o.System, clock: o.Clock, log: o.Log, files: store{o.Dir}, runID: hex.EncodeToString(id),
-		revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{},
+		revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{}, seen: map[string]ExitIP{},
 		watchers: map[chan Event]struct{}{}, timers: map[string]func() bool{}, wake: make(chan struct{}, 1),
 	}
 	switch err := e.files.read(fileState, &e.st); {
@@ -245,7 +246,8 @@ func (e *Engine) openProven(ctx context.Context) error {
 	e.mu.Lock()
 	closed := map[int]bool{}
 	for _, p := range e.running.InUse() {
-		if p.Combined && !e.health[p.ID].Local() {
+		h := e.health[p.ID]
+		if p.Combined && (!h.Local() || h.Address.Code == "EXIT_MISMATCH") {
 			closed[p.Slot] = true
 		}
 	}
@@ -307,10 +309,19 @@ func (e *Engine) listsReady(p netstate.Policy) error {
 	return nil
 }
 
+// NeedsConfirmation tells whether going from one policy to another can take
+// the connection away from somebody, for example a new path, another resolver
+// or a device in another profile. The rest, like one more exception, cannot.
+func NeedsConfirmation(from, to netstate.Policy, peers []netstate.Peer) bool {
+	d := compare(from, to, peers)
+	return len(d.path) > 0 || len(d.names) > 0 || d.moved
+}
+
 // Apply moves the machine to a new policy and starts the watchdog. The old
-// version stays ready next to it until somebody confirms.
+// version stays ready next to it until somebody confirms. Without a time to
+// confirm, only a change that nobody can be cut off by is accepted.
 func (e *Engine) Apply(ctx context.Context, a ApplyArgs) (ApplyResult, error) {
-	if !netstate.ValidID(a.ChangeID) || a.ConfirmWithin < 5*time.Second || a.ConfirmWithin > 10*time.Minute {
+	if !netstate.ValidID(a.ChangeID) || a.ConfirmWithin != 0 && (a.ConfirmWithin < 5*time.Second || a.ConfirmWithin > 10*time.Minute) {
 		return ApplyResult{}, fail("INVALID_REQUEST", "change")
 	}
 	e.change.Lock()
@@ -331,6 +342,9 @@ func (e *Engine) Apply(ctx context.Context, a ApplyArgs) (ApplyResult, error) {
 		return ApplyResult{}, fail("STALE_REVISION", "")
 	}
 	next := a.Policy.Clone()
+	if a.ConfirmWithin == 0 && NeedsConfirmation(cur, next, e.Peers()) {
+		return ApplyResult{}, fail("INVALID_REQUEST", "needs-confirmation")
+	}
 	if err := e.Check(ctx, next); err != nil {
 		return ApplyResult{}, err
 	}
@@ -364,6 +378,13 @@ func (e *Engine) Apply(ctx context.Context, a ApplyArgs) (ApplyResult, error) {
 		return ApplyResult{}, storage(err)
 	}
 	id := a.ChangeID
+	if a.ConfirmWithin == 0 {
+		if _, err := e.confirm(ctx, id); err != nil {
+			_ = e.goBack(ctx, "failed")
+			return ApplyResult{}, err
+		}
+		return e.result(p), nil
+	}
 	e.after("watchdog", a.ConfirmWithin, func() { e.expire(id) })
 	e.publish(Event{Kind: "policy"})
 	return e.result(p), nil
@@ -379,7 +400,7 @@ func (e *Engine) result(p *pendingChange) ApplyResult {
 // profiles close first, then paths and names change, then the result is
 // tested, and only then anything opens.
 func (e *Engine) move(ctx context.Context, from, to netstate.Policy, prove bool) error {
-	d := e.compare(from, to)
+	d := compare(from, to, e.Peers())
 
 	e.mu.Lock()
 	for s := range d.path {
@@ -474,9 +495,10 @@ type difference struct {
 	path    map[int]bool    // slots whose way out changes
 	names   map[string]bool // profiles to test again
 	devices []netip.Addr    // devices whose open connections must end
+	moved   bool            // a device leaves another way than before
 }
 
-func (e *Engine) compare(from, to netstate.Policy) difference {
+func compare(from, to netstate.Policy, peers []netstate.Peer) difference {
 	d := difference{path: map[int]bool{}, names: map[string]bool{}}
 	old, now := map[int]netstate.Profile{}, map[int]netstate.Profile{}
 	for _, p := range from.InUse() {
@@ -500,11 +522,11 @@ func (e *Engine) compare(from, to netstate.Policy) difference {
 			d.path[s] = true
 		}
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	for _, p := range e.peers {
+	for _, p := range peers {
 		a, b := from.ProfileOf(p), to.ProfileOf(p)
-		if a == nil || b == nil || !a.SamePath(*b) || rulesDiffer(from, to, p) {
+		moved := a == nil || b == nil || !a.SamePath(*b)
+		d.moved = d.moved || moved
+		if moved || rulesDiffer(from, to, p) {
 			d.devices = append(d.devices, p.Address4, p.Address6)
 		}
 	}
@@ -560,6 +582,10 @@ func (e *Engine) stage(s string) error {
 func (e *Engine) Confirm(ctx context.Context, id string) (Settled, error) {
 	e.change.Lock()
 	defer e.change.Unlock()
+	return e.confirm(ctx, id)
+}
+
+func (e *Engine) confirm(ctx context.Context, id string) (Settled, error) {
 	e.mu.RLock()
 	p, last := e.pending, e.st.LastSettled
 	e.mu.RUnlock()

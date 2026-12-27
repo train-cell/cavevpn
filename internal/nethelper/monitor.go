@@ -155,6 +155,9 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		}
 		if !h.Local() {
 			next = checkBroken
+		} else if next == checkUsed || h.Address.Status != "pass" {
+			// Only through a tunnel that works, and rarely when nobody uses it.
+			h.Address = e.address(ctx, v, *v.Policy.ProfileByID(h.ProfileID), false)
 		}
 		e.mu.Lock()
 		if e.gen != gen {
@@ -222,9 +225,15 @@ func (e *Engine) probeAll(ctx context.Context, v netstate.View) []Health {
 }
 
 func (e *Engine) probe(ctx context.Context, v netstate.View, p netstate.Profile) Health {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	h := e.sys.Probe(ctx, v, p)
+	h := e.sys.Probe(short, v, p)
+	e.mu.RLock()
+	h.Address = e.health[p.ID].Address
+	e.mu.RUnlock()
+	if h.Address.Status == "" {
+		h.Address.Status = "unknown"
+	}
 	h.ProfileID = p.ID
 	e.mu.RLock()
 	h.Gate = gate(e.closed[p.Slot])
@@ -241,7 +250,7 @@ func (e *Engine) keepHealth(h Health) {
 func sameHealth(a, b Health) bool {
 	eq := func(x, y Finding) bool { return x.Status == y.Status && x.Code == y.Code }
 	return a.Gate == b.Gate && eq(a.Resolver, b.Resolver) && eq(a.Filters, b.Filters) && eq(a.Upstream, b.Upstream) &&
-		eq(a.Tunnel, b.Tunnel) && eq(a.Route, b.Route) && eq(a.IPv4, b.IPv4) && eq(a.IPv6, b.IPv6)
+		eq(a.Tunnel, b.Tunnel) && eq(a.Route, b.Route) && eq(a.IPv4, b.IPv4) && eq(a.IPv6, b.IPv6) && eq(a.Address, b.Address)
 }
 
 // Probe tests one profile now and returns the result.

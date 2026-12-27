@@ -2,6 +2,7 @@ package nethelper
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -487,4 +488,82 @@ func TestShrunkenListIsRefused(t *testing.T) {
 	r.must(err)
 	_, err = r.PutFilter(bg, FilterArgs{Category: "ads", Domains: many[:3]})
 	wantCode(t, err, "UPDATE_REJECTED")
+}
+
+func TestOnlyAWrongAddressInterruptsAnybody(t *testing.T) {
+	r := fresh(t)
+	for _, c := range netstate.Categories {
+		_, err := r.PutFilter(bg, FilterArgs{Category: c, Domains: []string{"one.example.com"}})
+		r.must(err)
+	}
+	r.mu.Lock()
+	x := r.st.Exits["ex-1"]
+	x.Expected4 = netip.MustParseAddr("203.0.113.9")
+	r.st.Exits["ex-1"] = x
+	r.mu.Unlock()
+	p := r.awayPolicy()
+	p.Profiles[1].Combined, p.Profiles[1].Filters = true, netstate.Categories
+	p.Verifier = "https://address.example/ip"
+	r.apply("c1", p)
+	_, err := r.Confirm(bg, "c1")
+	r.must(err)
+	answer := func(a string, err error) {
+		r.m.mu.Lock()
+		defer r.m.mu.Unlock()
+		r.m.outside = func() (ExitIP, error) {
+			if err != nil {
+				return ExitIP{}, err
+			}
+			return ExitIP{V4: netip.MustParseAddr(a), ObservedAt: r.c.Now()}, nil
+		}
+	}
+	check := func(code, path string) {
+		t.Helper()
+		h, err := r.CheckAddress(bg, "away")
+		r.must(err)
+		if h.Address.Code != code || r.m.path("d1") != path {
+			t.Fatalf("%+v, path %s", h.Address, r.m.path("d1"))
+		}
+	}
+	answer("", errBoom)
+	check("VERIFIER_UNREACHABLE", "GATEWAY_EXIT")
+	answer("203.0.113.9", nil)
+	check("", "GATEWAY_EXIT")
+	answer("198.51.100.77", nil)
+	check("EXIT_MISMATCH", "closed")
+	answer("", errBoom) // silence is no proof that it is right again
+	check("EXIT_MISMATCH", "closed")
+	answer("203.0.113.9", nil)
+	check("", "GATEWAY_EXIT")
+}
+
+func TestOnlyHarmlessChangesSkipTheConfirmation(t *testing.T) {
+	r := fresh(t)
+	p := r.awayPolicy()
+	_, err := r.Apply(bg, ApplyArgs{ChangeID: "c1", Policy: p})
+	wantCode(t, err, "INVALID_REQUEST")
+	if r.m.path("d1") != "HOME_GATEWAY" {
+		t.Fatal("a refused change was applied")
+	}
+	q := r.view().Policy.Clone()
+	q.Revision++
+	q.Exceptions = append(q.Exceptions, netstate.Exception{ID: "e1", Domain: "a.example.com", Category: "ads", ExpiresAt: r.c.Now().Add(time.Hour)})
+	res, err := r.Apply(bg, ApplyArgs{ChangeID: "c2", Policy: q})
+	r.must(err)
+	st, _ := r.Status(bg)
+	if res.Remaining != 0 || st.Pending != nil || st.LastSettled.Outcome != "confirmed" || len(r.view().Policy.Exceptions) != 1 {
+		t.Fatalf("%+v %+v", res, st.LastSettled)
+	}
+	r.c.advance(30 * time.Minute)
+	if len(r.view().Policy.Exceptions) != 1 {
+		t.Fatal("it was undone")
+	}
+	// Moving one device is a new path for that device.
+	m := r.view().Policy.Clone()
+	m.Revision++
+	m.Profiles = append(m.Profiles, netstate.Profile{ID: "names", Slot: 3, Mode: netstate.ModeDNSOnly, Filters: []string{"ads"}})
+	m.Groups = append(m.Groups, netstate.Group{ID: "tv", ProfileID: "names"})
+	m.Members = map[string]string{"d1": "tv"}
+	_, err = r.Apply(bg, ApplyArgs{ChangeID: "c3", Policy: m})
+	wantCode(t, err, "INVALID_REQUEST")
 }
