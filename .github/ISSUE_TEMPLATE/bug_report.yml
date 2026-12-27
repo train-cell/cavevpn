@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include private keys, IP addresses, domains you visit or WireGuard files.
+        For a security problem, use "Report a vulnerability" in the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Cave VPN version
+      description: Settings, then Help. For a source build, the commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [Desktop app, Agent (tunnel, DNS, firewall), Home gateway, Exit server, Documentation, Not sure]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and processor
+      placeholder: Ubuntu 24.04, arm64
+    validations:
+      required: true
+  - type: dropdown
+    id: exposure
+    attributes:
+      label: Was traffic exposed, or did the app say you were protected when you were not?
+      options: ["No", "Yes", "Not sure"]
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Optional. Use the file from Metrics, then Preview diagnostics. Read it before you paste it.
+      render: json

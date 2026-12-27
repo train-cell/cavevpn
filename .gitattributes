@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.woff2 binary
+*.icns binary
+*.ico binary
+packages/contracts/ts/types.d.ts linguist-generated=true
+internal/contracts/types_gen.go linguist-generated=true
+pnpm-lock.yaml linguist-generated=true
