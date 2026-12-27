@@ -5,9 +5,11 @@
 //! window placement should be. The Tauri shell only connects these parts to the
 //! operating system. The agent stays the only authority for connection state.
 pub mod address;
+pub mod import;
 pub mod link;
 pub mod outbox;
 pub mod stream;
+pub mod web;
 pub mod wire;
 
 pub use cavevpn_contracts as contracts;
