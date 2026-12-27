@@ -1,0 +1,64 @@
+import type { ApiError, LinkState } from "@cavevpn/contracts";
+import { geoIndex } from "../atlas/assets";
+import { running } from "../atlas/MapEngine";
+import type { Start } from "../bridge/start";
+import { setClock } from "../lib/clock";
+import { DemoAgent, type DemoOptions } from "./agent";
+import { DemoBanner } from "./Banner";
+import { DemoClock } from "./clock";
+import { SCENES, manyExits, type SceneName } from "./data";
+
+declare global {
+  interface Window {
+    /** Only in a demo build. */
+    caveDemo?: { agent: DemoAgent; clock: DemoClock; maps: typeof running };
+  }
+}
+
+/** The address of the page chooses what the demo shows. */
+export function readOptions(query: URLSearchParams): DemoOptions {
+  const scene = query.get("scene") ?? "OFF";
+  const count = query.get("exits");
+  const fail: DemoOptions["fail"] = {};
+  for (const pair of query.getAll("fail")) {
+    const [command, code] = pair.split(":");
+    if (command && code) fail[command] = code as ApiError["reasonCode"];
+  }
+  const look: DemoOptions["look"] = {};
+  const [lang, theme, motion] = [query.get("lang"), query.get("theme"), query.get("motion")];
+  if (lang === "el" || lang === "en") look.language = lang;
+  if (theme === "dark" || theme === "light" || theme === "high-contrast") look.theme = theme;
+  if (motion === "on" || motion === "off") look.reducedMotion = motion;
+  return {
+    scene: scene in SCENES ? (scene as SceneName) : "OFF",
+    link: scene === "last-known" ? "connecting" : ((query.get("link") as LinkState | null) ?? "ready"),
+    fail,
+    exits: count === null ? null : manyExits(Number(count), geoIndex.countries("en")),
+    gateway: (query.get("gateway") as DemoOptions["gateway"] | null) ?? "none",
+    onboarding: query.has("onboarding"),
+    history: query.has("history"),
+    stored: query.has("stored"),
+    home: query.get("home") === "none" ? null : "city-gr-athens",
+    recovery: query.has("recovery"),
+    file: (query.get("file") as DemoOptions["file"] | null) ?? "good",
+    look,
+  };
+}
+
+export const start = (): Start => {
+  const query = new URLSearchParams(window.location.search);
+  const clock = new DemoClock(query.has("freeze"));
+  setClock(clock);
+  const options = readOptions(query);
+  const agent = new DemoAgent(clock, options);
+  // The look is there with the first frame, as it is after a normal start.
+  if (Object.keys(options.look).length) {
+    try {
+      localStorage.setItem("cavevpn.look", JSON.stringify({ language: "el", theme: "dark", reducedMotion: "system", ...options.look }));
+    } catch {
+      // A blocked storage changes nothing here.
+    }
+  }
+  window.caveDemo = { agent, clock, maps: running };
+  return { bridge: agent, Banner: DemoBanner };
+};
