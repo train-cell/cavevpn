@@ -1,0 +1,49 @@
+# Build outputs & dependencies
+/target/
+/node_modules/
+/**/node_modules/
+/**/dist/
+/**/build/
+/.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# Secrets, WireGuard profiles, keys, QR codes, signing material (Section 11)
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.wg.conf
+wg*.conf
+*wireguard*.conf
+*.qr.png
+*.qr.svg
+*.secret
+.env
+.env.*
+secrets/
+signing-keys/
+
+# Local databases, WAL files, packet captures, user exports
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pcap
+*.pcapng
+*.cap
+exports/
+crash-dumps/
+
+# Temporary / runtime logs
+*.log
+/tmp/
+
+# Generated verification output and local agent worktrees
+/reports/
+/.claude/
