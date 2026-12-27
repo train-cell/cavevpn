@@ -11,6 +11,7 @@ pub mod help;
 pub mod import;
 pub mod instance;
 pub mod link;
+pub mod notice;
 pub mod outbox;
 pub mod placement;
 pub mod store;
