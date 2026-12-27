@@ -1,0 +1,408 @@
+import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { Copy, Lock, Trash2 } from "lucide-react";
+import type { Exit, Profile } from "@cavevpn/contracts";
+import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Switch, TextField, reasonText, useToast } from "@cavevpn/ui";
+import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { isRecord, keep, kept } from "../lib/keep";
+import { texts } from "../lib/text";
+import { routeText } from "../state/facts";
+import { isConfirmed } from "../state/agent";
+import { usesTunnel } from "../state/connection";
+import { profileIssues, sameProfile, withPreset, type Issue } from "../state/profileRules";
+import { FailureOf, Group, Loaded, Problem, ReviewDialog, usePolicyChange } from "./parts";
+
+const T = texts({
+  list: ["Λίστα προφίλ", "Profile list"],
+  none: ["Δεν υπάρχει προφίλ", "There is no profile"],
+  noneText: ["Η υπηρεσία δεν έστειλε κανένα προφίλ. Δοκίμασε ξανά.", "The service sent no profile. Try again."],
+  active: ["Ενεργό τώρα", "Active now"],
+  managed: ["Το ελέγχει ο διαχειριστής", "Controlled by the administrator"],
+  basics: ["Βασικά", "Basics"],
+  name: ["Όνομα", "Name"],
+  preset: ["Τύπος", "Type"],
+  "preset.none": ["Κανονικό", "Standard"],
+  "preset.movie": ["Ταινία", "Movie"],
+  "preset.combined": ["Συνδυασμένη προστασία", "Combined protection"],
+  movieText: ["Κρατά την ίδια έξοδο και σταματά τις βαριές μετρήσεις όσο παίζει η ταινία. Οι κανόνες ασφάλειας μένουν όπως είναι. Μια υπηρεσία μπορεί να αρνείται συνδέσεις VPN.", "Keeps the same exit and stops heavy measurements while the movie plays. The safety rules stay as they are. A service may refuse VPN connections."],
+  combinedText: ["Φίλτρα και εξωτερική έξοδος μαζί. Ο αποκλεισμός διαρροών και ο έλεγχος IP μένουν πάντα ενεργοί και δεν επιτρέπονται εξαιρέσεις τοπικού δικτύου.", "Filters and an external exit together. The leak block and the IP check always stay on, and no exceptions for the local network are allowed."],
+  route: ["Διαδρομή", "Route"],
+  routeText: ["Από πού βγαίνει η κίνηση στο Internet.", "Where traffic leaves for the Internet."],
+  LOCAL_FILTER: ["Η κίνηση βγαίνει κανονικά από το δίκτυό σου. Φιλτράρονται μόνο τα ερωτήματα DNS.", "Traffic leaves your network as usual. Only DNS queries are filtered."],
+  DIRECT: ["Όλη η κίνηση πηγαίνει κρυπτογραφημένη στην έξοδό σου. Οι ιστοσελίδες βλέπουν τη δική της IP.", "All traffic goes encrypted to your exit. Websites see its IP."],
+  HOME_GATEWAY: ["Η κίνηση πηγαίνει στην πύλη του σπιτιού σου. Οι ιστοσελίδες βλέπουν την IP του σπιτιού.", "Traffic goes to the gateway in your home. Websites see the home IP."],
+  GATEWAY_EXIT: ["Πρώτα στην πύλη του σπιτιού και μετά στην εξωτερική έξοδο.", "First to the home gateway, then to the external exit."],
+  exits: ["Έξοδοι", "Exits"],
+  preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
+  preferredHint: ["Αυτή χρησιμοποιείται με ένα πάτημα στη Σύνδεση.", "One press of Connect uses this one."],
+  noPreferred: ["Καμία, διαλέγω κάθε φορά", "None, I choose each time"],
+  allowed: ["Επιτρεπόμενες έξοδοι", "Allowed exits"],
+  allowedAll: ["Καμία επιλογή σημαίνει ότι επιτρέπονται όλες.", "No selection means that all are allowed."],
+  noExits: ["Δεν έχεις προσθέσει έξοδο ακόμη.", "You have not added an exit yet."],
+  safety: ["DNS και ασφάλεια", "DNS and safety"],
+  dns: ["Ποιος απαντά στα ερωτήματα DNS", "Who answers DNS queries"],
+  "dns.local-filter": ["Τα τοπικά φίλτρα", "The local filters"],
+  "dns.tunnel": ["Η έξοδος, μέσα στη σήραγγα", "The exit, inside the tunnel"],
+  "dns.gateway": ["Η πύλη του σπιτιού", "The home gateway"],
+  failure: ["Αν χαθεί η προστασία", "If protection is lost"],
+  "failure.strict": ["Αποκλεισμός", "Block"],
+  "failure.manual": ["Απόφαση δική μου", "I decide"],
+  strictText: ["Το Internet κόβεται μέχρι να επιστρέψει η προστασία.", "The Internet is cut until protection is back."],
+  manualText: ["Η κίνηση μπορεί να συνεχίσει χωρίς VPN και επιτρέπεται παύση.", "Traffic may go on without the VPN, and a pause is allowed."],
+  lan: ["Πρόσβαση στο τοπικό δίκτυο", "Access to the local network"],
+  lanHint: ["Για εκτυπωτές και συσκευές στο ίδιο δίκτυο. Ανοίγει και την αντίστροφη κατεύθυνση μόνο με κανόνα στο Firewall.", "For printers and devices on the same network. The other direction needs a rule in Firewall."],
+  ip: ["Αποκλεισμός χωρίς επιβεβαιωμένη IP", "Block without a confirmed IP"],
+  ipHint: ["Η σύνδεση δεν ανοίγει αν η δημόσια IP δεν είναι αυτή που επιβεβαίωσες.", "The connection does not open unless the public IP is the one you confirmed."],
+  locked: ["Κλειδωμένο από τη Συνδυασμένη προστασία.", "Locked by Combined protection."],
+  auto: ["Αυτόματη σύνδεση", "Automatic connection"],
+  autoText: ["Όλα είναι κλειστά μέχρι να τα ανοίξεις.", "Everything is off until you turn it on."],
+  onLogin: ["Όταν συνδέομαι στον υπολογιστή", "When I log in to the computer"],
+  onWifi: ["Σε Wi-Fi που δεν εμπιστεύομαι", "On Wi-Fi I do not trust"],
+  onWifiHint: ["Ισχύει για κάθε δίκτυο που δεν έχεις σημειώσει παρακάτω.", "It applies to every network you have not marked below."],
+  power: ["Μόνο όταν ο υπολογιστής είναι στο ρεύμα", "Only while the computer is on mains power"],
+  networks: ["Δίκτυα που εμπιστεύομαι", "Networks I trust"],
+  thisNetwork: ["Αυτό το δίκτυο", "This network"],
+  otherNetwork: ["Δίκτυο χωρίς διαθέσιμο όνομα", "Network without an available name"],
+  now: ["τώρα", "now"],
+  noNetworks: ["Η υπηρεσία δεν βλέπει κάποιο δίκτυο.", "The service does not see a network."],
+  summary: ["Περίληψη", "Summary"],
+  check: ["Έλεγχος", "Check"],
+  checking: ["Έλεγχος…", "Checking…"],
+  reset: ["Απόρριψη αλλαγών", "Discard changes"],
+  draft: ["Έχεις αλλαγές που δεν έχουν εφαρμοστεί.", "You have changes that are not applied."],
+  clone: ["Αντίγραφο", "Copy"],
+  cloneTitle: ["Αντίγραφο προφίλ", "Copy the profile"],
+  cloneText: ["Αντιγράφονται οι ρυθμίσεις. Κλειδιά και μυστικά δεν αντιγράφονται.", "The settings are copied. Keys and secrets are not."],
+  cloneName: ["{name}, αντίγραφο", "{name}, copy"],
+  create: ["Δημιουργία", "Create"],
+  creating: ["Δημιουργία…", "Creating…"],
+  created: ["Το αντίγραφο είναι έτοιμο.", "The copy is ready."],
+  remove: ["Διαγραφή προφίλ", "Delete profile"],
+  removeText: ["Το προφίλ «{name}» θα διαγραφεί. Οι έξοδοι και τα φίλτρα μένουν. Οι κανόνες αυτόματης σύνδεσής του σταματούν.", "The profile “{name}” will be deleted. Exits and filters stay. Its automatic connection rules stop."],
+  removeActive: ["Είναι ενεργό. Αποσυνδέσου πρώτα.", "It is active. Disconnect first."],
+  removing: ["Διαγραφή…", "Deleting…"],
+  cancel: ["Ακύρωση", "Cancel"],
+  close: ["Κλείσιμο", "Close"],
+  "issue.name": ["Γράψε ένα όνομα.", "Write a name."],
+  "issue.gateway": ["Χρειάζεται ενεργή πύλη. Πρόσθεσέ την από τις Συσκευές.", "It needs an active gateway. Add one in Devices."],
+  "issue.combined": ["Η Συνδυασμένη προστασία χρειάζεται εξωτερική έξοδο.", "Combined protection needs an external exit."],
+  "issue.dns-gateway": ["Η πύλη απαντά μόνο όταν η διαδρομή περνά από αυτήν.", "The gateway answers only when the route goes through it."],
+  "issue.dns-no-gateway": ["Δεν υπάρχει πύλη.", "There is no gateway."],
+  "issue.dns-tunnel": ["Η προτιμώμενη έξοδος δεν δίνει DNS.", "The preferred exit offers no DNS."],
+  "issue.dns-tunnel-local": ["Τα τοπικά φίλτρα δεν έχουν σήραγγα.", "Local filters have no tunnel."],
+  "issue.exit": ["Αυτή η έξοδος δεν υπάρχει πια. Διάλεξε άλλη.", "This exit no longer exists. Choose another."],
+  "issue.exit-allowed": ["Δεν είναι στις επιτρεπόμενες.", "It is not one of the allowed exits."],
+  "issue.exit-gateway": ["Αυτή η διαδρομή θέλει την πύλη του σπιτιού.", "This route needs the home gateway."],
+  "issue.exit-external": ["Αυτή η διαδρομή θέλει εξωτερική έξοδο.", "This route needs an external exit."],
+});
+
+const DRAFT = "draft.profile";
+const isDraft = (v: unknown): v is Profile => isRecord(v) && typeof v["profileId"] === "string" && typeof v["displayName"] === "string" && Array.isArray(v["allowedExitIds"]) && isRecord(v["autoConnect"]);
+
+export default function Profiles(): ReactElement {
+  return <Loaded name="profiles">{(profiles) => <Editor profiles={profiles} />}</Loaded>;
+}
+
+function Editor({ profiles }: { profiles: Profile[] }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const activeId = useAgent((s) => (isConfirmed(s) ? s.snapshot.activeProfileId : null));
+  const [id, setId] = useState<string | null>(() => kept(DRAFT, isDraft)?.profileId ?? activeId ?? profiles[0]?.profileId ?? null);
+  const profile = profiles.find((p) => p.profileId === id) ?? profiles[0];
+  const [cloning, setCloning] = useState(false);
+  if (!profile) {
+    return (
+      <EmptyState title={t("none")} actions={<Button onClick={() => reload(app, "profiles")}>{t("check")}</Button>}>
+        {t("noneText")}
+      </EmptyState>
+    );
+  }
+  return (
+    <div className="split">
+      <nav className="stack stack--tight" aria-label={t("list")}>
+        <ul className="picker">
+          {profiles.map((p) => (
+            <li key={p.profileId}>
+              <button type="button" className="picker__item" aria-current={p.profileId === profile.profileId} onClick={() => setId(p.profileId)}>
+                <strong>{p.displayName}</strong>
+                <span>{p.profileId === activeId ? t("active") : routeText(p.routingMode, lang)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <Button icon={<Copy size={16} aria-hidden="true" />} onClick={() => setCloning(true)}>
+          {t("clone")}
+        </Button>
+      </nav>
+      <ProfileForm key={profile.profileId} saved={profile} active={profile.profileId === activeId} onRemoved={() => setId(null)} />
+      {cloning ? <CloneDialog source={profile} onClose={() => setCloning(false)} onCreated={setId} /> : null}
+    </div>
+  );
+}
+
+function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boolean; onRemoved: () => void }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const ready = useReady();
+  const exits = useAgent((s) => s.exits.data) ?? [];
+  const gateway = useAgent((s) => s.gateway.data?.binding ?? null);
+  // A draft has no secrets, so it may outlive the window.
+  const [draft, setDraft] = useState<Profile>(() => {
+    const old = kept(DRAFT, isDraft);
+    return old && old.profileId === saved.profileId && old.revision === saved.revision ? old : saved;
+  });
+  const dirty = !sameProfile(draft, saved);
+  const [removing, setRemoving] = useState(false);
+  useEffect(() => reload(app, "gateway", "networks"), [app]);
+  useEffect(() => {
+    if (dirty) keep(DRAFT, draft);
+    else if (kept(DRAFT, isDraft)?.profileId === saved.profileId) keep(DRAFT, null);
+  }, [draft, dirty, saved.profileId]);
+  // The agent has a newer version. What the person typed stays on top of it.
+  useEffect(() => setDraft((d) => (d.revision === saved.revision ? d : { ...d, revision: saved.revision })), [saved.revision]);
+
+  const save = async (): Promise<boolean> => {
+    const result = await app.actions.call("profile:save", "profiles.save", { profile: draft });
+    if (result.ok) app.agent.patch("profiles", (all) => all.map((p) => (p.profileId === result.value.profileId ? result.value : p)));
+    return result.ok;
+  };
+  // The profile in use changes through the same transaction as a connection.
+  const change = usePolicyChange("profile", active ? undefined : save);
+  const saveFailure = useFailure("profile:save");
+  const set = (patch: Partial<Profile>): void => setDraft((d) => ({ ...d, ...patch }));
+  const issues = profileIssues(draft, exits, gateway);
+  const issue = (name: keyof typeof issues): string | null => (issues[name] ? t(`issue.${issues[name] as Issue}`) : null);
+  const locked = draft.preset === "combined";
+  const tunnel = usesTunnel(draft);
+  const readOnly = saved.managed === true;
+  const auto = draft.autoConnect;
+  const setAuto = (patch: Partial<Profile["autoConnect"]>): void => set({ autoConnect: { ...auto, ...patch } });
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        if (Object.keys(issues).length) {
+          form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+          return;
+        }
+        void change.check({ kind: "profile", profile: draft });
+      }}
+    >
+      {readOnly ? (
+        <Alert tone="neutral" icon={<Lock size={18} aria-hidden="true" />} title={t("managed")}>
+          {reasonText("POLICY_MANAGED", lang).next}
+        </Alert>
+      ) : null}
+      <fieldset disabled={readOnly} className="stack">
+        <Group title={t("basics")}>
+          <div className="box">
+            <TextField label={t("name")} value={draft.displayName} maxLength={60} error={issue("displayName")} onChange={(e) => set({ displayName: e.target.value })} />
+            <div className="stack stack--tight">
+              <Segmented label={t("preset")} name="preset" value={draft.preset} onChange={(preset) => setDraft((d) => withPreset(d, preset))} choices={(["none", "movie", "combined"] as const).map((value) => ({ value, label: t(`preset.${value}`) }))} />
+              {draft.preset === "none" ? null : <p className="cv-muted">{t(draft.preset === "movie" ? "movieText" : "combinedText")}</p>}
+            </div>
+          </div>
+        </Group>
+        <Group title={t("route")} text={t("routeText")}>
+          <ChoiceCards
+            label={t("route")}
+            name="route"
+            value={draft.routingMode}
+            onChange={(routingMode) => set({ routingMode })}
+            choices={(["LOCAL_FILTER", "DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT"] as const).map((value) => ({ value, label: routeText(value, lang), detail: t(value) }))}
+          />
+          {issue("routingMode") ? <Alert tone="bad" title={issue("routingMode")} /> : null}
+        </Group>
+        {tunnel ? (
+          <Group title={t("exits")}>
+            <div className="box">
+              {exits.length === 0 ? (
+                <p className="cv-muted">{t("noExits")}</p>
+              ) : (
+                <>
+                  <SelectField label={t("preferred")} hint={t("preferredHint")} error={issue("preferredExitId")} value={draft.preferredExitId ?? ""} onChange={(e) => set({ preferredExitId: e.target.value || null })}>
+                    <option value="">{t("noPreferred")}</option>
+                    {draft.preferredExitId && !exits.some((e) => e.exitId === draft.preferredExitId) ? <option value={draft.preferredExitId}>…</option> : null}
+                    {exits.map((exit) => (
+                      <option key={exit.exitId} value={exit.exitId}>
+                        {exit.label}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <AllowedExits exits={exits} value={draft.allowedExitIds} onChange={(allowedExitIds) => set({ allowedExitIds })} />
+                </>
+              )}
+            </div>
+          </Group>
+        ) : null}
+        <Group title={t("safety")}>
+          <div className="box">
+            <SelectField label={t("dns")} value={draft.dnsPolicy} error={issue("dnsPolicy")} onChange={(e) => set({ dnsPolicy: e.target.value as Profile["dnsPolicy"] })}>
+              {(["local-filter", "tunnel", "gateway"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {t(`dns.${value}`)}
+                </option>
+              ))}
+            </SelectField>
+            <div className="stack stack--tight">
+              <p className="cv-field__label">{t("failure")}</p>
+              <Segmented label={t("failure")} name="failure" value={draft.failureMode} onChange={(failureMode) => set({ failureMode })} choices={(["strict", "manual"] as const).map((value) => ({ value, label: t(`failure.${value}`), disabled: locked && value === "manual" }))} />
+              <p className="cv-muted">
+                {t(draft.failureMode === "strict" ? "strictText" : "manualText")} {locked ? t("locked") : ""}
+              </p>
+            </div>
+            <Switch label={t("lan")} hint={locked ? t("locked") : t("lanHint")} disabled={locked} checked={draft.lanAccess} onChange={(lanAccess) => set({ lanAccess })} />
+            {tunnel && draft.routingMode !== "HOME_GATEWAY" ? <Switch label={t("ip")} hint={locked ? t("locked") : t("ipHint")} disabled={locked} checked={draft.blockWithoutExitIp === true} onChange={(blockWithoutExitIp) => set({ blockWithoutExitIp })} /> : null}
+          </div>
+        </Group>
+        <Group title={t("auto")} text={t("autoText")}>
+          <div className="box">
+            <Switch label={t("onLogin")} checked={auto.onLogin} onChange={(onLogin) => setAuto({ onLogin })} />
+            <Switch label={t("onWifi")} hint={t("onWifiHint")} checked={auto.onUntrustedWifi} onChange={(onUntrustedWifi) => setAuto({ onUntrustedWifi })} />
+            <Switch label={t("power")} checked={auto.onlyOnAcPower} onChange={(onlyOnAcPower) => setAuto({ onlyOnAcPower })} />
+            {auto.onUntrustedWifi ? <Networks value={auto.trustedNetworkIds} onChange={(trustedNetworkIds) => setAuto({ trustedNetworkIds })} /> : null}
+          </div>
+        </Group>
+      </fieldset>
+      <Group title={t("summary")}>
+        <p>
+          {draft.displayName}: {routeText(draft.routingMode, lang)}. {t(draft.failureMode === "strict" ? "strictText" : "manualText")}
+        </p>
+        {change.failure && !change.preview ? <Problem code={change.failure.reasonCode} /> : null}
+        {saveFailure ? <Problem code={saveFailure.reasonCode} /> : null}
+        {dirty ? <p className="cv-muted">{t("draft")}</p> : null}
+        <div className="row">
+          <Button type="submit" variant="primary" disabled={!ready || !dirty || readOnly} pending={change.checking ? t("checking") : null}>
+            {t("check")}
+          </Button>
+          {dirty ? <Button onClick={() => setDraft(saved)}>{t("reset")}</Button> : null}
+          <Button variant="danger" icon={<Trash2 size={16} aria-hidden="true" />} disabled={!ready || active || readOnly} onClick={() => setRemoving(true)}>
+            {t("remove")}
+          </Button>
+          {active ? <Badge>{t("removeActive")}</Badge> : null}
+        </div>
+      </Group>
+      <ReviewDialog change={change} onApplied={() => keep(DRAFT, null)} />
+      {removing ? <RemoveDialog profile={saved} onClose={() => setRemoving(false)} onRemoved={onRemoved} /> : null}
+    </form>
+  );
+}
+
+function AllowedExits({ exits, value, onChange }: { exits: readonly Exit[]; value: readonly string[]; onChange: (ids: string[]) => void }): ReactElement {
+  const t = useText(T);
+  return (
+    <fieldset className="stack stack--tight">
+      <legend className="cv-field__label">{t("allowed")}</legend>
+      <p className="cv-field__hint">{t("allowedAll")}</p>
+      {exits.map((exit) => (
+        <Checkbox key={exit.exitId} label={exit.label} checked={value.includes(exit.exitId)} onChange={(on) => onChange(on ? [...value, exit.exitId] : value.filter((id) => id !== exit.exitId))} />
+      ))}
+    </fieldset>
+  );
+}
+
+function Networks({ value, onChange }: { value: readonly string[]; onChange: (ids: string[]) => void }): ReactElement {
+  const t = useText(T);
+  return (
+    <fieldset className="stack stack--tight">
+      <legend className="cv-field__label">{t("networks")}</legend>
+      <Loaded name="networks" rows={2}>
+        {(networks) =>
+          networks.length ? (
+            networks.map((network) => (
+              <Checkbox
+                key={network.networkId}
+                label={`${network.label ?? t(network.current ? "thisNetwork" : "otherNetwork")}${network.current && network.label ? ` (${t("now")})` : ""}`}
+                checked={value.includes(network.networkId)}
+                onChange={(on) => onChange(on ? [...value, network.networkId] : value.filter((id) => id !== network.networkId))}
+              />
+            ))
+          ) : (
+            <p className="cv-muted">{t("noNetworks")}</p>
+          )
+        }
+      </Loaded>
+    </fieldset>
+  );
+}
+
+function CloneDialog({ source, onClose, onCreated }: { source: Profile; onClose: () => void; onCreated: (id: string) => void }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const toast = useToast();
+  const [name, setName] = useState(() => t("cloneName", { name: source.displayName }));
+  const pending = usePending("profile:clone");
+  const create = async (): Promise<void> => {
+    const result = await app.actions.call("profile:clone", "profiles.clone", { profileId: source.profileId, displayName: name.trim() });
+    if (!result.ok) return;
+    app.agent.patch("profiles", (all) => (all.some((p) => p.profileId === result.value.profileId) ? all : [...all, result.value]));
+    toast(t("created"));
+    onCreated(result.value.profileId);
+    onClose();
+  };
+  return (
+    <Modal
+      open
+      title={t("cloneTitle")}
+      closeLabel={t("close")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="primary" disabled={!name.trim()} pending={pending ? t("creating") : null} onClick={() => void create()}>
+            {t("create")}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack stack--tight">
+        <p className="cv-muted">{t("cloneText")}</p>
+        <TextField label={t("name")} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+        <FailureOf name="profile:clone" />
+      </div>
+    </Modal>
+  );
+}
+
+function RemoveDialog({ profile, onClose, onRemoved }: { profile: Profile; onClose: () => void; onRemoved: () => void }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const pending = usePending("profile:remove");
+  const text = useMemo(() => t("removeText", { name: profile.displayName }), [t, profile.displayName]);
+  return (
+    <Modal
+      open
+      title={t("remove")}
+      closeLabel={t("close")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t("cancel")}</Button>
+          <Button
+            variant="danger"
+            pending={pending ? t("removing") : null}
+            onClick={() =>
+              void app.actions.call("profile:remove", "profiles.remove", { profileId: profile.profileId }).then((result) => {
+                if (!result.ok) return;
+                app.agent.patch("profiles", (all) => all.filter((p) => p.profileId !== profile.profileId));
+                onClose();
+                onRemoved();
+              })
+            }
+          >
+            {t("remove")}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack stack--tight">
+        <p>{text}</p>
+        <FailureOf name="profile:remove" />
+      </div>
+    </Modal>
+  );
+}
