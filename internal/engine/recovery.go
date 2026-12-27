@@ -122,13 +122,15 @@ func (e *Engine) targetOf(d journal.Desired) (target, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if d.Mode == ModeFilters && d.ProfileID == "" {
-		return filtersOnly, true
+		t := filtersOnly
+		t.resolver = val(e.m.prefs.ResolverID)
+		return t, true
 	}
 	p := e.m.profiles[d.ProfileID]
 	if p == nil {
 		return target{}, false
 	}
-	t := target{profile: p.Profile, exit: d.ExitID}
+	t := target{profile: p.Profile, exit: d.ExitID, resolver: val(e.m.prefs.ResolverID)}
 	if t.mode() == ModeDirect && e.m.exits[d.ExitID] == nil {
 		return t, false
 	}

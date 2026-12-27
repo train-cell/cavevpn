@@ -61,6 +61,7 @@ type world struct {
 	measured  []string
 	download  func(s filters.Source, etag string) (*filters.List, error)
 
+	pages   int
 	modules []agentapi.Module
 	eng     *engine.Engine
 	srv     *ipc.Server
@@ -96,7 +97,7 @@ func (w *world) mono() time.Duration {
 
 func (w *world) options() engine.Options {
 	return engine.Options{
-		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: lists.Files, Dir: w.dir, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
+		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: lists.Files, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
 		Users: []string{ann, bob}, Modules: w.modules,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
@@ -634,5 +635,51 @@ func (s *fakeSecrets) List(context.Context) (out []string, err error) {
 	return out, nil
 }
 func (s *fakeSecrets) len() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.m) }
+
+// limitDisk leaves only a little room for the database.
+func (w *world) limitDisk() *app {
+	w.t.Helper()
+	w.stop()
+	st, err := os.Stat(w.file(engine.DatabaseFile))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.pages = int(st.Size()/4096) + 6
+	w.start()
+	return w.app(ann)
+}
+
+func (w *world) dirs(name string) (out []string) {
+	es, _ := os.ReadDir(w.file(name))
+	for _, e := range es {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// sample is an event of the kind the contract gives as an example.
+func (w *world) sample(event string) []byte {
+	w.t.Helper()
+	b, err := os.ReadFile("../../../packages/contracts/v1/commands.json")
+	var all struct {
+		Events []struct {
+			Name    string          `json:"event"`
+			Example json.RawMessage `json:"example"`
+		} `json:"events"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &all)
+	}
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for _, ev := range all.Events {
+		if ev.Name == event {
+			return ev.Example
+		}
+	}
+	w.t.Fatal("no example of " + event)
+	return nil
+}
 
 func (w *world) file(name string) string { return filepath.Join(w.dir, name) }

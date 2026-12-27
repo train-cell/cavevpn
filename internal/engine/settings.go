@@ -662,7 +662,7 @@ func ruleName(s string) (string, bool) {
 		s, _, _ = strings.Cut(s, ":")
 	}
 	name, err := dns.Normalize(s)
-	if err != nil || !strings.Contains(name, ".") {
+	if err != nil || !strings.Contains(name, ".") || dns.SharedSuffix(name) {
 		return "", false
 	}
 	if _, err := netip.ParseAddr(name); err == nil {

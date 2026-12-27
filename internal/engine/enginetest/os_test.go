@@ -301,6 +301,13 @@ func (o *fakeOS) Activate(ctx context.Context, p platform.Plan, rec platform.Rec
 		if err := o.put(ctx, "Activate", "route", rec, func() { o.c.Route = true }); err != nil {
 			return err
 		}
+	} else {
+		for _, id := range []string{"route", "tunnel"} {
+			o.set(func(o *fakeOS) { o.remove(id) })
+			if err := rec.Released(id); err != nil {
+				return err
+			}
+		}
 	}
 	return o.put(ctx, "Activate", "dns", rec, func() {
 		o.c.DNS = nil

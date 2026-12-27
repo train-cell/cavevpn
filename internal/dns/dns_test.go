@@ -288,7 +288,7 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("%d rules from %d names", x.Len(), st.Rules)
 		}
 		x.Each(nil, func(n string, _ bool) {
-			if c, err := Normalize(n); err != nil || c != n || sharedSuffix(n) {
+			if c, err := Normalize(n); err != nil || c != n || SharedSuffix(n) {
 				t.Fatalf("rule %q is not a clean name", n)
 			}
 			if _, ok := x.Match(AppendKey(nil, n)); !ok {
