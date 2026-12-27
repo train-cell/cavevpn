@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "bundled": [
+    {
+      "category": "ads",
+      "file": "ads.txt",
+      "source": "curated-permissive-ads-baseline",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "ruleCount": 123,
+      "sha256": "41ea6d9b6caa4090db28d6af400d9c1f8902bfe560860e812c919a80583190a6"
+    },
+    {
+      "category": "trackers",
+      "file": "trackers.txt",
+      "source": "curated-permissive-trackers-baseline",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "ruleCount": 124,
+      "sha256": "075a8fa2466dc93b2d713b235bf8c7a8116493213e75658323100a513c18cb54"
+    },
+    {
+      "category": "phishing",
+      "file": "phishing.txt",
+      "source": "curated-phishing-cc0-snapshot",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "ruleCount": 62,
+      "sha256": "dd6482cc1313ed27a59d79b32c054f360ae436112793e394308a1d9b463eaf7a"
+    },
+    {
+      "category": "malware",
+      "file": "malware.txt",
+      "source": "urlhaus-cc0-curated-snapshot",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "ruleCount": 60,
+      "sha256": "1fee6aa77abe69689870951cd60b804ae7f50512b81bfea76ce6c19ba766e97e"
+    }
+  ]
+}
