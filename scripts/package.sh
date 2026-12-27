@@ -135,7 +135,7 @@ build_macos_local_bundle() {
   local pkgroot="$stage/$label"
   mkdir -p "$pkgroot/bin" "$pkgroot/ui" "$pkgroot/filters/bundled"
 
-  echo "Compiling native macOS/arm64 release binaries (without demo-sim)..."
+  echo "Compiling native macOS/arm64 release binaries..."
   (
     cd "$ROOT"
     cargo build --release -p cavevpn-desktop-shell --quiet
