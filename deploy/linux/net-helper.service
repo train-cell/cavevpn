@@ -1,0 +1,20 @@
+[Unit]
+Description=Cave VPN Narrow Privileged Net-Helper (Unix Socket + SO_PEERCRED)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/net-helper
+Environment=CAVEVPN_NETHELPER_SOCK=/run/cavevpn/net-helper.sock
+RuntimeDirectory=cavevpn
+RuntimeDirectoryMode=0750
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
