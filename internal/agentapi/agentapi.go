@@ -62,6 +62,10 @@ type Host interface {
 	Mono() time.Duration
 	// DataDir is the agent's private directory (0700, owned by the service).
 	DataDir() string
+	// Draft returns the content behind a one-time import handle, so a module
+	// can use a file the desktop shell sent through exits.inspect. With consume
+	// the handle stops working. It fails with NOT_FOUND once expired.
+	Draft(handle, format string, consume bool) ([]byte, *Error)
 	// RunOperation starts a long task, returns its operation at once and
 	// publishes operation.progress as fn reports stages.
 	RunOperation(kind string, fn func(ctx context.Context, stage func(string)) *Error) (contracts.Operation, *Error)

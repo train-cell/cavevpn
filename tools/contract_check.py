@@ -182,7 +182,7 @@ def main():
         for e in errs:
             print(" -", e)
         return 1
-    print(f"contracts ok: {len(schemas)} schemas, {len(cmds)} commands, {len(BE03_COMMANDS)} command fixtures, E01-01 checked, 0 drift")
+    print(f"contracts ok: {len(schemas)} schemas, {len(cmds)} commands, {len(cmd_fixtures)} command fixtures, E01-01 checked, 0 drift")
     return 0
 
 

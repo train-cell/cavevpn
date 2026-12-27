@@ -11,6 +11,7 @@ var CommandKind = map[string]string{
 	"exits.list":            "read",
 	"favorites.set":         "mutate",
 	"preferences.patch":     "mutate",
+	"networks.list":         "read",
 	"profiles.save":         "mutate",
 	"profiles.clone":        "mutate",
 	"profiles.remove":       "mutate",
@@ -21,6 +22,9 @@ var CommandKind = map[string]string{
 	"exceptions.list":       "read",
 	"exceptions.add":        "mutate",
 	"exceptions.remove":     "mutate",
+	"personalRules.list":    "read",
+	"personalRules.add":     "mutate",
+	"personalRules.remove":  "mutate",
 	"gateway.inspect":       "read",
 	"gateway.enroll":        "mutate",
 	"gateway.confirm":       "mutate",
@@ -32,7 +36,9 @@ var CommandKind = map[string]string{
 	"updates.verify":        "mutate",
 	"updates.install":       "operation",
 	"exits.inspect":         "mutate",
+	"exits.deviceKey":       "mutate",
 	"exits.save":            "mutate",
+	"exits.confirmIp":       "mutate",
 	"exits.remove":          "mutate",
 	"connection.connect":    "operation",
 	"connection.switch":     "operation",
@@ -118,8 +124,9 @@ type ConnectionCancelResponse struct {
 }
 
 type ConnectionConnectRequest struct {
-	ProfileID string  `json:"profileId"`
-	ExitID    *string `json:"exitId,omitempty"`
+	ProfileID             string  `json:"profileId"`
+	ExitID                *string `json:"exitId,omitempty"`
+	AllowUnverifiedExitIP *bool   `json:"allowUnverifiedExitIp,omitempty"`
 }
 
 type ConnectionConnectResponse struct {
@@ -285,6 +292,20 @@ type ExitDraftProblemsItem struct {
 type ExitsChangedEvent struct {
 }
 
+type ExitsConfirmIPRequest struct {
+	ExitID string `json:"exitId"`
+}
+
+type ExitsDeviceKeyRequest struct {
+}
+
+type ExitsDeviceKeyResponse struct {
+	Handle      string `json:"handle"`
+	PublicKey   string `json:"publicKey"`
+	Fingerprint string `json:"fingerprint"`
+	ExpiresAt   string `json:"expiresAt"`
+}
+
 type ExitsInspectRequest struct {
 	Format   string  `json:"format"`
 	Content  string  `json:"content"`
@@ -312,7 +333,7 @@ type ExitsRemoveResponse struct {
 }
 
 type ExitsSaveRequest struct {
-	Handle        string  `json:"handle"`
+	Handle        *string `json:"handle,omitempty"`
 	Label         string  `json:"label"`
 	LocationID    *string `json:"locationId"`
 	LocationKind  string  `json:"locationKind"`
@@ -539,6 +560,20 @@ type MetricsTickEvent struct {
 	HandshakeAgeSeconds *float64 `json:"handshakeAgeSeconds"`
 }
 
+type NetworksListRequest struct {
+}
+
+type NetworksListResponse struct {
+	Items []NetworksListResponseItemsItem `json:"items"`
+}
+
+type NetworksListResponseItemsItem struct {
+	NetworkID string  `json:"networkId"`
+	Label     *string `json:"label"`
+	Kind      string  `json:"kind"`
+	Current   bool    `json:"current"`
+}
+
 type Operation struct {
 	OperationID    string  `json:"operationId"`
 	Type           string  `json:"type"`
@@ -554,6 +589,40 @@ type Operation struct {
 
 type OperationsGetRequest struct {
 	OperationID string `json:"operationId"`
+}
+
+type PersonalRulesAddRequest struct {
+	Domain            string `json:"domain"`
+	IncludeSubdomains bool   `json:"includeSubdomains"`
+}
+
+type PersonalRulesAddResponse struct {
+	ID                string `json:"id"`
+	Domain            string `json:"domain"`
+	IncludeSubdomains bool   `json:"includeSubdomains"`
+	CreatedAt         string `json:"createdAt"`
+}
+
+type PersonalRulesListRequest struct {
+}
+
+type PersonalRulesListResponse struct {
+	Items []PersonalRulesListResponseItemsItem `json:"items"`
+}
+
+type PersonalRulesListResponseItemsItem struct {
+	ID                string `json:"id"`
+	Domain            string `json:"domain"`
+	IncludeSubdomains bool   `json:"includeSubdomains"`
+	CreatedAt         string `json:"createdAt"`
+}
+
+type PersonalRulesRemoveRequest struct {
+	ID string `json:"id"`
+}
+
+type PersonalRulesRemoveResponse struct {
+	Revision int64 `json:"revision"`
 }
 
 type PolicyApplyRequest struct {

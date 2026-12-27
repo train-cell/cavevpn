@@ -42,8 +42,8 @@ func TestAllFixturesAndCommandsRoundtrip(t *testing.T) {
 	if err := json.Unmarshal(rawCmds, &cmds); err != nil {
 		t.Fatal(err)
 	}
-	if len(cmds) != 49 {
-		t.Fatalf("expected 49 BE-03 commands, got %d", len(cmds))
+	if len(cmds) != len(CommandKind) {
+		t.Fatalf("expected a fixture for all %d commands, got %d", len(CommandKind), len(cmds))
 	}
 	for i, c := range cmds {
 		env, err := DecodeEnvelope(c)
