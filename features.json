@@ -1,0 +1,877 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-28",
+  "source": "own research",
+  "competitors": [
+    {
+      "index": 1,
+      "id": "F-GLOBE-SEARCH",
+      "source": "NordVPN",
+      "url": "https://nordvpn.com/features/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR local; third-party exit server cost if remote country needed",
+      "privacy_impact": "Zero remote map tiles or geocoding calls",
+      "tests": [
+        "T13",
+        "T14",
+        "E03-01",
+        "E03-04"
+      ],
+      "stage": "M3",
+      "status": "verified",
+      "known_deviation": "Home gateway + one external exit is not equivalent to two independent remote hops"
+    },
+    {
+      "index": 2,
+      "id": "F-ONECLICK-AUTO",
+      "source": "McAfee Secure VPN",
+      "url": "https://www.mcafee.com/en-us/vpn.html",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "No vendor account or telemetry",
+      "tests": [
+        "T18",
+        "E11-03"
+      ],
+      "stage": "M5",
+      "status": "verified",
+      "known_deviation": "Auto-connect requires explicit consent; OS lockdown is a separate control"
+    },
+    {
+      "index": 3,
+      "id": "F-PAUSE-PREVIEW",
+      "source": "Surfshark",
+      "url": "https://surfshark.com/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "No silent relaxation of strict mode",
+      "tests": [
+        "T18",
+        "E11-01"
+      ],
+      "stage": "M5",
+      "status": "verified",
+      "known_deviation": "Pause allowed only in compatible manual mode; cancels on wake/restart"
+    },
+    {
+      "index": 4,
+      "id": "F-GROUPS-RAM",
+      "source": "ExpressVPN",
+      "url": "https://www.expressvpn.com/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Optional Linux host or VM for gateway",
+      "privacy_impact": "Session telemetry stays in RAM; disk history opt-in",
+      "tests": [
+        "T10",
+        "P11-03"
+      ],
+      "stage": "M4",
+      "status": "verified",
+      "known_deviation": "RAM session metrics are not a diskless RAM-only server guarantee"
+    },
+    {
+      "index": 5,
+      "id": "F-PROFILES-OPEN",
+      "source": "Proton VPN",
+      "url": "https://protonvpn.com/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Open-source auditable code and leak tests",
+      "tests": [
+        "T04",
+        "T05",
+        "T07"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Independent third-party security audit: unknown (not performed)"
+    },
+    {
+      "index": 6,
+      "id": "F-TRUTHFUL-STATE",
+      "source": "Mullvad",
+      "url": "https://mullvad.net/en/help/using-mullvad-vpn-app",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Separates local tunnel proof from opt-in external IP proof",
+      "tests": [
+        "T05",
+        "T11",
+        "E05-05"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Declared country is not cryptographic proof of physical location"
+    },
+    {
+      "index": 7,
+      "id": "F-ANTITRACKER-PAUSE",
+      "source": "IVPN",
+      "url": "https://www.ivpn.net/en/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Local RPZ filtering with zero DNS query logging",
+      "tests": [
+        "T07",
+        "E06-04",
+        "E11-01"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Multi-hop limited to home gateway + external exit"
+    },
+    {
+      "index": 8,
+      "id": "F-DNS-EXPLAIN-MTU",
+      "source": "Windscribe",
+      "url": "https://windscribe.com/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Local Why-Blocked lookup without network queries or logging",
+      "tests": [
+        "T07",
+        "E06-04",
+        "E09-05"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "No arbitrary script hooks in imported configs"
+    },
+    {
+      "index": 9,
+      "id": "F-KILLSWITCH-MODES",
+      "source": "Private Internet Access",
+      "url": "https://www.privateinternetaccess.com/vpn-features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Explicit manual vs strict OS-level guard",
+      "tests": [
+        "T05",
+        "T06",
+        "T20"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Inbound port forwarding excluded from default setup"
+    },
+    {
+      "index": 10,
+      "id": "F-NET-RULES-PREVIEW",
+      "source": "CyberGhost macOS",
+      "url": "https://support.cyberghostvpn.com/hc/en-us/articles/360021003560-How-to-Use-the-Advanced-Features-from-CyberGhost-VPN-on-macOS",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Previews network rule conflicts before applying",
+      "tests": [
+        "T18",
+        "E11-02"
+      ],
+      "stage": "M5",
+      "status": "verified",
+      "known_deviation": "No automatic captive-portal bypass"
+    },
+    {
+      "index": 11,
+      "id": "F-SMART-RECOMMEND",
+      "source": "TunnelBear",
+      "url": "https://www.tunnelbear.com/features/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Ranks only user-authorized policy-compliant exits",
+      "tests": [
+        "T15",
+        "P09-05"
+      ],
+      "stage": "M4",
+      "status": "verified",
+      "known_deviation": "Unmeasured exits display No Measurement instead of 0ms"
+    },
+    {
+      "index": 12,
+      "id": "F-ONBOARD-COMPAT",
+      "source": "hide.me Windows",
+      "url": "https://hide.me/en/software/windows",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "No commercial signup",
+      "tests": [
+        "P02-04",
+        "E02-04"
+      ],
+      "stage": "M3",
+      "status": "implemented_unverified",
+      "known_deviation": "Windows x64 runtime verification pending"
+    },
+    {
+      "index": 13,
+      "id": "F-SCOPE-AWARENESS",
+      "source": "Mozilla VPN",
+      "url": "https://www.mozilla.org/en-US/products/vpn/features/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Reports browser DoH bypass clearly without TLS interception",
+      "tests": [
+        "E06-06"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Per-site browser extension deferred to ROADMAP.md"
+    },
+    {
+      "index": 14,
+      "id": "F-SCOPED-LAN-LEASE",
+      "source": "Norton VPN",
+      "url": "https://support.norton.com/sp/en/us/home/current/solutions/v117552006",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "RFC1918-only LAN allowlists with expiry",
+      "tests": [
+        "T08",
+        "E06-04"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "DNS filtering does not hide cosmetic page elements"
+    },
+    {
+      "index": 15,
+      "id": "F-EXCEPTION-IMPACT",
+      "source": "Bitdefender VPN",
+      "url": "https://www.bitdefender.com/consumer/support/answer/7127/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Explicit coverage reduction warning on exceptions",
+      "tests": [
+        "E06-04",
+        "UI-09"
+      ],
+      "stage": "M3",
+      "status": "verified",
+      "known_deviation": "Ads exception never overrides malware blocks"
+    },
+    {
+      "index": 16,
+      "id": "F-DOT-CATALOG",
+      "source": "AdGuard VPN",
+      "url": "https://adguard-vpn.com/kb/general/why-adguard-vpn/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Explicit DoT upstream selection with disclosure of who sees queries",
+      "tests": [
+        "T07",
+        "E06-02"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "No plaintext DNS fallback"
+    },
+    {
+      "index": 17,
+      "id": "F-DEVICE-COVERAGE",
+      "source": "Brave Firewall + VPN",
+      "url": "https://brave.com/firewall-vpn/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Clearly distinguishes system-wide vs browser coverage",
+      "tests": [
+        "E06-06",
+        "UI-06"
+      ],
+      "stage": "M3",
+      "status": "verified",
+      "known_deviation": "App-level firewall exclusions disabled in strict profile"
+    },
+    {
+      "index": 18,
+      "id": "F-LOCAL-FILTERS-ONLY",
+      "source": "Cloudflare WARP",
+      "url": "https://developers.cloudflare.com/warp-client/warp-modes/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Permanent non-VPN badge when running local DNS filters only",
+      "tests": [
+        "T07",
+        "UI-06"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Does not hide home IP or tunnel non-DNS traffic"
+    },
+    {
+      "index": 19,
+      "id": "F-BROWSER-DIAG",
+      "source": "PureVPN",
+      "url": "https://www.purevpn.com/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "No third-party diagnostic leaks",
+      "tests": [
+        "E06-06"
+      ],
+      "stage": "M6",
+      "status": "verified",
+      "known_deviation": "Optional WebRTC synthetic check deferred to ROADMAP.md"
+    },
+    {
+      "index": 20,
+      "id": "F-MOVIE-STABILITY",
+      "source": "Kaspersky VPN",
+      "url": "https://usa.kaspersky.com/vpn-secure-connection/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Locks exit and suspends heavy probes without weakening security",
+      "tests": [
+        "T12",
+        "E11-04",
+        "E12-01"
+      ],
+      "stage": "M5",
+      "status": "verified",
+      "known_deviation": "No DRM bypass or guaranteed streaming catalog access"
+    },
+    {
+      "index": 21,
+      "id": "F-PREFERRED-EXIT",
+      "source": "Hotspot Shield",
+      "url": "https://support.hotspotshield.com/en/general/announcements/hotspot-shield-app-features-and-settings",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Explicit preferred exit without persistent browsing history",
+      "tests": [
+        "E04-06",
+        "T15"
+      ],
+      "stage": "M3",
+      "status": "verified",
+      "known_deviation": "Never silently switches to another country"
+    },
+    {
+      "index": 22,
+      "id": "F-ENROLL-PUBLIC-PACK",
+      "source": "IPVanish",
+      "url": "https://apps.apple.com/us/app/ipvanish-vpn-fast-secure/id763638165?platform=watch",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Optional Linux gateway",
+      "privacy_impact": "Public config pack only; private keys stay on device",
+      "tests": [
+        "T02",
+        "E08-02"
+      ],
+      "stage": "M2",
+      "status": "verified",
+      "known_deviation": "Strict schema validation; no arbitrary URL opening"
+    },
+    {
+      "index": 23,
+      "id": "F-PLATFORM-MATRIX",
+      "source": "Astrill",
+      "url": "https://www.astrill.com/features/website-and-app-filter",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Per-OS honest capability table",
+      "tests": [
+        "P00-04",
+        "P07-01"
+      ],
+      "stage": "M0",
+      "status": "verified",
+      "known_deviation": "Avoids misleading shared-CDN IP website splitting"
+    },
+    {
+      "index": 24,
+      "id": "F-OS-RECOVERY-DOCS",
+      "source": "PrivateVPN",
+      "url": "https://help.privatevpn.com/en/articles/302305-how-to-setup-kill-switch-compilation",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Documents intentional disconnect state and offline recovery",
+      "tests": [
+        "P13-05",
+        "E13-03"
+      ],
+      "stage": "M6",
+      "status": "implemented_unverified",
+      "known_deviation": "Real OS screenshots limited to available local platform"
+    },
+    {
+      "index": 25,
+      "id": "F-ADAPTER-CONTRACT",
+      "source": "VyprVPN",
+      "url": "https://www.vyprvpn.com/features",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Unified DNS and IPv6 leak contract across adapters",
+      "tests": [
+        "P07-01",
+        "T04"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "WireGuard only in v1; OpenVPN in ROADMAP.md"
+    },
+    {
+      "index": 26,
+      "id": "F-USER-EXITS-HEALTH",
+      "source": "AirVPN",
+      "url": "https://airvpn.org/status/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "User-supplied exit nodes",
+      "privacy_impact": "Health checks strictly for user's own exits",
+      "tests": [
+        "T11",
+        "E03-06"
+      ],
+      "stage": "M3",
+      "status": "verified",
+      "known_deviation": "No fabricated server load percentages"
+    },
+    {
+      "index": 27,
+      "id": "F-NO-ACCOUNT",
+      "source": "RiseupVPN",
+      "url": "https://riseup.net/en/vpn",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Zero vendor accounts or shared backend",
+      "tests": [
+        "T16",
+        "E00-05"
+      ],
+      "stage": "M0",
+      "status": "verified",
+      "known_deviation": "Each user operates independent installation and keys"
+    },
+    {
+      "index": 28,
+      "id": "F-ISOLATED-DNS-CACHE",
+      "source": "PrivadoVPN Control Tower",
+      "url": "https://support.privadovpn.com/kb/article/1809-control-tower-profiles/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Optional Linux gateway",
+      "privacy_impact": "Isolated Unbound caches per routing profile",
+      "tests": [
+        "T03",
+        "E06-03"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "No per-user query analytics"
+    },
+    {
+      "index": 29,
+      "id": "F-UNTRUSTED-WIFI",
+      "source": "Avast SecureLine",
+      "url": "https://support.avast.com/en-en/article/secureline-vpn-auto-connect/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Does not trust SSID alone",
+      "tests": [
+        "T18",
+        "E11-03"
+      ],
+      "stage": "M5",
+      "status": "verified",
+      "known_deviation": "Opt-in only with explicit consent"
+    },
+    {
+      "index": 30,
+      "id": "F-LOCAL-FAVORITES",
+      "source": "VPN Unlimited",
+      "url": "https://www.vpnunlimited.com/help/manuals/how-to-use-on-windows",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Local-only favorites; session-only recents",
+      "tests": [
+        "P03-05",
+        "UI-04"
+      ],
+      "stage": "M3",
+      "status": "verified",
+      "known_deviation": "No cloud synchronization"
+    },
+    {
+      "index": 31,
+      "id": "F-LOCAL-REVOKE",
+      "source": "F-Secure VPN",
+      "url": "https://www.f-secure.com/en/vpn",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Optional Linux gateway",
+      "privacy_impact": "Revocation persists across reboot and rollback",
+      "tests": [
+        "T02",
+        "E08-03"
+      ],
+      "stage": "M2",
+      "status": "verified",
+      "known_deviation": "No cloud device portal"
+    }
+  ],
+  "infrastructure": [
+    {
+      "index": 1,
+      "id": "T-WIREGUARD",
+      "source": "WireGuard",
+      "url": "https://www.wireguard.com/embedding/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR",
+      "privacy_impact": "Standard Noise_IKpsk2 protocol without custom crypto",
+      "tests": [
+        "T01",
+        "T03",
+        "T04",
+        "T05",
+        "T19",
+        "T20"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "PSK supported only when already in imported profile"
+    },
+    {
+      "index": 2,
+      "id": "T-OPENVPN",
+      "source": "OpenVPN Community Edition",
+      "url": "https://openvpn.net/community/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR (license review required)",
+      "privacy_impact": "Deferred adapter must pass identical leak suite",
+      "tests": [],
+      "stage": "ROADMAP",
+      "status": "deferred",
+      "known_deviation": "Out of scope for v1"
+    },
+    {
+      "index": 3,
+      "id": "T-GW-SETUP",
+      "source": "PiVPN",
+      "url": "https://www.pivpn.io/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Linux host or VM",
+      "privacy_impact": "Minimal-step reproducible cavectl setup",
+      "tests": [
+        "T01",
+        "T16"
+      ],
+      "stage": "M2",
+      "status": "verified",
+      "known_deviation": "Does not run curl|bash or alter unrelated host firewall rules"
+    },
+    {
+      "index": 4,
+      "id": "T-ENROLL-EXPIRY",
+      "source": "wg-easy",
+      "url": "https://wg-easy.github.io/wg-easy/development/guides/clients/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Linux gateway",
+      "privacy_impact": "Client-generated keypairs; 5m pending expiry; persistent revoke",
+      "tests": [
+        "T02",
+        "E08-01",
+        "E08-03"
+      ],
+      "stage": "M2",
+      "status": "verified",
+      "known_deviation": "Gateway never generates or returns client private keys"
+    },
+    {
+      "index": 5,
+      "id": "T-EXIT-ROLE-IMPORT",
+      "source": "Amnezia Self-hosted",
+      "url": "https://amnezia.org/self-hosted",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "User VPS in external network",
+      "privacy_impact": "Dedicated exit role; SSH preserved; admin/DNS never on WAN",
+      "tests": [
+        "T19",
+        "E08-07"
+      ],
+      "stage": "M2",
+      "status": "verified",
+      "known_deviation": "UI never stores cloud or SSH credentials"
+    },
+    {
+      "index": 6,
+      "id": "T-EXIT-PERF-BASE",
+      "source": "Tailscale",
+      "url": "https://tailscale.com/docs/features/exit-nodes",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "macos-arm64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "0 EUR local",
+      "privacy_impact": "Zero vendor coordination server",
+      "tests": [
+        "P12-04"
+      ],
+      "stage": "M6",
+      "status": "verified",
+      "known_deviation": "Used strictly as performance methodology reference"
+    },
+    {
+      "index": 7,
+      "id": "T-MESH-HEADSCALE",
+      "source": "Headscale",
+      "url": "https://headscale.net/stable/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Self-hosted coordination server",
+      "privacy_impact": "Separated from core Cave VPN path",
+      "tests": [],
+      "stage": "ROADMAP",
+      "status": "deferred",
+      "known_deviation": "Out of scope for v1"
+    },
+    {
+      "index": 8,
+      "id": "T-ROLE-BOUNDARIES",
+      "source": "NetBird",
+      "url": "https://docs.netbird.io/manage/exit-nodes/security-dns-and-performance",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "infra_cost_prereqs": "Linux gateway",
+      "privacy_impact": "Strict privilege separation between admin, peer self-health, LAN and egress",
+      "tests": [
+        "T08",
+        "E08-06"
+      ],
+      "stage": "M2",
+      "status": "verified",
+      "known_deviation": "No central SaaS management"
+    },
+    {
+      "index": 9,
+      "id": "T-DNS-PRIVACY-LEVELS",
+      "source": "Pi-hole",
+      "url": "https://docs.pi-hole.net/ftldns/privacylevels/",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64",
+        "macos-arm64",
+        "windows-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR",
+      "privacy_impact": "Aggregate counters only; zero query log retention",
+      "tests": [
+        "T07",
+        "T10"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "No per-domain browsing log table"
+    },
+    {
+      "index": 10,
+      "id": "T-RESOLVER-CONFLICT",
+      "source": "AdGuard Home",
+      "url": "https://adguard.com/en/adguard-home/overview.html",
+      "checked_at": "2026-12-28",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64",
+        "macos-arm64",
+        "windows-x64"
+      ],
+      "infra_cost_prereqs": "0 EUR",
+      "privacy_impact": "Detects occupied DNS port without killing existing resolver",
+      "tests": [
+        "E06-01"
+      ],
+      "stage": "M1",
+      "status": "verified",
+      "known_deviation": "Never forces two resolvers onto the same address:port"
+    }
+  ]
+}
