@@ -65,31 +65,39 @@ build_macos_local_bundle() {
   tar -czf "$DIST/${label}.tar.gz" -C "$stage" "$label"
 }
 
+# The service part only. The window has to be built on Windows itself with
+# scripts/desktop/bundle.sh, and two programs of other projects are missing on
+# purpose: this script never downloads anything.
 build_windows_x64_bundle() {
-  local label="cavevpn-windows-x64-unsigned"
+  local label="cavevpn-windows-x64-service-unsigned"
   local stage
   stage="$(mktemp -d)"
   trap 'rm -rf "$stage"' RETURN
 
   local pkgroot="$stage/$label"
-  mkdir -p "$pkgroot/bin" "$pkgroot/ui" "$pkgroot/scripts" "$pkgroot/filters/bundled"
+  mkdir -p "$pkgroot"
 
-  echo "Cross-compiling Windows/x64 WFP service & cavectl..."
+  echo "Building the Windows service..."
   (
     cd "$ROOT"
-    GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/bin/cavevpn-win-service.exe" ./native/windows/wfp_guard.go
-    GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/bin/cavectl.exe" ./cmd/cavectl
+    export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
+    go build -trimpath -ldflags="-s -w" -o "$pkgroot/cavevpn-agent.exe" ./cmd/cavevpn-agent
+    go build -trimpath -ldflags="-s -w" -o "$pkgroot/cavevpn-setup.exe" ./native/windows/cavevpn-setup
   )
-  cp -R "$ROOT/apps/desktop/dist/." "$pkgroot/ui/"
-  cp "$ROOT/native/windows/install-windows.ps1" "$ROOT/native/windows/uninstall-windows.ps1" "$pkgroot/scripts/"
-  cp "$ROOT/data/filters/bundled/"*.txt "$ROOT/data/filters/bundled/manifest.json" "$pkgroot/filters/bundled/"
-  cp "$ROOT/THIRD_PARTY_NOTICES.md" "$pkgroot/"
+  # The same program under its short name runs doctor and recover.
+  cp "$pkgroot/cavevpn-agent.exe" "$pkgroot/cavevpn.exe"
+  cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$pkgroot/"
+  cat > "$pkgroot/MISSING.txt" <<'EOF'
+Put these beside cavevpn-agent.exe before running "cavevpn-setup install":
+  wireguard.dll   the signed amd64 driver from the WireGuard project
+  unbound.exe     the resolver from NLnet Labs
+Without them the service starts but refuses to connect.
+This package has never run on a real Windows computer.
+EOF
 
   write_manifest "$pkgroot" "$label" "windows" "x86_64" \
-    "windows-x64-go-wfp-service+powershell-installer+offline-ui" \
-    "unsigned (Windows runner & signing pending)" \
-    "implemented_unverified" \
-    "Cross-compiled cleanly; live UAC/WFP/fast-user-switch testing requires clean Windows 11 x64 runner."
+    "windows-x64-go-service" "unsigned" "implemented_unverified" \
+    "Compiled only. It has never run on Windows. MISSING.txt names what is not included."
 
   tar -czf "$DIST/${label}.tar.gz" -C "$stage" "$label"
 }

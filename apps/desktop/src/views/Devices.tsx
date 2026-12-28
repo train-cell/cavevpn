@@ -2,7 +2,7 @@ import { useState, type ReactElement } from "react";
 import { FileUp, Plus, Unplug } from "lucide-react";
 import type { Capabilities, GatewayBinding } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, Fingerprint, Modal, Table, TextArea, TextField, reasonText, type Tone } from "@cavevpn/ui";
-import { reload, useAgent, useApp, useLang, usePending, useReady, useText } from "../app";
+import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock } from "../lib/clock";
 import { formatDateTime, formatMoment } from "../lib/format";
 import { texts } from "../lib/text";
@@ -46,10 +46,14 @@ const T = texts({
   devicePrint: ["Αποτύπωμα αυτού του υπολογιστή", "Fingerprint of this computer"],
   deviceKey: ["Δημόσιο κλειδί αυτού του υπολογιστή", "Public key of this computer"],
   join1: ["Έγκριση στην πύλη", "Approval on the gateway"],
-  join1Text: ["Ο διαχειριστής της πύλης γράφει εκεί το κλειδί και το αποτύπωμα που βλέπεις εδώ, κοιτώντας αυτή την οθόνη. Η πρόσκληση ισχύει πέντε λεπτά.", "The administrator of the gateway enters there the key and the fingerprint that you see here, looking at this screen. The invitation is valid for five minutes."],
+  join1Text: ["Ο διαχειριστής επικολλά το κλειδί στην πύλη και συγκρίνει το αποτύπωμα με αυτό που βλέπεις εδώ. Η πρόσκληση ισχύει πέντε λεπτά.", "The administrator pastes the key into the gateway and compares the fingerprint with the one you see here. The invitation is valid for five minutes."],
   join2: ["Επιβεβαίωση από εδώ", "Confirmation from here"],
   join2Text: ["Μετά την έγκριση έχεις άλλα πέντε λεπτά. Σύγκρινε το αποτύπωμα της πύλης με αυτό που γράφει η κονσόλα της και επιβεβαίωσε μόνο αν είναι ίδια.", "After the approval you have another five minutes. Compare the fingerprint of the gateway with the one on its console, and confirm only if they are the same."],
   matches: ["Τα αποτυπώματα είναι ίδια", "The fingerprints match"],
+  asking: ["Αναμονή για την πύλη…", "Waiting for the gateway…"],
+  notYet: ["Η πύλη δεν έχει εγκρίνει ακόμη αυτόν τον υπολογιστή", "The gateway has not approved this computer yet"],
+  notYetText: ["Πρώτα ο διαχειριστής κάνει το βήμα 1. Μόλις τελειώσει, δοκίμασε ξανά.", "The administrator does step 1 first. When that is done, try again."],
+  tryAgain: ["Δοκιμή ξανά", "Try again"],
   leave: ["Αποσύνδεση από την πύλη", "Leave the gateway"],
   leaveText: ["Αυτός ο υπολογιστής θα ξεχάσει την πύλη «{name}». Προφίλ που περνούν από αυτήν δεν θα συνδέονται.", "This computer will forget the gateway “{name}”. Profiles that go through it will not connect."],
   again: ["Νέα πρόσκληση", "New invitation"],
@@ -65,7 +69,8 @@ const T = texts({
   offer: ["Η πρόσκληση είναι από την πύλη «{name}» και ισχύει έως {when}.", "The invitation is from the gateway “{name}” and is valid until {when}."],
   compare: ["Σύγκρινε το αποτύπωμα με αυτό που δείχνει η κονσόλα της πύλης. Αν διαφέρει έστω και ένα ψηφίο, σταμάτα.", "Compare the fingerprint with the one on the gateway console. If even one digit differs, stop."],
   same: ["Είναι ίδιο", "It is the same"],
-  deviceName: ["Όνομα αυτού του υπολογιστή στην πύλη", "Name of this computer on the gateway"],
+  label: ["Πώς θα λέγεται η πύλη εδώ", "What to call the gateway here"],
+  labelHint: ["Το όνομα αυτού του υπολογιστή το έβαλε ο διαχειριστής στην πρόσκληση.", "The administrator named this computer in the invitation."],
   register: ["Εγγραφή", "Register"],
   registering: ["Εγγραφή…", "Registering…"],
   noOffer: ["Η πρόσκληση δεν περιέχει στοιχεία πύλης.", "The invitation holds no gateway details."],
@@ -184,6 +189,7 @@ function Binding({ binding, onInvite }: { binding: GatewayBinding; onInvite: () 
   const [leaving, setLeaving] = useState(false);
   const confirming = usePending("gateway:confirm");
   const left = usePending("gateway:leave");
+  const silent = useFailure("gateway:confirm")?.safeParams?.["reason"] === "GATEWAY_SILENT";
   const tone: Tone = binding.status === "active" ? "neutral" : binding.status === "pending" ? "wait" : "bad";
   return (
     <div className="box">
@@ -237,16 +243,23 @@ function Binding({ binding, onInvite }: { binding: GatewayBinding; onInvite: () 
           </li>
         </ol>
       ) : null}
-      <FailureOf name="gateway:confirm" />
+      {/* Before the approval the gateway says nothing at all. That is a step, not a fault. */}
+      {silent ? (
+        <Alert tone="wait" live="status" title={t("notYet")}>
+          {t("notYetText")}
+        </Alert>
+      ) : (
+        <FailureOf name="gateway:confirm" />
+      )}
       <div className="row">
         {binding.status === "pending" ? (
           <Button
             variant="primary"
             disabled={!ready}
-            pending={confirming ? t("working") : null}
+            pending={confirming ? t("asking") : null}
             onClick={() => void app.actions.call("gateway:confirm", "gateway.confirm", { gatewayId: binding.gatewayId, gatewayFingerprint: binding.gatewayFingerprint }).then((r) => r.ok && reload(app, "gateway", "exits"))}
           >
-            {t("matches")}
+            {t(silent ? "tryAgain" : "matches")}
           </Button>
         ) : null}
         {binding.status === "revoked" || binding.status === "expired" ? (
@@ -309,6 +322,7 @@ function Enrol({ onClose }: { onClose: () => void }): ReactElement {
     if (!result.ok) return;
     setEmpty(result.value.offer === null);
     setOffer(result.value.offer);
+    setName(result.value.offer?.label ?? "");
     setInvite(value);
   };
   const pick = async (): Promise<void> => {
@@ -357,7 +371,7 @@ function Enrol({ onClose }: { onClose: () => void }): ReactElement {
           <Fingerprint value={offer.gatewayFingerprint} label={t("gatewayPrint")} />
           <p className="cv-muted">{t("compare")}</p>
           <Checkbox label={t("same")} checked={same} onChange={setSame} />
-          <TextField label={t("deviceName")} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+          <TextField label={t("label")} hint={t("labelHint")} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
           <FailureOf name="gateway:enrol" />
         </div>
       ) : (

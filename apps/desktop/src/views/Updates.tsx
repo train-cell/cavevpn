@@ -13,6 +13,9 @@ const T = texts({
   updatesText: ["Κάθε πακέτο ελέγχεται με υπογραφή πριν εγκατασταθεί.", "Every package is checked by its signature before it is installed."],
   offTitle: ["Αυτή η έκδοση δεν ενημερώνεται από την εφαρμογή", "This build does not update itself"],
   offText: ["Δεν έχει κλειδί υπογραφής, οπότε δεν θα μπορούσε να ξεχωρίσει ένα γνήσιο πακέτο από ένα ξένο. Δεν γίνεται κανένας έλεγχος και καμία λήψη.", "It has no signing key, so it could not tell a genuine package from any other. Nothing is checked and nothing is downloaded."],
+  // The general words for this code speak about a connection.
+  cut: ["Η εγκατάσταση διακόπηκε", "The installation was interrupted"],
+  cutText: ["Χρησιμοποιείται ξανά η προηγούμενη έκδοση.", "The earlier version is in use again."],
   "ch.app": ["Εφαρμογή", "App"],
   "ch.service": ["Υπηρεσία δικτύου", "Network service"],
   "ch.atlas": ["Χάρτης", "Map"],
@@ -92,7 +95,7 @@ function UpdateLine({ update, quiet }: { update: UpdateStatus; quiet: boolean })
   const { state, channel, availableVersion } = update;
   const pending = usePending(updateName(channel));
   const bySystem = updatedBySystem(update);
-  const why = update.reasonCode && !SAID_ELSEWHERE.has(update.reasonCode) ? reasonText(update.reasonCode === "INTERRUPTED" ? "UPDATE_INTERRUPTED" : update.reasonCode, lang) : null;
+  const why = update.reasonCode && !SAID_ELSEWHERE.has(update.reasonCode) ? update.reasonCode === "INTERRUPTED" ? { title: t("cut"), next: t("cutText") } : reasonText(update.reasonCode, lang) : null;
   const action = ((): ReactElement | null => {
     if (quiet || bySystem || waits) return null;
     if (isReady(update)) {

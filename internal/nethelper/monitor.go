@@ -154,6 +154,47 @@ func (e *Engine) Repair(ctx context.Context) error {
 	return nil
 }
 
+// mend puts back what somebody removed from the machine by hand, such as a
+// tunnel or a route. Without it a profile would stay cut until the next change.
+// Every step leaves alone what is right, so other profiles notice nothing.
+func (e *Engine) mend(ctx context.Context, gen uint64, list []Health) bool {
+	broken, routes := false, false
+	for _, h := range list {
+		broken = broken || !h.Local()
+		routes = routes || h.Route.Status == "fail"
+	}
+	if !broken {
+		e.mendWait = 0
+		return false
+	}
+	if e.clock.Mono() < e.nextMend || !e.change.TryLock() {
+		return false
+	}
+	defer e.change.Unlock()
+	e.mu.RLock()
+	same := e.gen == gen
+	e.mu.RUnlock()
+	v := e.view()
+	part := e.sys.Missing(v)
+	if part == "" && routes {
+		part = "route"
+	}
+	if !same || part == "" {
+		return false
+	}
+	// Somebody may keep removing it. Then trying gets rarer.
+	e.mendWait = min(max(checkBroken, e.mendWait*2), 5*time.Minute)
+	e.nextMend = e.clock.Mono() + e.mendWait
+	e.log.Warn("a part of the gateway is gone, it is being put back", "part", part)
+	for _, step := range []func(context.Context, netstate.View) error{e.sys.Base, e.sys.SyncPeers, e.sys.Paths, e.sys.Resolvers} {
+		if err := step(ctx, v); err != nil {
+			e.log.Error("the part could not be put back", "part", part, "cause", cause(err))
+			return false
+		}
+	}
+	return true
+}
+
 // checkAll tests every profile in use and returns when to test again.
 func (e *Engine) checkAll(ctx context.Context) time.Duration {
 	e.mu.RLock()
@@ -164,8 +205,12 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 	if e.used(ctx, v) {
 		next = checkUsed
 	}
+	list := e.probeAll(ctx, v)
+	if e.mend(ctx, gen, list) {
+		return time.Second
+	}
 	changed := false
-	for _, h := range e.probeAll(ctx, v) {
+	for _, h := range list {
 		if ctx.Err() != nil {
 			return next
 		}

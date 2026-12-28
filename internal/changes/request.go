@@ -2,6 +2,7 @@ package changes
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -124,6 +125,8 @@ type state struct {
 	policy  netstate.Policy
 	devices []gatewaystore.Device
 	now     time.Time
+
+	profileNames, groupNames map[string]string
 }
 
 // next builds the policy a request leads to. It only edits a copy.
@@ -350,19 +353,56 @@ func describe(p netstate.Policy, id string) string {
 	return s
 }
 
+func pathRisk(a, b *netstate.Profile) string {
+	if a != nil && b != nil && (b.Mode.Protection() < a.Mode.Protection() || a.Combined && !b.Combined) {
+		return riskLess
+	}
+	return riskInterrupts
+}
+
+// people lists what compare cannot see: names, which are not part of a policy,
+// and devices that go to another group. A device that leaves a group behind an
+// exit loses protection exactly like a group that does.
+func people(st state, next netstate.Policy, n names) []Line {
+	lines := []Line{}
+	name := func(kind string, now, then map[string]string) {
+		for _, id := range slices.Sorted(maps.Keys(then)) {
+			if then[id] == "" || then[id] == now[id] {
+				continue
+			}
+			l := Line{Path: kind + "/" + id + "/name", After: text(then[id]), Risk: riskNone}
+			if old, ok := now[id]; ok {
+				l.Before = text(old)
+			}
+			lines = append(lines, l)
+		}
+	}
+	name("profiles", st.profileNames, n.Profiles)
+	name("groups", st.groupNames, n.Groups)
+	for _, d := range st.devices {
+		if !live(d) {
+			continue
+		}
+		a, b := groupOf(st.policy, d), groupOf(next, d)
+		if a == b {
+			continue
+		}
+		risk := riskNone
+		if x, y := st.policy.GroupByID(a), next.GroupByID(b); x != nil && y != nil && x.ProfileID != y.ProfileID {
+			risk = pathRisk(st.policy.ProfileByID(x.ProfileID), next.ProfileByID(y.ProfileID))
+		}
+		lines = append(lines, Line{"devices/" + d.ID + "/group", text(a), text(b), risk})
+	}
+	return lines
+}
+
 // compare lists what a person should know before agreeing.
 func compare(from, to netstate.Policy) []Line {
 	lines := []Line{}
 	add := func(path string, before, after *string, risk string) {
 		lines = append(lines, Line{path, before, after, risk})
 	}
-	lower := func(a, b string) string {
-		x, y := from.ProfileByID(a), to.ProfileByID(b)
-		if x != nil && y != nil && (y.Mode.Protection() < x.Mode.Protection() || x.Combined && !y.Combined) {
-			return riskLess
-		}
-		return riskInterrupts
-	}
+	lower := func(a, b string) string { return pathRisk(from.ProfileByID(a), to.ProfileByID(b)) }
 	used := func(p netstate.Policy, id string) bool {
 		return slices.ContainsFunc(p.Groups, func(g netstate.Group) bool { return g.ProfileID == id })
 	}

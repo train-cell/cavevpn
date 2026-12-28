@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import type { ThemeName } from "@cavevpn/ui";
 import { useAgent, useApp, useLang, useUi } from "../app";
 import { themeOf, type Look } from "../state/ui";
@@ -56,7 +56,8 @@ export function useDocumentLook(): void {
   const theme = useTheme();
   const still = useStill();
   const lang = useLang();
-  useEffect(() => {
+  // Before the picture, so that no frame has the old look.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset["theme"] = theme;
     root.dataset["motion"] = still ? "off" : "on";
