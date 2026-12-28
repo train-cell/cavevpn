@@ -474,9 +474,10 @@ def exit_fails(w: World) -> None:
     time.sleep(12)
     leaked = cap.stop()
     check(leaked == [], "for 12 s after the exit disappeared not one packet of the device left through the house, old connections included")
-    check(c.sees() == "-" and c.sees(6) == "-" and c.address("web.example") in ("SERVFAIL", "SILENT", "REFUSED"), "the device has no Internet and no names, instead of another path")
-    took = until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.away)["gate"] == "closed", "the panel shows the profile as closed", 60)
-    note(f"the panel shows it as closed ({took:.0f} s after the check above)")
+    check(c.sees() == "-" and c.sees(6) == "-" and c.address("never-asked.example") in ("SERVFAIL", "SILENT", "REFUSED"), "the device has no Internet and gets no new names, instead of another path")
+    look = lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.away)["verdict"]
+    took = until(lambda: "tunnel" in look()["missing"], "the panel says that the exit does not answer", 60)
+    note(f"the panel says that the exit does not answer ({took:.0f} s after the check above)")
     check(w.c2.sees() == HOME4 and w.c2.address("web.example") == WEB4, "the other device keeps working")
     lab.exit.run("ip link set core0 up; /lab/net.sh")
     back = until(lambda: c.sees() == EXIT4, "the device is back when the exit is back", 60)

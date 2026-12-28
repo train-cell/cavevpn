@@ -1,16 +1,76 @@
 {
-  "schemaVersion": 1,
-  "version": "2026.12.28-ne50m-110m",
-  "builtAt": "2026-12-28T00:00:00Z",
-  "source": "Natural Earth 50m & 110m Cultural Vectors (via world-atlas 2.0.2)",
+  "schemaVersion": 2,
+  "version": "2026.12.29",
+  "source": "Natural Earth 5.1.2 (vector) and Natural Earth 50m shaded relief",
+  "license": "Public domain",
   "termsUrl": "https://www.naturalearthdata.com/about/terms-of-use/",
-  "license": "Public Domain (Natural Earth) / ISC (world-atlas)",
-  "file": "atlas-v1.json",
-  "sha256": "d149deffb889efd5073b26dcb2f1975ef2e7d5fa7ec2730089f9f04279cd6051",
-  "bytes": 204117,
-  "countryCount": 240,
-  "cityCount": 35,
-  "polygonCount": 177,
-  "ringCount": 285,
-  "recipe": "node tools/build_atlas.mjs"
+  "names": "Country names are kept in packages/atlas/data. City names come from Natural Earth, with corrections in the same folder.",
+  "countries": 250,
+  "cities": 5508,
+  "reliefPixels": "c86c8a0282670a0b0e1fef4af559f64e8a8bd1ef0f62bc781e58a1f34595163f",
+  "files": {
+    "countries.txt": {
+      "bytes": 26454,
+      "sha256": "d408014241b0f191b818d93284db4cc4795ab067015cce8efe3cbfadf3719b43"
+    },
+    "cities.txt": {
+      "bytes": 490179,
+      "sha256": "a65536af9157c9787b0d32800e0a94d16a50ce0f663dd1b44a6292a4b851b433"
+    },
+    "geo-110m.bin": {
+      "bytes": 396556,
+      "sha256": "2c08e8343369290f571ff797d1ff618b63d17e00be08064e1cefcce7b0854b10"
+    },
+    "geo-50m.bin": {
+      "bytes": 3515384,
+      "sha256": "86004483bda6839b91204f018af54389b58a630259f0004caf3342c35f18f578"
+    },
+    "relief-2k.png": {
+      "bytes": 204758,
+      "sha256": "debe6fb3edc9512c45498f1d91ade2a8c7d5ee6b41936cf8b4bd45b40b328423"
+    }
+  },
+  "inputs": {
+    "ne_50m_admin_0_countries.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_0_countries.geojson",
+      "sha256": "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb"
+    },
+    "ne_110m_admin_0_countries.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    },
+    "ne_10m_admin_0_countries.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_countries.geojson",
+      "sha256": "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255"
+    },
+    "ne_10m_admin_0_map_subunits.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_map_subunits.geojson",
+      "sha256": "76896018b9265072d8063e118e46df765be0ceb54a803b1a2571ebe25b36a071"
+    },
+    "ne_10m_populated_places.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_populated_places.geojson",
+      "sha256": "9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b"
+    },
+    "ne_50m_lakes.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_lakes.geojson",
+      "sha256": "d350b75978b26fe839b797c2c529b2fb8f47fb3983c03f4964e36d5df9378a52"
+    },
+    "ne_110m_lakes.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_lakes.geojson",
+      "sha256": "eb02ecc86c82004fccbf979058bfabbbd6c2d07968c7844d38eb1c9152d2ffc9"
+    },
+    "ne_50m_admin_0_boundary_lines_land.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_0_boundary_lines_land.geojson",
+      "sha256": "2faac4f6b34386f3d21b6e018cf151f241f00e5c936d44dd17d7d9bfb147fa48"
+    },
+    "ne_110m_admin_0_boundary_lines_land.geojson": {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_admin_0_boundary_lines_land.geojson",
+      "sha256": "d42479fd79552cca4eec7f85fcdca717a790d29ff06be7676f1af0568c6d3f7c"
+    },
+    "SR_50M.zip": {
+      "url": "https://naciscdn.org/naturalearth/50m/raster/SR_50M.zip",
+      "sha256": "ff810f5f2747463fd8ffa612b23e5f5e5d593a345218976872b6749610976ab7"
+    }
+  },
+  "recipe": "node tools/build_atlas.mjs --fetch"
 }

@@ -1,0 +1,179 @@
+import { useDeferredValue, useState, type ReactElement, type ReactNode } from "react";
+import { ExternalLink } from "lucide-react";
+import type { HelpTopic } from "@cavevpn/contracts";
+import { Button, EmptyState, TextField } from "@cavevpn/ui";
+import { normalizeName } from "@cavevpn/atlas";
+import { useApp, useLang, useText } from "../app";
+import { EXIT_SERVER } from "../lib/commands";
+import { texts, type Texts } from "../lib/text";
+import { FailureOf, Group } from "./parts";
+import { RecoveryCommands } from "./RecoveryCommands";
+
+const T = texts({
+  search: ["Αναζήτηση στη βοήθεια", "Search help"],
+  searchHint: ["Όλα τα κείμενα είναι μέσα στην εφαρμογή και ανοίγουν χωρίς Internet.", "All texts are inside the app and open without the Internet."],
+  none: ["Κανένα θέμα για «{q}»", "No topic for “{q}”"],
+  noneText: ["Δοκίμασε μια πιο απλή λέξη.", "Try a simpler word."],
+  topics: ["Θέματα", "Topics"],
+  keys: ["Πλήκτρα", "Keys"],
+  guides: ["Οδηγοί στο Internet", "Guides on the Internet"],
+  guidesText: ["Ανοίγουν στον browser σου, από τη δημόσια σελίδα του έργου.", "They open in your browser, from the public page of the project."],
+  "k.search": ["Αναζήτηση τοποθεσίας ή εξόδου", "Search for a place or an exit"],
+  "k.pages": ["Σελίδες με τη σειρά της πλοήγησης", "Pages in the order of the navigation"],
+  "k.settings": ["Ρυθμίσεις", "Settings"],
+  "k.arrows": ["Μετακίνηση στη λίστα και περιστροφή του χάρτη", "Move in the list and turn the map"],
+  "k.open": ["Άνοιγμα και κλείσιμο χώρας", "Open and close a country"],
+  "k.enter": ["Προβολή στον χάρτη, χωρίς σύνδεση", "Show on the map, without connecting"],
+  "k.escape": ["Κλείσιμο του πάνω επιπέδου", "Close the top layer"],
+  "g.getting-started": ["Πρώτα βήματα", "Getting started"],
+  "g.exit-server": ["Δικός μου server εξόδου", "My own exit server"],
+  "g.gateway": ["Πύλη στο σπίτι", "Gateway at home"],
+  "g.recovery": ["Ανάκτηση δικτύου", "Network recovery"],
+  "g.privacy": ["Ιδιωτικότητα", "Privacy"],
+  "g.wireguard-apps": ["Κινητά και τηλεοράσεις με WireGuard", "Phones and TVs with WireGuard"],
+});
+
+/** Title first, then paragraphs. Each one is complete without the others. */
+const TOPICS: Texts[] = [
+  {
+    title: ["Τι προστατεύει και τι όχι", "What it protects and what it does not"],
+    a: ["Τα τοπικά φίλτρα μπλοκάρουν ονόματα διαφημίσεων, ιχνηλατών και επικίνδυνων σελίδων. Δεν κρύβουν την IP σου και δεν κρυπτογραφούν την υπόλοιπη κίνηση.", "Local filters block the names of ads, trackers and dangerous sites. They do not hide your IP and they do not encrypt the rest of your traffic."],
+    b: ["Με εξωτερική έξοδο η κίνηση πηγαίνει κρυπτογραφημένη μέχρι τον server σου. Από εκεί και πέρα βγαίνει στο Internet με τη δική του IP. Ο πάροχος του server βλέπει ότι υπάρχει κίνηση.", "With an external exit, traffic goes encrypted as far as your server. From there it goes to the Internet with the server's IP. The provider of the server can see that there is traffic."],
+    c: ["Κανένα VPN δεν σε κάνει ανώνυμο. Σελίδες όπου έχεις λογαριασμό σε αναγνωρίζουν.", "No VPN makes you anonymous. Sites where you have an account still recognise you."],
+  },
+  {
+    title: ["Τι σημαίνει κάθε κατάσταση", "What each state means"],
+    a: ["«Εξωτερική έξοδος ενεργή» εμφανίζεται μόνο αφού ελεγχθούν η διαδρομή, το DNS και ο αποκλεισμός διαρροών. Η δημόσια IP έχει χωριστό έλεγχο στις Λεπτομέρειες.", "“External exit active” shows only after the route, the DNS and the leak block have been checked. The public IP has its own check in Details."],
+    b: ["«Περιορισμένη προστασία» σημαίνει ότι κάτι προαιρετικό έχει χαθεί ή ότι ένας έλεγχος έληξε. Το μήνυμα λέει ποιο.", "“Limited protection” means that something optional is lost or that a check has run out. The message says which."],
+    c: ["«Το Internet έχει διακοπεί για προστασία» είναι επιβεβαιωμένος αποκλεισμός. «Δεν επιβεβαιώθηκε προστασία» σημαίνει ότι δεν ξέρουμε, άρα η κίνηση μπορεί να είναι εκτεθειμένη.", "“Internet is cut for protection” is a confirmed block. “Protection not confirmed” means that nobody knows, so traffic may be exposed."],
+  },
+  {
+    title: ["Πώς αποκτώ άλλη IP", "How to get another IP"],
+    a: ["Χρειάζεσαι έναν υπολογιστή σε άλλο δίκτυο: έναν server που νοικιάζεις, το σπίτι ενός φίλου ή μια σύνδεση WireGuard που ήδη έχεις. Ο χάρτης δείχνει όλες τις χώρες, αλλά έξοδος υπάρχει μόνο όπου έχεις προσθέσει εσύ.", "You need a computer on another network: a server you rent, a friend's home or a WireGuard connection you already have. The map shows every country, but there is an exit only where you have added one."],
+    b: ["Στον server τρέχει το cavectl. Ο οδηγός προσθήκης εξόδου σου δίνει την ακριβή εντολή.", "The server runs cavectl. The add exit guide gives you the exact command."],
+  },
+  {
+    title: ["Ο δικός μου server δεν απαντά", "My own server does not answer"],
+    a: [`Αν δεν έχει απαντήσει ποτέ, έλεγξε πρώτα την επιβεβαίωση. Μετά την πρώτη εντολή πρέπει να τρέξεις «${EXIT_SERVER.confirm}» από δεύτερη σύνδεση SSH. Χωρίς αυτήν ο server γυρίζει μόνος του στην προηγούμενη κατάσταση και το αρχείο δεν ισχύει.`, `If it has never answered, check the confirmation first. After the first command you must run “${EXIT_SERVER.confirm}” from a second SSH connection. Without it the server goes back to its earlier state by itself and the file is not valid.`],
+    b: ["Μπορείς να τρέξεις ξανά την πρώτη εντολή με το ίδιο κλειδί. Ο υπολογιστής σου κρατά τη θέση του.", "You can run the first command again with the same key. Your computer keeps its place."],
+    c: ["Αν δούλευε και σταμάτησε, έλεγξε ότι ο server είναι ανοιχτός και ότι ο πάροχός του αφήνει ανοιχτή τη θύρα UDP που γράφει η πρώτη εντολή.", "If it worked and stopped, check that the server is on and that its provider keeps the UDP port open that the first command names."],
+  },
+  {
+    title: ["Δεν έχω Internet", "I have no Internet"],
+    a: ["Αν η κατάσταση γράφει ότι το Internet έχει διακοπεί για προστασία, η έξοδος δεν απαντά και το προφίλ σου ζητά αποκλεισμό. Πάτησε «Δοκιμή ξανά» ή «Αποσύνδεση».", "If the state says that the Internet is cut for protection, the exit does not answer and your profile asks for a block. Press “Try again” or “Disconnect”."],
+    b: ["Στη σελίδα Ανάκτηση δικτύου βλέπεις τι άλλαξε το Cave VPN και το επαναφέρεις. Αν η εφαρμογή δεν ανοίγει, οι δύο εντολές για το τερματικό είναι παρακάτω.", "The Network recovery page shows what Cave VPN changed and restores it. If the app does not open, the two commands for the terminal are below."],
+  },
+  {
+    title: ["Μια σελίδα δεν ανοίγει", "A page does not open"],
+    a: ["Στα Φίλτρα, γράψε το domain στο «Γιατί μπλοκάρεται;». Αν το μπλοκάρει λίστα διαφημίσεων ή ιχνηλατών, μπορείς να βάλεις προσωρινή εξαίρεση.", "In Filters, type the domain under “Why is it blocked?”. If a list of ads or trackers blocks it, you can add a temporary exception."],
+    b: ["Κάποιοι browser στέλνουν τα ερωτήματα DNS σε δικό τους πάροχο και παρακάμπτουν τα φίλτρα. Κλείσε το «Ασφαλές DNS» στις ρυθμίσεις του browser.", "Some browsers send DNS queries to a provider of their own and go around the filters. Turn off “Secure DNS” in the browser settings."],
+  },
+  {
+    title: ["Ταινίες και υπηρεσίες streaming", "Movies and streaming services"],
+    a: ["Το προφίλ Ταινία κρατά σταθερή την έξοδο και σταματά τις βαριές μετρήσεις. Δεν χαλαρώνει κανέναν κανόνα ασφάλειας.", "The Movie profile keeps the exit fixed and stops heavy measurements. It relaxes no safety rule."],
+    b: ["Μια υπηρεσία μπορεί να αρνείται συνδέσεις VPN ή να δείχνει άλλο κατάλογο. Το Cave VPN δεν παρακάμπτει τέτοιους περιορισμούς και δεν επιστρέφει κρυφά στην οικιακή IP.", "A service may refuse VPN connections or show another catalogue. Cave VPN does not go around such limits and never goes back to the home IP in secret."],
+  },
+  {
+    title: ["Τηλεόραση, εκτυπωτής και casting", "TV, printer and casting"],
+    a: ["Για συσκευές στο ίδιο δίκτυο άνοιξε την «Πρόσβαση στο τοπικό δίκτυο» στο προφίλ. Για συγκεκριμένη συσκευή πρόσθεσε κανόνα στο Firewall με διάρκεια.", "For devices on the same network, turn on “Access to the local network” in the profile. For one device, add a rule with a duration in Firewall."],
+    b: ["Μια τηλεόραση που χρησιμοποιεί μόνο το DNS της πύλης παίρνει φίλτρα, αλλά κρατά την οικιακή IP.", "A TV that uses only the DNS of the gateway gets the filters but keeps the home IP."],
+  },
+  {
+    title: ["Παύση και αυτόματη σύνδεση", "Pause and automatic connection"],
+    a: ["Παύση για 5, 15 ή 30 λεπτά υπάρχει μόνο σε προφίλ όπου έχεις επιλέξει «Απόφαση δική μου». Όσο διαρκεί, η κίνηση βγαίνει χωρίς VPN. Μετά από ύπνο ή επανεκκίνηση η παύση ακυρώνεται.", "A pause of 5, 15 or 30 minutes exists only in profiles where you have chosen “I decide”. While it lasts, traffic leaves without the VPN. After sleep or a restart the pause is cancelled."],
+    b: ["Η αυτόματη σύνδεση σε άγνωστο Wi-Fi ρυθμίζεται σε κάθε προφίλ. Μέχρι να την ανοίξεις δεν γίνεται τίποτα μόνο του.", "Automatic connection on unknown Wi-Fi is set in each profile. Until you turn it on, nothing happens by itself."],
+  },
+  {
+    title: ["Τι αποθηκεύεται", "What is stored"],
+    a: ["Προφίλ και ρυθμίσεις μένουν σε αυτόν τον υπολογιστή. Τα κλειδιά βρίσκονται στην ασφαλή αποθήκη του λειτουργικού. Δεν υπάρχει καταγραφή των σελίδων που ανοίγεις.", "Profiles and settings stay on this computer. Keys are in the secure storage of the operating system. The pages you open are not recorded."],
+    b: ["Το ιστορικό μετρήσεων είναι κλειστό μέχρι να το ανοίξεις και έχει μόνο αριθμούς.", "The history of measurements is off until you turn it on, and it holds numbers only."],
+  },
+  {
+    title: ["Κλείσιμο παραθύρου και έξοδος", "Closing the window and quitting"],
+    a: ["Το κλείσιμο του παραθύρου δεν αποσυνδέει. Η προστασία ανήκει στην υπηρεσία και συνεχίζει. Για να σταματήσει πάτησε «Αποσύνδεση».", "Closing the window does not disconnect. Protection belongs to the service and goes on. To stop it, press “Disconnect”."],
+  },
+];
+
+const GUIDES: readonly HelpTopic[] = ["getting-started", "exit-server", "gateway", "recovery", "privacy", "wireguard-apps"];
+const mac = /Mac/.test(navigator.userAgent);
+const COMMAND = mac ? "⌘" : "Ctrl";
+
+export default function Help(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const [text, setText] = useState("");
+  const query = normalizeName(useDeferredValue(text));
+  const at = lang === "el" ? 0 : 1;
+  const found = TOPICS.filter((topic) => !query || query.split(" ").every((word) => Object.values(topic).some((both) => normalizeName(both.join(" ")).includes(word))));
+  const keys: [keyof typeof T & `k.${string}`, ReactNode][] = [
+    ["k.search", <Keys key="1" all={[COMMAND, "K"]} />],
+    ["k.pages", <Keys key="2" all={[COMMAND, "1–6"]} />],
+    ["k.settings", <Keys key="3" all={[COMMAND, ","]} />],
+    ["k.arrows", <Keys key="4" all={["↑", "↓", "←", "→"]} />],
+    ["k.open", <Keys key="5" all={["→", "←"]} />],
+    ["k.enter", <Keys key="6" all={["Enter"]} />],
+    ["k.escape", <Keys key="7" all={["Esc"]} />],
+  ];
+  return (
+    <>
+      <TextField label={t("search")} hint={t("searchHint")} value={text} onChange={(e) => setText(e.target.value)} />
+      <Group title={t("topics")}>
+        {found.length ? (
+          <div className="help">
+            <div>
+              {found.map((topic) => {
+                const { title, ...rest } = topic;
+                return (
+                  <details key={title![1]} open={query !== "" && found.length <= 2}>
+                    <summary>{title![at]}</summary>
+                    <div>
+                      {Object.values(rest).map((both) => (
+                        <p key={both[1]}>{both[at]}</p>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <EmptyState compact title={t("none", { q: text })}>
+            {t("noneText")}
+          </EmptyState>
+        )}
+      </Group>
+      <RecoveryCommands />
+      <Group title={t("keys")}>
+        <dl className="box pairs">
+          {keys.map(([key, combination]) => (
+            <div key={key}>
+              <dt>{combination}</dt>
+              <dd>{t(key)}</dd>
+            </div>
+          ))}
+        </dl>
+      </Group>
+      <Group title={t("guides")} text={t("guidesText")}>
+        <div className="row">
+          {GUIDES.map((topic) => (
+            <Button key={topic} icon={<ExternalLink size={16} aria-hidden="true" />} onClick={() => void app.actions.run("help", () => app.agent.bridge.openHelp(topic))}>
+              {t(`g.${topic}`)}
+            </Button>
+          ))}
+        </div>
+        <FailureOf name="help" />
+      </Group>
+    </>
+  );
+}
+
+function Keys({ all }: { all: string[] }): ReactElement {
+  return (
+    <span className="keys">
+      {all.map((key) => (
+        <kbd key={key}>{key}</kbd>
+      ))}
+    </span>
+  );
+}
