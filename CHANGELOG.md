@@ -40,6 +40,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - An exit with two DNS servers works when one of them is silent.
 - An exit that stops answering is noticed after about 15 seconds instead of up to a minute. This adds no traffic, and an idle tunnel is left alone.
 - Local filters start in about half a second also where IPv6 leads nowhere.
+- In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 
 ### Removed

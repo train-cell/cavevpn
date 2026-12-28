@@ -45,34 +45,55 @@ func (e *Engine) recover() {
 		e.idle(nil)
 		return
 	}
-	states, err := e.inspect(ctx)
+	ictx, cancel := context.WithTimeout(ctx, probeLimit)
+	states, err := e.inspect(ictx)
+	cancel()
 	done()
-	foreign := err == nil && slices.ContainsFunc(states, func(s platform.ResourceState) bool { return s.State == "changed-by-other" })
+	foreign, gone, theirs := false, true, false
+	for _, s := range states {
+		guard := s.Resource.Kind == "firewall"
+		foreign = foreign || s.State == "changed-by-other"
+		theirs = theirs || guard && s.State == "changed-by-other"
+		gone = gone && !(guard && s.State == "owned")
+	}
+	foreign, gone = foreign && err == nil, gone || err != nil
 	t, known := e.targetOf(want)
+	if !known && want.Strict {
+		// The guard needs no profile and no exit.
+		t.profile.RoutingMode, t.profile.FailureMode = ModeDirect, "strict"
+	}
+	secure := func() { e.secure(t, gone) }
 	switch {
 	case !on && !foreign:
 		e.release(nil)
 	case foreign:
 		e.freeze()
-		e.stay(t, known && want.Strict, ReasonConflict)
+		look := func() {}
+		if known && want.Strict {
+			look = func() { e.lookAtGuard(t) }
+		}
+		if on && want.Strict && !theirs {
+			look = secure // what somebody changed is not the guard
+		}
+		e.stay(t, known && want.Strict, ReasonConflict, look)
 		e.announceRecovery()
 	case !known && want.Strict:
 		reason := ReasonExitGone
 		if e.db == nil {
 			reason = ReasonDatabase
 		}
-		e.stay(t, false, reason)
+		e.stay(t, false, reason, secure)
 	case !known:
 		e.release(&failure{reason: ReasonExitGone})
 	case crashes >= crashLimit && want.Strict:
-		e.stay(t, true, ReasonInterrupted)
+		e.stay(t, true, ReasonInterrupted, secure)
 	case crashes >= crashLimit:
 		e.release(&failure{reason: ReasonInterrupted})
 	case want.Strict || want.Boot == e.o.Boot:
 		c.want, c.was = &t, true
 		e.replaceOp(e.startOp("connect").OperationID)
 		e.request(t)
-		e.lookAtGuard(t)
+		secure()
 		e.try()
 	default:
 		// The computer was started again. A manual connection ends with that.
@@ -80,31 +101,85 @@ func (e *Engine) recover() {
 	}
 }
 
-// stay leaves the guard where it is and says why nothing else happens. With a
-// known target the block is checked, otherwise nobody can claim it.
-func (e *Engine) stay(t target, known bool, reason string) {
+// stay keeps traffic stopped and says why nothing else happens.
+func (e *Engine) stay(t target, known bool, reason string, look func()) {
 	c := &e.co
 	c.was = true
 	if known {
 		c.want = &t
 		e.request(t)
-		e.lookAtGuard(t)
 	}
+	look()
 	e.update(func(m *model) {
 		m.f = facts{phase: phaseBlocked, reason: reason, mode: ModeDirect, exitIP: ipNotConfigured, proofs: m.f.proofs, looking: m.f.looking}
 		m.desired = e.jn().Desired().Mode
 	})
-	if known {
-		e.planChecks()
-	}
+	e.planChecks()
 }
 
 // lookLimit is enough for most computers to find their network after a start. A
 // person can do nothing while the state is "recovering", so it ends then.
 const lookLimit = 10 * time.Second
 
-// lookAtGuard finds out whether the guard of the last run is still there. Until
-// then nobody can say whether traffic is stopped, and the state is "recovering".
+const secureLimit = 2 * time.Second // to read what a guard needs to know
+
+// secure puts the guard of a connection that was up in place, before anything
+// that can fail. While the agent was away, somebody may have taken the guard
+// off, and an attempt can end long before it sets its own. It is also what makes
+// the adapter watch the guard and put it back: it only does that with a guard it
+// was given in this run. Until all this is done the state is "recovering".
+//
+// gone says that the guard of the last run is not there, or may not be.
+func (e *Engine) secure(t target, gone bool) {
+	c := &e.co
+	if t.mode() == ModeFilters {
+		return // names only; nothing else was ever stopped
+	}
+	e.update(func(m *model) { m.f.looking = e.mono() + lookLimit })
+	bare := func() {
+		// It needs to know nothing about the exit, so it always works. Even the
+		// tunnel is closed until an attempt has got further.
+		c.last = &link{target: t, plan: platform.Plan{Strict: true, LAN: e.lan(t)}}
+		e.fasten(c.last.plan)
+	}
+	if gone && t.strict() {
+		bare()
+	}
+	ctx, done := e.begin(true)
+	defer done()
+	lctx, cancel := context.WithTimeout(ctx, secureLimit)
+	ls, f := e.links(lctx, t)
+	cancel()
+	switch {
+	case f == nil:
+		// The guard an attempt begins with. If the tunnel still runs, a strict
+		// profile waits here until it has been checked again.
+		c.last = ls[0]
+		plan := ls[0].plan
+		plan.Hold = ls[0].hold
+		e.fasten(plan)
+	case t.strict() && c.guard == nil:
+		bare()
+	}
+	if c.guard != nil {
+		_ = e.proveBlock(ctx, c.last, *c.guard)
+	}
+}
+
+// fasten sets the guard whatever else is going on. A newer request or another
+// network is no reason to leave the computer open.
+func (e *Engine) fasten(plan platform.Plan) *failure {
+	plan.OperationID, plan.Generation = orElse(e.co.op, randomID("op")), e.generation()
+	ctx, cancel := context.WithTimeout(e.ctx, probeLimit)
+	defer cancel()
+	if err := e.protect(ctx, plan.OperationID, plan); err != nil {
+		return failedWith(ctx, err)
+	}
+	return nil
+}
+
+// lookAtGuard checks a guard that somebody else changed. A person has to decide
+// about it, so it stays as it is.
 func (e *Engine) lookAtGuard(t target) {
 	c := &e.co
 	e.update(func(m *model) { m.f.looking = e.mono() + lookLimit })
@@ -114,9 +189,7 @@ func (e *Engine) lookAtGuard(t target) {
 	if f != nil || t.mode() == ModeFilters {
 		return
 	}
-	// Nobody knows whether applications were let through before the agent ended,
-	// so either form of the guard counts.
-	c.last = ls[0]
+	c.last, c.theirs = ls[0], true
 	for _, hold := range []bool{false, ls[0].hold} {
 		plan := ls[0].plan
 		plan.Hold = hold
@@ -243,7 +316,7 @@ func (e *Engine) restore(op string, ids []string, override bool) func() {
 			e.settled("error", f.exact())
 			return
 		}
-		c.last, c.guard = nil, nil
+		c.last, c.guard, c.theirs = nil, nil, false
 		e.stopResolver()
 		e.update(func(m *model) { m.frozen = false })
 		e.idle(nil)
