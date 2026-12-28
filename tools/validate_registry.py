@@ -17,9 +17,11 @@ Exit 0 = registry healthy.
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parent.parent
 ROOT = Path(os.environ.get("CAVEVPN_ROOT", Path(__file__).resolve().parent.parent))
 DOC = ROOT / ".project" / "tasks.json"
 PLAN = ROOT / "PLAN.md"
@@ -41,6 +43,14 @@ D_GATED_TASKS = {
     "P13-02": ("D-02/D-04", "Native Windows installer, signed macOS DMG, Linux host packages"),
     "P13-04": ("D-04", "Upgrade/uninstall lifecycle on real OS packages"),
 }
+
+
+def revision_exists(rev):
+    """Evidence must point at a state somebody can go back to."""
+    if (ROOT / ".project" / "checkpoints" / rev / "manifest.json").exists():
+        return True
+    r = subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=REPO, capture_output=True)
+    return r.returncode == 0
 
 
 def parse_pending_decisions(plan_path: Path):
@@ -90,8 +100,12 @@ def main():
         if st == "verified":
             if not t.get("evidence"):
                 errs.append(f"{tid}: verified without evidence")
+            if not t.get("tests"):
+                errs.append(f"{tid}: verified without a named test")
             if not t.get("revision"):
                 errs.append(f"{tid}: verified without revision")
+            elif not revision_exists(t["revision"]):
+                errs.append(f"{tid}: revision {t['revision']} is neither a commit nor a checkpoint")
             for ev in t.get("evidence", []):
                 ev_path = ev.split("#")[0].split(":")[0]
                 if ev_path and not ev_path.startswith("cmd:") and not (ROOT / ev_path).exists():
@@ -119,8 +133,12 @@ def main():
         st = e.get("status")
         if st not in VALID_STATUS:
             errs.append(f"{eid}: bad status {st}")
-        if st == "verified" and not e.get("evidence"):
-            errs.append(f"{eid}: verified without evidence")
+        if st == "verified":
+            for field in ("evidence", "tests", "revision"):
+                if not e.get(field):
+                    errs.append(f"{eid}: verified without {field}")
+            if e.get("revision") and not revision_exists(e["revision"]):
+                errs.append(f"{eid}: revision {e['revision']} is neither a commit nor a checkpoint")
 
     # Cycle detection
     state = {}

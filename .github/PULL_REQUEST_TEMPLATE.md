@@ -1,10 +1,14 @@
-## Summary
-Describe what changed and which task/edge IDs are addressed.
+## What changes, and why
 
-## Verification Checklist
+## How you checked it
+
+Name the commands you ran and what they showed. Say which systems you tested on, and what you could not test.
+
+## Checklist
+
 - [ ] `python3 tools/task.py test` passes
-- [ ] `python3 tools/task.py test-ui` passes (if UI/atlas touched)
-- [ ] `python3 tools/secret_scan.py` passes (0 secrets, 0 personal paths)
-- [ ] `python3 tools/gen_sbom.py --check` passes (if dependencies changed)
-- [ ] No weakening of CSP, kill switch, loopback-only admin, or WireGuard hook rejection
-- [ ] Regression test added for any bug or security fix
+- [ ] `python3 tools/task.py test-ui` passes, if the interface changed
+- [ ] `python3 tools/secret_scan.py` passes
+- [ ] New behaviour has a test that fails without the change
+- [ ] User-visible changes are in `CHANGELOG.md`
+- [ ] No protection claim without evidence, and no weaker default

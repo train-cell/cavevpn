@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest something new or better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+  - type: checkboxes
+    id: fit
+    attributes:
+      label: Does it fit the project?
+      description: Cave VPN has no accounts, no central server and no telemetry.
+      options:
+        - label: It works without an account or a server run by the project.
+        - label: It does not send personal data anywhere.
