@@ -72,6 +72,15 @@ export function expiredEvidence(snapshot: Snapshot, now: number): Snapshot["evid
   return snapshot.evidence.filter((e) => e.status === "pass" && e.check !== "exitIp" && e.expiresAt !== null && Date.parse(e.expiresAt) < now);
 }
 
+/**
+ * What a check that passed still has to say, for example that nothing leaks but
+ * the exit has not answered yet. Only a pass without such a note is green.
+ */
+export function noteOnPass(snapshot: Snapshot, check: Snapshot["evidence"][number]["check"]): string | null {
+  const proof = snapshot.evidence.find((e) => e.check === check);
+  return proof?.status === "pass" ? (proof.reasonCode ?? null) : null;
+}
+
 /** Time of the oldest local proof that still holds. That is how fresh the whole state is. */
 export function lastProof(snapshot: Snapshot): string | null {
   const times = snapshot.evidence.filter((e) => e.status === "pass" && e.checkedAt !== null).map((e) => e.checkedAt!);

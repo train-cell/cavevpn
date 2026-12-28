@@ -378,6 +378,22 @@ func TestOneFamilyIsEnough(t *testing.T) {
 	}
 }
 
+// The first start of a new program can be slow, and that is no failure.
+func TestSlowFirstStart(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	slow := filepath.Join(needLab(t), "slow-unbound")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nsleep 4\nexec /usr/sbin/unbound \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := service(t, p, func(o *Options) { o.Unbound = slow })
+	if err := s.Start(short(t, 20*time.Second), p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(short(t, 5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPortInUseChangesNothing(t *testing.T) {
 	p := startProvider(t, "dns.provider.test")
 	other, err := net.ListenPacket("udp", "127.0.0.1:53")
@@ -461,6 +477,42 @@ func TestDeadProcessesComeBack(t *testing.T) {
 	}
 	if tot, _ := s.Totals(ctx); tot.Blocked[dns.Ads] < 2 {
 		t.Errorf("the totals were lost with the process: %+v", tot)
+	}
+}
+
+// A signed "no" from the root covers every name between two endings. Unbound
+// answers from it without asking anybody, unless that is turned off, and then a
+// check would pass long after the provider is gone.
+func TestCheckIsNeverAnsweredFromTheCache(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, nil)
+	ctx := short(t, time.Minute)
+	if err := s.SetRules(ctx, map[string]*dns.Index{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx, p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		if err := s.Check(ctx); err != nil {
+			t.Fatalf("with a working provider: %v", err)
+		}
+	}
+	p.kill()
+	time.Sleep(200 * time.Millisecond)
+	const tries = 40
+	errs := make(chan error, tries)
+	for range tries {
+		go func() { errs <- s.Check(short(t, 2*time.Second)) }()
+	}
+	passed := 0
+	for range tries {
+		if <-errs == nil {
+			passed++
+		}
+	}
+	if passed > 0 {
+		t.Errorf("without a provider %d of %d checks still say that names resolve", passed, tries)
 	}
 }
 

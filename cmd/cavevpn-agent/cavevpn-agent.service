@@ -6,6 +6,9 @@ Documentation=https://github.com/train-cell/cavevpn
 Wants=cavevpn-guard.service
 After=cavevpn-guard.service dbus.service systemd-resolved.service NetworkManager.service systemd-networkd.service firewalld.service nftables.service
 RequiresMountsFor=/var/lib/cavevpn
+# Never give up. A closed guard without a service would leave the person without
+# a network, and the growing delay below already limits how often it starts.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify

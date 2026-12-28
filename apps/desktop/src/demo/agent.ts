@@ -1,12 +1,15 @@
 import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
+import { asksStrict, strictLacks } from "../state/abilities";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
-import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
   link: LinkState;
+  /** The line that would let this account in, for the link "denied". */
+  command: string | null;
   /** Answers that fail, by command. */
   fail: Partial<Record<string, ApiError["reasonCode"]>>;
   exits: Exit[] | null;
@@ -22,8 +25,14 @@ export interface DemoOptions {
   /** What the build can do about new versions. */
   updates: UpdateMode;
   platform: Capabilities["platform"];
+  /** Who brought Unbound, or that it is missing. */
+  resolver: ResolverMode;
+  /** The computer left the network that its rules were given for. */
+  moved: boolean;
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
+
+const onOff = (on: boolean): string => (on ? "on" : "off");
 
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
@@ -42,7 +51,7 @@ export class DemoAgent implements Bridge {
   readonly tray: unknown[] = [];
 
   private readonly events = new Set<(event: AgentEvent) => void>();
-  private readonly links = new Set<(state: LinkState) => void>();
+  private readonly links = new Set<(state: LinkState, command?: string | null) => void>();
   private readonly trays = new Set<() => void>();
   private readonly blurs = new Set<() => void>();
   private snapshot: Snapshot;
@@ -51,7 +60,7 @@ export class DemoAgent implements Bridge {
   private profiles = demoProfiles();
   private filters = demoFilters();
   private preferences: Preferences;
-  private rules = demoRules();
+  private rules: ReturnType<typeof demoRules>;
   private updates: UpdateStatus[];
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
@@ -73,6 +82,7 @@ export class DemoAgent implements Bridge {
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
     this.updates = demoUpdates(options.updates);
+    this.rules = demoRules(options.moved);
     this.preferences = { ...demoPreferences(), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
     this.stored = options.history || options.stored;
     this.binding =
@@ -87,7 +97,7 @@ export class DemoAgent implements Bridge {
   async call<C extends Command>(command: C, payload: RequestOf<C>): Promise<ResponseOf<C>> {
     this.log.push({ command, payload });
     await Promise.resolve();
-    if (this.link !== "ready" && command !== "core.snapshot") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
+    if (this.link !== "ready" && command !== "core.snapshot") throw this.noLink();
     const code = this.options.fail[command];
     if (code) throw new AgentError(apiError(code));
     const handler = this.handlers[command] as ((payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>>) | undefined;
@@ -99,7 +109,7 @@ export class DemoAgent implements Bridge {
     this.events.add(listener);
     return () => this.events.delete(listener);
   }
-  onLink(listener: (state: LinkState) => void): () => void {
+  onLink(listener: (state: LinkState, command?: string | null) => void): () => void {
     this.links.add(listener);
     return () => this.links.delete(listener);
   }
@@ -151,7 +161,14 @@ export class DemoAgent implements Bridge {
   }
   setLink(state: LinkState): void {
     this.link = state;
-    for (const listener of this.links) listener(state);
+    this.tellLink();
+  }
+  private tellLink(): void {
+    for (const listener of this.links) listener(this.link, this.link === "denied" ? this.options.command : null);
+  }
+  /** Why nothing is answered while there is no link. */
+  private noLink(): AgentError {
+    return new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : this.link === "denied" ? "PERMISSION_DENIED" : "AGENT_UNREACHABLE"));
   }
   show(scene: SceneName): void {
     this.stop();
@@ -206,6 +223,8 @@ export class DemoAgent implements Bridge {
     const target = this.exits.find((e) => e.exitId === (exitId ?? profile?.preferredExitId));
     if (!profile) throw new AgentError(apiError("NOT_FOUND"));
     if (profile.routingMode !== "LOCAL_FILTER" && (!target || !target.enabled)) throw new AgentError(apiError("NO_SAFE_EXIT"));
+    const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
+    if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
     const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
     const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
@@ -290,6 +309,8 @@ export class DemoAgent implements Bridge {
             { at: at(-360), code: "CONNECTED", params: { seconds: 2.4 } },
             { at: at(-220), code: "PROTECTION_LIMITED", params: { reasonCode: "VERIFIER_UNREACHABLE" } },
             { at: at(-195), code: "PROTECTION_RESTORED", params: {} },
+            { at: at(-90), code: "PROTECTION_UNCONFIRMED", params: { reasonCode: "GUARD_TAMPERED" } },
+            { at: at(-89), code: "PROTECTION_RESTORED", params: {} },
           ]
         : [],
     };
@@ -297,14 +318,12 @@ export class DemoAgent implements Bridge {
 
   private readonly handlers: Handlers = {
     "core.snapshot": () => {
-      queueMicrotask(() => {
-        for (const listener of this.links) listener(this.link);
-      });
+      queueMicrotask(() => this.tellLink());
       if (this.options.scene === "last-known") return this.snapshot;
-      if (this.link !== "ready") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
+      if (this.link !== "ready") throw this.noLink();
       return this.snapshot;
     },
-    "capabilities.get": () => ({ ...demoCapabilities(), platform: this.options.platform }),
+    "capabilities.get": () => demoCapabilities(this.options.platform),
     "profiles.list": () => ({ items: this.profiles, nextCursor: null }),
     "exits.list": ({ cursor }) => {
       // Pages, as the agent sends them, so that paging is always exercised.
@@ -437,23 +456,46 @@ export class DemoAgent implements Bridge {
     "policy.preview": ({ kind, profile, rule, removeRuleId, resolverId }) => {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];
+      const warnings: string[] = [];
       if (profile) {
         const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
-        for (const key of ["displayName", "routingMode", "dnsPolicy", "failureMode", "preferredExitId", "lanAccess", "preset", "blockWithoutExitIp"] as const) {
-          if (old[key] !== profile[key]) lines.push({ path: key, before: String(old[key] ?? ""), after: String(profile[key] ?? ""), risk: (key === "lanAccess" && profile[key]) || (key === "failureMode" && profile[key] === "manual") ? "reduces-protection" : "none" });
+        const label = (id: string | null): string => this.exits.find((e) => e.exitId === id)?.label ?? "";
+        const say = (p: typeof profile): [string, string][] => [
+          ["displayName", p.displayName],
+          ["routingMode", p.routingMode],
+          ["dnsPolicy", p.dnsPolicy],
+          ["failureMode", p.failureMode],
+          ["preferredExitId", label(p.preferredExitId)],
+          ["allowedExitIds", p.allowedExitIds.map(label).join(", ")],
+          ["lanAccess", onOff(p.lanAccess)],
+          ["preset", p.preset],
+          ["blockWithoutExitIp", onOff(p.blockWithoutExitIp === true)],
+          ["autoConnect.onLogin", onOff(p.autoConnect.onLogin)],
+          ["autoConnect.onUntrustedWifi", onOff(p.autoConnect.onUntrustedWifi)],
+          ["autoConnect.trustedNetworkIds", String(p.autoConnect.trustedNetworkIds.length)],
+          ["autoConnect.onlyOnAcPower", onOff(p.autoConnect.onlyOnAcPower)],
+        ];
+        const before = new Map(say(old));
+        for (const [path, after] of say(profile)) {
+          if (before.get(path) !== after) lines.push({ path, before: before.get(path)!, after, risk: (path === "lanAccess" && profile.lanAccess) || (path === "failureMode" && profile.failureMode === "manual") ? "reduces-protection" : "none" });
         }
+        if (this.snapshot.state === "PAUSED") warnings.push("AFTER_THE_PAUSE");
         this.changes.set(changeId, () => (this.profiles = this.profiles.map((p) => (p.profileId === profile.profileId ? { ...profile, revision: profile.revision + 1 } : p))));
       } else if (rule) {
-        lines.push({ path: "rule", before: null, after: `${rule.action}, ${rule.destination}`, risk: rule.action === "allow" ? "reduces-protection" : "none" });
-        this.changes.set(changeId, () => (this.rules = [...this.rules, { ruleId: changeId, source: rule.source, destination: rule.destination, service: rule.service, action: rule.action, expiresAt: rule.minutes ? new Date(this.clock.now() + rule.minutes * 60_000).toISOString() : null, reason: rule.reason, builtin: false }]));
+        const service = rule.service === "custom-port" ? `${rule.protocol ?? "tcp"}/${rule.port ?? 0}` : rule.service;
+        lines.push({ path: "rules", before: "", after: `${rule.destination} ${service}`, risk: "reduces-protection" });
+        warnings.push("ONLY_ON_THIS_NETWORK", ...(rule.minutes ? [] : ["RULE_HAS_NO_END"]));
+        this.changes.set(changeId, () => (this.rules = [...this.rules, { ruleId: changeId, source: rule.source, destination: rule.destination, service, action: rule.action, expiresAt: rule.minutes ? new Date(this.clock.now() + rule.minutes * 60_000).toISOString() : null, reason: rule.reason, builtin: false, networkId: "net-1", inactiveReason: null }]));
       } else if (removeRuleId) {
-        lines.push({ path: "rule", before: this.rules.find((r) => r.ruleId === removeRuleId)?.destination ?? "", after: null, risk: "none" });
+        const old = this.rules.find((r) => r.ruleId === removeRuleId);
+        lines.push({ path: "rules", before: old ? `${old.destination} ${old.service}` : "", after: "", risk: "none" });
         this.changes.set(changeId, () => (this.rules = this.rules.filter((r) => r.ruleId !== removeRuleId)));
       } else if (resolverId) {
-        lines.push({ path: "resolverId", before: this.filters.resolverId, after: resolverId, risk: "none" });
+        const name = (id: string | null): string => this.filters.providers.find((r) => r.resolverId === id)?.name ?? "";
+        lines.push({ path: "resolver", before: name(this.filters.resolverId), after: name(resolverId), risk: "none" });
         this.changes.set(changeId, () => (this.filters = { ...this.filters, resolverId }));
       }
-      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings: rule?.action === "allow" ? ["LAN_ACCESS_OPENED"] : [], affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
+      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
     },
     "policy.apply": ({ changeId }) => {
       this.changes.get(changeId)?.();
@@ -495,6 +537,6 @@ export class DemoAgent implements Bridge {
       this.options.recovery = false;
       return this.done("recovery-restore");
     },
-    "service.status": () => ({ service: demoService(), preferences: this.preferences, updates: this.updates, rules: this.rules }),
+    "service.status": () => ({ service: demoService(this.options.resolver), preferences: this.preferences, updates: this.updates, rules: this.rules }),
   };
 }

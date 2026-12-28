@@ -43,12 +43,40 @@ func (e *Engine) automate(evs []platform.Event, moved bool) {
 		e.mu.Unlock()
 	}
 	for _, ev := range evs {
+		if ev.Kind == platform.EventNetworkChanged {
+			e.awaitName(moved)
+		}
+	}
+	for _, ev := range evs {
 		switch ev.Kind {
 		case platform.EventNetworkChanged, platform.EventPowerChanged, platform.EventResume:
-			e.startRule(untrusted(e.network()))
+			e.startRule(untrusted(e.network(), e.co.nameless))
 			return
 		}
 	}
+}
+
+// nameTime is enough for a router to answer who it is.
+const nameTime = 5 * time.Second
+
+// awaitName begins to wait when a Wi-Fi network has no identity yet. Right
+// after joining that is normal. Some networks never have one, because they hand
+// out no router that could be recognised.
+func (e *Engine) awaitName(moved bool) {
+	c := &e.co
+	n := e.network()
+	switch {
+	case n.Kind != "wifi" || n.ID != "":
+		c.nameBy, c.nameless = 0, false
+	case moved || c.nameBy == 0 && !c.nameless:
+		c.nameBy, c.nameless = e.mono()+nameTime, false
+	}
+}
+
+// noName treats the network as unknown from now on.
+func (e *Engine) noName() {
+	e.co.nameBy, e.co.nameless = 0, true
+	e.startRule(untrusted(e.network(), true))
 }
 
 func (e *Engine) network() platform.NetworkInfo {
@@ -59,10 +87,11 @@ func (e *Engine) network() platform.NetworkInfo {
 
 // untrusted matches profiles that protect on a Wi-Fi network the person did
 // not mark as trusted. The mark belongs to the network's ID, which covers more
-// than its name: anybody can call a network the same.
-func untrusted(n platform.NetworkInfo) func(*storage.Profile) bool {
+// than its name: anybody can call a network the same. A network without an ID
+// can be no trusted one, once it had the time to get one.
+func untrusted(n platform.NetworkInfo, nameless bool) func(*storage.Profile) bool {
 	return func(p *storage.Profile) bool {
-		return p.AutoConnect.OnUntrustedWifi && n.Kind == "wifi" && n.ID != "" && !slices.Contains(p.AutoConnect.TrustedNetworkIDs, n.ID)
+		return p.AutoConnect.OnUntrustedWifi && n.Kind == "wifi" && (n.ID != "" || nameless) && !slices.Contains(p.AutoConnect.TrustedNetworkIDs, n.ID)
 	}
 }
 

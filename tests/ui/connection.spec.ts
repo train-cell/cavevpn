@@ -19,6 +19,20 @@ test("the same press works with the keyboard alone", async ({ cave }) => {
   expect(await cave.commands()).toEqual(["connection.connect"]);
 });
 
+test("a pause has a length, says what it opens, and never reads as protected", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.panel.getByRole("button", { name: "Pause" }).click();
+  const choice = cave.page.getByRole("menuitem", { name: /15 minutes/ });
+  await expect(choice).toContainText("Traffic will leave without the VPN");
+  await choice.click();
+  expect(await cave.sent()).toEqual([{ command: "connection.pause", payload: { minutes: 15 } }]);
+  await expect(cave.status).toContainText("Paused until");
+  await expect(cave.status).toContainText("traffic leaves without the VPN");
+  await expect(cave.panel).not.toContainText("Protected");
+  await cave.main.click();
+  await expect.poll(() => cave.commands()).toEqual(["connection.pause", "connection.resume"]);
+});
+
 test("a double click sends one command", async ({ cave }) => {
   await cave.open({ scene: "OFF" });
   await cave.main.dblclick();
@@ -95,3 +109,53 @@ test.describe("the public address", () => {
     expect(await cave.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("203.0.113");
   });
 });
+
+test("after a restart it says that the Internet stays closed, and the way out is open", async ({ cave }) => {
+  await cave.open({ scene: "restart", lang: "en" });
+  await expect(cave.panel).toContainText("Strict protection keeps the Internet closed");
+  await expect(cave.main).toHaveText("Disconnect");
+  await cave.main.click();
+  await cave.advance(2000);
+  await expect(cave.status).toContainText("VPN is off");
+  expect(await cave.commands()).toEqual(["connection.disconnect"]);
+});
+
+test("a check that the service began itself can be left as well", async ({ cave }) => {
+  await cave.open({ scene: "recheck", lang: "en" });
+  await expect(cave.status).toContainText("The tunnel sends, but no answer comes back");
+  await expect(cave.main).toHaveText("Disconnect");
+  await expect(cave.main).toBeEnabled();
+});
+
+test("the moment without a guard is told, and never looks protected", async ({ cave }) => {
+  await cave.open({ scene: "tampered", lang: "en" });
+  await expect(cave.status).toContainText("Protection not confirmed");
+  await expect(cave.panel).toContainText("Somebody removed the protection rule");
+  await expect(cave.panel.locator('[data-tone="ok"]')).toHaveCount(0);
+  await cave.show("EXIT_ACTIVE");
+  await expect(cave.status).toContainText("External exit active");
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "metrics");
+  await expect(cave.page.locator("main")).toContainText("Another program removed the leak block for a moment, and Cave VPN put it back");
+});
+
+for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
+  test(`the menus of the panel lie in front of the map at ${width} by ${height}`, async ({ cave }) => {
+    await cave.page.setViewportSize({ width, height });
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
+    for (const open of [".panel__pick", ".panel__actions .cv-menu > .cv-button"]) {
+      await cave.panel.locator(open).click();
+      const entries = cave.panel.locator('[role^="menuitem"]');
+      await expect(entries.first()).toBeVisible();
+      // What a click would really reach at the middle of each entry.
+      const reached = await entries.evaluateAll((all) =>
+        all.map((entry) => {
+          const { x, y, width: w, height: h } = entry.getBoundingClientRect();
+          return entry.contains(document.elementFromPoint(x + w / 2, y + h / 2));
+        }),
+      );
+      expect(reached.length).toBeGreaterThan(1);
+      expect(reached).not.toContain(false);
+      await cave.page.keyboard.press("Escape");
+    }
+  });
+}

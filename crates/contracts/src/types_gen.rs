@@ -1217,8 +1217,10 @@ pub enum ServiceStatusResolver {
 pub struct ServiceStatusResolverProgram {
     #[serde(rename = "origin")]
     pub origin: ServiceStatusResolverProgramOrigin,
+    #[serde(rename = "state")]
+    pub state: ServiceStatusResolverProgramState,
     #[serde(rename = "version")]
-    pub version: String,
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1227,6 +1229,16 @@ pub enum ServiceStatusResolverProgramOrigin {
     Bundled,
     #[serde(rename = "system")]
     System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ServiceStatusResolverProgramState {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "checking")]
+    Checking,
+    #[serde(rename = "broken")]
+    Broken,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

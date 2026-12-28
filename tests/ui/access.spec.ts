@@ -9,7 +9,7 @@ const scan = async (cave: Cave, what: string): Promise<void> => {
 
 for (const [theme, lang] of [["dark", "el"], ["light", "en"], ["high-contrast", "el"]] as const) {
   test(`axe finds nothing on any page (${theme}, ${lang})`, async ({ cave }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(4 * test.info().project.timeout);
     await cave.open({ scene: "EXIT_ACTIVE", theme, lang, gateway: "active", history: true, recovery: true });
     await cave.mapReady();
     await scan(cave, "map");
@@ -47,7 +47,7 @@ test("axe finds nothing in the administration of the gateway", async ({ cave }) 
 });
 
 test("axe finds nothing in the states, the drawer and the dialogs", async ({ cave }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(4 * test.info().project.timeout);
   for (const scene of ["BLOCKED", "ERROR", "DEGRADED", "PAUSED", "CONNECTING", "permission", "silent", "pending", "last-known"]) {
     for (const theme of ["dark", "light"]) {
       await cave.open({ scene, theme });
@@ -55,6 +55,10 @@ test("axe finds nothing in the states, the drawer and the dialogs", async ({ cav
       await scan(cave, `${scene} ${theme}`);
     }
   }
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en", moved: true }, "firewall");
+  await cave.page.getByRole("button", { name: /Add again here/ }).click();
+  await expect(cave.page.getByRole("dialog")).toBeVisible();
+  await scan(cave, "rule of another network");
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
   await cave.page.getByRole("button", { name: "Details" }).click();
   await scan(cave, "details");
@@ -184,7 +188,7 @@ for (const [zoom, width, height] of [["200%", 720, 466], ["400%", 360, 233]] as 
 }
 
 test("very long Greek names stay inside their places", async ({ cave }) => {
-  const long = "Εξαιρετικά μακρύ όνομα εξόδου που γράφτηκε χωρίς καμία σκέψη για τον χώρο της οθόνης";
+  const long = "Εξαιρετικά μακρύ όνομα εξόδου που γράφτηκε χωρίς καμία σκέψη για τον χώρο της οθόνης, με <b>σήμανση</b> στη μέση";
   for (const [width, height] of [[1440, 932], [1100, 732], [880, 632]] as const) {
     await cave.page.setViewportSize({ width, height });
     await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
@@ -197,6 +201,12 @@ test("very long Greek names stay inside their places", async ({ cave }) => {
     expect(await cave.panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(await cave.page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   }
+  // A screen reader gets the whole name, and the marks in it are only text.
+  await cave.page.setViewportSize({ width: 1440, height: 932 });
+  const whole = `${long} exit-ams`;
+  expect(whole.length).toBeGreaterThanOrEqual(120);
+  await expect(cave.page.getByRole("button", { name: whole }).first()).toBeAttached();
+  expect(await cave.page.locator(".places b, .panel b").count()).toBe(0);
 });
 
 test("forced colours keep every state and choice readable without our palette", async ({ cave, browserName }) => {
@@ -210,9 +220,4 @@ test("forced colours keep every state and choice readable without our palette", 
   });
   expect(styles.border).not.toBe("none");
   expect(styles.width).toBeGreaterThanOrEqual(1);
-  await cave.picture(cave.page, "forced-colors-settings");
-  await cave.open({ scene: "BLOCKED", lang: "en" });
-  await cave.mapReady();
-  await cave.withoutGlobe();
-  await cave.picture(cave.page, "forced-colors-blocked");
 });

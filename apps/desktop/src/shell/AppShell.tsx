@@ -7,6 +7,7 @@ import { LocationExplorer, MeasureButton } from "../places/LocationExplorer";
 import { PlaceCard } from "../places/PlaceCard";
 import { viewFromHash, type View } from "../state/ui";
 import { watchLaterInstall } from "../state/updates";
+import { AccessNeeded } from "../views/parts";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { useDocumentLook, useWidth } from "./look";
 import { MapView } from "./MapView";
@@ -64,7 +65,9 @@ export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
   const view = useUi((s) => s.view);
   const dialog = useUi((s) => s.dialog);
   const details = useUi((s) => s.details);
-  const firstRun = useAgent((s) => s.link === "ready" && s.service.data?.preferences.onboardingDone === false);
+  // An account without access is new here as well, and the service cannot say so yet.
+  const firstRun = useAgent((s) => (s.link === "ready" ? s.service.data?.preferences.onboardingDone === false : s.link === "denied" && s.service.data === null));
+  const known = useAgent((s) => s.link === "ready" && s.service.data?.preferences.onboardingDone === true);
   useDocumentLook();
   useTray();
   useEffect(() => watchLaterInstall(app), [app]);
@@ -72,11 +75,21 @@ export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
 
   // The first run opens once, and only when the service says it is the first.
   const offered = useRef(false);
+  const guessed = useRef(false);
   useEffect(() => {
     if (!firstRun || offered.current) return;
     offered.current = true;
-    if (app.ui.get().view === "map") go(app, "welcome");
+    if (app.ui.get().view === "map") {
+      go(app, "welcome");
+      guessed.current = app.agent.store.get().link === "denied";
+    }
   }, [app, firstRun]);
+  // It was somebody who already knows the app, so the map comes back.
+  useEffect(() => {
+    if (!known || !guessed.current) return;
+    guessed.current = false;
+    if (app.ui.get().view === "welcome") go(app, "map");
+  }, [app, known]);
 
   return (
     <ToastProvider>
@@ -169,7 +182,10 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
         ) : (
           <Boundary key={view} t={t}>
             <Suspense fallback={<div className="page"><Skeleton label={t("loading")} /></div>}>
-              <div className="page">{PAGES[view]()}</div>
+              <div className="page">
+                <AccessNeeded />
+                {PAGES[view]()}
+              </div>
             </Suspense>
           </Boundary>
         )}

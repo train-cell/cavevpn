@@ -2,7 +2,7 @@ import { useState, type ReactElement } from "react";
 import { Download, RefreshCw, Search, Undo2 } from "lucide-react";
 import type { DnsExplanation, FilterCategory } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, Modal, SelectField, Switch, Table, TextField, errorText, reasonText, useToast } from "@cavevpn/ui";
-import { useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { go, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { readDomain } from "../lib/domain";
 import { formatDateTime, formatDuration, formatMoment, formatNumber } from "../lib/format";
@@ -17,13 +17,11 @@ const T = texts({
   "by.gateway": ["Η πύλη του σπιτιού", "The home gateway"],
   "by.tunnel": ["Η έξοδος, μέσα στη σήραγγα", "The exit, inside the tunnel"],
   provider: ["Πάροχος για όσα δεν μπλοκάρονται", "Provider for what is not blocked"],
+  "sees.REQUESTED_NAMES": ["τα ονόματα που ζητάς", "the names you ask for"],
+  "sees.ADDRESS_THE_REQUEST_COMES_FROM": ["τη διεύθυνση από την οποία βγαίνεις", "the address you come out from"],
   providerHint: ["Λαμβάνει κρυπτογραφημένα ερωτήματα. Βλέπει: {sees}.", "It gets encrypted queries. It sees: {sees}."],
   noProvider: ["Δεν έχει επιλεγεί", "Not chosen"],
   policy: ["Πολιτική απορρήτου: {url}", "Privacy policy: {url}"],
-  "sees.ip": ["την IP από την οποία βγαίνεις", "the IP you exit from"],
-  "sees.queries": ["τα ονόματα που ζητάς", "the names you ask for"],
-  "sees.names": ["τα ονόματα που ζητάς", "the names you ask for"],
-  "sees.time": ["την ώρα", "the time"],
   change: ["Αλλαγή παρόχου", "Change provider"],
   categories: ["Κατηγορίες", "Categories"],
   categoriesText: ["Τα φίλτρα δουλεύουν με ονόματα domain. Δεν βλέπουν το περιεχόμενο των σελίδων και δεν μπλοκάρουν διαφημίσεις που έρχονται από το ίδιο domain με το περιεχόμενο.", "Filters work with domain names. They do not see the content of pages, and they cannot block ads that come from the same domain as the content."],
@@ -79,6 +77,9 @@ const T = texts({
   ends: ["Λήγει {when}, σε {left}", "Ends {when}, in {left}"],
   ended: ["Έληξε", "Ended"],
   undo: ["Αναίρεση", "Undo"],
+  broken: ["Το Unbound δεν λειτουργεί", "Unbound does not work"],
+  brokenText: ["Υπάρχει στον υπολογιστή αλλά δεν απαντά, οπότε τα τοπικά φίλτρα δεν μπορούν να τρέξουν.", "It is on this computer but does not answer, so local filters cannot run."],
+  recovery: ["Οδηγίες ανάκτησης", "Recovery steps"],
   exceptionTitle: ["Εξαίρεση για {domain}", "Exception for {domain}"],
   exceptionEffect: ["Όσο ισχύει, διαφημίσεις ή ιχνηλάτες από αυτό το domain θα φορτώνουν σε όλες τις εφαρμογές του υπολογιστή. Το phishing και τα κακόβουλα domains μένουν μπλοκαρισμένα.", "While it lasts, ads or trackers from this domain will load in every app on this computer. Phishing and malicious domains stay blocked."],
   include: ["Και τα υποονόματα", "Subdomains too"],
@@ -108,9 +109,35 @@ const T = texts({
 const CATEGORIES = ["ads", "trackers", "phishing", "malware"] as const;
 const hasList = (category: FilterCategory): boolean => category.listState === "bundled" || category.listState === "downloaded";
 
+/** Without the program that answers, every switch on this page would promise something that cannot happen. */
+function NobodyAnswers(): ReactElement | null {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const service = useAgent((s) => s.service.data?.service ?? null);
+  if (!service) return null;
+  const program = service.resolverProgram;
+  if (program?.state === "broken") {
+    return (
+      <Alert tone="bad" live="status" title={t("broken")} actions={<Button onClick={() => go(app, "recovery")}>{t("recovery")}</Button>}>
+        {t("brokenText")}
+      </Alert>
+    );
+  }
+  const code = !program || service.resolver === "missing" ? "DNS_PROGRAM_MISSING" : service.resolver === "port-in-use" ? "DNS_PORT_IN_USE" : null;
+  if (!code) return null;
+  const { title, next } = reasonText(code, lang);
+  return (
+    <Alert tone="bad" live="status" title={title}>
+      {next}
+    </Alert>
+  );
+}
+
 export default function Filters(): ReactElement {
   return (
     <>
+      <NobodyAnswers />
       <Loaded name="filters">
         {(filters) => (
           <>
@@ -133,7 +160,7 @@ function Answers({ filters }: { filters: FilterData }): ReactElement {
   const [chosen, setChosen] = useState<string | null>(null);
   const current = chosen ?? filters.resolverId ?? "";
   const provider = filters.providers.find((p) => p.resolverId === current);
-  const sees = (provider?.sees ?? []).map((what) => (Object.hasOwn(T, `sees.${what}`) ? t(`sees.${what}` as "sees.ip") : what)).join(", ");
+  const sees = (provider?.sees ?? []).map((what) => (Object.hasOwn(T, `sees.${what}`) ? t(`sees.${what}` as "sees.REQUESTED_NAMES") : what)).join(", ");
   return (
     <Group title={t("who")} text={t(`by.${filters.answeredBy}`)}>
       <div className="box">

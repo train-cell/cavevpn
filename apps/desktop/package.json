@@ -12,7 +12,8 @@
     "preview:demo": "vite preview --mode demo",
     "test": "vitest run",
     "test:e2e": "pnpm run build && pnpm run build:demo && playwright test",
-    "bench": "pnpm run build:demo && playwright test --config playwright.bench.config.ts"
+    "bench": "pnpm run build:demo && playwright test --config playwright.bench.config.ts",
+    "bench:compare": "node bench/run.mjs"
   },
   "dependencies": {
     "@cavevpn/atlas": "workspace:*",

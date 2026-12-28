@@ -7,7 +7,9 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
@@ -18,6 +20,7 @@ import (
 // mac is a pretend computer. It keeps the state that the tools would keep, so
 // the tests look at the result and at the order of the steps.
 type mac struct {
+	silent    map[netip.Addr]bool // DNS servers that never answer
 	mainRules string
 	anchor    string
 	other     map[string]string // routes of other programs
@@ -35,6 +38,8 @@ type mac struct {
 	routeCh   chan struct{}
 	log       []string
 	failOn    string
+	hidden    atomic.Bool  // the router has not told its hardware address
+	lookups   atomic.Int64 // how often it was looked up
 }
 
 func newMac() *mac {
@@ -110,6 +115,10 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		strings.HasPrefix(cmd, "ipconfig"):
 		return "", nil
 	case strings.HasPrefix(cmd, "arp"), strings.HasPrefix(cmd, "ndp"):
+		m.lookups.Add(1)
+		if m.hidden.Load() {
+			return "? (192.168.1.1) at (incomplete) on en0", nil
+		}
 		return "? (192.168.1.1) at 2:0:0:0:0:1 on en0", nil
 	default:
 		return "", fmt.Errorf("unexpected: %s", cmd)
@@ -139,12 +148,18 @@ func (m *mac) openTunnel(int) (wire, error) {
 	m.link = &fakeWire{m: m}
 	return m.link, nil
 }
-func (m *mac) linkExists(n string) bool                              { return n == tunnelLink && (m.link != nil || m.foreign) }
-func (m *mac) card(n string) (uplink, error)                         { return uplink{index: 4, mtu: 1500, name: n}, nil }
-func (m *mac) nets() []policy.LocalNet                               { return nil }
-func (m *mac) account(n string) (uint32, bool)                       { return dnsUID, n == DNSAccount && !m.noAccount }
-func (m *mac) admin() bool                                           { return true }
-func (m *mac) ask(context.Context, netip.Addr) bool                  { return m.link != nil }
+func (m *mac) linkExists(n string) bool        { return n == tunnelLink && (m.link != nil || m.foreign) }
+func (m *mac) card(n string) (uplink, error)   { return uplink{index: 4, mtu: 1500, name: n}, nil }
+func (m *mac) nets() []policy.LocalNet         { return nil }
+func (m *mac) account(n string) (uint32, bool) { return dnsUID, n == DNSAccount && !m.noAccount }
+func (m *mac) admin() bool                     { return true }
+func (m *mac) ask(ctx context.Context, s netip.Addr) bool {
+	if m.silent[s] {
+		<-ctx.Done()
+		return false
+	}
+	return m.link != nil
+}
 func (m *mac) wakeTime() int64                                       { return m.wake }
 func (m *mac) consoleUser() uint32                                   { return m.user }
 func (m *mac) powerChanges(context.Context) <-chan struct{}          { return nil }
@@ -259,6 +274,25 @@ func TestConnectAndRestore(t *testing.T) {
 	}
 	if err := next.RemoveOwned(context.Background()); err != nil {
 		t.Error("running it twice is safe:", err)
+	}
+}
+
+// A plan without anything takes the guard away. The tunnel has to go first, or
+// the exit could reach this computer in between.
+func TestNoTunnelWithoutAGuard(t *testing.T) {
+	m, j, ctx := newMac(), journal{}, context.Background()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), j)
+	m.log = nil
+	if err := a.Guard(ctx, platform.Plan{}, j); err != nil {
+		t.Fatal(err)
+	}
+	stop, open := slices.Index(m.log, "close tunnel"), slices.Index(m.log, "pfctl -a "+anchor+" -F rules")
+	if stop < 0 || open < stop || m.anchor != "" {
+		t.Errorf("tunnel closed at %d, guard removed at %d: %v", stop, open, m.log)
+	}
+	if _, left := j[resLink]; left {
+		t.Error("the journal still names the tunnel")
 	}
 }
 
@@ -407,6 +441,84 @@ func TestObserve(t *testing.T) {
 	}
 }
 
+// The address of the router can arrive long after the network itself. Nothing
+// announces it, and without it a trusted network looks like an unknown one.
+func TestRouterThatAnswersLate(t *testing.T) {
+	for after, atMost := range map[time.Duration]time.Duration{
+		2500 * time.Millisecond: 4 * time.Second, // before the network counts as unknown
+		5 * time.Minute:         5*time.Minute + slowCheck,
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMac()
+			a := newAdapter(Options{StateDir: t.TempDir()}, m)
+			m.hidden.Store(true)
+			ctx, cancel := context.WithCancel(context.Background())
+			ev, err := a.Observe(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e := <-ev; e.Network.ID != "" {
+				t.Fatalf("a router nobody knows gave an identity: %+v", e)
+			}
+			start := time.Now()
+			time.AfterFunc(after, func() { m.hidden.Store(false) })
+			e := <-ev
+			if took := time.Since(start); e.Kind != platform.EventNetworkChanged || e.Network.ID == "" || took < after || took > atMost {
+				t.Errorf("the router answered after %v, reported after %v: %+v", after, took, e)
+			}
+			asked := m.lookups.Load()
+			time.Sleep(time.Hour)
+			if n := m.lookups.Load() - asked; n != 0 {
+				t.Errorf("asked %d more times for a router that is known", n)
+			}
+			cancel()
+			for range ev {
+			}
+		})
+	}
+}
+
+// A router that never answers may not keep the computer awake.
+func TestRouterThatNeverAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMac()
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		m.hidden.Store(true)
+		ctx, cancel := context.WithCancel(context.Background())
+		ev, err := a.Observe(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-ev
+		time.Sleep(time.Hour)
+		if n, most := m.lookups.Load(), int64(2*askTimes+time.Hour/slowCheck); n < askTimes || n > most {
+			t.Errorf("asked %d times in an hour, at most %d expected", n, most)
+		}
+		select {
+		case e := <-ev:
+			t.Errorf("an event without a change: %+v", e)
+		default:
+		}
+		cancel()
+		for range ev {
+		}
+	})
+}
+
+// The kernel sends every listener a copy of the answer to any question.
+func TestAnswersAreNoNews(t *testing.T) {
+	msg := func(kind byte) []byte { return append([]byte{92, 0, 5, kind}, make([]byte, 88)...) }
+	for kind, want := range map[byte]bool{1: true, 2: true, 3: true, 6: true, 0xc: true, 0xd: true, 0xe: true, 0x12: true,
+		4: false, 0x14: false, 5: false, 7: false, 0xb: false} {
+		if tellsChange(msg(kind)) != want {
+			t.Errorf("message %#x: want %v", kind, want)
+		}
+	}
+	if tellsChange(nil) || tellsChange([]byte{1, 0, 5}) {
+		t.Error("half a message")
+	}
+}
+
 func TestCounters(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)
@@ -426,5 +538,39 @@ func TestCounters(t *testing.T) {
 	m.drops = 1 // PF starts again at zero with new rules
 	if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 6 {
 		t.Errorf("the count went backwards: %d", *c.FirewallDrops)
+	}
+}
+
+// An answer over IPv4 says nothing about IPv6. A server that stays silent is
+// not waited for until the end either.
+func TestEveryFamilyNeedsItsOwnAnswer(t *testing.T) {
+	v4, v6, local := netip.MustParseAddr("10.2.0.1"), netip.MustParseAddr("fd00:2::1"), netip.MustParseAddr("127.0.0.1")
+	const none = "FAMILY_NOT_ANSWERED"
+	for name, c := range map[string]struct {
+		servers []netip.Addr
+		silent  netip.Addr
+		v4, v6  string
+	}{
+		"both answer":           {[]netip.Addr{v4, v6}, netip.Addr{}, "", ""},
+		"IPv6 stays silent":     {[]netip.Addr{v4, v6}, v6, "", none},
+		"IPv4 stays silent":     {[]netip.Addr{v4, v6}, v4, none, ""},
+		"only an IPv4 server":   {[]netip.Addr{v4}, netip.Addr{}, "", none},
+		"a resolver of our own": {[]netip.Addr{local}, netip.Addr{}, none, none},
+	} {
+		m := newMac()
+		m.silent = map[netip.Addr]bool{c.silent: true}
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		p := testPlan()
+		p.DNS.Servers = c.servers
+		p.Tunnel.Addresses = []netip.Prefix{netip.MustParsePrefix("10.2.0.2/32"), netip.MustParsePrefix("fd00:2::2/128")}
+		p.Tunnel.AllowedIPs = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+		began := time.Now()
+		v := connect(t, a, p, journal{})
+		if v.EgressV4.Status != "pass" || v.EgressV6.Status != "pass" || v.EgressV4.ReasonCode != c.v4 || v.EgressV6.ReasonCode != c.v6 || v.DNS.Status != "pass" {
+			t.Errorf("%s: v4 %+v, v6 %+v, dns %+v", name, v.EgressV4, v.EgressV6, v.DNS)
+		}
+		if took := time.Since(began); took > 20*time.Second {
+			t.Errorf("%s: waited %v for a silent server", name, took)
+		}
 	}
 }

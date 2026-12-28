@@ -1,11 +1,12 @@
 import { useState, type ReactElement } from "react";
 import { FileUp, Plus, Unplug } from "lucide-react";
-import type { Capabilities, GatewayBinding } from "@cavevpn/contracts";
-import { Alert, Badge, Button, Checkbox, Fingerprint, Modal, Table, TextArea, TextField, reasonText, type Tone } from "@cavevpn/ui";
-import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import type { Capabilities, GatewayBinding, ServiceStatus } from "@cavevpn/contracts";
+import { Alert, Badge, Button, Checkbox, Fingerprint, Modal, Table, TextArea, TextField, lackText, reasonText, type Tone } from "@cavevpn/ui";
+import { go, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock } from "../lib/clock";
 import { formatDateTime, formatMoment } from "../lib/format";
 import { texts } from "../lib/text";
+import { abilityName } from "../state/abilities";
 import type { Gateway } from "../state/agent";
 import { GatewayAdmin, endAdminSession } from "./GatewayAdmin";
 import { CommandLine, FailureOf, Group, Loaded } from "./parts";
@@ -15,6 +16,13 @@ const T = texts({
   thisText: ["Τι μπορεί να κάνει το Cave VPN εδώ και τι έχει επιβεβαιωθεί.", "What Cave VPN can do here and what has been confirmed."],
   platform: ["Σύστημα", "System"],
   service: ["Έκδοση υπηρεσίας", "Service version"],
+  resolver: ["Πρόγραμμα DNS", "DNS program"],
+  "resolver.bundled": ["Unbound {version}, από το Cave VPN", "Unbound {version}, from Cave VPN"],
+  "resolver.system": ["Unbound {version}, από το σύστημα", "Unbound {version}, from the system"],
+  "resolver.checking": ["Το Unbound βρέθηκε και δεν έχει απαντήσει ακόμη.", "Unbound was found and has not answered yet."],
+  "resolver.broken": ["Το Unbound υπάρχει αλλά δεν λειτουργεί. Τα τοπικά φίλτρα δεν μπορούν να τρέξουν.", "Unbound is here but does not work. Local filters cannot run."],
+  "resolver.none": ["Δεν βρέθηκε το Unbound. Τα τοπικά φίλτρα το χρειάζονται.", "Unbound was not found. Local filters need it."],
+  recovery: ["Οδηγίες ανάκτησης", "Recovery steps"],
   capabilities: ["Δυνατότητες", "Abilities"],
   ability: ["Δυνατότητα", "Ability"],
   state: ["Κατάσταση", "State"],
@@ -24,13 +32,6 @@ const T = texts({
   supported: ["Υποστηρίζεται, δεν έχει ρυθμιστεί", "Supported, not set up"],
   unsupported: ["Δεν υποστηρίζεται εδώ", "Not supported here"],
   never: ["Ποτέ", "Never"],
-  "c.strict-killswitch": ["Αποκλεισμός διαρροών", "Leak block"],
-  "c.ipv6-egress": ["Έξοδος IPv6", "IPv6 exit"],
-  "c.local-filter": ["Τοπικά φίλτρα DNS", "Local DNS filters"],
-  "c.wireguard": ["WireGuard", "WireGuard"],
-  "c.secret-store": ["Ασφαλής φύλαξη κλειδιών", "Secure key storage"],
-  "c.untrusted-wifi": ["Αναγνώριση άγνωστου Wi-Fi", "Unknown Wi-Fi detection"],
-  "c.tray": ["Εικονίδιο στη γραμμή συστήματος", "Tray icon"],
   gateway: ["Πύλη σπιτιού", "Home gateway"],
   noGateway: ["Δεν έχεις πύλη", "You have no gateway"],
   noGatewayText: ["Η πύλη είναι ένα μικρό Linux στο σπίτι σου. Από έξω, η κίνησή σου περνά από εκεί με τα φίλτρα της και οι ιστοσελίδες βλέπουν την IP του σπιτιού. Είναι προαιρετική.", "A gateway is a small Linux machine in your home. From outside, your traffic goes through it with its filters, and websites see your home IP. It is optional."],
@@ -80,7 +81,6 @@ const T = texts({
 });
 
 type Key = keyof typeof T;
-const known = (key: string): key is Key => Object.hasOwn(T, key);
 
 export default function Devices(): ReactElement {
   return (
@@ -117,10 +117,16 @@ function ThisComputer(): ReactElement {
                 <dd>{PLATFORM[capabilities.platform]}</dd>
               </div>
               {service ? (
-                <div>
-                  <dt>{t("service")}</dt>
-                  <dd>{service.agentVersion}</dd>
-                </div>
+                <>
+                  <div>
+                    <dt>{t("service")}</dt>
+                    <dd>{service.agentVersion}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("resolver")}</dt>
+                    <dd><ResolverLine service={service} /></dd>
+                  </div>
+                </>
               ) : null}
             </dl>
             <Table
@@ -129,7 +135,7 @@ function ThisComputer(): ReactElement {
               rows={capabilities.items}
               rowKey={(item) => item.name}
               columns={[
-                { key: "name", title: t("ability"), header: true, cell: (item) => (known(`c.${item.name}`) ? t(`c.${item.name}` as Key) : item.name) },
+                { key: "name", title: t("ability"), header: true, cell: (item) => abilityName(item.name, lang) },
                 {
                   key: "state",
                   title: t("state"),
@@ -138,7 +144,7 @@ function ThisComputer(): ReactElement {
                     return (
                       <>
                         <Badge tone={tone}>{t(key)}</Badge>
-                        {item.reasonCode ? <p className="cv-muted">{reasonText(item.reasonCode, lang).title}</p> : null}
+                        {!item.supported && item.requirements?.length ? <p className="cv-muted">{lackText(item.requirements, lang)}</p> : item.reasonCode ? <p className="cv-muted">{reasonText(item.reasonCode, lang).title}</p> : null}
                       </>
                     );
                   },
@@ -151,6 +157,25 @@ function ThisComputer(): ReactElement {
       </Loaded>
     </Group>
   );
+}
+
+/** Who answers for the local filters. One that still starts is no reason to worry, one that cannot is. */
+function ResolverLine({ service }: { service: ServiceStatus }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const program = service.resolverProgram;
+  if (!program) return <>{t("resolver.none")}</>;
+  if (program.state === "broken") {
+    return (
+      <>
+        {t("resolver.broken")}{" "}
+        <Button variant="quiet" onClick={() => go(app, "recovery")}>
+          {t("recovery")}
+        </Button>
+      </>
+    );
+  }
+  return <>{program.state === "ready" && program.version ? t(`resolver.${program.origin}`, { version: program.version }) : t("resolver.checking")}</>;
 }
 
 function GatewayPart({ gateway }: { gateway: Gateway }): ReactElement {

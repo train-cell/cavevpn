@@ -23,7 +23,7 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	if p.Tunnel == nil {
 		none := finding("unsupported", reasonNotApplicable)
 		v.Tunnel, v.Route, v.EgressV4, v.EgressV6 = none, none, none, none
-		v.DNS = a.checkDNS(p, a.askAny(ctx, p.DNS.Servers))
+		v.DNS = a.checkDNS(p, a.askAll(ctx, p.DNS.Servers).any)
 		return v, ctx.Err()
 	}
 	w := a.running()
@@ -32,16 +32,16 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 		v.Tunnel, v.Route, v.DNS, v.EgressV4, v.EgressV6 = down, down, down, down, down
 		return v, nil
 	}
-	var answered bool
+	var got answers
 	var wg sync.WaitGroup
 	wg.Add(1)
-	go func() { defer wg.Done(); answered = a.askAny(ctx, p.DNS.Servers) }()
+	go func() { defer wg.Done(); got = a.askAll(ctx, p.DNS.Servers) }()
 	v.Tunnel = waitHandshake(ctx, w)
 	wg.Wait()
 	v.Route = a.checkRoute(p, w.link())
-	v.DNS = a.checkDNS(p, answered)
-	v.EgressV4 = checkFamily(p, false, v.Tunnel, answered)
-	v.EgressV6 = checkFamily(p, true, v.Tunnel, answered)
+	v.DNS = a.checkDNS(p, got.any)
+	v.EgressV4 = checkFamily(p, false, v.Tunnel, got.v4)
+	v.EgressV6 = checkFamily(p, true, v.Tunnel, got.v6)
 	return v, ctx.Err()
 }
 
@@ -146,23 +146,55 @@ func checkFamily(p platform.Plan, v6 bool, tunnel platform.Finding, answered boo
 	if tunnel.Status != "pass" {
 		return finding("fail", tunnel.ReasonCode)
 	}
-	for _, s := range p.DNS.Servers {
-		if answered && s.Is6() == v6 && !s.IsLoopback() {
-			return finding("pass", "")
-		}
+	if answered {
+		return finding("pass", "")
 	}
-	return finding("pass", reasonNotObserved)
+	// The packets go into the tunnel. Whether the exit carries them on is not
+	// known, and has to be said.
+	return finding("pass", reasonNoAnswer)
 }
 
-func (a *Adapter) askAny(ctx context.Context, servers []netip.Addr) bool {
-	got := make(chan bool, len(servers))
+// answers says which DNS servers replied: any of them, and one behind the
+// tunnel for each address family.
+type answers struct{ any, v4, v6 bool }
+
+// lateAnswer is how long the other servers get after the first reply.
+const lateAnswer = time.Second
+
+// askAll asks every server at once. The first reply is not the end, because an
+// answer over IPv4 says nothing about IPv6.
+func (a *Adapter) askAll(ctx context.Context, servers []netip.Addr) (got answers) {
+	replies := make(chan netip.Addr, len(servers))
+	var want answers
 	for _, s := range servers {
-		go func() { got <- a.sys.ask(ctx, s) }()
+		want.v4 = want.v4 || s.Is4() && !s.IsLoopback()
+		want.v6 = want.v6 || s.Is6() && !s.IsLoopback()
+		go func() {
+			if !a.sys.ask(ctx, s) {
+				s = netip.Addr{}
+			}
+			replies <- s
+		}()
 	}
+	var late <-chan time.Time
 	for range servers {
-		if <-got {
-			return true
+		select {
+		case <-late:
+			return got
+		case s := <-replies:
+			if !s.IsValid() {
+				continue
+			}
+			got.any = true
+			got.v4 = got.v4 || s.Is4() && !s.IsLoopback()
+			got.v6 = got.v6 || s.Is6() && !s.IsLoopback()
+		}
+		if got.v4 == want.v4 && got.v6 == want.v6 {
+			return got
+		}
+		if late == nil {
+			late = time.After(lateAnswer)
 		}
 	}
-	return false
+	return got
 }

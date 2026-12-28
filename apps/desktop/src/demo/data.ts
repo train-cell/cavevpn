@@ -102,12 +102,25 @@ export const demoPreferences = (): Preferences => ({
   notifications: true,
 });
 
-export const demoService = (): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: "running", secretStore: "ready", resolverProgram: { origin: "bundled", version: "1.26.3" }, storage: "ok" });
+export type ResolverMode = "bundled" | "system" | "checking" | "broken" | "none";
 
-export const demoRules = (): ResponseOf<"service.status">["rules"] => [
-  { ruleId: "base-1", source: "this-device", destination: "Internet", service: "all", action: "block", expiresAt: null, reason: "KILL_SWITCH", builtin: true },
-  { ruleId: "base-2", source: "this-device", destination: "DNS", service: "all", action: "block", expiresAt: null, reason: "DNS_GUARD", builtin: true },
-  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false },
+const PROGRAMS: Record<ResolverMode, ServiceStatus["resolverProgram"]> = {
+  bundled: { origin: "bundled", state: "ready", version: "1.26.3" },
+  system: { origin: "system", state: "ready", version: "1.19.2" },
+  checking: { origin: "bundled", state: "checking", version: null },
+  broken: { origin: "system", state: "broken", version: null },
+  none: null,
+};
+
+export const demoService = (program: ResolverMode = "bundled"): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: program === "none" ? "missing" : program === "broken" ? "stopped" : "running", secretStore: "ready", resolverProgram: PROGRAMS[program], storage: "ok" });
+
+/** `moved` plays a computer that left the network its rules were given for. */
+export const demoRules = (moved: boolean): ResponseOf<"service.status">["rules"] => [
+  { ruleId: "builtin-tunnel-only", source: "this-device", destination: "internet", service: "any", action: "block", expiresAt: null, reason: "TUNNEL_ONLY", builtin: true },
+  { ruleId: "builtin-dns", source: "this-device", destination: "internet", service: "dns", action: "block", expiresAt: null, reason: "DNS_ONLY_PROTECTED", builtin: true },
+  { ruleId: "builtin-network-basics", source: "this-device", destination: "local-network", service: "dhcp", action: "allow", expiresAt: null, reason: "NETWORK_BASICS", builtin: true },
+  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40/32", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false, networkId: "net-office", inactiveReason: moved ? "RULE_OTHER_NETWORK" : null },
+  ...(moved ? [{ ruleId: "rule-2", source: "this-device", destination: "192.168.1.60/32", service: "cast", action: "allow" as const, expiresAt: null, reason: "Τηλεόραση", builtin: false, networkId: null, inactiveReason: "RULE_NAMES_NO_NETWORK" }] : []),
 ];
 
 export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
@@ -140,16 +153,35 @@ export const demoFilters = (): ResponseOf<"filters.list"> => ({
   resolverId: "quad9",
   answeredBy: "local",
   providers: [
-    { resolverId: "quad9", name: "Quad9", policyUrl: "https://quad9.net/privacy", sees: ["ip", "queries", "time"] },
-    { resolverId: "mullvad", name: "Mullvad DNS", policyUrl: "https://mullvad.net/privacy", sees: ["ip", "queries", "time"] },
+    { resolverId: "quad9", name: "Quad9", policyUrl: "https://quad9.net/privacy", sees: ["REQUESTED_NAMES", "ADDRESS_THE_REQUEST_COMES_FROM"] },
+    { resolverId: "mullvad", name: "Mullvad DNS", policyUrl: "https://mullvad.net/privacy", sees: ["REQUESTED_NAMES", "ADDRESS_THE_REQUEST_COMES_FROM"] },
   ],
 });
 
-const ability = (name: string, supported: boolean, configured: boolean, verified: boolean, reasonCode: string | null = null): Capabilities["items"][number] => ({ name, supported, configured, verified, lastCheckedAt: verified ? at(-60) : null, reasonCode, requirements: [] });
-export const demoCapabilities = (): Capabilities => ({
+const ability = (name: string, verified: boolean, requirements: string[] = [], reasonCode: string | null = requirements.length ? "MISSING_REQUIREMENT" : null): Capabilities["items"][number] => ({
+  name,
+  supported: requirements.length === 0,
+  configured: requirements.length === 0,
+  verified,
+  lastCheckedAt: verified ? at(-60) : null,
+  reasonCode,
+  requirements,
+});
+/** The names are those of the real adapters. A Mac cannot load a guard before its network, so it has no strict protection. */
+export const demoCapabilities = (platform: Capabilities["platform"] = "lab"): Capabilities => ({
   schemaVersion: 1,
-  platform: "lab",
-  items: [ability("wireguard", true, true, true), ability("strict-killswitch", true, true, true), ability("local-filter", true, true, true), ability("ipv6-egress", true, true, false, "VERIFIER_UNREACHABLE"), ability("secret-store", true, true, true), ability("untrusted-wifi", false, false, false, "NOT_IMPLEMENTED")],
+  platform,
+  items: [
+    ability("wireguard", true),
+    ability("firewall-guard", true),
+    ability("hold-until-verified", true),
+    platform.startsWith("macos") ? ability("strict-killswitch", false, ["guard-before-network"]) : ability("strict-killswitch", true),
+    ability("dns", true),
+    ability("local-filters", true),
+    ability("ipv4-egress", true),
+    ability("ipv6-egress", false, [], "VERIFIER_UNREACHABLE"),
+    ability("lan-exceptions", false),
+  ],
 });
 
 const none: Snapshot["checks"] = { tunnel: "unknown", dns: "unknown", egressV4: "unknown", egressV6: "unknown", block: "unknown" };
@@ -187,7 +219,7 @@ export const demoSnapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
 
 const both: Snapshot["filtersActive"] = ["ads", "trackers"];
 const running = { activeProfileId: "prof-exit", requestedProfileId: "prof-exit", activeExitId: "exit-fra", requestedExitId: "exit-fra", desired: "DIRECT", filtersActive: both } as const;
-const connecting = (stage: "TUNNELING" | "VERIFYING", reasonCode: string | null = null): Snapshot["operation"] => ({ operationId: "op-demo-1", type: "connect", stage, generation: 1, startedAt: at(-4), result: "pending", reasonCode });
+const connecting = (stage: "PREFLIGHT" | "TUNNELING" | "VERIFYING", reasonCode: string | null = null): Snapshot["operation"] => ({ operationId: "op-demo-1", type: "connect", stage, generation: 1, startedAt: at(-4), result: "pending", reasonCode });
 
 /** Every state that the window must be able to show, ready to load by name. */
 export const SCENES = {
@@ -203,6 +235,14 @@ export const SCENES = {
   DEGRADED: () => demoSnapshot({ ...running, state: "DEGRADED", checks: good, evidence: proof(good), exitIp: { status: "stale", checkedAt: at(-900) }, reasonCode: "VERIFIER_UNREACHABLE" }),
   BLOCKED: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), reasonCode: "NO_SAFE_EXIT" }),
   ERROR: () => demoSnapshot({ ...running, state: "ERROR", activeExitId: null, checks: { ...none, dns: "fail", block: "unknown" }, evidence: proof({ ...none, dns: "fail" }), reasonCode: "DNS_UNAVAILABLE" }),
+  // The first seconds after a restart: the block of the last run is there, and nobody has tried it yet.
+  restart: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, requestedProfileId: "prof-movie", requestedExitId: "exit-ams", state: "RECOVERING", operation: { ...connecting("PREFLIGHT")!, startedAt: at(-2) } }),
+  // Another program removed the guard. It is back already, and that moment still has to be told.
+  tampered: () => demoSnapshot({ ...running, state: "ERROR", checks: { ...good, block: "fail" }, evidence: proof({ ...good, block: "fail" }), reasonCode: "GUARD_TAMPERED" }),
+  // Nothing leaks, and no page over IPv6 opens, because the exit has not answered there.
+  quiet: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good).map((e) => (e.check === "egressV6" ? { ...e, reasonCode: "FAMILY_NOT_ANSWERED" } : e)), exitIp: { status: "verified", checkedAt: at(-8) } }),
+  // A check of its own, for example because the exit went silent. No operation of the person runs.
+  recheck: () => demoSnapshot({ ...running, state: "CHECKING", checks: { ...good, tunnel: "pending" }, evidence: proof({ ...good, tunnel: "pending" }), reasonCode: "TUNNEL_SILENT" }),
   permission: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", operation: { ...connecting("TUNNELING", "PERMISSION_PENDING")!, stage: "PREFLIGHT" } }),
   silent: () => demoSnapshot({ requestedExitId: "exit-new", operation: { operationId: "op-demo-4", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "NO_HANDSHAKE" } }),
   denied: () => demoSnapshot({ operation: { operationId: "op-demo-3", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "PERMISSION_DENIED" } }),

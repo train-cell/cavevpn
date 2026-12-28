@@ -66,12 +66,13 @@
       ]
     },
     "resolverProgram": {
-      "description": "The Unbound that would answer for local filters. Null when none was found.",
+      "description": "The Unbound that would answer for local filters. Null when there is no such file.",
       "anyOf": [
         {
           "type": "object",
           "required": [
             "origin",
+            "state",
             "version"
           ],
           "properties": {
@@ -81,8 +82,19 @@
                 "system"
               ]
             },
+            "state": {
+              "description": "checking: it has not said its version yet. broken: it is there and does not work.",
+              "enum": [
+                "ready",
+                "checking",
+                "broken"
+              ]
+            },
             "version": {
-              "type": "string",
+              "type": [
+                "string",
+                "null"
+              ],
               "minLength": 1
             }
           },

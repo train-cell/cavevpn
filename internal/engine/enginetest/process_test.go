@@ -55,11 +55,11 @@ func socket(dir string) ipc.Unix { return ipc.Unix{Path: filepath.Join(dir, "run
 // secretFiles keeps secrets over a restart. They are made up for the test.
 type secretFiles struct {
 	*fakeSecrets
-	path string
+	path, die string
 }
 
-func newSecretFiles(path string) *secretFiles {
-	s := &secretFiles{&fakeSecrets{m: map[string][]byte{}, state: "ready"}, path}
+func newSecretFiles(path, die string) *secretFiles {
+	s := &secretFiles{&fakeSecrets{m: map[string][]byte{}, state: "ready"}, path, die}
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &s.m)
 		s.n = len(s.m) + 100
@@ -70,10 +70,28 @@ func newSecretFiles(path string) *secretFiles {
 func (s *secretFiles) Put(ctx context.Context, kind string, v []byte) (string, error) {
 	ref, err := s.fakeSecrets.Put(ctx, kind, v)
 	if err == nil {
-		b, _ := json.Marshal(s.m)
-		err = os.WriteFile(s.path, b, 0o600)
+		err = s.save()
+	}
+	if s.die == "Secret" {
+		suicide()
 	}
 	return ref, err
+}
+
+func (s *secretFiles) Delete(ctx context.Context, ref string) error {
+	return errors.Join(s.fakeSecrets.Delete(ctx, ref), s.save())
+}
+
+func (s *secretFiles) save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(s.m)
+	return os.WriteFile(s.path, b, 0o600)
+}
+
+func suicide() {
+	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	select {}
 }
 
 func agentProcess(dir, die string) {
@@ -82,12 +100,11 @@ func agentProcess(dir, die string) {
 	computer := newOS(filepath.Join(dir, "computer"))
 	computer.before = func(_ context.Context, step string) error {
 		if step == die {
-			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
-			select {}
+			suicide()
 		}
 		return nil
 	}
-	o := engine.Options{Adapter: computer, Secrets: newSecretFiles(filepath.Join(dir, "secrets")), Resolver: newDNS(), Lists: lists.Files, Dir: filepath.Join(dir, "agent"), Version: "0.0.0", Platform: "linux-x64",
+	o := engine.Options{Adapter: computer, Secrets: newSecretFiles(filepath.Join(dir, "secrets"), die), Resolver: newDNS(), Lists: lists.Files, Dir: filepath.Join(dir, "agent"), Version: "0.0.0", Platform: "linux-x64",
 		Download: func(context.Context, filters.Source, string, time.Time) (*filters.List, error) {
 			return nil, &filters.Error{Reason: filters.ReasonUnreachable}
 		},
@@ -97,6 +114,7 @@ func agentProcess(dir, die string) {
 		Lookup: func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("no such host") },
 		Probe:  func(context.Context, netip.Addr) error { return nil },
 	}
+	o.Boot = os.Getenv("CAVEVPN_TEST_BOOT")
 	if p := os.Getenv("CAVEVPN_TEST_UNBOUND"); p != "" {
 		o.Resolver = realResolver(dir, p)
 	}
@@ -253,6 +271,13 @@ func (m *machine) kill() {
 	m.t.Helper()
 	_ = m.proc.Process.Kill()
 	m.ended()
+}
+
+// powerCut is the end of everything that lives in memory only.
+func (m *machine) powerCut() {
+	m.t.Helper()
+	newOS(filepath.Join(m.dir, "computer")).set((*fakeOS).startAgain)
+	m.env = append(m.env, "CAVEVPN_TEST_BOOT=after-the-power-cut")
 }
 
 func (m *machine) lines(name string) []string {
@@ -434,6 +459,31 @@ func TestProcessKilledAtEveryStep(t *testing.T) {
 			m.clean()
 			a.wantOp(a.connect("p1"), "ok", "")
 			m.stop()
+
+			// This time the whole computer goes down at that moment.
+			m = die(t)
+			kept, before := m.computer().Boot, len(m.lines("computer.flow"))
+			m.powerCut()
+			m.start("")
+			a = m.app()
+			if step == "Prepare" {
+				a.until("OFF")
+				m.clean()
+			} else {
+				a.until("EXIT_ACTIVE")
+				if flow := m.lines("computer.flow")[before:]; kept && slices.Contains(flow, "open") {
+					t.Errorf("the guard was made to last, but applications reached %v", flow)
+				}
+			}
+			m.stop()
+
+			m = die(t)
+			m.powerCut()
+			c, out = m.console("en", nil)
+			if code := c.Recover(context.Background()); code != rescue.Fine {
+				t.Errorf("recovery after a power cut says %d\n%s", code, out)
+			}
+			m.clean()
 		})
 	}
 }
@@ -454,6 +504,55 @@ func connected(t *testing.T) *machine {
 	a.wantOp(a.connect("p1"), "ok", "")
 	m.kill()
 	return m
+}
+
+// A key is stored before the exit it belongs to. When the agent dies in between,
+// the next one removes the key, and an exit that was removed never comes back.
+func TestKilledBetweenAKeyAndItsExit(t *testing.T) {
+	m := prepared(t)
+	keys := func(want int) {
+		t.Helper()
+		var n int
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if n = len(newSecretFiles(filepath.Join(m.dir, "secrets"), "").m); n == want {
+				return
+			}
+		}
+		t.Fatalf("%d keys instead of %d", n, want)
+	}
+	exits := func(a *app) []any { return a.ask("exits.list", set{})["items"].([]any) }
+	m.start("Secret")
+	a := m.app()
+	a.until("OFF")
+	d := a.ask("exits.inspect", set{"format": "wireguard", "content": wg(berlin, "")})
+	b, _ := json.Marshal(set{"handle": d["handle"], "label": "Berlin", "locationId": nil, "locationKind": "unknown", "costNote": nil})
+	base := a.snap().Revision
+	_, _ = a.c.Do(context.Background(), contracts.Envelope{Command: "exits.save", Payload: b, IdempotencyKey: "save-and-die", ExpectedRevision: &base})
+	if how := m.ended(); how != "killed" {
+		t.Fatalf("it ended with %s\n%s", how, m.out)
+	}
+	keys(2) // so there really is one too many
+	m.start("")
+	a = m.app()
+	a.until("OFF")
+	keys(1)
+	if x := exits(a); len(x) != 1 || x[0].(map[string]any)["label"] != "Athens" {
+		t.Errorf("exits %v", x)
+	}
+
+	a.ask("exits.remove", set{"exitId": exits(a)[0].(map[string]any)["exitId"]})
+	for range 2 {
+		m.kill()
+		m.start("")
+		a = m.app()
+		a.until("OFF")
+		if x := exits(a); len(x) != 0 {
+			t.Errorf("a removed exit is back: %v", x)
+		}
+		a.refused("connection.connect", set{"profileId": "p1"}, "NO_SAFE_EXIT")
+		keys(0)
+	}
+	m.stop()
 }
 
 func TestRecoverWithoutUsableJournal(t *testing.T) {
@@ -531,7 +630,7 @@ func TestRecoverThroughTheRunningAgent(t *testing.T) {
 	a := m.app()
 	a.until("EXIT_ACTIVE")
 	c, out := m.console("en", nil)
-	if code := c.Doctor(context.Background()); code != rescue.Fine || !strings.Contains(out.String(), "Unbound 1.26.3, the one that comes with Cave VPN.\n") {
+	if code := c.Doctor(context.Background()); code != rescue.Fine || !strings.Contains(out.String(), "DNS program: Unbound 1.26.3. The Unbound that comes with Cave VPN is used.\n") {
 		t.Errorf("doctor says %d\n%s", code, out)
 	}
 	c, out = m.console("en", func(c *rescue.Console) { c.JSON = true })

@@ -13,6 +13,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/ipc"
+	"github.com/train-cell/cavevpn/internal/resolver"
 	"github.com/train-cell/cavevpn/internal/storage"
 )
 
@@ -21,7 +22,7 @@ func (e *Engine) register() {
 	e.readers = map[string]reader{
 		"operations.get": e.operationsGet, "profiles.list": e.profilesList, "exits.list": e.exitsList, "networks.list": e.networksList,
 		"filters.list": e.filtersList, "exceptions.list": e.exceptionsList, "personalRules.list": e.personalRulesList,
-		"policy.preview": e.policyPreview, "dns.explain": e.dnsExplain,
+		"policy.preview": e.policyPreview, "dns.explain": e.dnsExplain, "service.status": e.serviceStatus,
 	}
 	e.mutations = map[string]mutation{
 		"favorites.set": e.favoritesSet, "preferences.patch": e.preferencesPatch,
@@ -43,8 +44,6 @@ func (e *Engine) slowReader(name string) reader {
 	switch name {
 	case "capabilities.get":
 		return func(c *call) (any, *agentapi.Error) { return e.o.Adapter.Capabilities(c.ctx), nil }
-	case "service.status":
-		return e.serviceStatus
 	case "recovery.inspect":
 		return func(c *call) (any, *agentapi.Error) { return anyError(e.report(c.ctx)) }
 	}
@@ -214,7 +213,11 @@ func (e *Engine) connectionSwitch(c *call) (*change, *agentapi.Error) {
 	}
 	e.mu.Lock()
 	id := orElse(val(req.ProfileID), orElse(e.m.activeProfile, e.m.requestedProfile))
+	starting := e.m.f.phase == phaseRecovering
 	e.mu.Unlock()
+	if id == "" && starting { // nobody knows yet whether there is a connection
+		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
+	}
 	if id == "" {
 		return nil, because("CONFLICT", "NOT_CONNECTED")
 	}
@@ -550,8 +553,8 @@ func (e *Engine) Status() contracts.ServiceStatus {
 	if e.o.Resolver.Running() {
 		s.Resolver = "running"
 	}
-	if p, ok := e.o.Resolver.Program(e.ctx); ok {
-		s.ResolverProgram = &contracts.ServiceStatusResolverProgram{Origin: "system", Version: p.Version}
+	if p := e.o.Resolver.Program(); p.State != resolver.ProgramMissing {
+		s.ResolverProgram = &contracts.ServiceStatusResolverProgram{Origin: "system", State: p.State, Version: opt(p.Version)}
 		if p.Bundled {
 			s.ResolverProgram.Origin = "bundled"
 		}
@@ -559,9 +562,12 @@ func (e *Engine) Status() contracts.ServiceStatus {
 	return s
 }
 
-// ClearAudit empties the administrative record.
-func (e *Engine) ClearAudit(context.Context) error {
-	return e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil })
+// ClearAudit empties the administrative record, and the files that held it.
+func (e *Engine) ClearAudit(ctx context.Context) error {
+	if err := e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil }); err != nil {
+		return err
+	}
+	return e.db.Scrub(ctx) // the copies never had it
 }
 
 // FilterAge is the age of the oldest downloaded list in use. It is false when
