@@ -193,8 +193,8 @@ func (v View) Main() string {
 		// The kernel asks whether an answer may arrive on the link it came in on.
 		// It asks from the side of the device, where a packet without the mark of
 		// a profile has no route at all.
-		w.line(2, "iifname != %s ct direction reply meta mark set ct original ip saddr map @peer4", quoted(inside))
-		w.line(2, "iifname != %s ct direction reply meta mark set ct original ip6 saddr map @peer6", quoted(inside))
+		w.line(2, `iifname != { "lo", "%s" } ct direction reply meta mark set ct original ip saddr map @peer4`, TunnelLink)
+		w.line(2, `iifname != { "lo", "%s" } ct direction reply meta mark set ct original ip6 saddr map @peer6`, TunnelLink)
 	})
 	w.chain("mark_device", "", func() {
 		w.line(2, "ip saddr != %s counter name drop_spoofed drop", h.Tunnel4)
