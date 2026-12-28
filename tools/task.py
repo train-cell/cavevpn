@@ -438,6 +438,7 @@ def cmd_test(_args):
         ("go", ["go", "test", "./..."]),
         ("licences", [sys.executable, "tests/licences_test.py"]),
         ("features", [sys.executable, "tools/feature_matrix.py", "--check"]),
+        ("documents", [sys.executable, "tools/docs_check.py"]),
     ]
     if has_registry():
         steps.append(("registry", [sys.executable, "tools/validate_registry.py"]))
@@ -513,6 +514,7 @@ def cmd_verify(_args):
     results = []
     checks = [
         ("features", [sys.executable, "tools/feature_matrix.py", "--check"], "every verified feature names a test that exists"),
+        ("documents", [sys.executable, "tools/docs_check.py"], "every link, path and command in the documents exists"),
         ("contracts", [sys.executable, "tools/task.py", "test-contracts"], "exit 0, 0 drift, E01-01 + corrupted fixture fail"),
         ("rust-tests", ["cargo", "test", "--workspace"], "all Rust workspace tests pass"),
         ("go-tests", ["go", "test", "./..."], "all Go packages pass"),
