@@ -9,7 +9,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/Microsoft/go-winio"
 	syswin "golang.org/x/sys/windows"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
@@ -48,7 +47,11 @@ func thisComputer() computer {
 			sid, err := windows.CallerSID(c)
 			return agentapi.Caller{UID: sid, Root: sid == localSystem}, err
 		}},
-		dial: func() (net.Conn, error) { limit := 5 * time.Second; return winio.DialPipe(windows.PipeName, &limit) },
+		dial: func() (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return windows.Dial(ctx)
+		},
 		resolver: resolver.Options{
 			Unbound: filepath.Join(filepath.Dir(self), "unbound.exe"), Account: account,
 			Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53,

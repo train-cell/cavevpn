@@ -178,9 +178,18 @@ func (c *Console) text(key string) string {
 	return words[key][1]
 }
 
+// name says what a thing is, and then how the system calls it.
+func (c *Console) name(kind, id string) string {
+	what := c.text("id " + id)
+	if what == "" {
+		what = c.text("kind " + kind)
+	}
+	return what + " (" + id + ")"
+}
+
 func (c *Console) list(items []contracts.RecoveryReportOwnedResourcesItem) {
 	for _, i := range items {
-		fmt.Fprintf(c.Out, "  - %s (%s)\n", c.text("kind "+i.Kind), i.ID)
+		fmt.Fprintf(c.Out, "  - %s\n", c.name(i.Kind, i.ID))
 	}
 }
 
@@ -374,7 +383,7 @@ func (c *Console) through(ctx context.Context, s *scene) ([]string, error) {
 		}
 		var left []string
 		for _, i := range s.things(foreign) {
-			left = append(left, c.text("kind "+i.Kind)+" ("+i.ID+")")
+			left = append(left, c.name(i.Kind, i.ID))
 		}
 		return left, nil
 	}
@@ -405,7 +414,7 @@ func (c *Console) alone(ctx context.Context, jn *journal.Journal) ([]string, err
 	}
 	var names []string
 	for _, r := range left {
-		names = append(names, c.text("kind "+r.Kind)+" ("+r.ID+")")
+		names = append(names, c.name(r.Kind, r.ID))
 	}
 	return names, nil
 }
