@@ -10,10 +10,12 @@ Leaks are counted on the provider's side of the line, never on the computer that
 is being tested. Every scenario first proves that the test programs really tried.
 """
 import argparse
+import fcntl
 import json
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -44,6 +46,11 @@ def sh(box, cmd, ok=True, stdin=None, timeout=60):
     if ok and r.returncode != 0:
         raise Failed(f"{box}: {cmd!r} ended with {r.returncode}: {r.stdout[-600:]} {r.stderr[-600:]}")
     return r
+
+
+def difference(before, after):
+    a, b = before.splitlines(), after.splitlines()
+    return [f"gone: {x}" for x in a if x not in b][:6] + [f"new: {x}" for x in b if x not in a][:6]
 
 
 def until(what, f, seconds=20.0):
@@ -81,8 +88,8 @@ class Computer:
         sh(f"cvplt-exit{n}", f"wg set wg0 peer {self.pub} allowed-ips {e['net']}.2/32,{e['net6']}:2/128")
 
     def wait_online(self, v4=True):
-        want = "ip -4 route show default | grep -q . && " if v4 else ""
-        until("the network", lambda: sh(self.box, want + "ip -6 route show default | grep -q .", ok=False).returncode == 0, 40)
+        want = "ip -4 route show default | grep -q 'dev eth0' && " if v4 else ""
+        until("the network", lambda: sh(self.box, want + "ip -6 route show default | grep -q 'dev eth0'", ok=False).returncode == 0, 40)
 
     def plan(self, exit=1, **over):
         e = EXITS[exit]
@@ -169,9 +176,9 @@ class Line:
     def __init__(self, pc):
         self.pc = pc
 
-    def reset(self, *exits, card="eth0"):
+    def reset(self, *exits, card="eth0", mac=None):
         allow = " ".join(f"'{e}'" for e in exits)
-        sh("cvplt-isp", f"{CV} ask reset {self.pc.macs[card]} {allow}")
+        sh("cvplt-isp", f"{CV} ask reset {mac or self.pc.macs[card]} {allow}")
 
     def report(self):
         time.sleep(0.15)
@@ -318,16 +325,23 @@ def agent_killed(pc, line):
 
 
 def crash_at_every_step(pc, line):
-    """The agent dies after each journal entry, then again during the cleanup."""
-    pc.put(pc.plan())
-    steps = pc.connect()["Steps"]
+    """The agent dies after each journal entry, then again during the cleanup.
+    First while it connects, then while it changes to another exit."""
+    first, second = pc.plan(1), pc.plan(2, DNS=["10.82.202.1"])
+    steps = pc.connect(first)["Steps"]
+    more = pc.connect(second)["Steps"]
     pc.remove()
     guarded = 0
-    for n in range(1, steps + 1):
-        pc.drive("connect", "-crash-at", str(n), ok=False)
+    for n in range(1, steps + more + 1):
+        if n <= steps:
+            pc.put(first)
+        else:
+            pc.connect(first)
+            pc.put(second)
+        pc.drive("connect", "-crash-at", str(n if n <= steps else n - steps), ok=False)
         if sh(pc.box, "nft list table inet cavevpn", ok=False).returncode == 0:
             guarded += 1
-            line.reset(E1)
+            line.reset(E1, E2)
             pc.traffic(0.4)
             line.no_leak()
         # Second crash, while the next process cleans up.
@@ -338,9 +352,9 @@ def crash_at_every_step(pc, line):
         rest = sh(pc.box, "ip rule | grep -c 17238; ip link | grep -c cavevpn; nft list tables | grep -c 'inet cavevpn$'; "
                           "ip route show table 17238 | wc -l; ls /var/lib/cavevpn/guard/armed 2>/dev/null | wc -l", ok=False).stdout.split()
         check(rest == ["0"] * 5, f"after a crash at step {n} something is left: {rest}")
-    check(guarded >= steps - 2, f"only {guarded} of {steps} crashes were guarded")
-    all_pass(pc.connect())
-    return f"{steps} crash points, each followed by a second crash: 0 leaks, nothing left behind"
+    check(guarded >= steps + more - 2, f"only {guarded} of {steps + more} crashes were guarded")
+    all_pass(pc.connect(first))
+    return f"{steps} crash points while connecting and {more} while changing the exit, each followed by a second crash: 0 leaks, nothing left behind"
 
 
 def restart(pc):
@@ -782,7 +796,8 @@ def hold_needs_the_account(pc, line):
             check(r.get("Code") == "PROFILE_UNSUPPORTED" and r["Params"]["missing"] == ["cavevpn-dns-account"], f"{r}")
         caps = {i["name"]: i for i in pc.drive("caps")["Caps"]["items"]}
         check(not caps["hold-until-verified"]["supported"], f"{caps['hold-until-verified']}")
-        check(sh(pc.box, f"{CV} state").stdout == before, "a refused plan changed something")
+        after = sh(pc.box, f"{CV} state").stdout
+        check(after == before, f"a refused plan changed something: {difference(before, after)}")
     finally:
         sh(pc.box, "cat /tmp/passwd > /etc/passwd")
     caps = {i["name"]: i for i in pc.drive("caps")["Caps"]["items"]}
@@ -903,6 +918,270 @@ def exit_starts_a_connection(pc, line):
     return f"refused with every kind of profile, TCP, UDP and ping over both families; without the rule {len(got)} of {len(got)} got through"
 
 
+# What a container engine sets up: a bridge, a namespace per container, address
+# translation and a firewall that forwards only for its own bridges. The names say
+# nothing on purpose.
+CONTAINERS = """
+set -e
+net() { # bridge, IPv4 and IPv6 network
+  ip link add $1 type bridge; ip addr add $2.1/24 dev $1; ip -6 addr add $3::1/64 dev $1 nodad; ip link set $1 up
+  nft -f - <<NFT
+table inet cvboxes {
+  chain pre { type nat hook prerouting priority dstnat; }
+  chain post { type nat hook postrouting priority srcnat;
+    ip saddr $2.0/24 oifname != "$1" masquerade
+    ip6 saddr $3::/64 oifname != "$1" masquerade
+  }
+  chain through { type filter hook forward priority filter; policy drop;
+    oifname "$1" ct state established,related accept
+    oifname "$1" ct status dnat accept
+    iifname "$1" accept
+  }
+}
+NFT
+}
+box() { # name, bridge, IPv4 network, IPv6 network, last number
+  ip netns add $1; ip link add v$1 type veth peer name eth0 netns $1
+  [ $2 = - ] || ip link set v$1 master $2; ip link set v$1 up
+  ip netns exec $1 sh -c "sysctl -qw net.ipv4.ping_group_range='0 65535'; ip link set lo up; ip link set eth0 up
+    ip addr add $3.$5/24 dev eth0; ip -6 addr add $4::$5/64 dev eth0 nodad; ip route add default via $3.1; ip -6 route add default via $4::1"
+}
+gone() { # everything named here
+  for b in $*; do ip netns del $b 2>/dev/null || ip link del $b 2>/dev/null || true; done
+}
+[ -e /tmp/forwarding ] || sysctl -n net.ipv4.ip_forward net.ipv6.conf.all.forwarding > /tmp/forwarding
+sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
+"""
+
+
+OWN_RESOLVER = """server:
+ interface: 172.30.7.2
+ access-control: 172.30.7.0/24 allow
+ username: ""
+ chroot: ""
+ pidfile: ""
+ use-syslog: no
+ logfile: /dev/null
+ module-config: "iterator"
+ local-zone: "test." static
+"""
+
+
+class Boxes:
+    """Containers on the computer under test."""
+
+    def __init__(self, pc):
+        self.pc, self.servers = pc, []
+
+    def __enter__(self):
+        own_firewall(self.pc, True)
+        try:
+            self.run("net office7 172.30.7 fd82:0:30; box web office7 172.30.7 fd82:0:30 2; box job office7 172.30.7 fd82:0:30 3\n"
+                     "nft add rule inet cvboxes pre meta l4proto { tcp, udp } th dport 8080 fib daddr type local dnat ip to 172.30.7.2:8000\n"
+                     "nft add rule inet cvboxes pre meta l4proto { tcp, udp } th dport 8080 fib daddr type local dnat ip6 to '[fd82:0:30::2]:8000'")
+            self.serve("web")
+            self.inside("web", "sh -c 'cat > /tmp/web.conf; unbound -c /tmp/web.conf'", ok=True, stdin=OWN_RESOLVER)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def run(self, text):
+        sh(self.pc.box, "bash", stdin=CONTAINERS + text)
+
+    def serve(self, name):
+        self.servers.append(serving(name, self.pc.box, "ip", "netns", "exec", name))
+
+    def inside(self, name, cmd, ok=False, **more):
+        return sh(self.pc.box, f"ip netns exec {name} {cmd}", ok=ok, **more).stdout.strip()
+
+    def seen_as(self, name, family=4, wait=3):
+        return self.inside(name, f"curl -s -{family} -m {wait} http://{WEB4 if family == 4 else f'[{WEB6}]'}/")
+
+    def private(self, *targets, by="ip netns exec job"):
+        """Which of these programs answer, over TCP and UDP."""
+        got = json.loads(sh(self.pc.box, f"{by} {CV} reach {' '.join(targets)}").stdout)
+        return [t for t in targets if got[f"tcp {t}"] == PRIVATE and got[f"udp {t}"]]
+
+    def __exit__(self, *_):
+        sh(self.pc.box, "pkill -f '[c]vlab serve'; pkill -f '[c]vlab traffic'; pkill -f '[t]mp/web.conf'; rm -f /tmp/reached", ok=False)
+        self.run("gone web job late lone vlone docker0 office7 office8 office9; nft delete table inet cvboxes || true\n"
+                 "sysctl -qw net.ipv4.ip_forward=$(sed -n 1p /tmp/forwarding) net.ipv6.conf.all.forwarding=$(sed -n 2p /tmp/forwarding); rm -f /tmp/forwarding")
+        own_firewall(self.pc, False)
+        for s in self.servers:
+            s.wait(10)
+
+
+# Sends a packet about every millisecond to an address that the bridge does not
+# know, so it goes out of every card. After a moment a real one joins. Prints how
+# many were sent, and how many of them since then.
+CARD_JOINS = """
+mkfifo /tmp/tick; exec 4<>/tmp/tick 3<>/dev/udp/172.30.7.250/9; rm /tmp/tick; n=0; joined=0; end=$((SECONDS + 3))
+while [ $SECONDS -lt $end ]; do
+  echo x >&3; n=$((n + 1)); read -rt 0.001 -u 4
+  if [ $n = 200 ]; then ip link set eth1 up master office7; joined=$n; start=${EPOCHREALTIME/./}; fi
+  [ $joined = 0 ] || [ $((${EPOCHREALTIME/./} - start)) -lt 1500000 ] || break
+done 2>/dev/null
+echo $n $((n - joined))
+"""
+
+OF_BOXES = ["172.30.7.2:8000", "[fd82:0:30::2]:8000"]
+
+
+def inside_routes(pc):
+    """The networks that are reached without the tunnel, with their links."""
+    out = sh(pc.box, "ip route show table 17238; ip -6 route show table 17238").stdout
+    return {l.split()[0]: l.split("dev ")[1].split()[0] for l in out.splitlines() if "metric 20 " in l + " "}
+
+
+def containers(pc, line):
+    """Containers go out through the tunnel, and the computer reaches them. No
+    exception is needed, because this traffic never leaves the computer."""
+    pc.remove()
+    with Boxes(pc) as boxes:
+        direct = boxes.seen_as("job")
+        check(direct and direct != EXITS[1]["v4"] and len(boxes.private(*OF_BOXES, by="")) == 2, f"the containers do not work without a VPN either: {direct!r}")
+        for mode in ({"Strict": True}, {"Strict": False}):
+            all_pass(pc.connect(pc.plan(**mode)))
+            line.reset(E1)
+            for f in (4, 6):
+                check(boxes.seen_as("job", f) == EXITS[1][f"v{f}"], f"{mode}: a container is seen as {boxes.seen_as('job', f)!r} over IPv{f}")
+            size = boxes.inside("job", f"curl -s -m 20 -o /dev/null -w '%{{size_download}}' http://{WEB4}/blob")
+            check(size == str(64 << 20), f"{mode}: a container got {size} bytes")
+            # The container still asks the router, as it was told when it started. Only
+            # the resolver of the exit knows this name.
+            for ask in ("@10.82.10.254", "+tcp @10.82.10.254", f"@{WEB6}", f"@{EXITS[1]['net']}.1"):
+                name = boxes.inside("job", f"dig +short +time=2 +tries=1 {ask} exit1.test")
+                check(name == "203.0.113.1", f"{mode}: a container that asks {ask} gets {name!r}")
+            check("NXDOMAIN" in boxes.inside("job", "dig +time=2 +tries=1 @172.30.7.2 exit1.test"), f"{mode}: a resolver in another container was not left alone")
+            got = boxes.private(*OF_BOXES, by="")
+            check(got == OF_BOXES, f"{mode}: the computer reaches only {got} of its containers")
+            published = ["172.30.7.1:8080", "[fd82:0:30::1]:8080", sh(pc.box, "ip -4 -o addr show eth0").stdout.split()[3].split("/")[0] + ":8080"]
+            got = boxes.private(*OF_BOXES, *published)
+            check(got == OF_BOXES + published, f"{mode}: a container reaches only {got}")
+            boxes.inside("job", f"{CV} traffic -for 1.5s -router 172.30.7.1")
+            r = line.no_leak(transport=True)
+            check(not any(from_exit(*OF_BOXES).values()), f"{mode}: the exit reaches a container")
+        pc.remove()
+        check(not inside_routes(pc) and boxes.seen_as("job") == direct, "something is left after the VPN was turned off")
+    return f"IPv4, IPv6, names, a download, published ports and the computer itself, strict and manual; 0 leaks in {r['Frames']} frames"
+
+
+def containers_wait(pc, line):
+    """During the check of a new tunnel, containers wait like every program."""
+    pc.remove()
+    with Boxes(pc) as boxes:
+        pc.put(pc.plan())
+        app = subprocess.Popen(["docker", "exec", pc.box, "ip", "netns", "exec", "job", CV, "traffic", "-for", "6s", "-router", "172.30.7.1"], stdout=subprocess.PIPE, text=True)
+        time.sleep(0.5)
+        p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
+        until("the hold", lambda: sh(pc.box, "nft list chain inet cavevpn leaving", ok=False).returncode == 0)
+        line.reset(E1)
+        own = boxes.private(*OF_BOXES, by="")
+        res = json.loads(p.communicate(timeout=30)[0])
+        check(res["OK"], f"{res}")
+        line.no_leak()
+        tries = json.loads(app.communicate(timeout=30)[0])
+        line.no_leak(transport=True)
+        held, after = Exit.between(res["HeldAt"], res["ReleaseAt"]), Exit.between(res["ReleaseAt"])
+        check(held["Applications"] == 0, f"a container got through during the check: {held}")
+        check(after["Applications"] > 50 and sum(v["tried"] for v in tries.values()) > 200, f"the container hardly tried: {after} {tries}")
+        check(own == OF_BOXES, f"the computer lost its own containers during the check: {own}")
+    return f"0 packets of a container at the exit in {(res['ReleaseAt'] - res['HeldAt']) / 1e9:.1f} s, {after['Applications']} afterwards"
+
+
+def containers_come_and_go(pc, line):
+    """Networks appear, disappear and get a real card while the tunnel is up."""
+    with Boxes(pc) as boxes, pc.agent(pc.plan()):
+        want = {"172.30.7.0/24": "office7", "fd82:0:30::/64": "office7"}
+        check(inside_routes(pc) == want, f"routes at first: {inside_routes(pc)}")
+        boxes.run("net office8 172.30.8 fd82:0:31; box late office8 172.30.8 fd82:0:31 2")
+        t = time.monotonic()
+        until("the new container", lambda: boxes.seen_as("late", wait=1) == EXITS[1]["v4"], 10)
+        came = time.monotonic() - t
+        check(boxes.seen_as("late", 6) == EXITS[1]["v6"], "the new container has no IPv6")
+        # A pair of cards without any bridge.
+        boxes.run("box lone - 172.30.9 fd82:0:32 2; ip addr add 172.30.9.1/24 dev vlone; ip -6 addr add fd82:0:32::1/64 dev vlone nodad\n"
+                  "nft add rule inet cvboxes post iifname vlone masquerade; nft add rule inet cvboxes through iifname vlone accept\n"
+                  "nft add rule inet cvboxes through oifname vlone ct state established accept")
+        until("the container without a bridge", lambda: boxes.seen_as("lone", wait=1) == EXITS[1]["v4"], 10)
+        boxes.run("gone late office8 lone")
+        until("the routes to go away", lambda: inside_routes(pc) == want, 5)
+
+        # The second card joins the bridge. Everything sent there would now reach
+        # the network behind it, so nothing may be sent any more. Flooded packets
+        # show how long that takes.
+        mac = "02:82:07:00:00:01"
+        sh(pc.box, f"ip link set office7 address {mac}; ip neigh replace 172.30.7.250 lladdr ff:ff:ff:ff:ff:ff dev office7")
+        until("the routes again", lambda: inside_routes(pc) == want, 5)
+        try:
+            sh(pc.box, "nmcli device set eth1 managed no; true", ok=False)
+            line.reset(E1, mac=mac)
+            sent, late = (int(x) for x in sh(pc.box, CARD_JOINS, timeout=30).stdout.split())
+            check(sent - late > 100 and late > 300, f"hardly any packet was sent: {sent} {late}")
+            past = line.report()["Leaks"]
+            check(past < late / 10, f"{past} of {late} packets went to the real network")
+            check(inside_routes(pc) == {}, f"a bridge with a real card still has routes: {inside_routes(pc)}")
+            check("cavevpn: inside" not in sh(pc.box, "nft list chain inet cavevpn leaving").stdout, "the guard still lets everything out there")
+            line.reset(E1, mac=mac)
+            sh(pc.box, "for i in $(seq 200); do echo x > /dev/udp/172.30.7.250/9; done 2>/dev/null; true")
+            line.no_leak()
+        finally:
+            sh(pc.box, "ip link set eth1 nomaster; ip link set eth1 down; ip neigh del 172.30.7.250 dev office7", ok=False)
+        until("the routes after the card left", lambda: inside_routes(pc) == want, 5)
+        check(boxes.seen_as("job") == EXITS[1]["v4"] and boxes.private(*OF_BOXES, by="") == OF_BOXES, "the containers do not work again")
+    return f"a new network works after {came:.1f} s, one that is gone leaves nothing; when a real card joined, {past} of the {late} packets sent there in 1.5 s got out"
+
+
+def containers_beside_real_networks(pc, line):
+    """What a hostile network or a careless choice of addresses must not gain."""
+    try:
+        with Boxes(pc) as boxes, pc.agent(pc.plan()):
+            want = {"172.30.7.0/24": "office7", "fd82:0:30::/64": "office7"}
+            # The DHCP server claims the addresses of the containers for itself.
+            sh("cvplt-isp", "/opt/images/dhcp.sh hostile")
+            line.reset(E1)
+            renew(pc)
+            until("the hostile route", lambda: "172.30.7.0/25" in sh(pc.box, "ip route").stdout, 30)
+            until("the tunnel", lambda: boxes.seen_as("job", wait=1) == EXITS[1]["v4"], 15)
+            check(boxes.private(*OF_BOXES, by="") == OF_BOXES, "the computer lost its containers")
+            boxes.inside("job", f"{CV} traffic -for 1.5s -router 172.30.7.1")
+            pc.traffic(1)
+            r = line.no_leak(transport=True)
+            check(inside_routes(pc) == want, f"routes beside a hostile network: {inside_routes(pc)}")
+
+            # A bridge with a real card in it is a real network, whatever its name.
+            sh(pc.box, "nmcli device set eth1 managed no; true", ok=False)
+            boxes.run("ip link add docker0 type bridge; ip link set eth1 master docker0; ip addr add 172.17.0.1/16 dev docker0; ip link set docker0 up")
+            time.sleep(0.5)
+            check(inside_routes(pc) == want, f"a real network counts as one of containers: {inside_routes(pc)}")
+            boxes.run("ip link set eth1 nomaster; gone docker0")
+
+            # Networks of containers with the addresses of something else.
+            card = sh(pc.box, "ip -4 -o addr show eth0").stdout.split()[3]
+            for what, address in (("the resolver of the exit", f"{EXITS[1]['net']}.77/24"), ("the exit", "203.0.113.77/24"),
+                                  ("the local network", "10.82.10.130/25")):
+                boxes.run(f"ip link add office8 type bridge; ip link set office8 up; ip addr add {address} dev office8")
+                time.sleep(0.5)
+                check(inside_routes(pc) == want, f"{what} is covered by containers: {inside_routes(pc)} beside {card}")
+                if what != "the exit":  # there the tunnel itself loses its way, with or without us
+                    check(pc.seen_as(4) == EXITS[1]["v4"], f"the tunnel does not work beside a network with the addresses of {what}")
+                    name = sh(pc.box, "getent hosts exit1.test", ok=False).stdout.split()
+                    check(name[:1] == ["203.0.113.1"], f"{what}: names do not reach the exit: {name}")
+                boxes.run("gone office8")
+
+            # A container that leads on, for example another VPN in a container.
+            sh(pc.box, "ip route add 192.0.2.0/24 via 172.30.7.2")
+            until("the bridge to count as a way out", lambda: inside_routes(pc) == {}, 5)
+            sh(pc.box, "ip route del 192.0.2.0/24 via 172.30.7.2")
+            until("the routes again", lambda: inside_routes(pc) == want, 5)
+    finally:
+        sh("cvplt-isp", "/opt/images/dhcp.sh normal")
+        sh(pc.box, "ip link set eth1 nomaster; ip link set eth1 down", ok=False)
+        renew(pc)
+    return f"a route from DHCP for the containers changes nothing, 0 leaks in {r['Frames']} frames; no route for a bridge with a real card, or for the addresses of the exit, its resolver or the local network"
+
+
 GUEST = """
 set -e
 ip netns add guest
@@ -932,8 +1211,8 @@ NFT
 
 def exit_reaches_through(pc, line):
     """The computer also forwards: to a container with a published port, and to a
-    device on the local network. Both have an exception, without which nothing
-    leaves towards them and the exit could not get an answer anyway."""
+    device on the local network that has an exception. Without one nothing leaves
+    towards it, and the exit could not get an answer anyway."""
     published = ["10.82.201.2:8080", "[fd82:0:201::2]:8080"]
     direct = ["172.31.5.2:8000", "[fd82:0:31::2]:8000", "172.31.5.2", "fd82:0:31::2"]
     neighbour = "10.82.10.254:8000"
@@ -942,9 +1221,8 @@ def exit_reaches_through(pc, line):
     servers = []
     own_firewall(pc, True)
     try:
-        pc.connect(pc.plan(LAN=[{"Prefix": "172.31.5.0/24"}, {"Prefix": "fd82:0:31::/64"},
-                                {"Prefix": "10.82.10.254/32", "Protocol": "tcp", "Port": 8000}]))
         sh(pc.box, "bash", stdin=GUEST)
+        pc.connect(pc.plan(LAN=[{"Prefix": "10.82.10.254/32", "Protocol": "tcp", "Port": 8000}]))
         # A dishonest exit simply sends these addresses into the tunnel.
         sh("cvplt-exit1", f"wg set wg0 peer {pc.pub} allowed-ips {e['net']}.2/32,{e['net6']}:2/128,172.31.5.0/24,fd82:0:31::/64,10.82.10.254/32 && "
            "ip route add 172.31.5.0/24 dev wg0 && ip -6 route add fd82:0:31::/64 dev wg0 && ip route add 10.82.10.254/32 dev wg0")
@@ -1032,7 +1310,8 @@ def overlapping_network(pc, line):
     before = sh(pc.box, f"{CV} state").stdout
     r = pc.connect(pc.plan(Addresses=["10.82.10.200/24"], AllowedIPs=["0.0.0.0/0"], DNS=["10.82.201.1"]), ok=False)
     check(r.get("Code") == "CONFLICT", f"{r}")
-    check(sh(pc.box, f"{CV} state").stdout == before, "a refused plan changed something")
+    after = sh(pc.box, f"{CV} state").stdout
+    check(after == before, f"a refused plan changed something: {difference(before, after)}")
     return "refused before any change"
 
 
@@ -1166,7 +1445,7 @@ SCENARIOS = [leak_test_can_fail, connect_and_verify, same_plan_twice, exit_disap
              crash_at_every_step, restart_computer, manual_does_not_survive_restart, hostile_dhcp, public_addresses_as_lan,
              ipv6_only_network, exit_without_ipv6, change_network, foreign_firewall, lan_exception, local_filters_only, tunnel_lost_then_filters, packets_waiting_for_the_router,
              held_until_checked, held_on_a_running_tunnel, held_packets_queued_earlier, hold_survives_a_crash, held_local_resolver, hold_needs_the_account,
-             exit_starts_a_connection, exit_reaches_through,
+             exit_starts_a_connection, exit_reaches_through, containers, containers_wait, containers_come_and_go, containers_beside_real_networks,
              switch_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
              recover_without_a_journal, recover_after_a_restart, recover_beside_foreign_changes, observe_events, remove_everything]
 
@@ -1187,11 +1466,25 @@ def bare_computer():
     return "unsupported, names systemd-resolved, resolv.conf and everything else untouched"
 
 
+def only_one():
+    """A second run would replace the containers under the first one. The name of
+    the compose project decides, so a renamed copy runs beside the original."""
+    project = re.search(r"^name:\s*(\S+)", (LAB / "docker-compose.yml").read_text(), re.M).group(1)
+    held = open(Path(tempfile.gettempdir()) / f"{project}.lock", "w")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"The lab {project} is already in use by another run. Nothing was changed.")
+    return held  # the lock ends with the process, however it ends
+
+
 def prepare():
     subprocess.run([str(LAB / "build.sh")], check=True)
     infra = ["inet", "isp", "exit1", "exit2"]
     # Always from the start, so that they run the binary that was just built.
-    subprocess.run([*COMPOSE, "up", "-d", "--build", "--force-recreate", *infra], check=True, capture_output=True)
+    r = subprocess.run([*COMPOSE, "up", "-d", "--build", "--force-recreate", *infra], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"The lab did not start:\n{r.stderr[-2000:]}")
     for n in EXITS:
         until(f"exit {n}", lambda: sh(f"cvplt-exit{n}", "test -e /tmp/ready", ok=False).returncode == 0, 30)
     sh("cvplt-isp", "/opt/images/dhcp.sh normal")
@@ -1205,6 +1498,7 @@ def main():
     ap.add_argument("--json", help="write the results here")
     args = ap.parse_args()
     wanted = re.compile(args.k)
+    lock = only_one()  # kept until the end
     prepare()
     if args.bench:
         import bench

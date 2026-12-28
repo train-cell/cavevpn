@@ -58,6 +58,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A profile that is changed during a pause applies when the pause ends, also after a restart. Before, the pause ended with the old profile, so "strict" was shown and not in force.
 - When a change is not confirmed in time and the connection is lost meanwhile, the connection goes back to the old profile too, not only the stored settings.
 - An exit, a blocked name or an exception that you remove is gone from the copies of the database too, not only from the database. The administrative record is never copied.
+- Behind an exit, a DNS provider with a wrong certificate is named as such. Before, the guard stopped the question that tells the reasons apart, and the app said that the provider does not answer.
+- While the connection is tried again, the exact reason stays visible next to the general one. It is forgotten when you choose another exit.
+- With strict protection, an exit that is known by its name and does not answer is no longer called a missing network after the first attempt.
+- "Check again" starts the next attempt at once when the connection is waiting for it.
+- Names work again at once when a DNS provider with false signatures is replaced by the true one, or when the clock of the computer is right again. Before, they were refused for up to a minute more.
 - Local filters notice at every check when the DNS provider is gone. Before, the resolver could conclude the answer from earlier ones, and the check passed.
 - "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
 - Linux: a device you allow on the local network is reachable at once. Before, it only was after the next connection.
@@ -71,6 +76,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - macOS: the service no longer takes the answers to its own questions about routes for changes of the network, which kept it busy without end.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
+
+### Fixed
+- Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 
 ### Security
 - An exit can no longer open a connection to this computer. Before, it reached every program that listens on all addresses, such as a development server or a shared folder, also when the local network could not. This holds in every profile, for IPv4 and IPv6, and covers containers, virtual machines and the local network behind the computer. Answers still come in, and so do the messages that find the right packet size.

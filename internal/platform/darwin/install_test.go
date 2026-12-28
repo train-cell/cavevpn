@@ -1,6 +1,7 @@
 package darwin
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,23 +53,17 @@ func (b box) file(name, text string) {
 	}
 }
 
-// program notes its call and then does what then says. All of them are links to
-// one file: macOS examines every new program before its first start, which takes
-// seconds on a busy computer.
+// program notes its call and then does what then says.
 func (b box) program(name, then string) {
 	b.t.Helper()
-	one, err := filepath.Abs("testdata/program")
+	b.file(name+".does", fmt.Sprintf("echo \"${0##*/} $*\" >> '%s/calls'\n%s\n", b.root, then))
+	same, err := filepath.Abs("testdata/program")
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	at := filepath.Join(b.root, name)
-	if err := os.Remove(at); err != nil && !os.IsNotExist(err) {
+	if err := os.Symlink(same, filepath.Join(b.root, name)); err != nil && !os.IsExist(err) {
 		b.t.Fatal(err)
 	}
-	if err := os.Symlink(one, at); err != nil {
-		b.t.Fatal(err)
-	}
-	b.file(name+".then", then+"\n")
 }
 
 func (b box) exists(name string) bool {
@@ -96,7 +91,7 @@ func (b box) run(script string, args ...string) (out string, calls []string, err
 		}
 	}
 	c := exec.Command("/bin/sh", append([]string{"-s", "--"}, args...)...)
-	c.Stdin, c.Env = strings.NewReader(s), []string{"PATH=" + filepath.Join(b.root, "path"), "CALLS=" + filepath.Join(b.root, "calls")}
+	c.Stdin, c.Env = strings.NewReader(s), []string{"PATH=" + filepath.Join(b.root, "path")}
 	o, err := c.CombinedOutput()
 	log, _ := os.ReadFile(filepath.Join(b.root, "calls"))
 	return string(o), strings.Split(strings.TrimSpace(string(log)), "\n"), err
