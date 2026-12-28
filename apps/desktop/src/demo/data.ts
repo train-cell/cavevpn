@@ -98,6 +98,8 @@ export const demoPreferences = (): Preferences => ({
   homeLocationId: "city-gr-athens",
   resolverId: "quad9",
   exitIpVerifierUrl: null,
+  localModelUrl: null,
+  localModelName: null,
   onboardingDone: true,
   notifications: true,
 });

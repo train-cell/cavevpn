@@ -53,6 +53,7 @@ var CommandKind = map[string]string{
 	"policy.rollback":       "operation",
 	"health.run":            "mutate",
 	"dns.explain":           "read",
+	"advice.ask":            "mutate",
 	"metrics.summary":       "read",
 	"history.clear":         "mutate",
 	"diagnostics.preview":   "read",
@@ -73,9 +74,31 @@ var TerminalEvents = map[string]bool{
 	"preferences.changed": false,
 	"policy.pending":      true,
 	"policy.settled":      true,
+	"advice.answered":     true,
 	"metrics.tick":        false,
 	"updates.changed":     false,
 	"recovery.needed":     true,
+}
+
+type AdviceAnsweredEvent struct {
+	AdviceID   string  `json:"adviceId"`
+	Text       *string `json:"text"`
+	Model      *string `json:"model"`
+	ReasonCode *string `json:"reasonCode"`
+}
+
+type AdviceAskRequest struct {
+	Topic     string  `json:"topic"`
+	Language  string  `json:"language"`
+	ProfileID *string `json:"profileId,omitempty"`
+}
+
+type AdviceAskResponse struct {
+	AdviceID   string   `json:"adviceId"`
+	Rules      string   `json:"rules"`
+	ExitIDs    []string `json:"exitIds"`
+	Waiting    bool     `json:"waiting"`
+	ReasonCode *string  `json:"reasonCode"`
 }
 
 type Capabilities struct {
@@ -570,11 +593,21 @@ type MetricSummaryLatency struct {
 type MetricSummarySeriesItem struct {
 	Name        string                              `json:"name"`
 	Unit        string                              `json:"unit"`
-	Labels      map[string]any                      `json:"labels"`
+	Labels      MetricSummarySeriesItemLabels       `json:"labels"`
 	Points      []MetricSummarySeriesItemPointsItem `json:"points"`
 	SampleCount int64                               `json:"sampleCount"`
 	Available   bool                                `json:"available"`
 	ReasonCode  *string                             `json:"reasonCode"`
+}
+
+type MetricSummarySeriesItemLabels struct {
+	Direction *string `json:"direction,omitempty"`
+	Leg       *string `json:"leg,omitempty"`
+	Family    *string `json:"family,omitempty"`
+	Outcome   *string `json:"outcome,omitempty"`
+	Check     *string `json:"check,omitempty"`
+	Cause     *string `json:"cause,omitempty"`
+	Process   *string `json:"process,omitempty"`
 }
 
 type MetricSummarySeriesItemPointsItem struct {
@@ -737,6 +770,8 @@ type Preferences struct {
 	HomeLocationID    *string `json:"homeLocationId"`
 	ResolverID        *string `json:"resolverId"`
 	ExitIPVerifierURL *string `json:"exitIpVerifierUrl"`
+	LocalModelURL     *string `json:"localModelUrl"`
+	LocalModelName    *string `json:"localModelName"`
 	OnboardingDone    bool    `json:"onboardingDone"`
 	Notifications     bool    `json:"notifications"`
 }
@@ -753,6 +788,8 @@ type PreferencesPatchRequest struct {
 	HomeLocationID    *string `json:"homeLocationId,omitempty"`
 	ResolverID        *string `json:"resolverId,omitempty"`
 	ExitIPVerifierURL *string `json:"exitIpVerifierUrl,omitempty"`
+	LocalModelURL     *string `json:"localModelUrl,omitempty"`
+	LocalModelName    *string `json:"localModelName,omitempty"`
 	OnboardingDone    *bool   `json:"onboardingDone,omitempty"`
 	Notifications     *bool   `json:"notifications,omitempty"`
 }
