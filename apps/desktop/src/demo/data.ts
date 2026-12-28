@@ -1,5 +1,4 @@
 import type { Capabilities, Exit, FilterCategory, Preferences, Profile, ResponseOf, ServiceStatus, Snapshot, UpdateStatus } from "@cavevpn/contracts";
-import type { ResolverProgram } from "../state/abilities";
 import { DEMO_START } from "./clock";
 
 /** Invented data. Names, places and numbers belong to nobody. */
@@ -105,7 +104,7 @@ export const demoPreferences = (): Preferences => ({
 
 export type ResolverMode = "bundled" | "system" | "checking" | "broken" | "none";
 
-const PROGRAMS: Record<ResolverMode, ResolverProgram | null> = {
+const PROGRAMS: Record<ResolverMode, ServiceStatus["resolverProgram"]> = {
   bundled: { origin: "bundled", state: "ready", version: "1.26.3" },
   system: { origin: "system", state: "ready", version: "1.19.2" },
   checking: { origin: "bundled", state: "checking", version: null },
@@ -113,12 +112,14 @@ const PROGRAMS: Record<ResolverMode, ResolverProgram | null> = {
   none: null,
 };
 
-export const demoService = (program: ResolverMode = "bundled"): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: program === "none" ? "missing" : program === "broken" ? "stopped" : "running", secretStore: "ready", resolverProgram: PROGRAMS[program] as ServiceStatus["resolverProgram"], storage: "ok" });
+export const demoService = (program: ResolverMode = "bundled"): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: program === "none" ? "missing" : program === "broken" ? "stopped" : "running", secretStore: "ready", resolverProgram: PROGRAMS[program], storage: "ok" });
 
-export const demoRules = (): ResponseOf<"service.status">["rules"] => [
+/** `moved` plays a computer that left the network its rules were given for. */
+export const demoRules = (moved: boolean): ResponseOf<"service.status">["rules"] => [
   { ruleId: "base-1", source: "this-device", destination: "Internet", service: "all", action: "block", expiresAt: null, reason: "KILL_SWITCH", builtin: true },
   { ruleId: "base-2", source: "this-device", destination: "DNS", service: "all", action: "block", expiresAt: null, reason: "DNS_GUARD", builtin: true },
-  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false },
+  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false, networkId: "net-office", inactiveReason: moved ? "RULE_OTHER_NETWORK" : null },
+  ...(moved ? [{ ruleId: "rule-2", source: "this-device", destination: "192.168.1.60", service: "cast", action: "allow" as const, expiresAt: null, reason: "Τηλεόραση", builtin: false, networkId: null, inactiveReason: "RULE_NAMES_NO_NETWORK" }] : []),
 ];
 
 export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
@@ -238,7 +239,7 @@ export const SCENES = {
   // Another program removed the guard. It is back already, and that moment still has to be told.
   tampered: () => demoSnapshot({ ...running, state: "ERROR", checks: { ...good, block: "fail" }, evidence: proof({ ...good, block: "fail" }), reasonCode: "GUARD_TAMPERED" }),
   // Nothing leaks, and no page over IPv6 opens, because the exit has not answered there.
-  quiet: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good).map((e) => (e.check === "egressV6" ? { ...e, reasonCode: "FLOW_NOT_OBSERVED" } : e)), exitIp: { status: "verified", checkedAt: at(-8) } }),
+  quiet: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good).map((e) => (e.check === "egressV6" ? { ...e, reasonCode: "FAMILY_NOT_ANSWERED" } : e)), exitIp: { status: "verified", checkedAt: at(-8) } }),
   // A check of its own, for example because the exit went silent. No operation of the person runs.
   recheck: () => demoSnapshot({ ...running, state: "CHECKING", checks: { ...good, tunnel: "pending" }, evidence: proof({ ...good, tunnel: "pending" }), reasonCode: "TUNNEL_SILENT" }),
   permission: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", operation: { ...connecting("TUNNELING", "PERMISSION_PENDING")!, stage: "PREFLIGHT" } }),

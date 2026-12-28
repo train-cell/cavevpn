@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ const (
 	ownerPrefix  = "owner_"
 	chainLeaving = "leaving"
 	chainArrives = "arriving"
+	chainAnswers = "answering"
 	setPrefix    = "lease_"
 	// rulePrefix starts the comment of every rule we write, so that a rule
 	// somebody added to our table can be told apart.
@@ -42,9 +44,6 @@ var errForeignTable = errors.New("a table with our name belongs to something els
 type guardOptions struct {
 	// Endpoints lets replies from the exit pass strict reverse path filtering.
 	Endpoints []netip.AddrPort
-	// Forwarding is set when the computer routes for containers or virtual
-	// machines. Tracking replies costs a little, so it is only used then.
-	Forwarding bool
 	// Accounts maps the senders a rule can name to user numbers.
 	Accounts map[policy.Account]uint32
 	// Hold leaves out everything that lets an older flow continue.
@@ -63,6 +62,9 @@ type liveGuard struct {
 	Blocks     bool
 	GuardDrops uint64
 	DNSDrops   uint64
+	// Refused counts packets that came through the tunnel, or to its address
+	// from elsewhere, and that nobody here had asked for.
+	Refused uint64
 }
 
 // applyGuard replaces our table in one kernel transaction. There is no moment
@@ -96,6 +98,7 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 	// Carry the counts over, so replacing the rules does not look like a reset.
 	c.AddObj(&nftables.CounterObj{Table: t, Name: policy.CounterGuard, Packets: before.GuardDrops})
 	c.AddObj(&nftables.CounterObj{Table: t, Name: policy.CounterDNS, Packets: before.DNSDrops})
+	c.AddObj(&nftables.CounterObj{Table: t, Name: policy.CounterArrival, Packets: before.Refused})
 
 	// After every other hook, where the outgoing link is final. A rule earlier
 	// in the path could still be followed by a reroute.
@@ -118,14 +121,10 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 		b.rule(r)
 	}
 	if g.Block {
-		if o.Forwarding && !o.Hold && len(g.Protect) > 0 {
-			b.add("container-replies", append(ifname(expr.MetaKeyIIFNAME, tunnelLink, true),
-				&expr.Ct{Key: expr.CtKeySTATE, Register: 1},
-				&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
-					Mask: binaryutil.NativeEndian.PutUint32(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED),
-					Xor:  binaryutil.NativeEndian.PutUint32(0)},
-				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0, 0, 0, 0}},
-				&expr.Verdict{Kind: expr.VerdictAccept})...)
+		if !o.Hold && len(g.Protect) > 0 {
+			e := ifname(expr.MetaKeyIIFNAME, tunnelLink, true)
+			e = append(e, tracked(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED)...)
+			b.add("container-replies", append(e, &expr.Verdict{Kind: expr.VerdictAccept})...)
 		}
 		b.add("default", drop(policy.CounterGuard)...)
 	}
@@ -149,8 +148,18 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 			e = append(e, ifname(expr.MetaKeyIIFNAME, "lo", false)...)
 			e = append(e, family(a)...)
 			e = append(e, address(a, false, a.BitLen())...)
-			b.add("tunnel-address", append(e, drop(policy.CounterGuard)...)...)
+			b.add("tunnel-address", append(e, drop(policy.CounterArrival)...)...)
 		}
+	}
+	if g.AnswersOnly {
+		// Right after the kernel has found the connection of a packet, and before
+		// anything can give it another destination. So it does not matter whether
+		// it wants to reach a program here, a published port of a container or a
+		// place that this computer forwards to.
+		accept, prio := nftables.ChainPolicyAccept, nftables.ChainPriorityMangle
+		b.chain = c.AddChain(&nftables.Chain{Name: chainAnswers, Table: t, Type: nftables.ChainTypeFilter,
+			Hooknum: nftables.ChainHookPrerouting, Priority: prio, Policy: &accept})
+		b.answers()
 	}
 	if b.err != nil {
 		return liveGuard{}, b.err
@@ -210,7 +219,7 @@ func clearGuard() error {
 		if err != nil {
 			return err
 		}
-		kept := ch.Name != chainLeaving && ch.Name != chainArrives
+		kept := ch.Name != chainLeaving && ch.Name != chainArrives && ch.Name != chainAnswers
 		for _, r := range rules {
 			if name, ok := userdata.GetString(r.UserData, userdata.TypeComment); ok && strings.HasPrefix(name, rulePrefix) {
 				if err := c.DelRule(r); err != nil {
@@ -251,7 +260,7 @@ func clearGuard() error {
 		return err
 	}
 	// The foreign rule may use one of our counters. Then the counter stays.
-	for _, name := range []string{policy.CounterGuard, policy.CounterDNS} {
+	for _, name := range []string{policy.CounterGuard, policy.CounterDNS, policy.CounterArrival} {
 		c.DeleteObject(&nftables.CounterObj{Table: t, Name: name})
 		_ = c.Flush()
 	}
@@ -272,6 +281,42 @@ type builder struct {
 func (b *builder) add(name string, e ...expr.Any) {
 	b.conn.AddRule(&nftables.Rule{Table: b.table, Chain: b.chain, Exprs: e,
 		UserData: userdata.AppendString(nil, userdata.TypeComment, rulePrefix+name)})
+}
+
+// answers writes what DecideArrival says about the tunnel. "Related" alone would
+// be too much: a helper for an old protocol can make the kernel expect a new
+// connection from outside, and call it related. Only errors about an open
+// connection count.
+func (b *builder) answers() {
+	from := ifname(expr.MetaKeyIIFNAME, tunnelLink, true)
+	accept := &expr.Verdict{Kind: expr.VerdictAccept}
+	b.add("answers", slices.Concat(from, tracked(expr.CtStateBitESTABLISHED), []expr.Any{accept})...)
+	for _, f := range []struct {
+		protocol string
+		types    []uint8
+	}{{"icmp", policy.ErrorsV4}, {"icmpv6", policy.ErrorsV6}} {
+		for _, t := range f.types {
+			b.add("errors", slices.Concat(from, l4proto(f.protocol), icmpType(t), tracked(expr.CtStateBitRELATED), []expr.Any{accept})...)
+		}
+	}
+	b.add("unasked", append(from, drop(policy.CounterArrival)...)...)
+}
+
+// tracked matches when the kernel has the packet's connection in one of states.
+func tracked(states uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Ct{Key: expr.CtKeySTATE, Register: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
+			Mask: binaryutil.NativeEndian.PutUint32(states), Xor: binaryutil.NativeEndian.PutUint32(0)},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0, 0, 0, 0}},
+	}
+}
+
+func icmpType(t uint8) []expr.Any {
+	return []expr.Any{
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{t}},
+	}
 }
 
 // rule expands one policy rule into kernel rules, one per sender, address and
@@ -328,8 +373,7 @@ func (b *builder) sentBy(r policy.Rule, sender []expr.Any) {
 				e = append(e, l4proto(r.Protocol)...)
 			}
 			if len(r.ICMPTypes) > 0 {
-				e = append(e, &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
-					&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{icmp}})
+				e = append(e, icmpType(icmp)...)
 			}
 			if r.HopLimit != 0 {
 				e = append(e, &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 7, Len: 1},
@@ -408,7 +452,7 @@ func nfproto(v6 bool) []expr.Any {
 func family(a netip.Addr) []expr.Any { return nfproto(a.Is6()) }
 
 func l4proto(name string) []expr.Any {
-	n := map[string]byte{"tcp": unix.IPPROTO_TCP, "udp": unix.IPPROTO_UDP, "icmpv6": unix.IPPROTO_ICMPV6}[name]
+	n := map[string]byte{"tcp": unix.IPPROTO_TCP, "udp": unix.IPPROTO_UDP, "icmp": unix.IPPROTO_ICMP, "icmpv6": unix.IPPROTO_ICMPV6}[name]
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{n}}}
 }
 
@@ -478,6 +522,8 @@ func readGuard() (liveGuard, error) {
 			live.GuardDrops = co.Packets
 		case co.Name == policy.CounterDNS:
 			live.DNSDrops = co.Packets
+		case co.Name == policy.CounterArrival:
+			live.Refused = co.Packets
 		}
 	}
 	if !live.Ours {

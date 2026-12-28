@@ -11,6 +11,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/explain"
 )
 
 const (
@@ -136,7 +137,7 @@ func (r *recorder) report(status *contracts.ServiceStatus, history bool, codes b
 			field{"changeWaiting", yes(s.PendingConfirmation != nil), yesNo},
 		)
 		if s.ReasonCode != nil {
-			out = append(out, field{"reason", known(*s.ReasonCode), func(v string) bool { return reasonCodes[v] }})
+			out = append(out, field{"reason", known(*s.ReasonCode), explain.Has})
 		}
 		for _, c := range s.FiltersActive {
 			out = append(out, field{"filter", c, category})

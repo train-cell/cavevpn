@@ -396,6 +396,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `packet-filter` | Το τείχος προστασίας του macOS δεν απαντά. Κάνε επανεκκίνηση του Mac. | The firewall of macOS does not answer. Restart the Mac. |
 | `pf-anchor-com.apple` | Οι κανόνες του macOS άλλαξαν και αγνοούν τους δικούς μας. Επανέφερε το αρχικό /etc/pf.conf. | The rules of macOS were changed and ignore ours. Restore the original /etc/pf.conf. |
 | `pf-on-loopback` | Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται. Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf. | The rules of macOS ignore traffic inside the computer, so local filters are not protected. Remove "set skip on lo0" from /etc/pf.conf. |
+| `secret-store` | Το σύστημα δεν έχει χώρο όπου να φυλάσσονται με ασφάλεια τα κλειδιά. Εγκατάστησε ξανά το Cave VPN. | The system has no place where keys can be kept safely. Install Cave VPN again. |
 | `signed-wireguard-driver` | Λείπει ο υπογεγραμμένος οδηγός του WireGuard. Εγκατάστησε ξανά το Cave VPN. | The signed WireGuard driver is missing. Install Cave VPN again. |
 | `name-resolution-not-set-by-group-policy` | Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή. Ρώτησε τον διαχειριστή. | Your organisation sets the DNS on this computer. Ask the administrator. |
 | `ipv4-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4. Έλεγξε το δίκτυο. | This network does not reach the exit over IPv4. Check the network. |

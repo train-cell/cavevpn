@@ -831,6 +831,187 @@ def smaller_mtu(pc, line):
     return "tunnel follows to 1320 bytes, 64 MiB download complete, 0 leaks"
 
 
+PRIVATE = "private"
+
+
+def serving(box, *cmd):
+    """Starts a program that listens on every address and waits until it does."""
+    p = subprocess.Popen(["docker", "exec", *cmd, CV, "serve", "-text", PRIVATE], stdout=subprocess.PIPE, text=True)
+    check(p.stdout.readline().strip() == "listening", f"the test server did not start in {box}")
+    return p
+
+
+def reached(box, clear=True):
+    who = sh(box, "cat /tmp/reached" + ("; truncate -c -s 0 /tmp/reached" if clear else "")).stdout.split("\n")
+    return [w for w in who if w]
+
+
+def from_exit(*targets, n=1):
+    return json.loads(sh(f"cvplt-exit{n}", f"{CV} reach {' '.join(targets)}").stdout)
+
+
+def only_answers_off(pc):
+    """Takes away the one rule that is tested and leaves the rest of the guard."""
+    sh(pc.box, "nft flush chain inet cavevpn answering")
+
+
+def own_firewall(pc, open_):
+    """firewalld would hide what the guard does, so it lets everything through
+    while this is tested. A person may have set it up like that."""
+    if sh(pc.box, "systemctl is-active -q firewalld", ok=False).returncode == 0:
+        sh(pc.box, "firewall-cmd --get-default-zone > /tmp/zone; firewall-cmd -q --set-default-zone=trusted" if open_
+           else "firewall-cmd -q --set-default-zone=$(cat /tmp/zone)")
+
+
+def exit_starts_a_connection(pc, line):
+    """The exit looks for programs that listen on every address of the computer."""
+    here = ["10.82.201.2:8000", "[fd82:0:201::2]:8000", "10.82.201.2", "fd82:0:201::2"]
+    server = serving(pc.box, "-u", PERSON, pc.box)
+    own_firewall(pc, True)
+    try:
+        for mode in ({"Strict": True}, {"Strict": False}, {"Strict": False, "Hold": True}, {"Strict": False, "DNS": []}):
+            pc.connect(pc.plan(**mode))
+            reached(pc.box)
+            got = from_exit(*here)
+            check(not any(got.values()), f"{mode}: the exit reached {got}")
+            check(not reached(pc.box), f"{mode}: packets of the exit reached the program")
+            drops = int(sh(pc.box, "nft list counter inet cavevpn arrival_drops").stdout.split("packets ")[1].split()[0])
+            check(drops >= len(got), f"{mode}: only {drops} packets were refused, so the exit hardly tried")
+            if mode.get("Hold"):
+                continue
+            t = pc.traffic(1)
+            for kind in ("tcp4", "tcp6", "udp4", "udp6", "ping4", "ping6"):
+                check(t[kind]["answered"] > 0, f"{mode}: no answers to {kind}: {t}")
+        # The same guard without that one rule. If nothing got through here, the
+        # checks above would prove nothing.
+        pc.connect(pc.plan())
+        only_answers_off(pc)
+        got = from_exit(*here)
+        check(all(got.values()) and got["tcp 10.82.201.2:8000"] == PRIVATE, f"without the rule: {got}")
+        kinds = {w.split()[0] for w in reached(pc.box)}
+        check(kinds == {"tcp", "udp"}, f"without the rule the program saw {kinds}")
+        check(all_pass(pc.connect()) and not any(from_exit(*here).values()), "still open after the guard was set again")
+        # A plan that needs no guard: the tunnel must not outlive it.
+        pc.put({"Strict": False})
+        pc.drive("guard")
+        left = sh(pc.box, "ip link | grep -c cavevpn0; nft list tables | grep -c 'inet cavevpn$'", ok=False).stdout.split()
+        check(left == ["0", "0"], f"tunnel and guard that are left without a plan: {left}")
+    finally:
+        own_firewall(pc, False)
+        sh(pc.box, "pkill -f '[c]vlab serve'; rm -f /tmp/reached", ok=False)
+        server.wait(10)
+    return f"refused with every kind of profile, TCP, UDP and ping over both families; without the rule {len(got)} of {len(got)} got through"
+
+
+GUEST = """
+set -e
+ip netns add guest
+ip link add cvguest type veth peer name eth0 netns guest
+ip addr add 172.31.5.1/24 dev cvguest
+ip -6 addr add fd82:0:31::1/64 dev cvguest nodad
+ip link set cvguest up
+ip netns exec guest sh -c 'sysctl -qw net.ipv4.ping_group_range="0 65535"; ip link set lo up; ip link set eth0 up; ip addr add 172.31.5.2/24 dev eth0;
+  ip -6 addr add fd82:0:31::2/64 dev eth0 nodad; ip route add default via 172.31.5.1; ip -6 route add default via fd82:0:31::1'
+sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
+nft -f - <<NFT
+table inet cvguest {
+  chain pre {
+    type nat hook prerouting priority dstnat;
+    meta l4proto { tcp, udp } th dport 8080 dnat ip to 172.31.5.2:8000
+    meta l4proto { tcp, udp } th dport 8080 dnat ip6 to [fd82:0:31::2]:8000
+  }
+  chain post {
+    type nat hook postrouting priority srcnat;
+    iifname "cvguest" masquerade
+    iifname "cavevpn0" oifname "eth0" masquerade
+  }
+}
+NFT
+"""
+
+
+def exit_reaches_through(pc, line):
+    """The computer also forwards: to a container with a published port, and to a
+    device on the local network. Both have an exception, without which nothing
+    leaves towards them and the exit could not get an answer anyway."""
+    published = ["10.82.201.2:8080", "[fd82:0:201::2]:8080"]
+    direct = ["172.31.5.2:8000", "[fd82:0:31::2]:8000", "172.31.5.2", "fd82:0:31::2"]
+    neighbour = "10.82.10.254:8000"
+    e = EXITS[1]
+    sh(pc.box, "sysctl -n net.ipv4.ip_forward net.ipv6.conf.all.forwarding > /tmp/forwarding")
+    servers = []
+    own_firewall(pc, True)
+    try:
+        pc.connect(pc.plan(LAN=[{"Prefix": "172.31.5.0/24"}, {"Prefix": "fd82:0:31::/64"},
+                                {"Prefix": "10.82.10.254/32", "Protocol": "tcp", "Port": 8000}]))
+        sh(pc.box, "bash", stdin=GUEST)
+        # A dishonest exit simply sends these addresses into the tunnel.
+        sh("cvplt-exit1", f"wg set wg0 peer {pc.pub} allowed-ips {e['net']}.2/32,{e['net6']}:2/128,172.31.5.0/24,fd82:0:31::/64,10.82.10.254/32 && "
+           "ip route add 172.31.5.0/24 dev wg0 && ip -6 route add fd82:0:31::/64 dev wg0 && ip route add 10.82.10.254/32 dev wg0")
+        servers = [subprocess.Popen(["docker", "exec", pc.box, "ip", "netns", "exec", "guest", CV, "serve", "-text", PRIVATE], stdout=subprocess.PIPE, text=True),
+                   serving("cvplt-isp", "cvplt-isp")]
+        check(servers[0].stdout.readline().strip() == "listening", "the container does not listen")
+
+        def look():
+            reached(pc.box), reached("cvplt-isp")
+            got = from_exit(*published, *direct, neighbour)
+            return got, reached(pc.box), reached("cvplt-isp")
+
+        got, guest, beside = look()
+        check(not any(got.values()) and not guest and not beside, f"the exit got through: {got} {guest} {beside}")
+        # What the container starts itself works, in both families.
+        for family, host in ((4, WEB4), (6, f"[{WEB6}]")):
+            seen = sh(pc.box, f"ip netns exec guest curl -s -{family} -m 5 http://{host}/").stdout
+            check(seen == EXITS[1][f"v{family}"], f"the container is seen as {seen!r} over IPv{family}")
+        size = sh(pc.box, f"ip netns exec guest curl -s -m 20 -o /dev/null -w '%{{size_download}}' http://{WEB4}/blob").stdout
+        check(size == str(64 << 20), f"the container got {size} bytes")
+        t = json.loads(sh(pc.box, f"ip netns exec guest {CV} reach {WEB4}:443 [{WEB6}]:443 {WEB4} {WEB6}").stdout)
+        check(t[f"udp {WEB4}:443"] and t[f"udp [{WEB6}]:443"] and t[f"ping {WEB4}"] and t[f"ping {WEB6}"], f"no answers for the container: {t}")
+
+        only_answers_off(pc)
+        got, guest, beside = look()
+        want = {k: v for k, v in got.items() if k != f"udp {neighbour}"}  # the exception is for TCP
+        check(all(want.values()) and guest and beside, f"without the rule: {got} {guest} {beside}")
+    finally:
+        sh("cvplt-exit1", "ip route del 172.31.5.0/24 dev wg0; ip -6 route del fd82:0:31::/64 dev wg0; ip route del 10.82.10.254/32 dev wg0", ok=False)
+        pc.enroll(1)
+        sh("cvplt-isp", "pkill -f '[c]vlab serve'; rm -f /tmp/reached", ok=False)
+        sh(pc.box, "pkill -f '[c]vlab serve'; rm -f /tmp/reached; nft delete table inet cvguest; ip link del cvguest; ip netns del guest; "
+           "sysctl -qw net.ipv4.ip_forward=$(sed -n 1p /tmp/forwarding) net.ipv6.conf.all.forwarding=$(sed -n 2p /tmp/forwarding)", ok=False)
+        own_firewall(pc, False)
+        for s in servers:
+            s.wait(10)
+    pc.wait_online()
+    return f"published port, direct address and a neighbour with an exception: refused; without the rule {len(want)} of {len(want)} got through; the container's own connections work"
+
+
+def smaller_path_behind_exit(pc, line):
+    """Somewhere behind the exit only smaller packets fit. The computer learns it
+    from an error message that arrives through the tunnel."""
+    size = 8 << 20
+    up = f"head -c {size} /dev/zero | curl -s -m %d --data-binary @- http://%s/sink"
+    route = ("ip route replace 198.51.100.0/24 via 10.82.20.10 {0}; ip -6 route replace 2001:db8:100::/64 via fd82:0:20::10 {0}")
+    pc.connect(pc.plan())
+    sh("cvplt-exit1", route.format("mtu 1300"))
+    try:
+        # Without these messages an upload hangs, so the test can fail.
+        sh(pc.box, "nft -f -", stdin="table inet cvicmp { chain in { type filter hook prerouting priority -140; "
+           "icmp type destination-unreachable drop; icmpv6 type packet-too-big drop; }; }")
+        for host in (WEB4, f"[{WEB6}]"):
+            r = sh(pc.box, up % (3, host), ok=False)
+            check(r.stdout != str(size), f"{host}: the path is not smaller")
+        sh(pc.box, "nft delete table inet cvicmp; ip route flush cache; ip -6 route flush cache")
+        for host in (WEB4, f"[{WEB6}]"):
+            r = sh(pc.box, up % (15, host), ok=False)
+            check(r.stdout == str(size), f"{host}: {r.stdout or 0} of {size} bytes arrived")
+        known = sh(pc.box, f"ip route get {WEB4}; ip -6 route get {WEB6}").stdout
+        check(known.count("mtu 1300") == 2, f"the computer did not learn the size: {known}")
+    finally:
+        sh(pc.box, "nft delete table inet cvicmp 2>/dev/null; ip route flush cache; ip -6 route flush cache", ok=False)
+        sh("cvplt-exit1", route.format(""))
+    return "learned 1300 bytes over both families, uploads complete; without the messages they hang"
+
+
 def strict_reverse_path(pc, line):
     """The computer checks reverse paths strictly."""
     pc.remove()
@@ -985,7 +1166,8 @@ SCENARIOS = [leak_test_can_fail, connect_and_verify, same_plan_twice, exit_disap
              crash_at_every_step, restart_computer, manual_does_not_survive_restart, hostile_dhcp, public_addresses_as_lan,
              ipv6_only_network, exit_without_ipv6, change_network, foreign_firewall, lan_exception, local_filters_only, tunnel_lost_then_filters, packets_waiting_for_the_router,
              held_until_checked, held_on_a_running_tunnel, held_packets_queued_earlier, hold_survives_a_crash, held_local_resolver, hold_needs_the_account,
-             switch_exit, smaller_mtu, strict_reverse_path, overlapping_network,
+             exit_starts_a_connection, exit_reaches_through,
+             switch_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
              recover_without_a_journal, recover_after_a_restart, recover_beside_foreign_changes, observe_events, remove_everything]
 
 
