@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -446,6 +447,57 @@ func TestForeignEditIsUndoneButNotForever(t *testing.T) {
 		if still != (i >= 5) {
 			t.Fatalf("round %d: broken=%v", i, still)
 		}
+	}
+}
+
+// Somebody deletes a link by hand. The rest of the machine keeps running.
+func TestRemovedPartReturns(t *testing.T) {
+	r := fresh(t)
+	bad := good()
+	bad.Tunnel = Finding{Status: "fail", Code: "NO_SAFE_EXIT"}
+	set := func(gone string, h Health) {
+		r.m.mu.Lock()
+		defer r.m.mu.Unlock()
+		r.m.steps, r.m.gone, r.m.health = nil, gone, func(netstate.Profile) Health { return h }
+	}
+	building := func() string {
+		var out []string
+		for _, s := range r.m.seen() {
+			if s != "probe" {
+				out = append(out, s)
+			}
+		}
+		return joined(out)
+	}
+	set("", bad)
+	r.checkAll(bg)
+	if got := building(); strings.Contains(got, "paths") {
+		t.Fatalf("an exit that is only down was rebuilt: %s", got)
+	}
+	set("cvx1", bad)
+	if next := r.checkAll(bg); next != time.Second {
+		t.Errorf("the result is looked at after %s", next)
+	}
+	if got := building(); got != "base sync paths resolvers" {
+		t.Fatalf("steps: %s", got)
+	}
+	set("cvx1", bad)
+	r.checkAll(bg)
+	if got := building(); strings.Contains(got, "paths") {
+		t.Fatalf("it tries again at once: %s", got)
+	}
+	r.c.advance(checkBroken)
+	r.checkAll(bg)
+	if got := building(); !strings.Contains(got, "paths") {
+		t.Fatalf("it gave up: %s", got)
+	}
+	// A route somebody flushed counts too.
+	bad.Route = Finding{Status: "fail"}
+	r.c.advance(time.Minute)
+	set("", bad)
+	r.checkAll(bg)
+	if got := building(); !strings.Contains(got, "paths") {
+		t.Fatalf("the missing route stays missing: %s", got)
 	}
 }
 

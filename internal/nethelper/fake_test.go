@@ -27,8 +27,9 @@ type machine struct {
 	failAt  map[string]error
 	health  func(p netstate.Profile) Health
 	onStep  func(name string)
-	broken  bool // somebody else changed the rules
-	reset   bool // somebody else changed the settings
+	broken  bool   // somebody else changed the rules
+	gone    string // a part somebody removed
+	reset   bool   // somebody else changed the settings
 	exits   map[string]string
 	outside func() (ExitIP, error)
 	changes chan string
@@ -193,6 +194,11 @@ func (m *machine) Intact(context.Context, netstate.View) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return !m.broken, nil
+}
+func (m *machine) Missing(netstate.View) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.gone
 }
 func (m *machine) Remove(context.Context) error { return m.step("remove") }
 
