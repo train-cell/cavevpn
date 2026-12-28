@@ -1,0 +1,31 @@
+{
+  "name": "@cavevpn/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 1420 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.2.5",
+    "@cavevpn/atlas": "workspace:*",
+    "@cavevpn/contracts": "workspace:*",
+    "@cavevpn/ui": "workspace:*",
+    "lucide-react": "0.475.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "three": "0.172.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "@types/three": "0.172.0",
+    "@vitejs/plugin-react": "4.3.4",
+    "playwright-core": "1.50.1",
+    "vite": "6.1.1"
+  }
+}
