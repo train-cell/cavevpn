@@ -21,7 +21,7 @@ func (e *Engine) register() {
 	e.readers = map[string]reader{
 		"operations.get": e.operationsGet, "profiles.list": e.profilesList, "exits.list": e.exitsList, "networks.list": e.networksList,
 		"filters.list": e.filtersList, "exceptions.list": e.exceptionsList, "personalRules.list": e.personalRulesList,
-		"policy.preview": e.policyPreview, "dns.explain": e.dnsExplain, "service.status": e.serviceStatus,
+		"policy.preview": e.policyPreview, "dns.explain": e.dnsExplain,
 	}
 	e.mutations = map[string]mutation{
 		"favorites.set": e.favoritesSet, "preferences.patch": e.preferencesPatch,
@@ -43,6 +43,8 @@ func (e *Engine) slowReader(name string) reader {
 	switch name {
 	case "capabilities.get":
 		return func(c *call) (any, *agentapi.Error) { return e.o.Adapter.Capabilities(c.ctx), nil }
+	case "service.status":
+		return e.serviceStatus
 	case "recovery.inspect":
 		return func(c *call) (any, *agentapi.Error) { return anyError(e.report(c.ctx)) }
 	}
@@ -547,6 +549,12 @@ func (e *Engine) Status() contracts.ServiceStatus {
 		Resolver: orElse(last, "stopped"), SecretStore: e.o.Secrets.State(), Storage: st}
 	if e.o.Resolver.Running() {
 		s.Resolver = "running"
+	}
+	if p, ok := e.o.Resolver.Program(e.ctx); ok {
+		s.ResolverProgram = &contracts.ServiceStatusResolverProgram{Origin: "system", Version: p.Version}
+		if p.Bundled {
+			s.ResolverProgram.Origin = "bundled"
+		}
 	}
 	return s
 }

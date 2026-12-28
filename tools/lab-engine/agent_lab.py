@@ -323,6 +323,10 @@ def local_filters(line):
     s = filters_on()
     took = time.monotonic() - began
     names_are_filtered()
+    program = ask("service.status")["service"]["resolverProgram"]
+    check(program == {"origin": "system", "version": sh(PC, "unbound -V | awk 'NR==1 {print $2}'").stdout.strip()}, f"it says {program}")
+    d = sh(PC, "cavevpn doctor --lang en").stdout
+    check(f"Unbound {program['version']}, the one of the system. It is running now." in d, f"doctor says {d}")
     line.reset()
     traffic()
     kinds = line.report()["ByKind"]
@@ -333,6 +337,30 @@ def local_filters(line):
     check(ours_left() == "", f"left behind: {ours_left()}")
     check(sh(PC, "pgrep -u cavevpn-dns", ok=False).stdout == "", "the resolver still runs")
     return f"on in {took:.2f} s, checks {s['checks']}, 0 plain DNS packets, explained as {why['reasonCode'] if 'reasonCode' in why else sorted(why)}"
+
+
+def own_unbound(line):
+    """The Unbound that a package brings is used before the one of the system."""
+    own = "/usr/libexec/cavevpn/unbound"
+    sh(PC, f"install -m 755 /usr/sbin/unbound {own} && systemctl restart cavevpn-agent")
+    try:
+        filters_on()
+        names_are_filtered()
+        runs = sh(PC, "readlink /proc/$(pgrep -o -x -u cavevpn-dns unbound)/exe").stdout.strip()
+        check(runs == own, f"{runs} runs")
+        d = sh(PC, "cavevpn doctor --lang en").stdout
+        check("the one that comes with Cave VPN. It is running now." in d, f"doctor says {d}")
+        disconnect()
+    finally:
+        sh(PC, f"rm {own}; systemctl restart cavevpn-agent")
+    # A file that others may change is not trusted with a way past the guard.
+    sh(PC, f"install -m 777 /usr/sbin/unbound {own} && systemctl restart cavevpn-agent")
+    try:
+        program = ask("service.status")["service"]["resolverProgram"]
+        check(program["origin"] == "system", f"it trusts {program}")
+    finally:
+        sh(PC, f"rm {own}; systemctl restart cavevpn-agent")
+    return "our own first, then the one of the system, and never one that others may change"
 
 
 def filters_with_tunnel(line):
@@ -508,7 +536,7 @@ def console_tool(line):
     return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
 
 
-SCENARIOS = [connects, local_filters, filters_with_tunnel, resolver_dies, agent_dies, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+SCENARIOS = [connects, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, provider_gone, port_taken, dns_neighbour, measures, console_tool]
 
 
 def prepare():
@@ -555,6 +583,8 @@ def main():
 
 
 def build_agent_again():
+    # The copy with the other root key has to follow the source.
+    overlay_root({}, (WORK / "images" / "dns" / "anchor").read_text().strip())
     go_build(("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"))
     shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", WORK / "bin")
     install()

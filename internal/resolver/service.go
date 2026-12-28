@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -37,6 +38,7 @@ var (
 // Options describe the installation.
 type Options struct {
 	Unbound      string   // path of the program
+	Bundled      bool     // it came with Cave VPN and is not the one of the system
 	RelayCommand []string // starts the relay, see relay.Options
 	Account      *relay.Account
 	Dir          string // runtime directory that Account may enter
@@ -64,6 +66,10 @@ type Service struct {
 	running  bool
 	stop     context.CancelFunc
 	seq      int
+
+	look    sync.Mutex
+	program Program
+	seen    os.FileInfo // the file that program describes
 }
 
 // NewService prepares a service. Nothing runs before Start.
@@ -113,6 +119,42 @@ func (s *Service) reserveLocked() error {
 		s.sockets = sockets
 	}
 	return err
+}
+
+// Program says which Unbound this computer uses.
+type Program struct {
+	Bundled bool
+	Version string
+}
+
+var versionLine = regexp.MustCompile(`(?m)^Version ([0-9][0-9A-Za-z.+~-]{0,31})\r?$`)
+
+// Program asks Unbound for its version, once for every file it sees. It is
+// false when there is none that works.
+func (s *Service) Program(ctx context.Context) (Program, bool) {
+	s.look.Lock()
+	defer s.look.Unlock()
+	st, err := os.Stat(s.o.Unbound)
+	if err != nil || st.IsDir() {
+		return Program{}, false
+	}
+	if s.seen != nil && os.SameFile(st, s.seen) && st.ModTime().Equal(s.seen.ModTime()) && st.Size() == s.seen.Size() {
+		return s.program, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.o.Unbound, "-V")
+	cmd.Env, cmd.Dir, cmd.WaitDelay = []string{}, filepath.Dir(s.o.Unbound), 100*time.Millisecond
+	if relay.Restrict(cmd, s.o.Account) != nil {
+		return Program{}, false
+	}
+	out, err := cmd.Output()
+	m := versionLine.FindSubmatch(out)
+	if err != nil || m == nil {
+		return Program{}, false
+	}
+	s.seen, s.program = st, Program{Bundled: s.o.Bundled, Version: string(m[1])}
+	return s.program, true
 }
 
 // Running reports whether both processes are there.

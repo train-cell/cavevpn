@@ -541,10 +541,13 @@ type fakeDNS struct {
 	rulesErr error
 	portErr  error
 	reserved bool // the port is ours
+	program  resolver.Program
 	changed  chan struct{}
 }
 
-func newDNS() *fakeDNS { return &fakeDNS{changed: make(chan struct{}, 1)} }
+func newDNS() *fakeDNS {
+	return &fakeDNS{changed: make(chan struct{}, 1), program: resolver.Program{Bundled: true, Version: "1.26.3"}}
+}
 
 func (d *fakeDNS) set(f func(d *fakeDNS)) { d.mu.Lock(); f(d); d.mu.Unlock() }
 
@@ -593,7 +596,12 @@ func (d *fakeDNS) Reserve() ([]netip.AddrPort, error) {
 	d.reserved = true
 	return []netip.AddrPort{netip.MustParseAddrPort("127.0.0.53:53")}, nil
 }
-func (d *fakeDNS) Running() bool            { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
+func (d *fakeDNS) Running() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
+func (d *fakeDNS) Program(context.Context) (resolver.Program, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.program, d.program != resolver.Program{}
+}
 func (d *fakeDNS) Changed() <-chan struct{} { return d.changed }
 func (d *fakeDNS) Stop()                    { d.mu.Lock(); d.running, d.reserved = false, false; d.mu.Unlock() }
 
