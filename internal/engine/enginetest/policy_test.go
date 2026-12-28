@@ -198,13 +198,13 @@ func TestChangeOfProviderAndFiltersByPreview(t *testing.T) {
 		}
 		pv = a.ask("policy.preview", set{"kind": "resolver", "resolverId": "mullvad-dns"})
 		a.wantOp(a.op(a.apply(pv)), "ok", "")
-		if w.dns.provider != "mullvad-dns" {
-			t.Errorf("provider %s", w.dns.provider)
+		if w.dns.now().provider != "mullvad-dns" {
+			t.Errorf("provider %s", w.dns.now().provider)
 		}
 		a.within(70*time.Second, "LOCAL_FILTERS")
 		time.Sleep(65 * time.Second)
-		if w.dns.provider != "quad9-secured" {
-			t.Errorf("not taken back: %s", w.dns.provider)
+		if w.dns.now().provider != "quad9-secured" {
+			t.Errorf("not taken back: %s", w.dns.now().provider)
 		}
 	})
 }

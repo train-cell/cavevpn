@@ -56,7 +56,8 @@ type fakeOS struct {
 	events chan platform.Event
 	net    platform.NetworkInfo
 	newest uint64
-	deaf   bool // finishes what it began, even when it was asked to stop
+	rx, tx uint64 // bytes through the tunnel
+	deaf   bool   // finishes what it began, even when it was asked to stop
 
 	// before runs ahead of a step. It may wait, fail or end the process.
 	before func(ctx context.Context, step string) error
@@ -370,6 +371,7 @@ func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verifica
 func (o *fakeOS) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	out := make(chan platform.Event)
 	o.mu.Lock()
+	o.calls = append(o.calls, "Observe")
 	first := platform.Event{Kind: platform.EventNetworkChanged, Network: o.net, At: time.Now()}
 	o.mu.Unlock()
 	go func() {
@@ -462,7 +464,8 @@ func (o *fakeOS) ReadCounters(context.Context) (agentapi.Counters, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	up := o.c.Tunnel != ""
-	return agentapi.Counters{InterfaceUp: &up, SessionID: "one"}, nil
+	rx, tx := o.rx, o.tx
+	return agentapi.Counters{InterfaceUp: &up, SessionID: "one", RxBytes: &rx, TxBytes: &tx}, nil
 }
 
 var _ platform.Adapter = (*fakeOS)(nil)

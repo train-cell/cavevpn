@@ -8,7 +8,8 @@ export type AgentEvent = {
   [E in keyof EventMap]: Omit<StreamEvent, "event" | "data"> & { event: E; data: EventMap[E] };
 }[keyof EventMap];
 
-export type LinkState = "connecting" | "ready" | "unreachable" | "incompatible";
+/** "denied": the service runs, but this account may not use it yet. */
+export type LinkState = "connecting" | "ready" | "unreachable" | "incompatible" | "denied";
 
 /** Errors always arrive as an ApiError. Text for people is added by the UI. */
 export class AgentError extends Error {
@@ -25,7 +26,8 @@ export interface Bridge {
   readonly kind: "tauri" | "demo";
   call<C extends Command>(command: C, payload: RequestOf<C>): Promise<ResponseOf<C>>;
   onEvent(listener: (event: AgentEvent) => void): () => void;
-  onLink(listener: (state: LinkState) => void): () => void;
+  /** `command` is what an administrator runs once to let this account in. Only with "denied". */
+  onLink(listener: (state: LinkState, command?: string | null) => void): () => void;
   /** Opens the native picker, sends the file to the agent and returns only the draft. Null when cancelled. */
   importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite"): Promise<ResponseOf<"exits.inspect"> | null>;
   /** Opens the native save dialog. False when cancelled. */

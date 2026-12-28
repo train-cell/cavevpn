@@ -311,10 +311,10 @@
 }
 
 .line {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 18px;
   gap: var(--cv-space-3);
   align-items: center;
-  justify-content: space-between;
   width: 100%;
   min-height: 60px;
   padding: var(--cv-space-3) var(--cv-space-4);
@@ -560,9 +560,34 @@
   flex-wrap: wrap;
   gap: var(--cv-space-3);
   align-items: center;
-  justify-content: space-between;
   min-height: 32px;
   cursor: pointer;
+  list-style: none;
+}
+
+.proof > summary::-webkit-details-marker {
+  display: none;
+}
+
+.proof > summary > svg {
+  transition: transform var(--cv-time-select) var(--cv-ease);
+}
+
+.proof[open] > summary > svg {
+  transform: rotate(90deg);
+}
+
+.proof__time {
+  margin-inline-start: auto;
+}
+
+.proof li {
+  display: flex;
+  gap: var(--cv-space-3);
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding-inline-start: 28px;
 }
 
 .proof[open] > :not(summary) {
