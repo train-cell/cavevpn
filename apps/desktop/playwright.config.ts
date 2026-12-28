@@ -20,7 +20,7 @@ export default defineConfig({
   workers: 4,
   timeout: 30_000,
   reporter: [["list"]],
-  expect: { timeout: 5000, toHaveScreenshot: { maxDiffPixelRatio: 0.002, threshold: 0.15, animations: "disabled", scale: "css" } },
+  expect: { timeout: 5000, toHaveScreenshot: { maxDiffPixels: 10, threshold: 0.15, animations: "disabled", scale: "css" } },
   use: { baseURL: "http://127.0.0.1:4173", viewport: { width: 1440, height: 932 }, timezoneId: "Europe/Athens", locale: "el-GR", trace: "retain-on-failure" },
   projects: [
     { name: "chromium", use: { browserName: "chromium", channel: "chromium", launchOptions: { args: graphics } } },

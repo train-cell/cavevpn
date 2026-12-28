@@ -32,7 +32,7 @@ export class Cave {
     });
     page.on("pageerror", (error) => {
       // WebKit words a download that a new page stopped as a refusal, also for the page's own files.
-      if (/^\/127\.0\.0\.1:\d+\/assets\/.* due to access control checks/.test(error.message)) return;
+      if (/127\.0\.0\.1:\d+\/\S+ due to access control checks/.test(error.message)) return;
       this.problems.push(`page error: ${error.message}`);
     });
     page.on("request", (request) => {
@@ -119,7 +119,13 @@ export class Cave {
     await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await this.page.waitForFunction(() => [...window.caveDemo!.maps].every((map) => map.settled));
   }
-  async picture(target: Page | Locator, name: string, options: { fullPage?: boolean; mask?: Locator[]; maxDiffPixelRatio?: number } = {}): Promise<void> {
+  /** Takes the drawn Earth out of a picture, so that everything around it can be compared exactly. */
+  async withoutGlobe(): Promise<void> {
+    await this.page.evaluate(() => {
+      for (const canvas of document.querySelectorAll("canvas")) canvas.style.visibility = "hidden";
+    });
+  }
+  async picture(target: Page | Locator, name: string, options: { fullPage?: boolean; maxDiffPixels?: number | undefined; maxDiffPixelRatio?: number; timeout?: number } = {}): Promise<void> {
     this.picturing = true;
     try {
       await expect(target as Page).toHaveScreenshot(`${name}.png`, options);
