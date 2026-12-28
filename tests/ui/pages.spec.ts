@@ -118,6 +118,19 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
   });
 
+  test("a trusted network is chosen by its identity and not by its name", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    const automatic = cave.page.getByRole("region", { name: "Automatic connection" }).first();
+    for (const choice of await automatic.getByRole("switch").all()) await expect(choice).not.toBeChecked();
+    await automatic.getByRole("switch", { name: /Wi-Fi/ }).check({ force: true });
+    const trusted = cave.page.getByRole("group", { name: "Networks I trust" });
+    await trusted.getByRole("checkbox", { name: /Γραφείο/ }).check({ force: true });
+    await button(cave, "Check").click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
+    const [preview] = await cave.sent();
+    expect(preview!.payload).toMatchObject({ kind: "profile", profile: { autoConnect: { onLogin: false, onUntrustedWifi: true, trustedNetworkIds: ["net-1"] } } });
+  });
+
   test("combined protection locks its safety fields and says so", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     await cave.page.getByRole("radio", { name: "Combined protection" }).check({ force: true });
