@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { LifeBuoy, Lock, Plus, Trash2 } from "lucide-react";
 import type { ApiError, RequestOf } from "@cavevpn/contracts";
-import { Badge, Button, Modal, Segmented, SelectField, Table, TextField, reasonText, type Lang } from "@cavevpn/ui";
+import { Badge, Button, Modal, SelectField, Table, TextField, reasonText, type Lang } from "@cavevpn/ui";
 import { go, reload, useAgent, useApp, useLang, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatClock, formatMoment } from "../lib/format";
@@ -48,12 +48,12 @@ const T = texts({
   againTitle: ["Προσθήκη κανόνα σε αυτό το δίκτυο", "Add the rule on this network"],
   againText: ["Ο παλιός κανόνας μένει στη λίστα χωρίς να ανοίγει τίποτα, μέχρι να τον αφαιρέσεις.", "The old rule stays in the list, where it opens nothing, until you remove it."],
   here: ["Ο κανόνας θα ισχύει μόνο στο δίκτυο που είσαι τώρα. Το Wi-Fi και το καλώδιο του ίδιου σπιτιού είναι δύο διαφορετικά δίκτυα.", "The rule will apply only on the network you are on now. Wi-Fi and cable in the same home are two different networks."],
+  opens: ["Ο κανόνας επιτρέπει σε αυτόν τον υπολογιστή μία υπηρεσία του τοπικού δικτύου. Για ό,τι δεν επιτρέπεις εδώ ισχύει το προφίλ.", "The rule lets this computer use one service on the local network. The profile decides about everything that you do not allow here."],
   always: ["Μέχρι να αφαιρεθεί", "Until removed"],
   until: ["Έως {when}", "Until {when}"],
   expired: ["Έληξε", "Ended"],
   remove: ["Αφαίρεση", "Remove"],
   "s.this-device": ["Αυτός ο υπολογιστής", "This computer"],
-  "s.lan-group": ["Συσκευές του τοπικού δικτύου", "Devices on the local network"],
   destinationHint: ["Διεύθυνση ή δίκτυο μέσα στο σπίτι, όπως 192.168.1.40 ή 192.168.1.0/24", "An address or network at home, such as 192.168.1.40 or 192.168.1.0/24"],
   badDestination: ["Γράψε μια τοπική διεύθυνση ή δίκτυο, όπως 192.168.1.40.", "Write a local address or network, such as 192.168.1.40."],
   port: ["Θύρα", "Port"],
@@ -281,13 +281,8 @@ function NewRule({ from, busy, failure, onCheck, onClose }: { from?: Rule; busy:
         }}
       >
         <p className="cv-muted">
-          {t("here")} {from ? t("againText") : ""}
+          {t("opens")} {t("here")} {from ? t("againText") : ""}
         </p>
-        <Segmented label={t("action")} name="rule-action" value={draft.action} onChange={(action) => set({ action })} choices={[{ value: "allow", label: t("allow") }, { value: "block", label: t("deny") }]} />
-        <SelectField label={t("source")} value={draft.source} onChange={(e) => set({ source: e.target.value as RuleDraft["source"] })}>
-          <option value="this-device">{t("s.this-device")}</option>
-          <option value="lan-group">{t("s.lan-group")}</option>
-        </SelectField>
         <TextField label={t("destination")} hint={t("destinationHint")} value={draft.destination} error={tried ? errors.destination : null} onChange={(e) => set({ destination: e.target.value })} />
         <SelectField label={t("service")} value={draft.service} onChange={(e) => set({ service: e.target.value as RuleDraft["service"] })}>
           {SERVICES.map((s) => (
