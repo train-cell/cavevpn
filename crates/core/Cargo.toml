@@ -1,0 +1,26 @@
+[package]
+name = "cavevpn-core"
+description = "Client side of the Cave VPN desktop app, without any window code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Lets CAVEVPN_AGENT_SOCKET point an optimised build at a test agent. Debug
+# builds always allow it. Released builds never have it.
+dev-agent = []
+
+[dependencies]
+cavevpn-contracts = { path = "../contracts" }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time", "macros"] }
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Registry"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

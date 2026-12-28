@@ -1,0 +1,251 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/platform"
+)
+
+const (
+	probeLimit = 5 * time.Second
+	localTTL   = 90 * time.Second
+	watchedGap = 30 * time.Second // between checks while a window is open
+	quietGap   = 60 * time.Second
+
+	addressGap      = 5 * time.Minute
+	addressGapMovie = 30 * time.Minute // a film is not interrupted to measure
+)
+
+func (e *Engine) verify(ctx context.Context, plan platform.Plan) (platform.Verification, error) {
+	return ask(ctx, e, func(ctx context.Context) (platform.Verification, error) { return e.o.Adapter.Verify(ctx, plan) })
+}
+
+// findings are the results of one round of checks.
+type findings struct {
+	proofs   map[string]proof
+	required []string
+	ip       addresses
+}
+
+// addresses is what the service said about the public address. The addresses
+// stay in memory, and only for as long as somebody needs them.
+type addresses struct {
+	status string
+	v4, v6 netip.Addr
+}
+
+// check proves everything about a link at the same time. Nothing here depends
+// on the order, and the slowest question decides how long it takes.
+func (e *Engine) check(ctx context.Context, l *link, plan platform.Plan, address bool) findings {
+	ctx, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
+	f := findings{proofs: map[string]proof{}}
+	var (
+		wg                  sync.WaitGroup
+		v                   platform.Verification
+		vErr, dErr          error
+		vTook, dTook, iTook time.Duration
+	)
+	timed := func(took *time.Duration, do func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			begin := time.Now()
+			do()
+			*took = time.Since(begin)
+		}()
+	}
+	timed(&vTook, func() {
+		v, vErr = e.verify(ctx, plan)
+	})
+	timed(&dTook, func() { dErr = e.askNames(ctx, l) })
+	if address {
+		timed(&iTook, func() { f.ip = e.askAddress(ctx, l) })
+	}
+	wg.Wait()
+
+	now, mono := e.now(), e.mono()
+	put := func(check string, r platform.Finding, took time.Duration) {
+		p := proof{status: orElse(r.Status, unknown), detail: r.ReasonCode, wall: now, at: mono, ttl: localTTL}
+		f.proofs[check] = p
+		if p.status == pass || p.status == failed {
+			e.tellProbe(agentapi.Probe{Check: check, Outcome: outcome(p.status == pass, vErr), Duration: took})
+		}
+	}
+	put(CheckTunnel, v.Tunnel, vTook)
+	put(CheckRoute, v.Route, vTook)
+	put(CheckBlock, v.Block, vTook)
+	put(CheckV4, v.EgressV4, vTook)
+	put(CheckV6, v.EgressV6, vTook)
+	// The system points at the right place, and the answer comes from there.
+	if dErr != nil && v.DNS.ReasonCode != "DNS_NOT_MANAGED" {
+		v.DNS = platform.Finding{Status: failed, ReasonCode: dnsDetail(dErr)}
+	}
+	put(CheckDNS, v.DNS, dTook)
+	if l.mode() == ModeFilters {
+		for _, c := range []string{CheckTunnel, CheckRoute, CheckV4, CheckV6} {
+			delete(f.proofs, c)
+		}
+	}
+	f.required = required(l, f.proofs)
+	return f
+}
+
+func outcome(ok bool, err error) string {
+	switch {
+	case ok:
+		return "ok"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	return "error"
+}
+
+// required lists what has to be proven for this link.
+func required(l *link, proofs map[string]proof) []string {
+	if l.mode() == ModeFilters {
+		return []string{CheckDNS}
+	}
+	r := []string{CheckTunnel, CheckRoute, CheckDNS, CheckV4, CheckV6}
+	if l.strict() {
+		return append(r, CheckBlock)
+	}
+	// Without a strict guard a network can offer routes around the tunnel. The
+	// tunnel works, so say what the network does instead of failing.
+	if p := proofs[CheckRoute]; p.status == unknown && p.detail == ReasonBypass {
+		p.reason = ReasonBypass
+		proofs[CheckRoute] = p
+		r = slices.Delete(r, 1, 2)
+	}
+	return r
+}
+
+// judge names the first required check that did not pass.
+func (f findings) judge() *failure {
+	for _, c := range checkOrder {
+		p := f.proofs[c]
+		if !slices.Contains(f.required, c) || p.status == pass || p.status == unsupported && (c == CheckV4 || c == CheckV6) {
+			continue
+		}
+		if c == CheckBlock && p.status == unknown {
+			return broken(ReasonOffline, p.detail)
+		}
+		return broken(checkReason[c], p.detail)
+	}
+	return nil
+}
+
+// askNames proves that a name is really looked up at the other end. This is
+// also what tells a silent tunnel from a dead one: an old handshake alone says
+// nothing.
+func (e *Engine) askNames(ctx context.Context, l *link) error {
+	if l.local() {
+		return e.o.Resolver.Check(ctx)
+	}
+	errs := make(chan error, len(l.plan.DNS.Servers))
+	for _, s := range l.plan.DNS.Servers {
+		go func() { errs <- e.o.Probe(ctx, s) }()
+	}
+	var err error
+	for range l.plan.DNS.Servers {
+		if err = <-errs; err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// askAddress asks the chosen service which address it sees, once per IP family
+// the exit carries.
+func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
+	e.mu.Lock()
+	url := val(e.m.prefs.ExitIPVerifierURL)
+	e.mu.Unlock()
+	if url == "" || l.mode() == ModeFilters || l.mode() == ModeHome {
+		return addresses{status: ipNotConfigured}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := e.co.consent.watch(cancel) // switched off meanwhile
+	defer stop()
+	begin := time.Now()
+	var a addresses
+	var wg sync.WaitGroup
+	for _, fam := range l.families {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := e.o.Address(ctx, url, fam == "ipv4")
+			switch {
+			case err != nil:
+			case fam == "ipv4":
+				a.v4 = got
+			default:
+				a.v6 = got
+			}
+		}()
+	}
+	wg.Wait()
+	e.mu.Lock()
+	same := val(e.m.prefs.ExitIPVerifierURL) == url
+	e.mu.Unlock()
+	if !same {
+		return addresses{status: ipNotConfigured}
+	}
+	a.status = compareAddress(a, l.expect)
+	e.tellProbe(agentapi.Probe{Check: CheckExitIP, Outcome: outcome(a.status != ipUnreachable, context.Cause(ctx)), Duration: time.Since(begin)})
+	return a
+}
+
+// compareAddress judges an answer. One family says nothing about the other:
+// every family that answered has to be the expected one.
+func compareAddress(a, want addresses) string {
+	if !a.v4.IsValid() && !a.v6.IsValid() {
+		return ipUnreachable
+	}
+	status := ipVerified
+	for _, x := range []struct{ got, want netip.Addr }{{a.v4, want.v4}, {a.v6, want.v6}} {
+		switch {
+		case !x.got.IsValid():
+		case !x.want.IsValid():
+			status = ipObserved
+		case x.got != x.want:
+			return ipMismatch
+		}
+	}
+	return status
+}
+
+// consent ends running questions to the address service when the person
+// switches it off.
+type consent struct {
+	mu   sync.Mutex
+	next int
+	run  map[int]func()
+}
+
+func (c *consent) watch(cancel func()) (stop func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.run == nil {
+		c.run = map[int]func(){}
+	}
+	c.next++
+	id := c.next
+	c.run[id] = cancel
+	return func() { c.mu.Lock(); delete(c.run, id); c.mu.Unlock() }
+}
+
+func (c *consent) withdraw() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range c.run {
+		f()
+	}
+}

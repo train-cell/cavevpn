@@ -1,0 +1,653 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/contracts"
+	"modernc.org/sqlite"
+	sqlitelib "modernc.org/sqlite/lib"
+)
+
+// ErrReadOnly means the database or its disk refuses writes.
+var ErrReadOnly = errors.New("READ_ONLY: database cannot be written")
+
+// agentApplicationID marks the file, so the agent never opens the database of
+// the gateway or of another program by mistake. It spells "CVAG".
+const agentApplicationID = 0x43564147
+
+var agentMigrations = []string{`
+CREATE TABLE installation (
+	one INTEGER PRIMARY KEY CHECK (one = 1),
+	id TEXT NOT NULL,
+	hash_key BLOB NOT NULL,
+	first_run_at TEXT NOT NULL
+);
+CREATE TABLE settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE exits (
+	exit_id TEXT PRIMARY KEY,
+	owner TEXT NOT NULL,
+	doc TEXT NOT NULL,
+	secret_ref TEXT NOT NULL UNIQUE,
+	address_ref TEXT,
+	same_tag TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE profiles (
+	profile_id TEXT PRIMARY KEY,
+	owner TEXT NOT NULL,
+	doc TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE profile_exits (
+	profile_id TEXT NOT NULL REFERENCES profiles(profile_id) ON DELETE CASCADE,
+	exit_id TEXT NOT NULL REFERENCES exits(exit_id) ON DELETE RESTRICT,
+	PRIMARY KEY (profile_id, exit_id)
+) WITHOUT ROWID;
+CREATE INDEX profile_exits_by_exit ON profile_exits(exit_id);
+CREATE TABLE policy_revisions (
+	id TEXT PRIMARY KEY,
+	parent TEXT REFERENCES policy_revisions(id) ON DELETE SET NULL,
+	doc TEXT NOT NULL,
+	state TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX policy_revisions_by_parent ON policy_revisions(parent);
+CREATE TABLE operations (
+	id TEXT PRIMARY KEY,
+	doc TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	finished INTEGER NOT NULL
+);
+CREATE TABLE idempotency (
+	uid TEXT NOT NULL,
+	key TEXT NOT NULL,
+	command TEXT NOT NULL,
+	digest BLOB NOT NULL,
+	revision INTEGER NOT NULL,
+	answer TEXT,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (uid, key)
+) WITHOUT ROWID;
+CREATE INDEX idempotency_by_age ON idempotency(created_at);
+CREATE TABLE leases (
+	id TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	owner TEXT NOT NULL,
+	doc TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL,
+	boot TEXT NOT NULL,
+	mono_ns INTEGER NOT NULL
+);
+CREATE TABLE personal_rules (
+	id TEXT PRIMARY KEY,
+	domain TEXT NOT NULL UNIQUE,
+	include_subdomains INTEGER NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE filter_sources (
+	category TEXT PRIMARY KEY,
+	doc TEXT NOT NULL
+);
+CREATE TABLE audit_events (
+	id INTEGER PRIMARY KEY,
+	at TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	role TEXT NOT NULL,
+	result TEXT NOT NULL,
+	revision INTEGER NOT NULL
+);
+CREATE INDEX audit_events_by_age ON audit_events(at);
+`}
+
+// Agent is the database of the desktop agent. The engine loads it once and
+// answers reads from memory, so this type only offers Load and Update.
+type Agent struct {
+	db   *sql.DB
+	path string
+}
+
+// AgentOptions tune the database. The zero value is right for the product.
+type AgentOptions struct {
+	MaxPages int // a limit for tests that need a full disk
+}
+
+// OpenAgent opens or creates the database. It looks at an existing file
+// read-only first: a file that is damaged, newer or not ours is left untouched.
+func OpenAgent(path string, o AgentOptions) (*Agent, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	version, err := inspectAgent(path)
+	if err != nil {
+		return nil, err
+	}
+	pragmas := []string{"journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)", "busy_timeout(2000)", "trusted_schema(OFF)"}
+	if o.MaxPages > 0 {
+		pragmas = append(pragmas, fmt.Sprintf("max_page_count(%d)", o.MaxPages))
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma="+strings.Join(pragmas, "&_pragma="))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	a := &Agent{db: db, path: path}
+	if err := os.Chmod(path, 0o600); err != nil && !os.IsNotExist(err) {
+		db.Close()
+		return nil, err
+	}
+	if version > 0 && version < len(agentMigrations) {
+		// The step that could go wrong is the one after this line.
+		if err := a.Backup(path + ".before-update"); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err := a.migrate(version); err != nil {
+		db.Close()
+		return nil, err
+	}
+	_ = os.Chmod(path, 0o600)
+	return a, nil
+}
+
+func inspectAgent(path string) (version int, err error) {
+	st, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && st.Size() == 0 {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var check string
+	if err := db.QueryRow(`PRAGMA quick_check(1)`).Scan(&check); err != nil || check != "ok" {
+		return 0, ErrCorruptDB
+	}
+	var app int
+	if err := db.QueryRow(`PRAGMA application_id`).Scan(&app); err != nil {
+		return 0, ErrCorruptDB
+	}
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return 0, ErrCorruptDB
+	}
+	if version > len(agentMigrations) {
+		return 0, ErrNewerSchema
+	}
+	if app != agentApplicationID {
+		return 0, ErrCorruptDB
+	}
+	return version, nil
+}
+
+func (a *Agent) migrate(from int) error {
+	for v := from; v < len(agentMigrations); v++ {
+		tx, err := a.db.Begin()
+		if err != nil {
+			return classify(err)
+		}
+		for _, q := range []string{
+			agentMigrations[v],
+			fmt.Sprintf(`PRAGMA user_version = %d`, v+1),
+			fmt.Sprintf(`PRAGMA application_id = %d`, agentApplicationID),
+		} {
+			if _, err = tx.Exec(q); err != nil {
+				tx.Rollback()
+				return classify(err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return classify(err)
+		}
+	}
+	return nil
+}
+
+// classify turns a database error into one the engine can explain. The text of
+// the original never leaves this package.
+func classify(err error) error {
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		switch se.Code() & 0xff {
+		case sqlitelib.SQLITE_FULL:
+			return ErrStorageFull
+		case sqlitelib.SQLITE_READONLY, sqlitelib.SQLITE_CANTOPEN, sqlitelib.SQLITE_IOERR, sqlitelib.SQLITE_PERM:
+			return ErrReadOnly
+		case sqlitelib.SQLITE_CORRUPT, sqlitelib.SQLITE_NOTADB:
+			return ErrCorruptDB
+		}
+	}
+	return err
+}
+
+// Close closes the database.
+func (a *Agent) Close() error { return a.db.Close() }
+
+// Backup writes a checked copy. The old copy stays until the new one is good.
+func (a *Agent) Backup(dest string) error {
+	tmp := dest + ".new"
+	_ = os.Remove(tmp)
+	if _, err := a.db.Exec(`VACUUM INTO ?`, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return classify(err)
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return err
+	}
+	if _, err := inspectAgent(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dest)
+}
+
+// RestoreAgent puts a backup in place of the database and keeps the replaced
+// file next to it. Only a person may ask for this.
+func RestoreAgent(backup, path string, now time.Time) (kept string, err error) {
+	if v, err := inspectAgent(backup); err != nil {
+		return "", err
+	} else if v == 0 {
+		return "", os.ErrNotExist
+	}
+	b, err := os.ReadFile(backup)
+	if err != nil {
+		return "", err
+	}
+	tmp := path + ".restore"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return "", err
+	}
+	kept = path + ".damaged-" + now.UTC().Format("20060102T150405Z")
+	for _, suffix := range []string{"-wal", "-shm", ""} {
+		if err := os.Rename(path+suffix, kept+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	return kept, os.Rename(tmp, path)
+}
+
+// Exit is a stored exit. Its key, endpoint and expected address are in the
+// secret store behind SecretRef.
+type Exit struct {
+	contracts.Exit
+	Owner      string
+	SecretRef  string
+	AddressRef string // last address of an endpoint given by name
+	SameTag    string // equal for two exits with the same server and key
+	CreatedAt  time.Time
+}
+
+// Profile is a stored profile.
+type Profile struct {
+	contracts.Profile
+	Owner     string
+	CreatedAt time.Time
+}
+
+// Lease is something that ends by itself: an exception or a firewall rule.
+type Lease struct {
+	ID        string
+	Kind      string
+	Owner     string
+	Doc       json.RawMessage
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	// Boot and Mono are the system start and its running time at creation. They
+	// notice a wall clock that was set back.
+	Boot string
+	Mono time.Duration
+}
+
+// PersonalRule is a name the person blocks.
+type PersonalRule struct {
+	ID                string
+	Domain            string
+	IncludeSubdomains bool
+	CreatedAt         time.Time
+}
+
+// PolicyRevision is one immutable version of the settings that decide what is
+// protected.
+type PolicyRevision struct {
+	ID, Parent, State string
+	Doc               json.RawMessage
+	CreatedAt         time.Time
+}
+
+// Answer is a remembered reply to a request.
+type Answer struct {
+	UID, Key, Command string
+	Digest            []byte
+	Revision          int64
+	Body              []byte // empty while the outcome is unknown
+	CreatedAt         time.Time
+}
+
+// AgentState is everything the engine keeps in memory.
+type AgentState struct {
+	InstallationID string
+	HashKey        []byte
+	Settings       map[string]json.RawMessage
+	Exits          []Exit
+	Profiles       []Profile
+	Leases         []Lease
+	Personal       []PersonalRule
+	Filters        map[string]json.RawMessage
+	Operations     []contracts.Operation
+	LastPolicy     PolicyRevision
+}
+
+const stamp = "2006-01-02T15:04:05.000000000Z"
+
+func ts(t time.Time) string { return t.UTC().Format(stamp) }
+
+func at(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, s)
+	return t
+}
+
+// Load reads the whole state in one transaction.
+func (a *Agent) Load(ctx context.Context) (AgentState, error) {
+	s := AgentState{Settings: map[string]json.RawMessage{}, Filters: map[string]json.RawMessage{}}
+	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return s, classify(err)
+	}
+	defer tx.Rollback()
+	err = tx.QueryRow(`SELECT id, hash_key FROM installation`).Scan(&s.InstallationID, &s.HashKey)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return s, classify(err)
+	}
+	each := func(q string, scan func(*sql.Rows) error) {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return
+		}
+		var rows *sql.Rows
+		if rows, err = tx.QueryContext(ctx, q); err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err = scan(rows); err != nil {
+				return
+			}
+		}
+		err = rows.Err()
+	}
+	each(`SELECT key, value FROM settings`, func(r *sql.Rows) error {
+		var k, v string
+		if err := r.Scan(&k, &v); err != nil {
+			return err
+		}
+		s.Settings[k] = json.RawMessage(v)
+		return nil
+	})
+	each(`SELECT owner, doc, secret_ref, COALESCE(address_ref,''), same_tag, created_at FROM exits ORDER BY created_at, exit_id`, func(r *sql.Rows) error {
+		var e Exit
+		var doc, created string
+		if err := r.Scan(&e.Owner, &doc, &e.SecretRef, &e.AddressRef, &e.SameTag, &created); err != nil {
+			return err
+		}
+		e.CreatedAt = at(created)
+		if err := json.Unmarshal([]byte(doc), &e.Exit); err != nil {
+			return ErrCorruptDB
+		}
+		s.Exits = append(s.Exits, e)
+		return nil
+	})
+	each(`SELECT owner, doc, created_at FROM profiles ORDER BY created_at, profile_id`, func(r *sql.Rows) error {
+		var p Profile
+		var doc, created string
+		if err := r.Scan(&p.Owner, &doc, &created); err != nil {
+			return err
+		}
+		p.CreatedAt = at(created)
+		if err := json.Unmarshal([]byte(doc), &p.Profile); err != nil {
+			return ErrCorruptDB
+		}
+		s.Profiles = append(s.Profiles, p)
+		return nil
+	})
+	each(`SELECT id, kind, owner, doc, created_at, expires_at, boot, mono_ns FROM leases ORDER BY created_at, id`, func(r *sql.Rows) error {
+		var l Lease
+		var doc, created, expires string
+		var mono int64
+		if err := r.Scan(&l.ID, &l.Kind, &l.Owner, &doc, &created, &expires, &l.Boot, &mono); err != nil {
+			return err
+		}
+		l.Doc, l.CreatedAt, l.ExpiresAt, l.Mono = json.RawMessage(doc), at(created), at(expires), time.Duration(mono)
+		s.Leases = append(s.Leases, l)
+		return nil
+	})
+	each(`SELECT id, domain, include_subdomains, created_at FROM personal_rules ORDER BY created_at, id`, func(r *sql.Rows) error {
+		var p PersonalRule
+		var created string
+		if err := r.Scan(&p.ID, &p.Domain, &p.IncludeSubdomains, &created); err != nil {
+			return err
+		}
+		p.CreatedAt = at(created)
+		s.Personal = append(s.Personal, p)
+		return nil
+	})
+	each(`SELECT category, doc FROM filter_sources`, func(r *sql.Rows) error {
+		var k, v string
+		if err := r.Scan(&k, &v); err != nil {
+			return err
+		}
+		s.Filters[k] = json.RawMessage(v)
+		return nil
+	})
+	each(`SELECT doc FROM operations ORDER BY started_at DESC, id LIMIT 200`, func(r *sql.Rows) error {
+		var doc string
+		if err := r.Scan(&doc); err != nil {
+			return err
+		}
+		var o contracts.Operation
+		if err := json.Unmarshal([]byte(doc), &o); err != nil {
+			return ErrCorruptDB
+		}
+		s.Operations = append(s.Operations, o)
+		return nil
+	})
+	each(`SELECT id, COALESCE(parent,''), doc, state, created_at FROM policy_revisions ORDER BY created_at DESC, rowid DESC LIMIT 1`, func(r *sql.Rows) error {
+		var doc, created string
+		if err := r.Scan(&s.LastPolicy.ID, &s.LastPolicy.Parent, &doc, &s.LastPolicy.State, &created); err != nil {
+			return err
+		}
+		s.LastPolicy.Doc, s.LastPolicy.CreatedAt = json.RawMessage(doc), at(created)
+		return nil
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return s, classify(err)
+}
+
+// Answer looks up a remembered reply.
+func (a *Agent) Answer(ctx context.Context, uid, key string) (Answer, bool, error) {
+	r := Answer{UID: uid, Key: key}
+	var body sql.NullString
+	var created string
+	err := a.db.QueryRowContext(ctx, `SELECT command, digest, revision, answer, created_at FROM idempotency WHERE uid=? AND key=?`, uid, key).
+		Scan(&r.Command, &r.Digest, &r.Revision, &body, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, false, nil
+	}
+	if err != nil {
+		return r, false, classify(err)
+	}
+	r.Body, r.CreatedAt = []byte(body.String), at(created)
+	return r, true, nil
+}
+
+// Update runs fn in one transaction: either everything it wrote is on disk
+// afterwards, or nothing is.
+func (a *Agent) Update(ctx context.Context, fn func(*Tx) error) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return classify(err)
+	}
+	t := &Tx{tx: tx, ctx: ctx}
+	err = fn(t)
+	if err == nil {
+		err = t.err
+	}
+	if err != nil {
+		tx.Rollback()
+		return classify(err)
+	}
+	return classify(tx.Commit())
+}
+
+// Tx collects writes. The first error sticks and makes Update roll back, so
+// callers do not have to check every call.
+type Tx struct {
+	tx  *sql.Tx
+	ctx context.Context
+	err error
+}
+
+func (t *Tx) exec(q string, args ...any) {
+	if t.err == nil {
+		_, t.err = t.tx.ExecContext(t.ctx, q, args...)
+	}
+}
+
+func (t *Tx) doc(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil && t.err == nil {
+		t.err = err
+	}
+	return string(b)
+}
+
+// CreateInstallation writes the identity of this installation once.
+func (t *Tx) CreateInstallation(id string, hashKey []byte, now time.Time) {
+	t.exec(`INSERT INTO installation(one, id, hash_key, first_run_at) VALUES (1,?,?,?)`, id, hashKey, ts(now))
+}
+
+// PutSetting stores one setting as JSON.
+func (t *Tx) PutSetting(key string, v any) {
+	t.exec(`INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, t.doc(v))
+}
+
+// PutExit stores an exit without anything secret.
+func (t *Tx) PutExit(e Exit) {
+	if err := errors.Join(ValidateSecretRef(e.SecretRef), ValidateSecretRef(e.AddressRef)); err != nil && t.err == nil {
+		t.err = err
+	}
+	// These describe the present, not the exit, so they are not stored.
+	e.Exit.Health, e.Exit.LastCheckedAt, e.Exit.RttMs, e.Exit.Rank, e.Exit.RankReason, e.Exit.UsedByProfileIDs = "unknown", nil, nil, nil, nil, nil
+	t.exec(`INSERT INTO exits(exit_id, owner, doc, secret_ref, address_ref, same_tag, created_at) VALUES (?,?,?,?,NULLIF(?,''),?,?)
+		ON CONFLICT(exit_id) DO UPDATE SET doc=excluded.doc, secret_ref=excluded.secret_ref, address_ref=excluded.address_ref, same_tag=excluded.same_tag`,
+		e.ExitID, e.Owner, t.doc(e.Exit), e.SecretRef, e.AddressRef, e.SameTag, ts(e.CreatedAt))
+}
+
+// DeleteExit removes an exit. It fails while a profile still refers to it.
+func (t *Tx) DeleteExit(id string) { t.exec(`DELETE FROM exits WHERE exit_id=?`, id) }
+
+// PutProfile stores a profile and its references to exits.
+func (t *Tx) PutProfile(p Profile) {
+	t.exec(`INSERT INTO profiles(profile_id, owner, doc, created_at) VALUES (?,?,?,?)
+		ON CONFLICT(profile_id) DO UPDATE SET doc=excluded.doc`, p.ProfileID, p.Owner, t.doc(p.Profile), ts(p.CreatedAt))
+	t.exec(`DELETE FROM profile_exits WHERE profile_id=?`, p.ProfileID)
+	ids := p.AllowedExitIDs
+	if p.PreferredExitID != nil {
+		ids = append(ids[:len(ids):len(ids)], *p.PreferredExitID)
+	}
+	for _, id := range ids {
+		t.exec(`INSERT OR IGNORE INTO profile_exits(profile_id, exit_id) VALUES (?,?)`, p.ProfileID, id)
+	}
+}
+
+// DeleteProfile removes a profile.
+func (t *Tx) DeleteProfile(id string) { t.exec(`DELETE FROM profiles WHERE profile_id=?`, id) }
+
+// PutLease stores a lease.
+func (t *Tx) PutLease(l Lease) {
+	t.exec(`INSERT INTO leases(id, kind, owner, doc, created_at, expires_at, boot, mono_ns) VALUES (?,?,?,?,?,?,?,?)`,
+		l.ID, l.Kind, l.Owner, string(l.Doc), ts(l.CreatedAt), ts(l.ExpiresAt), l.Boot, int64(l.Mono))
+}
+
+// DeleteLease removes a lease.
+func (t *Tx) DeleteLease(id string) { t.exec(`DELETE FROM leases WHERE id=?`, id) }
+
+// PutPersonalRule stores a personal rule.
+func (t *Tx) PutPersonalRule(p PersonalRule) {
+	t.exec(`INSERT INTO personal_rules(id, domain, include_subdomains, created_at) VALUES (?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET include_subdomains=excluded.include_subdomains`, p.ID, p.Domain, p.IncludeSubdomains, ts(p.CreatedAt))
+}
+
+// DeletePersonalRule removes a personal rule.
+func (t *Tx) DeletePersonalRule(id string) { t.exec(`DELETE FROM personal_rules WHERE id=?`, id) }
+
+// PutFilter stores the state of one filter category.
+func (t *Tx) PutFilter(category string, v any) {
+	t.exec(`INSERT INTO filter_sources(category, doc) VALUES (?,?) ON CONFLICT(category) DO UPDATE SET doc=excluded.doc`, category, t.doc(v))
+}
+
+// PutOperation stores an operation and forgets the oldest finished ones.
+func (t *Tx) PutOperation(o contracts.Operation) {
+	finished := o.Result != "pending"
+	t.exec(`INSERT INTO operations(id, doc, started_at, finished) VALUES (?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, finished=excluded.finished`, o.OperationID, t.doc(o), ts(at(o.StartedAt)), finished)
+	if finished {
+		t.exec(`DELETE FROM operations WHERE finished=1 AND id NOT IN (SELECT id FROM operations ORDER BY started_at DESC, id LIMIT 200)`)
+	}
+}
+
+// PutAnswer remembers a reply.
+func (t *Tx) PutAnswer(r Answer) {
+	t.exec(`INSERT INTO idempotency(uid, key, command, digest, revision, answer, created_at) VALUES (?,?,?,?,?,NULLIF(?,''),?)
+		ON CONFLICT(uid, key) DO UPDATE SET revision=excluded.revision, answer=excluded.answer`,
+		r.UID, r.Key, r.Command, r.Digest, r.Revision, string(r.Body), ts(r.CreatedAt))
+}
+
+// DropAnswer forgets a reply, so the same request may run again.
+func (t *Tx) DropAnswer(uid, key string) {
+	t.exec(`DELETE FROM idempotency WHERE uid=? AND key=?`, uid, key)
+}
+
+// PutPolicy stores a policy revision and keeps the last fifty.
+func (t *Tx) PutPolicy(p PolicyRevision) {
+	t.exec(`INSERT INTO policy_revisions(id, parent, doc, state, created_at) VALUES (?,NULLIF(?,''),?,?,?)`,
+		p.ID, p.Parent, string(p.Doc), p.State, ts(p.CreatedAt))
+	t.exec(`DELETE FROM policy_revisions WHERE rowid NOT IN (SELECT rowid FROM policy_revisions ORDER BY rowid DESC LIMIT 50)`)
+}
+
+// SetPolicyState changes only the state of a revision.
+func (t *Tx) SetPolicyState(id, state string) {
+	t.exec(`UPDATE policy_revisions SET state=? WHERE id=?`, state, id)
+}
+
+// Audit notes an administrative change without its content.
+func (t *Tx) Audit(now time.Time, kind, role, result string, revision int64) {
+	t.exec(`INSERT INTO audit_events(at, kind, role, result, revision) VALUES (?,?,?,?,?)`, ts(now), kind, role, result, revision)
+}
+
+// ClearAudit deletes the administrative record.
+func (t *Tx) ClearAudit() { t.exec(`DELETE FROM audit_events`) }
+
+// Prune removes what has outlived its use: replies after two days and the
+// administrative record after seven.
+func (t *Tx) Prune(now time.Time) {
+	t.exec(`DELETE FROM idempotency WHERE created_at < ?`, ts(now.Add(-48*time.Hour)))
+	t.exec(`DELETE FROM idempotency WHERE (uid, key) NOT IN (SELECT uid, key FROM idempotency ORDER BY created_at DESC LIMIT 5000)`)
+	t.exec(`DELETE FROM audit_events WHERE at < ?`, ts(now.Add(-7*24*time.Hour)))
+}
