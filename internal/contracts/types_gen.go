@@ -860,8 +860,9 @@ type ServiceStatusRequest struct {
 }
 
 type ServiceStatusResolverProgram struct {
-	Origin  string `json:"origin"`
-	Version string `json:"version"`
+	Origin  string  `json:"origin"`
+	State   string  `json:"state"`
+	Version *string `json:"version"`
 }
 
 type ServiceStatusResponse struct {
