@@ -44,6 +44,9 @@ type View struct {
 	// OnLink are the public ranges of the machine's own networks. Neighbours
 	// there are as private as the ones on 192.168.
 	OnLink []netip.Prefix
+	// OnlyOwnForwarding is set when this machine did not forward anything before
+	// the gateway came. It must not start carrying other people's packets.
+	OnlyOwnForwarding bool
 	// DaemonUID and ResolverUID limit what the project's own programs may send.
 	DaemonUID, ResolverUID int
 }
@@ -386,7 +389,7 @@ func (v View) forward(w *writer, used []Profile, outer []string) {
 		w.line(2, "counter name drop_other drop")
 	})
 	policy := "accept"
-	if h.Dedicated {
+	if h.Dedicated || v.OnlyOwnForwarding {
 		policy = "drop"
 	}
 	w.chain("pass_through", "type filter hook forward priority filter; policy "+policy+";", func() {
