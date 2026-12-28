@@ -127,14 +127,15 @@ func eraseHistory(folder string) error {
 // too old, and removes what the clock says has not happened yet.
 func (s *store) write(ctx context.Context, rows []*row, now time.Time) error {
 	err := s.writeOnce(ctx, rows, now, keepMinute)
-	if err == nil {
-		return nil
+	// Most likely the quota. Older minutes make room, the hours stay. The pages
+	// of deleted rows are used again only by the next transaction.
+	for keep := keepMinute / 4; err != nil && ctx.Err() == nil && keep > 5*time.Minute; keep /= 4 {
+		if e := s.writeOnce(ctx, nil, now, keep); e != nil {
+			return e
+		}
+		err = s.writeOnce(ctx, rows, now, keep)
 	}
-	// Most likely the quota. Older minutes make room, the hours stay.
-	if err := s.writeOnce(ctx, nil, now, keepMinute/4); err != nil {
-		return err
-	}
-	return s.writeOnce(ctx, rows, now, keepMinute/4)
+	return err
 }
 
 func (s *store) writeOnce(ctx context.Context, rows []*row, now time.Time, keep time.Duration) error {
