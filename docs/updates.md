@@ -84,6 +84,7 @@ The desktop app and the home gateway cannot share a computer in this version. Bo
 | `SIGNING_KEY_MISSING` | This build has no key, so updates are off |
 | `CONSENT_REQUIRED` | Looking for updates is turned off |
 | `NOT_MANAGED_HERE` | The package manager of the system updates this part |
+| `VERSION_UNKNOWN` | This build does not know its own version, so it could not tell an older one from a newer one |
 | `SOURCE_UNREACHABLE` | No answer from the source |
 | `SIGNATURE_INVALID`, `MANIFEST_INVALID` | Not from the project, or damaged |
 | `WRONG_TARGET`, `MANIFEST_EXPIRED`, `VERSION_OLDER`, `INCOMPATIBLE` | Real, but not for this computer now |

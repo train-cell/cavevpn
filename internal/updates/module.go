@@ -266,6 +266,8 @@ func (m *Module) blocked(channel string) string {
 		return KeyMissing
 	case channel != "" && m.options.Parts[channel].Root == "":
 		return NotManagedHere
+	case channel != "" && !released(m.options.Parts[channel].Version):
+		return VersionUnknown
 	case !m.host.Preferences().UpdateChecks:
 		return ConsentRequired
 	}
@@ -319,14 +321,9 @@ func (m *Module) check(ctx context.Context, channel string) {
 	m.notes.save() //nolint:errcheck // a lost note costs one more check
 }
 
-// prepare downloads and tries the version on offer without using it.
-func (m *Module) prepare(ctx context.Context, channel string, progress func(string)) string {
-	m.mu.Lock()
-	manifest := m.offers[channel]
-	m.mu.Unlock()
-	if manifest == nil {
-		return Interrupted
-	}
+// prepare downloads and tries a version without using it. It gets the manifest
+// that was checked, because the offer can change while this runs.
+func (m *Module) prepare(ctx context.Context, channel string, manifest *Manifest, progress func(string)) string {
 	reason := m.stage(ctx, m.options.Parts[channel], manifest, progress)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -335,11 +332,23 @@ func (m *Module) prepare(ctx context.Context, channel string, progress func(stri
 	if reason == Unsafe || reason == CheckFailed {
 		// The same file would fail the same way tomorrow. A damaged download
 		// may arrive whole the next time.
-		r.Failed, r.Manifest = manifest.Version, nil
-		delete(m.offers, channel)
+		r.Failed = manifest.Version
+		if m.withdraw(channel, manifest) {
+			r.Manifest = nil
+		}
 	}
 	m.notes.save() //nolint:errcheck // a lost note costs one more check
 	return reason
+}
+
+// withdraw ends an offer, unless another one has taken its place. The caller
+// holds the lock.
+func (m *Module) withdraw(channel string, offer *Manifest) bool {
+	if m.offers[channel] != offer {
+		return false
+	}
+	delete(m.offers, channel)
+	return true
 }
 
 func (m *Module) begin(ctx context.Context, channel, state string) bool {
@@ -407,7 +416,7 @@ func (m *Module) status(channel string) contracts.UpdateStatus {
 		out.State = busy
 	case blocked != "":
 		out.State, out.ReasonCode = "disabled", &blocked
-	case offer != nil && part.ready(offer.Version):
+	case offer != nil && part.ready(offer):
 		out.State = "ready"
 	case offer != nil:
 		out.State = "available"
@@ -495,7 +504,13 @@ func (m *Module) handleVerify(_ context.Context, c agentapi.Call) (any, *agentap
 	return m.soon(q.Channel, func() {
 		if m.begin(m.ctx, q.Channel, "verifying") {
 			defer m.end(q.Channel)
-			m.prepare(m.ctx, q.Channel, func(string) {})
+			if offer, reason := m.offer(q.Channel); reason != "" {
+				m.mu.Lock()
+				m.notes.part(q.Channel).Reason = reason
+				m.mu.Unlock()
+			} else if offer != nil {
+				m.prepare(m.ctx, q.Channel, offer, func(string) {})
+			}
 		}
 	}), nil
 }
@@ -525,7 +540,7 @@ func (m *Module) handleInstall(_ context.Context, c agentapi.Call) (any, *agenta
 		return nil, waitForPerson()
 	}
 	op, fail := m.host.RunOperation("update-install", func(ctx context.Context, stage func(string)) *agentapi.Error {
-		return m.install(ctx, q.Channel, q.AllowDisconnect, stage)
+		return m.install(ctx, q.Channel, q.Version, q.AllowDisconnect, stage)
 	})
 	if fail != nil {
 		return nil, fail
@@ -545,24 +560,22 @@ func (m *Module) interrupts(part Part, agreed bool) bool {
 	return part.Interrupts && !agreed && m.host.Snapshot().State != "OFF"
 }
 
-func (m *Module) install(ctx context.Context, channel string, agreed bool, stage func(string)) *agentapi.Error {
+func (m *Module) install(ctx context.Context, channel, version string, agreed bool, stage func(string)) *agentapi.Error {
 	part := m.options.Parts[channel]
 	part.Version = m.version(channel)
 	if !m.begin(ctx, channel, "installing") {
 		return agentapi.Fail("INTERNAL")
 	}
 	defer m.end(channel)
-	m.mu.Lock()
-	offer := m.offers[channel]
-	m.mu.Unlock()
-	if offer == nil {
-		return agentapi.Fail("NOT_FOUND")
-	}
-	// The signature may have expired while the offer waited.
-	if reason := m.recheck(channel, offer); reason != "" {
+	offer, reason := m.offer(channel)
+	if reason != "" {
 		return rejected(reason)
 	}
-	if reason := m.prepare(ctx, channel, stage); reason != "" {
+	if offer == nil || offer.Version != version {
+		return agentapi.Fail("NOT_FOUND")
+	}
+	m.step("chosen")
+	if reason := m.prepare(ctx, channel, offer, stage); reason != "" {
 		return rejected(reason)
 	}
 	// A download takes time, and the person may have connected meanwhile.
@@ -570,9 +583,9 @@ func (m *Module) install(ctx context.Context, channel string, agreed bool, stage
 		return waitForPerson()
 	}
 	stage("COMMITTING")
-	reason := m.activate(ctx, channel, part, offer.Version)
+	reason = m.activate(ctx, channel, part, offer.Version)
 	m.mu.Lock()
-	delete(m.offers, channel)
+	m.withdraw(channel, offer)
 	m.mu.Unlock()
 	if reason != "" {
 		return rejected(reason)
@@ -580,10 +593,16 @@ func (m *Module) install(ctx context.Context, channel string, agreed bool, stage
 	return nil
 }
 
-func (m *Module) recheck(channel string, offer *Manifest) string {
+// offer returns what is on offer, checked again: it may have expired while it
+// waited. Without an offer it returns nil and no reason.
+func (m *Module) offer(channel string) (*Manifest, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return offer.fits(channel, m.versions[channel], m.notes.part(channel).Highest,
+	offer := m.offers[channel]
+	if offer == nil {
+		return nil, ""
+	}
+	return offer, offer.fits(channel, m.versions[channel], m.notes.part(channel).Highest,
 		contracts.SupportedSchemaVersion, m.host.Now())
 }
 
