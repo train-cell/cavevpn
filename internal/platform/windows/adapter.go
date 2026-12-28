@@ -252,9 +252,6 @@ func (a *Adapter) Prepare(_ context.Context, p platform.Plan, _ platform.Recorde
 	if p.Tunnel == nil {
 		return nil
 	}
-	if a.running() == nil && a.sys.linkExists() {
-		return fail(errForeignLink)
-	}
 	if err := policy.CheckOverlap(p, a.sys.nets()); err != nil {
 		return err
 	}
@@ -442,7 +439,7 @@ func (a *Adapter) Activate(_ context.Context, p platform.Plan, rec platform.Reco
 
 func (a *Adapter) activate(p platform.Plan, rec platform.Recorder) error {
 	if p.Tunnel == nil {
-		if err := a.stopTunnel(); err != nil {
+		if err := a.dropLink(); err != nil {
 			return err
 		}
 		if err := rec.Released(resLink); err != nil {
@@ -467,9 +464,6 @@ func (a *Adapter) activate(p platform.Plan, rec platform.Recorder) error {
 	w := a.running()
 	fresh := w == nil
 	if fresh {
-		if a.sys.linkExists() {
-			return errForeignLink
-		}
 		if w, err = a.sys.openTunnel(); err != nil {
 			return err
 		}
@@ -541,6 +535,21 @@ func (a *Adapter) stopTunnel() error {
 	return w.close()
 }
 
+// dropLink also removes a link that a crashed process left behind.
+func (a *Adapter) dropLink() error {
+	if a.running() != nil {
+		return a.stopTunnel()
+	}
+	if !a.sys.linkExists() {
+		return nil
+	}
+	w, err := a.sys.openTunnel()
+	if err != nil {
+		return err
+	}
+	return w.close()
+}
+
 // Inspect compares the journal with the system and adds what carries our mark
 // without a record. It changes nothing.
 func (a *Adapter) Inspect(_ context.Context, recorded []platform.Resource) ([]platform.ResourceState, error) {
@@ -585,13 +594,10 @@ func (a *Adapter) inspect(r platform.Resource) string {
 		}
 		return owned
 	case resLink:
-		switch {
-		case a.running() != nil:
-			return owned
-		case a.sys.linkExists():
-			return changed // it lives in another process
+		if a.running() == nil && !a.sys.linkExists() {
+			return gone
 		}
-		return gone
+		return owned // its identity is our mark, also after a crash
 	case resDNS:
 		s, ok := a.sys.dns()
 		switch {
@@ -617,12 +623,12 @@ func (a *Adapter) Restore(_ context.Context, rs []platform.Resource, override bo
 			continue
 		}
 		s := a.inspect(rs[i])
-		if s == changed && (!override || id == resLink && a.running() == nil) {
+		if s == changed && !override {
 			out = append(out, platform.ResourceState{Resource: rs[i], State: s})
 			continue
 		}
 		if s != gone {
-			if err := a.undo(id); errors.Is(err, errForeignFilters) {
+			if err := a.undo(id); errors.Is(err, errForeignFilters) || errors.Is(err, errForeignLink) {
 				out = append(out, platform.ResourceState{Resource: rs[i], State: changed})
 				continue
 			} else if err != nil {
@@ -647,7 +653,7 @@ func (a *Adapter) undo(id string) error {
 	case resDNS:
 		return a.sys.clearDNS()
 	case resLink:
-		return a.stopTunnel()
+		return a.dropLink()
 	case resBoot:
 		return a.sys.clearBoot()
 	}
@@ -668,13 +674,7 @@ func (a *Adapter) RemoveOwned(context.Context) error {
 	errs := []error{a.sys.clearBoot()}
 	var foreign []string
 	for _, id := range restoreOrder {
-		if id == resLink && a.running() == nil {
-			if a.sys.linkExists() {
-				foreign = append(foreign, id)
-			}
-			continue
-		}
-		if err := a.undo(id); errors.Is(err, errForeignFilters) {
+		if err := a.undo(id); errors.Is(err, errForeignFilters) || errors.Is(err, errForeignLink) {
 			foreign = append(foreign, id)
 		} else {
 			errs = append(errs, err)

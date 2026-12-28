@@ -24,7 +24,8 @@ type pc struct {
 	foreign   int
 	servers   []netip.Addr
 	link      *fakeWire
-	otherLink bool
+	otherLink bool // another running copy has our link
+	orphan    bool // a crashed process left our link behind
 	lacks     []string
 	leaky     bool // the filters are listed but do not decide
 	detour    []netip.Prefix
@@ -70,13 +71,17 @@ func (m *pc) clearFilters() error {
 	return nil
 }
 func (m *pc) openTunnel() (wire, error) {
+	if m.otherLink {
+		return nil, errForeignLink
+	}
 	if err := m.step("open"); err != nil {
 		return nil, err
 	}
+	m.orphan = false
 	m.link = &fakeWire{m: m}
 	return m.link, nil
 }
-func (m *pc) linkExists() bool            { return m.link != nil || m.otherLink }
+func (m *pc) linkExists() bool            { return m.link != nil || m.otherLink || m.orphan }
 func (m *pc) dns() ([]netip.Addr, bool)   { return m.servers, m.servers != nil }
 func (m *pc) setDNS(s []netip.Addr) error { m.servers = s; return m.step("dns") }
 func (m *pc) clearDNS() error             { m.servers = nil; return m.step("clear dns") }
@@ -237,13 +242,40 @@ func TestRefusals(t *testing.T) {
 		pc   pc
 		want string
 	}{
-		"driver missing":  {pc{lacks: []string{"signed-wireguard-driver"}}, "PROFILE_UNSUPPORTED"},
-		"link name taken": {pc{otherLink: true}, "CONFLICT"},
+		"driver missing": {pc{lacks: []string{"signed-wireguard-driver"}}, "PROFILE_UNSUPPORTED"},
 	} {
 		a := newAdapter(t.TempDir(), &c.pc)
 		if err := a.Prepare(ctx, testPlan(), nil); code(err) != c.want || len(c.pc.log) != 0 {
 			t.Errorf("%s: %v, steps %v", name, err, c.pc.log)
 		}
+	}
+}
+
+func TestLinkLeftBehind(t *testing.T) {
+	ctx := context.Background()
+	m := &pc{orphan: true}
+	a := newAdapter(t.TempDir(), m)
+	if s, _ := a.Inspect(ctx, nil); len(s) != 1 || s[0].Resource.ID != resLink || s[0].State != owned {
+		t.Errorf("%+v", s)
+	}
+	if err := a.RemoveOwned(ctx); err != nil || m.linkExists() {
+		t.Errorf("the link of a crashed process stays: %v", err)
+	}
+	m.orphan = true
+	if v := connect(t, a, testPlan(), journal{}); v.Tunnel.Status != "pass" {
+		t.Errorf("no way back after a crash: %+v", v)
+	}
+
+	other := &pc{otherLink: true}
+	b := newAdapter(t.TempDir(), other)
+	if err := b.Guard(ctx, testPlan(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Activate(ctx, testPlan(), nil); code(err) != "CONFLICT" {
+		t.Errorf("another running copy: %v", err)
+	}
+	if err := b.RemoveOwned(ctx); code(err) != "RESTORE_CONFLICT" {
+		t.Errorf("another running copy: %v", err)
 	}
 }
 
