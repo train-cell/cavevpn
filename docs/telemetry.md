@@ -12,9 +12,10 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 | History | off | The same numbers per minute and per hour, in `history.db` | Minutes after 24 hours, hours after 7 days |
 | Report | only on request | A short list of settings and codes, shown first | The preview expires after 10 minutes |
 
-- `history.db` lives in the private folder of the service and only the service can read it. It never grows beyond 32 MiB. A full history is about a tenth of that.
+- `history.db` lives in the private folder of the service and only the service can read it. Together with SQLite's journal it never grows beyond 32 MiB. A full history is about a tenth of that.
 - Stopping and deleting are two separate actions. When history is turned off, nothing more is written from that moment. What is already stored stays readable and keeps expiring after 24 hours and 7 days, also when the service was not running in between: expired rows are removed at the next start, before anything can read them.
 - "Delete history" removes the file at once and leaves the switch as it is. SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
+- A reading looks back at the time since the one before it, up to 30 seconds. After you turn history on or delete it, only the part from that moment on is stored.
 - The list of administrative changes is separate. It belongs to the service and has its own switch.
 - When something goes wrong with a measurement, the value is missing. The connection does not notice.
 
