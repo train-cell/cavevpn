@@ -62,9 +62,12 @@ func (s *store) open() error {
 	if err := errors.Join(f.Chmod(0o600), f.Close()); err != nil {
 		return err
 	}
+	// While it writes, SQLite keeps the old pages in a journal next to the file,
+	// at worst all of them. Half for each keeps the promise at every moment.
+	most := s.limit / 2 / page
 	db, err := sql.Open("sqlite", s.path+fmt.Sprintf("?_pragma=page_size(%d)&_pragma=journal_mode(TRUNCATE)"+
 		"&_pragma=synchronous(NORMAL)&_pragma=secure_delete(ON)&_pragma=busy_timeout(1000)"+
-		"&_pragma=cache_size(-256)&_pragma=max_page_count(%d)", page, s.limit/page))
+		"&_pragma=cache_size(-256)&_pragma=max_page_count(%d)", page, most))
 	if err != nil {
 		return err
 	}
@@ -129,9 +132,6 @@ func (s *store) write(ctx context.Context, rows []*row, now time.Time) error {
 	}
 	// Most likely the quota. Older minutes make room, the hours stay.
 	if err := s.writeOnce(ctx, nil, now, keepMinute/4); err != nil {
-		return err
-	}
-	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
 		return err
 	}
 	return s.writeOnce(ctx, rows, now, keepMinute/4)
