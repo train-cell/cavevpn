@@ -49,6 +49,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Local filters start in about half a second also where IPv6 leads nowhere.
 - A profile that is changed during a pause applies when the pause ends, also after a restart. Before, the pause ended with the old profile, so "strict" was shown and not in force.
 - When a change is not confirmed in time and the connection is lost meanwhile, the connection goes back to the old profile too, not only the stored settings.
+- Access to the local network can be taken back at any time and ends at once, also while the connection is stopped or being made. It needs no new connection. What was open at home is closed on another network, with or without a connection.
 - In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.

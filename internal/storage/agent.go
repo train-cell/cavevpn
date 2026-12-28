@@ -639,9 +639,11 @@ func (t *Tx) DropAnswer(uid, key string) {
 	t.exec(`DELETE FROM idempotency WHERE uid=? AND key=?`, uid, key)
 }
 
-// PutPolicy stores a policy revision and keeps the last fifty.
+// PutPolicy stores a policy revision, or a new version of it, and keeps the last
+// fifty.
 func (t *Tx) PutPolicy(p PolicyRevision) {
-	t.exec(`INSERT INTO policy_revisions(id, parent, doc, state, created_at) VALUES (?,NULLIF(?,''),?,?,?)`,
+	t.exec(`INSERT INTO policy_revisions(id, parent, doc, state, created_at) VALUES (?,NULLIF(?,''),?,?,?)
+		ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, state=excluded.state`,
 		p.ID, p.Parent, string(p.Doc), p.State, ts(p.CreatedAt))
 	t.exec(`DELETE FROM policy_revisions WHERE rowid NOT IN (SELECT rowid FROM policy_revisions ORDER BY rowid DESC LIMIT 50)`)
 }
