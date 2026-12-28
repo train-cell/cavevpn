@@ -34,7 +34,18 @@ jobs:
         run: python3 tools/contract_check.py
       - name: Secret, personal-path & leak scan (E13-05)
         run: python3 tools/secret_scan.py
-      - name: Verify CycloneDX SBOM & license inventory
+      - name: Test the licence rules
+        run: python3 tests/licences_test.py
+      - uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b # v4.0.3
+        with:
+          node-version: "22"
+      - name: Enable pnpm via Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+      - name: Install locked workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Read every dependency's licence and compare SBOM and notices
         run: python3 tools/gen_sbom.py --check
 
   core-tests:
@@ -52,12 +63,37 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Rust workspace tests & release build
+      - name: Install the libraries of the Linux window
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+      - name: Format and lint
+        shell: bash
         run: |
-          cargo test --workspace
-          cargo build --release --workspace
-      - name: Go unit & conformance tests
+          test -z "$(gofmt -l cmd internal native deploy tools | tee /dev/stderr)"
+          go vet ./...
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace --locked
+      - name: Go tests
         run: go test ./...
+
+  desktop-app:
+    name: Desktop App on a Private Linux Display
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install the window libraries and a private display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            xvfb dbus dbus-x11 openbox xdotool x11-utils imagemagick \
+            python3-dbus python3-gi libgl1-mesa-dri
+      - name: Drive the real app against a test agent
+        run: scripts/desktop/test-linux.sh
 
   ui-and-atlas:
     name: Desktop UI, Atlas & Admin-Web
@@ -80,6 +116,8 @@ jobs:
           pnpm -r typecheck
           pnpm -r build
           pnpm -r test
+      - name: No build tool may end up in the pages
+        run: python3 tools/shipped_check.py apps/admin-web/dist
 
   untrusted-pr-isolation-check:
     name: Verify Untrusted PR Isolation
@@ -99,7 +137,7 @@ jobs:
   package-unsigned-dryrun:
     name: Unsigned Local Package Build (Non-PR Only)
     if: github.event_name != 'pull_request'
-    needs: [policy-and-security, core-tests, ui-and-atlas]
+    needs: [policy-and-security, core-tests, desktop-app, ui-and-atlas]
     runs-on: ubuntu-latest
     permissions:
       contents: read
