@@ -197,6 +197,10 @@ def the_tray_follows_the_agent_without_waiting_for_the_page():
         # The words belong to the old state, so they go with it.
         s.agent.order("state BLOCKED")
         assert s.until(lambda: s.tray()["tray"][0] == "Internet is cut for protection", 3), s.tray()
+        begin = time.time()
+        s.page("late-text")
+        time.sleep(1)
+        assert not s.tray_history(begin), "late words replaced those of the current state"
         s.agent.stop()
         assert s.until(lambda: s.tray()["tray"][0] == "I cannot confirm the current protection"), s.tray()
 
