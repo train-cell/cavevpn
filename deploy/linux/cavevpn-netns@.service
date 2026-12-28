@@ -1,0 +1,13 @@
+[Unit]
+Description=Cave VPN network namespace for exit %i
+Documentation=man:ip-netns(8)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# No file system protection here: a named namespace is a mount, and it has to
+# be visible to the other units.
+ExecStart=/usr/sbin/ip netns add cavevpn-x%i
+ExecStop=/usr/sbin/ip netns delete cavevpn-x%i
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN
+NoNewPrivileges=yes
