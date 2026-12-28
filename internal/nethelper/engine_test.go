@@ -193,8 +193,15 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 			if !copied {
 				t.Fatal("the step never ran")
 			}
+			half := filepath.Join(frozen, ".new-123")
+			if err := os.WriteFile(half, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			m := newMachine()
 			after := boot(t, frozen, m, r.c)
+			if _, err := os.Stat(half); !os.IsNotExist(err) {
+				t.Fatal("a half written file stays forever")
+			}
 			st, err := after.Status(bg)
 			after.must(err)
 			if st.Pending != nil || st.LastSettled == nil || st.LastSettled.Outcome != "rolled-back" || st.LastSettled.Reason != "restart" {
