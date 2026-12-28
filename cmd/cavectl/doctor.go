@@ -234,6 +234,10 @@ func (c *cli) checkReach(r *report, h netstate.Host, f hostsetup.Facts) {
 		r.add("address", "problem", [2]string{"This machine no longer has the address %s that your devices dial.", "Το μηχάνημα δεν έχει πια τη διεύθυνση %s που καλούν οι συσκευές σου."},
 			[2]string{"Give it a fixed address in your router, or run sudo cavectl setup --endpoint <new address> and invite the devices again.", "Δώσε του σταθερή διεύθυνση στο router ή εκτέλεσε sudo cavectl setup --endpoint <νέα διεύθυνση> και κάλεσε ξανά τις συσκευές."}, h.Endpoints[0])
 	}
+	if x, ok := meets(h, f.Routes); ok {
+		r.add("range", "warning", [2]string{"The network %s of this machine has addresses of the tunnel. Some of them cannot be reached.", "Το δίκτυο %s του μηχανήματος έχει διευθύνσεις της σήραγγας. Κάποιες από αυτές δεν είναι προσβάσιμες."},
+			[2]string{"Give that network other addresses. Or choose another range with sudo cavectl setup --tunnel <range> and invite the devices again.", "Δώσε σε εκείνο το δίκτυο άλλες διευθύνσεις. Ή διάλεξε άλλο εύρος με sudo cavectl setup --tunnel <εύρος> και κάλεσε ξανά τις συσκευές."}, x)
+	}
 	for _, p := range h.Management {
 		if !slices.ContainsFunc(f.Listening, func(s hostsetup.Socket) bool { return s.Port == p }) {
 			r.add("ssh", "warning", [2]string{"Nothing listens on %s, which is kept open for SSH.", "Κανείς δεν ακούει στη θύρα %s, που μένει ανοιχτή για SSH."}, [2]string{"If SSH moved, run the setup again with --ssh-port.", "Αν το SSH άλλαξε θύρα, κάνε ξανά τη ρύθμιση με --ssh-port."}, p)
@@ -245,6 +249,20 @@ func (c *cli) checkReach(r *report, h netstate.Host, f hostsetup.Facts) {
 			r.add("exposed", "problem", [2]string{"The management service is reachable from outside on %s.", "Η υπηρεσία διαχείρισης είναι προσβάσιμη από έξω στη θύρα %s."}, [2]string{"This should never happen. Stop it with sudo systemctl stop cavevpn-gatewayd and report it.", "Αυτό δεν πρέπει να συμβαίνει ποτέ. Σταμάτησέ την με sudo systemctl stop cavevpn-gatewayd και ανάφερέ το."}, s.Port)
 		}
 	}
+}
+
+// meets finds a network that came after the setup and has addresses of the
+// tunnel. The setup itself refuses a range that is taken.
+func meets(h netstate.Host, routes []netip.Prefix) (netip.Prefix, bool) {
+	for _, x := range routes {
+		for _, own := range []netip.Prefix{h.Tunnel4, h.Tunnel6} {
+			inside := own.Contains(x.Addr()) && x.Bits() >= own.Bits() // ours, or the address of one device
+			if own.IsValid() && x.Overlaps(own) && !(inside && (x == own || x.IsSingleIP())) {
+				return x, true
+			}
+		}
+	}
+	return netip.Prefix{}, false
 }
 
 var promises = map[string][2]string{
