@@ -1,4 +1,4 @@
-import { DEG, RAD, type LonLat } from "./geo.ts";
+import { DEG, RAD, type LonLat } from "./geo";
 
 /**
  * Equal Earth (Šavrič, Patterson, Jenny 2018): an equal-area world map, so a

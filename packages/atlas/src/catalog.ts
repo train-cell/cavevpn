@@ -1,4 +1,4 @@
-import { validPoint, type LonLat } from "./geo.ts";
+import { validPoint, type LonLat } from "./geo";
 
 export type Lang = "el" | "en";
 export type Region = "europe" | "asia" | "africa" | "oceania" | "antarctica" | "north-america" | "south-america" | "ocean";

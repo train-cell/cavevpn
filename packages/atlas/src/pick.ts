@@ -1,5 +1,5 @@
-import { LAKE_SLOT, NEUTRAL_SLOT, GEO_SCALE, type GeoPack } from "./pack.ts";
-import type { LonLat } from "./geo.ts";
+import { LAKE_SLOT, NEUTRAL_SLOT, GEO_SCALE, type GeoPack } from "./pack";
+import type { LonLat } from "./geo";
 
 /** Finds the country under a position from the rings of a geometry pack. */
 export class CountryPicker {

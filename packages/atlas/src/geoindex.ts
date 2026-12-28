@@ -1,6 +1,6 @@
-import { KeyIndex, type City, type Country, type Lang, type MatchClass, type Place, type PlaceTable } from "./catalog.ts";
-import type { LonLat } from "./geo.ts";
-import { normalizeName } from "./normalize.ts";
+import { KeyIndex, type City, type Country, type Lang, type MatchClass, type Place, type PlaceTable } from "./catalog";
+import type { LonLat } from "./geo";
+import { normalizeName } from "./normalize";
 
 /** What the index needs to know about an exit. It never sees addresses or keys. */
 export interface IndexedExit {
