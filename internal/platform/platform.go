@@ -113,8 +113,12 @@ const (
 
 // NetworkInfo describes the current network without naming it.
 type NetworkInfo struct {
-	// ID is a keyed local hash. It never leaves the agent as a raw name.
-	ID            string
+	// ID is a keyed local hash over more than the network name, because anyone
+	// can copy a name.
+	ID string
+	// Label is the network name for display in the app, empty when the system
+	// does not allow reading it. Never log, store or measure it.
+	Label         string
 	Kind          string // wifi | wired | other
 	Secured       *bool
 	CaptivePortal *bool

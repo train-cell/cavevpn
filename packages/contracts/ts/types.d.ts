@@ -422,6 +422,18 @@ export interface CommandMap {
     };
     response: Preferences;
   };
+  "networks.list": {
+    kind: "read";
+    request: Record<string, never>;
+    response: {
+      items: Array<{
+        networkId: string;
+        label: string | null;
+        kind: "wifi" | "wired" | "other";
+        current: boolean;
+      }>;
+    };
+  };
   "profiles.save": {
     kind: "mutate";
     request: {
@@ -507,6 +519,40 @@ export interface CommandMap {
     response: Exception;
   };
   "exceptions.remove": {
+    kind: "mutate";
+    request: {
+      id: string;
+    };
+    response: {
+      revision: number;
+    };
+  };
+  "personalRules.list": {
+    kind: "read";
+    request: Record<string, never>;
+    response: {
+      items: Array<{
+        id: string;
+        domain: string;
+        includeSubdomains: boolean;
+        createdAt: string;
+      }>;
+    };
+  };
+  "personalRules.add": {
+    kind: "mutate";
+    request: {
+      domain: string;
+      includeSubdomains: boolean;
+    };
+    response: {
+      id: string;
+      domain: string;
+      includeSubdomains: boolean;
+      createdAt: string;
+    };
+  };
+  "personalRules.remove": {
     kind: "mutate";
     request: {
       id: string;
@@ -623,15 +669,32 @@ export interface CommandMap {
     };
     response: ExitDraft;
   };
+  "exits.deviceKey": {
+    kind: "mutate";
+    request: Record<string, never>;
+    response: {
+      handle: string;
+      publicKey: string;
+      fingerprint: string;
+      expiresAt: string;
+    };
+  };
   "exits.save": {
     kind: "mutate";
     request: {
-      handle: string;
+      handle?: string;
       label: string;
       locationId: string | null;
       locationKind: "physical" | "declared" | "unknown";
       costNote?: string | null;
       replaceExitId?: string;
+    };
+    response: Exit;
+  };
+  "exits.confirmIp": {
+    kind: "mutate";
+    request: {
+      exitId: string;
     };
     response: Exit;
   };
@@ -651,6 +714,7 @@ export interface CommandMap {
     request: {
       profileId: string;
       exitId?: string | null;
+      allowUnverifiedExitIp?: boolean;
     };
     response: {
       operationId: string;

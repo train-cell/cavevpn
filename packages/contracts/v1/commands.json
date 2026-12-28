@@ -441,6 +441,73 @@
       }
     },
     {
+      "command": "networks.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "networkId",
+                "label",
+                "kind",
+                "current"
+              ],
+              "properties": {
+                "networkId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "enum": [
+                    "wifi",
+                    "wired",
+                    "other"
+                  ]
+                },
+                "current": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "items": [
+            {
+              "networkId": "net-1",
+              "label": null,
+              "kind": "wifi",
+              "current": true
+            }
+          ]
+        }
+      }
+    },
+    {
       "command": "profiles.save",
       "kind": "mutate",
       "request": {
@@ -992,6 +1059,166 @@
       "example": {
         "request": {
           "id": "exc-1"
+        },
+        "response": {
+          "revision": 20
+        }
+      }
+    },
+    {
+      "command": "personalRules.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "domain",
+                "includeSubdomains",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "domain": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "includeSubdomains": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "items": [
+            {
+              "id": "rule-1",
+              "domain": "example.com",
+              "includeSubdomains": true,
+              "createdAt": "2026-12-29T10:00:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "command": "personalRules.add",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "domain",
+          "includeSubdomains"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1
+          },
+          "includeSubdomains": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "id",
+          "domain",
+          "includeSubdomains",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "domain": {
+            "type": "string",
+            "minLength": 1
+          },
+          "includeSubdomains": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "domain": "example.com",
+          "includeSubdomains": true
+        },
+        "response": {
+          "id": "rule-1",
+          "domain": "example.com",
+          "includeSubdomains": true,
+          "createdAt": "2026-12-29T10:00:00Z"
+        }
+      }
+    },
+    {
+      "command": "personalRules.remove",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "id": "rule-1"
         },
         "response": {
           "revision": 20
@@ -1567,12 +1794,58 @@
       }
     },
     {
+      "command": "exits.deviceKey",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "handle",
+          "publicKey",
+          "fingerprint",
+          "expiresAt"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string",
+            "minLength": 1
+          },
+          "publicKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fingerprint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "handle": "key-one-time",
+          "publicKey": "synthetic-public-key",
+          "fingerprint": "DD44-EE55-FF66",
+          "expiresAt": "2026-12-29T10:15:00Z"
+        }
+      }
+    },
+    {
       "command": "exits.save",
       "kind": "mutate",
       "request": {
         "type": "object",
         "required": [
-          "handle",
           "label",
           "locationId",
           "locationKind"
@@ -1620,6 +1893,55 @@
           "label": "Ο server μου",
           "locationId": null,
           "locationKind": "unknown"
+        },
+        "response": {
+          "exitId": "exit-example",
+          "label": "Ο server μου",
+          "kind": "own-server",
+          "locationId": "city-gr-athens",
+          "locationKind": "declared",
+          "transport": "wireguard",
+          "families": [
+            "ipv4",
+            "ipv6"
+          ],
+          "providesDns": true,
+          "enabled": true,
+          "favorite": true,
+          "health": "unknown",
+          "lastCheckedAt": null,
+          "rttMs": null,
+          "exitIpStatus": "not-configured",
+          "costNote": null,
+          "validUntil": null,
+          "usedByProfileIds": [
+            "prof-combined-01"
+          ]
+        }
+      }
+    },
+    {
+      "command": "exits.confirmIp",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "exitId"
+        ],
+        "properties": {
+          "exitId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "$ref": "exit.schema.json"
+      },
+      "example": {
+        "request": {
+          "exitId": "exit-example"
         },
         "response": {
           "exitId": "exit-example",
@@ -1717,6 +2039,9 @@
               "string",
               "null"
             ]
+          },
+          "allowUnverifiedExitIp": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

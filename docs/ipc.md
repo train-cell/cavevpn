@@ -32,6 +32,7 @@ The agent asks the operating system who is on the other end. It accepts root and
 - An unknown major `schemaVersion` is refused with `SCHEMA_UNSUPPORTED` before anything happens.
 - A wrong `expectedRevision` is refused with `STALE_REVISION`. Every response carries the current `revision`.
 - The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`.
+- `gatewayAdmin.request` can carry a password. Keep its idempotency record in memory only and never write its payload, or a hash of it, to disk.
 - When a client disconnects, accepted work continues. It is never repeated.
 
 ## Events
@@ -44,13 +45,21 @@ If a sequence number is missing, or `streamId` changes, drop what you have and a
 
 An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAction`. It never carries text from the operating system. The app translates the codes.
 
+## Joining things
+
+- **Your own exit server.** `exits.deviceKey` creates this computer's key and returns only the public part, because the server needs it before it can write the import file. `exits.inspect` with the format `cavevpn-exit` then matches the file to that key.
+- **A home gateway.** `invite` in `gateway.inspect` and `gateway.enroll` is either the public invitation text or a handle from `exits.inspect` with the format `gateway-invite`.
+- **Gateway administration.** `gatewayAdmin.open` opens the pinned channel and nothing more. Signing in is `POST /v1/session` through `gatewayAdmin.request`. The agent keeps cookies and CSRF tokens in memory and never returns them.
+- **Editing an exit.** `exits.save` needs a `handle` for new content. With `replaceExitId` and no `handle` it changes only the label, location and cost note.
+- **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
+
 ## Modules inside the agent
 
 The engine owns the socket, revisions, idempotency and connection state. Other features register handlers through [`internal/agentapi`](../internal/agentapi/agentapi.go).
 
 | Commands | Owner |
 |---|---|
-| `core.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
+| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
 | `gateway.*`, `gatewayAdmin.*` | Gateway client module |
 | `metrics.*`, `history.*`, `diagnostics.*` | Telemetry module |
 | `updates.*` | Updates module |
