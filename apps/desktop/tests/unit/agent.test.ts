@@ -49,6 +49,23 @@ describe("the picture of the agent", () => {
     expect(bridge.count("core.snapshot")).toBe(before + 1);
   });
 
+  it("reads the rules again on another network, and the networks only when somebody wanted them", async () => {
+    const agent = createAgent(bridge);
+    agent.start();
+    await settle();
+    const before = bridge.count("service.status");
+    bridge.emit("networks.changed", {});
+    await settle();
+    expect(bridge.count("service.status")).toBe(before + 1);
+    expect(bridge.count("networks.list")).toBe(0);
+    bridge.answers["networks.list"] = () => ({ items: [] });
+    await agent.load("networks");
+    bridge.emit("networks.changed", {});
+    await settle();
+    expect(bridge.count("service.status")).toBe(before + 2);
+    expect(bridge.count("networks.list")).toBe(2);
+  });
+
   it("confirms nothing after a lost link until a new snapshot arrives", async () => {
     const agent = createAgent(bridge);
     bridge.answers["core.snapshot"] = () => active();
