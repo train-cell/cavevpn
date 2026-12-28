@@ -1,5 +1,6 @@
 //! The few sentences the app says without its window: tray, notifications and
 //! the first close. The window brings its own translations.
+use crate::link::LinkState;
 use cavevpn_contracts::{PreferencesLanguage, SnapshotState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -130,9 +131,62 @@ impl Lang {
     }
 }
 
+const STATES: [SnapshotState; 12] = [
+    SnapshotState::Off,
+    SnapshotState::LocalFilters,
+    SnapshotState::Paused,
+    SnapshotState::Recovering,
+    SnapshotState::Disconnecting,
+    SnapshotState::Connecting,
+    SnapshotState::Checking,
+    SnapshotState::HomeActive,
+    SnapshotState::ExitActive,
+    SnapshotState::Degraded,
+    SnapshotState::Blocked,
+    SnapshotState::Error,
+];
+
+/// What a sentence of the window is about, if it is one of those in here. The
+/// window may go on after it, as in "External exit active · Check overdue".
+pub fn about(sentence: &str) -> Option<(LinkState, Option<SnapshotState>)> {
+    let says = |words: &str| {
+        sentence
+            .strip_prefix(words)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(" · "))
+    };
+    [Lang::En, Lang::El].into_iter().find_map(|lang| {
+        let link = [
+            (lang.unreachable(), LinkState::Unreachable),
+            (lang.connecting(), LinkState::Connecting),
+            (lang.denied(), LinkState::Denied),
+        ];
+        let state = STATES.into_iter().find(|s| says(lang.state(*s)));
+        state.map(|s| (LinkState::Ready, Some(s))).or_else(|| {
+            link.into_iter()
+                .find(|(words, _)| says(words))
+                .map(|(_, l)| (l, None))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sentence_is_about_one_state() {
+        for lang in [Lang::En, Lang::El] {
+            for state in STATES {
+                let about_it = Some((LinkState::Ready, Some(state)));
+                assert_eq!(about(lang.state(state)), about_it);
+                assert_eq!(about(&format!("{} · more", lang.state(state))), about_it);
+            }
+            assert_eq!(about(lang.denied()), Some((LinkState::Denied, None)));
+        }
+        for other in ["", "External exit", "External exit activity", "Page words"] {
+            assert_eq!(about(other), None);
+        }
+    }
 
     #[test]
     fn the_choice_wins_over_the_system() {

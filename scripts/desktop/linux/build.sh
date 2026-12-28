@@ -24,7 +24,8 @@ case "$CACHE" in */*) mkdir -p "$CACHE" ;; esac
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
-[ -f "$ROOT/apps/desktop/dist/index.html" ] || (cd "$ROOT" && pnpm -r build)
+# Out here, because the container has no pnpm.
+(cd "$ROOT" && pnpm --filter @cavevpn/desktop... build)
 "$ROOT/scripts/desktop/unbound/build.sh" "$OUT/programs-$ARCH" "$ARCH"
 docker build --platform "linux/$ARCH" -q -t "cavevpn-linux-build:$ARCH" "$HERE" >/dev/null
 docker run --rm --platform "linux/$ARCH" -v "$ROOT":/src -v "$CACHE":/cache -v "$OUT":/out \
