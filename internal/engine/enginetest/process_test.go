@@ -682,6 +682,49 @@ func TestRecoverNeedsRights(t *testing.T) {
 	}
 }
 
+// The third place that shows the state, next to the window and the tray.
+func TestStatusSaysWhatTheServiceSays(t *testing.T) {
+	m := connected(t)
+	c, out := m.console("en", nil)
+	if code := c.Status(context.Background()); code != rescue.Attention || !strings.HasPrefix(out.String(), "I cannot confirm the current protection.\n") || !strings.Contains(out.String(), "START-IT") {
+		t.Errorf("without a service %d\n%s", code, out)
+	}
+	c, out = m.console("en", func(c *rescue.Console) { c.JSON = true })
+	if code := c.Status(context.Background()); code != rescue.Attention || out.Len() != 0 {
+		t.Errorf("a program gets %d and %q", code, out)
+	}
+	c, out = m.console("en", func(c *rescue.Console) { c.Dial = func() (net.Conn, error) { return nil, os.ErrPermission } })
+	if code := c.Status(context.Background()); code != rescue.Cannot || strings.Contains(out.String(), "START-IT") {
+		t.Errorf("without access %d\n%s", code, out)
+	}
+
+	m.start("")
+	a := m.app()
+	a.until("EXIT_ACTIVE")
+	c, out = m.console("en", nil)
+	op := a.snap().Operation
+	if code := c.Status(context.Background()); code != rescue.Fine || !strings.HasPrefix(out.String(), "External exit active\nExit: Athens\n") || op != nil && !strings.Contains(out.String(), op.OperationID) {
+		t.Errorf("%d\n%s", code, out)
+	}
+	c, out = m.console("el", nil)
+	if c.Status(context.Background()); !strings.HasPrefix(out.String(), "Εξωτερική έξοδος ενεργή\nΈξοδος: Athens\n") {
+		t.Errorf("in Greek\n%s", out)
+	}
+	c, out = m.console("en", func(c *rescue.Console) { c.JSON = true })
+	c.Status(context.Background())
+	if err := m.w.reg.Files["snapshot.schema.json"].ValidateJSON(out.Bytes()); err != nil {
+		t.Errorf("%v in %s", err, out)
+	}
+
+	o := a.ask("connection.disconnect", set{})
+	a.until("OFF")
+	c, out = m.console("en", nil)
+	if c.Status(context.Background()); !strings.HasPrefix(out.String(), "VPN is off\nOperation: disconnect · ") || !strings.Contains(out.String(), "("+o["operationId"].(string)+")") {
+		t.Errorf("after the end\n%s", out)
+	}
+	m.stop()
+}
+
 func TestNothingToRecover(t *testing.T) {
 	m := prepared(t)
 	c, out := m.console("en", nil)

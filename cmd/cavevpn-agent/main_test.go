@@ -23,7 +23,7 @@ func TestTheNameDecides(t *testing.T) {
 }
 
 func TestConsoleArguments(t *testing.T) {
-	for _, args := range [][]string{{}, {"run"}, {"dns-relay"}, {"allow", "1000"}, {"doctor", "recover"}, {"doctor", "--yes"}, {"recover", "--json"},
+	for _, args := range [][]string{{}, {"run"}, {"dns-relay"}, {"allow", "1000"}, {"doctor", "recover"}, {"doctor", "--yes"}, {"status", "--yes"}, {"status", "doctor"}, {"recover", "--json"},
 		{"doctor", "--lang", "fr"}, {"doctor", "--lang"}, {"--yes"}, {"recover", "--force"}, {"--help"}} {
 		var out bytes.Buffer
 		if code := console(args, strings.NewReader("y\n"), &out); code != rescue.Usage || !strings.Contains(out.String(), "cavevpn doctor") {
