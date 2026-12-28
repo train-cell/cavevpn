@@ -293,8 +293,8 @@ func (m *Module) read(ctx context.Context) *agentapi.Counters {
 // choices: off means that nothing more is written, while the stored points
 // stay readable until they expire or the person deletes them.
 func (m *Module) followHistory() {
-	on := m.host.Preferences().HistoryEnabled
-	m.locked(func() { m.recorder.setHistory(on) })
+	on, now := m.host.Preferences().HistoryEnabled, m.now()
+	m.locked(func() { m.recorder.setHistory(on, now) })
 }
 
 func (m *Module) erase() error {
@@ -464,11 +464,8 @@ func (m *Module) clear(ctx context.Context, scope string) (any, *agentapi.Error)
 	var errs []error
 	if scope != "audit" {
 		m.disk.Lock()
-		m.locked(func() {
-			if t := m.recorder.history; t != nil {
-				t.rows = nil
-			}
-		})
+		now := m.now()
+		m.locked(func() { m.recorder.startOver(now) })
 		err := m.erase()
 		m.trouble = err != nil
 		m.disk.Unlock()

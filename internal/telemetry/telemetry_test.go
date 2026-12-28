@@ -101,6 +101,16 @@ func (l *lab) prefer(m *Module, history bool) {
 	synctest.Wait()
 }
 
+func (l *lab) set(change func()) { l.mu.Lock(); defer l.mu.Unlock(); change() }
+
+func (l *lab) count() int { l.mu.Lock(); defer l.mu.Unlock(); return l.reads }
+
+func (l *lab) sent() []contracts.MetricsTickEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.ticks)
+}
+
 func newLab(t *testing.T) *lab {
 	return &lab{folder: t.TempDir(), snapshot: state("OFF", "OFF"), began: time.Now()}
 }
@@ -266,13 +276,15 @@ func TestE10_02AResetIsAGapAndNeverASpike(t *testing.T) {
 			rx      uint64
 			session string
 		}{{5000, "a"}, {10000, "a"}, {200, "a"}, {5200, "a"}, {1 << 40, "b"}, {1<<40 + 5000, "b"}}
-		l.answer = func(n int) (agentapi.Counters, error) {
-			if n == 4 { // one reading fails
-				return agentapi.Counters{}, errors.New("gone")
+		l.set(func() {
+			l.answer = func(n int) (agentapi.Counters, error) {
+				if n == 4 { // one reading fails
+					return agentapi.Counters{}, errors.New("gone")
+				}
+				v := values[min(n, len(values))-1]
+				return agentapi.Counters{RxBytes: &v.rx, SessionID: v.session}, nil
 			}
-			v := values[min(n, len(values))-1]
-			return agentapi.Counters{RxBytes: &v.rx, SessionID: v.session}, nil
-		}
+		})
 		m := l.start(t, Options{})
 		defer m.Stop()
 		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
@@ -297,15 +309,15 @@ func TestE10_02AResetIsAGapAndNeverASpike(t *testing.T) {
 func TestSlowReadingsAreSpreadOverTheirTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.hidden = true
+		l.set(func() { l.hidden = true })
 		m := l.start(t, Options{})
 		defer m.Stop()
 		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
 		time.Sleep(5*time.Minute + time.Second)
-		if l.reads != 11 {
-			t.Fatalf("%d readings in five minutes without a window", l.reads)
+		if l.count() != 11 {
+			t.Fatalf("%d readings in five minutes without a window", l.count())
 		}
-		if len(l.ticks) != 0 {
+		if len(l.sent()) != 0 {
 			t.Fatal("numbers were sent although nobody looks")
 		}
 		s := window(t, m, "session")
@@ -319,11 +331,51 @@ func TestSlowReadingsAreSpreadOverTheirTime(t *testing.T) {
 	})
 }
 
+// A reading covers up to 30 seconds. What it saw before the person agreed, or
+// before the person deleted everything, stays out.
+func TestNothingFromBeforeConsentOrDeletionIsStored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		l.set(func() { l.hidden = true }) // a reading every 30 seconds
+		m := l.start(t, Options{})
+		defer m.Stop()
+		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
+		stored := func(want float64) {
+			t.Helper()
+			rx := find(t, window(t, m, "24h"), "vpn_transfer_bytes_total", rxExit)
+			sum, seconds := 0.0, 0.0
+			for _, p := range rx.Points {
+				if p.Value != nil {
+					sum += *p.Value
+					if p.MeasuredSeconds == nil {
+						seconds += 60 // the whole minute
+					} else {
+						seconds += *p.MeasuredSeconds
+					}
+				}
+			}
+			if math.Abs(sum-want*1000) > 1 || math.Abs(seconds-want) > 0.01 {
+				t.Fatalf("%v bytes in %v seconds instead of %v seconds: %+v", sum, seconds, want, rx.Points)
+			}
+		}
+		time.Sleep(50 * time.Second)
+		l.prefer(m, true)
+		stored(0)
+		time.Sleep(11 * time.Second) // the reading in between looks back 30 seconds
+		stored(10)
+		time.Sleep(9 * time.Second) // 10 seconds after a reading
+		ask[contracts.HistoryClearResponse](t, m, "history.clear", map[string]any{"scope": "metrics"})
+		stored(0)
+		time.Sleep(21 * time.Second)
+		stored(20)
+	})
+}
+
 // The traffic never changes, so no point may look slower than another one.
 func TestAPartlyMeasuredPointSaysSo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history = true
+		l.set(func() { l.history = true })
 		m := l.start(t, Options{})
 		defer m.Stop()
 		time.Sleep(33*time.Minute + 2*time.Second) // in the middle of every kind of bucket
@@ -352,13 +404,15 @@ func TestAPartlyMeasuredPointSaysSo(t *testing.T) {
 				if len(rx.Points) == 0 || partly == 0 {
 					t.Fatalf("%s: no partly measured point in %+v", name, rx.Points)
 				}
-				age := find(t, s, "vpn_handshake_age_seconds", map[string]any{"leg": "exit"})
-				if !age.Available {
-					t.Fatalf("%s: no age to compare with", name)
+				amounts := map[string]bool{}
+				for _, c := range Catalog {
+					amounts[c.Metric.Name] = c.Metric.Kind == Total
 				}
-				for _, p := range age.Points {
-					if p.MeasuredSeconds != nil {
-						t.Fatalf("%s: a state is not an amount", name)
+				for _, item := range s.Series {
+					for _, p := range item.Points {
+						if p.MeasuredSeconds != nil && !amounts[item.Name] {
+							t.Fatalf("%s: %s is a state and not an amount", name, item.Name)
+						}
 					}
 				}
 			}
@@ -377,13 +431,13 @@ func TestNothingRunsWhileNothingIsConnected(t *testing.T) {
 		m := l.start(t, Options{})
 		defer m.Stop()
 		time.Sleep(10 * time.Hour)
-		if l.reads != 0 {
-			t.Fatalf("%d readings while off", l.reads)
+		if l.count() != 0 {
+			t.Fatalf("%d readings while off", l.count())
 		}
 		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
 		time.Sleep(time.Minute + time.Second)
-		if l.reads != 13 {
-			t.Fatalf("%d readings in a minute with a window", l.reads)
+		if l.count() != 13 {
+			t.Fatalf("%d readings in a minute with a window", l.count())
 		}
 		l.enter(m, state("OFF", "OFF"))
 		s := window(t, m, "session")
@@ -402,8 +456,8 @@ func TestE10_03ClocksThatJump(t *testing.T) {
 			t.Skip("no time zones here")
 		}
 		l := newLab(t)
-		l.history = true
-		l.offset = time.Date(2027, 3, 28, 2, 55, 0, 0, athens).Sub(time.Now())
+		l.set(func() { l.history = true })
+		l.set(func() { l.offset = time.Date(2027, 3, 28, 2, 55, 0, 0, athens).Sub(time.Now()) })
 		m := l.start(t, Options{})
 		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
 		time.Sleep(10*time.Minute + time.Second)
@@ -416,9 +470,7 @@ func TestE10_03ClocksThatJump(t *testing.T) {
 		}
 
 		// Somebody sets the clock back by half an hour.
-		l.mu.Lock()
-		l.offset -= 30 * time.Minute
-		l.mu.Unlock()
+		l.set(func() { l.offset -= 30 * time.Minute })
 		// Long enough to reach the minutes that were already written once.
 		time.Sleep(35 * time.Minute)
 		now := l.Now()
@@ -442,9 +494,7 @@ func TestE10_03ClocksThatJump(t *testing.T) {
 		// Sleep: the wall clock moves on, the monotonic one does not.
 		before, _ := total(find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rxExit))
 		slept := l.Now()
-		l.mu.Lock()
-		l.offset += 2 * time.Hour
-		l.mu.Unlock()
+		l.set(func() { l.offset += 2 * time.Hour })
 		time.Sleep(time.Minute)
 		item := find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rxExit)
 		if after, _ := total(item); after-before > 61_000 {
@@ -468,16 +518,18 @@ func TestE10_04MissingPartsAreNamedAndNothingIsDividedByZero(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
 		var queries, blocked *uint64
-		l.answer = func(int) (agentapi.Counters, error) {
-			grow := func(p *uint64, by uint64) *uint64 {
-				if p == nil {
-					return nil
+		l.set(func() {
+			l.answer = func(int) (agentapi.Counters, error) {
+				grow := func(p *uint64, by uint64) *uint64 {
+					if p == nil {
+						return nil
+					}
+					*p += by
+					return ptr(*p)
 				}
-				*p += by
-				return ptr(*p)
+				return agentapi.Counters{DNSQueries: grow(queries, 100), DNSBlocked: grow(blocked, 25), SessionID: "a"}, nil
 			}
-			return agentapi.Counters{DNSQueries: grow(queries, 100), DNSBlocked: grow(blocked, 25), SessionID: "a"}, nil
-		}
+		})
 		m := l.start(t, Options{})
 		defer m.Stop()
 		phase := func(q, b *uint64) contracts.MetricSummary {
@@ -506,9 +558,11 @@ func TestE10_04MissingPartsAreNamedAndNothingIsDividedByZero(t *testing.T) {
 		if s.Latency.P50Ms != nil || s.Latency.Enough || s.Latency.SampleCount != 0 {
 			t.Fatalf("latency out of nothing: %+v", s.Latency)
 		}
-		l.answer = func(int) (agentapi.Counters, error) {
-			return agentapi.Counters{DNSQueries: ptr(uint64(7)), DNSBlocked: ptr(uint64(0)), SessionID: "a"}, nil
-		}
+		l.set(func() {
+			l.answer = func(int) (agentapi.Counters, error) {
+				return agentapi.Counters{DNSQueries: ptr(uint64(7)), DNSBlocked: ptr(uint64(0)), SessionID: "a"}, nil
+			}
+		})
 		s = phase(nil, nil)
 		if !s.DNS.Available || *s.DNS.Queries != 0 || s.DNS.BlockedRatio != nil {
 			t.Fatalf("no questions at all: %+v", s.DNS)
@@ -521,14 +575,16 @@ const canary = "canary-7f3a.example"
 func TestE10_05NothingPersonalCanEnter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history = true
-		l.answer = func(n int) (agentapi.Counters, error) {
-			if n%5 == 0 {
-				return agentapi.Counters{}, errors.New("cannot reach " + canary)
+		l.set(func() { l.history = true })
+		l.set(func() {
+			l.answer = func(n int) (agentapi.Counters, error) {
+				if n%5 == 0 {
+					return agentapi.Counters{}, errors.New("cannot reach " + canary)
+				}
+				up := true
+				return agentapi.Counters{InterfaceUp: &up, RxBytes: ptr(uint64(n) * 9), SessionID: canary}, nil
 			}
-			up := true
-			return agentapi.Counters{InterfaceUp: &up, RxBytes: ptr(uint64(n) * 9), SessionID: canary}, nil
-		}
+		})
 		m := l.start(t, Options{Status: func() contracts.ServiceStatus {
 			return contracts.ServiceStatus{AgentVersion: canary, Platform: canary, Resolver: canary,
 				SecretStore: canary, Storage: canary}
@@ -564,7 +620,7 @@ func TestE10_05NothingPersonalCanEnter(t *testing.T) {
 		out.Write(raw)
 		saved := ask[contracts.DiagnosticsSaveResponse](t, m, "diagnostics.save", map[string]any{"previewId": p.PreviewID})
 		out.WriteString(saved.FileName + saved.Content)
-		raw, _ = json.Marshal(l.ticks)
+		raw, _ = json.Marshal(l.sent())
 		out.Write(raw)
 		_, fail := tryAsk[any](t, m, "diagnostics.save", map[string]any{"previewId": canary})
 		out.WriteString(fail.Error())
@@ -632,8 +688,8 @@ func TestReportsExpireAndAreSavedAsShown(t *testing.T) {
 func TestHistorySurvivesARestartAndExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history, l.hidden = true, true
-		l.snapshot = state("EXIT_ACTIVE", "DIRECT")
+		l.set(func() { l.history, l.hidden = true, true })
+		l.set(func() { l.snapshot = state("EXIT_ACTIVE", "DIRECT") })
 		m := l.start(t, Options{})
 		for range 30 {
 			m.ObserveProbe(agentapi.Probe{Check: "egressV4", Outcome: "ok", Duration: 40 * time.Millisecond})
@@ -692,9 +748,9 @@ func onlyHistory(t *testing.T, folder string) (size int64, names []string) {
 func TestE10_06TheQuotaHoldsAndDeletingWorksWhileCollecting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history = true
+		l.set(func() { l.history = true })
 		m := New(Options{Counters: l, ClearAudit: func(context.Context) error { return nil }})
-		m.limit = 320 << 10
+		m.limit = 160 << 10
 		if err := m.Start(t.Context(), l); err != nil {
 			t.Fatal(err)
 		}
@@ -753,7 +809,7 @@ func TestE10_06TheQuotaHoldsAndDeletingWorksWhileCollecting(t *testing.T) {
 func TestStoppingHistoryKeepsWhatIsStoredUntilItExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history = true
+		l.set(func() { l.history = true })
 		m := l.start(t, Options{})
 		stored := func(w string) (contracts.MetricSummary, contracts.MetricSummarySeriesItem) {
 			s := window(t, m, w)
@@ -763,9 +819,7 @@ func TestStoppingHistoryKeepsWhatIsStoredUntilItExpires(t *testing.T) {
 		time.Sleep(10*time.Minute + time.Second)
 		// The switch counts from the moment it moves, even if the event about
 		// it is late.
-		l.mu.Lock()
-		l.history = false
-		l.mu.Unlock()
+		l.set(func() { l.history = false })
 		time.Sleep(5 * time.Minute)
 		l.prefer(m, false)
 		_, item := stored("24h")
@@ -811,14 +865,12 @@ func TestStoppingHistoryKeepsWhatIsStoredUntilItExpires(t *testing.T) {
 func TestOldDataIsGoneBeforeAnybodyReadsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history = true
+		l.set(func() { l.history = true })
 		m := l.start(t, Options{})
 		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
 		time.Sleep(10 * time.Minute)
 		m.Stop()
-		l.mu.Lock()
-		l.history, l.snapshot = false, state("OFF", "OFF")
-		l.mu.Unlock()
+		l.set(func() { l.history, l.snapshot = false, state("OFF", "OFF") })
 		time.Sleep(30 * 24 * time.Hour) // the computer was not used
 
 		m = l.start(t, Options{})
@@ -1072,7 +1124,7 @@ func TestAFullDiskCostsNothingButTime(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
-		l.history = true
+		l.set(func() { l.history = true })
 		m := l.start(t, Options{})
 		defer m.Stop()
 		if err := os.Chmod(l.folder, 0o500); err != nil {

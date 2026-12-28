@@ -96,6 +96,9 @@ type recorder struct {
 	// history collects whole minutes for the file, or is nil without consent.
 	// Turning it off drops what was not written yet.
 	history *Track
+	// since is the moment of consent or of the last deletion. Nothing from
+	// before it may enter the history, also not as part of a later reading.
+	since time.Duration
 
 	snapshot *contracts.Snapshot
 	expires  [5]time.Time
@@ -135,11 +138,18 @@ type loss struct {
 
 func newRecorder() *recorder { return &recorder{due: map[*Metric]time.Duration{}} }
 
-func (r *recorder) setHistory(on bool) {
+func (r *recorder) setHistory(on bool, now moment) {
 	if on && r.history == nil {
-		r.history = newTrack(60, 1440)
+		r.history, r.since = newTrack(60, 1440), now.mono
 	} else if !on {
 		r.history = nil
+	}
+}
+
+// startOver drops the minutes that are not in the file yet.
+func (r *recorder) startOver(now moment) {
+	if r.history != nil {
+		r.history.rows, r.since = nil, now.mono
 	}
 }
 
@@ -177,17 +187,26 @@ func (r *recorder) step(m moment) float64 {
 
 func (r *recorder) add(series int, x float64, span time.Duration, value float64) {
 	r.session.track.add(series, max(0, x-span.Seconds()), x, value)
-	if r.history != nil {
-		to := float64(r.axis.last.wall.UnixNano()) / 1e9
-		r.history.add(series, to-span.Seconds(), to, value)
+	// A reading covers the time since the one before it.
+	fresh := r.axis.last.mono - r.since
+	if r.history == nil || fresh < 0 || (fresh == 0 && span > 0) {
+		return
 	}
+	if span > fresh {
+		if Catalog[series].Metric.Kind == Total {
+			value *= fresh.Seconds() / span.Seconds()
+		}
+		span = fresh
+	}
+	to := float64(r.axis.last.wall.UnixNano()) / 1e9
+	r.history.add(series, to-span.Seconds(), to, value)
 }
 
 func (r *recorder) spread(series int, x float64, d time.Duration) {
 	h := new(Histogram)
 	h.Add(d)
 	r.session.track.observe(series, x, h)
-	if r.history != nil {
+	if r.history != nil && r.axis.last.mono >= r.since {
 		r.history.observe(series, float64(r.axis.last.wall.UnixNano())/1e9, h)
 	}
 }
