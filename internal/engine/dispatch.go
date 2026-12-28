@@ -67,7 +67,7 @@ type publisher func(name string, data any)
 // survive a restart, and some carry what must never be written: a file with
 // addresses, or the password of a gateway administrator.
 var memoryOnly = map[string]bool{
-	"exits.inspect": true, "exits.deviceKey": true, "health.run": true, "diagnostics.save": true,
+	"exits.inspect": true, "exits.deviceKey": true, "health.run": true, "advice.ask": true, "diagnostics.save": true,
 	"updates.check": true, "updates.verify": true,
 	"gatewayAdmin.open": true, "gatewayAdmin.close": true, "gatewayAdmin.request": true,
 }
@@ -76,7 +76,7 @@ var memoryOnly = map[string]bool{
 var moduleBumps = map[string]bool{"gateway.enroll": true, "gateway.confirm": true, "gateway.leave": true}
 
 // These commands do not touch settings, so they do not wait for each other.
-var concurrent = map[string]bool{"exits.inspect": true, "health.run": true}
+var concurrent = map[string]bool{"exits.inspect": true, "health.run": true, "advice.ask": true}
 
 // calls remembers which requests run and what was answered lately.
 type calls struct {
