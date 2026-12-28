@@ -22,7 +22,7 @@ import threading
 import time
 import traceback
 
-from lab import DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
+from lab import DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -45,6 +45,13 @@ def note(text: str) -> None:
 def check(ok: object, text: str) -> None:
     if not ok:
         raise Failed(text)
+    note(text)
+
+
+def nothing(cap: Capture, text: str) -> None:
+    seen = cap.stop()
+    if seen:
+        raise Failed("NOT TRUE: " + text + "\n" + "\n".join(seen))
     note(text)
 
 
@@ -119,6 +126,10 @@ class World:
     def install(self, m: Machine) -> None:
         m.write("/tmp/cavevpn.deb", self.deb)
         m.run("dpkg -i /tmp/cavevpn.deb", timeout=120)
+        self.lab_files(m)
+
+    def lab_files(self, m: Machine) -> None:
+        """What makes the lab's Internet trustworthy for a machine."""
         ca = self.lab.internet.run("cat /lab/ca.pem")
         m.write("/usr/local/share/ca-certificates/lab.crt", ca)
         m.run("update-ca-certificates >/dev/null 2>&1")
@@ -846,6 +857,142 @@ def package_life(w: World) -> None:
         docker("rm", "-f", PREFIX + "gw3", check=False)
 
 
+SERVICES = "ss -Hlntu | awk '{print $1, $5}' | sort"
+MACHINE_DNS = "grep -v '^#' /etc/resolv.conf"
+DENIED = "journalctl -k -b --no-pager | grep 'apparmor=\"DENIED\"' | grep -v 'profile=\"unbound\"' ; true"
+
+
+@test("package on Ubuntu with its own kernel")
+def untouched_ubuntu(w: World) -> None:
+    untouched_server(w, "ubuntu:24.04", "true")
+
+
+@test("package on Debian with its own kernel")
+def untouched_debian(w: World) -> None:
+    # Debian still has the classic resolvconf. Ubuntu has systemd's, which
+    # unbound leaves alone. The hook unbound has in there returns an error
+    # while unbound is off, after the name server was taken over.
+    untouched_server(w, "debian:13", "apt-get install -y -q resolvconf && test ! -L /usr/sbin/resolvconf; echo 'nameserver 10.0.2.3' | resolvconf -a eth0.lab; grep -q '^nameserver 10.0.2.3' /etc/resolv.conf")
+
+
+def untouched_server(w: World, base: str, prepare: str) -> None:
+    """The distribution's kernel with AppArmor, and a server nobody prepared.
+
+    Containers of the other tests have no AppArmor and an unbound that was
+    switched off by hand. Both would hide what a real owner meets."""
+    vm = Computer(base)
+    try:
+        vm.boot()
+        check("apparmor" in vm.run("cat /sys/kernel/security/lsm") and vm.ok("aa-enabled --quiet"), f"the kernel of {base}, {vm.run('uname -r').strip()}, runs with AppArmor")
+        vm.run(prepare)
+        dns, services = vm.run(MACHINE_DNS), vm.run(SERVICES)
+        vm.run("apt-get install -y -q unbound", timeout=600)
+        until(lambda: "127.0.0.1:53" in vm.run(SERVICES), "unbound starts", 60)
+        if prepare != "true":
+            # Its second service was only enabled, so it waits for the next start.
+            vm.run("systemctl restart unbound")
+            until(lambda: "nameserver 127.0.0.1" in vm.run(MACHINE_DNS), "unbound takes over the DNS", 60)
+        note("the distribution's unbound alone starts a DNS server" + ("" if prepare == "true" else ", and from its next start on it is the one of the machine") + ", so the next check can fail")
+
+        vm.boot()
+        vm.run(prepare)
+        rules = vm.run("ip rule; ip route; ip -br link; lsmod | grep -c nf_tables; true")
+        check((vm.run(MACHINE_DNS), vm.run(SERVICES)) == (dns, services), "a second machine starts from the same state")
+        vm.write("/root/cavevpn.deb", w.deb)
+        vm.run("apt-get install -y -q /root/cavevpn.deb", timeout=600)
+        time.sleep(3)
+        check((vm.run(MACHINE_DNS), vm.run(SERVICES)) == (dns, services), "installing our package with everything it needs changes neither the DNS nor the open ports of the machine")
+        check(vm.run("ip rule; ip route; ip -br link; lsmod | grep -c nf_tables; true") == rules, "routes, rules and links are the same too")
+        state = vm.run("systemctl is-enabled unbound unbound-resolvconf; systemctl is-active unbound; ls -A /run/systemd/system; ls /run/cavevpn-new-unbound 2>/dev/null; true", check=False)
+        check(state.split() == ["disabled", "disabled", "inactive"], f"the distribution's unbound is installed and switched off, and nothing of the installation is left in /run: {state.split()}")
+        vm.run("apt-get install -y -q --reinstall unbound", timeout=600)
+        check(not vm.ok("systemctl is-active -q unbound"), "a new version of it leaves it off")
+
+        w.lab_files(vm)
+        begin = time.monotonic()
+        code = w.setup_gateway(vm, "")
+        note(f"setup on the emulated computer took {time.monotonic() - begin:.0f} s")
+        vm.run("cavectl confirm")  # over a connection of its own
+        until(lambda: vm.ok("cavectl doctor"), "the gateway is healthy", 180)
+        label = lambda: vm.run("for p in $(pgrep -x unbound); do cat /proc/$p/attr/apparmor/current; done")
+        check(set(label().splitlines()) == {"cavevpn-resolver (enforce)"}, f"the resolver runs and AppArmor enforces its own profile: {label().split(chr(10))[0]}")
+        vm.run("printf 'cavelab-vm.net\n' > /tmp/names; cavectl filters import malware /tmp/names --source lab --license none", timeout=300)
+        vm.run("apt-get install -y -q dnsutils", timeout=300)
+        place = "conf=$(ls /run/cavevpn-net/dns/*.conf | head -1); slot=$(basename $conf .conf); at=$(sed -n 's/^ *interface: *\\([0-9.]*\\)$/\\1/p' $conf | head -1)"
+        dig = lambda name: vm.run(f"{place}; nsenter --net=/run/cavevpn-net/ns/$slot dig +time=3 +tries=1 @$at {name}", check=False)
+        until(lambda: "NXDOMAIN" in dig("cavelab-vm.net"), "a new list is read", 60)
+        until(lambda: WEB4 in dig("web.example"), "names are answered", 60)
+        note("it reads a new list and answers names")
+        check(vm.run(DENIED).strip() == "", "AppArmor refused nothing the gateway needs")
+
+        # The same program, once with our profile and once without any.
+        peek = lambda profile: vm.run(f"aa-exec -p {profile} -- /usr/sbin/unbound -d -c /etc/shadow 2>&1; true")
+        check("unknown keyword" in peek("unconfined") and "Permission denied" in peek("cavevpn-resolver"), "with our profile the resolver cannot read a file outside its own, which it reads without the profile")
+
+        # What somebody meets when the profile is lost.
+        slot = vm.run("systemctl list-units --no-legend --plain 'cavevpn-resolver@*' | awk '{print $1; exit}'").strip()
+        vm.run(f"apparmor_parser -R /etc/apparmor.d/cavevpn-resolver; systemctl restart {slot}", check=False)
+        refused = vm.run("journalctl -k -b --no-pager | grep 'apparmor=\"DENIED\"' | grep 'profile=\"unbound\"'", check=False)
+        said = vm.run("cavectl doctor", check=False)
+        check(not vm.ok(f"systemctl is-active -q {slot}") and "cavevpn-net" in refused, "with the distribution's profile alone the resolver does not start, because it may not read its configuration")
+        fix = re.search(r"Load it with: sudo (.+)", said)
+        check(bool(fix) and "PROBLEM    AppArmor" in said, "cavectl doctor names AppArmor as the reason and says what to run")
+        vm.run(fix.group(1))
+        until(lambda: vm.ok("cavectl doctor"), "healthy again", 180)
+        note("that command alone brings the gateway back")
+
+        vm.run("systemctl reboot", check=False)
+        time.sleep(5)
+        vm.wait_boot()
+        until(lambda: vm.ok("cavectl doctor"), "healthy after a restart of the machine", 240)
+        check(set(label().splitlines()) == {"cavevpn-resolver (enforce)"} and vm.run(DENIED).strip() == "", "after a restart of the machine the gateway is healthy and its resolver is confined again")
+
+        # The owner decides about the distribution's unbound from here on.
+        vm.run("systemctl enable --now unbound")
+        until(lambda: vm.ok("systemctl is-active -q unbound"), "unbound starts when the owner wants it", 60)
+        vm.run("dpkg-reconfigure cavevpn-gateway; dpkg -i /root/cavevpn.deb", timeout=600)
+        check(vm.ok("systemctl is-active -q unbound && systemctl is-enabled -q unbound"), "an unbound that the owner switched on stays on when our package is configured or installed again")
+        vm.run("systemctl disable --now unbound unbound-resolvconf 2>/dev/null; true")
+
+        gone = vm.run("apt-get purge -y -q cavevpn-gateway", timeout=600)
+        check("switched off" in gone and "enable --now unbound" in gone, "purge says that unbound stays, switched off, and how to switch it on")
+        vm.run("rm /root/cavevpn.deb")
+        left = vm.run(LEFT + "; grep cavevpn /sys/kernel/security/apparmor/profiles; true", check=False).strip()
+        check(left == "", f"after purge nothing of the project is left, in AppArmor neither {left}")
+        vm.run(prepare)  # what a network card tells resolvconf is lost with a restart
+        check((vm.run(MACHINE_DNS), vm.run(SERVICES)) == (dns, services), "DNS and open ports are those of the first minute")
+
+        # A run that breaks between our first and our last step.
+        def again() -> tuple[str, str]:
+            vm.boot()
+            vm.run(prepare)
+            vm.write("/root/cavevpn.deb", w.deb)
+            return vm.run(MACHINE_DNS), vm.run(SERVICES)
+
+        held = "ls -A /run/systemd/system; ls /run/cavevpn-new-unbound /run/cavevpn-install-end 2>/dev/null; true"
+        state = lambda: vm.run("dpkg-query -W -f '${db:Status-Status}' cavevpn-gateway")
+        same = again()
+        vm.run("""cd /root; dpkg-deb -R /opt/packages/nftables_*.deb x; printf '#!/bin/sh\nexit 1\n' > x/DEBIAN/postinst; chmod 755 x/DEBIAN/postinst
+sed -i 's/^Version: .*/Version: 9999/' x/DEBIAN/control; dpkg-deb -b x broken.deb >/dev/null""")
+        vm.run("apt-get install -y -q /root/broken.deb /root/cavevpn.deb", check=False, timeout=600)
+        check(state() == "unpacked" and vm.run("dpkg-query -W -f '${db:Status-Status}' unbound") == "installed", "another package fails, and our last step never comes")
+        until(lambda: vm.run(held).strip() == "", "the trace of the installation is gone", 180)
+        check((vm.run(MACHINE_DNS), vm.run(SERVICES)) == same and not vm.ok("systemctl is-enabled -q unbound"), "nothing stays behind in /run, and unbound is off")
+        vm.run("printf '#!/bin/sh\nexit 0\n' > /var/lib/dpkg/info/nftables.postinst; mv /usr/bin/systemd-sysusers /usr/bin/kept; printf '#!/bin/sh\nexit 1\n' > /usr/bin/systemd-sysusers; chmod 755 /usr/bin/systemd-sysusers")
+        vm.run("dpkg --configure -a", check=False, timeout=300)
+        check(state() == "half-configured" and vm.run(held).strip() == "" and vm.run(SERVICES) == same[1], "our own last step fails, and still nothing stays behind and no port opens")
+        vm.run("mv /usr/bin/kept /usr/bin/systemd-sysusers; dpkg --configure -a", timeout=300)
+        check(state() == "installed" and (vm.run(MACHINE_DNS), vm.run(SERVICES)) == same, "once the cause is gone the installation finishes, and the machine is as before")
+
+        same = again()
+        vm.run("dpkg -i /root/cavevpn.deb", check=False, timeout=300)
+        until(lambda: vm.run("ls -A /run/systemd/system").strip() == "", "nothing holds unbound back", 180)
+        vm.run("apt-get install -y -q -f", timeout=600)
+        check(state() == "installed" and (vm.run(MACHINE_DNS), vm.run(SERVICES)) == same and not vm.ok("systemctl is-enabled -q unbound") and vm.run(held).strip() == "", "with the dependencies installed afterwards the machine ends in the same state")
+    finally:
+        docker("rm", "-f", vm.id, check=False)
+
+
 @test("T09 console")
 def console_without_anything(w: World) -> None:
     gw = w.lab.gw
@@ -967,7 +1114,7 @@ def main() -> int:
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "package_life", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "package_life", "untouched_ubuntu", "untouched_debian", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
         if i > last or o.names and name in skip and name not in o.names:
