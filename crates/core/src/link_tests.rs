@@ -515,15 +515,80 @@ async fn a_newer_protocol_is_read_only() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_person_is_told_so() {
+async fn a_refused_person_is_told_so_and_gets_in_later() {
     let mut b = Bench::new();
-    let mut a = b.agent().await;
-    let hello = a.next().await;
     let call = b.call("exits.list", json!({}));
-    settle().await;
-    a.refuse(&hello, 0, "PERMISSION_DENIED").await;
+    // The agent looks at who is there and reads no question.
+    let mut a = b.agent().await;
+    a.say(
+        json!({"schemaVersion":1,"requestId":"-","ok":false,"revision":0,
+        "error":{"schemaVersion":1,"reasonCode":"PERMISSION_DENIED","retryable":false}}),
+    )
+    .await;
     drop(a);
     assert_eq!(code(call.await.unwrap()), Code::PermissionDenied);
+    settle().await;
+    assert_eq!(b.seen.take(), ["link Connecting", "link Denied"]);
+
+    // The administrator restarts the agent, and nobody has to press anything.
+    let before = Instant::now();
+    let mut a = b.agent().await;
+    assert!(before.elapsed() <= Duration::from_secs(4));
+    a.greet("s", 1, 5).await;
+    settle().await;
+    assert_eq!(b.seen.take(), ["snapshot 1 Off", "link Ready"]);
+}
+
+/// Closing the channel and the reason for it arrive in any order.
+#[tokio::test(start_paused = true)]
+async fn the_reason_is_read_even_when_writing_fails_first() {
+    struct Closed(std::io::Cursor<Vec<u8>>);
+    impl tokio::io::AsyncRead for Closed {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            // Ready only when nobody can write any more, so writing fails first.
+            if self.0.position() == 0 && buf.filled().is_empty() {
+                self.0.set_position(1);
+                cx.waker().wake_by_ref();
+                return std::task::Poll::Pending;
+            }
+            Pin::new(&mut self.0).poll_read(cx, buf)
+        }
+    }
+    impl tokio::io::AsyncWrite for Closed {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &[u8],
+        ) -> std::task::Poll<io::Result<usize>> {
+            std::task::Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()))
+        }
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+    let line = r#" {"schemaVersion":1,"requestId":"-","ok":false,"revision":0,"error":{"schemaVersion":1,"reasonCode":"PERMISSION_DENIED","retryable":false}}"#;
+    let dial: Dial = Box::new(move || {
+        let bytes = format!("{line}\n").into_bytes();
+        Box::pin(async move { Ok(Box::new(Closed(std::io::Cursor::new(bytes))) as Channel) })
+    });
+    let seen = Arc::new(Seen::default());
+    let (_client, task) = Client::with_dial(dial, Timing::default(), true, seen.clone());
+    tokio::spawn(task);
+    settle().await;
+    assert_eq!(seen.take(), ["link Connecting", "link Denied"]);
 }
 
 #[tokio::test(start_paused = true)]

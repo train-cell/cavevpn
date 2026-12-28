@@ -88,6 +88,7 @@ pub fn own(lang: Lang, link: LinkState, snapshot: Option<&Snapshot>) -> (Text, A
         (LinkState::Ready, Some(s)) => lang.state(s.state),
         (LinkState::Incompatible, _) => lang.incompatible(),
         (LinkState::Unreachable, _) => lang.unreachable(),
+        (LinkState::Denied, _) => lang.denied(),
         _ => lang.connecting(),
     };
     let action = match snapshot {
@@ -143,6 +144,7 @@ pub(crate) mod tests {
             LinkState::Connecting,
             LinkState::Unreachable,
             LinkState::Incompatible,
+            LinkState::Denied,
         ] {
             assert_eq!(mark(link, Some(&s)), Mark::Unknown);
             let (text, action) = own(Lang::El, link, Some(&s));

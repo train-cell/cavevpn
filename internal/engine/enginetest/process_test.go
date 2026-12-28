@@ -531,7 +531,7 @@ func TestRecoverThroughTheRunningAgent(t *testing.T) {
 	a := m.app()
 	a.until("EXIT_ACTIVE")
 	c, out := m.console("en", nil)
-	if code := c.Doctor(context.Background()); code != rescue.Fine || !strings.Contains(out.String(), "Unbound 1.26.3, the one that comes with Cave VPN.\n") {
+	if code := c.Doctor(context.Background()); code != rescue.Fine || !strings.Contains(out.String(), "DNS program: Unbound 1.26.3. The Unbound that comes with Cave VPN is used.\n") {
 		t.Errorf("doctor says %d\n%s", code, out)
 	}
 	c, out = m.console("en", func(c *rescue.Console) { c.JSON = true })

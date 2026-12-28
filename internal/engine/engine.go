@@ -43,7 +43,7 @@ type Resolver interface {
 	Totals(ctx context.Context) (relay.Totals, bool)
 	Reserve() ([]netip.AddrPort, error)
 	Running() bool
-	Program(ctx context.Context) (resolver.Program, bool)
+	Program() resolver.Program
 	Changed() <-chan struct{}
 	Stop()
 }

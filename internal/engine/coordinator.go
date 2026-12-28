@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -80,6 +81,9 @@ func (c *coordinator) init(*Engine) {
 }
 
 func (e *Engine) run() {
+	// The first start of a new program can take seconds, because the system may
+	// check it. Asking now means that no connection has to wait for that.
+	e.o.Resolver.Program()
 	e.unfinishedPolicy()
 	e.recover()
 	e.bg(e.observe)
@@ -462,6 +466,16 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 				p.status = unknown
 			}
 			proofs[CheckExitIP] = p
+		}
+	}
+	// The address service was reached through the exit, so the families it saw
+	// are carried on there, for as long as its answer counts.
+	if proofs[CheckExitIP].fresh(e.mono()) {
+		for c, seen := range map[string]netip.Addr{CheckV4: m.seen.v4, CheckV6: m.seen.v6} {
+			if p, ok := proofs[c]; ok && p.detail == detailNoAnswer && seen.IsValid() {
+				p.detail = ""
+				proofs[c] = p
+			}
 		}
 	}
 	m.f.proofs = proofs

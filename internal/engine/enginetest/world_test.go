@@ -546,7 +546,7 @@ type fakeDNS struct {
 }
 
 func newDNS() *fakeDNS {
-	return &fakeDNS{changed: make(chan struct{}, 1), program: resolver.Program{Bundled: true, Version: "1.26.3"}}
+	return &fakeDNS{changed: make(chan struct{}, 1), program: resolver.Program{State: resolver.ProgramReady, Bundled: true, Version: "1.26.3"}}
 }
 
 func (d *fakeDNS) set(f func(d *fakeDNS)) { d.mu.Lock(); f(d); d.mu.Unlock() }
@@ -596,14 +596,10 @@ func (d *fakeDNS) Reserve() ([]netip.AddrPort, error) {
 	d.reserved = true
 	return []netip.AddrPort{netip.MustParseAddrPort("127.0.0.53:53")}, nil
 }
-func (d *fakeDNS) Running() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
-func (d *fakeDNS) Program(context.Context) (resolver.Program, bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.program, d.program != resolver.Program{}
-}
-func (d *fakeDNS) Changed() <-chan struct{} { return d.changed }
-func (d *fakeDNS) Stop()                    { d.mu.Lock(); d.running, d.reserved = false, false; d.mu.Unlock() }
+func (d *fakeDNS) Running() bool             { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
+func (d *fakeDNS) Program() resolver.Program { d.mu.Lock(); defer d.mu.Unlock(); return d.program }
+func (d *fakeDNS) Changed() <-chan struct{}  { return d.changed }
+func (d *fakeDNS) Stop()                     { d.mu.Lock(); d.running, d.reserved = false, false; d.mu.Unlock() }
 
 // dnsNow is a copy of what the resolver does at one moment.
 type dnsNow struct {

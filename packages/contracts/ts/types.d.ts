@@ -321,7 +321,8 @@ export interface ServiceStatus {
   storage: "ok" | "full" | "read-only";
   resolverProgram: {
     origin: "bundled" | "system";
-    version: string;
+    state: "ready" | "checking" | "broken";
+    version: string | null;
   } | null;
 }
 
