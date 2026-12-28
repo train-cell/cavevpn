@@ -111,6 +111,11 @@ const orders = {
     invoke("set_tray_text", {
       text: { state: "Page words", exit: "Server", action: "Page action", open: "Open", quit: "Quit" },
     }).then(() => report("text", "ok")),
+  // Words that were on their way when the state changed, and then nothing more.
+  "late-text": () =>
+    invoke("set_tray_text", {
+      text: { state: "External exit active", exit: "Server", action: "Page action", open: "Open", quit: "Quit" },
+    }).then(() => report("late-text", "ok")),
   freeze: () => {
     const until = Date.now() + 60_000;
     while (Date.now() < until);

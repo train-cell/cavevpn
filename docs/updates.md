@@ -51,6 +51,7 @@ One package holds the app, its service, the guard and a resolver.
 
 - **Who may use it.** Only the person who installed it with `sudo` or `pkexec`. A graphical installer often does not say who that is, and then nobody may. The app shows the line for an administrator, and works a few seconds after somebody has run it. Another person on the same computer needs that line too.
 - **Update.** An active connection comes back by itself. While the service restarts nothing leaves beside the tunnel. What the administrator switched off stays off.
+- **Going back.** `sudo apt install --allow-downgrades ./cave-vpn_OLDER_ARCH.deb` or `sudo dnf downgrade ./cave-vpn-OLDER.ARCH.rpm`. Exits and settings stay, and an active connection comes back.
 - **Removal.** The connection ends first and the network is given back, also when the service hangs or has crashed. If that is not possible, the removal stops and says what to do, because the program that can undo it would be gone.
 - **Settings** in `/var/lib/cavevpn` stay after a removal. `sudo apt purge cave-vpn` deletes them. On Fedora, delete the folder yourself.
 
