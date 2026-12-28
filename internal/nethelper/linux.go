@@ -643,11 +643,64 @@ var (
 	innerHop = netip.MustParseAddr("fe80::ca7e:2") // the namespace's side
 )
 
+// Missing looks for the parts that everything else hangs on. It asks the
+// kernel only and starts no program.
+func (l *Linux) Missing(v netstate.View) string {
+	stands := func(h *netlink.Handle, name string) bool {
+		link, err := h.LinkByName(name)
+		return err == nil && link.Attrs().Flags&net.FlagUp != 0
+	}
+	here := &netlink.Handle{}
+	for _, name := range []string{netstate.TunnelLink, netstate.ResolverLink} {
+		if !stands(here, name) {
+			return name
+		}
+	}
+	for _, p := range v.Policy.InUse() {
+		if p.Mode != netstate.ModeExit {
+			continue
+		}
+		slot := v.Exits[p.ExitID].Slot
+		if !stands(here, netstate.OuterLink(slot)) {
+			return netstate.OuterLink(slot)
+		}
+		ns, err := openNamespace(slot)
+		if err != nil {
+			return netstate.Namespace(slot)
+		}
+		h, err := netlink.NewHandleAt(ns)
+		ns.Close()
+		if err != nil {
+			return netstate.Namespace(slot)
+		}
+		ok := stands(h, netstate.ExitLink(slot)) && stands(h, netstate.InnerLink(slot))
+		h.Close()
+		if !ok {
+			return netstate.ExitLink(slot)
+		}
+	}
+	return ""
+}
+
 // exitPath builds one namespace. Its only door to the outside is the second
 // tunnel, so there is nothing to fall back to when that tunnel is down.
 func (l *Linux) exitPath(ctx context.Context, v netstate.View, e netstate.Exit) error {
 	if _, err := os.Stat(filepath.Join(nsDir, netstate.Namespace(e.Slot))); err != nil {
-		if err := systemctl(ctx, "start", fmt.Sprintf("cavevpn-netns@%d.service", e.Slot)); err != nil {
+		// When somebody removed the namespace, its resolvers still live in the
+		// old one and hold the other end of the link pair. They start again.
+		if old, err := netlink.LinkByName(netstate.OuterLink(e.Slot)); err == nil {
+			if err := netlink.LinkDel(old); err != nil {
+				return err
+			}
+		}
+		for _, p := range v.Policy.InUse() {
+			if p.Mode == netstate.ModeExit && p.ExitID == e.ID {
+				if err := removeFile(l.nsLink(p.Slot)); err != nil {
+					return err
+				}
+			}
+		}
+		if err := systemctl(ctx, "restart", fmt.Sprintf("cavevpn-netns@%d.service", e.Slot)); err != nil {
 			return err
 		}
 	}
