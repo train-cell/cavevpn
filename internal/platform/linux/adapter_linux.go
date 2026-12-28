@@ -346,6 +346,13 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 	if err := a.setGuard(ctx, p, f, rec, old...); err != nil {
 		return fail(err)
 	}
+	if p.Hold {
+		// Only here, not whenever the guard is set: Activate sets it again after a
+		// change of the exit, and would throw away the handshake it has just begun.
+		if err := a.dropStaged(); err != nil {
+			return fail(err)
+		}
+	}
 	return fail(a.setBootGuard(p.Strict, rec))
 }
 
@@ -399,11 +406,6 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec pl
 	}
 	if err := dropWaiting(); err != nil {
 		return err
-	}
-	if p.Hold {
-		if err := a.dropStaged(); err != nil {
-			return err
-		}
 	}
 	res.Written = writtenGuard(live)
 	return rec.Observed(res)
