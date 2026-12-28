@@ -1,0 +1,12 @@
+{
+  "name": "ads.example",
+  "decision": "blocked",
+  "category": "ads",
+  "matchedRule": "ads.example",
+  "listSource": "curated-permissive-ads-baseline",
+  "listVersion": "2026.12.28",
+  "exceptionId": null,
+  "policyRevision": 19,
+  "resolver": "local",
+  "reasonCodes": []
+}

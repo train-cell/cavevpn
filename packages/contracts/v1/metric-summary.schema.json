@@ -1,0 +1,202 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/metric-summary.schema.json",
+  "title": "MetricSummary",
+  "type": "object",
+  "required": [
+    "window",
+    "resolutionSeconds",
+    "historyEnabled",
+    "sessionStartedAt",
+    "lastSampleAt",
+    "series",
+    "latency",
+    "dns",
+    "events"
+  ],
+  "properties": {
+    "window": {
+      "enum": [
+        "session",
+        "24h",
+        "7d"
+      ]
+    },
+    "resolutionSeconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "historyEnabled": {
+      "type": "boolean"
+    },
+    "sessionStartedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "lastSampleAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "series": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "unit",
+          "labels",
+          "points",
+          "sampleCount",
+          "available",
+          "reasonCode"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "labels": {
+            "type": "object"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "at",
+                "value"
+              ],
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "value": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "sampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "reasonCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "latency": {
+      "type": "object",
+      "required": [
+        "p50Ms",
+        "p95Ms",
+        "sampleCount",
+        "enough"
+      ],
+      "properties": {
+        "p50Ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p95Ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enough": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dns": {
+      "type": "object",
+      "required": [
+        "queries",
+        "blocked",
+        "blockedRatio",
+        "available"
+      ],
+      "properties": {
+        "queries": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "blocked": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "blockedRatio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "at",
+          "code",
+          "params"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

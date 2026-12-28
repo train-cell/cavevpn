@@ -1,0 +1,20 @@
+{
+  "changeId": "chg-1",
+  "kind": "profile",
+  "draftHash": "example-hash",
+  "baseRevision": 19,
+  "lines": [
+    {
+      "path": "lanAccess",
+      "before": "false",
+      "after": "true",
+      "risk": "reduces-protection"
+    }
+  ],
+  "warnings": [
+    "LAN_ACCESS_OPENED"
+  ],
+  "affectedDevices": 1,
+  "expiresAt": "2026-12-29T10:15:00Z",
+  "needsConfirmation": true
+}

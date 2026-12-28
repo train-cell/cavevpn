@@ -5,6 +5,8 @@
   "revision": 19,
   "stage": "VERIFYING",
   "generation": 7,
+  "startedAt": "2026-12-29T10:00:00Z",
+  "finishedAt": null,
   "result": "pending",
   "reasonCode": null
 }

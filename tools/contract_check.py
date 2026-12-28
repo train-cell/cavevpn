@@ -13,6 +13,7 @@ Exit 0 when healthy.
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -38,8 +39,16 @@ BE03_COMMANDS = [
 ]
 
 
+SCHEMAS = {}
+
+
 def validate(inst, sch, path="$"):
     errs = []
+    if "$ref" in sch:
+        return validate(inst, SCHEMAS[sch["$ref"].replace(".schema.json", "")], path)
+    if "anyOf" in sch:
+        tries = [validate(inst, x, path) for x in sch["anyOf"]]
+        return [] if any(not t for t in tries) else min(tries, key=len)
     t = sch.get("type")
     if t:
         types = t if isinstance(t, list) else [t]
@@ -96,6 +105,9 @@ def main():
     schemas = {p.stem.replace(".schema", ""): json.loads(p.read_text(encoding="utf-8"))
                for p in sorted(V1.glob("*.schema.json"))}
 
+    SCHEMAS.clear()
+    SCHEMAS.update(schemas)
+
     # 1. Every schema must have a valid fixture
     for name, sch in schemas.items():
         fx = V1 / "fixtures" / f"{name}.json"
@@ -117,9 +129,14 @@ def main():
     for c in BE03_COMMANDS:
         if c not in cmds:
             errs.append(f"command {c}: missing from commands.json")
+    # Every command and event carries a typed schema and a matching example.
     for c, meta in cmds.items():
-        if meta["payload"] not in schemas and meta["payload"] != "object":
-            errs.append(f"command {c}: payload schema {meta['payload']} missing")
+        if meta["kind"] not in ("read", "mutate", "operation"):
+            errs.append(f"command {c}: unknown kind {meta['kind']!r}")
+        errs += validate(meta["example"]["request"], meta["request"], f"{c}.request")
+        errs += validate(meta["example"]["response"], meta["response"], f"{c}.response")
+    for e in man["events"]:
+        errs += validate(e["example"], e["data"], f"event {e['event']}")
 
     cmd_fx_path = V1 / "fixtures" / "commands-all.json"
     if not cmd_fx_path.exists():
@@ -128,8 +145,9 @@ def main():
         cmd_fixtures = json.loads(cmd_fx_path.read_text(encoding="utf-8"))
         seen_cmds = set()
         for i, env in enumerate(cmd_fixtures):
-            e_errs = validate(env, schemas["envelope"], f"commands-all[{i}]")
-            errs += e_errs
+            errs += validate(env, schemas["envelope"], f"commands-all[{i}]")
+            if env.get("command") in cmds:
+                errs += validate(env["payload"], cmds[env["command"]]["request"], f"commands-all[{i}].payload")
             if isinstance(env, dict) and "command" in env:
                 seen_cmds.add(env["command"])
         for c in BE03_COMMANDS:
@@ -154,6 +172,10 @@ def main():
         actual_ts_path = ROOT / "packages" / "contracts" / "ts" / "types.d.ts"
         if not actual_ts_path.exists() or actual_ts_path.read_text(encoding="utf-8") != expected_ts:
             errs.append("schema drift: packages/contracts/ts/types.d.ts out of sync (run tools/gen_types.py)")
+        if shutil.which("gofmt"):
+            expected_go = gen_types.gofmt(gen_types.render_go(V1))
+            if not gen_types.OUT_GO.exists() or gen_types.OUT_GO.read_text(encoding="utf-8") != expected_go:
+                errs.append("schema drift: internal/contracts/types_gen.go out of sync (run tools/gen_types.py)")
 
     if errs:
         print("CONTRACTS FAIL")

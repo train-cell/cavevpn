@@ -1,14 +1,24 @@
 {
-  "exitId": "exit-lab-01",
-  "label": "Lab Exit Frankfurt",
-  "locationId": "DE-FRA",
+  "exitId": "exit-example",
+  "label": "Ο server μου",
+  "kind": "own-server",
+  "locationId": "city-gr-athens",
   "locationKind": "declared",
   "transport": "wireguard",
-  "capabilities": ["ipv4", "ipv6", "filters", "dns"],
+  "families": [
+    "ipv4",
+    "ipv6"
+  ],
+  "providesDns": true,
   "enabled": true,
-  "health": "up",
-  "lastCheckedAt": "2026-12-28T10:00:00Z",
-  "rttMs": 14,
-  "publicIpVerified": false,
-  "costNote": "Self-hosted lab exit"
+  "favorite": true,
+  "health": "unknown",
+  "lastCheckedAt": null,
+  "rttMs": null,
+  "exitIpStatus": "not-configured",
+  "costNote": null,
+  "validUntil": null,
+  "usedByProfileIds": [
+    "prof-combined-01"
+  ]
 }

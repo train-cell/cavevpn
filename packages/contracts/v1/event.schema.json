@@ -3,16 +3,48 @@
   "$id": "https://cavevpn.local/contracts/v1/event.schema.json",
   "title": "StreamEvent",
   "type": "object",
-  "required": ["schemaVersion", "streamId", "sequence", "revision", "generation", "event", "data"],
+  "required": [
+    "schemaVersion",
+    "streamId",
+    "sequence",
+    "revision",
+    "generation",
+    "event",
+    "data"
+  ],
   "properties": {
-    "schemaVersion": {"const": 1},
-    "streamId": {"type": "string", "minLength": 1},
-    "sequence": {"type": "integer", "minimum": 0},
-    "revision": {"type": "integer", "minimum": 0},
-    "generation": {"type": "integer", "minimum": 0},
-    "event": {"type": "string", "pattern": "^[a-zA-Z]+(\\.[a-zA-Z]+)*$"},
-    "operationId": {"type": ["string", "null"]},
-    "data": {"type": "object"}
+    "schemaVersion": {
+      "const": 1
+    },
+    "streamId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event": {
+      "type": "string",
+      "pattern": "^[a-zA-Z]+(\\.[a-zA-Z]+)*$"
+    },
+    "operationId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "data": {
+      "type": "object"
+    }
   },
   "additionalProperties": false
 }

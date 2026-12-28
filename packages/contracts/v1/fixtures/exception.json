@@ -1,8 +1,10 @@
 {
-  "id": "exc-test-01",
-  "scope": "example-cdn.test",
-  "category": "ads",
-  "expiresAt": "2026-12-28T10:15:00Z",
-  "owner": "local-user",
-  "revision": 3
+  "id": "exc-1",
+  "domain": "example.com",
+  "includeSubdomains": true,
+  "categories": [
+    "ads"
+  ],
+  "createdAt": "2026-12-29T10:00:00Z",
+  "expiresAt": "2026-12-29T10:15:00Z"
 }

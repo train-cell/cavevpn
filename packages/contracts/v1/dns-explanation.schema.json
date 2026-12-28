@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/dns-explanation.schema.json",
+  "title": "DnsExplanation",
+  "type": "object",
+  "required": [
+    "name",
+    "decision",
+    "category",
+    "matchedRule",
+    "listSource",
+    "listVersion",
+    "exceptionId",
+    "policyRevision",
+    "resolver",
+    "reasonCodes"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decision": {
+      "enum": [
+        "blocked",
+        "allowed",
+        "unknown"
+      ]
+    },
+    "category": {
+      "enum": [
+        "ads",
+        "trackers",
+        "phishing",
+        "malware",
+        "personal",
+        null
+      ]
+    },
+    "matchedRule": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "listSource": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "listVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "exceptionId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "policyRevision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "resolver": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reasonCodes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "additionalProperties": false
+}

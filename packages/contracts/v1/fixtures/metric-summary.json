@@ -1,0 +1,43 @@
+{
+  "window": "session",
+  "resolutionSeconds": 5,
+  "historyEnabled": false,
+  "sessionStartedAt": "2026-12-29T10:00:00Z",
+  "lastSampleAt": "2026-12-29T10:00:00Z",
+  "series": [
+    {
+      "name": "vpn_transfer_bytes_total",
+      "unit": "bytes",
+      "labels": {
+        "direction": "rx",
+        "leg": "local"
+      },
+      "points": [
+        {
+          "at": "2026-12-29T10:00:00Z",
+          "value": 1024
+        },
+        {
+          "at": "2026-12-29T10:00:05Z",
+          "value": null
+        }
+      ],
+      "sampleCount": 1,
+      "available": true,
+      "reasonCode": null
+    }
+  ],
+  "latency": {
+    "p50Ms": null,
+    "p95Ms": null,
+    "sampleCount": 0,
+    "enough": false
+  },
+  "dns": {
+    "queries": null,
+    "blocked": null,
+    "blockedRatio": null,
+    "available": false
+  },
+  "events": []
+}

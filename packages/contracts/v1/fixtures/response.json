@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "requestId": "req-test-0007",
+  "ok": false,
+  "revision": 19,
+  "error": {
+    "schemaVersion": 1,
+    "reasonCode": "STALE_REVISION",
+    "safeParams": {
+      "currentRevision": 19
+    },
+    "retryable": true,
+    "nextAction": "refresh"
+  }
+}

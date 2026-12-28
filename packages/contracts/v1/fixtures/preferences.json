@@ -1,0 +1,15 @@
+{
+  "language": "system",
+  "theme": "system",
+  "reducedMotion": "system",
+  "launchAtLogin": false,
+  "closeToTray": true,
+  "historyEnabled": false,
+  "updateChecks": false,
+  "auditLog": true,
+  "homeLocationId": null,
+  "resolverId": null,
+  "exitIpVerifierUrl": null,
+  "onboardingDone": false,
+  "notifications": true
+}

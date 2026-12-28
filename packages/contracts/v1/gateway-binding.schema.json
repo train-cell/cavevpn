@@ -3,15 +3,64 @@
   "$id": "https://cavevpn.local/contracts/v1/gateway-binding.schema.json",
   "title": "GatewayBinding",
   "type": "object",
-  "required": ["deviceId", "publicKey", "status"],
+  "required": [
+    "gatewayId",
+    "label",
+    "status",
+    "gatewayFingerprint",
+    "devicePublicKey",
+    "deviceFingerprint",
+    "peerAddresses",
+    "expiresAt",
+    "group"
+  ],
   "properties": {
-    "deviceId": {"type": "string"},
-    "publicKey": {"type": "string"},
-    "peerAddress": {"type": ["string", "null"]},
-    "group": {"type": ["string", "null"]},
-    "status": {"enum": ["pending", "active", "revoked", "expired"]},
-    "expiresAt": {"type": ["string", "null"]},
-    "fingerprint": {"type": ["string", "null"]}
+    "gatewayId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "label": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "active",
+        "revoked",
+        "expired"
+      ]
+    },
+    "gatewayFingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "devicePublicKey": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deviceFingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "peerAddresses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "expiresAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "group": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
   },
   "additionalProperties": false
 }

@@ -1,0 +1,11 @@
+{
+  "agentVersion": "0.1.0",
+  "schemaVersion": 1,
+  "platform": "lab",
+  "startedAt": "2026-12-29T10:00:00Z",
+  "installedForUser": true,
+  "managedByOther": false,
+  "resolver": "stopped",
+  "secretStore": "ready",
+  "storage": "ok"
+}

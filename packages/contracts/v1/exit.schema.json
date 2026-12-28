@@ -3,20 +3,123 @@
   "$id": "https://cavevpn.local/contracts/v1/exit.schema.json",
   "title": "Exit",
   "type": "object",
-  "required": ["exitId", "label", "locationId", "transport", "enabled"],
+  "required": [
+    "exitId",
+    "label",
+    "kind",
+    "locationId",
+    "locationKind",
+    "transport",
+    "families",
+    "providesDns",
+    "enabled",
+    "favorite",
+    "health",
+    "lastCheckedAt",
+    "rttMs",
+    "exitIpStatus"
+  ],
   "properties": {
-    "exitId": {"type": "string", "minLength": 1},
-    "label": {"type": "string"},
-    "locationId": {"type": "string"},
-    "locationKind": {"enum": ["physical", "declared", "unknown"]},
-    "transport": {"enum": ["wireguard"]},
-    "capabilities": {"type": "array", "items": {"enum": ["ipv4", "ipv6", "filters", "dns"]}},
-    "enabled": {"type": "boolean"},
-    "health": {"enum": ["up", "down", "unknown"]},
-    "lastCheckedAt": {"type": ["string", "null"]},
-    "rttMs": {"type": ["integer", "null"]},
-    "publicIpVerified": {"type": "boolean"},
-    "costNote": {"type": ["string", "null"]}
+    "exitId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "wireguard-profile",
+        "own-server",
+        "home-gateway"
+      ]
+    },
+    "locationId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "locationKind": {
+      "enum": [
+        "physical",
+        "declared",
+        "unknown"
+      ]
+    },
+    "transport": {
+      "enum": [
+        "wireguard"
+      ]
+    },
+    "families": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "ipv4",
+          "ipv6"
+        ]
+      }
+    },
+    "providesDns": {
+      "type": "boolean"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "favorite": {
+      "type": "boolean"
+    },
+    "health": {
+      "enum": [
+        "up",
+        "down",
+        "unknown"
+      ]
+    },
+    "lastCheckedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "rttMs": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "exitIpStatus": {
+      "enum": [
+        "not-configured",
+        "verified",
+        "observed",
+        "stale",
+        "mismatch"
+      ]
+    },
+    "costNote": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "validUntil": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "usedByProfileIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
   },
   "additionalProperties": false
 }

@@ -1,9 +1,13 @@
 {
-  "deviceId": "dev-laptop-01",
-  "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-  "peerAddress": "10.77.100.2/32",
-  "group": "home",
-  "status": "active",
-  "expiresAt": null,
-  "fingerprint": "sha256:0123456789abcdef0123456789abcdef"
+  "gatewayId": "gw-1",
+  "label": "Σπίτι",
+  "status": "pending",
+  "gatewayFingerprint": "AA11-BB22-CC33",
+  "devicePublicKey": "synthetic-public-key",
+  "deviceFingerprint": "DD44-EE55-FF66",
+  "peerAddresses": [
+    "10.77.100.2"
+  ],
+  "expiresAt": "2026-12-29T10:15:00Z",
+  "group": null
 }

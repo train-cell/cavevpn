@@ -1,8 +1,11 @@
 {
   "channel": "app",
   "currentVersion": "0.1.0",
-  "state": "idle",
+  "state": "disabled",
   "availableVersion": null,
   "signatureOk": null,
-  "reason": null
+  "reasonCode": null,
+  "sourceUrl": null,
+  "lastCheckedAt": null,
+  "requiresDisconnect": false
 }

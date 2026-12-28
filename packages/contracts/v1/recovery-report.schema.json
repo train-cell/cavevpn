@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/recovery-report.schema.json",
+  "title": "RecoveryReport",
+  "type": "object",
+  "required": [
+    "needed",
+    "pendingOperations",
+    "ownedResources",
+    "conflicts",
+    "guardActive"
+  ],
+  "properties": {
+    "needed": {
+      "type": "boolean"
+    },
+    "pendingOperations": {
+      "type": "array",
+      "items": {
+        "$ref": "operation.schema.json"
+      }
+    },
+    "ownedResources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "recommendedAction"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "interface",
+              "route",
+              "rule",
+              "dns",
+              "firewall",
+              "process",
+              "file"
+            ]
+          },
+          "state": {
+            "enum": [
+              "owned",
+              "changed-by-other",
+              "missing"
+            ]
+          },
+          "recommendedAction": {
+            "enum": [
+              "restore",
+              "keep",
+              "ask"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "guardActive": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

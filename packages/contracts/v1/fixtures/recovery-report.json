@@ -1,0 +1,14 @@
+{
+  "needed": true,
+  "pendingOperations": [],
+  "ownedResources": [
+    {
+      "id": "nft-table-inet-cavevpn",
+      "kind": "firewall",
+      "state": "owned",
+      "recommendedAction": "restore"
+    }
+  ],
+  "conflicts": [],
+  "guardActive": true
+}

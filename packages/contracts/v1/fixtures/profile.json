@@ -3,9 +3,21 @@
   "displayName": "Συνδυασμένη προστασία",
   "routingMode": "GATEWAY_EXIT",
   "dnsPolicy": "gateway",
-  "failureMode": "block",
-  "preferredExitId": "exit-lab-01",
+  "failureMode": "strict",
+  "preferredExitId": "exit-example",
+  "allowedExitIds": [
+    "exit-example"
+  ],
   "lanAccess": false,
   "preset": "combined",
-  "revision": 2
+  "revision": 3,
+  "autoConnect": {
+    "onLogin": false,
+    "onUntrustedWifi": false,
+    "trustedNetworkIds": [],
+    "onlyOnAcPower": false
+  },
+  "blockWithoutExitIp": false,
+  "gatewayId": null,
+  "managed": false
 }

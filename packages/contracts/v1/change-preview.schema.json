@@ -1,0 +1,99 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/change-preview.schema.json",
+  "title": "ChangePreview",
+  "type": "object",
+  "required": [
+    "changeId",
+    "kind",
+    "draftHash",
+    "baseRevision",
+    "lines",
+    "warnings",
+    "affectedDevices",
+    "expiresAt",
+    "needsConfirmation"
+  ],
+  "properties": {
+    "changeId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "profile",
+        "firewall-rule",
+        "filters",
+        "resolver",
+        "exit"
+      ]
+    },
+    "draftHash": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baseRevision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "before",
+          "after",
+          "risk"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "risk": {
+            "enum": [
+              "none",
+              "reduces-protection",
+              "interrupts-traffic"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "affectedDevices": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "needsConfirmation": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}
