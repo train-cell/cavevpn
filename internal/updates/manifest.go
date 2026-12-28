@@ -16,6 +16,7 @@ const (
 	KeyMissing      = "SIGNING_KEY_MISSING" // this build has no public key, so nothing could be checked
 	ConsentRequired = "CONSENT_REQUIRED"    // the person did not turn update checks on
 	NotManagedHere  = "NOT_MANAGED_HERE"    // the system's package manager installed this part
+	VersionUnknown  = "VERSION_UNKNOWN"     // this build does not say which version it is
 	Unreachable     = "SOURCE_UNREACHABLE"
 	BadSignature    = "SIGNATURE_INVALID"
 	BadManifest     = "MANIFEST_INVALID"
@@ -127,6 +128,10 @@ func (m *Manifest) fits(channel, current, highest string, protocol int, now time
 	digest, err := hex.DecodeString(m.SHA256)
 	if err != nil || len(digest) != 32 || m.Size <= 0 || m.Size > mostPackage || !plainName(m.File) {
 		return BadManifest
+	}
+	// Next to an unknown version every old one looks new.
+	if !released(current) {
+		return VersionUnknown
 	}
 	if m.Expires.IsZero() || !now.Before(m.Expires) {
 		return Expired

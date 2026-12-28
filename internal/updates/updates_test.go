@@ -481,20 +481,21 @@ func TestPackagesThatMustNotPass(t *testing.T) {
 		change func(*Manifest)
 		want   string
 	}{
-		"checksum":       {good("1.1.0"), func(m *Manifest) { m.SHA256 = strings.Repeat("0", 64) }, Damaged},
-		"longer":         {good("1.1.0"), func(m *Manifest) { m.Size -= 5 }, Damaged},
-		"shorter":        {good("1.1.0"), func(m *Manifest) { m.Size += 5 }, Damaged},
-		"no archive":     {[]byte("hello"), nil, Unsafe},
-		"empty":          {archive(), nil, Unsafe},
-		"leaves its box": {archive(entry{name: "../outside", body: "x"}), nil, Unsafe},
-		"absolute":       {archive(entry{name: "/tmp/outside", body: "x"}), nil, Unsafe},
-		"drive letter":   {archive(entry{name: "C:evil", body: "x"}), nil, Unsafe},
-		"link":           {archive(entry{name: "a", kind: tar.TypeSymlink, link: "/etc"}, entry{name: "a/b", body: "x"}), nil, Unsafe},
-		"hard link":      {archive(entry{name: "a", kind: tar.TypeLink, link: "/etc/passwd"}), nil, Unsafe},
-		"device":         {archive(entry{name: "a", kind: tar.TypeChar}), nil, Unsafe},
-		"twice":          {archive(entry{name: "a", body: "x"}, entry{name: "a", body: "y"}), nil, Unsafe},
-		"cut off":        {good("1.1.0")[:60], nil, Unsafe},
-		"does not start": {good("broken"), nil, CheckFailed},
+		"checksum":         {good("1.1.0"), func(m *Manifest) { m.SHA256 = strings.Repeat("0", 64) }, Damaged},
+		"longer":           {good("1.1.0"), func(m *Manifest) { m.Size -= 5 }, Damaged},
+		"shorter":          {good("1.1.0"), func(m *Manifest) { m.Size += 5 }, Damaged},
+		"no archive":       {[]byte("hello"), nil, Unsafe},
+		"empty":            {archive(), nil, Unsafe},
+		"leaves its box":   {archive(entry{name: "../outside", body: "x"}), nil, Unsafe},
+		"absolute":         {archive(entry{name: "/tmp/outside", body: "x"}), nil, Unsafe},
+		"drive letter":     {archive(entry{name: "C:evil", body: "x"}), nil, Unsafe},
+		"link":             {archive(entry{name: "a", kind: tar.TypeSymlink, link: "/etc"}, entry{name: "a/b", body: "x"}), nil, Unsafe},
+		"hard link":        {archive(entry{name: "a", kind: tar.TypeLink, link: "/etc/passwd"}), nil, Unsafe},
+		"device":           {archive(entry{name: "a", kind: tar.TypeChar}), nil, Unsafe},
+		"twice":            {archive(entry{name: "a", body: "x"}, entry{name: "a", body: "y"}), nil, Unsafe},
+		"cut off":          {good("1.1.0")[:60], nil, Unsafe},
+		"names its origin": {archive(entry{name: "program", body: "1.1.0"}, entry{name: originFile, body: "x"}), nil, Unsafe},
+		"does not start":   {good("broken"), nil, CheckFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLab(t)
@@ -510,6 +511,109 @@ func TestPackagesThatMustNotPass(t *testing.T) {
 			}
 			if s := m.status("service"); reasonOf(s) != c.want {
 				t.Fatalf("status %+v", s)
+			}
+		})
+	}
+}
+
+// Between the check of an offer and its download the person can pick another
+// signed file. What was agreed to is installed, and the other one waits.
+func TestAnotherOfferDoesNotChangeWhatIsInstalled(t *testing.T) {
+	l := newLab(t)
+	l.publish("atlas", "1.2.0", good("1.2.0"), nil)
+	path := filepath.Join(l.site.folder, "stable", "atlas", platformOf("atlas")+".json")
+	l.draft, _ = os.ReadFile(path)
+	l.publish("atlas", "1.1.0", good("1.1.0"), nil)
+	o := l.options("atlas", l.part(false))
+	var m *Module
+	o.step = func(place string) {
+		if place != "chosen" {
+			return
+		}
+		if s, fail := l.ask(m, "updates.verify", map[string]any{"channel": "atlas", "packageHandle": "picked"}); fail != nil || *s.AvailableVersion != "1.2.0" {
+			t.Errorf("the other offer did not arrive: %+v %v", s, fail)
+		}
+	}
+	m = l.start(o)
+	l.check(m, "atlas")
+	if fail := l.install(m, "atlas", "1.1.0", false); fail != nil {
+		t.Fatal(why(fail))
+	}
+	if l.running() != "1.1.0" || slices.Contains(l.installed(), "1.2.0") {
+		t.Fatalf("running %s, installed %v", l.running(), l.installed())
+	}
+	m.Stop()
+	for range 2 { // now, and after a restart
+		if s := m.status("atlas"); s.AvailableVersion == nil || *s.AvailableVersion != "1.2.0" {
+			t.Fatalf("the newer offer is gone: %+v", s)
+		}
+		m = l.start(l.options("atlas", l.part(false)))
+		m.Stop()
+	}
+}
+
+// A folder that has the right name counts only if it came from the package
+// that is on offer.
+func TestAFolderFromAnotherPackageIsNotUsed(t *testing.T) {
+	for name, origin := range map[string]string{"no origin": "", "another origin": strings.Repeat("0", 64)} {
+		t.Run(name, func(t *testing.T) {
+			l := newLab(t)
+			folder := filepath.Join(l.root, "versions", "1.1.0")
+			l.publish("service", "1.1.0", good("1.1.0"), nil)
+			m := l.start(l.options("service", l.part(true)))
+			defer m.Stop()
+			must(t, os.Mkdir(folder, 0o755))
+			must(t, os.WriteFile(filepath.Join(folder, "program"), []byte("something else"), 0o755))
+			if origin != "" {
+				must(t, os.WriteFile(filepath.Join(folder, originFile), []byte(origin), 0o644))
+			}
+			if s := l.check(m, "service"); s.State != "available" {
+				t.Fatalf("it counts as checked: %+v", s)
+			}
+			if fail := l.install(m, "service", "1.1.0", false); fail != nil || l.running() != "1.1.0" {
+				t.Fatalf("running %q, %v", l.running(), why(fail))
+			}
+		})
+	}
+}
+
+func TestAPreparedVersionIsDownloadedOnce(t *testing.T) {
+	l := newLab(t)
+	l.publish("service", "1.1.0", good("1.1.0"), nil)
+	m := l.start(l.options("service", l.part(true)))
+	defer m.Stop()
+	l.check(m, "service")
+	if s, fail := l.ask(m, "updates.verify", map[string]any{"channel": "service"}); fail != nil || s.State != "ready" {
+		t.Fatalf("%+v %v", s, why(fail))
+	}
+	before := l.site.requests()
+	if fail := l.install(m, "service", "1.1.0", false); fail != nil || l.running() != "1.1.0" || l.site.requests() != before {
+		t.Fatalf("running %s, %d more requests, %v", l.running(), l.site.requests()-before, why(fail))
+	}
+}
+
+// Next to an unknown version every old and still signed one looks new.
+func TestABuildWithoutAVersionTakesNoUpdates(t *testing.T) {
+	for _, version := range []string{"0.0.0-dev", "0.0.0", "", "unknown"} {
+		t.Run(version, func(t *testing.T) {
+			l := newLab(t)
+			l.publish("service", "1.1.0", good("1.1.0"), nil)
+			l.draft, _ = os.ReadFile(filepath.Join(l.site.folder, "stable", "service", Platform()+".json"))
+			part := l.part(true)
+			part.Version = version
+			m := l.start(l.options("service", part))
+			defer m.Stop()
+			if s := l.check(m, "service"); s.State != "disabled" || reasonOf(s) != VersionUnknown || s.AvailableVersion != nil {
+				t.Fatalf("%+v", s)
+			}
+			if _, fail := l.ask(m, "updates.verify", map[string]any{"channel": "service", "packageHandle": "picked"}); why(fail) != "UPDATE_REJECTED "+VersionUnknown {
+				t.Fatalf("a picked file: %v", why(fail))
+			}
+			if fail := l.install(m, "service", "1.1.0", false); why(fail) != "UPDATE_REJECTED "+VersionUnknown {
+				t.Fatalf("installing: %v", why(fail))
+			}
+			if l.site.requests() != 0 || l.running() != "1.0.0" {
+				t.Fatalf("%d requests, running %s", l.site.requests(), l.running())
 			}
 		})
 	}
