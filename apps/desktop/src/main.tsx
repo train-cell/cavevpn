@@ -1,21 +1,23 @@
-// Local Inter Greek + Latin font weights (OFL-1.1, zero CDN requests)
-import "@fontsource/inter/greek-400.css";
-import "@fontsource/inter/greek-500.css";
-import "@fontsource/inter/greek-600.css";
-import "@fontsource/inter/latin-400.css";
-import "@fontsource/inter/latin-500.css";
-import "@fontsource/inter/latin-600.css";
-import "./styles.css";
-
-import React from "react";
+import "@cavevpn/ui/styles.css";
+import "./styles/fonts.css";
+import "./styles/app.css";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { start } from "#start";
+import { AppContext, type App } from "./app";
+import { Actions } from "./state/actions";
+import { createAgent } from "./state/agent";
+import { createUi } from "./state/ui";
+import { AppShell } from "./shell/AppShell";
 
-const rootEl = document.getElementById("root");
-if (rootEl) {
-  createRoot(rootEl).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>
-  );
-}
+const { bridge, Banner } = start();
+const agent = createAgent(bridge);
+const app: App = { agent, ui: createUi(), actions: new Actions(agent) };
+agent.start();
+
+const root = document.getElementById("root");
+if (!root) throw new Error("no root element");
+createRoot(root).render(
+  <AppContext value={app}>
+    <AppShell banner={Banner ? <Banner /> : null} />
+  </AppContext>,
+);

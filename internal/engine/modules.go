@@ -28,8 +28,17 @@ type feed struct {
 
 const feedLength = 256
 
-// addModule registers the commands of a module. Two owners for one command are
-// a mistake in the program, so it does not start.
+// Add registers the commands of modules before Start. Two owners for one command
+// are a mistake in the program, so it does not start.
+func (e *Engine) Add(ms ...agentapi.Module) error {
+	for _, m := range ms {
+		if err := e.addModule(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (e *Engine) addModule(m agentapi.Module) error {
 	f := &feed{m: m, handlers: m.Handlers(), queue: make(chan func(), feedLength), quit: make(chan struct{})}
 	for name := range f.handlers {
@@ -154,6 +163,7 @@ func (h host) Preferences() contracts.Preferences {
 
 func (h host) Now() time.Time      { return h.e.now() }
 func (h host) Mono() time.Duration { return h.e.mono() }
+func (h host) Recheck()            { h.e.pathInQuestion() }
 func (h host) Watched() bool       { return h.e.hub.Watched() }
 
 // DataDir is a directory of the module's own, so two modules cannot collide.

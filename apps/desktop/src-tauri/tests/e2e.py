@@ -13,174 +13,17 @@ Nothing outside a temporary home folder is touched.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-LINUX = sys.platform.startswith("linux")
-APP, AGENT = (os.path.abspath(p) for p in sys.argv[1:3])
+from stage import AGENT, APP, LINUX, Program, Stage, home_folder
+
 RELEASED = "--released" in sys.argv
 ONLY = sys.argv[4] if len(sys.argv) > 4 else ""
 SYSTEM_ADDRESS = "/run/cavevpn/agent.sock"
-
-
-class Program:
-    """A process that prints lines of JSON and takes orders."""
-
-    def __init__(self, *command, env=None):
-        self.lines = []
-        self.process = subprocess.Popen(
-            command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
-        )
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self):
-        for line in self.process.stdout:
-            self.lines.append(json.loads(line))
-
-    def order(self, text):
-        self.process.stdin.write(text + "\n")
-        self.process.stdin.flush()
-
-    def wait(self, wanted, seconds=8.0, since=0):
-        """The first line for which `wanted` gives something."""
-        end = time.time() + seconds
-        while time.time() < end:
-            for line in self.lines[since:]:
-                found = wanted(line)
-                if found is not None:
-                    return found
-            time.sleep(0.02)
-        return None
-
-    def stop(self):
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-
-
-class Stage:
-    def __init__(self, state="OFF", arguments=(), home=None, tray=True, agent=True, env=None, user=None, address=None):
-        self.folder = tempfile.TemporaryDirectory(prefix="cavevpn-")
-        root = Path(self.folder.name)
-        self.home = Path(home or root / "home")
-        self.home.mkdir(exist_ok=True)
-        self.address = address or str(root / "a.sock")
-        self.user = user
-        self.state = state
-        self.count = 0
-        self.desktop = None
-        if LINUX:
-            flags = [] if tray else ["--no-tray"]
-            self.desktop = Program(sys.executable, str(HERE / "desktop_services.py"), *flags)
-            assert self.desktop.wait(lambda l: l.get("ready")), "the desktop stand-in started"
-        self.agent = None
-        if agent:
-            self.start_agent()
-        self.env = {
-            **os.environ,
-            "HOME": str(self.home),
-            "CFFIXED_USER_HOME": str(self.home),
-            "CAVEVPN_AGENT_SOCKET": self.address,
-            "CAVEVPN_TIMING": "1",
-            **(env or {}),
-        }
-        self.env.pop("XDG_CONFIG_HOME", None)
-        self.errors = []
-        self.app = subprocess.Popen(
-            [APP, *arguments], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
-        )
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self):
-        for line in self.app.stderr:
-            self.errors.append(line.strip())
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        for program in (self.agent, self.desktop):
-            if program:
-                program.stop()
-        if self.app.poll() is None:
-            self.app.terminate()
-            try:
-                self.app.wait(5)
-            except subprocess.TimeoutExpired:
-                self.app.kill()
-                self.app.wait()
-        self.folder.cleanup()
-
-    def start_agent(self):
-        user = ["setpriv", "--reuid", self.user, "--clear-groups"] if self.user else []
-        self.agent = Program(*user, AGENT, self.address, self.state)
-        assert self.agent.wait(lambda l: l.get("ready")), "the test agent started"
-
-    @property
-    def mark(self):
-        return len(self.agent.lines)
-
-    def said(self, key, seconds=8.0, since=0):
-        """What the page reported under a name."""
-
-        def wanted(line):
-            text = line.get("probe", "")
-            return text[len(key) + 1 :] if text.startswith(key + "=") else None
-
-        return self.agent.wait(wanted, seconds, since)
-
-    def all_said(self, key, since=0):
-        texts = [l["probe"] for l in self.agent.lines[since:] if "probe" in l]
-        return [t[len(key) + 1 :] for t in texts if t.startswith(key + "=")]
-
-    def page(self, order, key=None, seconds=8.0):
-        since = self.mark
-        self.count += 1
-        self.agent.order(f"order {order}#{self.count}")
-        return self.said(key or order, seconds, since) if key != "" else None
-
-    def requests(self, command, since=0):
-        return [l for l in self.agent.lines[since:] if l.get("request") == command]
-
-    def up(self):
-        assert self.said("started", 60) is not None, f"the page started, app says {self.errors}"
-        return self
-
-    def tray(self):
-        since = len(self.desktop.lines)
-        self.desktop.order("tray")
-        found = self.desktop.wait(lambda l: l if "tray" in l or "error" in l else None, 5, since)
-        return found if found and "tray" in found else {"tray": ["", ""], "icon": None}
-
-    def window(self):
-        """The visible window with the app's title, on Linux."""
-        found = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", "^Cave VPN$"], capture_output=True, text=True
-        )
-        return found.stdout.split()[:1]
-
-    def until(self, check, seconds=8.0):
-        end = time.time() + seconds
-        while time.time() < end:
-            if check():
-                return True
-            time.sleep(0.05)
-        return False
-
-    def ended(self, seconds=8.0):
-        try:
-            return self.app.wait(seconds)
-        except subprocess.TimeoutExpired:
-            return None
 
 
 def key(*keys):
@@ -214,14 +57,15 @@ def a_late_page_gets_the_full_state_first():
 
 
 def without_an_agent_the_last_state_is_shown_without_proof():
-    with tempfile.TemporaryDirectory() as home:
+    with home_folder() as home:
         with Stage("EXIT_ACTIVE", home=home) as s:
             s.up()
-            assert s.said("state")
+            assert s.said("state"), "the page saw the state"
             if not LINUX:
                 return "only on Linux: this system gives no way to quit cleanly from here"
             quit_from_tray(s)
-            assert s.ended() == 0
+            code = s.ended()
+            assert code == 0, f"it ended with {code}"
         with Stage("OFF", home=home, agent=False) as s:
             time.sleep(3)
             s.start_agent()
@@ -229,7 +73,8 @@ def without_an_agent_the_last_state_is_shown_without_proof():
             assert s.until(lambda: len(s.all_said("state")) >= 2), s.all_said("state")
             first, *_, last = s.all_said("state")
             assert first == "EXIT_ACTIVE/last-known/0/0" and last.startswith("OFF/"), s.all_said("state")
-            assert s.all_said("link")[0] in ("connecting", "unreachable") and s.all_said("link")[-1] == "ready"
+            assert s.until(lambda: s.all_said("link")[-1:] == ["ready"]), s.all_said("link")
+            assert s.all_said("link")[0] in ("connecting", "unreachable"), s.all_said("link")
 
 
 def a_lost_answer_never_repeats_the_change():
@@ -356,6 +201,60 @@ def the_tray_follows_the_agent_without_waiting_for_the_page():
         assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
 
 
+def without_the_agent_nothing_ever_claims_protection():
+    """Killed or frozen in the middle of an active connection, then an app that
+    starts again after a clean end and after a crash."""
+    notes = []
+    with home_folder() as home:
+        for blow, limit in ((signal.SIGKILL, 1.0), (signal.SIGSTOP, 6.0)):
+            with Stage("EXIT_ACTIVE", home=home) as s:
+                s.up()
+                assert s.until(lambda: s.tray()["tray"][0] == "External exit active"), s.tray()
+                active = s.tray()
+                begin = time.time()
+                s.agent.process.send_signal(blow)
+                assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
+                time.sleep(3)
+                changes = s.tray_history(begin)
+                took = changes[0][0] - begin
+                assert took < limit, f"the tray claimed protection for {took:.1f} s after {blow.name}"
+                claims = [c for _, c in changes if c["icon"] == active["icon"] or "External exit active" in str(c)]
+                assert not claims, claims
+                notes.append(f"{blow.name} seen after {took * 1000:.0f} ms")
+                if blow == signal.SIGSTOP:
+                    s.agent.process.send_signal(signal.SIGCONT)
+                    s.agent.stop()
+                # What the page saw meanwhile comes out once an agent answers.
+                s.state = "OFF"
+                s.start_agent()
+                assert s.until(lambda: any(t.startswith("OFF/") for t in s.all_said("state")), 15), s.all_said("state")
+                assert not [t for t in s.all_said("state") if not t.startswith("OFF/")], s.all_said("state")
+                assert {"connecting", "unreachable"} & set(s.all_said("link")), s.all_said("link")
+        for end in ("quit", "crash"):
+            with Stage("EXIT_ACTIVE", home=home) as s:
+                s.up()
+                assert s.until(lambda: s.tray()["tray"][0] == "External exit active"), s.tray()
+                s.agent.process.kill()
+                if end == "crash":
+                    s.app.kill()
+                else:
+                    quit_from_tray(s)
+                assert s.ended() is not None
+            with Stage(home=home, agent=False) as s:
+                assert s.until(s.window)
+                time.sleep(3)
+                shown = s.tray_history()
+                assert shown and not [c for _, c in shown if c["icon"] == active["icon"]], shown
+                assert {c["tray"][0] for _, c in shown} == {"Current protection can't be confirmed"}, shown
+                s.state = "OFF"
+                s.start_agent()
+                s.up()
+                assert s.until(lambda: s.all_said("state")[-1:] and s.all_said("state")[-1].startswith("OFF/"))
+                early = [t for t in s.all_said("state") if not t.startswith("OFF/")]
+                assert all(t.endswith("/last-known/0/0") for t in early), early
+    return ", ".join(notes)
+
+
 def the_tray_can_stop_the_vpn_with_a_frozen_page():
     with Stage("EXIT_ACTIVE") as s:
         s.up()
@@ -393,6 +292,7 @@ def closing_hides_the_window_and_says_so_once():
     with Stage("EXIT_ACTIVE") as s:
         s.up()
         assert s.until(s.window)
+        assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
         dialog = lambda: subprocess.run(  # noqa: E731
             ["xdotool", "search", "--onlyvisible", "--name", "Closing the window"], capture_output=True, text=True
@@ -407,6 +307,7 @@ def closing_hides_the_window_and_says_so_once():
         s.desktop.order("click Open")
         assert s.until(s.window), "the window is back"
         time.sleep(0.5)
+        assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
         assert s.until(lambda: not s.window()) and not dialog(), "no second explanation"
 
@@ -415,6 +316,7 @@ def without_a_tray_closing_ends_only_the_app():
     with Stage("EXIT_ACTIVE", tray=False) as s:
         s.up()
         assert s.until(s.window)
+        assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
         time.sleep(1)
         key("Return")
@@ -428,6 +330,7 @@ def a_tray_that_disappears_does_not_hide_the_app():
         assert s.until(s.window)
         s.desktop.order("leave")
         time.sleep(0.3)
+        assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
         time.sleep(1)
         key("Return")
@@ -450,6 +353,7 @@ def a_page_hidden_for_long_gives_its_memory_back():
         assert s.until(s.window)
         web = lambda: subprocess.run(["pgrep", "-c", "WebKitWebProces"], capture_output=True, text=True).stdout.strip()  # noqa: E731
         assert web() != "0"
+        assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
         time.sleep(0.7)
         key("Return")
@@ -498,7 +402,7 @@ def a_picked_file_goes_to_the_agent_and_not_to_the_page():
 def a_released_app_only_listens_to_the_system():
     """The variable points at another agent, which must hear nothing."""
     os.makedirs(os.path.dirname(SYSTEM_ADDRESS), exist_ok=True)
-    with tempfile.TemporaryDirectory() as folder:
+    with home_folder() as folder:
         decoy_address = f"{folder}/decoy.sock"
         decoy = Program(AGENT, decoy_address, "OFF")
         assert decoy.wait(lambda l: l.get("ready"))
@@ -543,6 +447,7 @@ BOTH = [
 ]
 ONLY_LINUX = [
     the_tray_follows_the_agent_without_waiting_for_the_page,
+    without_the_agent_nothing_ever_claims_protection,
     the_tray_can_stop_the_vpn_with_a_frozen_page,
     one_failure_is_one_notification,
     closing_hides_the_window_and_says_so_once,

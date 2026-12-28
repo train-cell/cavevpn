@@ -7,6 +7,8 @@ mod commands;
 mod hub;
 mod menu;
 mod notify;
+#[cfg(all(target_os = "macos", feature = "dev-agent"))]
+mod picture;
 mod pump;
 mod surfaces;
 mod tray;
@@ -116,6 +118,8 @@ fn main() -> ExitCode {
             let tray = tray::create(handle).ok();
             surfaces::start(handle, tray);
             pump::start(handle);
+            #[cfg(all(target_os = "macos", feature = "dev-agent"))]
+            picture::when_asked(handle);
             if let Some(first) = first {
                 let handle = handle.clone();
                 tauri::async_runtime::spawn(first.listen(move |route| {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
 )
@@ -24,12 +25,13 @@ type Client struct {
 	mu     sync.Mutex
 	wait   map[string]chan contracts.ResponseFrame
 	err    error
+	done   chan struct{}
 	Events chan contracts.StreamEvent // closed when the connection ends
 }
 
 // NewClient starts reading from an open connection.
 func NewClient(nc net.Conn) *Client {
-	c := &Client{nc: nc, wait: map[string]chan contracts.ResponseFrame{}, Events: make(chan contracts.StreamEvent, 1024)}
+	c := &Client{nc: nc, wait: map[string]chan contracts.ResponseFrame{}, done: make(chan struct{}), Events: make(chan contracts.StreamEvent, 1024)}
 	go c.read()
 	return c
 }
@@ -84,6 +86,7 @@ func (c *Client) read() {
 		delete(c.wait, id)
 	}
 	c.mu.Unlock()
+	close(c.done)
 	close(c.Events)
 }
 
@@ -112,6 +115,11 @@ func (c *Client) Do(ctx context.Context, env contracts.Envelope) (contracts.Resp
 	c.wait[env.RequestID] = ch
 	c.mu.Unlock()
 	if _, err := c.nc.Write(append(b, '\n')); err != nil {
+		// The agent hung up. What it said before that is still to be read.
+		select {
+		case <-c.done:
+		case <-time.After(time.Second):
+		}
 		return contracts.ResponseFrame{}, c.failure(err)
 	}
 	select {

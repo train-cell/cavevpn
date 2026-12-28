@@ -63,6 +63,7 @@ type world struct {
 
 	pages   int
 	modules []agentapi.Module
+	tunnels agentapi.TunnelSource
 	eng     *engine.Engine
 	srv     *ipc.Server
 	line    *pipes
@@ -98,7 +99,7 @@ func (w *world) mono() time.Duration {
 func (w *world) options() engine.Options {
 	return engine.Options{
 		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: lists.Files, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
-		Users: []string{ann, bob}, Modules: w.modules,
+		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
 				return nil, &filters.Error{Reason: filters.ReasonUnreachable}
@@ -250,7 +251,11 @@ func (w *world) app(uid string) *app {
 	w.t.Helper()
 	here, there := net.Pipe()
 	w.line.in <- named{there, agentapi.Caller{UID: uid, PID: 1, Root: uid == "0"}}
-	a := &app{w: w, c: ipc.NewClient(here)}
+	return w.talk(here)
+}
+
+func (w *world) talk(c net.Conn) *app {
+	a := &app{w: w, c: ipc.NewClient(c)}
 	w.t.Cleanup(func() { a.c.Close() })
 	go func() {
 		last := int64(0)
