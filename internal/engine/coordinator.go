@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -28,9 +29,13 @@ type coordinator struct {
 	cur  *link   // what is up and proven
 	back *link   // where to return to when a change does not work
 	last *link   // the link our guard was made for
-	// guard is the plan the guard was given last. Checking it against another
-	// one would report a difference that is not there.
+	// guard is the plan the guard was given last, for as long as it has to stay
+	// in place. Checking it against another one would report a difference that is
+	// not there.
 	guard *platform.Plan
+	// theirs says that somebody else changed the guard. Then a person decides
+	// about it, and until then nobody touches it.
+	theirs bool
 
 	op      string // running operation
 	then    *hooks // what depends on how it ends
@@ -467,6 +472,16 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 			proofs[CheckExitIP] = p
 		}
 	}
+	// The address service was reached through the exit, so the families it saw
+	// are carried on there, for as long as its answer counts.
+	if proofs[CheckExitIP].fresh(e.mono()) {
+		for c, seen := range map[string]netip.Addr{CheckV4: m.seen.v4, CheckV6: m.seen.v6} {
+			if p, ok := proofs[c]; ok && p.detail == detailNoAnswer && seen.IsValid() {
+				p.detail = ""
+				proofs[c] = p
+			}
+		}
+	}
 	m.f.proofs = proofs
 	if x := m.exits[l.exit]; x != nil {
 		x.health, x.checkedAt = "up", e.now()
@@ -497,7 +512,7 @@ func (e *Engine) connect(op string, t target) func() {
 		e.replaceOp(op)
 		// While traffic is stopped after a loss, another attempt that fails must
 		// not end with an open connection.
-		blocked := c.was && c.cur == nil && e.holding()
+		blocked := c.was && c.cur == nil && (c.guard != nil || e.holding())
 		if c.cur != nil {
 			c.back = c.cur
 		}
@@ -571,9 +586,9 @@ func (e *Engine) giveUp(f *failure) {
 	c := &e.co
 	defer e.settled("error", f.exact())
 	switch {
-	case !e.holding():
+	case !e.holding() && !(c.was && c.want.strict()):
 		// Nothing was changed, so nothing is left to protect or to undo.
-		c.want, c.last = nil, nil
+		c.want, c.last, c.guard = nil, nil, nil
 		e.forget()
 		e.stopResolver()
 		e.idle(f)
@@ -690,7 +705,7 @@ func (e *Engine) release(why *failure) bool {
 		e.forget()
 	}
 	e.settle()
-	c.cur, c.back, c.last, c.guard = nil, nil, nil, nil
+	c.cur, c.back, c.last, c.guard, c.theirs = nil, nil, nil, nil, false
 	e.stopResolver()
 	e.idle(why)
 	return true
@@ -736,7 +751,7 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 
 // stuck shows that the system could not be put back.
 func (e *Engine) stuck(f *failure) {
-	e.co.cur, e.co.want, e.co.back = nil, nil, nil
+	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.theirs = nil, nil, nil, nil, nil, false
 	e.update(func(m *model) {
 		m.clear()
 		m.f.phase, m.f.reason = phaseFailed, f.reason
@@ -847,7 +862,7 @@ func (e *Engine) pause(op string, d time.Duration) func() {
 		}
 		e.settle()
 		e.stopResolver()
-		c.cur, c.want = nil, &was.target
+		c.cur, c.last, c.guard, c.want = nil, nil, nil, &was.target
 		c.pauseEnd, c.pauseWall = e.mono()+d, e.now().Add(d)
 		e.update(func(m *model) {
 			m.f = facts{phase: phasePaused, exitIP: ipNotConfigured}

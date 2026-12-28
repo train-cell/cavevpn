@@ -295,7 +295,9 @@ func (a *Adapter) checkFamily(p platform.Plan, link int, v6 bool, f Facts, tunne
 			return finding("pass", "")
 		}
 	}
-	return finding("pass", ReasonFlowNotObserved)
+	// The packets go into the tunnel. Whether the exit carries them on is not
+	// known, and has to be said.
+	return finding("pass", ReasonNoAnswer)
 }
 
 func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, c Choice, link string, answers map[netip.Addr]bool) platform.Finding {
@@ -338,23 +340,35 @@ func (a *Adapter) dnsServers(ctx context.Context, l netlink.Link) ([]netip.Addr,
 	return s, all, err
 }
 
+// lateAnswer is how long the other servers get after the first reply. Waiting
+// for a silent one would leave no time for the checks that follow.
+const lateAnswer = time.Second
+
 // askAll sends one question to every resolver. The name is reserved, so a
-// resolver answers it without asking anybody else.
+// working one answers and nobody learns anything. The first reply is not the
+// end, because an answer over IPv4 says nothing about IPv6.
 func (a *Adapter) askAll(ctx context.Context, servers []netip.Addr) map[netip.Addr]bool {
-	out := make(map[netip.Addr]bool, len(servers))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, s := range servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ok := ask(ctx, s)
-			mu.Lock()
-			out[s] = ok
-			mu.Unlock()
-		}()
+	type reply struct {
+		from netip.Addr
+		ok   bool
 	}
-	wg.Wait()
+	replies := make(chan reply, len(servers))
+	for _, s := range servers {
+		go func() { replies <- reply{s, ask(ctx, s)} }()
+	}
+	out := make(map[netip.Addr]bool, len(servers))
+	var late <-chan time.Time
+	for range servers {
+		select {
+		case <-late:
+			return out
+		case r := <-replies:
+			out[r.from] = r.ok
+			if r.ok && late == nil {
+				late = time.After(lateAnswer)
+			}
+		}
+	}
 	return out
 }
 

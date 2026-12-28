@@ -2,7 +2,7 @@ import { useState, type ReactElement } from "react";
 import { Download, RefreshCw, Search, Undo2 } from "lucide-react";
 import type { DnsExplanation, FilterCategory } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, Modal, SelectField, Switch, Table, TextField, errorText, reasonText, useToast } from "@cavevpn/ui";
-import { useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { go, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { readDomain } from "../lib/domain";
 import { formatDateTime, formatDuration, formatMoment, formatNumber } from "../lib/format";
@@ -79,6 +79,9 @@ const T = texts({
   ends: ["Λήγει {when}, σε {left}", "Ends {when}, in {left}"],
   ended: ["Έληξε", "Ended"],
   undo: ["Αναίρεση", "Undo"],
+  broken: ["Το Unbound δεν λειτουργεί", "Unbound does not work"],
+  brokenText: ["Υπάρχει στον υπολογιστή αλλά δεν απαντά, οπότε τα τοπικά φίλτρα δεν μπορούν να τρέξουν.", "It is on this computer but does not answer, so local filters cannot run."],
+  recovery: ["Οδηγίες ανάκτησης", "Recovery steps"],
   exceptionTitle: ["Εξαίρεση για {domain}", "Exception for {domain}"],
   exceptionEffect: ["Όσο ισχύει, διαφημίσεις ή ιχνηλάτες από αυτό το domain θα φορτώνουν σε όλες τις εφαρμογές του υπολογιστή. Το phishing και τα κακόβουλα domains μένουν μπλοκαρισμένα.", "While it lasts, ads or trackers from this domain will load in every app on this computer. Phishing and malicious domains stay blocked."],
   include: ["Και τα υποονόματα", "Subdomains too"],
@@ -108,9 +111,35 @@ const T = texts({
 const CATEGORIES = ["ads", "trackers", "phishing", "malware"] as const;
 const hasList = (category: FilterCategory): boolean => category.listState === "bundled" || category.listState === "downloaded";
 
+/** Without the program that answers, every switch on this page would promise something that cannot happen. */
+function NobodyAnswers(): ReactElement | null {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const service = useAgent((s) => s.service.data?.service ?? null);
+  if (!service) return null;
+  const program = service.resolverProgram;
+  if (program?.state === "broken") {
+    return (
+      <Alert tone="bad" live="status" title={t("broken")} actions={<Button onClick={() => go(app, "recovery")}>{t("recovery")}</Button>}>
+        {t("brokenText")}
+      </Alert>
+    );
+  }
+  const code = !program || service.resolver === "missing" ? "DNS_PROGRAM_MISSING" : service.resolver === "port-in-use" ? "DNS_PORT_IN_USE" : null;
+  if (!code) return null;
+  const { title, next } = reasonText(code, lang);
+  return (
+    <Alert tone="bad" live="status" title={title}>
+      {next}
+    </Alert>
+  );
+}
+
 export default function Filters(): ReactElement {
   return (
     <>
+      <NobodyAnswers />
       <Loaded name="filters">
         {(filters) => (
           <>

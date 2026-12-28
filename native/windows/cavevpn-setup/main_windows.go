@@ -1,9 +1,16 @@
-// Command cavevpn-setup is what an installer for Windows runs. It registers the
-// service, starts it, and takes everything back.
+// Command cavevpn-setup is what an installer for Windows runs. It installs the
+// service and takes everything back.
 //
-//	cavevpn-setup install    register and start cavevpn-agent.exe beside this
-//	                         file, and let the person at the screen use the app
-//	cavevpn-setup uninstall  stop and remove the service, then the filters
+//	cavevpn-setup install    copy the programs beside this file to the program
+//	                         folder of Windows, register and start the service
+//	                         from there, and let the person at the screen use
+//	                         the app. An older version is replaced, and comes
+//	                         back when the new one does not start.
+//	cavevpn-setup uninstall  remove the service, its filters and the programs.
+//	                         Profiles and keys stay.
+//
+// The service runs with every right there is, so it never runs from a folder
+// that a person can write to, such as Downloads.
 //
 // Running a command twice is safe. Every command needs administrator rights.
 package main
@@ -15,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	syswin "golang.org/x/sys/windows"
@@ -36,10 +44,7 @@ func main() {
 	case "install":
 		err = install()
 	case "uninstall":
-		// The service first, because it would repair its filters.
-		if err = windows.Uninstall(); err == nil {
-			err = windows.New(windows.Options{}).RemoveOwned(context.Background())
-		}
+		err = uninstall()
 	default:
 		stop(2, "usage: cavevpn-setup install | uninstall")
 	}
@@ -51,6 +56,11 @@ func main() {
 			code = ae.Code
 		case errors.Is(err, local.ErrForeign):
 			code = "CONFLICT"
+		case errors.Is(err, windows.ErrUnprotected):
+			dir, _ := windows.ProgramDir()
+			stop(1, "CONFLICT: somebody who is no administrator can change the folder "+dir+
+				" or one above it.\nThe service has every right on this computer, so it is not installed there. "+
+				"Correct the permissions of the folder and try again.")
 		}
 		stop(1, code+": the command "+os.Args[1]+" did not finish")
 	}
@@ -62,17 +72,52 @@ func install() error {
 	if err != nil {
 		return err
 	}
-	agent := filepath.Join(filepath.Dir(self), "cavevpn-agent.exe")
-	if _, err := os.Stat(agent); err != nil {
-		return &agentapi.Error{Code: "NOT_FOUND", Cause: err}
-	}
-	if err := windows.Install(agent); err != nil {
+	from := filepath.Dir(self)
+	dir, err := windows.MakeProgramDir()
+	if err != nil {
 		return err
 	}
-	// The agent reads the list of people when it starts, also after an update.
+	agent := filepath.Join(dir, agentFile)
+	before := exists(agent)
+
+	var files *swap
+	if !strings.EqualFold(from, dir) {
+		if files, err = prepare(from, dir, windows.CreateProgram); errors.Is(err, os.ErrNotExist) {
+			return &agentapi.Error{Code: "NOT_FOUND", Cause: err}
+		} else if err != nil {
+			return err
+		}
+	}
+	// Whatever fails from here on, the version before is back afterwards.
+	undo := func(err error) error {
+		if files != nil {
+			err = errors.Join(err, files.back())
+		}
+		if before {
+			return errors.Join(err, windows.Start())
+		}
+		return errors.Join(err, windows.Uninstall(), remove(dir, atNextStart))
+	}
 	if err := windows.Stop(); err != nil {
 		return err
 	}
+	if files != nil {
+		if err := files.apply(); err != nil {
+			return undo(err)
+		}
+	}
+	// Every program, because the service starts or loads each of them.
+	for _, n := range programs {
+		if p := filepath.Join(dir, n); exists(p) {
+			if err := windows.CheckProgram(p); err != nil {
+				return undo(err)
+			}
+		}
+	}
+	if err := windows.Install(agent); err != nil {
+		return undo(err)
+	}
+	// The agent reads the list of people when it starts, also after an update.
 	if sid := person(); sid == "" || exec.Command(agent, "allow", sid).Run() != nil {
 		fmt.Printf(`Nobody may use the app yet, because it is not clear who installs it.
 That person finds their ID with: whoami /user
@@ -82,10 +127,37 @@ Then run as administrator in PowerShell, with the ID in place of ID:
 `, agent, windows.ServiceName)
 	}
 	if err := windows.Start(); err != nil {
-		// Leave nothing half installed behind.
-		return errors.Join(err, windows.Uninstall())
+		return undo(err)
+	}
+	if files != nil {
+		return files.finish(atNextStart)
 	}
 	return nil
+}
+
+func uninstall() error {
+	// The service first, because it would repair its filters. The programs last:
+	// if something of ours is still active, they are needed to try again.
+	if err := windows.Uninstall(); err != nil {
+		return err
+	}
+	if err := windows.New(windows.Options{}).RemoveOwned(context.Background()); err != nil {
+		return err
+	}
+	dir, err := windows.ProgramDir()
+	if err != nil {
+		return err
+	}
+	return remove(dir, atNextStart)
+}
+
+// atNextStart lets Windows remove a file that is in use now.
+func atNextStart(path string) error {
+	p, err := syswin.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return syswin.MoveFileEx(p, nil, syswin.MOVEFILE_DELAY_UNTIL_REBOOT)
 }
 
 // person is who sits at the screen.

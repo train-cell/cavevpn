@@ -172,6 +172,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `GUARD_INEFFECTIVE` | Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση. Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά. | The rule is there, but it does not stop traffic. Close other firewalls and try again. |
 | `GUARD_TAMPERED` | Κάποιος αφαίρεσε τον κανόνα προστασίας. Μπήκε ξανά. | Somebody removed the protection rule. It is back. |
 | `FAMILY_BLOCKED` | Η έξοδος δεν μεταφέρει αυτόν τον τύπο διεύθυνσης, οπότε μένει κλειστός. | The exit does not carry this kind of address, so it stays closed. |
+| `FAMILY_NOT_ANSWERED` | Περνά από τη σήραγγα. Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων. | It goes through the tunnel. The exit has not answered for this address family yet. |
 | `FLOW_NOT_OBSERVED` | Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος. | There was no network to make the check with. |
 | `NOT_APPLICABLE` | Αυτός ο έλεγχος δεν αφορά το προφίλ. | This check does not concern the profile. |
 | `MISSING_REQUIREMENT` | Λείπει κάτι από το σύστημα. Δες τη λίστα με όσα χρειάζονται. | The system lacks something. See the list of what is needed. |
@@ -196,6 +197,15 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `PROVIDER_IN_USE` | Ο πάροχος DNS χρησιμοποιείται τώρα. Διάλεξε άλλον αντί να τον αφαιρέσεις. | The DNS provider is in use. Choose another one instead of removing it. |
 | `EXIT_IN_USE` | Η έξοδος χρησιμοποιείται τώρα. Άλλαξε έξοδο ή αποσυνδέσου πρώτα. | The exit is in use. Switch or disconnect first. |
 | `NO_ADDRESS_SEEN` | Δεν έχει φανεί ακόμη δημόσια διεύθυνση για αυτή την έξοδο. Συνδέσου σε αυτήν και κάνε τον έλεγχο. | No public address of this exit was seen yet. Connect to it and run the check. |
+| `FILE_UNREADABLE` | Το αρχείο δεν διαβάζεται. Έλεγξε ότι υπάρχει και ότι έχεις δικαίωμα να το ανοίξεις. | The file cannot be read. Check that it exists and that you may open it. |
+| `FILE_TOO_LARGE` | Το αρχείο είναι πολύ μεγάλο για αρχείο ρυθμίσεων. Διάλεξε το αρχείο που σου έδωσε ο πάροχος ή ο server σου. | The file is too large for a configuration file. Choose the one that your provider or your server gave you. |
+| `FILE_NOT_TEXT` | Το αρχείο δεν περιέχει κείμενο. Διάλεξε το αρχείο που σου έδωσε ο πάροχος ή ο server σου. | The file does not contain text. Choose the one that your provider or your server gave you. |
+| `FILE_EMPTY` | Το αρχείο είναι κενό. Κατέβασέ το ξανά ή διάλεξε άλλο. | The file is empty. Download it again, or choose another one. |
+| `FORMAT_UNKNOWN` | Η εφαρμογή δεν ξέρει αυτή τη μορφή αρχείου. Ενημέρωσε το Cave VPN. | The app does not know this file format. Update Cave VPN. |
+| `FILE_NOT_WRITTEN` | Το αρχείο δεν αποθηκεύτηκε. Διάλεξε φάκελο στον οποίο μπορείς να γράψεις. | The file was not saved. Choose a folder you may write to. |
+| `NO_BROWSER` | Δεν άνοιξε πρόγραμμα περιήγησης. Όρισε ένα ως προεπιλογή στο σύστημα. | No browser opened. Set one as the default of the system. |
+| `UNKNOWN_TOPIC` | Αυτή η σελίδα βοήθειας δεν υπάρχει. Ενημέρωσε το Cave VPN. | This help page does not exist. Update Cave VPN. |
+| `SHELL_ONLY` | Αυτή η ενέργεια γίνεται μόνο από το παράθυρο επιλογής αρχείου. | This can only be done through the file dialog. |
 | `DRAFT_EXPIRED` | Το αρχείο άνοιξε πριν από πολλή ώρα ή έχει ήδη χρησιμοποιηθεί. Άνοιξέ το ξανά. | The file was opened too long ago, or it was used already. Open it again. |
 | `GATEWAY_INVITE` | Αυτό είναι πρόσκληση πύλης, όχι έξοδος. Άνοιξέ τη από τις συσκευές. | This is an invitation of a gateway, not an exit. Open it under devices. |
 | `PREVIEW_EXPIRED` | Η προεπισκόπηση έληξε. Κάνε νέα. | The preview has expired. Make a new one. |

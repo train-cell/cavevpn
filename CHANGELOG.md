@@ -6,9 +6,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
+- A new interface in Greek and English, in dark, light and high contrast colours. The main window says in words and signs what is protected right now, and it shows nothing green that the service has not confirmed. When the service does not answer, it says that it cannot confirm the protection.
+- Connecting to the last or preferred exit takes one press from the start of the app. Choosing another exit first shows both, the active one and the chosen one.
+- A globe with 250 countries and territories and 5,508 cities that works without the Internet, with a flat map and a list that offer the same. Places are found in Greek and English, with or without accents. It draws only when something changes.
+- Pages for profiles, filters, firewall, devices and gateway, measurements, recovery, settings and help. A change of protection shows its effect before it is applied and goes back by itself when nobody confirms it.
+- Joining a home gateway and managing its devices from the app. The gateway asks for the password again before a critical action, and the app never stores it.
+- Everything works by keyboard and screen reader, at 400% zoom, with reduced motion and with the colours of the system.
+- A demo build that plays every state without touching the network. It always says that it is a simulation, and its code cannot get into a release.
+- A benchmark that measures any build of the interface from the outside, and a budget that fails when starting, searching, dragging, resting or memory get worse.
+- Strict and combined protection are offered only on a computer that can keep them. Elsewhere the app says why, also before connecting with a profile that asks for them, and never chooses something weaker by itself.
 - Libraries for WireGuard profile parsing, policy rendering, DNS rules, SQLite storage, recovery journal and gateway enrollment, with unit tests.
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
-- Offline globe with bundled Natural Earth data, in Greek and English.
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
 - macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has not been tested on a real Mac yet.
@@ -36,10 +44,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 - The project is now called Cave VPN.
+- An exit that carries only one address family no longer looks as if it carried both. The check names the family that has not answered yet.
+- An exit with two DNS servers works when one of them is silent.
 - An exit that stops answering is noticed after about 15 seconds instead of up to a minute. This adds no traffic, and an idle tunnel is left alone.
 - Local filters start in about half a second also where IPv6 leads nowhere.
+- In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
+- Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
+
+### Security
+- Windows: the setup copies the programs to the program folder of Windows and the service runs only from there. Before, a service with every right ran from the folder it was unpacked in, where any program of the person could exchange it.
 
 ### Removed
+- The first interface, whose states, exits and measurements were fixed examples.
 - `cavevpn-linux-agent` and the old adapters, which ran `wg`, `ip`, `nft`, `pfctl` and a Windows helper as separate programs.
 - The Windows helper that reported a guard without adding a single filter.

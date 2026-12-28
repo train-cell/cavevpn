@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -25,15 +26,20 @@ const (
 // every connection, and a later process recognises the link.
 var linkGUID = windows.GUID{Data1: 0x5b2c9d34, Data2: 0x71ae, Data3: 0x4f60, Data4: [8]byte{0x8d, 0x13, 0xca, 0xfe, 0x00, 0x00, 0x00, 0x01}}
 
+var driverOnce = sync.OnceValue(checkDriver)
+
 // checkDriver looks at the driver library before anything loads it. It must lie
-// beside the agent, where only an administrator can write, and carry a valid
-// signature of its maker.
+// beside this program, where only administrators can change it, and carry a
+// valid signature of its maker.
 func checkDriver() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(filepath.Dir(exe), driverIn)
+	if err := CheckProgram(path); err != nil {
+		return err
+	}
 	p16, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -113,6 +119,11 @@ type kernelTunnel struct {
 // driver replaces an unused one with the same identity. One that is in use
 // belongs to another running copy.
 func openTunnel() (wire, error) {
+	// Not every way here has asked for what is missing first: a recovery also
+	// removes a link.
+	if err := driverOnce(); err != nil {
+		return nil, err
+	}
 	a, err := driver.CreateAdapter(linkName, "CaveVPN", &linkGUID)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 		return nil, errForeignLink

@@ -1,17 +1,24 @@
 import type { Exit, GatewayBinding, Profile } from "@cavevpn/contracts";
+import { asksStrict } from "./abilities";
 import { usesTunnel } from "./connection";
 
 export type ProfileField = "displayName" | "routingMode" | "dnsPolicy" | "failureMode" | "preferredExitId" | "lanAccess" | "blockWithoutExitIp";
-export type Issue = "name" | "gateway" | "dns-gateway" | "dns-no-gateway" | "dns-tunnel" | "dns-tunnel-local" | "exit" | "exit-allowed" | "exit-gateway" | "exit-external" | "combined";
+export type Issue = "name" | "gateway" | "dns-gateway" | "dns-no-gateway" | "dns-tunnel" | "dns-tunnel-local" | "exit" | "exit-allowed" | "exit-gateway" | "exit-external" | "combined" | "strict" | "strict-tunnel";
 
-/** Each problem belongs to one field, so it is shown next to that field. */
-export function profileIssues(profile: Profile, exits: readonly Exit[], gateway: GatewayBinding | null): Partial<Record<ProfileField, Issue>> {
+/**
+ * Each problem belongs to one field, so it is shown next to that field.
+ * `lacks` is what the computer has not got for strict protection. A profile that
+ * asks for it stays as it is until the person changes it.
+ */
+export function profileIssues(profile: Profile, exits: readonly Exit[], gateway: GatewayBinding | null, lacks: readonly string[] | null): Partial<Record<ProfileField, Issue>> {
   const issues: Partial<Record<ProfileField, Issue>> = {};
   const exit = exits.find((e) => e.exitId === profile.preferredExitId) ?? null;
   const viaGateway = profile.routingMode === "HOME_GATEWAY" || profile.routingMode === "GATEWAY_EXIT";
   if (!profile.displayName.trim()) issues.displayName = "name";
   if (viaGateway && gateway?.status !== "active") issues.routingMode = "gateway";
   if (profile.preset === "combined" && (profile.routingMode === "LOCAL_FILTER" || profile.routingMode === "HOME_GATEWAY")) issues.routingMode ??= "combined";
+  if (asksStrict(profile) && lacks?.length) issues.failureMode = "strict";
+  else if (profile.failureMode === "strict" && !usesTunnel(profile)) issues.failureMode = "strict-tunnel";
   if (profile.dnsPolicy === "gateway" && !viaGateway) issues.dnsPolicy = "dns-gateway";
   if (profile.dnsPolicy === "tunnel" && !usesTunnel(profile)) issues.dnsPolicy = "dns-tunnel-local";
   if (profile.dnsPolicy === "tunnel" && exit && !exit.providesDns) issues.dnsPolicy = "dns-tunnel";

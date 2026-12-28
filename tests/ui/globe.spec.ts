@@ -1,5 +1,7 @@
 import { expect, test, type Cave } from "../../apps/desktop/e2e/harness";
 
+test.use({ globe: true });
+
 type Point = readonly [number, number];
 const FRANKFURT: Point = [8.68, 50.11];
 const PARIS: Point = [2.4, 47];
@@ -195,8 +197,11 @@ test("fifty openings of the map use one graphics context and leave nothing behin
 test("the graphics memory goes back when the map stays closed", async ({ cave }) => {
   await cave.page.clock.install();
   await cave.open({ scene: "OFF" });
-  await cave.page.clock.runFor(3000);
-  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+  // The files arrive in real time and the page waits in its own, so both have to go on.
+  await expect(async () => {
+    await cave.page.clock.runFor(500);
+    await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe", { timeout: 500 });
+  }).toPass();
   const canvas = await cave.page.evaluateHandle(() => [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].find((c) => c.getContext("webgl2"))!);
   const lost = (): Promise<boolean> => canvas.evaluate((c) => c.getContext("webgl2")!.isContextLost());
   await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
@@ -206,6 +211,8 @@ test("the graphics memory goes back when the map stays closed", async ({ cave })
   await cave.page.clock.runFor(15_000);
   await expect.poll(lost).toBe(true);
   await cave.page.evaluate(() => (window.location.hash = "#/map"));
-  await cave.page.clock.runFor(3000);
-  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+  await expect(async () => {
+    await cave.page.clock.runFor(500);
+    await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe", { timeout: 500 });
+  }).toPass();
 });

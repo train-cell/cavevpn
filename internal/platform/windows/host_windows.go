@@ -46,16 +46,20 @@ func defaultStateDir() string {
 type system struct {
 	self, resolver string // programs that the guard recognises
 
-	driverOnce sync.Once
-	driverErr  error
+	placeOnce sync.Once
+	placeErr  error
 }
 
 func (s *system) admin() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
 func (s *system) missing() []string {
 	var miss []string
-	s.driverOnce.Do(func() { s.driverErr = checkDriver() })
-	if s.driverErr != nil {
+	// The guard lets this program out, so nobody else may take its place.
+	s.placeOnce.Do(func() { s.placeErr = CheckProgram(s.self) })
+	if s.placeErr != nil {
+		miss = append(miss, "programs-that-only-administrators-can-change")
+	}
+	if driverOnce() != nil {
 		miss = append(miss, "signed-wireguard-driver")
 	}
 	if groupPolicyNames() {
