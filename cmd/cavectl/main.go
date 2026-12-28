@@ -1,3 +1,5 @@
+//go:build linux
+
 // Command cavectl sets up, checks and repairs a home gateway or an exit server
 // on the machine itself. It keeps working when the tunnel, the admin panel or
 // the whole network is down. Secrets are read from files or typed in, and are

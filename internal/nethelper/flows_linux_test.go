@@ -25,6 +25,7 @@ func TestWhichConnectionsEnd(t *testing.T) {
 		{"a website on the port of self service", flow("10.80.1.32", "198.51.100.10", 6, 7880), true, true},
 		{"names", flow("10.80.1.32", "10.80.1.1", 17, 53), true, true},
 		{"self service", flow("10.80.1.32", "10.80.1.1", 6, 7880), false, true},
+		{"self service for the desktop app", flow("10.80.1.32", "10.80.1.1", 17, 7880), false, true},
 		{"another device", flow("10.80.1.33", "198.51.100.10", 6, 443), false, false},
 	} {
 		if got := change.MatchConntrackFlow(c.flow); got != c.onChange {

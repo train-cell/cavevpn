@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Build the Debian package for home gateways and exit servers.
+
+It needs only Go and Python, so it also runs on a Mac. The result depends on
+the sources and the version and on nothing else: the same input gives the same
+bytes. Build the admin panel first with
+    pnpm --filter @cavevpn/admin-web build
+
+Usage: deploy/build_deb.py --version 0.1.0 --arch arm64 [--out dist]
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import os
+import pathlib
+import subprocess
+import sys
+import tarfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+NAME = "cavevpn-gateway"
+UNITS = "usr/lib/systemd/system"
+EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "1767225600"))
+
+CONTROL = """Package: {name}
+Version: {version}
+Architecture: {arch}
+Section: net
+Priority: optional
+Maintainer: Cave VPN contributors <noreply@cavevpn.invalid>
+Installed-Size: {size}
+Depends: systemd (>= 249), nftables (>= 1.0.2), unbound (>= 1.13), dns-root-data, ca-certificates, iproute2
+Description: Cave VPN home gateway and exit server
+ WireGuard gateway with filtering resolvers and strict paths for each group of
+ devices, or an own exit server somewhere else. Nothing changes on the machine
+ until "cavectl setup" or "cavectl exit init" is run.
+"""
+
+POSTINST = """#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    systemd-sysusers cavevpn.conf
+    systemd-tmpfiles --create cavevpn.conf
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        # Devices stay connected: the helper leaves the tunnel up while it restarts.
+        for unit in cavevpn-net-helper.service cavevpn-gatewayd.service; do
+            if systemctl is-active --quiet "$unit"; then systemctl restart "$unit"; fi
+        done
+    fi
+    if [ ! -e /etc/cavevpn/host.json ]; then
+        echo "Installed. Nothing has changed on this machine yet."
+        echo "Home gateway: sudo cavectl setup --dry-run"
+        echo "Exit server:  the app shows the command when you add an exit"
+    fi
+fi
+"""
+
+PRERM = """#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -e /etc/cavevpn/host.json ]; then
+    cavectl uninstall --keep-data --yes
+fi
+"""
+
+POSTRM = """#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+    rm -rf /etc/cavevpn /var/lib/cavevpn-gateway /var/lib/cavevpn-net /var/lib/cavevpn-filters /var/lib/cavevpn-dns /var/lib/cavevpn-setup
+fi
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+"""
+
+
+def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
+    files: dict[str, tuple[bytes, int]] = {}
+    env = dict(os.environ, GOOS="linux", GOARCH=arch, CGO_ENABLED="0")
+    for program, place in (("cavectl", "usr/bin"), ("gatewayd", "usr/lib/cavevpn"), ("net-helper", "usr/lib/cavevpn")):
+        out = pathlib.Path(subprocess.check_output(["mktemp"], text=True).strip())
+        try:
+            flags = f"-s -w -buildid= -X github.com/train-cell/cavevpn/internal/gatewayhost.Version={version}"
+            subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", f"-ldflags={flags}", "-o", str(out), f"./cmd/{program}"], cwd=ROOT, env=env, check=True)
+            files[f"{place}/{program}"] = (out.read_bytes(), 0o755)
+        finally:
+            out.unlink(missing_ok=True)
+    linux = ROOT / "deploy/linux"
+    for unit in sorted([*linux.glob("*.service"), *linux.glob("*.slice")]):
+        files[f"{UNITS}/{unit.name}"] = (unit.read_bytes(), 0o644)
+    for source, place in (("sysusers.conf", "sysusers.d"), ("tmpfiles.conf", "tmpfiles.d"), ("modules.conf", "modules-load.d")):
+        files[f"usr/lib/{place}/cavevpn.conf"] = ((linux / source).read_bytes(), 0o644)
+    for source in sorted((ROOT / "data/filters/bundled").iterdir()):
+        files[f"usr/share/cavevpn/filters/{source.name}"] = (source.read_bytes(), 0o644)
+    panel = ROOT / "apps/admin-web/dist"
+    if not (panel / "index.html").exists():
+        sys.exit("The admin panel is not built. Run: pnpm --filter @cavevpn/admin-web build")
+    for source in sorted(p for p in panel.rglob("*") if p.is_file() and p.suffix != ".map"):
+        files[f"usr/share/cavevpn/panel/{source.relative_to(panel).as_posix()}"] = (source.read_bytes(), 0o644)
+    doc = f"usr/share/doc/{NAME}"
+    files[f"{doc}/README.md"] = ((linux / "README.md").read_bytes(), 0o644)
+    files[f"{doc}/copyright"] = ((ROOT / "LICENSE").read_bytes(), 0o644)
+    notice = ROOT / "NOTICE"
+    if notice.exists():
+        files[f"{doc}/NOTICE"] = (notice.read_bytes(), 0o644)
+    return files
+
+
+def archive(files: dict[str, tuple[bytes, int]]) -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        folders = sorted({str(p) for f in files for p in pathlib.PurePosixPath(f).parents if str(p) != "."})
+        for folder in [".", *folders]:
+            info = tarfile.TarInfo("./" if folder == "." else f"./{folder}/")
+            info.type, info.mode, info.mtime, info.uname, info.gname = tarfile.DIRTYPE, 0o755, EPOCH, "root", "root"
+            tar.addfile(info)
+        for name in sorted(files):
+            data, mode = files[name]
+            info = tarfile.TarInfo(f"./{name}")
+            info.size, info.mode, info.mtime, info.uname, info.gname = len(data), mode, EPOCH, "root", "root"
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(raw.getvalue(), 9, mtime=0)
+
+
+def package(files: dict[str, tuple[bytes, int]], arch: str, version: str) -> bytes:
+    size = sum(len(d) for d, _ in files.values()) // 1024
+    sums = "".join(f"{hashlib.md5(files[n][0]).hexdigest()}  {n}\n" for n in sorted(files))
+    control = archive({
+        "control": (CONTROL.format(name=NAME, version=version, arch=arch, size=size).encode(), 0o644),
+        "md5sums": (sums.encode(), 0o644),
+        "postinst": (POSTINST.encode(), 0o755), "prerm": (PRERM.encode(), 0o755), "postrm": (POSTRM.encode(), 0o755),
+    })
+    out = io.BytesIO(b"!<arch>\n")
+    out.seek(0, io.SEEK_END)
+    for name, data in (("debian-binary", b"2.0\n"), ("control.tar.gz", control), ("data.tar.gz", archive(files))):
+        out.write(f"{name:<16}{EPOCH:<12}{0:<6}{0:<6}{0o100644:<8o}{len(data):<10}`\n".encode())
+        out.write(data + (b"\n" if len(data) % 2 else b""))
+    return out.getvalue()
+
+
+def main() -> None:
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument("--version", required=True)
+    args.add_argument("--arch", choices=("amd64", "arm64"), required=True)
+    args.add_argument("--out", default=str(ROOT / "dist"))
+    a = args.parse_args()
+    data = package(build(a.arch, a.version), a.arch, a.version)
+    folder = pathlib.Path(a.out)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{NAME}_{a.version}_{a.arch}.deb"
+    path.write_bytes(data)
+    print(f"{hashlib.sha256(data).hexdigest()}  {path}")
+
+
+if __name__ == "__main__":
+    main()
