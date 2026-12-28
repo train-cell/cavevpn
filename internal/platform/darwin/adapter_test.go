@@ -266,12 +266,12 @@ func TestVerifyLooksAtTraffic(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)
 	m.leaky = true // the rules are listed, but packets pass
-	if v := connect(t, a, testPlan(), journal{}); v.Block.Status != "fail" {
+	if v := connect(t, a, testPlan(), journal{}); v.Block.ReasonCode != reasonGuardIneffect {
 		t.Errorf("a guard that blocks nothing was believed: %+v", v.Block)
 	}
 	m.leaky = false
 	m.anchor = strings.Replace(m.anchor, "block drop out quick all", "pass out quick all", 1)
-	if v, _ := a.Verify(context.Background(), testPlan()); v.Block.ReasonCode != reasonGuardTampered {
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Block.ReasonCode != reasonGuardChanged {
 		t.Errorf("%+v", v.Block)
 	}
 	if !a.repairGuard(context.Background(), false) || !strings.Contains(m.anchor, "block drop out quick all") {
