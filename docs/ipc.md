@@ -90,7 +90,11 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then.
 
 - The address is `http://` with a loopback address, not a name, and an optional port. Everything else is refused.
-- With a model, `waiting` is `true` and `advice.answered` brings its text once, or a reason code. The model may take longer than an answer on this channel. While one question is open, another one gets `BUSY`.
+- With a model, `waiting` is `true`, and `advice.answered` brings its text or a reason code within a minute. This event comes once for every question.
+- Without one, `waiting` is `false` and `reasonCode` says why: `MODEL_OFF`, `NO_SAFE_EXIT` when there is nothing to compare, or `BUSY` while the model works on another question.
+- The agent sends the question to `/v1/chat/completions` without a proxy and follows no redirect. It holds codes, statuses, totals of the session and numbers in place of exits.
+- An answer is thrown away when it names another state, a number that is not in the facts, an address, a link or a command, or claims protection that nobody confirmed. This cannot find every mistake.
+- Nothing of a question or an answer is stored or logged.
 - `text` is plain text. Show it as text, next to `rules`, with the name in `model`. It changes nothing and proves nothing.
 - Both texts call the exits by number. `exitIds` says which exit has which number, so the app can show the names. The model never learns them.
 

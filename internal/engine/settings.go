@@ -384,9 +384,12 @@ func (e *Engine) setPreferences(old, n contracts.Preferences) (*change, *agentap
 	ch := &change{result: n, bump: true,
 		db: func(tx *storage.Tx) { tx.PutSetting("preferences", n) }, apply: func(m *model) { m.prefs = n },
 		extra: func(send publisher) { send("preferences.changed", n) }}
-	if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
-		ch.after = func() {
-			e.co.consent.withdraw() // a running question was asked for the old choice
+	ch.after = func() { // a running question was asked for the old choice
+		if val(old.LocalModelURL) != val(n.LocalModelURL) || val(old.LocalModelName) != val(n.LocalModelName) {
+			e.model.withdraw()
+		}
+		if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
+			e.co.consent.withdraw()
 			e.later(e.verifierChanged)
 		}
 	}
