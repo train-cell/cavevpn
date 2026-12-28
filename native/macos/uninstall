@@ -1,8 +1,11 @@
 #!/bin/sh
 # Takes back what postinstall and the agent did. Running it again is safe.
 set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 LABEL=io.github.train-cell.cavevpn.agent
 DIR="/Library/Application Support/Cave VPN"
+LINK=/usr/local/bin/cavevpn
 NAME=_cavevpndns
 
 if [ "$(id -u)" != 0 ]; then
@@ -16,10 +19,10 @@ launchctl bootout "system/$LABEL" 2>/dev/null || true
 # While the program is still here: rules, resolver entry and tunnel. If this
 # fails, everything stays in place, so that it can be tried again.
 if [ -x "$DIR/bin/cavevpn" ]; then
-	"$DIR/bin/cavevpn" recover
+	"$DIR/bin/cavevpn" recover --yes
 fi
 
-rm -f "/Library/LaunchDaemons/$LABEL.plist" /usr/local/bin/cavevpn
+rm -f "/Library/LaunchDaemons/$LABEL.plist" "$LINK"
 rm -rf "$DIR/bin"
 if dscl . -read "/Users/$NAME" UniqueID >/dev/null 2>&1; then dscl . -delete "/Users/$NAME"; fi
 if dscl . -read "/Groups/$NAME" PrimaryGroupID >/dev/null 2>&1; then dscl . -delete "/Groups/$NAME"; fi

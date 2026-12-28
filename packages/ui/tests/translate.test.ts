@@ -33,9 +33,9 @@ describe("texts", () => {
     expect(titleAndNext("It broke. The old one stays.", "Try later.")).toEqual(["It broke", "The old one stays. Try later."]);
     expect(() => reasonsSource('\t{"NEW_CODE", Details, somethingElse},\n')).toThrow("read 0 of 1 rows");
   });
-  it("have a version of our own only for the fixed titles and for what the service does not explain", () => {
-    const twice = Object.keys(OWN_REASONS).filter((code) => Object.hasOwn(EXPLAINED, code));
-    expect(twice).toEqual(["PERMISSION_DENIED", "POLICY_MANAGED", "AGENT_UNREACHABLE", "PROFILE_UNSUPPORTED", "STALE_REVISION", "NO_SAFE_EXIT", "DNS_UNAVAILABLE", "EXIT_MISMATCH", "VERIFIER_UNREACHABLE", "UPDATE_REJECTED", "RESTORE_CONFLICT", "STORAGE_FULL"]);
+  it("have a version of our own only for the fixed titles", () => {
+    expect(Object.keys(OWN_REASONS)).toEqual(["PERMISSION_DENIED", "POLICY_MANAGED", "AGENT_UNREACHABLE", "PROFILE_UNSUPPORTED", "STALE_REVISION", "NO_SAFE_EXIT", "DNS_UNAVAILABLE", "EXIT_MISMATCH", "VERIFIER_UNREACHABLE", "UPDATE_REJECTED", "RESTORE_CONFLICT", "STORAGE_FULL"]);
+    for (const code of Object.keys(OWN_REASONS)) expect(Object.hasOwn(EXPLAINED, code), code).toBe(true);
   });
   it("name the exact reason of an error, and never explain an unknown one with the words of its class", () => {
     expect(errorText({ reasonCode: "INTERNAL", safeParams: { reason: "SECRET_NOT_SAVED" } }, "en").title).toBe("The key was not saved");

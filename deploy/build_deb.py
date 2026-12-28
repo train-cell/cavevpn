@@ -102,7 +102,12 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
     if not (panel / "index.html").exists():
         sys.exit("The admin panel is not built. Run: pnpm --filter @cavevpn/admin-web build")
     for source in sorted(p for p in panel.rglob("*") if p.is_file() and p.suffix != ".map"):
-        files[f"usr/share/cavevpn/panel/{source.relative_to(panel).as_posix()}"] = (source.read_bytes(), 0o644)
+        place, data = f"usr/share/cavevpn/panel/{source.relative_to(panel).as_posix()}", source.read_bytes()
+        files[place] = (data, 0o644)
+        # Compressed once here, so that a small gateway never does it. The
+        # panel is often opened over a slow line.
+        if source.suffix in {".js", ".css", ".html", ".svg"} and len(data) > 1024:
+            files[f"{place}.gz"] = (gzip.compress(data, 9, mtime=0), 0o644)
     doc = f"usr/share/doc/{NAME}"
     files[f"{doc}/README.md"] = ((linux / "README.md").read_bytes(), 0o644)
     files[f"{doc}/copyright"] = ((ROOT / "LICENSE").read_bytes(), 0o644)

@@ -44,7 +44,7 @@ export interface ReasonText {
   next: string;
 }
 
-/** The words for a code: our own where there are some, otherwise those of the service. */
+/** The words for a code: the fixed ones where there are some, otherwise those of the service. */
 function find(code: string, lang: Lang): ReasonText | null {
   const at = lang === "el" ? 0 : 1;
   if (Object.hasOwn(OWN_REASONS, code)) {

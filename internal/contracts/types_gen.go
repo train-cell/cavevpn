@@ -844,18 +844,24 @@ type ResolverSetUpstreamResponse struct {
 }
 
 type ServiceStatus struct {
-	AgentVersion     string `json:"agentVersion"`
-	SchemaVersion    int    `json:"schemaVersion"`
-	Platform         string `json:"platform"`
-	StartedAt        string `json:"startedAt"`
-	InstalledForUser bool   `json:"installedForUser"`
-	ManagedByOther   bool   `json:"managedByOther"`
-	Resolver         string `json:"resolver"`
-	SecretStore      string `json:"secretStore"`
-	Storage          string `json:"storage"`
+	AgentVersion     string                        `json:"agentVersion"`
+	SchemaVersion    int                           `json:"schemaVersion"`
+	Platform         string                        `json:"platform"`
+	StartedAt        string                        `json:"startedAt"`
+	InstalledForUser bool                          `json:"installedForUser"`
+	ManagedByOther   bool                          `json:"managedByOther"`
+	Resolver         string                        `json:"resolver"`
+	SecretStore      string                        `json:"secretStore"`
+	Storage          string                        `json:"storage"`
+	ResolverProgram  *ServiceStatusResolverProgram `json:"resolverProgram"`
 }
 
 type ServiceStatusRequest struct {
+}
+
+type ServiceStatusResolverProgram struct {
+	Origin  string `json:"origin"`
+	Version string `json:"version"`
 }
 
 type ServiceStatusResponse struct {

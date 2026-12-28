@@ -24,6 +24,7 @@ const T = texts({
   checking: ["Σε έλεγχο", "Checking"],
   unnamed: ["Έξοδος χωρίς όνομα", "Unnamed exit"],
   dnsPass: ["Προστατευμένο", "Protected"],
+  dnsAnswers: ["Απαντά", "Answers"],
   ipv6Pass: ["Μέσα από την έξοδο", "Through the exit"],
   ipv6Home: ["Μέσα από την πύλη", "Through the gateway"],
   overdue: ["Έλεγχος σε αναμονή", "Check overdue"],
@@ -34,6 +35,13 @@ const T = texts({
   failed: ["Δεν επιβεβαιώθηκε", "Not confirmed"],
   unsupported: ["Δεν υποστηρίζεται", "Not supported"],
 });
+
+/**
+ * States in which a passed check may look like protection. In any other one it
+ * is only a detail: a green sign beside "no traffic", "paused" or "not
+ * confirmed" would be read as "I am protected".
+ */
+export const PROTECTS: ReadonlySet<Snapshot["state"]> = new Set(["LOCAL_FILTERS", "CONNECTING", "CHECKING", "HOME_ACTIVE", "EXIT_ACTIVE", "DEGRADED"]);
 
 const PROOF = { dns: "dns", ipv6: "egressV6", block: "block" } as const;
 type Check = Snapshot["checks"]["dns"];
@@ -49,6 +57,8 @@ export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Ex
   const old = new Set(expiredEvidence(snapshot, now).map((e) => e.check));
   const resting = snapshot.state === "OFF" || snapshot.state === "LOCAL_FILTERS" || snapshot.state === "PAUSED";
   const check = (id: keyof typeof PROOF, value: Check, pass: string): Fact => {
+    if (value === "pass" && snapshot.state === "BLOCKED") return id === "block" ? fact(id, pass, "blocked") : fact(id, t("nothing"), "blocked");
+    if (value === "pass" && !PROTECTS.has(snapshot.state)) return fact(id, id === "dns" ? t("dnsAnswers") : pass, "neutral");
     if (value === "pass") return old.has(PROOF[id]) ? fact(id, t("overdue"), "warn") : fact(id, pass, "ok");
     if (value === "fail") return fact(id, t("failed"), "error");
     if (value === "pending") return fact(id, t("checking"), "wait");
