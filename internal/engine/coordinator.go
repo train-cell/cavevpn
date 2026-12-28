@@ -42,10 +42,14 @@ type coordinator struct {
 	pauseWall time.Time
 
 	nextCheck   time.Duration
+	nextFlow    time.Duration
 	nextAddress time.Duration
 	addressFail int
 	portal      bool   // the network had a sign-in page
 	dnsOwner    string // whose names are in the resolver's memory
+
+	refused   bool // the gateway no longer offers what is wanted
+	pathTries int
 
 	known   map[string]string // addresses of exits by name, as they are stored
 	busy    chan struct{}
@@ -404,7 +408,9 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 		return false
 	}
 	m := &e.m
-	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP}
+	// The gateway may have spoken up while this attempt ran. That question is
+	// answered after it, not by it.
+	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP, asking: m.f.asking}
 	m.desired, m.pausedUntil, m.link = l.mode(), time.Time{}, l.target
 	m.activeProfile, m.activeExit = l.profile.ProfileID, l.exit
 	m.requestedProfile, m.requestedExit = "", ""
@@ -416,9 +422,8 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	c.want = &l.target
 	c.addressFail, c.nextAddress = 0, 0
 	e.settle()
-	if !l.local() && e.o.Resolver.Running() {
-		e.o.Resolver.Stop()
-		c.dnsOwner = ""
+	if !l.local() {
+		e.stopResolver()
 	}
 	if op == c.op {
 		e.settled("ok", "")
@@ -493,7 +498,7 @@ func (e *Engine) connect(op string, t target) func() {
 		if c.cur != nil {
 			c.back = c.cur
 		}
-		c.want, c.cur, c.was, c.tries, c.pauseEnd = &t, nil, blocked, 0, 0
+		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
 		e.try()
 	}
 }
@@ -532,6 +537,9 @@ func (e *Engine) try() {
 			// Nothing was changed, so what was up still is.
 			c.cur, c.want, c.back = c.back, &c.back.target, nil
 			c.was = true
+			if !c.cur.local() {
+				e.stopResolver()
+			}
 			e.reshow()
 			return
 		}
@@ -564,6 +572,7 @@ func (e *Engine) giveUp(f *failure) {
 		// Nothing was changed, so nothing is left to protect or to undo.
 		c.want, c.last = nil, nil
 		e.forget()
+		e.stopResolver()
 		e.idle(f)
 	case c.want.strict() || c.was:
 		e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, f.reason })
@@ -684,10 +693,9 @@ func (e *Engine) release(why *failure) bool {
 	return true
 }
 
+// stopResolver also gives back a port that was only reserved.
 func (e *Engine) stopResolver() {
-	if e.o.Resolver.Running() {
-		e.o.Resolver.Stop()
-	}
+	e.o.Resolver.Stop()
 	e.co.dnsOwner = ""
 }
 

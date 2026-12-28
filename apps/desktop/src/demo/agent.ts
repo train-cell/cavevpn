@@ -1,6 +1,7 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import type { DemoClock } from "./clock";
+import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
@@ -20,12 +21,14 @@ export interface DemoOptions {
   file: "good" | "problems" | "duplicate" | "cancel";
   /** What the build can do about new versions. */
   updates: UpdateMode;
+  platform: Capabilities["platform"];
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 const PRINT = "630D-CD29-66C4-3366-9112-5448";
+const KEY_DEVICE = "DEMO0000000000000000000000000000000000000000=";
 const PRINT_DEVICE = "A17F-0B52-9E3C-771D-42C8-06EB";
 
 /**
@@ -56,6 +59,8 @@ export class DemoAgent implements Bridge {
   private count = 100;
   private stored: boolean;
   private script: (() => void)[] = [];
+  readonly gateway: DemoGateway;
+  private approved = false;
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -63,6 +68,7 @@ export class DemoAgent implements Bridge {
     private readonly clock: DemoClock,
     private readonly options: DemoOptions,
   ) {
+    this.gateway = new DemoGateway(clock, PRINT_DEVICE);
     this.link = options.link;
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
@@ -72,7 +78,7 @@ export class DemoAgent implements Bridge {
     this.binding =
       options.gateway === "none"
         ? null
-        : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: "demo", deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(30 * 86_400), group: "family" };
+        : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "Οικογένεια" };
     clock.every(5000, () => this.tick());
   }
 
@@ -298,7 +304,7 @@ export class DemoAgent implements Bridge {
       if (this.link !== "ready") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
       return this.snapshot;
     },
-    "capabilities.get": demoCapabilities,
+    "capabilities.get": () => ({ ...demoCapabilities(), platform: this.options.platform }),
     "profiles.list": () => ({ items: this.profiles, nextCursor: null }),
     "exits.list": ({ cursor }) => {
       // Pages, as the agent sends them, so that paging is always exercised.
@@ -362,32 +368,28 @@ export class DemoAgent implements Bridge {
       return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? "ads" : null, matchedRule: blocked ? name : null, listSource: blocked ? "Cave VPN baseline" : null, listVersion: blocked ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
     },
     "gateway.inspect": ({ invite }) => ({ binding: this.binding, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
-    "gateway.enroll": ({ label }) => (this.binding = { gatewayId: "gw-1", label: "Σπίτι", status: "pending", gatewayFingerprint: PRINT, devicePublicKey: "demo", deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(30 * 86_400), group: label ? "family" : null }),
-    "gateway.confirm": () => (this.binding = { ...this.binding!, status: "active" }),
+    "gateway.enroll": ({ label }) => (this.binding = { gatewayId: "gw-1", label, status: "pending", gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(300), group: "Οικογένεια" }),
+    "gateway.confirm": () => {
+      if (this.approved) return (this.binding = { ...this.binding!, status: "active", expiresAt: at(30 * 86_400) });
+      // A gateway says nothing to a key that it does not know. By the next try the owner has approved it.
+      this.approved = true;
+      throw new AgentError({ ...apiError("TIMEOUT"), safeParams: { reason: "GATEWAY_SILENT" }, retryable: true });
+    },
     "gateway.leave": () => {
       this.binding = null;
       return { revision: 20 };
     },
     "gatewayAdmin.open": () => ({ sessionId: "adm-1", expiresAt: at(1800) }),
     "gatewayAdmin.close": () => ({}),
-    "gatewayAdmin.request": ({ method, path, body }) => {
-      // The only password that the demo accepts is the word "demo".
-      if (path === "/v1/session" && method === "POST") return { status: body?.["password"] === "demo" ? 200 : 401, body: {} };
-      if (path === "/v1/devices")
-        return {
-          status: 200,
-          body: {
-            devices: [
-              { deviceId: "d1", name: "Φορητός", group: "family", fingerprint: PRINT_DEVICE, status: "active", createdAt: at(-9e5), expiresAt: at(26e5) },
-              { deviceId: "d2", name: "Κινητό", group: "family", fingerprint: "11C0-90AA-5B1E-7F02-88D3-C4A9", status: "pending", createdAt: at(-300), expiresAt: null },
-              { deviceId: "d3", name: "Παλιό tablet", group: "guests", fingerprint: "77E1-02CD-93BA-41F0-6D5E-8B27", status: "revoked", createdAt: at(-9e6), expiresAt: null },
-            ],
-          },
-        };
-      if (path === "/v1/groups") return { status: 200, body: { groups: [{ id: "family", name: "Οικογένεια", policyMode: "HOME_GATEWAY" }, { id: "guests", name: "Επισκέπτες", policyMode: "DNS" }] } };
-      if (path === "/v1/audit") return { status: 200, body: { events: [{ at: at(-120), kind: "session.login", role: "admin", result: "ok" }] } };
-      if (path === "/v1/status") return { status: 200, body: { revision: 7 } };
-      return { status: 200, body: {} };
+    "gatewayAdmin.request": (request) => {
+      if (request.method !== "GET" && !request.idempotencyKey) throw new AgentError({ ...apiError("INVALID_REQUEST"), safeParams: { reason: "WISH_KEY_MISSING" } });
+      const { status, body } = this.gateway.answer(request);
+      if (status === 200 && request.path === `/v1/devices/${OWN_DEVICE}/revoke`) {
+        this.binding = { ...this.binding!, status: "revoked" };
+        this.emit("exits.changed", {});
+      }
+      // As the agent does: the window never gets to see the request token.
+      return { status, body: Object.fromEntries(Object.entries(body).filter(([name]) => name !== "csrfToken")) };
     },
     "updates.check": ({ channel }) => this.update(channel, "checking", { state: "available", availableVersion: "0.2.0", lastCheckedAt: at(0), sourceUrl: "https://example.org/cavevpn/stable" }),
     "updates.verify": ({ channel }) => this.update(channel, "verifying", { state: "ready", signatureOk: true }),
@@ -397,7 +399,7 @@ export class DemoAgent implements Bridge {
       this.update(channel, "installing", { state: "idle", currentVersion: update.availableVersion ?? update.currentVersion, availableVersion: null, signatureOk: null });
       return this.done("update-install");
     },
-    "exits.deviceKey": () => ({ handle: "key-demo", publicKey: "DEMO0000000000000000000000000000000000000000=", fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
+    "exits.deviceKey": () => ({ handle: "key-demo", publicKey: KEY_DEVICE, fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
     "exits.save": ({ label, locationId, locationKind, costNote, replaceExitId }) => {
       const old = this.exits.find((e) => e.exitId === replaceExitId);
       const saved = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, rank: null, rankReason: null, rttMs: null, lastCheckedAt: null, health: "unknown" as const, exitIpStatus: "not-configured" as const, usedByProfileIds: [], families: ["ipv4" as const] }), label, locationId, locationKind, costNote: costNote ?? null };

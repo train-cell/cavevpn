@@ -1,9 +1,13 @@
 #!/bin/sh
 # Runs as administrator after the files are in place. Running it again is safe.
 set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 LABEL=io.github.train-cell.cavevpn.agent
 PLIST=/Library/LaunchDaemons/$LABEL.plist
-BIN="/Library/Application Support/Cave VPN/bin"
+DIR="/Library/Application Support/Cave VPN"
+BIN="$DIR/bin"
+LINK=/usr/local/bin/cavevpn
 NAME=_cavevpndns
 
 if [ "$(id -u)" != 0 ]; then
@@ -36,8 +40,30 @@ if ! dscl . -read "/Users/$NAME" UniqueID >/dev/null 2>&1; then
 	dscl . -create "/Users/$NAME" IsHidden 1
 fi
 
+# Whoever owns the folder could exchange the programs in it.
+chown root:wheel "$DIR"
+chmod go-w "$DIR"
 chown -R root:wheel "$BIN" "$PLIST"
 chmod -R go-w "$BIN"
 chmod 644 "$PLIST"
+
+# The same program under its second name shows and undoes the changes.
+ln -sf cavevpn-agent "$BIN/cavevpn"
+mkdir -p "$(dirname "$LINK")"
+ln -sf "$BIN/cavevpn-agent" "$LINK"
+
+# The agent answers only the people on its list and reads the list when it
+# starts. The person at the screen is the one who installs. Numbers below 501
+# belong to the system, which owns the screen while nobody is signed in.
+person=$(stat -f %u /dev/console 2>/dev/null) || person=0
+if ! { [ "$person" -ge 501 ] && "$BIN/cavevpn-agent" allow "$person"; }; then
+	cat <<EOF
+Nobody may use the app yet, because it is not clear who installs it.
+That person finds their number with: id -u
+Then run, with the number in place of ID:
+  sudo "$BIN/cavevpn-agent" allow ID
+  sudo launchctl kickstart -k system/$LABEL
+EOF
+fi
 launchctl bootout "system/$LABEL" 2>/dev/null || true
 launchctl bootstrap system "$PLIST"

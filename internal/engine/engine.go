@@ -41,8 +41,9 @@ type Resolver interface {
 	Check(ctx context.Context) error
 	CheckFilter(ctx context.Context) error
 	Totals(ctx context.Context) (relay.Totals, bool)
-	Addrs() []netip.AddrPort
+	Reserve() ([]netip.AddrPort, error)
 	Running() bool
+	Program(ctx context.Context) (resolver.Program, bool)
 	Changed() <-chan struct{}
 	Stop()
 }
@@ -115,6 +116,7 @@ type Engine struct {
 
 	jobs jobs
 	co   coordinator
+	flow flow
 }
 
 // Open reads what is stored. It changes nothing on the system.

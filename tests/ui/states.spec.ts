@@ -125,3 +125,43 @@ test("an open permission prompt is named and can be cancelled", async ({ cave })
   await cave.main.click();
   expect(await cave.commands()).toEqual(["connection.cancel"]);
 });
+
+test("nothing looks protected in a state that protects nothing", async ({ cave }) => {
+  for (const [scene, dns, block] of [["BLOCKED", "No traffic", "On"], ["ERROR", null, null], ["PAUSED", null, null], ["OFF", null, null], ["last-known", "Unknown", "Unknown"]] as const) {
+    await cave.open({ scene, lang: "en" });
+    await expect(cave.panel).toBeVisible();
+    await expect(cave.page.locator('.window [data-tone="ok"]'), scene).toHaveCount(0);
+    if (dns) await expect(cave.fact("dns"), scene).toContainText(dns);
+    if (block) await expect(cave.fact("block"), scene).toContainText(block);
+    // The same in the details, where each check has its own line.
+    if (scene === "last-known") continue;
+    await cave.page.getByRole("button", { name: "Details" }).click();
+    await expect(cave.page.locator(".proofs").first()).toBeVisible();
+    await expect(cave.page.locator('.window [data-tone="ok"]'), `${scene}, details`).toHaveCount(0);
+  }
+});
+
+for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
+  test(`the Earth stays where it is while the state changes (${width}x${height})`, async ({ cave }) => {
+    await cave.page.setViewportSize({ width, height });
+    await cave.open({ scene: "OFF", motion: "on" });
+    await cave.mapReady();
+    const where = () => cave.page.locator(".map__canvas").first().evaluate((canvas) => JSON.stringify([canvas.getBoundingClientRect(), window.caveDemo!.maps.size]));
+    const before = await where();
+    for (const scene of ["CONNECTING", "CHECKING", "EXIT_ACTIVE", "DEGRADED", "BLOCKED", "ERROR", "DISCONNECTING", "OFF"] as const) {
+      await cave.show(scene);
+      await expect(cave.panel).toBeVisible();
+      expect(await where(), scene).toBe(before);
+    }
+    // The panel at rest covers nothing of the map, and at its tallest it leaves the tools free.
+    const [map, panel] = [(await cave.page.getByTestId("map").boundingBox())!, (await cave.panel.boundingBox())!];
+    expect(panel.y).toBeGreaterThanOrEqual(map.y + map.height);
+    await cave.show("BLOCKED");
+    for (const tool of await cave.page.locator(".map__tools button").all()) {
+      expect(await tool.evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      })).toBe(true);
+    }
+  });
+}

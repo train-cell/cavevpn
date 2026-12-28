@@ -28,6 +28,10 @@ var words = map[string][2]string{
 	"rights":        {"Χρειάζονται δικαιώματα διαχειριστή. Τρέξε: %s", "This needs administrator rights. Run: %s"},
 	"held":          {"Η υπηρεσία κρατά το δίκτυο και δεν απαντά. Σταμάτησέ τη με: %s\nΜετά τρέξε ξανά: %s", "The service holds the network and does not answer. Stop it with: %s\nThen run again: %s"},
 
+	"dns bundled": {"Πρόγραμμα DNS: Unbound %s, αυτό που συνοδεύει το Cave VPN.", "DNS program: Unbound %s, the one that comes with Cave VPN."},
+	"dns system":  {"Πρόγραμμα DNS: Unbound %s, αυτό του συστήματος.", "DNS program: Unbound %s, the one of the system."},
+	"dns running": {"Λειτουργεί τώρα.", "It is running now."},
+
 	"next recover": {"Για να γυρίσει το δίκτυο όπως ήταν, τρέξε: %s", "To get the network back as it was, run: %s"},
 	"next start":   {"Για να ξεκινήσει η υπηρεσία, τρέξε: %s", "To start the service, run: %s"},
 	"next stop":    {"Σταμάτησε την υπηρεσία με: %s\nΜετά ξεκίνησέ τη με: %s", "Stop the service with: %s\nThen start it with: %s"},
@@ -44,6 +48,8 @@ var words = map[string][2]string{
 	"done":            {"Έγινε. Ό,τι είχε βάλει το Cave VPN αφαιρέθηκε. Η προστασία ξεκινά ξανά μόνο όταν συνδεθείς εσύ.", "Done. Everything Cave VPN had put in place is gone. Protection starts again only when you connect."},
 	"left alone":      {"Αυτά έμειναν όπως τα άφησε το άλλο πρόγραμμα:", "This was left the way the other program set it:"},
 	"failed":          {"Δεν αναιρέθηκαν όλα.", "Not everything was undone."},
+
+	"id sysctl-src-valid-mark": {"Μια ρύθμιση του πυρήνα που χρειάζεται η σήραγγα", "A kernel setting that the tunnel needs"},
 
 	"kind firewall":  {"Ο κανόνας που σταματά την κίνηση έξω από το VPN", "The rule that stops traffic outside the VPN"},
 	"kind interface": {"Η σήραγγα του VPN", "The VPN tunnel"},

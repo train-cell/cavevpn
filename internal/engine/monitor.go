@@ -45,7 +45,7 @@ func (e *Engine) due() time.Duration {
 			return 0
 		}
 	default:
-		if at(c.nextCheck-mono, e.heartbeat) || c.cur != nil && c.nextAddress != 0 && at(c.nextAddress-mono, e.recheckAddress) {
+		if at(c.nextCheck-mono, e.heartbeat) || c.cur != nil && c.cur.mode() != ModeFilters && at(c.nextFlow-mono, e.listen) || c.cur != nil && c.nextAddress != 0 && at(c.nextAddress-mono, e.recheckAddress) {
 			return 0
 		}
 	}
@@ -101,7 +101,7 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	defer done()
 	if reason != "" {
 		e.update(func(m *model) { m.f.proofs, m.f.reason = nil, reason })
-		if f := e.renewLAN(ctx, l); f != nil && !f.interrupted {
+		if f := e.renewGuard(ctx, l, true); f != nil && !f.interrupted {
 			e.lost(f)
 			return findings{}
 		}
@@ -110,6 +110,13 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	f := e.check(ctx, l, l.plan, address)
 	bad := f.judge()
 	if bad != nil && !interrupted(ctx) {
+		if f.proofs[CheckRoute].status == failed {
+			// Something took the routes away. Setting them again is quicker than a
+			// new connection, and the second look tells whether it helped.
+			actx, cancel := context.WithTimeout(ctx, tunnelLimit)
+			_ = e.system(actx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, l.plan, e.recorder(c.op)) })
+			cancel()
+		}
 		// One lost packet is not a lost connection.
 		select {
 		case <-ctx.Done():
@@ -248,7 +255,7 @@ func (e *Engine) peek() {
 	ctx, done := e.begin(true)
 	defer done()
 	plan := *c.guard
-	if plan.Tunnel == nil && l.mode() != ModeFilters {
+	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
 		// Not even our own questions get out, so a person or another network has
 		// to start the next attempt.
 		_ = e.proveBlock(ctx, l, plan)
@@ -276,14 +283,15 @@ func (e *Engine) again() {
 	if c.op == "" {
 		e.replaceOp(e.startOp("connect").OperationID)
 	}
-	c.tries, c.retryAt = 0, e.mono()+1
+	c.tries, c.retryAt, c.refused = 0, e.mono()+1, false
 }
 
-// renewLAN adapts the exceptions for the local network to the network the
-// computer is on now.
-func (e *Engine) renewLAN(ctx context.Context, l *link) *failure {
+// renewGuard adapts the exceptions for the local network to the network the
+// computer is on now. After sleep and on another network the system may have
+// changed underneath, so again sets the guard even when it should be the same.
+func (e *Engine) renewGuard(ctx context.Context, l *link, again bool) *failure {
 	lan := e.lan(l.target)
-	if slices.EqualFunc(lan, l.plan.LAN, sameAllow) {
+	if !again && slices.EqualFunc(lan, l.plan.LAN, sameAllow) {
 		return nil
 	}
 	plan := l.plan
@@ -303,7 +311,7 @@ func sameAllow(a, b platform.LANAllow) bool {
 // react answers to what happened on the system.
 func (e *Engine) react(evs []platform.Event, moved bool) {
 	c := &e.co
-	reason, asleep := "", false
+	reason, asleep, tampered := "", false, false
 	for _, ev := range evs {
 		switch ev.Kind {
 		case platform.EventNetworkChanged:
@@ -322,18 +330,27 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 		case platform.EventTunnelLost:
 			reason = orElse(reason, ReasonTunnel)
 		case platform.EventGuardTampered:
-			reason = orElse(reason, ReasonBlock)
+			tampered = true
 		}
+	}
+	if tampered && c.guard != nil && c.pauseEnd == 0 {
+		// The adapter has put it back already. For a moment it was not there, and
+		// somebody who looks later has to find that.
+		e.update(func(m *model) {
+			m.f.set(CheckBlock, proof{status: failed, reason: ReasonTampered, detail: ReasonTampered, wall: e.now(), at: e.mono(), ttl: localTTL})
+		})
 	}
 	switch {
 	case asleep:
 		// Nothing is known about the time in between.
 		e.update(func(m *model) { m.f.proofs = nil })
-	case reason == "" || c.want == nil || c.pauseEnd != 0:
-	case c.cur != nil:
+	case c.want == nil || c.pauseEnd != 0:
+	case c.cur != nil && (reason != "" || tampered):
 		e.recheck(reason, false)
-	case reason != ReasonBlock && !e.frozen():
+	case reason != "" && !e.frozen():
 		e.again()
+	case tampered:
+		c.nextCheck = e.mono() + 1
 	}
 	e.automate(evs, moved)
 }
@@ -434,7 +451,7 @@ func (e *Engine) lanChanged() {
 		return
 	}
 	ctx, done := e.begin(false)
-	f := e.renewLAN(ctx, l)
+	f := e.renewGuard(ctx, l, false)
 	done()
 	if f != nil && !f.interrupted {
 		e.lost(f)

@@ -166,7 +166,11 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 			return nil, broken("PROFILE_UNSUPPORTED", "DNS_PROVIDER_NOT_CHOSEN")
 		}
 		l.provider = p
-		for _, a := range e.o.Resolver.Addrs() {
+		at, err := e.o.Resolver.Reserve()
+		if err != nil {
+			return nil, e.dnsFailure(ctx, err)
+		}
+		for _, a := range at {
 			l.plan.DNS.Servers = append(l.plan.DNS.Servers, a.Addr())
 		}
 	}

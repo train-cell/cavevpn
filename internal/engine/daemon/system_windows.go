@@ -3,38 +3,17 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"os"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
-// folderAccess: only the system and administrators, also for everything that is
-// created inside later.
-const folderAccess = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
-
-// prepare makes the private folder.
-func prepare(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	sd, err := windows.SecurityDescriptorFromString(folderAccess)
-	if err != nil {
-		return err
-	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		return err
-	}
-	acl, _, err := sd.DACL()
-	if err != nil {
-		return err
-	}
-	const what = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, what, owner, nil, acl, nil)
-}
+// Prepare makes the private folder. One that somebody else made is refused.
+func Prepare(dir string) error { return local.PrivateDir(dir) }
 
 // sinceBoot counts standby as well, unlike the clock behind Go's timers.
 func sinceBoot() time.Duration { return windows.DurationSinceBoot() }

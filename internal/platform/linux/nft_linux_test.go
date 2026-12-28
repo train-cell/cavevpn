@@ -1,10 +1,12 @@
 package linux
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
@@ -193,5 +195,60 @@ func TestGuardLeavesForeignTablesAlone(t *testing.T) {
 	ts, _ := c.ListTablesOfFamily(nftables.TableFamilyINet)
 	if !slices.ContainsFunc(ts, func(t *nftables.Table) bool { return t.Name == "cvplt_other" }) {
 		t.Error("the other table is gone")
+	}
+}
+
+// The setting is changed in three steps: the journal, the earlier value, the
+// setting itself. A crash may come after each of them.
+func TestReversePathSettingAfterACrash(t *testing.T) {
+	needKernel(t)
+	ctx := context.Background()
+	record := platform.Resource{ID: resSysctl, Kind: "file", Previous: "0", Written: "1"}
+	for name, c := range map[string]struct {
+		saved    bool
+		now      string
+		recorded bool
+		want     string // what Inspect says before the recovery
+		after    string // the setting after the recovery
+	}{
+		"only in the journal": {false, "0", true, gone, "0"},
+		"earlier value saved": {true, "0", true, owned, "0"},
+		"setting changed":     {true, "1", true, owned, "0"},
+		"journal from before a restart, set by the system since": {false, "1", true, gone, "1"},
+		"changed, without a journal":                             {true, "1", false, owned, "0"},
+		"value saved, without a journal":                         {true, "0", false, owned, "0"},
+		"set by somebody else, never us":                         {false, "1", false, gone, "1"},
+		"nothing happened, and no record":                        {false, "0", false, gone, "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := New(Options{StateDir: t.TempDir(), RunDir: t.TempDir()})
+			saved := filepath.Join(a.o.RunDir, sysctlFile)
+			if c.saved {
+				if err := os.WriteFile(saved, []byte("0"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(srcValidMark, []byte(c.now), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			r := platform.Resource{ID: resSysctl, Kind: "file"}
+			if c.recorded {
+				r = record
+			}
+			if s, err := a.inspect(ctx, r); err != nil || s != c.want {
+				t.Errorf("inspect: %q, %v, want %q", s, err, c.want)
+			}
+			if c.recorded {
+				s, err := a.Restore(ctx, []platform.Resource{r}, false, nil)
+				if err != nil || len(s) != 1 || s[0].State != gone {
+					t.Errorf("restore: %+v, %v", s, err)
+				}
+			} else if err := a.RemoveOwned(ctx); err != nil {
+				t.Errorf("remove: %v", err)
+			}
+			if now := readTrim(srcValidMark); now != c.after || fileExists(saved) {
+				t.Errorf("setting %s, note left: %v", now, fileExists(saved))
+			}
+		})
 	}
 }

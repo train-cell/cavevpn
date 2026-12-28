@@ -19,13 +19,14 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/platform/linux"
 )
 
 const (
 	keyPath     = "/var/lib/cvlab/client.key"
-	journalPath = "/var/lib/cvlab/journal.json"
+	journalPath = "/var/lib/cvlab/journal"
 )
 
 // keygen makes the client key where it is used and prints only the public half.
@@ -120,94 +121,25 @@ func readPlan(path string) (platform.Plan, error) {
 	return p, nil
 }
 
-// journal is a small durable recorder. With crashAt it kills the process right
-// after the numbered entry reached the disk, like a power cut would.
-type journal struct {
-	Resources map[string]platform.Resource
-	Order     []string
-	step      int
-	crashAt   int
+// steps passes everything on to the journal of the product and counts. With
+// crashAt it kills the process right after the numbered entry was written, like
+// a crash of the agent would.
+type steps struct {
+	platform.Recorder
+	n, crashAt int
 }
 
-func openJournal(crashAt int) (*journal, error) {
-	j := &journal{Resources: map[string]platform.Resource{}, crashAt: crashAt}
-	b, err := os.ReadFile(journalPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return j, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return j, json.Unmarshal(b, j)
-}
-
-func (j *journal) save() error {
-	b, err := json.Marshal(j)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(journalPath), "j-")
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(f.Name(), journalPath); err != nil {
-		return err
-	}
-	j.step++
-	if j.crashAt != 0 && j.step == j.crashAt {
+func (s *steps) done(err error) error {
+	if s.n++; err == nil && s.n == s.crashAt {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		select {}
 	}
-	return nil
+	return err
 }
 
-func (j *journal) put(r platform.Resource) error {
-	if old, ok := j.Resources[r.ID]; ok {
-		if r.Previous == "" {
-			r.Previous = old.Previous
-		}
-	} else {
-		j.Order = append(j.Order, r.ID)
-	}
-	j.Resources[r.ID] = r
-	return j.save()
-}
-
-func (j *journal) Intend(r platform.Resource) error {
-	if old, ok := j.Resources[r.ID]; ok && r.Written == "" {
-		r.Written = old.Written
-	}
-	return j.put(r)
-}
-func (j *journal) Observed(r platform.Resource) error { return j.put(r) }
-func (j *journal) Released(id string) error {
-	delete(j.Resources, id)
-	var keep []string
-	for _, o := range j.Order {
-		if o != id {
-			keep = append(keep, o)
-		}
-	}
-	j.Order = keep
-	return j.save()
-}
-
-func (j *journal) list() []platform.Resource {
-	var out []platform.Resource
-	for _, id := range j.Order {
-		out = append(out, j.Resources[id])
-	}
-	return out
-}
+func (s *steps) Intend(r platform.Resource) error   { return s.done(s.Recorder.Intend(r)) }
+func (s *steps) Observed(r platform.Resource) error { return s.done(s.Recorder.Observed(r)) }
+func (s *steps) Released(id string) error           { return s.done(s.Recorder.Released(id)) }
 
 type result struct {
 	Action   string
@@ -259,10 +191,13 @@ func driver(args []string) error {
 
 	ctx := context.Background()
 	a := linux.New(linux.Options{})
-	j, err := openJournal(*crashAt)
+	log, err := journal.Open(journalPath, journal.Options{})
 	if err != nil {
 		return err
 	}
+	defer log.Close()
+	op := journal.Op{ID: fmt.Sprintf("%s-%d", action, os.Getpid()), Kind: action, StartedAt: time.Now()}
+	j := &steps{Recorder: log.Recorder(op.ID), crashAt: *crashAt}
 	res := result{Action: action, Millis: map[string]float64{}}
 	timed := func(name string, f func() error) error {
 		t := time.Now()
@@ -281,6 +216,9 @@ func driver(args []string) error {
 			return err
 		}
 		start := time.Now()
+		if err := log.Begin(op); err != nil {
+			return err
+		}
 		steps := []struct {
 			name string
 			run  func() error
@@ -308,6 +246,7 @@ func driver(args []string) error {
 				break
 			}
 		}
+		_ = log.End(op.ID)
 		res.Millis["total"] = float64(time.Since(start).Microseconds()) / 1000
 		res.fail(err)
 	case "held":
@@ -345,11 +284,11 @@ func driver(args []string) error {
 		}()
 		res.fail(err)
 	case "inspect":
-		s, err := a.Inspect(ctx, j.list())
+		s, err := a.Inspect(ctx, log.Resources())
 		res.States = s
 		res.fail(err)
 	case "restore":
-		s, err := a.Restore(ctx, j.list(), *override, j)
+		s, err := a.Restore(ctx, log.Resources(), *override, j)
 		res.States = s
 		res.fail(err)
 	case "remove":
@@ -367,7 +306,7 @@ func driver(args []string) error {
 	default:
 		return fmt.Errorf("unknown action %q", action)
 	}
-	res.Steps = j.step
+	res.Steps = j.n
 	if err := printJSON(res); err != nil {
 		return err
 	}
@@ -415,7 +354,8 @@ func observe(a *linux.Adapter, planPath string, d time.Duration) error {
 		"Wakeups": after.Nvcsw - before.Nvcsw})
 }
 
-// bench repeats the connection and prints every sample.
+// bench repeats the connection and prints every sample. It writes to the
+// journal of the product, because waiting for the disk is part of the time.
 func bench(args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ExitOnError)
 	planA := fs.String("plan", "/etc/cvlab/plan.json", "first plan")
@@ -428,25 +368,42 @@ func bench(args []string) error {
 	if err != nil {
 		return err
 	}
+	path := journalPath + ".bench"
+	defer os.Remove(path)
+	log, err := journal.Open(path, journal.Options{})
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	if err := a.RemoveOwned(ctx); err != nil {
+		return err
+	}
 	out := map[string][]float64{}
 	add := func(k string, t time.Time) { out[k] = append(out[k], float64(time.Since(t).Microseconds())/1000) }
 	run := func(p platform.Plan, prefix string) error {
 		// The way the engine connects: applications wait until the check passed.
 		p.Hold = true
 		start := time.Now()
-		t := start
-		if err := a.Prepare(ctx, p, nil); err != nil {
+		op := journal.Op{ID: fmt.Sprint(start.UnixNano()), Kind: "connect", StartedAt: start}
+		rec := log.Recorder(op.ID)
+		if err := log.Begin(op); err != nil {
+			return err
+		}
+		defer log.End(op.ID)
+		add(prefix+"journal_begin", start)
+		t := time.Now()
+		if err := a.Prepare(ctx, p, rec); err != nil {
 			return fmt.Errorf("prepare: %w", err)
 		}
 		add(prefix+"prepare", t)
 		t = time.Now()
-		if err := a.Guard(ctx, p, nil); err != nil {
+		if err := a.Guard(ctx, p, rec); err != nil {
 			return fmt.Errorf("guard: %w", err)
 		}
 		add(prefix+"guard", t)
 		add(prefix+"until_guarded", start)
 		t = time.Now()
-		if err := a.Activate(ctx, p, nil); err != nil {
+		if err := a.Activate(ctx, p, rec); err != nil {
 			return fmt.Errorf("activate: %w %v", err, errors.Unwrap(err))
 		}
 		add(prefix+"activate", t)
@@ -462,7 +419,7 @@ func bench(args []string) error {
 		}
 		p.Hold = false
 		t = time.Now()
-		if err := a.Guard(ctx, p, nil); err != nil {
+		if err := a.Guard(ctx, p, rec); err != nil {
 			return fmt.Errorf("release: %w", err)
 		}
 		add(prefix+"release", t)
@@ -470,9 +427,12 @@ func bench(args []string) error {
 		return nil
 	}
 	for i := 0; i < *n; i++ {
-		if err := a.RemoveOwned(ctx); err != nil {
+		if _, err := a.Restore(ctx, log.Resources(), false, log.Recorder("restore")); err != nil {
 			return err
 		}
+		// The kernel finishes the removal later and makes the next change wait for
+		// it. Nobody connects again within that moment.
+		time.Sleep(300 * time.Millisecond)
 		if err := run(p, ""); err != nil {
 			return err
 		}
