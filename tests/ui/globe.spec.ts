@@ -234,3 +234,90 @@ test("the graphics memory goes back when the map stays closed", async ({ cave })
     await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe", { timeout: 500 });
   }).toPass();
 });
+
+test("losing the graphics card while it connects leaves the attempt and the choice alone", async ({ cave }) => {
+  await cave.open({ scene: "CONNECTING", lang: "en" });
+  await cave.mapReady();
+  const now = (): Promise<unknown> =>
+    cave.page.evaluate(async () => {
+      const s = await window.caveDemo!.agent.call("core.snapshot", {});
+      return { state: s.state, operation: s.operation?.operationId, profile: s.requestedProfileId, exit: s.requestedExitId, generation: s.generation };
+    });
+  const [before, words] = [await now(), await cave.panel.innerText()];
+  await cave.page.evaluate(() => {
+    const canvas = [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].find((c) => c.getContext("webgl2"))!;
+    canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext();
+  });
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  await expect(cave.search).toBeVisible();
+  expect(await now()).toEqual(before);
+  expect(await cave.panel.innerText()).toBe(words);
+  expect(await cave.commands()).toEqual([]);
+});
+
+test("a damaged map file takes the map away and nothing else", async ({ cave }) => {
+  await cave.page.route(/geo-(110|50)m/, async (route) => {
+    const whole = await (await route.fetch()).body();
+    await route.fulfill({ body: whole.subarray(0, 4000), contentType: "application/octet-stream" });
+  });
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "none");
+  await expect(cave.page.locator(".map__message")).toBeVisible();
+  await expect(cave.status).toContainText("External exit active");
+  await cave.pick("Στοκχόλμη");
+  await expect(cave.panel).toHaveAttribute("data-kind", "change");
+  expect(await cave.commands()).toEqual([]);
+});
+
+for (const count of [1, 25, 1000]) {
+  test(`with ${count} exits the map and the list choose the same one, and the network stays as it is`, async ({ cave }) => {
+    await cave.open({ exits: count, lang: "en" });
+    await cave.mapReady();
+    const exit = await cave.page.evaluate(async () => {
+      const { index, agent } = window.caveDemo!;
+      const all = (await agent.call("exits.list", {})).items;
+      // Not the recommended one if there is a choice: the panel names that before anybody has chosen.
+      const usable = all.filter((e) => e.enabled && index.place(e.locationId)?.point);
+      const found = usable.find((e) => e.rank === null) ?? usable[0]!;
+      return { label: found.label, point: [...index.place(found.locationId)!.point] as [number, number] };
+    });
+    await cave.pick(exit.label);
+    await expect(cave.panel).toContainText(exit.label);
+    const byList = await cave.panel.innerText();
+
+    // Again without any choice, and this time by a click on the Earth.
+    await cave.open({ exits: count, lang: "en" });
+    await cave.mapReady();
+    await cave.page.evaluate((p) => [...window.caveDemo!.maps][0]!.centre(p), exit.point);
+    await cave.mapReady();
+    const spot = await at(cave, exit.point);
+    await cave.page.mouse.click(spot.x, spot.y);
+    const inGroup = cave.page.getByRole("dialog").getByRole("button", { name: exit.label });
+    await expect(inGroup.or(cave.panel.getByText("Selected exit"))).toBeVisible();
+    if (await inGroup.isVisible()) await inGroup.click();
+    await expect(cave.panel).toContainText(exit.label);
+    expect(await cave.panel.innerText()).toBe(byList);
+    expect(await cave.commands()).toEqual([]);
+  });
+}
+
+test("a computer without 3D graphics gets the flat map and every place", async ({ cave }) => {
+  await cave.page.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+      return kind.startsWith("webgl") ? null : (real as (...all: unknown[]) => unknown).call(this, kind, ...rest);
+    } as typeof real;
+  });
+  await cave.open({ scene: "OFF", exits: 0, lang: "en" });
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  for (const [typed, place] of [["ελλαδα", "Greece"], ["Tuvalu", "Tuvalu"], ["Reykjavik", "Reykjavík"]] as const) {
+    await cave.find(typed);
+    await expect(cave.page.locator(".places [data-row]").first()).toContainText(place);
+    await cave.search.press("Enter");
+    await expect(cave.page.locator(".card-place__name")).toHaveText(place);
+  }
+  expect(await cave.commands()).toEqual([]);
+  // The 3D library says once that it cannot start. Nothing else is wrong.
+  expect(cave.problems).toEqual(["error: THREE.WebGLRenderer: Error creating WebGL context."]);
+  cave.problems.length = 0;
+});

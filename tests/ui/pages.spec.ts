@@ -509,7 +509,29 @@ test.describe("the first run", () => {
     expect((await cave.commands()).filter((c) => c.startsWith("connection."))).toEqual([]);
     await button(cave, "Turn filters on").click();
     await expect.poll(async () => (await cave.commands()).filter((c) => c.startsWith("connection."))).toEqual(["connection.connect"]);
+    // The service is told that it is over, and a start with that knowledge asks nothing again.
+    await button(cave, "Open the map").click();
+    expect((await cave.sent()).filter((s) => s.command === "preferences.patch").map((s) => s.payload)).toContainEqual(expect.objectContaining({ onboardingDone: true }));
+    await cave.open({ lang: "en" });
+    await expect(cave.search).toBeVisible();
+    await expect(cave.page.getByText("Step 1 of 4")).toHaveCount(0);
   });
+
+  test("a refused permission in the last step is explained, and the app stays usable", async ({ cave }) => {
+    await cave.open({ lang: "en", onboarding: true, fail: "connection.connect:PERMISSION_DENIED" });
+    await button(cave, "Continue").click();
+    await cave.page.locator('input[value="filters"]').check({ force: true });
+    await button(cave, "Continue").click();
+    await button(cave, "Continue").click();
+    await button(cave, "Turn filters on").click();
+    await expect.poll(() => cave.commands()).toContain("connection.connect");
+    await expect(cave.page.locator("main").getByRole("alert")).toContainText(/permission/i);
+    await button(cave, "Look around without turning anything on").click();
+    await expect(cave.search).toBeVisible();
+    await expect(cave.status).toContainText("VPN is off");
+    expect((await cave.commands()).filter((c) => c === "connection.connect")).toHaveLength(1);
+  });
+
 
   test("can be left at every step without turning anything on", async ({ cave }) => {
     for (const step of [1, 2, 3, 4]) {
