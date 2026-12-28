@@ -1,4 +1,4 @@
 import fs from "node:fs";
-import { TARGET, readTable, reasonsSource } from "./reasons.ts";
+import { TARGET, readTables, reasonsSource } from "./reasons.ts";
 
-fs.writeFileSync(TARGET, reasonsSource(readTable()));
+fs.writeFileSync(TARGET, reasonsSource(...readTables()));
