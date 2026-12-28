@@ -94,7 +94,7 @@ class Machine:
 
     def write(self, path: str, text: str | bytes, mode: str = "644") -> None:
         raw = text.encode() if isinstance(text, str) else text
-        docker("exec", "-i", self.id, "sh", "-c", f"mkdir -p $(dirname {path}) && cat > {path} && chmod {mode} {path}", input=raw)
+        docker("exec", "-i", self.id, "sh", "-c", f"umask 022; mkdir -p $(dirname {path}) && cat > {path} && chmod {mode} {path}", input=raw)
 
     def spawn(self, cmd: str) -> subprocess.Popen:
         return subprocess.Popen(["docker", "exec", "-i", self.id, "sh", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -165,7 +165,7 @@ debugfs -w -R 'rm /etc/resolv.conf' /disk""")
 
     def write(self, path: str, text: str | bytes, mode: str = "644") -> None:
         raw = text.encode() if isinstance(text, str) else text
-        docker(*self.shell(f"mkdir -p $(dirname {path}) && cat > {path} && chmod {mode} {path}"), input=raw)
+        docker(*self.shell(f"umask 022; mkdir -p $(dirname {path}) && cat > {path} && chmod {mode} {path}"), input=raw)
 
     def wait_boot(self) -> None:
         begin = time.monotonic()
