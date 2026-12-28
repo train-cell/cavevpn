@@ -272,8 +272,8 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
         <p>
           {draft.displayName}: {routeText(draft.routingMode, lang)}. {t(draft.failureMode === "strict" ? "strictText" : "manualText")}
         </p>
-        {change.failure && !change.preview ? <Problem code={change.failure.reasonCode} /> : null}
-        {saveFailure ? <Problem code={saveFailure.reasonCode} /> : null}
+        {change.failure && !change.preview ? <Problem error={change.failure} /> : null}
+        {saveFailure ? <Problem error={saveFailure} /> : null}
         {dirty ? <p className="cv-muted">{t("draft")}</p> : null}
         <div className="row">
           <Button type="submit" variant="primary" disabled={!ready || !dirty || readOnly} pending={change.checking ? t("checking") : null}>

@@ -1,8 +1,8 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
-import type { Exit } from "@cavevpn/contracts";
-import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, reasonText, type Lang } from "@cavevpn/ui";
+import type { ApiError, Exit } from "@cavevpn/contracts";
+import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, errorText, type Lang } from "@cavevpn/ui";
 import { openDialog, previewExit, previewPlace, setQuery, useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi, type App } from "../app";
 import { atlas, geoIndex, loadCities } from "../atlas/assets";
 import { clock } from "../lib/clock";
@@ -321,7 +321,7 @@ function ListNotice({ app }: { app: App }): ReactElement | null {
   const { error, at, data } = useAgent((s) => s.exits);
   const linked = useReady();
   const favorite = useFailureOf("favorite:");
-  if (favorite) return <Alert className="places__notice" tone="bad" live="alert" title={reasonText(favorite, lang).title}>{reasonText(favorite, lang).next}</Alert>;
+  if (favorite) return <Alert className="places__notice" tone="bad" live="alert" title={errorText(favorite, lang).title}>{errorText(favorite, lang).next}</Alert>;
   if (data === null && error === null && !linked) {
     return (
       <Alert className="places__notice" tone="neutral" title={t("waiting")}>
@@ -337,13 +337,13 @@ function ListNotice({ app }: { app: App }): ReactElement | null {
       title={t(data ? "stale" : "failed")}
       actions={<Button onClick={() => void app.agent.load("exits")}>{t("again")}</Button>}
     >
-      {data && at ? t("staleText", { age: formatAge(new Date(at).toISOString(), clock().now(), lang) }) : reasonText(error.reasonCode, lang).next}
+      {data && at ? t("staleText", { age: formatAge(new Date(at).toISOString(), clock().now(), lang) }) : errorText(error, lang).next}
     </Alert>
   );
 }
 
-const useFailureOf = (prefix: string): string | null =>
-  useStore(useApp().actions.store, (s) => Object.entries(s.failures).find(([name]) => name.startsWith(prefix))?.[1].reasonCode ?? null);
+const useFailureOf = (prefix: string): ApiError | null =>
+  useStore(useApp().actions.store, (s) => Object.entries(s.failures).find(([name]) => name.startsWith(prefix))?.[1] ?? null);
 
 function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query: string; loading: boolean }): ReactElement {
   const t = useText(T);
@@ -394,7 +394,7 @@ export function MeasureButton(): ReactElement {
   const running = useAgent((s) => Object.values(s.operations).some((o) => o.type === "exit-measure" && o.result === "pending"));
   return (
     <IconButton
-      label={failure ? reasonText(failure.reasonCode, lang).title : t(pending || running ? "measuring" : "measure")}
+      label={failure ? errorText(failure, lang).title : t(pending || running ? "measuring" : "measure")}
       icon={<Gauge size={20} aria-hidden="true" />}
       disabled={!ready || pending || running}
       onClick={() => void app.actions.call("measure", "exits.measure", {})}
