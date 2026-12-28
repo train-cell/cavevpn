@@ -55,6 +55,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
 - Linux: a device you allow on the local network is reachable at once. Before, it only was after the next connection.
 - A rule for the local network counts only on the network it was given for, because the same address belongs to another device elsewhere. Rules from before name no network, so they open nothing any more. The list says so, and you can add them again.
+- When an exit is refused or a change is taken back, the end is told only after the state and the settings are right again. Before, a window could show the refused exit for a moment, or its next request was turned away as outdated.
+- Disconnecting while the record for the recovery is damaged no longer shows "disconnecting" for ever.
 - The list of rules follows at once when the computer changes network, also with the VPN off. Before, a rule from home was still shown as in force elsewhere until you opened the window again.
 - Access to the local network can be taken back at any time and ends at once, also while the connection is stopped or being made. It needs no new connection. What was open at home is closed on another network, with or without a connection.
 - In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
