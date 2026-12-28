@@ -166,6 +166,7 @@ var table = []Entry{
 	{"LAN_NEEDS_TRUSTED_NETWORK", Notes, Text{"Το τοπικό δίκτυο ανοίγει μόνο σε δίκτυα που έχεις δηλώσει έμπιστα.", "Δήλωσε το δίκτυό σου έμπιστο."}, Text{"The local network opens only on networks you marked as trusted.", "Mark your network as trusted."}},
 	{"STOPS_WITHOUT_CONFIRMED_ADDRESS", Notes, Text{"Χωρίς επιβεβαιωμένη δημόσια διεύθυνση η κίνηση σταματά.", ""}, Text{"Without a confirmed public address traffic stops.", ""}},
 	{"STAYS_BLOCKED_AFTER_RESTART", Notes, Text{"Η κίνηση μένει κλειστή και μετά από επανεκκίνηση, μέχρι να συνδεθεί το VPN.", ""}, Text{"Traffic also stays stopped after a restart, until the VPN is connected.", ""}},
+	{"AFTER_THE_PAUSE", Notes, Text{"Ισχύει μόλις τελειώσει η παύση.", ""}, Text{"It applies as soon as the pause is over.", ""}},
 	{"RULE_HAS_NO_END", Notes, Text{"Ο κανόνας δεν λήγει μόνος του.", ""}, Text{"The rule does not end by itself.", ""}},
 	{"NO_DEFAULT_ROUTE", Notes, Text{"Το αρχείο δεν στέλνει όλη την κίνηση από την έξοδο.", ""}, Text{"The file does not send all traffic through the exit.", ""}},
 	{"NO_DNS", Notes, Text{"Το αρχείο δεν ορίζει DNS.", "Χρησιμοποίησε προφίλ με τοπικά φίλτρα."}, Text{"The file names no DNS.", "Use a profile with local filters."}},

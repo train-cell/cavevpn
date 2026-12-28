@@ -160,6 +160,7 @@ export const EXPLAINED: Texts = {
   LAN_NEEDS_TRUSTED_NETWORK: ["Το τοπικό δίκτυο ανοίγει μόνο σε δίκτυα που έχεις δηλώσει έμπιστα", "Δήλωσε το δίκτυό σου έμπιστο.", "The local network opens only on networks you marked as trusted", "Mark your network as trusted."],
   STOPS_WITHOUT_CONFIRMED_ADDRESS: ["Χωρίς επιβεβαιωμένη δημόσια διεύθυνση η κίνηση σταματά", "", "Without a confirmed public address traffic stops", ""],
   STAYS_BLOCKED_AFTER_RESTART: ["Η κίνηση μένει κλειστή και μετά από επανεκκίνηση, μέχρι να συνδεθεί το VPN", "", "Traffic also stays stopped after a restart, until the VPN is connected", ""],
+  AFTER_THE_PAUSE: ["Ισχύει μόλις τελειώσει η παύση", "", "It applies as soon as the pause is over", ""],
   RULE_HAS_NO_END: ["Ο κανόνας δεν λήγει μόνος του", "", "The rule does not end by itself", ""],
   NO_DEFAULT_ROUTE: ["Το αρχείο δεν στέλνει όλη την κίνηση από την έξοδο", "", "The file does not send all traffic through the exit", ""],
   NO_DNS: ["Το αρχείο δεν ορίζει DNS", "Χρησιμοποίησε προφίλ με τοπικά φίλτρα.", "The file names no DNS", "Use a profile with local filters."],
