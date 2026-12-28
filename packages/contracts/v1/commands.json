@@ -299,7 +299,9 @@
               "validUntil": null,
               "usedByProfileIds": [
                 "prof-combined-01"
-              ]
+              ],
+              "rank": 1,
+              "rankReason": "PREFERRED"
             }
           ],
           "nextCursor": null
@@ -1920,7 +1922,9 @@
           "validUntil": null,
           "usedByProfileIds": [
             "prof-combined-01"
-          ]
+          ],
+          "rank": 1,
+          "rankReason": "PREFERRED"
         }
       }
     },
@@ -1969,7 +1973,66 @@
           "validUntil": null,
           "usedByProfileIds": [
             "prof-combined-01"
+          ],
+          "rank": 1,
+          "rankReason": "PREFERRED"
+        }
+      }
+    },
+    {
+      "command": "exits.measure",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "exitIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "exitIds": [
+            "exit-example"
           ]
+        },
+        "response": {
+          "operationId": "op-test-0007",
+          "operation": {
+            "operationId": "op-test-0007",
+            "idempotencyKey": "test-key-0007",
+            "type": "connect",
+            "revision": 19,
+            "stage": "VERIFYING",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
         }
       }
     },

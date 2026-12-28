@@ -29,7 +29,8 @@
         "filter-update",
         "gateway-enroll",
         "update-install",
-        "recovery-restore"
+        "recovery-restore",
+        "exit-measure"
       ]
     },
     "stage": {

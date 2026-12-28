@@ -8,6 +8,7 @@ package agentapi
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
@@ -46,7 +47,9 @@ func (e *Error) Unwrap() error { return e.Cause }
 func Fail(code string) *Error { return &Error{Code: code} }
 
 // Handler serves one command. The result must match the command's response
-// schema. The engine bumps the revision after a successful "mutate" command.
+// schema. The engine bumps the revision only when an accepted command changed
+// stored settings or the requested connection. Opening a file or running a
+// check never makes somebody's open edit stale.
 type Handler func(ctx context.Context, c Call) (any, *Error)
 
 // Host is what the engine offers to modules.
@@ -123,4 +126,29 @@ type SecretStore interface {
 	Put(ctx context.Context, kind string, secret []byte) (ref string, err error)
 	Get(ctx context.Context, ref string) ([]byte, error)
 	Delete(ctx context.Context, ref string) error
+}
+
+// SecretLister is optional for a SecretStore. The engine uses it at startup to
+// remove secrets a crash left without an owner.
+type SecretLister interface {
+	List(ctx context.Context) (refs []string, err error)
+}
+
+// TunnelSource is implemented by the gateway client module. It tells the
+// engine how to reach a joined gateway.
+type TunnelSource interface {
+	Tunnel(ctx context.Context, gatewayID, routingMode string) (TunnelSpec, *Error)
+}
+
+// TunnelSpec describes a tunnel without holding a secret: keys are references
+// into the SecretStore.
+type TunnelSpec struct {
+	PrivateKeyRef, PresharedKeyRef string
+	PublicKey                      []byte
+	Endpoint                       string // host:port
+	Addresses, AllowedIPs          []netip.Prefix
+	DNS                            []netip.Addr
+	MTU                            int
+	Keepalive                      time.Duration
+	ExpectedV4, ExpectedV6         netip.Addr // zero when not declared
 }

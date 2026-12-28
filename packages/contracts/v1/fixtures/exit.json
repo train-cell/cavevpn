@@ -20,5 +20,7 @@
   "validUntil": null,
   "usedByProfileIds": [
     "prof-combined-01"
-  ]
+  ],
+  "rank": 1,
+  "rankReason": "PREFERRED"
 }
