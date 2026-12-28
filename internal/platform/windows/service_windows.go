@@ -187,16 +187,25 @@ func Start() error {
 	})
 }
 
+// Stop stops the service and waits until it has. The guard stays.
+func Stop() error { return withService(stopped) }
+
+func stopped(s *mgr.Service) error {
+	st, err := s.Query()
+	if err != nil || st.State == svc.Stopped {
+		return err
+	}
+	if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+		return err
+	}
+	return waitFor(s, svc.Stopped)
+}
+
 // Uninstall stops the service and removes its entry. A missing one is no error.
 func Uninstall() error {
 	err := withService(func(s *mgr.Service) error {
-		if st, err := s.Query(); err == nil && st.State != svc.Stopped {
-			if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-				return err
-			}
-			if err := waitFor(s, svc.Stopped); err != nil {
-				return err
-			}
+		if err := stopped(s); err != nil {
+			return err
 		}
 		return s.Delete()
 	})

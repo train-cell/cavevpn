@@ -1,0 +1,7 @@
+/* The panel as a page of its own. Inside the app it lives in a window that
+   already has a size. */
+html,
+body,
+#root {
+  height: 100%;
+}

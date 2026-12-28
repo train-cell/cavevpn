@@ -13,12 +13,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
 - macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has not been tested on a real Mac yet.
 - Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. It has not been tested on a real computer yet.
+- macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
 - Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
 - Disposable container lab for WireGuard, nftables and Unbound tests.
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.
 - Updates that are signed, installed next to the running version and taken back when they do not work. They stay off until the project has a signing key.
 - Third-party notices now carry the full licence texts and copyright lines, read from the locked sources. A check fails when a dependency brings a licence that is not allowed, and another one searches the finished packages for build tools that must stay behind.
+
+- Admin panel of the gateway in Greek and English: where each group goes out, devices and invitations, paths and exits, filters and exceptions, local access, activity, settings and backups. Every change shows its effect first and waits for a confirmation with the gateway's own countdown. It works by keyboard and screen reader, in light, dark and high contrast colours.
 
 ### Changed
 - The project is now called Cave VPN.
