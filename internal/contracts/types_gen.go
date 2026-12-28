@@ -456,10 +456,12 @@ type GatewayAdminOpenResponse struct {
 }
 
 type GatewayAdminRequestRequest struct {
-	SessionID string         `json:"sessionId"`
-	Method    string         `json:"method"`
-	Path      string         `json:"path"`
-	Body      map[string]any `json:"body,omitempty"`
+	SessionID      string         `json:"sessionId"`
+	Method         string         `json:"method"`
+	Path           string         `json:"path"`
+	Body           map[string]any `json:"body,omitempty"`
+	IfMatch        *int64         `json:"ifMatch,omitempty"`
+	IdempotencyKey *string        `json:"idempotencyKey,omitempty"`
 }
 
 type GatewayAdminRequestResponse struct {
