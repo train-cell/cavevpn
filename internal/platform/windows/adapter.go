@@ -341,13 +341,12 @@ func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.
 		link = w.link()
 	}
 	var stay []filter
+	planned := []platform.Resource{guard}
 	if p.Strict {
 		stay = renderFilters(policy.BootGuard(), 0, bootWeight, now)
-		if err := rec.Intend(boot); err != nil {
-			return err
-		}
+		planned = append(planned, boot)
 	}
-	if err := rec.Intend(guard); err != nil {
+	if err := local.IntendAll(rec, planned...); err != nil {
 		return err
 	}
 	if err := a.sys.setFilters(renderFilters(g, link, runWeight, now), stay); err != nil {
@@ -475,7 +474,11 @@ func (a *Adapter) activate(p platform.Plan, rec platform.Recorder) error {
 		mtu = max(up.mtu-80, 1280) // room for IPv6 outside, and IPv6 inside needs 1280
 	}
 	link := platform.Resource{ID: resLink, Kind: kinds[resLink]}
-	if err := rec.Intend(link); err != nil {
+	planned := []platform.Resource{link}
+	if p.DNS.Manage {
+		planned = append(planned, platform.Resource{ID: resDNS, Kind: kinds[resDNS]})
+	}
+	if err := local.IntendAll(rec, planned...); err != nil {
 		return err
 	}
 	var before wireStats
@@ -526,8 +529,10 @@ func (a *Adapter) setDNS(p platform.Plan, rec platform.Recorder) error {
 		return rec.Released(resDNS)
 	}
 	r := platform.Resource{ID: resDNS, Kind: kinds[resDNS], Written: serversText(p.DNS.Servers)}
-	if err := rec.Intend(r); err != nil {
-		return err
+	if p.Tunnel == nil { // otherwise it is on record together with the link
+		if err := rec.Intend(r); err != nil {
+			return err
+		}
 	}
 	if err := a.sys.setDNS(p.DNS.Servers); err != nil {
 		return err

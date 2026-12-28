@@ -22,6 +22,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/platform/linux"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 const (
@@ -137,7 +138,10 @@ func (s *steps) done(err error) error {
 	return err
 }
 
-func (s *steps) Intend(r platform.Resource) error   { return s.done(s.Recorder.Intend(r)) }
+func (s *steps) Intend(r platform.Resource) error { return s.done(s.Recorder.Intend(r)) }
+func (s *steps) IntendAll(rs []platform.Resource) error {
+	return s.done(local.IntendAll(s.Recorder, rs...))
+}
 func (s *steps) Observed(r platform.Resource) error { return s.done(s.Recorder.Observed(r)) }
 func (s *steps) Released(id string) error           { return s.done(s.Recorder.Released(id)) }
 
