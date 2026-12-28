@@ -1,0 +1,254 @@
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { Eye, EyeOff, RefreshCw } from "lucide-react";
+import type { Snapshot } from "@cavevpn/contracts";
+import { Alert, Button, Drawer, reasonText } from "@cavevpn/ui";
+import { useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
+import { clock, useTicker } from "../lib/clock";
+import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from "../lib/format";
+import { texts } from "../lib/text";
+import { ACTIVE_STATES } from "../state/connection";
+import type { CheckName, StatusTone } from "../state/status";
+import { StatusIcon, useStatus } from "./StatusStrip";
+
+const T = texts({
+  title: ["Λεπτομέρειες σύνδεσης", "Connection details"],
+  close: ["Κλείσιμο λεπτομερειών", "Close details"],
+  proof: ["Στοιχεία ελέγχου", "Proof"],
+  tunnel: ["Αυθεντικοποίηση σήραγγας", "Tunnel authentication"],
+  route: ["Πραγματική διαδρομή", "Real route"],
+  dns: ["DNS", "DNS"],
+  egressV4: ["Έξοδος IPv4", "IPv4 exit"],
+  egressV6: ["Έξοδος IPv6", "IPv6 exit"],
+  block: ["Αποκλεισμός διαρροών", "Leak block"],
+  exitIp: ["Δημόσια IP", "Public IP"],
+  pass: ["Επιβεβαιώθηκε", "Confirmed"],
+  fail: ["Απέτυχε", "Failed"],
+  pending: ["Σε έλεγχο", "Checking"],
+  unknown: ["Άγνωστο", "Unknown"],
+  unsupported: ["Δεν υποστηρίζεται", "Not supported"],
+  expired: ["Ο έλεγχος έληξε", "The check has expired"],
+  never: ["Δεν έχει ελεγχθεί", "Never checked"],
+  "ip.not-configured": ["Δεν έχει οριστεί αναμενόμενη IP", "No expected IP is set"],
+  "ip.pending": ["Σε έλεγχο", "Checking"],
+  "ip.verified": ["Είναι η αναμενόμενη", "It is the expected one"],
+  "ip.observed": ["Παρατηρήθηκε, δεν την έχεις επιβεβαιώσει", "Seen, not confirmed by you"],
+  "ip.stale": ["Ο έλεγχος είναι παλιός", "The check is old"],
+  "ip.mismatch": ["Διαφέρει από την αναμενόμενη", "It is not the expected one"],
+  "ip.unreachable": ["Η υπηρεσία ελέγχου δεν απάντησε", "The check service did not answer"],
+  recheck: ["Νέος έλεγχος", "Check again"],
+  checking: ["Έλεγχος…", "Checking…"],
+  reveal: ["Προβολή IP", "Show IP"],
+  hide: ["Απόκρυψη", "Hide"],
+  revealText: ["Ρωτά την υπηρεσία ελέγχου που έχεις ορίσει, μέσα από την τρέχουσα διαδρομή. Η τιμή κρύβεται μετά από 30 δευτερόλεπτα.", "Asks the check service you have set, over the current route. The value is hidden after 30 seconds."],
+  hidden: ["Κρυμμένη", "Hidden"],
+  noIp: ["Δεν βρέθηκε δημόσια IP.", "No public IP was found."],
+  confirm: ["Αυτή είναι η σωστή IP της εξόδου", "This is the right IP of the exit"],
+  confirmText: ["Σύγκρινέ την με την IP του server σου. Από εδώ και πέρα κάθε άλλη θα θεωρείται λάθος.", "Compare it with the IP of your server. From now on any other one counts as wrong."],
+  session: ["Συνεδρία", "Session"],
+  down: ["Λήψη", "Download"],
+  up: ["Αποστολή", "Upload"],
+  total: ["σύνολο {n}", "{n} in total"],
+  handshake: ["Τελευταία χειραψία", "Last handshake"],
+  noTicks: ["Δεν υπάρχουν μετρήσεις για αυτή τη σύνδεση.", "There are no measurements for this connection."],
+  filters: ["Ενεργά φίλτρα", "Active filters"],
+  noFilters: ["Κανένα", "None"],
+  ads: ["Διαφημίσεις", "Ads"],
+  trackers: ["Ιχνηλάτες", "Trackers"],
+  phishing: ["Phishing", "Phishing"],
+  malware: ["Κακόβουλα", "Malware"],
+  personal: ["Δικοί σου κανόνες", "Your rules"],
+  offline: ["Δεν έχω στοιχεία από την υπηρεσία.", "There is no data from the service."],
+});
+
+const ORDER: readonly CheckName[] = ["tunnel", "route", "dns", "egressV4", "egressV6", "block"];
+const TONE: Record<Snapshot["checks"]["dns"], StatusTone> = { pass: "ok", fail: "error", pending: "wait", unknown: "unknown", unsupported: "neutral" };
+const IP_TONE: Record<Snapshot["exitIp"]["status"], StatusTone> = { "not-configured": "neutral", pending: "wait", verified: "ok", observed: "neutral", stale: "warn", mismatch: "error", unreachable: "warn" };
+const SHOW_MS = 30_000;
+
+export function DetailsDrawer(): ReactElement | null {
+  const app = useApp();
+  const t = useText(T);
+  const open = useUi((s) => s.details);
+  const close = useCallback(() => app.ui.set({ details: false }), [app]);
+  return (
+    <Drawer open={open} title={t("title")} closeLabel={t("close")} onClose={close} className="details">
+      {open ? <Details /> : null}
+    </Drawer>
+  );
+}
+
+function Line({ label, tone, value, note }: { label: string; tone: StatusTone; value: string; note?: string | null }): ReactElement {
+  return (
+    <li className="proof">
+      <StatusIcon tone={tone} size={18} />
+      <div>
+        <p className="proof__label">{label}</p>
+        <p className="proof__value cv-num">{[value, note].filter(Boolean).join(" · ")}</p>
+      </div>
+    </li>
+  );
+}
+
+function Details(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const ready = useReady();
+  const status = useStatus();
+  const snapshot = useAgent((s) => s.snapshot);
+  const checking = usePending("health");
+  const failure = useFailure("health");
+  useTicker(true, 5000);
+  const now = clock().now();
+  if (!ready || !snapshot) {
+    return (
+      <Alert tone="neutral" title={status.title}>
+        {t("offline")}
+      </Alert>
+    );
+  }
+  const evidence = (name: CheckName): Snapshot["evidence"][number] | undefined => snapshot.evidence.find((e) => e.check === name);
+  const line = (name: CheckName): ReactElement => {
+    const proof = evidence(name);
+    const value = proof?.status ?? (name in snapshot.checks ? snapshot.checks[name as keyof Snapshot["checks"]] : "unknown");
+    const old = value === "pass" && proof?.expiresAt ? Date.parse(proof.expiresAt) < now : false;
+    const note = proof?.checkedAt ? `${formatClock(proof.checkedAt, lang)} · ${formatAge(proof.checkedAt, now, lang)}` : value === "unsupported" ? null : t("never");
+    return <Line key={name} label={t(name as keyof typeof T)} tone={old ? "warn" : TONE[value]} value={old ? t("expired") : proof?.reasonCode ? reasonText(proof.reasonCode, lang).title : t(value)} note={note} />;
+  };
+  return (
+    <div className="stack">
+      <section className="stack stack--tight" aria-labelledby="proof-title">
+        <h3 id="proof-title">{t("proof")}</h3>
+        <ul className="proofs">{ORDER.map(line)}</ul>
+        <Button
+          icon={<RefreshCw size={16} aria-hidden="true" />}
+          pending={checking ? t("checking") : null}
+          onClick={() => void app.actions.call("health", "health.run", { checks: [...ORDER] }).then((r) => r.ok && app.agent.resync())}
+        >
+          {t("recheck")}
+        </Button>
+        {failure ? <Alert tone="bad" live="alert" title={reasonText(failure.reasonCode, lang).title}>{reasonText(failure.reasonCode, lang).next}</Alert> : null}
+      </section>
+      <PublicIp snapshot={snapshot} />
+      {ACTIVE_STATES.includes(snapshot.state) ? <Session /> : null}
+      <section className="stack stack--tight" aria-labelledby="filters-title">
+        <h3 id="filters-title">{t("filters")}</h3>
+        <p className="cv-muted">{snapshot.filtersActive.length ? snapshot.filtersActive.map((f) => t(f)).join(", ") : t("noFilters")}</p>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * The address lives only in this component. It goes away after half a minute,
+ * when the window loses the focus and when the drawer closes.
+ */
+function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const panel = usePanel();
+  const [seen, setSeen] = useState<{ v4: string | null; v6: string | null } | null>(null);
+  const alive = useRef(true);
+  const pending = usePending("reveal");
+  const confirming = usePending("confirm-ip");
+  const failure = useFailure("reveal") ?? null;
+  const confirmFailure = useFailure("confirm-ip");
+  const { status, checkedAt } = snapshot.exitIp;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!seen) return undefined;
+    const hide = (): void => setSeen(null);
+    const onHidden = (): void => {
+      if (document.hidden) hide();
+    };
+    const stops = [clock().after(SHOW_MS, hide), app.agent.bridge.onWindowBlur(hide)];
+    window.addEventListener("blur", hide);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      for (const stop of stops) stop();
+      window.removeEventListener("blur", hide);
+      document.removeEventListener("visibilitychange", onHidden);
+    };
+  }, [seen, app]);
+
+  const show = async (): Promise<void> => {
+    const result = await app.actions.call("reveal", "health.run", { checks: ["exitIp"], revealExitIp: true });
+    // The answer may come after the person looked away.
+    if (result.ok && alive.current && document.hasFocus()) setSeen({ v4: result.value.exitIpV4, v6: result.value.exitIpV6 });
+  };
+  const values = seen ? [seen.v4, seen.v6].filter((v): v is string => v !== null) : [];
+  return (
+    <section className="stack stack--tight" aria-labelledby="ip-title">
+      <h3 id="ip-title">{t("exitIp")}</h3>
+      <ul className="proofs">
+        <Line label={t(`ip.${status}`)} tone={IP_TONE[status]} value={seen ? "" : t("hidden")} note={checkedAt ? formatClock(checkedAt, lang) : null} />
+      </ul>
+      {seen ? (
+        <div className="ip" data-testid="ip" role="status">
+          {values.length ? values.map((v) => <code key={v}>{v}</code>) : <p>{t("noIp")}</p>}
+        </div>
+      ) : null}
+      <p className="cv-field__hint">{t("revealText")}</p>
+      <div className="row">
+        <Button icon={seen ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />} pending={pending ? t("checking") : null} onClick={() => (seen ? setSeen(null) : void show())}>
+          {t(seen ? "hide" : "reveal")}
+        </Button>
+      </div>
+      {seen && values.length > 0 && panel.active && panel.active.kind !== "home-gateway" && status !== "verified" ? (
+        <>
+          <p className="cv-field__hint">{t("confirmText")}</p>
+          <Button pending={confirming ? t("checking") : null} onClick={() => void app.actions.call("confirm-ip", "exits.confirmIp", { exitId: panel.active!.exitId }).then((r) => (r.ok ? app.agent.load("exits") : undefined))}>
+            {t("confirm")}
+          </Button>
+        </>
+      ) : null}
+      {[failure, confirmFailure].map((error, i) => (error ? <Alert key={i} tone="bad" live="alert" title={reasonText(error.reasonCode, lang).title}>{reasonText(error.reasonCode, lang).next}</Alert> : null))}
+    </section>
+  );
+}
+
+/** Speed is the difference between two counts. A reset or a gap gives no number. */
+function Session(): ReactElement {
+  const t = useText(T);
+  const lang = useLang();
+  const ticks = useAgent((s) => s.ticks);
+  const last = ticks.at(-1);
+  const before = ticks.at(-2);
+  const rate = (name: "rxBytes" | "txBytes"): string => {
+    const [a, b] = [before?.[name], last?.[name]];
+    if (!before || !last || a === null || b === null || a === undefined || b === undefined || b < a) return t("unknown");
+    const seconds = (Date.parse(last.at) - Date.parse(before.at)) / 1000;
+    return seconds > 0 && seconds < 60 ? formatRate((b - a) / seconds, lang) : t("unknown");
+  };
+  return (
+    <section className="stack stack--tight" aria-labelledby="session-title">
+      <h3 id="session-title">{t("session")}</h3>
+      {last ? (
+        <dl className="pairs cv-num">
+          {(["rxBytes", "txBytes"] as const).map((name) => (
+            <div key={name}>
+              <dt>{t(name === "rxBytes" ? "down" : "up")}</dt>
+              <dd>
+                {rate(name)}
+                {last[name] === null ? null : <span className="cv-muted"> · {t("total", { n: formatBytes(last[name], lang) })}</span>}
+              </dd>
+            </div>
+          ))}
+          <div>
+            <dt>{t("handshake")}</dt>
+            <dd>{last.handshakeAgeSeconds === null ? t("unknown") : formatDuration(last.handshakeAgeSeconds * 1000)}</dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="cv-muted">{t("noTicks")}</p>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,501 @@
+country-ad	Ανδόρα	Andorra	1.539	42.548	europe	0.1
+country-ae	Ηνωμένα Αραβικά Εμιράτα	United Arab Emirates	54.547	23.466	asia	2.2
+country-af	Αφγανιστάν	Afghanistan	66.497	34.164	asia	6
+country-ag	Αντίγκουα και Μπαρμπούντα	Antigua and Barbuda	-61.791	17.352	north-america	0.1
+country-ai	Ανγκουίλα	Anguilla	-63.026	18.243	north-america	0.1
+country-al	Αλβανία	Albania	20.114	40.655	europe	1.5
+country-am	Αρμενία	Armenia	44.801	40.459	asia	1.2
+country-ao	Αγκόλα	Angola	17.984	-12.183	africa	6.1
+country-aq	Ανταρκτική	Antarctica	35.885	-79.843	antarctica	26.8
+country-ar	Αργεντινή	Argentina	-64.173	-33.501	south-america	15.3
+country-as	Αμερικανική Σαμόα	American Samoa	-170.747	-14.327	oceania	0.1
+country-at	Αυστρία	Austria	14.131	47.519	europe	2.6
+country-au	Αυστραλία	Australia	134.05	-24.13	oceania	18.3
+country-aw	Αρούμπα	Aruba	-69.973	12.517	north-america	0.1
+country-ax	Νήσοι Όλαντ	Åland Islands	19.87	60.156	europe	0.2
+country-az	Αζερμπαϊτζάν	Azerbaijan	47.211	40.402	asia	2.1
+country-ba	Βοσνία και Ερζεγοβίνη	Bosnia and Herzegovina	18.068	44.091	europe	1.4
+country-bb	Μπαρμπάντος	Barbados	-59.569	13.164	north-america	0.1
+country-bd	Μπανγκλαντές	Bangladesh	89.685	24.215	asia	2.9
+country-be	Βέλγιο	Belgium	4.8	50.785	europe	1.2
+country-bf	Μπουρκίνα Φάσο	Burkina Faso	-1.364	12.673	africa	3.9
+country-bg	Βουλγαρία	Bulgaria	25.157	42.509	europe	2.3
+country-bh	Μπαχρέιν	Bahrain	50.555	26.056	asia	0.2
+country-bi	Μπουρούντι	Burundi	29.917	-3.333	africa	1.1
+country-bj	Μπενίν	Benin	2.352	10.325	africa	3.1
+country-bl	Άγιος Βαρθολομαίος	Saint Barthélemy	-62.833	17.902	north-america	0
+country-bm	Βερμούδες	Bermuda	-64.764	32.297	north-america	0.1
+country-bn	Μπρουνέι	Brunei	114.552	4.448	asia	0.6
+country-bo	Βολιβία	Bolivia	-64.593	-16.666	south-america	6.6
+country-bq	Ολλανδική Καραϊβική	Caribbean Netherlands	-63.133	17.544	north-america	0.1
+country-br	Βραζιλία	Brazil	-49.559	-12.099	south-america	19.5
+country-bs	Μπαχάμες	Bahamas	-77.147	26.402	north-america	0.5
+country-bt	Μπουτάν	Bhutan	90.04	27.537	asia	1.5
+country-bv	Νήσος Μπουβέ	Bouvet Island	3.414	-54.415	antarctica	0
+country-bw	Μποτσουάνα	Botswana	24.179	-22.103	africa	4.6
+country-by	Λευκορωσία	Belarus	28.418	53.822	europe	2.8
+country-bz	Μπελίζ	Belize	-88.713	17.202	north-america	1.3
+country-ca	Καναδάς	Canada	-101.911	60.324	north-america	23
+country-cc	Νησιά Κόκος	Cocos (Keeling) Islands	96.83	-12.16	asia	0
+country-cd	Λαϊκή Δημοκρατία του Κονγκό	DR Congo	23.459	-1.858	africa	9.5
+country-cf	Κεντροαφρικανική Δημοκρατία	Central African Republic	20.907	6.99	africa	6.5
+country-cg	Δημοκρατία του Κονγκό	Congo	15.901	0.142	africa	4.4
+country-ch	Ελβετία	Switzerland	7.464	46.719	europe	1.5
+country-ci	Ακτή Ελεφαντοστού	Ivory Coast	-5.569	7.491	africa	3.2
+country-ck	Νήσοι Κουκ	Cook Islands	-159.786	-21.216	oceania	0.1
+country-cl	Χιλή	Chile	-72.319	-38.152	south-america	18.2
+country-cm	Καμερούν	Cameroon	12.473	4.585	africa	5.7
+country-cn	Κίνα	China	106.337	32.498	asia	24.4
+country-co	Κολομβία	Colombia	-73.174	3.373	south-america	8.4
+country-cr	Κόστα Ρίκα	Costa Rica	-84.078	10.065	north-america	1.7
+country-cu	Κούβα	Cuba	-77.976	21.334	north-america	5
+country-cv	Πράσινο Ακρωτήριο	Cape Verde	-23.639	15.075	africa	0.2
+country-cw	Κουρασάο	Curaçao	-68.921	12.145	north-america	0.2
+country-cx	Νήσος των Χριστουγέννων	Christmas Island	105.673	-10.491	asia	0.1
+country-cy	Κύπρος	Cyprus	33.084	34.913	asia	0.6
+country-cz	Τσεχία	Czechia	15.378	49.882	europe	2.2
+country-de	Γερμανία	Germany	9.678	50.962	europe	3.8
+country-dj	Τζιμπουτί	Djibouti	42.499	11.976	africa	0.9
+country-dk	Δανία	Denmark	9.018	55.967	europe	1.5
+country-dm	Ντομίνικα	Dominica	-61.345	15.459	north-america	0.2
+country-do	Δομινικανή Δημοκρατία	Dominican Republic	-70.654	19.104	north-america	1.7
+country-dz	Αλγερία	Algeria	2.808	27.397	africa	9.1
+country-ec	Εκουαδόρ	Ecuador	-78.188	-1.259	south-america	3.2
+country-ee	Εσθονία	Estonia	25.867	58.725	europe	1.2
+country-eg	Αίγυπτος	Egypt	29.446	26.186	africa	5.4
+country-eh	Δυτική Σαχάρα	Western Sahara	-12.63	23.968	africa	3.8
+country-er	Ερυθραία	Eritrea	38.286	15.787	africa	3.2
+country-es	Ισπανία	Spain	-3.465	40.091	europe	4.8
+country-et	Αιθιοπία	Ethiopia	39.089	8.033	africa	7.4
+country-fi	Φινλανδία	Finland	27.276	63.252	europe	5.1
+country-fj	Φίτζι	Fiji	177.975	-17.826	oceania	0.7
+country-fk	Νήσοι Φόκλαντ	Falkland Islands	-58.739	-51.609	south-america	0.6
+country-fm	Μικρονησία	Micronesia	158.234	6.888	oceania	0.1
+country-fo	Νήσοι Φερόε	Faroe Islands	-7.058	62.186	europe	0.2
+country-fr	Γαλλία	France	2.552	46.696	europe	4.5
+country-ga	Γκαμπόν	Gabon	11.836	-0.438	africa	3.1
+country-gb	Ηνωμένο Βασίλειο	United Kingdom	-2.116	54.403	europe	4.4
+country-gd	Γρενάδα	Grenada	-61.68	12.113	north-america	0.1
+country-ge	Γεωργία	Georgia	43.736	41.87	asia	2.5
+country-gf	Γαλλική Γουιάνα	French Guiana	-53.068	3.999	south-america	1.8
+country-gg	Γκέρνσεϊ	Guernsey	-2.562	49.464	europe	0.1
+country-gh	Γκάνα	Ghana	-1.037	7.718	africa	3.2
+country-gi	Γιβραλτάρ	Gibraltar	-5.347	36.129	europe	0
+country-gl	Γροιλανδία	Greenland	-39.335	74.319	north-america	11.8
+country-gm	Γκάμπια	Gambia	-14.998	13.642	africa	1.5
+country-gn	Γουινέα	Guinea	-10.016	10.619	africa	3.7
+country-gp	Γουαδελούπη	Guadeloupe	-61.434	16.299	north-america	0.2
+country-gq	Ισημερινή Γουινέα	Equatorial Guinea	8.99	2.333	africa	1
+country-gr	Ελλάδα	Greece	21.726	39.493	europe	2.7
+country-gs	Νότια Γεωργία και Νότιες Σάντουιτς	South Georgia and South Sandwich Islands	-31.063	-55.683	ocean	0.7
+country-gt	Γουατεμάλα	Guatemala	-90.497	14.982	north-america	2
+country-gu	Γκουάμ	Guam	144.704	13.354	oceania	0.2
+country-gw	Γουινέα-Μπισάου	Guinea-Bissau	-14.524	12.164	africa	1.5
+country-gy	Γουιάνα	Guyana	-58.943	5.124	south-america	3.7
+country-hk	Χονγκ Κονγκ	Hong Kong	114.098	22.449	asia	0.2
+country-hm	Νήσοι Χερντ και Μακντόναλντ	Heard and McDonald Islands	73.505	-53.103	ocean	0.2
+country-hn	Ονδούρα	Honduras	-86.888	14.795	north-america	3
+country-hr	Κροατία	Croatia	16.372	45.806	europe	2.1
+country-ht	Αϊτή	Haiti	-72.224	19.264	north-america	1.3
+country-hu	Ουγγαρία	Hungary	19.448	47.087	europe	2.3
+country-id	Ινδονησία	Indonesia	101.893	-0.954	asia	5.8
+country-ie	Ιρλανδία	Ireland	-7.799	53.079	europe	2
+country-il	Ισραήλ	Israel	34.848	30.911	asia	2
+country-im	Νήσος του Μαν	Isle of Man	-4.53	54.221	europe	0.2
+country-in	Ινδία	India	79.358	22.687	asia	13.7
+country-io	Βρετανικό Έδαφος Ινδικού Ωκεανού	British Indian Ocean Territory	71.348	-6.191	ocean	0.1
+country-iq	Ιράκ	Iraq	43.262	33.094	asia	4.2
+country-ir	Ιράν	Iran	54.931	32.166	asia	8.1
+country-is	Ισλανδία	Iceland	-18.674	64.779	europe	2.3
+country-it	Ιταλία	Italy	11.077	44.732	europe	4.6
+country-je	Τζέρσεϊ	Jersey	-2.09	49.221	europe	0.1
+country-jm	Τζαμάικα	Jamaica	-77.319	18.137	north-america	1
+country-jo	Ιορδανία	Jordan	36.376	30.805	asia	2.1
+country-jp	Ιαπωνία	Japan	138.442	36.143	asia	4.4
+country-ke	Κένυα	Kenya	37.908	0.549	africa	4.9
+country-kg	Κιργιστάν	Kyrgyzstan	74.533	41.669	asia	4.1
+country-kh	Καμπότζη	Cambodia	104.505	12.648	asia	2.6
+country-ki	Κιριμπάτι	Kiribati	-157.385	1.82	oceania	0.2
+country-km	Κομόρες	Comoros	43.318	-11.728	africa	0.3
+country-kn	Άγιος Χριστόφορος και Νέβις	Saint Kitts and Nevis	-62.758	17.337	north-america	0.1
+country-kp	Βόρεια Κορέα	North Korea	126.445	39.885	asia	2.7
+country-kr	Νότια Κορέα	South Korea	128.13	36.385	asia	2.2
+country-kw	Κουβέιτ	Kuwait	47.314	29.414	asia	0.8
+country-ky	Νήσοι Κέιμαν	Cayman Islands	-81.241	19.32	north-america	0.2
+country-kz	Καζακστάν	Kazakhstan	68.686	49.054	asia	13.6
+country-la	Λάος	Laos	102.534	19.432	asia	4.3
+country-lb	Λίβανος	Lebanon	35.993	34.133	asia	0.8
+country-lc	Αγία Λουκία	Saint Lucia	-60.98	13.892	north-america	0.2
+country-li	Λιχτενστάιν	Liechtenstein	9.559	47.111	europe	0.1
+country-lk	Σρι Λάνκα	Sri Lanka	80.705	7.581	asia	2
+country-lr	Λιβερία	Liberia	-9.46	6.447	africa	2.1
+country-ls	Λεσότο	Lesotho	28.247	-29.48	africa	1.1
+country-lt	Λιθουανία	Lithuania	24.09	55.104	europe	1.6
+country-lu	Λουξεμβούργο	Luxembourg	6.078	49.734	europe	0.4
+country-lv	Λετονία	Latvia	25.459	57.067	europe	2
+country-ly	Λιβύη	Libya	18.011	26.639	africa	7.1
+country-ma	Μαρόκο	Morocco	-7.187	31.651	africa	7.3
+country-mc	Μονακό	Monaco	7.398	43.74	europe	0
+country-md	Μολδαβία	Moldova	28.488	47.435	europe	1.5
+country-me	Μαυροβούνιο	Montenegro	19.144	42.803	europe	0.8
+country-mf	Άγιος Μαρτίνος	Saint Martin	-63.049	18.081	north-america	0.1
+country-mg	Μαδαγασκάρη	Madagascar	46.704	-18.628	africa	6.8
+country-mh	Νήσοι Μάρσαλ	Marshall Islands	171.194	7.083	oceania	0.2
+country-mk	Βόρεια Μακεδονία	North Macedonia	21.556	41.558	europe	1
+country-ml	Μάλι	Mali	-2.038	18.693	africa	7.9
+country-mm	Μιανμάρ	Myanmar	95.804	21.574	asia	9.3
+country-mn	Μογγολία	Mongolia	104.15	45.997	asia	11
+country-mo	Μακάο	Macao	113.556	22.13	asia	0
+country-mp	Βόρειες Μαριάνες Νήσοι	Northern Mariana Islands	145.734	15.188	oceania	0.1
+country-mq	Μαρτινίκα	Martinique	-61.056	14.712	north-america	0.2
+country-mr	Μαυριτανία	Mauritania	-9.74	19.587	africa	6.3
+country-ms	Μονσεράτ	Montserrat	-62.188	16.737	north-america	0.1
+country-mt	Μάλτα	Malta	14.433	35.893	europe	0.1
+country-mu	Μαυρίκιος	Mauritius	57.566	-20.3	ocean	0.3
+country-mv	Μαλδίβες	Maldives	73.508	4.174	ocean	0.1
+country-mw	Μαλάουι	Malawi	33.608	-13.387	africa	3.9
+country-mx	Μεξικό	Mexico	-102.289	23.92	north-america	13.9
+country-my	Μαλαισία	Malaysia	113.837	2.529	asia	4.9
+country-mz	Μοζαμβίκη	Mozambique	37.838	-13.943	africa	8.2
+country-na	Ναμίμπια	Namibia	17.108	-20.575	africa	6.2
+country-nc	Νέα Καληδονία	New Caledonia	165.084	-21.065	oceania	1.4
+country-ne	Νίγηρας	Niger	9.504	17.446	africa	7.5
+country-nf	Νήσος Νόρφολκ	Norfolk Island	167.955	-29.033	oceania	0
+country-ng	Νιγηρία	Nigeria	7.503	9.44	africa	5.9
+country-ni	Νικαράγουα	Nicaragua	-85.069	12.671	north-america	2.2
+country-nl	Ολλανδία	Netherlands	5.611	52.422	europe	1.4
+country-no	Νορβηγία	Norway	9.68	61.357	europe	6.6
+country-np	Νεπάλ	Nepal	83.64	28.298	asia	3.6
+country-nr	Ναουρού	Nauru	166.933	-0.52	oceania	0
+country-nu	Νιούε	Niue	-169.863	-19.046	oceania	0.1
+country-nz	Νέα Ζηλανδία	New Zealand	172.787	-39.759	oceania	3.1
+country-om	Ομάν	Oman	57.337	22.12	asia	4.2
+country-pa	Παναμάς	Panama	-80.352	8.722	north-america	2.9
+country-pe	Περού	Peru	-72.9	-12.977	south-america	9.2
+country-pf	Γαλλική Πολυνησία	French Polynesia	-149.462	-17.628	oceania	0.2
+country-pg	Παπούα Νέα Γουινέα	Papua New Guinea	143.91	-5.695	oceania	5
+country-ph	Φιλιππίνες	Philippines	122.465	11.198	asia	3.1
+country-pk	Πακιστάν	Pakistan	68.546	29.328	asia	7
+country-pl	Πολωνία	Poland	19.49	51.99	europe	3.1
+country-pm	Σεν Πιερ και Μικελόν	Saint Pierre and Miquelon	-56.332	47.04	north-america	0.2
+country-pn	Νήσοι Πίτκερν	Pitcairn Islands	-128.318	-24.365	oceania	0
+country-pr	Πουέρτο Ρίκο	Puerto Rico	-66.481	18.235	north-america	0.8
+country-ps	Παλαιστίνη	Palestine	35.291	32.047	asia	0.6
+country-pt	Πορτογαλία	Portugal	-8.272	39.607	europe	2.6
+country-pw	Παλάου	Palau	134.58	7.518	oceania	0.2
+country-py	Παραγουάη	Paraguay	-60.146	-21.675	south-america	4.2
+country-qa	Κατάρ	Qatar	51.144	25.237	asia	0.8
+country-re	Ρεϊνιόν	Réunion	55.536	-21.113	ocean	0.3
+country-ro	Ρουμανία	Romania	24.973	45.733	europe	3.3
+country-rs	Σερβία	Serbia	20.788	44.19	europe	2
+country-ru	Ρωσία	Russia	44.686	58.249	europe	36.6
+country-rw	Ρουάντα	Rwanda	30.104	-1.897	africa	1
+country-sa	Σαουδική Αραβία	Saudi Arabia	44.7	23.807	asia	9.6
+country-sb	Νησιά Σολομώντα	Solomon Islands	159.17	-8.03	oceania	0.7
+country-sc	Σεϋχέλλες	Seychelles	55.48	-4.677	ocean	0.1
+country-sd	Σουδάν	Sudan	29.261	16.331	africa	8.1
+country-se	Σουηδία	Sweden	19.017	65.859	europe	6.8
+country-sg	Σιγκαπούρη	Singapore	103.817	1.367	asia	0.2
+country-sh	Αγία Ελένη	Saint Helena	-5.713	-15.95	ocean	0.1
+country-si	Σλοβενία	Slovenia	14.915	46.061	europe	1.1
+country-sj	Σβάλμπαρντ και Γιαν Μάγιεν	Svalbard and Jan Mayen	18.081	78.778	europe	1.8
+country-sk	Σλοβακία	Slovakia	19.05	48.734	europe	1.9
+country-sl	Σιέρα Λεόνε	Sierra Leone	-11.764	8.617	africa	1.5
+country-sm	Άγιος Μαρίνος	San Marino	12.441	43.934	europe	0
+country-sn	Σενεγάλη	Senegal	-14.779	15.138	africa	3
+country-so	Σομαλία	Somalia	45.192	3.569	africa	6.8
+country-sr	Σουρινάμ	Suriname	-55.911	4.144	south-america	2.1
+country-ss	Νότιο Σουδάν	South Sudan	30.39	7.23	africa	5.8
+country-st	Σάο Τομέ και Πρίνσιπε	São Tomé and Príncipe	7.021	0.971	africa	0.2
+country-sv	Ελ Σαλβαδόρ	El Salvador	-88.89	13.685	north-america	1.2
+country-sx	Σιντ Μάαρτεν	Sint Maarten	-63.07	18.041	north-america	0
+country-sy	Συρία	Syria	38.278	35.007	asia	2.7
+country-sz	Εσουατίνι	Eswatini	31.467	-26.534	africa	0.8
+country-tc	Νήσοι Τερκς και Κάικος	Turks and Caicos Islands	-71.753	21.817	north-america	0.1
+country-td	Τσαντ	Chad	18.645	15.143	africa	8
+country-tf	Γαλλικά Νότια Εδάφη	French Southern Territories	69.122	-49.304	ocean	0.6
+country-tg	Τόγκο	Togo	1.058	8.807	africa	2.5
+country-th	Ταϊλάνδη	Thailand	101.073	15.46	asia	7.4
+country-tj	Τατζικιστάν	Tajikistan	72.587	38.2	asia	3
+country-tk	Τοκελάου	Tokelau	-172.486	-8.562	oceania	0
+country-tl	Ανατολικό Τιμόρ	Timor-Leste	125.855	-8.804	asia	1.2
+country-tm	Τουρκμενιστάν	Turkmenistan	58.677	39.855	asia	5.5
+country-tn	Τυνησία	Tunisia	9.008	33.687	africa	3.6
+country-to	Τόνγκα	Tonga	-175.163	-21.21	oceania	0.1
+country-tr	Τουρκία	Turkey	34.508	39.345	asia	7.3
+country-tt	Τρινιντάντ και Τομπάγκο	Trinidad and Tobago	-60.918	10.999	north-america	0.5
+country-tv	Τουβαλού	Tuvalu	179.21	-8.514	oceania	0
+country-tw	Ταϊβάν	Taiwan	120.868	23.652	asia	1.7
+country-tz	Τανζανία	Tanzania	34.959	-6.052	africa	5.5
+country-ua	Ουκρανία	Ukraine	32.141	49.725	europe	5.9
+country-ug	Ουγκάντα	Uganda	32.949	1.973	africa	2.8
+country-um	Απομακρυσμένες Νησίδες των ΗΠΑ	U.S. Outlying Islands	166.645	19.286	north-america	0
+country-us	Ηνωμένες Πολιτείες	United States	-97.483	39.538	north-america	22.9
+country-uy	Ουρουγουάη	Uruguay	-55.967	-32.961	south-america	2.4
+country-uz	Ουζμπεκιστάν	Uzbekistan	64.005	41.694	asia	6.4
+country-va	Βατικανό	Vatican City	12.453	41.903	europe	0
+country-vc	Άγιος Βικέντιος και Γρεναδίνες	Saint Vincent and the Grenadines	-61.336	13.088	north-america	0.1
+country-ve	Βενεζουέλα	Venezuela	-64.599	7.182	south-america	6.7
+country-vg	Βρετανικές Παρθένοι Νήσοι	British Virgin Islands	-64.637	18.427	north-america	0.1
+country-vi	Αμερικανικές Παρθένοι Νήσοι	U.S. Virgin Islands	-64.779	17.747	north-america	0.2
+country-vn	Βιετνάμ	Vietnam	105.387	21.715	asia	7.4
+country-vu	Βανουάτου	Vanuatu	166.909	-15.372	oceania	0.5
+country-wf	Ουάλις και Φουτούνα	Wallis and Futuna	-178.137	-14.286	oceania	0.1
+country-ws	Σαμόα	Samoa	-172.438	-13.639	oceania	0.3
+country-xk	Κόσοβο	Kosovo	20.861	42.594	europe	0.7
+country-ye	Υεμένη	Yemen	45.874	15.328	asia	5
+country-yt	Μαγιότ	Mayotte	45.151	-12.775	africa	0.2
+country-za	Νότια Αφρική	South Africa	23.666	-29.709	africa	7.2
+country-zm	Ζάμπια	Zambia	26.395	-14.661	africa	5.7
+country-zw	Ζιμπάμπουε	Zimbabwe	29.925	-18.912	africa	3.7
+
+ανδορα|andorra|ανδορρα
+ηνωμενα αραβικα εμιρατα|united arab emirates|ηαε|uae|emirates|εμιρατα
+αφγανισταν|afghanistan
+αντιγκουα και μπαρμπουντα|antigua and barbuda
+ανγκουιλα|anguilla
+αλβανια|albania|shqiperia
+αρμενια|armenia|hayastan
+αγκολα|angola|ανγκολα
+ανταρκτικη|antarctica
+αργεντινη|argentina
+αμερικανικη σαμοα|american samoa
+αυστρια|austria|osterreich
+αυστραλια|australia
+αρουμπα|aruba
+νησοι ολαντ|aland islands|aland|ωλαντ
+αζερμπαιτζαν|azerbaijan
+βοσνια και ερζεγοβινη|bosnia and herzegovina|bosna i hercegovina
+μπαρμπαντοσ|barbados
+μπανγκλαντεσ|bangladesh
+βελγιο|belgium|belgie|belgique|belgien
+μπουρκινα φασο|burkina faso
+βουλγαρια|bulgaria|bulgariya
+μπαχρειν|bahrain
+μπουρουντι|burundi
+μπενιν|benin
+αγιοσ βαρθολομαιοσ|saint barthelemy|st barts
+βερμουδεσ|bermuda
+μπρουνει|brunei
+βολιβια|bolivia
+ολλανδικη καραιβικη|caribbean netherlands|bonaire|saba|sint eustatius|μποναιρ
+βραζιλια|brazil|brasil
+μπαχαμεσ|bahamas|the bahamas
+μπουταν|bhutan
+νησοσ μπουβε|bouvet island
+μποτσουανα|botswana
+λευκορωσια|belarus|μπελαρουσ
+μπελιζ|belize
+καναδασ|canada
+νησια κοκοσ|cocos keeling islands|cocos islands
+λαικη δημοκρατια του κονγκο|dr congo|democratic republic of the congo|zaire|ζαιρ
+κεντροαφρικανικη δημοκρατια|central african republic
+δημοκρατια του κονγκο|congo|republic of the congo
+ελβετια|switzerland|schweiz|suisse|svizzera
+ακτη ελεφαντοστου|ivory coast|cote divoire
+νησοι κουκ|cook islands
+χιλη|chile
+καμερουν|cameroon
+κινα|china|zhongguo
+κολομβια|colombia
+κοστα ρικα|costa rica
+κουβα|cuba
+πρασινο ακρωτηριο|cape verde|cabo verde
+κουρασαο|curacao
+νησοσ των χριστουγεννων|christmas island
+κυπροσ|cyprus|kypros
+τσεχια|czechia|czech republic|cesko
+γερμανια|germany|deutschland
+τζιμπουτι|djibouti
+δανια|denmark|danmark
+ντομινικα|dominica|δομινικα
+δομινικανη δημοκρατια|dominican republic
+αλγερια|algeria
+εκουαδορ|ecuador|ισημερινοσ
+εσθονια|estonia|eesti
+αιγυπτοσ|egypt
+δυτικη σαχαρα|western sahara
+ερυθραια|eritrea
+ισπανια|spain|espana
+αιθιοπια|ethiopia
+φινλανδια|finland|suomi
+φιτζι|fiji
+νησοι φοκλαντ|falkland islands|malvinas|μαλβινεσ
+μικρονησια|micronesia
+νησοι φεροε|faroe islands
+γαλλια|france
+γκαμπον|gabon
+ηνωμενο βασιλειο|united kingdom|uk|μεγαλη βρετανια|great britain|αγγλια|england|σκωτια|scotland|ουαλια|wales|northern ireland|βορεια ιρλανδια
+γρεναδα|grenada
+γεωργια|georgia|sakartvelo
+γαλλικη γουιανα|french guiana
+γκερνσει|guernsey
+γκανα|ghana
+γιβραλταρ|gibraltar
+γροιλανδια|greenland
+γκαμπια|gambia
+γουινεα|guinea
+γουαδελουπη|guadeloupe
+ισημερινη γουινεα|equatorial guinea
+ελλαδα|greece|hellas|ellada|ελλασ
+νοτια γεωργια και νοτιεσ σαντουιτσ|south georgia and south sandwich islands
+γουατεμαλα|guatemala
+γκουαμ|guam
+γουινεα μπισαου|guinea bissau
+γουιανα|guyana
+χονγκ κονγκ|hong kong
+νησοι χερντ και μακντοναλντ|heard and mcdonald islands
+ονδουρα|honduras
+κροατια|croatia|hrvatska
+αιτη|haiti
+ουγγαρια|hungary|magyarorszag
+ινδονησια|indonesia
+ιρλανδια|ireland|eire|republic of ireland
+ισραηλ|israel
+νησοσ του μαν|isle of man
+ινδια|india|bharat
+βρετανικο εδαφοσ ινδικου ωκεανου|british indian ocean territory|diego garcia
+ιρακ|iraq
+ιραν|iran|περσια
+ισλανδια|iceland|island
+ιταλια|italy|italia
+τζερσει|jersey
+τζαμαικα|jamaica
+ιορδανια|jordan
+ιαπωνια|japan|nippon|nihon
+κενυα|kenya
+κιργισταν|kyrgyzstan|κιργιζια
+καμποτζη|cambodia
+κιριμπατι|kiribati
+κομορεσ|comoros
+αγιοσ χριστοφοροσ και νεβισ|saint kitts and nevis
+βορεια κορεα|north korea
+νοτια κορεα|south korea|korea|κορεα
+κουβειτ|kuwait
+νησοι κειμαν|cayman islands
+καζακσταν|kazakhstan|καζαχσταν
+λαοσ|laos
+λιβανοσ|lebanon
+αγια λουκια|saint lucia
+λιχτενσταιν|liechtenstein
+σρι λανκα|sri lanka|κευλανη|ceylon
+λιβερια|liberia
+λεσοτο|lesotho
+λιθουανια|lithuania|lietuva
+λουξεμβουργο|luxembourg|letzebuerg
+λετονια|latvia|latvija
+λιβυη|libya
+μαροκο|morocco
+μονακο|monaco
+μολδαβια|moldova
+μαυροβουνιο|montenegro|crna gora
+αγιοσ μαρτινοσ|saint martin
+μαδαγασκαρη|madagascar
+νησοι μαρσαλ|marshall islands
+βορεια μακεδονια|north macedonia|severna makedonija
+μαλι|mali
+μιανμαρ|myanmar|burma|βιρμανια
+μογγολια|mongolia
+μακαο|macao|macau
+βορειεσ μαριανεσ νησοι|northern mariana islands
+μαρτινικα|martinique
+μαυριτανια|mauritania
+μονσερατ|montserrat
+μαλτα|malta
+μαυρικιοσ|mauritius
+μαλδιβεσ|maldives
+μαλαουι|malawi
+μεξικο|mexico
+μαλαισια|malaysia
+μοζαμβικη|mozambique
+ναμιμπια|namibia
+νεα καληδονια|new caledonia
+νιγηρασ|niger
+νησοσ νορφολκ|norfolk island
+νιγηρια|nigeria
+νικαραγουα|nicaragua
+ολλανδια|netherlands|κατω χωρεσ|holland|nederland
+νορβηγια|norway|norge
+νεπαλ|nepal
+ναουρου|nauru
+νιουε|niue
+νεα ζηλανδια|new zealand|aotearoa
+ομαν|oman
+παναμασ|panama
+περου|peru
+γαλλικη πολυνησια|french polynesia|tahiti|ταιτη
+παπουα νεα γουινεα|papua new guinea
+φιλιππινεσ|philippines
+πακισταν|pakistan
+πολωνια|poland|polska
+σεν πιερ και μικελον|saint pierre and miquelon
+νησοι πιτκερν|pitcairn islands
+πουερτο ρικο|puerto rico
+παλαιστινη|palestine
+πορτογαλια|portugal
+παλαου|palau
+παραγουαη|paraguay
+καταρ|qatar
+ρεινιον|reunion
+ρουμανια|romania
+σερβια|serbia|srbija
+ρωσια|russia|rossiya
+ρουαντα|rwanda
+σαουδικη αραβια|saudi arabia
+νησια σολομωντα|solomon islands
+σευχελλεσ|seychelles
+σουδαν|sudan
+σουηδια|sweden|sverige
+σιγκαπουρη|singapore
+αγια ελενη|saint helena|ascension|tristan da cunha
+σλοβενια|slovenia|slovenija
+σβαλμπαρντ και γιαν μαγιεν|svalbard and jan mayen
+σλοβακια|slovakia|slovensko
+σιερα λεονε|sierra leone
+αγιοσ μαρινοσ|san marino
+σενεγαλη|senegal
+σομαλια|somalia
+σουριναμ|suriname
+νοτιο σουδαν|south sudan
+σαο τομε και πρινσιπε|sao tome and principe
+ελ σαλβαδορ|el salvador
+σιντ μααρτεν|sint maarten
+συρια|syria
+εσουατινι|eswatini|swaziland|σουαζιλανδη
+νησοι τερκσ και καικοσ|turks and caicos islands
+τσαντ|chad
+γαλλικα νοτια εδαφη|french southern territories|kerguelen
+τογκο|togo
+ταιλανδη|thailand
+τατζικισταν|tajikistan
+τοκελαου|tokelau
+ανατολικο τιμορ|timor leste|east timor
+τουρκμενισταν|turkmenistan
+τυνησια|tunisia
+τονγκα|tonga
+τουρκια|turkey|turkiye
+τρινινταντ και τομπαγκο|trinidad and tobago
+τουβαλου|tuvalu
+ταιβαν|taiwan
+τανζανια|tanzania
+ουκρανια|ukraine|ukraina
+ουγκαντα|uganda
+απομακρυσμενεσ νησιδεσ των ηπα|u s outlying islands|wake island|midway
+ηνωμενεσ πολιτειεσ|united states|ηπα|usa|αμερικη|america
+ουρουγουαη|uruguay
+ουζμπεκισταν|uzbekistan
+βατικανο|vatican city
+αγιοσ βικεντιοσ και γρεναδινεσ|saint vincent and the grenadines
+βενεζουελα|venezuela
+βρετανικεσ παρθενοι νησοι|british virgin islands
+αμερικανικεσ παρθενοι νησοι|u s virgin islands
+βιετναμ|vietnam
+βανουατου|vanuatu
+ουαλισ και φουτουνα|wallis and futuna
+σαμοα|samoa
+κοσοβο|kosovo|κοσσυφοπεδιο
+υεμενη|yemen
+μαγιοτ|mayotte
+νοτια αφρικη|south africa
+ζαμπια|zambia
+ζιμπαμπουε|zimbabwe

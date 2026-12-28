@@ -4,18 +4,17 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pack/*": "./pack/*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
-    "test": "node --test tests/atlas.test.mjs"
-  },
-  "dependencies": {
-    "topojson-client": "3.1.0",
-    "world-atlas": "2.0.2"
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@types/topojson-client": "3.1.5"
+    "@types/node": "22.19.3",
+    "earcut": "3.3.0",
+    "vitest": "3.2.7"
   }
 }
