@@ -12,7 +12,7 @@ import (
 const (
 	securityTool   = "/usr/bin/security"
 	systemKeychain = "/Library/Keychains/System.keychain"
-	keychainName   = "org.cavevpn.store"
+	keychainName   = "io.github.train-cell.cavevpn.store"
 	keychainUser   = "cavevpn"
 )
 

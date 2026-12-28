@@ -9,17 +9,25 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
+// TempPrefix starts the name of a file that is still being written. One that is
+// older than the process was left behind by a crash.
+const TempPrefix = "tmp-"
+
+// ErrForeign means that a folder belongs to somebody else, who could exchange
+// the files in it.
+var ErrForeign = errors.New("the folder belongs to somebody else")
+
 // WriteFile replaces a file so that a crash leaves the old or the new content.
+// Its folder is made private.
 func WriteFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := PrivateDir(dir); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".new-")
+	f, err := os.CreateTemp(dir, TempPrefix)
 	if err != nil {
 		return err
 	}
@@ -36,7 +44,7 @@ func WriteFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return syncDir(dir)
+	return SyncDir(dir)
 }
 
 // RemoveFile deletes a file. A file that is already gone is no error.
@@ -47,19 +55,7 @@ func RemoveFile(path string) error {
 		}
 		return err
 	}
-	return syncDir(filepath.Dir(path))
-}
-
-func syncDir(dir string) error {
-	if runtime.GOOS == "windows" { // it has no such call and writes through instead
-		return nil
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return SyncDir(filepath.Dir(path))
 }
 
 // NetworkKey makes network IDs meaningless outside this installation.
