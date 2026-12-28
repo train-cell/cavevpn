@@ -39,6 +39,8 @@ The agent asks the operating system who is on the other end. It accepts root and
 
 Send `core.snapshot` with `"subscribe": true`. The answer holds `streamId` and `sequence`, and events on that connection start at the next sequence number.
 
+A subscriber sends the same command again with `"visible": false` when its window is hidden, and with `true` when it returns. This never creates a second subscription. A missing value counts as visible. While no subscriber is visible, the agent samples less often.
+
 If a sequence number is missing, or `streamId` changes, drop what you have and ask for a new snapshot. The agent keeps a bounded queue for each subscriber. It may merge `metrics.tick`. It never drops an event marked `terminal`: if a subscriber cannot keep up, the agent closes the connection instead.
 
 ## Errors

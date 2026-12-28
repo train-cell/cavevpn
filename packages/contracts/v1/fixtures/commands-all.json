@@ -4,7 +4,8 @@
     "requestId": "req-be03-0001",
     "command": "core.snapshot",
     "payload": {
-      "subscribe": true
+      "subscribe": true,
+      "visible": true
     }
   },
   {

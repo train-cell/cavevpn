@@ -79,6 +79,25 @@ type Module interface {
 	Stop() error
 }
 
+// Observer is optional. The engine calls it for modules that want to see what
+// it publishes, in order. Calls must return quickly and must not block.
+type Observer interface {
+	Observe(event string, data any) // the same values that go to Host.Publish
+	ObserveProbe(p Probe)
+}
+
+// Probe is one finished health check. It never names its target.
+type Probe struct {
+	Check    string        // tunnel | route | dns | egressV4 | egressV6 | block | exitIp
+	Outcome  string        // ok | error | timeout
+	Duration time.Duration // monotonic
+}
+
+// Attention is optional for a Host. Modules slow down while nobody watches.
+type Attention interface {
+	Watched() bool // true while an app window is on screen
+}
+
 // Counters is one reading of the tunnel. A nil field means "not available",
 // which is different from zero.
 type Counters struct {

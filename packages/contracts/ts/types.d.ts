@@ -356,6 +356,7 @@ export interface CommandMap {
     kind: "read";
     request: {
       subscribe?: boolean;
+      visible?: boolean;
     };
     response: Snapshot;
   };
