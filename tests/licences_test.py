@@ -2,6 +2,8 @@
 """The licence check has to stop what is not allowed and never guess."""
 import doctest
 import io
+import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -64,6 +66,42 @@ class Licences(unittest.TestCase):
 
     def test_our_own_name_is_not_put_on_the_work_of_others(self):
         self.assertNotIn("Cave VPN", gen_sbom.standard_apache())
+
+
+class Resolver(unittest.TestCase):
+    """The programs inside the bundled Unbound."""
+
+    def setUp(self):
+        real, self.folder = gen_sbom.RESOLVER, Path(tempfile.mkdtemp(prefix="cavevpn-resolver-"))
+        shutil.copytree(real / "licences", self.folder / "licences")
+        shutil.copy(real / "versions.env", self.folder)
+        gen_sbom.RESOLVER = self.folder
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.addCleanup(setattr, gen_sbom, "RESOLVER", real)
+
+    def test_every_part_is_listed_with_its_version_and_texts(self):
+        found = list(gen_sbom.resolver())
+        judge(found)
+        self.assertEqual(["unbound", "openssl", "libevent", "zlib", "libzstd"], [c.name for c in found])
+        self.assertTrue(all(c.shipped and c.texts and re.match(r"(1:)?[0-9]+\.[0-9]", c.version) for c in found), found)
+        self.assertTrue(any("NLnet Labs" in text for text in found[0].texts))
+        self.assertTrue(any("SipHash" in text for text in found[0].texts))
+
+    def test_another_licence_inside_it_stops_the_check(self):
+        with (self.folder / "licences/unbound/COPYRIGHT-parts").open("a") as f:
+            f.write("\nutil/new.c\n\nUnder the GNU General Public License, version 3.\n")
+        with self.assertRaises(Problem):
+            judge(gen_sbom.resolver())
+
+    def test_a_library_that_nobody_listed_stops_the_check(self):
+        (self.folder / "licences/expat").mkdir()
+        with self.assertRaises(Problem):
+            list(gen_sbom.resolver())
+
+    def test_a_text_that_nobody_has_read_stops_the_check(self):
+        (self.folder / "licences/zlib/NOTICE").write_text("Ask us before you use this.")
+        with self.assertRaises(Problem):
+            list(gen_sbom.resolver())
 
 
 class Shipped(unittest.TestCase):

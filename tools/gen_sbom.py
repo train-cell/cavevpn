@@ -20,10 +20,14 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = Path(__file__).resolve().parent / "licences"
+# The resolver in the Linux packages. Its build fails when these versions or
+# texts are not the ones that went into the program.
+RESOLVER = ROOT / "scripts" / "desktop" / "unbound"
 
 # In the order in which we choose when a package offers several. Apache-2.0
 # comes first because it is our own licence and grants patents.
@@ -59,6 +63,7 @@ READ_BY_HAND = {
     ("modernc.org/sqlite", "LICENSE-3RD-PARTY.md"): "the texts of everything inside it",
     ("modernc.org/sqlite", "LICENSE-SQLITE"): "SQLite itself is in the public domain",
     ("modernc.org/memory", "LICENSE-LOGO"): "the address of a picture that we do not ship",
+    ("unbound", "COPYRIGHT-bison"): "a parser made by Bison, whose exception allows any terms",
 }
 
 DESKTOP = "cavevpn-desktop-shell"
@@ -82,7 +87,7 @@ SAYS = {
     "Zlib": r"Altered source versions must be plainly marked",
     "Unlicense": r"This is free and unencumbered software released into the public domain",
     "Unicode-3.0": r"UNICODE LICENSE V3",
-    "CC0-1.0": r"CC0 1\.0 Universal",
+    "CC0-1.0": r"CC0 (1\.0 Universal|Public Domain Dedication)",
     "MPL-2.0": r"Mozilla Public License,? (Version|v\.) ?2\.0",
     "OFL-1.1": r"SIL OPEN FONT LICENSE Version 1\.1",
     "GPL": r"GNU (LESSER |AFFERO |LIBRARY )?GENERAL PUBLIC LICENSE",
@@ -332,6 +337,17 @@ def cargo():
         )
 
 
+def speaking_files(package, folder):
+    """The licences and texts of a package that names no licence itself."""
+    found, files = set(), licence_files(folder)
+    for name, text in files:
+        says = recognise(text)
+        if not says and not name.upper().startswith("PATENTS") and (package, name) not in READ_BY_HAND:
+            raise Problem(f"{package}: nobody has read {name} yet")
+        found |= set() if (package, name) in READ_BY_HAND else says
+    return " AND ".join(sorted(found)), [text for _, text in files]
+
+
 def golang():
     named = json.loads(run("go", "mod", "edit", "-json"))
     if named.get("Replace"):
@@ -353,15 +369,9 @@ def golang():
             text = text[end:].lstrip()
     for module in sorted(all_of_them - {""}):
         path, version, folder = module.split(" ", 2)
-        # A Go module names no licence. Its files have to speak for it.
-        found = set()
-        for name, text in licence_files(Path(folder)):
-            says = recognise(text)
-            if not says and not name.upper().startswith("PATENTS") and (path, name) not in READ_BY_HAND:
-                raise Problem(f"go {path}: nobody has read {name} yet")
-            found |= set() if (path, name) in READ_BY_HAND else says
+        found, _ = speaking_files(path, Path(folder))
         yield Component(
-            "go", path, version, " AND ".join(sorted(found)), folder=Path(folder),
+            "go", path, version, found, folder=Path(folder),
             shipped=module in shipped, source=f"https://pkg.go.dev/{path}@{version}",
         )
     # Every Go program contains the runtime and the standard library.
@@ -398,11 +408,30 @@ def npm():
     absent = sorted(f"{n}@{v}" for (n, v), one_system in wanted.items() if (n, v) not in installed and not one_system)
     if absent:
         raise Problem(f"not installed: {', '.join(absent[:5])}. Run `pnpm install --frozen-lockfile`")
+    # pnpm calls a licence "Unknown" when it cannot find the files of a package.
+    absent = sorted(f"{n}@{v}" for (n, v), (_, _, path) in installed.items() if not Path(path, "package.json").is_file())
+    if absent:
+        raise Problem(f"node_modules is older than the lockfile: {', '.join(absent[:5])}. Run `pnpm install --frozen-lockfile`")
     npm.elsewhere = len([1 for key in wanted if key not in installed])
     for (name, version), (p, licence, path) in sorted(installed.items()):
         yield Component(
             "npm", name, version, licence, folder=Path(path), shipped=(name, version) in shipped or name in LEAVES_CODE,
             source=f"https://www.npmjs.com/package/{name}/v/{version}", authors=(p["author"],) if p.get("author") else (),
+        )
+
+
+def resolver():
+    """Debian's sources inside the bundled Unbound."""
+    versions = dict(re.findall(r"^([A-Z]+)=(.*)$", (RESOLVER / "versions.env").read_text(encoding="utf-8"), re.M))
+    names = {"unbound": "UNBOUND", "openssl": "OPENSSL", "libevent": "LIBEVENT", "zlib": "ZLIB", "libzstd": "ZSTD"}
+    folders = sorted(p.name for p in (RESOLVER / "licences").iterdir() if p.is_dir())
+    if folders != sorted(names):
+        raise Problem(f"the bundled resolver has licence texts for {', '.join(folders)}, expected {', '.join(sorted(names))}")
+    for name, key in names.items():
+        found, texts = speaking_files(name, RESOLVER / "licences" / name)
+        yield Component(
+            "deb", name, versions[key], found, folder=RESOLVER / "licences" / name, shipped=True, texts=texts,
+            source=f"https://snapshot.debian.org/package/{name}/{urllib.parse.quote(versions[key])}/",
         )
 
 
@@ -427,7 +456,7 @@ def judge(components):
 
 
 def collect():
-    components = [*cargo(), *golang(), *npm()]
+    components = [*cargo(), *golang(), *npm(), *resolver()]
     judge(components)
     lent = {}
     for c in components:
@@ -455,7 +484,9 @@ All parts are used as published, without changes. The source of each one, includ
 
 ## Programs that are not part of the packages
 
-Cave VPN talks to these if they are installed. They keep their own licences: WireGuard in the Linux kernel and `wireguard-tools` (GPL-2.0), nftables (GPL-2.0) and Unbound (BSD-3-Clause).
+Cave VPN talks to these if they are installed. They keep their own licences: WireGuard in the Linux kernel and `wireguard-tools` (GPL-2.0), nftables (GPL-2.0) and, on the gateway and the exit server, the Unbound of their system (BSD-3-Clause).
+
+The Linux packages of the desktop app bring their own Unbound. It is built from the sources of Debian, with its security fixes, and contains OpenSSL, libevent, zlib and zstd. They are listed below with Debian's version numbers.
 """
 
 
@@ -464,7 +495,7 @@ def notices(components):
     lines = [INTRO, "## Components", "", "| Component | Version | Used under | Offered under |", "|---|---|---|---|"]
     for c in shipped:
         used = " and ".join(c.chosen)
-        offered = c.declared if c.declared != used else ""
+        offered = c.declared if c.declared.replace(" AND ", " and ") != used else ""
         lines.append(f"| [{c.name}]({c.source}) | {c.version} | {used} | {offered} |")
     named = [c for c in shipped if c.lines]
     lines += ["", "## Copyright lines", "", "From packages that bring the standard text of Apache-2.0 with a name filled in.", ""]
@@ -482,7 +513,7 @@ def notices(components):
 
 
 def sbom(components):
-    kinds = {"cargo": "cargo", "go": "golang", "npm": "npm"}
+    kinds = {"cargo": "cargo", "go": "golang", "npm": "npm", "deb": "deb/debian"}
     return json.dumps(
         {
             "bomFormat": "CycloneDX",
@@ -498,7 +529,7 @@ def sbom(components):
                     "version": c.version,
                     "scope": "required" if c.shipped else "excluded",
                     "licenses": [{"expression": " AND ".join(c.chosen)}],
-                    **({"purl": f"pkg:{kinds[c.ecosystem]}/{c.name.replace('@', '%40')}@{c.version}"} if c.version else {}),
+                    **({"purl": f"pkg:{kinds[c.ecosystem]}/{c.name.replace('@', '%40')}@{urllib.parse.quote(c.version)}"} if c.version else {}),
                 }
                 for c in components
             ],
