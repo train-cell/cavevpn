@@ -6,13 +6,18 @@ package hostsetup
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/netip"
+	"os"
+	"path"
 	"slices"
 
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
+	"github.com/train-cell/cavevpn/internal/gatewaystore"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -64,6 +69,7 @@ type Options struct {
 	Tunnel4    netip.Prefix
 	ResolverID string
 	Resolver   *netstate.Upstream // an own encrypted resolver
+	Files      map[string][]byte  // what the own resolver brings along
 	// Last is the setup that was removed while its keys and records stayed.
 	// The devices still know its addresses.
 	Last *netstate.Host
@@ -77,6 +83,38 @@ type Plan struct {
 	Closes  []Socket        // reachable before, not after
 	Notes   []string        // fixed words, shown in the reader's language
 	Changes bool            // false when the machine is set up like this already
+	Files   map[string][]byte
+}
+
+// ReadResolver takes the owner's description of an own encrypted resolver.
+// Certificates and trust anchors it names are kept as copies in our folder:
+// the resolver may read nothing else on this machine, and it has to go on when
+// somebody tidies up the originals. The content is part of the name, so going
+// back to an earlier setup also goes back to its files.
+func (o *Options) ReadResolver(file string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var up netstate.Upstream
+	if err := gatewaystore.Strict(b, &up); err != nil {
+		return err
+	}
+	files := map[string][]byte{}
+	for _, f := range []*string{&up.CAFile, &up.TrustAnchorFile} {
+		if *f == "" {
+			continue
+		}
+		b, err := os.ReadFile(*f)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		*f = path.Join(gatewayhost.ResolverDir, hex.EncodeToString(sum[:8]))
+		files[*f] = b
+	}
+	o.Resolver, o.Files = &up, files
+	return nil
 }
 
 // Problem stops a plan. Detail is a value to show, such as a port or a range.
@@ -153,7 +191,7 @@ func Make(f Facts, o Options, before *netstate.Host) (Plan, error) {
 	}
 	switch {
 	case o.Resolver != nil:
-		h.Upstream = *o.Resolver
+		h.Upstream, p.Files = *o.Resolver, o.Files
 	case o.ResolverID != "" || before == nil:
 		id := o.ResolverID
 		if id == "" {
