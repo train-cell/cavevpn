@@ -213,7 +213,11 @@ func (e *Engine) connectionSwitch(c *call) (*change, *agentapi.Error) {
 	}
 	e.mu.Lock()
 	id := orElse(val(req.ProfileID), orElse(e.m.activeProfile, e.m.requestedProfile))
+	starting := e.m.f.phase == phaseRecovering
 	e.mu.Unlock()
+	if id == "" && starting { // nobody knows yet whether there is a connection
+		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
+	}
 	if id == "" {
 		return nil, because("CONFLICT", "NOT_CONNECTED")
 	}
@@ -563,7 +567,7 @@ func (e *Engine) ClearAudit(ctx context.Context) error {
 	if err := e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil }); err != nil {
 		return err
 	}
-	return e.db.Scrub(ctx)
+	return e.db.Scrub(ctx) // the copies never had it
 }
 
 // FilterAge is the age of the oldest downloaded list in use. It is false when

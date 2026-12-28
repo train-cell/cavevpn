@@ -683,7 +683,7 @@ func (e *Engine) exceptionsRemove(c *call) (*change, *agentapi.Error) {
 		return nil, refuse("NOT_FOUND")
 	}
 	ch := &change{bump: true, events: []string{"filters.changed"}, audit: "exception-removed",
-		db: func(tx *storage.Tx) { tx.DeleteLease(l.ID) }, apply: func(m *model) { delete(m.leases, l.ID) }}
+		db: func(tx *storage.Tx) { tx.DeleteLease(l.ID) }, apply: func(m *model) { delete(m.leases, l.ID) }, after: e.erased}
 	next := slices.DeleteFunc(e.exceptions(), func(x dns.Exception) bool { return x.ID == l.ID })
 	if err := e.applyRules(ch, e.activeLists(), next, e.before); err != nil {
 		return nil, err
@@ -737,7 +737,7 @@ func (e *Engine) personalRulesRemove(c *call) (*change, *agentapi.Error) {
 		return nil, refuse("NOT_FOUND")
 	}
 	delete(have, req.ID)
-	return e.changePersonal(have, &change{audit: "personal-rule-removed", db: func(tx *storage.Tx) { tx.DeletePersonalRule(req.ID) }, apply: func(m *model) { delete(m.personal, req.ID) }})
+	return e.changePersonal(have, &change{audit: "personal-rule-removed", db: func(tx *storage.Tx) { tx.DeletePersonalRule(req.ID) }, apply: func(m *model) { delete(m.personal, req.ID) }, after: e.erased})
 }
 
 func (e *Engine) changePersonal(next map[string]storage.PersonalRule, ch *change) (*change, *agentapi.Error) {

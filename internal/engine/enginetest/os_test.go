@@ -399,6 +399,17 @@ func (o *fakeOS) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	return out, nil
 }
 
+// startAgain leaves what a restart of the computer leaves: files, and a guard
+// that was made to last. That one lets nothing through at first.
+func (o *fakeOS) startAgain() {
+	o.c.Tunnel, o.c.Route = "", false
+	if !o.c.Boot {
+		o.c.Guard = nil
+	} else if o.c.Guard != nil {
+		o.c.Guard.Hold = true
+	}
+}
+
 // remove is the reverse of put. Routes and names go first, the guard last.
 var removal = []string{"dns", "route", "tunnel", "boot", "guard"}
 
