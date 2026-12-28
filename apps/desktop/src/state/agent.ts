@@ -2,6 +2,7 @@ import type { AgentEvent, ApiError, Bridge, Capabilities, Exception, Exit, LinkS
 import { toApiError } from "../bridge/errors";
 import { clock } from "../lib/clock";
 import { createStore, type Store } from "../lib/store";
+import { tellApart } from "./names";
 
 export type Filters = ResponseOf<"filters.list">;
 export type Service = ResponseOf<"service.status">;
@@ -113,7 +114,7 @@ export function createAgent(bridge: Bridge): Agent {
   });
 
   const readers: { [N in ListName]: () => Promise<NonNullable<Lists[N]["data"]>> } = {
-    exits: () => allPages((cursor) => bridge.call("exits.list", { cursor })),
+    exits: async () => tellApart(await allPages((cursor) => bridge.call("exits.list", { cursor }))),
     profiles: () => allPages((cursor) => bridge.call("profiles.list", { cursor })),
     filters: () => bridge.call("filters.list", {}),
     exceptions: async () => (await bridge.call("exceptions.list", {})).items,
