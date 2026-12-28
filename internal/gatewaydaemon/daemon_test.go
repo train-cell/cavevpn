@@ -850,6 +850,69 @@ func TestBackupComesBackWithoutSecrets(t *testing.T) {
 	c.do("POST", "/v1/changes/"+r.Preview.ChangeID+"/apply", nil).is(200, "")
 }
 
+// The hash of a backup shows damage and no forgery. Whoever can write to the
+// file can add a device, so one that the gateway does not know is named and
+// gets in only when the owner says so.
+func TestBackupNamesDevicesNobodyKnows(t *testing.T) {
+	g := start(t)
+	s := g.owner()
+	mine, _ := s.join("Laptop", nettest.Key(10))
+	b, err := gatewaystore.DecodeBackup(s.do("POST", "/v1/backups", nil).is(200, "").body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := func(id string, key byte) string {
+		x, d := b, b.Devices[0]
+		d.ID, d.PublicKey, d.AddressIndex = id, nettest.Key(key), d.AddressIndex+1 // the name stays the same
+		x.Devices = append(slices.Clone(b.Devices), d)
+		raw, err := x.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	const id = "dv-aaaaaaaaaaaa"
+	c := g.console()
+	file := forged(id, 99)
+	var found struct {
+		SameGateway bool
+		Devices     int
+		Unknown     []struct{ ID, Name, Code string }
+	}
+	list := func() string {
+		var v struct{ Devices json.RawMessage }
+		s.do("GET", "/v1/devices", nil).is(200, "").into(&v)
+		return string(v.Devices)
+	}
+	before := list()
+	c.do("POST", "/v1/console/restore/check", file).is(200, "").into(&found)
+	if !found.SameGateway || found.Devices != 2 || len(found.Unknown) != 1 || found.Unknown[0].ID != id || found.Unknown[0].Name != "Laptop" || found.Unknown[0].Code != netstate.KeyCode(nettest.Key(99)) {
+		t.Fatalf("%+v", found)
+	}
+	if after := list(); before != after {
+		t.Errorf("looking at a backup changed something\n%s\n%s", before, after)
+	}
+
+	restore := func(query, file string, wantExpired int, wantIn bool) {
+		t.Helper()
+		var r struct{ Expired int }
+		c.do("POST", "/v1/console/restore"+query, file).is(200, "").into(&r)
+		if r.Expired != wantExpired || g.h.Kernel.Has(id) != wantIn || !g.h.Kernel.Has(mine) {
+			t.Fatalf("%d expired, the unknown one is in the tunnel: %v, the known one: %v", r.Expired, g.h.Kernel.Has(id), g.h.Kernel.Has(mine))
+		}
+	}
+	restore("", file, 1, false)
+	restore("?device=dv-another", file, 1, false) // a yes for one is none for the others
+	restore("?device="+id, file, 0, true)
+	// Revoked is revoked. Not even a yes brings that key back.
+	s.again().do("POST", "/v1/devices/"+id+"/revoke", nil).is(200, "")
+	c.do("POST", "/v1/console/restore/check", file).is(200, "").into(&found)
+	if len(found.Unknown) != 0 {
+		t.Errorf("asks about a revoked device: %+v", found.Unknown)
+	}
+	restore("?device="+id, file, 1, false)
+}
+
 func TestDesktopChannelHasItsOwnKeyAndNoBrowsers(t *testing.T) {
 	g := start(t)
 	peer := func() string {

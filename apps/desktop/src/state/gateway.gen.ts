@@ -444,6 +444,19 @@ export type Restored = {
   preview: Preview;
   sameGateway: boolean;
   devices: number;
+  /** Devices that came back without access and have to be invited again. */
+  expired: number;
+};
+
+export type BackupCheck = {
+  sameGateway: boolean;
+  devices: number;
+  /** Devices whose key this gateway does not have now. They come back as expired unless the owner names them. */
+  unknown: Array<{
+    id: string;
+    name: string;
+    code: string;
+  }>;
 };
 
 export type SelfCode = {

@@ -396,7 +396,13 @@ func TestBackupHasNoSecretsAndRevivesNobody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	do(t, s, func(tx *Tx) error { return tx.Import(b, true) })
+	do(t, s, func(tx *Tx) error {
+		n, err := tx.Import(b, true, nil)
+		if n != 1 { // the lost one
+			t.Errorf("%d devices came back as expired", n)
+		}
+		return err
+	})
 	status := func(s *Store) map[string]string {
 		out := map[string]string{}
 		do(t, s, func(tx *Tx) error {
@@ -420,7 +426,7 @@ func TestBackupHasNoSecretsAndRevivesNobody(t *testing.T) {
 	})
 
 	other, _ := fresh(t)
-	do(t, other, func(tx *Tx) error { return tx.Import(b, false) })
+	do(t, other, func(tx *Tx) error { _, err := tx.Import(b, false, []string{"x"}); return err })
 	if got := status(other); got["Phone"] != Expired {
 		t.Fatalf("a new gateway trusts old devices without asking: %v", got)
 	}
