@@ -1,272 +1,480 @@
 #!/usr/bin/env node
 /**
- * Reproducible offline Natural Earth geographic pack builder (P03-01, UI-05).
- * Reads Natural Earth 50m + 110m TopoJSON from `world-atlas` (Public Domain),
- * validates every geometry & coordinate, merges bilingual el/en country & city
- * index (including small island states and antimeridian territories), and emits:
- *   - packages/atlas/pack/atlas-v1.json
- *   - packages/atlas/pack/manifest.json (with SHA-256 & license provenance)
+ * Builds the offline atlas in packages/atlas/pack from Natural Earth.
+ *
+ *   node tools/build_atlas.mjs --fetch   download the sources first (about 60 MB)
+ *   node tools/build_atlas.mjs           build from the local copy
+ *   node tools/build_atlas.mjs --check   build in memory and compare with the pack
+ *
+ * Every source is pinned by SHA-256, so the same sources always give the same
+ * pack. The app never downloads map data.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { normalizeName, slugify } from "../packages/atlas/src/normalize.ts";
+import { angularDistance } from "../packages/atlas/src/geo.ts";
+import { GEO_MAGIC, GEO_SCALE, LAKE_SLOT, LINE, NEUTRAL_SLOT } from "../packages/atlas/src/pack.ts";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, "..");
-const require = createRequire(path.join(ROOT, "packages", "atlas", "package.json"));
-const topojson = require("topojson-client");
-const countries50m = require("world-atlas/countries-50m.json");
-const countries110m = require("world-atlas/countries-110m.json");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ATLAS = path.join(ROOT, "packages", "atlas");
+const PACK = path.join(ATLAS, "pack");
+const SOURCES = path.join(ATLAS, "node_modules", ".cache", "natural-earth");
+const earcut = createRequire(path.join(ATLAS, "package.json"))("earcut").default;
 
-// Curated Greek & English localization + public city centers (no user home data, no GPS)
-const ENRICH = {
-  "300": { code: "GR", el: "Ελλάδα", en: "Greece", region: "Europe", aliases: ["Ελλαδα", "Hellas", "GR"], cities: [
-    { id: "GR-ATH", el: "Αθήνα", en: "Athens", aliases: ["Αθηνα", "Athina"], lat: 37.9838, lon: 23.7275 },
-    { id: "GR-SKG", el: "Θεσσαλονίκη", en: "Thessaloniki", aliases: ["Θεσσαλονικη", "Salonika"], lat: 40.6401, lon: 22.9444 },
-  ]},
-  "196": { code: "CY", el: "Κύπρος", en: "Cyprus", region: "Europe", aliases: ["Κυπρος", "CY"], cities: [
-    { id: "CY-NIC", el: "Λευκωσία", en: "Nicosia", aliases: ["Λευκωσια"], lat: 35.1856, lon: 33.3823 },
-  ]},
-  "276": { code: "DE", el: "Γερμανία", en: "Germany", region: "Europe", aliases: ["Γερμανια", "Deutschland", "DE"], cities: [
-    { id: "DE-FRA", el: "Φρανκφούρτη", en: "Frankfurt", aliases: ["Φρανκφουρτη", "Frankfurt am Main"], lat: 50.1109, lon: 8.6821 },
-    { id: "DE-BER", el: "Βερολίνο", en: "Berlin", aliases: ["Βερολινο"], lat: 52.52, lon: 13.405 },
-  ]},
-  "528": { code: "NL", el: "Ολλανδία", en: "Netherlands", region: "Europe", aliases: ["Ολλανδια", "Holland", "NL"], cities: [
-    { id: "NL-AMS", el: "Άμστερνταμ", en: "Amsterdam", aliases: ["Αμστερνταμ"], lat: 52.3676, lon: 4.9041 },
-  ]},
-  "756": { code: "CH", el: "Ελβετία", en: "Switzerland", region: "Europe", aliases: ["Ελβετια", "Suisse", "CH"], cities: [
-    { id: "CH-ZRH", el: "Ζυρίχη", en: "Zurich", aliases: ["Ζυριχη", "Zürich"], lat: 47.3769, lon: 8.5417 },
-  ]},
-  "752": { code: "SE", el: "Σουηδία", en: "Sweden", region: "Europe", aliases: ["Σουηδια", "Sverige", "SE"], cities: [
-    { id: "SE-STO", el: "Στοκχόλμη", en: "Stockholm", aliases: ["Στοκχολμη"], lat: 59.3293, lon: 18.0686 },
-  ]},
-  "826": { code: "GB", el: "Ηνωμένο Βασίλειο", en: "United Kingdom", region: "Europe", aliases: ["Ηνωμενο Βασιλειο", "Αγγλία", "UK", "Britain", "GB"], cities: [
-    { id: "GB-LON", el: "Λονδίνο", en: "London", aliases: ["Λονδινο"], lat: 51.5074, lon: -0.1278 },
-  ]},
-  "250": { code: "FR", el: "Γαλλία", en: "France", region: "Europe", aliases: ["Γαλλια", "FR"], cities: [
-    { id: "FR-PAR", el: "Παρίσι", en: "Paris", aliases: ["Παρισι"], lat: 48.8566, lon: 2.3522 },
-  ]},
-  "380": { code: "IT", el: "Ιταλία", en: "Italy", region: "Europe", aliases: ["Ιταλια", "IT"], cities: [
-    { id: "IT-MIL", el: "Μιλάνο", en: "Milan", aliases: ["Μιλανο"], lat: 45.4642, lon: 9.19 },
-    { id: "IT-ROM", el: "Ρώμη", en: "Rome", aliases: ["Ρωμη"], lat: 41.9028, lon: 12.4964 },
-  ]},
-  "724": { code: "ES", el: "Ισπανία", en: "Spain", region: "Europe", aliases: ["Ισπανια", "ES"], cities: [
-    { id: "ES-MAD", el: "Μαδρίτη", en: "Madrid", aliases: ["Μαδριτη"], lat: 40.4168, lon: -3.7038 },
-  ]},
-  "040": { code: "AT", el: "Αυστρία", en: "Austria", region: "Europe", aliases: ["Αυστρια", "AT"], cities: [
-    { id: "AT-VIE", el: "Βιέννη", en: "Vienna", aliases: ["Βιεννη"], lat: 48.2082, lon: 16.3738 },
-  ]},
-  "352": { code: "IS", el: "Ισλανδία", en: "Iceland", region: "Europe", aliases: ["Ισλανδια", "IS"], cities: [
-    { id: "IS-REK", el: "Ρέικιαβικ", en: "Reykjavik", aliases: ["Ρεικιαβικ"], lat: 64.1466, lon: -21.9426 },
-  ]},
-  "470": { code: "MT", el: "Μάλτα", en: "Malta", region: "Europe", aliases: ["Μαλτα", "MT"], cities: [
-    { id: "MT-MLA", el: "Βαλέτα", en: "Valletta", aliases: ["Βαλετα"], lat: 35.8989, lon: 14.5146 },
-  ]},
-  "442": { code: "LU", el: "Λουξεμβούργο", en: "Luxembourg", region: "Europe", aliases: ["Λουξεμβουργο", "LU"], cities: [
-    { id: "LU-LUX", el: "Λουξεμβούργο", en: "Luxembourg City", aliases: ["Λουξεμβουργο"], lat: 49.6116, lon: 6.1319 },
-  ]},
-  "246": { code: "FI", el: "Φινλανδία", en: "Finland", region: "Europe", aliases: ["Φινλανδια", "FI"], cities: [
-    { id: "FI-HEL", el: "Ελσίνκι", en: "Helsinki", aliases: ["Ελσινκι"], lat: 60.1699, lon: 24.9384 },
-  ]},
-  "578": { code: "NO", el: "Νορβηγία", en: "Norway", region: "Europe", aliases: ["Νορβηγια", "NO"], cities: [
-    { id: "NO-OSL", el: "Όσλο", en: "Oslo", aliases: ["Οσλο"], lat: 59.9139, lon: 10.7522 },
-  ]},
-  "616": { code: "PL", el: "Πολωνία", en: "Poland", region: "Europe", aliases: ["Πολωνια", "PL"], cities: [
-    { id: "PL-WAW", el: "Βαρσοβία", en: "Warsaw", aliases: ["Βαρσοβια"], lat: 52.2297, lon: 21.0122 },
-  ]},
-  "100": { code: "BG", el: "Βουλγαρία", en: "Bulgaria", region: "Europe", aliases: ["Βουλγαρια", "BG"], cities: [
-    { id: "BG-SOF", el: "Σόφια", en: "Sofia", aliases: ["Σοφια"], lat: 42.6977, lon: 23.3219 },
-  ]},
-  "642": { code: "RO", el: "Ρουμανία", en: "Romania", region: "Europe", aliases: ["Ρουμανια", "RO"], cities: [
-    { id: "RO-BUH", el: "Βουκουρέστι", en: "Bucharest", aliases: ["Βουκουρεστι"], lat: 44.4268, lon: 26.1025 },
-  ]},
-  "840": { code: "US", el: "Ηνωμένες Πολιτείες", en: "United States", region: "Americas", aliases: ["ΗΠΑ", "Ηνωμενες Πολιτειες", "USA", "US"], cities: [
-    { id: "US-NYC", el: "Νέα Υόρκη", en: "New York", aliases: ["Νεα Υορκη", "NYC"], lat: 40.7128, lon: -74.006 },
-    { id: "US-SJC", el: "Σαν Φρανσίσκο", en: "San Francisco", aliases: ["Σαν Φρανσισκο"], lat: 37.7749, lon: -122.4194 },
-  ]},
-  "124": { code: "CA", el: "Καναδάς", en: "Canada", region: "Americas", aliases: ["Καναδας", "CA"], cities: [
-    { id: "CA-TOR", el: "Τορόντο", en: "Toronto", aliases: ["Τοροντο"], lat: 43.6532, lon: -79.3832 },
-  ]},
-  "076": { code: "BR", el: "Βραζιλία", en: "Brazil", region: "Americas", aliases: ["Βραζιλια", "BR"], cities: [
-    { id: "BR-SAO", el: "Σάο Πάολο", en: "São Paulo", aliases: ["Σαο Παολο", "Sao Paulo"], lat: -23.5505, lon: -46.6333 },
-  ]},
-  "392": { code: "JP", el: "Ιαπωνία", en: "Japan", region: "Asia-Pacific", aliases: ["Ιαπωνια", "JP"], cities: [
-    { id: "JP-TYO", el: "Τόκιο", en: "Tokyo", aliases: ["Τοκιο"], lat: 35.6762, lon: 139.6503 },
-  ]},
-  "702": { code: "SG", el: "Σιγκαπούρη", en: "Singapore", region: "Asia-Pacific", aliases: ["Σιγκαπουρη", "SG"], cities: [
-    { id: "SG-SIN", el: "Σιγκαπούρη", en: "Singapore", aliases: ["Σιγκαπουρη"], lat: 1.3521, lon: 103.8198 },
-  ]},
-  "036": { code: "AU", el: "Αυστραλία", en: "Australia", region: "Asia-Pacific", aliases: ["Αυστραλια", "AU"], cities: [
-    { id: "AU-SYD", el: "Σίδνεϊ", en: "Sydney", aliases: ["Σιδνεϊ", "Σιδνει"], lat: -33.8688, lon: 151.2093 },
-  ]},
-  "554": { code: "NZ", el: "Νέα Ζηλανδία", en: "New Zealand", region: "Asia-Pacific", aliases: ["Νεα Ζηλανδια", "NZ"], cities: [
-    { id: "NZ-AKL", el: "Όκλαντ", en: "Auckland", aliases: ["Οκλαντ"], lat: -36.8485, lon: 174.7633 },
-  ]},
-  "242": { code: "FJ", el: "Φίτζι", en: "Fiji", region: "Asia-Pacific", aliases: ["Φιτζι", "FJ"], cities: [
-    { id: "FJ-SUV", el: "Σούβα", en: "Suva", aliases: ["Σουβα"], lat: -18.1416, lon: 178.4419 },
-  ]},
-  "882": { code: "WS", el: "Σαμόα", en: "Samoa", region: "Asia-Pacific", aliases: ["Σαμοα", "WS"], cities: [
-    { id: "WS-APW", el: "Άπια", en: "Apia", aliases: ["Απια"], lat: -13.8333, lon: -171.7667 },
-  ]},
-  "710": { code: "ZA", el: "Νότια Αφρική", en: "South Africa", region: "Africa", aliases: ["Νοτια Αφρικη", "ZA"], cities: [
-    { id: "ZA-JNB", el: "Γιοχάνεσμπουργκ", en: "Johannesburg", aliases: ["Γιοχανεσμπουργκ"], lat: -26.2041, lon: 28.0473 },
-  ]},
-  "356": { code: "IN", el: "Ινδία", en: "India", region: "Asia-Pacific", aliases: ["Ινδια", "IN"], cities: [
-    { id: "IN-BOM", el: "Βομβάη", en: "Mumbai", aliases: ["Βομβαη"], lat: 19.076, lon: 72.8777 },
-  ]},
-  "410": { code: "KR", el: "Νότια Κορέα", en: "South Korea", region: "Asia-Pacific", aliases: ["Νοτια Κορεα", "KR"], cities: [
-    { id: "KR-SEL", el: "Σεούλ", en: "Seoul", aliases: ["Σεουλ"], lat: 37.5665, lon: 126.978 },
-  ]},
+const VERSION = "2026.12.29";
+const VECTOR = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/";
+const RASTER = "https://naciscdn.org/naturalearth/50m/raster/";
+const INPUTS = {
+  "ne_50m_admin_0_countries.geojson": [VECTOR, "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb"],
+  "ne_110m_admin_0_countries.geojson": [VECTOR, "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"],
+  "ne_10m_admin_0_countries.geojson": [VECTOR, "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255"],
+  "ne_10m_admin_0_map_subunits.geojson": [VECTOR, "76896018b9265072d8063e118e46df765be0ceb54a803b1a2571ebe25b36a071"],
+  "ne_10m_populated_places.geojson": [VECTOR, "9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b"],
+  "ne_50m_lakes.geojson": [VECTOR, "d350b75978b26fe839b797c2c529b2fb8f47fb3983c03f4964e36d5df9378a52"],
+  "ne_110m_lakes.geojson": [VECTOR, "eb02ecc86c82004fccbf979058bfabbbd6c2d07968c7844d38eb1c9152d2ffc9"],
+  "ne_50m_admin_0_boundary_lines_land.geojson": [VECTOR, "2faac4f6b34386f3d21b6e018cf151f241f00e5c936d44dd17d7d9bfb147fa48"],
+  "ne_110m_admin_0_boundary_lines_land.geojson": [VECTOR, "d42479fd79552cca4eec7f85fcdca717a790d29ff06be7676f1af0568c6d3f7c"],
+  "SR_50M.zip": [RASTER, "ff810f5f2747463fd8ffa612b23e5f5e5d593a345218976872b6749610976ab7"],
 };
 
-function computeSphericalCentroid(geom) {
-  let sx = 0, sy = 0, sz = 0, count = 0;
-  const visit = (coords) => {
-    if (typeof coords[0] === "number") {
-      const [lon, lat] = coords;
-      if (!Number.isFinite(lon) || !Number.isFinite(lat) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-        throw new Error(`Invalid coordinate (${lat}, ${lon})`);
+const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
+
+async function fetchSources() {
+  fs.mkdirSync(SOURCES, { recursive: true });
+  for (const [name, [base, expected]] of Object.entries(INPUTS)) {
+    const file = path.join(SOURCES, name);
+    if (fs.existsSync(file) && sha256(fs.readFileSync(file)) === expected) continue;
+    const res = await fetch(base + name);
+    if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
+    const body = Buffer.from(await res.arrayBuffer());
+    if (sha256(body) !== expected) throw new Error(`${name}: checksum does not match`);
+    fs.writeFileSync(file, body);
+    console.log(`fetched ${name}`);
+  }
+}
+
+function source(name) {
+  const file = path.join(SOURCES, name);
+  if (!fs.existsSync(file)) throw new Error(`${name} is missing. Run: node tools/build_atlas.mjs --fetch`);
+  const body = fs.readFileSync(file);
+  if (sha256(body) !== INPUTS[name][1]) throw new Error(`${name}: checksum does not match`);
+  return body;
+}
+const features = (name) => JSON.parse(source(name).toString("utf8")).features;
+
+function table(name) {
+  return fs
+    .readFileSync(path.join(ATLAS, "data", name), "utf8")
+    .split("\n")
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => line.split("\t"));
+}
+
+// Areas without an ISO code belong, for the index only, to the ISO entry that
+// covers them. Their boundaries stay marked as disputed on the map.
+const COVERED_BY = { CYN: "CY", CNM: "CY", ESB: "CY", WSB: "CY", SOL: "SO", KOS: "XK", USG: "CU", KAB: "KZ", BRI: "BR" };
+const codeOf = (p) => {
+  const direct = COVERED_BY[p.ADM0_A3];
+  if (direct) return direct;
+  const iso = p.ISO_A2_EH && p.ISO_A2_EH !== "-99" ? p.ISO_A2_EH : p.ISO_A2;
+  // Natural Earth invents some codes that start with X. Only XK is in common use.
+  return /^[A-Z]{2}$/.test(iso ?? "") && (iso[0] !== "X" || iso === "XK") ? iso : null;
+};
+const polygonsOf = (g) => (!g ? [] : g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : []);
+const linesOf = (g) => (!g ? [] : g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : []);
+
+function checkRing(ring, where) {
+  if (ring.length < 4) throw new Error(`${where}: ring with ${ring.length} points`);
+  const [a, b] = [ring[0], ring[ring.length - 1]];
+  if (a[0] !== b[0] || a[1] !== b[1]) throw new Error(`${where}: ring is not closed`);
+  for (const [lon, lat] of ring) {
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180.0001 || Math.abs(lat) > 90.0001) {
+      throw new Error(`${where}: position out of range (${lon}, ${lat})`);
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- places -- */
+
+const REGIONS = {
+  Europe: "europe", Asia: "asia", Africa: "africa", Oceania: "oceania", Antarctica: "antarctica",
+  "North America": "north-america", "South America": "south-america", "Seven seas (open ocean)": "ocean",
+};
+
+function buildCountries() {
+  const byCode = new Map();
+  const note = (p, geometry, main) => {
+    const code = codeOf(p);
+    if (!code) return;
+    const known = byCode.get(code);
+    if (known && !main) return;
+    let radius = 0;
+    let size = 0;
+    for (const [outer] of polygonsOf(geometry)) {
+      const lons = outer.map((c) => c[0]);
+      const lats = outer.map((c) => c[1]);
+      const width = Math.max(...lons) - Math.min(...lons);
+      const height = Math.max(...lats) - Math.min(...lats);
+      // The largest part decides how far to zoom, so islands do not push Portugal away.
+      if (width * height > size) {
+        size = width * height;
+        const middle = [(Math.max(...lons) + Math.min(...lons)) / 2, (Math.max(...lats) + Math.min(...lats)) / 2];
+        radius = angularDistance(middle, [middle[0], Math.max(...lats)]);
+        radius = Math.max(radius, angularDistance(middle, [Math.min(...lons), middle[1]]));
       }
-      const la = (lat * Math.PI) / 180;
-      const lo = (lon * Math.PI) / 180;
-      sx += Math.cos(la) * Math.cos(lo);
-      sy += Math.cos(la) * Math.sin(lo);
-      sz += Math.sin(la);
-      count++;
-      return;
     }
-    for (const c of coords) visit(c);
+    byCode.set(code, { lon: p.LABEL_X, lat: p.LABEL_Y, radius, region: REGIONS[p.CONTINENT] ?? "ocean" });
   };
-  if (geom && geom.coordinates) visit(geom.coordinates);
-  if (count === 0) return { lat: 0, lon: 0 };
-  const hyp = Math.sqrt(sx * sx + sy * sy);
-  const lat = (Math.atan2(sz, hyp) * 180) / Math.PI;
-  const lon = (Math.atan2(sy, sx) * 180) / Math.PI;
-  return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)) };
-}
-
-function extractRings(geom, step = 1) {
-  const rings = [];
-  const pushRing = (ring) => {
-    if (!Array.isArray(ring) || ring.length < 3) return;
-    const pts = [];
-    for (let i = 0; i < ring.length; i += step) {
-      const [lon, lat] = ring[i];
-      pts.push([Number(lon.toFixed(2)), Number(lat.toFixed(2))]);
-    }
-    const last = ring[ring.length - 1];
-    if (pts.length > 0) {
-      pts.push([Number(last[0].toFixed(2)), Number(last[1].toFixed(2))]);
-    }
-    if (pts.length >= 4) rings.push(pts);
-  };
-  if (geom.type === "Polygon") {
-    pushRing(geom.coordinates[0]);
-  } else if (geom.type === "MultiPolygon") {
-    for (const poly of geom.coordinates) pushRing(poly[0]);
+  const subunits = features("ne_10m_admin_0_map_subunits.geojson");
+  for (const f of subunits) note(f.properties, f.geometry, false);
+  for (const f of features("ne_10m_admin_0_countries.geojson")) {
+    const p = f.properties;
+    // One country can hold several features. The one named by its own code is the main one.
+    const main = p.ISO_A2 === codeOf(p) || ["FRA", "NOR", "KOS"].includes(p.ADM0_A3);
+    if (main && COVERED_BY[p.ADM0_A3] && p.ADM0_A3 !== "KOS") continue;
+    note(p, f.geometry, main);
   }
-  return rings;
-}
 
-const fc50 = topojson.feature(countries50m, countries50m.objects.countries);
-const fc110 = topojson.feature(countries110m, countries110m.objects.countries);
-
-// Build verified country index from 50m (includes small islands & microstates!)
-const countries = [];
-const seenIds = new Set();
-for (const feat of fc50.features) {
-  const rawId = feat.id != null ? String(feat.id).padStart(3, "0") : null;
-  const nameEnRaw = (feat.properties && feat.properties.name) || "Unknown";
-  const id = rawId || `NE-${nameEnRaw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8)}`;
-  if (seenIds.has(id)) continue;
-  seenIds.add(id);
-
-  const centroid = computeSphericalCentroid(feat.geometry);
-  const meta = ENRICH[id];
-  countries.push({
-    id: meta ? meta.code : `ISO-${id}`,
-    isoNumeric: id,
-    nameEl: meta ? meta.el : nameEnRaw,
-    nameEn: meta ? meta.en : nameEnRaw,
-    aliases: meta ? meta.aliases : [nameEnRaw],
-    region: meta ? meta.region : (centroid.lat < -60 ? "Antarctica" : "World"),
-    lat: centroid.lat,
-    lon: centroid.lon,
-    cities: meta ? meta.cities : [],
+  const rows = table("countries.tsv").map(([code, el, en, other = ""]) => {
+    const place = byCode.get(code);
+    if (!place) throw new Error(`no position for ${code}`);
+    if (!el || !en) throw new Error(`no name for ${code}`);
+    return { id: `country-${code.toLowerCase()}`, code, el, en, other: other.split(",").filter(Boolean), ...place };
   });
+  const codes = new Set(rows.map((r) => r.code));
+  const unknown = [...byCode.keys()].filter((code) => !codes.has(code));
+  if (unknown.length) throw new Error(`places without a name: ${unknown.join(" ")}`);
+  return rows.sort((a, b) => (a.code < b.code ? -1 : 1));
 }
 
-// Ensure Singapore (702) and Malta (470) are always present even if omitted in a scale
-for (const [isoNum, meta] of Object.entries(ENRICH)) {
-  if (!seenIds.has(isoNum)) {
-    const c0 = meta.cities[0] || { lat: 0, lon: 0 };
-    countries.push({
-      id: meta.code,
-      isoNumeric: isoNum,
-      nameEl: meta.el,
-      nameEn: meta.en,
-      aliases: meta.aliases,
-      region: meta.region,
-      lat: c0.lat,
-      lon: c0.lon,
-      cities: meta.cities,
+function buildCities(countries) {
+  const known = new Set(countries.map((c) => c.code));
+  const better = new Map(table("city-names.tsv").map(([code, from, el, en, other = ""]) => [`${code}|${from}`, { el, en, other: other.split(",").filter(Boolean) }]));
+  const used = new Set();
+  const rows = [];
+  for (const { properties: p } of features("ne_10m_populated_places.geojson")) {
+    const code = COVERED_BY[p.ADM0_A3] ?? (p.ISO_A2 === "-99" ? null : p.ISO_A2);
+    if (!code || !known.has(code)) continue;
+    const capital = p.ADM0CAP === 1;
+    if (!capital && p.SCALERANK > 7 && code !== "GR" && code !== "CY") continue;
+    if (/station|historic/i.test(p.FEATURECLA)) continue;
+    const key = `${code}|${p.NAME_EN}`;
+    const name = better.get(key);
+    if (name) used.add(key);
+    rows.push({
+      code,
+      el: name?.el ?? p.NAME_EL,
+      en: name?.en ?? p.NAME_EN,
+      other: [...(name?.other ?? []), ...(p.NAME !== p.NAME_EN && p.NAME !== name?.en ? [p.NAME] : [])],
+      lon: p.LONGITUDE,
+      lat: p.LATITUDE,
+      rank: capital ? Math.min(p.SCALERANK, 3) : p.SCALERANK,
+      capital,
+      order: p.NE_ID,
     });
-    seenIds.add(isoNum);
+  }
+  for (const [code, el, en, lat, lon, other = ""] of table("cities-extra.tsv")) {
+    rows.push({ code, el, en, other: other.split(",").filter(Boolean), lat: Number(lat), lon: Number(lon), rank: 7, capital: false, order: 0 });
+  }
+  const missing = [...better.keys()].filter((key) => !used.has(key));
+  if (missing.length) throw new Error(`city names that match nothing: ${missing.join(", ")}`);
+
+  rows.sort((a, b) => a.rank - b.rank || a.order - b.order || (a.en < b.en ? -1 : 1));
+  const ids = new Set();
+  for (const row of rows) {
+    if (!row.el || !row.en) throw new Error(`city without a name in ${row.code}`);
+    const base = `city-${row.code.toLowerCase()}-${slugify(row.en) || row.order}`;
+    let id = base;
+    for (let n = 2; ids.has(id); n++) id = `${base}-${n}`;
+    ids.add(id);
+    row.id = id;
+  }
+  return rows;
+}
+
+const degrees = (v) => String(Math.round(v * 1000) / 1000);
+
+/** One line per place. The first block is the data, the second the folded search keys. */
+function writePlaces(rows, extra) {
+  const data = rows.map((r) => [r.id, r.el, r.en, degrees(r.lon), degrees(r.lat), ...extra(r)].join("\t"));
+  const keys = rows.map((r) => [r.el, r.en, ...r.other].map(normalizeName).filter((k, i, all) => k && all.indexOf(k) === i).join("|"));
+  if (data.some((line) => line.includes("\n")) || keys.some((line) => line === "")) throw new Error("unusable place row");
+  return `${data.join("\n")}\n\n${keys.join("\n")}\n`;
+}
+
+/* -------------------------------------------------------------- geometry -- */
+
+const MAX_EDGE = 3; // degrees between two points on an outline
+const MAX_INNER = 6; // degrees between two points inside a country
+
+function densify(ring) {
+  const out = [];
+  for (let i = 0; i + 1 < ring.length; i++) {
+    const [a, b] = [ring[i], ring[i + 1]];
+    const parts = Math.max(1, Math.ceil(Math.max(Math.abs(a[0] - b[0]) * Math.cos(((a[1] + b[1]) * Math.PI) / 360), Math.abs(a[1] - b[1])) / MAX_EDGE));
+    for (let k = 0; k < parts; k++) out.push([a[0] + ((b[0] - a[0]) * k) / parts, a[1] + ((b[1] - a[1]) * k) / parts]);
+  }
+  out.push(ring[ring.length - 1]);
+  return out;
+}
+
+const q = (v, max) => Math.max(-GEO_SCALE, Math.min(GEO_SCALE, Math.round((v / max) * GEO_SCALE)));
+
+class Mesh {
+  points = [];
+  index = [];
+  add(polygon, slot) {
+    const rings = polygon.map((ring) => densify(ring).slice(0, -1));
+    const local = [];
+    const holes = [];
+    for (const ring of rings) {
+      if (local.length) holes.push(local.length);
+      local.push(...ring);
+    }
+    const triangles = earcut(local.flat(), holes.length ? holes : undefined);
+    const base = this.points.length / 4;
+    for (const [lon, lat] of local) this.points.push(q(lon, 180), q(lat, 90), slot, 0);
+    // Inner edges are cut the same way on both sides because the choice depends
+    // only on the edge, so no gaps appear between neighbouring triangles.
+    const middle = new Map();
+    const at = (i) => local[i];
+    const long = (i, j) => {
+      const [a, b] = [at(i), at(j)];
+      const dLon = Math.abs(a[0] - b[0]) * Math.cos((Math.min(Math.abs(a[1]), Math.abs(b[1])) * Math.PI) / 180);
+      return Math.max(dLon, Math.abs(a[1] - b[1]));
+    };
+    const split = (i, j) => {
+      const key = i < j ? `${i},${j}` : `${j},${i}`;
+      let m = middle.get(key);
+      if (m === undefined) {
+        const [a, b] = [at(i), at(j)];
+        m = local.length;
+        const p = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        local.push(p);
+        this.points.push(q(p[0], 180), q(p[1], 90), slot, 0);
+        middle.set(key, m);
+      }
+      return m;
+    };
+    const stack = [];
+    for (let i = 0; i < triangles.length; i += 3) stack.push([triangles[i], triangles[i + 1], triangles[i + 2]]);
+    while (stack.length) {
+      const [a, b, c] = stack.pop();
+      const ab = long(a, b);
+      const bc = long(b, c);
+      const ca = long(c, a);
+      const max = Math.max(ab, bc, ca);
+      if (max <= MAX_INNER) this.index.push(base + a, base + b, base + c);
+      else if (max === ab) { const m = split(a, b); stack.push([a, m, c], [m, b, c]); }
+      else if (max === bc) { const m = split(b, c); stack.push([a, b, m], [a, m, c]); }
+      else { const m = split(c, a); stack.push([a, b, m], [m, b, c]); }
+    }
   }
 }
 
-countries.sort((a, b) => a.id.localeCompare(b.id));
-
-// Build compact Natural Earth 110m landmass polygons for both 3D Sphere & 2D fallback canvas
-const polygons = [];
-for (const feat of fc110.features) {
-  const rawId = feat.id != null ? String(feat.id).padStart(3, "0") : "";
-  const meta = ENRICH[rawId];
-  const cid = meta ? meta.code : (rawId ? `ISO-${rawId}` : "UNKNOWN");
-  const rings = extractRings(feat.geometry, 1);
-  if (rings.length > 0) {
-    polygons.push({ id: cid, rings });
+function buildGeometry(countryFile, lakeFile, borderFile, countries, minLake) {
+  const codes = countries.map((c) => c.code);
+  const slots = new Map(codes.map((code, i) => [code, i]));
+  const mesh = new Mesh();
+  const lines = [];
+  const ringPoints = [];
+  const ringStart = [0];
+  const ringSlot = [];
+  const edges = new Map();
+  const rings = [];
+  const key = (a, b) => {
+    const ka = `${q(a[0], 180)},${q(a[1], 90)}`;
+    const kb = `${q(b[0], 180)},${q(b[1], 90)}`;
+    return ka < kb ? `${ka};${kb}` : `${kb};${ka}`;
+  };
+  for (const f of features(countryFile)) {
+    const code = codeOf(f.properties);
+    const slot = code === null ? undefined : slots.get(code);
+    for (const polygon of polygonsOf(f.geometry)) {
+      polygon.forEach((ring, i) => checkRing(ring, `${countryFile} ${f.properties.NAME} ring ${i}`));
+      mesh.add(polygon, slot ?? NEUTRAL_SLOT);
+      for (const ring of polygon) {
+        rings.push(ring);
+        for (const [lon, lat] of ring) ringPoints.push(q(lon, 180), q(lat, 90));
+        ringStart.push(ringPoints.length / 2);
+        ringSlot.push(slot ?? NEUTRAL_SLOT);
+        for (let i = 0; i + 1 < ring.length; i++) {
+          const k = key(ring[i], ring[i + 1]);
+          edges.set(k, (edges.get(k) ?? 0) + 1);
+        }
+      }
+    }
   }
+  const push = (points, cls) => {
+    densify(points).forEach(([lon, lat], i, all) => lines.push(q(lon, 180), q(lat, 90), i === all.length - 1 ? LINE.end : cls, 0));
+  };
+  // A side used by one country only is a coast. A side that lies on the edge of
+  // the flat map (±180°, or the south pole) is not a real line at all.
+  const seam = (a, b) => (Math.abs(a[0]) > 179.99 && Math.abs(b[0]) > 179.99) || (a[1] < -89.9 && b[1] < -89.9);
+  for (const ring of rings) {
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) push(run, LINE.coast);
+      run = [];
+    };
+    for (let i = 0; i + 1 < ring.length; i++) {
+      const [a, b] = [ring[i], ring[i + 1]];
+      if (edges.get(key(a, b)) === 1 && !seam(a, b)) {
+        if (!run.length) run.push(a);
+        run.push(b);
+      } else flush();
+    }
+    flush();
+  }
+  for (const f of features(borderFile)) {
+    const settled = f.properties.FEATURECLA === "International boundary (verify)";
+    for (const line of linesOf(f.geometry)) push(line, settled ? LINE.border : LINE.disputed);
+  }
+  for (const f of features(lakeFile)) {
+    for (const polygon of polygonsOf(f.geometry)) {
+      const lats = polygon[0].map((c) => c[1]);
+      const lons = polygon[0].map((c) => c[0]);
+      if ((Math.max(...lats) - Math.min(...lats)) * (Math.max(...lons) - Math.min(...lons)) < minLake) continue;
+      mesh.add(polygon, LAKE_SLOT);
+      push(polygon[0], LINE.coast);
+      for (const [lon, lat] of polygon[0]) ringPoints.push(q(lon, 180), q(lat, 90));
+      ringStart.push(ringPoints.length / 2);
+      ringSlot.push(LAKE_SLOT);
+    }
+  }
+  return encodeGeo(codes, mesh.points, mesh.index, lines, ringPoints, ringStart, ringSlot);
 }
 
-const packDir = path.join(ROOT, "packages", "atlas", "pack");
-fs.mkdirSync(packDir, { recursive: true });
+function encodeGeo(codes, meshPoints, index, lines, ringPoints, ringStart, ringSlot) {
+  const text = Buffer.from(codes.join(","), "utf8");
+  const bytes = (array) => Buffer.from(array.buffer, array.byteOffset, array.byteLength);
+  const pad = (b) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)]);
+  const body = [text, bytes(Int16Array.from(meshPoints)), bytes(Uint32Array.from(index)), bytes(Int16Array.from(lines)), bytes(Int16Array.from(ringPoints)), bytes(Uint32Array.from(ringStart)), bytes(Uint16Array.from(ringSlot))].map(pad);
+  const total = 40 + body.reduce((n, b) => n + b.length, 0);
+  const head = Uint32Array.from([GEO_MAGIC, text.length, meshPoints.length / 4, index.length, lines.length / 4, ringPoints.length / 2, ringSlot.length, total, 0, 0]);
+  return Buffer.concat([bytes(head), ...body]);
+}
 
-const packObj = {
-  schemaVersion: 1,
-  version: "2026.12.28-ne50m-110m",
-  source: "Natural Earth 50m & 110m Cultural Vectors (via world-atlas 2.0.2)",
-  license: "Public Domain (Natural Earth) / ISC (world-atlas)",
-  countries,
-  polygons,
-};
+/* ---------------------------------------------------------------- relief -- */
 
-const packJson = JSON.stringify(packObj);
-const packPath = path.join(packDir, "atlas-v1.json");
-fs.writeFileSync(packPath, packJson, "utf-8");
+function unzip(archive, name) {
+  let at = archive.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const count = archive.readUInt16LE(at + 10);
+  at = archive.readUInt32LE(at + 16);
+  for (let i = 0; i < count; i++) {
+    const nameLength = archive.readUInt16LE(at + 28);
+    const entry = archive.toString("utf8", at + 46, at + 46 + nameLength);
+    if (entry === name) {
+      const size = archive.readUInt32LE(at + 20);
+      const local = archive.readUInt32LE(at + 42);
+      const start = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+      const raw = archive.subarray(start, start + size);
+      return archive.readUInt16LE(at + 10) === 0 ? raw : zlib.inflateRawSync(raw);
+    }
+    at += 46 + nameLength + archive.readUInt16LE(at + 30) + archive.readUInt16LE(at + 32);
+  }
+  throw new Error(`${name} is not in the archive`);
+}
 
-const sha256 = crypto.createHash("sha256").update(packJson).digest("hex");
-const totalCities = countries.reduce((acc, c) => acc + c.cities.length, 0);
-const totalRings = polygons.reduce((acc, p) => acc + p.rings.length, 0);
+/** Shaded relief, averaged to 2048 x 1024 and reduced to 32 grey steps. */
+function buildRelief() {
+  const tif = unzip(source("SR_50M.zip"), "SR_50M.tif");
+  const ifd = tif.readUInt32LE(4);
+  const tag = {};
+  for (let i = 0; i < tif.readUInt16LE(ifd); i++) {
+    const at = ifd + 2 + i * 12;
+    tag[tif.readUInt16LE(at)] = tif.readUInt16LE(at + 2) === 3 ? tif.readUInt16LE(at + 8) : tif.readUInt32LE(at + 8);
+  }
+  const [w, h] = [tag[256], tag[257]];
+  if (w !== 10800 || h !== 5400 || tag[258] !== 8 || tag[259] !== 1) throw new Error("unexpected relief format");
+  const row = (y) => tif.readUInt32LE(tag[273] + y * 4);
+  const [W, H] = [2048, 1024];
+  const out = Buffer.alloc((W + 1) * H);
+  for (let y = 0; y < H; y++) {
+    const [y0, y1] = [Math.floor((y * h) / H), Math.max(Math.floor(((y + 1) * h) / H), Math.floor((y * h) / H) + 1)];
+    for (let x = 0; x < W; x++) {
+      const [x0, x1] = [Math.floor((x * w) / W), Math.floor(((x + 1) * w) / W)];
+      let sum = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        const start = row(sy);
+        for (let sx = x0; sx < x1; sx++) sum += tif[start + sx];
+      }
+      const mean = sum / ((y1 - y0) * (x1 - x0));
+      out[y * (W + 1) + 1 + x] = Math.round((mean / 255) * 31) * 8;
+    }
+  }
+  return { png: encodePng(out, W, H), pixels: sha256(out) };
+}
 
-const manifest = {
-  schemaVersion: 1,
-  version: packObj.version,
-  builtAt: "2026-12-28T00:00:00Z",
-  source: packObj.source,
-  termsUrl: "https://www.naturalearthdata.com/about/terms-of-use/",
-  license: packObj.license,
-  file: "atlas-v1.json",
-  sha256,
-  bytes: Buffer.byteLength(packJson, "utf-8"),
-  countryCount: countries.length,
-  cityCount: totalCities,
-  polygonCount: polygons.length,
-  ringCount: totalRings,
-  recipe: "node tools/build_atlas.mjs",
-};
+function encodePng(rows, width, height) {
+  // "Up" filtering helps smooth pictures compress.
+  const filtered = Buffer.from(rows);
+  for (let y = height - 1; y > 0; y--) {
+    const at = y * (width + 1);
+    filtered[at] = 2;
+    for (let x = 1; x <= width; x++) filtered[at + x] = (rows[at + x] - rows[at - width - 1 + x]) & 0xff;
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 0, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(filtered, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+}
 
-fs.writeFileSync(path.join(packDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf-8");
-console.log(`atlas pack built: ${countries.length} countries/territories, ${totalCities} cities, ${totalRings} coastline rings, ${manifest.bytes} bytes, sha256=${sha256.slice(0, 16)}...`);
+/* ------------------------------------------------------------------ main -- */
+
+function build() {
+  const countries = buildCountries();
+  const cities = buildCities(countries);
+  const relief = buildRelief();
+  const files = {
+    "countries.txt": Buffer.from(writePlaces(countries, (r) => [r.region, String(Math.round(r.radius * 10) / 10)])),
+    "cities.txt": Buffer.from(writePlaces(cities, (r) => [String(r.rank), r.capital ? "1" : ""])),
+    "geo-110m.bin": buildGeometry("ne_110m_admin_0_countries.geojson", "ne_110m_lakes.geojson", "ne_110m_admin_0_boundary_lines_land.geojson", countries, 0),
+    "geo-50m.bin": buildGeometry("ne_50m_admin_0_countries.geojson", "ne_50m_lakes.geojson", "ne_50m_admin_0_boundary_lines_land.geojson", countries, 0.4),
+    "relief-2k.png": relief.png,
+  };
+  const manifest = {
+    schemaVersion: 2,
+    version: VERSION,
+    source: "Natural Earth 5.1.2 (vector) and Natural Earth 50m shaded relief",
+    license: "Public domain",
+    termsUrl: "https://www.naturalearthdata.com/about/terms-of-use/",
+    names: "Country names are kept in packages/atlas/data. City names come from Natural Earth, with corrections in the same folder.",
+    countries: countries.length,
+    cities: cities.length,
+    reliefPixels: relief.pixels,
+    files: Object.fromEntries(Object.entries(files).map(([name, body]) => [name, { bytes: body.length, sha256: sha256(body) }])),
+    inputs: Object.fromEntries(Object.entries(INPUTS).map(([name, [base, hash]]) => [name, { url: base + name, sha256: hash }])),
+    recipe: "node tools/build_atlas.mjs --fetch",
+  };
+  files["manifest.json"] = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  return files;
+}
+
+if (process.argv.includes("--fetch")) await fetchSources();
+const files = build();
+if (process.argv.includes("--check")) {
+  const different = Object.entries(files).filter(([name, body]) => !fs.existsSync(path.join(PACK, name)) || sha256(fs.readFileSync(path.join(PACK, name))) !== sha256(body));
+  if (different.length) {
+    console.error(`atlas pack differs: ${different.map(([name]) => name).join(", ")}`);
+    process.exit(1);
+  }
+  console.log("atlas pack matches its sources");
+} else {
+  fs.mkdirSync(PACK, { recursive: true });
+  for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(PACK, name), body);
+  for (const [name, body] of Object.entries(files)) console.log(`${name.padEnd(16)} ${String(body.length).padStart(9)} bytes  gzip ${zlib.gzipSync(body).length}`);
+}

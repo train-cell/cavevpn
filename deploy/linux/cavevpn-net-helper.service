@@ -3,15 +3,12 @@ Description=Cave VPN network helper
 Documentation=file:///usr/share/doc/cavevpn-gateway/README.md
 ConditionPathExists=/etc/cavevpn/host.json
 Wants=network-online.target
-After=network-online.target nftables.service
+Requires=cavevpn-netns-folder.service
+After=network-online.target nftables.service cavevpn-setup-guard.service cavevpn-netns-folder.service
 Before=cavevpn-gatewayd.service
 
 [Service]
 Type=notify
-# Named namespaces are mounts. This makes the ones created later visible inside
-# the helper's own view of the file system, also where systemd does not share
-# mounts by itself, as in a container. "ip netns" does the same on first use.
-ExecStartPre=+/bin/sh -c 'mkdir -p /run/netns && { mountpoint -q /run/netns || mount --bind /run/netns /run/netns; } && mount --make-shared /run/netns'
 ExecStart=/usr/lib/cavevpn/net-helper
 Slice=cavevpn.slice
 Restart=always
