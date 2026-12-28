@@ -35,7 +35,7 @@ func (e *Engine) register() {
 		"connection.connect": e.connectionConnect, "connection.switch": e.connectionSwitch, "connection.cancel": e.connectionCancel,
 		"connection.disconnect": e.connectionDisconnect, "connection.pause": e.connectionPause, "connection.resume": e.connectionResume,
 		"policy.apply": e.policyApply, "policy.confirm": e.policyConfirm, "policy.rollback": e.policyRollback,
-		"health.run": e.healthRun, "recovery.restore": e.recoveryRestore,
+		"health.run": e.healthRun, "advice.ask": e.adviceAsk, "recovery.restore": e.recoveryRestore,
 	}
 }
 
@@ -83,6 +83,11 @@ func (e *Engine) operationsGet(c *call) (any, *agentapi.Error) {
 	return o, nil
 }
 
+// needOf is what a profile requires of an exit.
+func needOf(p *storage.Profile) exits.Need {
+	return exits.Need{Allowed: p.AllowedExitIDs, DNS: p.DNSPolicy == "tunnel", ExpectedIP: target{profile: p.Profile}.needsIP(), KeepInUse: p.Preset == "movie"}
+}
+
 // pick chooses the exit of a profile. An exit the person named is never
 // replaced by another one: if it does not fit, the answer says what is missing.
 func (e *Engine) pick(p *storage.Profile, asked string) (string, *agentapi.Error) {
@@ -92,8 +97,7 @@ func (e *Engine) pick(p *storage.Profile, asked string) (string, *agentapi.Error
 		}
 		return "", nil
 	}
-	t := target{profile: p.Profile}
-	need := exits.Need{Allowed: p.AllowedExitIDs, DNS: p.DNSPolicy == "tunnel", ExpectedIP: t.needsIP(), KeepInUse: p.Preset == "movie"}
+	need := needOf(p)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	options := slices.DeleteFunc(e.m.options(e.now()), func(o exits.Option) bool { return e.m.exits[o.ID].Owner != p.Owner })

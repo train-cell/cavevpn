@@ -111,7 +111,8 @@
       ]
     },
     "managed": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "The administrator put this profile in place. Nobody can change or remove it here. While it exists, a profile with less protection can be neither saved nor used: POLICY_MANAGED, and safeParams.field names what is missing."
     }
   },
   "additionalProperties": false

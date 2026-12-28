@@ -889,6 +889,8 @@ func TestPreferences(t *testing.T) {
 			t.Errorf("%v", p)
 		}
 		a.refused("preferences.patch", set{"exitIpVerifierUrl": "http://ip.example.org"}, "INVALID_REQUEST")
+		a.refused("preferences.patch", set{"localModelUrl": "http://192.168.1.5:11434"}, "INVALID_REQUEST")
+		a.refused("preferences.patch", set{"localModelName": "a b"}, "INVALID_REQUEST")
 		a.refused("resolver.setUpstream", set{"resolverId": "nobody"}, "NOT_FOUND")
 		if n := len(a.events("preferences.changed")); n != 2 {
 			t.Errorf("%d events", n)

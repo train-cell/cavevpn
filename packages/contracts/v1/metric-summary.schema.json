@@ -66,7 +66,55 @@
             "minLength": 1
           },
           "labels": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "direction": {
+                "enum": [
+                  "rx",
+                  "tx"
+                ]
+              },
+              "leg": {
+                "enum": [
+                  "local",
+                  "exit"
+                ]
+              },
+              "family": {
+                "enum": [
+                  "v4",
+                  "v6"
+                ]
+              },
+              "outcome": {
+                "enum": [
+                  "ok",
+                  "error",
+                  "timeout"
+                ]
+              },
+              "check": {
+                "enum": [
+                  "tunnel",
+                  "dns",
+                  "egress",
+                  "block"
+                ]
+              },
+              "cause": {
+                "enum": [
+                  "dns",
+                  "exit",
+                  "other"
+                ]
+              },
+              "process": {
+                "enum": [
+                  "agent"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "points": {
             "type": "array",
