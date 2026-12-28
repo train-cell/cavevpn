@@ -68,6 +68,13 @@ impl Lang {
         self.say("Asking the service", "Επικοινωνία με την υπηρεσία")
     }
 
+    pub fn denied(self) -> &'static str {
+        self.say(
+            "This account has no access yet",
+            "Αυτός ο λογαριασμός δεν έχει ακόμη πρόσβαση",
+        )
+    }
+
     pub fn incompatible(self) -> &'static str {
         self.say(
             "App and service versions don't match",

@@ -63,7 +63,15 @@ impl Outbox {
     }
 
     pub fn link(&self, state: crate::link::LinkState) {
-        let body = serde_json::to_string(&state).expect("a link state is plain text");
+        let body = match state {
+            // The page also needs to know what an administrator can do.
+            crate::link::LinkState::Denied => serde_json::to_string(&serde_json::json!({
+                "state": state,
+                "command": crate::access::command(),
+            })),
+            _ => serde_json::to_string(&state),
+        }
+        .expect("a link state is plain text");
         self.push(
             Item {
                 channel: "agent://link",
@@ -222,5 +230,18 @@ mod tests {
         b.event("connection.state", "old", &raw("{}"), 1);
         b.snapshot("full".into(), 2);
         assert_eq!(names(b.take().await), ["\"connecting\"", "full"]);
+    }
+
+    /// The page tells somebody without access what to do about it.
+    #[tokio::test]
+    async fn a_refusal_brings_the_line_for_the_administrator() {
+        let b = Outbox::default();
+        b.link(crate::link::LinkState::Denied);
+        let sent: serde_json::Value = serde_json::from_str(&names(b.take().await)[0]).unwrap();
+        assert_eq!(sent["state"], "denied");
+        assert_eq!(
+            sent["command"].as_str(),
+            crate::access::command().as_deref()
+        );
     }
 }
