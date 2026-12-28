@@ -95,3 +95,25 @@ test.describe("the public address", () => {
     expect(await cave.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("203.0.113");
   });
 });
+
+for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
+  test(`the menus of the panel lie in front of the map at ${width} by ${height}`, async ({ cave }) => {
+    await cave.page.setViewportSize({ width, height });
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
+    for (const open of [".panel__pick", ".panel__actions .cv-menu > .cv-button"]) {
+      await cave.panel.locator(open).click();
+      const entries = cave.panel.locator('[role^="menuitem"]');
+      await expect(entries.first()).toBeVisible();
+      // What a click would really reach at the middle of each entry.
+      const reached = await entries.evaluateAll((all) =>
+        all.map((entry) => {
+          const { x, y, width: w, height: h } = entry.getBoundingClientRect();
+          return entry.contains(document.elementFromPoint(x + w / 2, y + h / 2));
+        }),
+      );
+      expect(reached.length).toBeGreaterThan(1);
+      expect(reached).not.toContain(false);
+      await cave.page.keyboard.press("Escape");
+    }
+  });
+}
