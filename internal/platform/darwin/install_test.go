@@ -56,7 +56,14 @@ func (b box) file(name, text string) {
 // program notes its call and then does what then says.
 func (b box) program(name, then string) {
 	b.t.Helper()
-	b.file(name, fmt.Sprintf("#!/bin/sh\necho \"${0##*/} $*\" >> '%s/calls'\n%s\n", b.root, then))
+	b.file(name+".does", fmt.Sprintf("echo \"${0##*/} $*\" >> '%s/calls'\n%s\n", b.root, then))
+	same, err := filepath.Abs("testdata/program")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.Symlink(same, filepath.Join(b.root, name)); err != nil && !os.IsExist(err) {
+		b.t.Fatal(err)
+	}
 }
 
 func (b box) exists(name string) bool {
