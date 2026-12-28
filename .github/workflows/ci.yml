@@ -159,5 +159,5 @@ jobs:
           corepack prepare pnpm@12.14.0 --activate
           pnpm install --frozen-lockfile
           pnpm -r build
-          sh scripts/package.sh linux-x64
+          bash scripts/package.sh linux-x64
           python3 tools/secret_scan.py --packages dist
