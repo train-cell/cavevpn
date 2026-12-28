@@ -7,7 +7,7 @@ Actions:
   doctor          Read-only check of toolchains, OS support, and isolated lab
   bootstrap       Reproducible workspace prep and locked asset verification
   demo            The finished app with made-up data: no service, no traffic, always marked as a demo
-  dev             The app with live reload and made-up data
+  dev             The app with live reload and the real service, which runs only in a lab
   bench           Measure the finished app in a browser
   test            Run Rust, Go, contract, registry and unit tests
   test-ui         Run UI, visual, accessibility and atlas tests
@@ -472,8 +472,8 @@ def cmd_demo(_args):
     return run([*DESKTOP, "preview:demo", "--host", "127.0.0.1", "--open"]).returncode
 
 
-def cmd_dev(_args):
-    return run([*DESKTOP, "dev:demo", "--host", "127.0.0.1"]).returncode
+def cmd_dev(args):
+    return run([sys.executable, "tools/dev_agent.py", *args]).returncode
 
 
 def cmd_bench(_args):
