@@ -6,7 +6,7 @@ import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
 import { useStatus, StatusIcon } from "../shell/StatusStrip";
 import { usesTunnel } from "../state/connection";
-import { Loaded } from "./parts";
+import { AccessNeeded, Loaded } from "./parts";
 import { Look } from "./Settings";
 
 const T = texts({
@@ -98,6 +98,7 @@ export default function Welcome(): ReactElement {
       </aside>
       <main id="main" className="welcome__main">
         <div className="welcome__body">
+          <AccessNeeded />
           <div>
             <p className="cv-muted">{t("of", { n: step })}</p>
             <h1 ref={title} tabIndex={-1}>

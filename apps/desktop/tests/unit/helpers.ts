@@ -32,7 +32,7 @@ export class HandBridge implements Bridge {
   readonly kind = "demo" as const;
   readonly calls: { command: Command; payload: unknown }[] = [];
   private event: (event: AgentEvent) => void = () => undefined;
-  private link: (state: LinkState) => void = () => undefined;
+  private link: (state: LinkState, command?: string | null) => void = () => undefined;
   answers: { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> } = {
     "core.snapshot": () => demoSnapshot(),
     "exits.list": () => ({ items: demoExits(), nextCursor: null }),
@@ -49,7 +49,7 @@ export class HandBridge implements Bridge {
     this.event = listener;
     return () => (this.event = () => undefined);
   }
-  onLink(listener: (state: LinkState) => void): () => void {
+  onLink(listener: (state: LinkState, command?: string | null) => void): () => void {
     this.link = listener;
     return () => (this.link = () => undefined);
   }
@@ -59,8 +59,8 @@ export class HandBridge implements Bridge {
   emit(event: AgentEvent["event"], data: unknown, streamId = "demo-1"): void {
     this.event({ schemaVersion: 1, streamId, sequence: 9, revision: 1, generation: 1, operationId: null, event, data } as unknown as AgentEvent);
   }
-  setLink(state: LinkState): void {
-    this.link(state);
+  setLink(state: LinkState, command: string | null = null): void {
+    this.link(state, command);
   }
   importExitFile = async (): Promise<null> => null;
   saveDiagnostics = async (): Promise<boolean> => false;

@@ -8,6 +8,8 @@ export interface DemoOptions {
   scene: SceneName;
   link: LinkState;
   /** Answers that fail, by command. */
+  /** The line that would let this account in, for the link "denied". */
+  command: string | null;
   fail: Partial<Record<string, ApiError["reasonCode"]>>;
   exits: Exit[] | null;
   gateway: "none" | "pending" | "active";
@@ -42,7 +44,7 @@ export class DemoAgent implements Bridge {
   readonly tray: unknown[] = [];
 
   private readonly events = new Set<(event: AgentEvent) => void>();
-  private readonly links = new Set<(state: LinkState) => void>();
+  private readonly links = new Set<(state: LinkState, command?: string | null) => void>();
   private readonly trays = new Set<() => void>();
   private readonly blurs = new Set<() => void>();
   private snapshot: Snapshot;
@@ -87,7 +89,7 @@ export class DemoAgent implements Bridge {
   async call<C extends Command>(command: C, payload: RequestOf<C>): Promise<ResponseOf<C>> {
     this.log.push({ command, payload });
     await Promise.resolve();
-    if (this.link !== "ready" && command !== "core.snapshot") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
+    if (this.link !== "ready" && command !== "core.snapshot") throw this.noLink();
     const code = this.options.fail[command];
     if (code) throw new AgentError(apiError(code));
     const handler = this.handlers[command] as ((payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>>) | undefined;
@@ -99,7 +101,7 @@ export class DemoAgent implements Bridge {
     this.events.add(listener);
     return () => this.events.delete(listener);
   }
-  onLink(listener: (state: LinkState) => void): () => void {
+  onLink(listener: (state: LinkState, command?: string | null) => void): () => void {
     this.links.add(listener);
     return () => this.links.delete(listener);
   }
@@ -151,7 +153,14 @@ export class DemoAgent implements Bridge {
   }
   setLink(state: LinkState): void {
     this.link = state;
-    for (const listener of this.links) listener(state);
+    this.tellLink();
+  }
+  private tellLink(): void {
+    for (const listener of this.links) listener(this.link, this.link === "denied" ? this.options.command : null);
+  }
+  /** Why nothing is answered while there is no link. */
+  private noLink(): AgentError {
+    return new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : this.link === "denied" ? "PERMISSION_DENIED" : "AGENT_UNREACHABLE"));
   }
   show(scene: SceneName): void {
     this.stop();
@@ -297,11 +306,9 @@ export class DemoAgent implements Bridge {
 
   private readonly handlers: Handlers = {
     "core.snapshot": () => {
-      queueMicrotask(() => {
-        for (const listener of this.links) listener(this.link);
-      });
+      queueMicrotask(() => this.tellLink());
       if (this.options.scene === "last-known") return this.snapshot;
-      if (this.link !== "ready") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
+      if (this.link !== "ready") throw this.noLink();
       return this.snapshot;
     },
     "capabilities.get": () => ({ ...demoCapabilities(), platform: this.options.platform }),

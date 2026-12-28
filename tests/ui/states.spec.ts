@@ -1,5 +1,5 @@
 import { STATE_LABELS } from "../../packages/ui/src/i18n/state";
-import { STATES, expect, test } from "../../apps/desktop/e2e/harness";
+import { PAGES, STATES, expect, test } from "../../apps/desktop/e2e/harness";
 
 const MAIN = {
   OFF: "Σύνδεση",
@@ -76,7 +76,7 @@ for (const lang of ["el", "en"] as const) {
 test("a lost service takes the protected look away at once, and an answer brings it back", async ({ cave }) => {
   await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
   await expect(cave.status).toHaveAttribute("data-tone", "ok");
-  for (const link of ["unreachable", "incompatible", "connecting"] as const) {
+  for (const link of ["unreachable", "incompatible", "connecting", "denied"] as const) {
     await cave.link(link);
     await expect(cave.status).toHaveAttribute("data-tone", "unknown");
     await looksUnprotected(cave);
@@ -92,6 +92,49 @@ test("without a service the window cannot confirm anything and offers a way on",
   await looksUnprotected(cave);
   await cave.main.click();
   expect(await cave.commands()).toEqual([]);
+});
+
+test.describe("an account without access", () => {
+  const command = "sudo cavevpn-demo allow this-account";
+
+  test("sees the line that lets it in on the map and once on every page", async ({ cave }) => {
+    await cave.open({ link: "denied", scene: "EXIT_ACTIVE", lang: "en" }, "settings");
+    await cave.page.getByRole("button", { name: "Connection", exact: true }).click();
+    await expect(cave.status).toContainText("You may not use Cave VPN yet");
+    await expect(cave.panel.locator(".command code")).toHaveText(command);
+    await looksUnprotected(cave);
+    for (const page of PAGES) {
+      await cave.open({ link: "denied", scene: "EXIT_ACTIVE", lang: "en" }, page);
+      await expect(cave.page.locator(".access .command code"), page).toHaveText(command);
+      await expect(cave.page.locator("main"), page).toContainText("The app then connects by itself");
+      await expect(cave.page.locator("main"), page).not.toContainText("I cannot confirm the current protection");
+      await expect(cave.status, page).toHaveAttribute("data-tone", "unknown");
+    }
+    expect(await cave.commands()).toEqual([]);
+  });
+
+  test("starts at the welcome page with the way in, and goes on when it is let in", async ({ cave }) => {
+    await cave.open({ link: "denied", onboarding: true, lang: "el" });
+    await expect(cave.page.locator(".welcome")).toBeVisible();
+    await expect(cave.page.locator(".access")).toContainText("Εκτέλεσε μία φορά αυτή τη γραμμή σε τερματικό.");
+    await expect(cave.page.locator(".command code")).toHaveText(command);
+    await cave.link("ready");
+    await expect(cave.page.locator(".access")).toHaveCount(0);
+    await expect(cave.page.locator(".welcome")).toBeVisible();
+  });
+
+  test("comes back to the map when it knows the app already", async ({ cave }) => {
+    await cave.open({ link: "denied", lang: "el" });
+    await expect(cave.page.locator(".welcome")).toBeVisible();
+    await cave.link("ready");
+    await expect(cave.panel).toBeVisible();
+  });
+
+  test("is sent to the administrator when no line is known, and none is made up", async ({ cave }) => {
+    await cave.open({ link: "denied", nocommand: true, lang: "en" }, "devices");
+    await expect(cave.page.locator(".access")).toContainText("Ask whoever manages this computer");
+    await expect(cave.page.locator(".access code")).toHaveCount(0);
+  });
 });
 
 test("a proof that runs out stops being green without any event", async ({ cave }) => {

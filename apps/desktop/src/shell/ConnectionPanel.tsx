@@ -14,6 +14,7 @@ import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
 import { missingText, stageName } from "../state/status";
+import { AccessNeeded } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
 
 const T = texts({
@@ -238,11 +239,13 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
   useTicker(moving || panel.kind === "paused");
+  const denied = useAgent((s) => s.link === "denied");
   if (failure) {
     const text = errorText(failure, lang);
     return (
       <Alert
         tone="bad"
+  if (denied) return <AccessNeeded />;
         live="alert"
         title={text.title}
         actions={
