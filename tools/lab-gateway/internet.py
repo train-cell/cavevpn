@@ -95,6 +95,15 @@ class Web(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:
+        n = left = int(self.headers["Content-Length"])
+        while left:
+            left -= len(self.rfile.read(min(left, 65536)))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(str(n))))
+        self.end_headers()
+        self.wfile.write(str(n).encode())
+
     def log_message(self, *_: object) -> None:
         pass
 
@@ -124,7 +133,7 @@ def main() -> None:
     for cls, address in ((Server, WEB4), (Server6, WEB6)):
         plain, tls = cls((address, 80), Web), cls((address, 443), Web)
         tls.socket, tls.tls = ctx.wrap_socket(tls.socket, server_side=True, do_handshake_on_connect=False), True
-        for s in (plain, tls):
+        for s in (plain, tls, cls((address, 8081), Web)):
             threading.Thread(target=s.serve_forever, daemon=True).start()
     for family, address in ((socket.AF_INET, WEB4), (socket.AF_INET6, WEB6)):
         for port in (443, 7000):
