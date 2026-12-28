@@ -44,6 +44,8 @@ A subscriber sends the same command again with `"visible": false` when its windo
 
 If a sequence number is missing, or `streamId` changes, drop what you have and ask for a new snapshot. The agent keeps a bounded queue for each subscriber. It may merge `metrics.tick`. It never drops an event marked `terminal`: if a subscriber cannot keep up, the agent closes the connection instead.
 
+`networks.changed` says that the computer is on another network now, with the VPN on or off. Rules for the local network belong to one network, so read `service.status` again, and `networks.list` if you show it.
+
 ## Errors
 
 An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAction`. It never carries text from the operating system. The app translates the codes. [Reason codes](#reason-codes) lists all of them with a text in Greek and English.
