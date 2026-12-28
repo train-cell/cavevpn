@@ -173,7 +173,7 @@ func (e *Engine) noted(ev platform.Event) {
 	defer e.mu.Unlock()
 	moved := false
 	// The first event only says where we are.
-	known := e.m.networkKnown
+	known, before := e.m.networkKnown, e.m.network.ID
 	e.m.networkKnown = known || ev.Kind == platform.EventNetworkChanged
 	if n := ev.Network; n.ID != "" {
 		moved = ev.Kind == platform.EventNetworkChanged && known && n.ID != e.m.network.ID
@@ -189,6 +189,9 @@ func (e *Engine) noted(ev platform.Event) {
 		old := e.m.network
 		moved = known && (old.ID != "" || old.Kind != n.Kind || old.Label != n.Label)
 		e.m.network = n
+	}
+	if e.m.network.ID != before { // some rules belong to one network only
+		e.publish(nil, "networks.changed", nil)
 	}
 	e.jobs.moved = e.jobs.moved || moved
 	e.jobs.events = slices.DeleteFunc(e.jobs.events, func(o platform.Event) bool { return o.Kind == ev.Kind })

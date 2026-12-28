@@ -72,7 +72,7 @@ func TestStartInStrictModeWithoutNetwork(t *testing.T) {
 				synctest.Wait()
 				m.mu.Lock()
 				defer m.mu.Unlock()
-				got := slices.DeleteFunc(slices.Clone(m.saw), func(s string) bool { return s == "operation.progress" })
+				got := slices.DeleteFunc(slices.Clone(m.saw), func(s string) bool { return s != strings.ToUpper(s) }) // the rest are names of events
 				if got = slices.Compact(got); !slices.Equal(got, c.want) {
 					t.Errorf("states %v", got)
 				}
