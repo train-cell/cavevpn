@@ -26,17 +26,21 @@ import (
 // called.
 func New(o Options) *Adapter {
 	if o.StateDir == "" {
-		dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
-		if err != nil {
-			dir = `C:\ProgramData`
-		}
-		o.StateDir = filepath.Join(dir, "Cave VPN", "guard")
+		o.StateDir = defaultStateDir()
 	}
 	self, _ := os.Executable()
 	if o.Resolver == "" {
 		o.Resolver = filepath.Join(filepath.Dir(self), "unbound.exe")
 	}
 	return newAdapter(o.StateDir, &system{self: self, resolver: o.Resolver})
+}
+
+func defaultStateDir() string {
+	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		dir = `C:\ProgramData`
+	}
+	return filepath.Join(dir, "Cave VPN", "guard")
 }
 
 type system struct {

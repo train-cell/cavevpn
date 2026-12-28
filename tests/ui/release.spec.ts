@@ -37,6 +37,25 @@ test("without the shell the window confirms nothing", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("the first picture already has the right look, before the app has loaded", async ({ page }) => {
+  // The code of the app never arrives, so whatever is on the document came from the small script in the head.
+  await page.route(/assets\/.*\.js$/, (route) => route.abort());
+  const look = () => page.evaluate(() => [document.documentElement.dataset["theme"], getComputedStyle(document.body).backgroundColor]);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  const light = await look();
+  expect(light[0]).toBe("light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  const dark = await look();
+  expect(dark[0]).toBe("dark");
+  expect(dark[1]).not.toBe(light[1]);
+  await page.evaluate(() => localStorage.setItem("cavevpn.look", JSON.stringify({ language: "en", theme: "light", reducedMotion: "on" })));
+  await page.reload();
+  expect(await look()).toEqual(light);
+  expect(await page.evaluate(() => [document.documentElement.lang, document.documentElement.dataset["motion"]])).toEqual(["en", "off"]);
+});
+
 test.describe("with the shell", () => {
   /** What the shell puts into the window, reduced to what the page calls. */
   test.beforeEach(async ({ page }) => {

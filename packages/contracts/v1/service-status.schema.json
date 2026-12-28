@@ -12,7 +12,8 @@
     "managedByOther",
     "resolver",
     "secretStore",
-    "storage"
+    "storage",
+    "resolverProgram"
   ],
   "properties": {
     "agentVersion": {
@@ -62,6 +63,34 @@
         "ok",
         "full",
         "read-only"
+      ]
+    },
+    "resolverProgram": {
+      "description": "The Unbound that would answer for local filters. Null when none was found.",
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "origin",
+            "version"
+          ],
+          "properties": {
+            "origin": {
+              "enum": [
+                "bundled",
+                "system"
+              ]
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
       ]
     }
   },

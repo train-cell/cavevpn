@@ -9,35 +9,49 @@ export interface RatePoint {
 
 type Series = MetricSummary["series"][number];
 
+type Point = Series["points"][number];
+
 /**
  * Speed of each point. The agent sends the bytes that were added during a
- * point, so the speed is that amount over the length of the point. A missing
- * value and a point that is not there both give a gap. Nothing is filled in and
+ * point, so the speed is that amount over the time that was measured. The point
+ * that is still running covers only a part of its length: divided by all of it,
+ * the speed would seem to drop. A missing value and a point that is not there both give a gap. Nothing is filled in and
  * nothing becomes zero.
  */
-export function ratesOf(points: Series["points"], step: number): RatePoint[] {
+export function ratesOf(points: Point[], step: number): RatePoint[] {
   const out: RatePoint[] = [];
   let expected: number | null = null;
   for (const point of points) {
     const at = Date.parse(point.at);
     if (expected !== null && at > expected + step * 500) out.push({ at: expected, value: null });
-    out.push({ at, value: point.value === null || point.value < 0 || !(step > 0) ? null : point.value / step });
+    const seconds = point.measuredSeconds ?? step;
+    out.push({ at, value: point.value === null || point.value < 0 || !(seconds > 0) ? null : point.value / seconds });
     expected = at + step * 1000;
   }
   return out;
 }
 
-/** Adds the parts that have a value at the same moment, for example IPv4 and IPv6. */
-function together(all: Series[]): Series["points"] {
+/**
+ * Adds the parts that have a value at the same moment, for example IPv4 and
+ * IPv6. Parts that were measured for a different time are brought to the longer
+ * one first, so that the sum of the amounts gives the sum of the speeds.
+ */
+function together(all: Series[], step: number): Point[] {
   if (all.length === 1) return all[0]!.points;
-  const sums = new Map<string, number | null>();
+  const sums = new Map<string, Point>();
   for (const series of all) {
     for (const point of series.points) {
       const old = sums.get(point.at);
-      sums.set(point.at, old === undefined ? point.value : old === null || point.value === null ? null : old + point.value);
+      if (!old || old.value === null || point.value === null) {
+        sums.set(point.at, old?.value === null ? old : point);
+        continue;
+      }
+      const [a, b] = [old.measuredSeconds ?? step, point.measuredSeconds ?? step];
+      const measuredSeconds = Math.max(a, b);
+      sums.set(point.at, { at: point.at, value: (old.value * measuredSeconds) / a + (point.value * measuredSeconds) / b, measuredSeconds });
     }
   }
-  return [...sums].sort(([a], [b]) => (a < b ? -1 : 1)).map(([at, value]) => ({ at, value }));
+  return [...sums.values()].sort((a, b) => (a.at < b.at ? -1 : 1));
 }
 
 export interface Traffic {
@@ -57,7 +71,7 @@ export function trafficOf(summary: MetricSummary): Traffic {
   const leg = legs.has("exit") ? "exit" : legs.has("local") ? "local" : undefined;
   const pick = (direction: "rx" | "tx"): Series[] => bytes.filter((s) => s.labels["direction"] === direction && s.labels["leg"] === leg && s.available);
   const [rx, tx] = [pick("rx"), pick("tx")];
-  const rates = (series: Series[]): RatePoint[] => (series.length ? ratesOf(together(series), summary.resolutionSeconds) : []);
+  const rates = (series: Series[]): RatePoint[] => (series.length ? ratesOf(together(series, summary.resolutionSeconds), summary.resolutionSeconds) : []);
   return {
     rx: rates(rx),
     tx: rates(tx),

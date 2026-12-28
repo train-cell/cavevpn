@@ -500,17 +500,23 @@
 
 /* Map ---------------------------------------------------------------------- */
 
+/*
+ * The map keeps its size whatever the panel says. The panel stands on the lower
+ * edge, and a notice or one more line lets it grow upwards over the map. So the
+ * Earth never jumps when a connection opens, breaks or is blocked.
+ */
 .scene {
+  position: relative;
+  container: scene / inline-size;
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .scene__map {
+  /* The height of the panel at rest with its margins. */
+  --dock: 195px;
   position: relative;
-  flex: 1;
-  min-height: 0;
+  height: calc(100% - var(--dock));
   overflow: hidden;
   container-type: size;
 }
@@ -561,20 +567,20 @@
 .map__tools {
   position: absolute;
   right: 24px;
-  top: 50%;
+  top: 8px;
   display: grid;
-  gap: 4px;
+  gap: 2px;
   padding: 4px;
   border-radius: var(--cv-radius-row);
   background: var(--cv-raised);
   box-shadow: 0 0 0 1px var(--cv-line);
-  transform: translateY(-50%);
 }
 
+/* Everything that belongs to the map stands at the top, where the panel never covers it. */
 .map__readout {
   position: absolute;
-  right: 24px;
-  bottom: 12px;
+  right: 88px;
+  top: 12px;
   font: var(--cv-type-small);
   color: var(--cv-text-2);
   white-space: pre;
@@ -596,7 +602,7 @@
 .legend {
   position: absolute;
   left: 24px;
-  bottom: 12px;
+  top: 12px;
   display: grid;
   gap: 4px;
   font: var(--cv-type-small);
@@ -661,12 +667,19 @@
 
 .scene__dock {
   container: dock / inline-size;
-  flex: none;
+  position: absolute;
+  inset: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  min-height: 192px;
   padding: 8px 24px 16px;
+  pointer-events: none;
+}
+
+.scene__dock > * {
+  max-height: 100%;
+  overflow-y: auto;
+  pointer-events: auto;
 }
 
 .panel {
@@ -682,7 +695,8 @@
 
 .panel__top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  /* Each name gets the width it needs, and both give way only when there is no more room. */
+  grid-template-columns: minmax(0, auto) minmax(0, auto) max-content;
   gap: 8px;
   align-items: center;
 }
@@ -845,6 +859,18 @@
 
   .facts {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  .scene__map {
+    --dock: 239px;
+  }
+}
+
+@container scene (max-width: 708px) {
+  .scene__map {
+    --dock: 304px;
   }
 }
 
@@ -1053,12 +1079,16 @@
   }
 
   .scene__map {
-    flex: none;
     height: max(240px, 60vh);
   }
 
   .scene__dock {
+    position: static;
     padding: 12px;
+  }
+
+  .scene__dock > * {
+    max-height: none;
   }
 
   .panel__top {

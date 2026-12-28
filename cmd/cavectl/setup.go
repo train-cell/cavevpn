@@ -96,6 +96,9 @@ func (c *cli) plan(w *wishes) (hostsetup.Plan, hostsetup.Facts, *netstate.Host, 
 	if err != nil {
 		return hostsetup.Plan{}, f, before, err
 	}
+	if before == nil {
+		w.Last = hostsetup.Last()
+	}
 	p, err := hostsetup.Make(f, w.Options, before)
 	return p, f, before, err
 }
@@ -107,6 +110,7 @@ var planNotes = map[string][2]string{
 	"egress-unknown":                 {"The machine cannot tell which public address websites will see, so the app will ask you to confirm the first one it observes. You can declare it with --egress-v4 and --egress-v6.", "Το μηχάνημα δεν γνωρίζει ποια δημόσια διεύθυνση θα βλέπουν οι ιστοσελίδες, οπότε η εφαρμογή θα σου ζητήσει να επιβεβαιώσεις την πρώτη που θα δει. Μπορείς να τη δηλώσεις με --egress-v4 και --egress-v6."},
 	"no-ssh":                         {"No SSH service was found. After this you reach the machine only on its own console.", "Δεν βρέθηκε υπηρεσία SSH. Μετά από αυτό έχεις πρόσβαση μόνο από την κονσόλα του μηχανήματος."},
 	"this-session-uses-another-port": {"Warning: this session uses another SSH port than the one you gave. New connections to the present port will be refused.", "Προσοχή: αυτή η συνεδρία χρησιμοποιεί άλλη θύρα SSH από αυτή που έδωσες. Νέες συνδέσεις στην τωρινή θύρα θα απορρίπτονται."},
+	"devices-join-again":             {"Another network uses the earlier address range now. Every device has to join again.", "Άλλο δίκτυο χρησιμοποιεί τώρα την προηγούμενη περιοχή διευθύνσεων. Κάθε συσκευή πρέπει να συνδεθεί από την αρχή."},
 	"kept-port-is-silent":            {"Nothing listens right now on a port you want to keep open.", "Κανείς δεν ακούει τώρα σε μια θύρα που θέλεις να μείνει ανοιχτή."},
 	"shared":                         {"Only traffic of this project is filtered. The other services of this machine stay as they are.", "Φιλτράρεται μόνο η κίνηση αυτού του έργου. Οι άλλες υπηρεσίες του μηχανήματος μένουν όπως είναι."},
 }
