@@ -17,21 +17,23 @@ More about providers, lists, limits and other DNS programs: [DNS and local filte
 3. Search or pick the location on the offline 3D globe (pressing **Enter** previews only; it never initiates a connection), then click **Connect**.
 4. Open **Details** to inspect local proof badges (`Tunnel`, `DNS`, `IPv6`, `Kill Switch`) and optionally trigger opt-in external exit verification.
 
-## 3. Deploy a Self-Hosted Exit Server (Linux VPS)
+## 3. Your own exit server
 ```bash
-sha256sum -c SHA256SUMS.txt --ignore-missing
-sh usr/share/cavevpn/deploy/exit/install-exit.sh --wan-if=eth0 --wg-port=51820          # Dry-run
-sudo sh usr/share/cavevpn/deploy/exit/install-exit.sh --apply --wan-if=eth0 --wg-port=51820
+sudo apt install ./cavevpn-gateway_*.deb
+sudo cavectl exit init --device-key <publicKey> --dry-run     # shows every change
+sudo cavectl exit init --device-key <publicKey>
+sudo cavectl exit confirm                                     # from a new SSH connection
 ```
-The firewall preserves existing SSH access, enforces a 60-second auto-rollback safety timer, and drops WAN DNS queries (`T19`).
+The app shows these commands with your key in them. Without the confirmation the server goes back by itself after five minutes. Step by step: [exit server](exit.md).
 
-## 4. Deploy the Home Linux Gateway (VM or Physical Host)
+## 4. A gateway at home
 ```bash
-sh usr/share/cavevpn/deploy/linux/install-gateway.sh --lan-if=eth0 --wan-if=eth1        # Dry-run
-sudo sh usr/share/cavevpn/deploy/linux/install-gateway.sh --apply --lan-if=eth0 --wan-if=eth1
-sudo CAVEVPN_STATE_DIR=/var/lib/cavevpn cavectl setup
+sudo apt install ./cavevpn-gateway_*.deb
+sudo cavectl setup --dry-run
+sudo cavectl setup
+sudo cavectl confirm
 ```
-Access the Admin UI (`reports/screenshots/admin-web-1280x800.png`) exclusively over loopback or SSH tunnel (`ssh -L 7879:127.0.0.1:7879 admin@gateway-lan`, then open `http://localhost:7879`). Every policy change requires confirmation within 60 seconds or rolls back automatically.
+The admin panel answers on the gateway only. Open an SSH tunnel with `ssh -L 7879:localhost:7879 you@gateway` and go to `http://localhost:7879`. Step by step, also for a virtual machine: [home gateway](gateway.md).
 
 ## 5. Combined Protection (`GATEWAY_EXIT`)
 Select **Combined Protection** in the connection dock. Enforces strict fail-closed kill switch (`block`), active DNS filters, `lanAccess=false`, and zero app exclusions. If the exit tunnel drops, all protected traffic halts cleanly without WAN fallback (`T05`).
@@ -44,12 +46,14 @@ Select **Combined Protection** in the connection dock. Enforces strict fail-clos
 - Clicking **Disconnect** returns cleanly to `VPN off` and removes Cave VPN guard rules.
 - Pause is strictly forbidden in lockdown mode and automatically cancels on wake after suspend (`E11-01`).
 - When the app does not open or the network stays closed, `sudo cavevpn doctor` says what is in place and `sudo cavevpn recover` undoes it. On Windows, use `& "$env:ProgramFiles\Cave VPN\cavevpn.exe"` instead of `sudo cavevpn`, in a terminal with administrator rights. Both work without the app, without the service and without the Internet. [Details](../ipc.md#when-nobody-answers)
+- On a gateway or exit server, also without a network: `sudo cavectl doctor` says what is wrong, `sudo cavectl recover` gives a code for a new password.
 
-## 8. Clean Idempotent Uninstall
+## 8. Remove a gateway or exit server
 ```bash
-sudo CAVEVPN_CONFIRM_ACTIVE=1 cavevpn-uninstall.sh /var/lib/cavevpn
+sudo apt remove cavevpn-gateway    # keeps keys, devices and settings
+sudo apt purge cavevpn-gateway     # leaves nothing of the project
 ```
-Running uninstall without confirmation while a connection is active warns and aborts (`E13-03`). Running uninstall twice is safe and leaves unrelated WireGuard interfaces and system DNS intact (`E13-04`).
+Other firewall tables, other WireGuard interfaces and the DNS of the machine are not touched.
 
 ---
 
