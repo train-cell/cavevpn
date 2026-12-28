@@ -184,10 +184,19 @@ func (s *Server) cookie(w http.ResponseWriter, token string, life time.Duration)
 	http.SetCookie(w, c)
 }
 
-func (s *Server) begin(c *call, login string) (SessionView, error) {
+// begin starts a session. What has to happen with it, such as a new password
+// that ends all others, goes into the same transaction: no reader may find the
+// owner signed out in between.
+func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error) (SessionView, error) {
 	token := secret()
 	var ss gatewaystore.Session
+	defer s.Events.Wake()
 	err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) (err error) {
+		if first != nil {
+			if err := first(t); err != nil {
+				return err
+			}
+		}
 		if c.token != "" { // a new sign-in never keeps an old token alive
 			if err := t.EndSession(c.token); err != nil {
 				return err
@@ -244,7 +253,7 @@ func (s *Server) signIn(c *call) (any, error) {
 		return nil, err
 	}
 	c.status = http.StatusCreated
-	return s.begin(c, c.login)
+	return s.begin(c, c.login, nil)
 }
 
 func (s *Server) readSession(c *call) (any, error) {
@@ -255,6 +264,7 @@ func (s *Server) readSession(c *call) (any, error) {
 }
 
 func (s *Server) signOut(c *call) (any, error) {
+	defer s.Events.Wake()
 	if c.token != "" {
 		if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error { return t.EndSession(c.token) }); err != nil {
 			return nil, err
@@ -286,29 +296,31 @@ func (s *Server) changePassword(c *call) (any, error) {
 			return nil, err
 		}
 	}
-	if err := s.newPassword(c.Context(), q.Next, "admin.password", c.role); err != nil {
+	set, err := newPassword(q.Next, "admin.password", c.role)
+	if err != nil {
 		return nil, err
 	}
 	if c.channel == Console {
-		return struct{}{}, nil
+		defer s.Events.Wake()
+		return struct{}{}, s.Store.Do(c.Context(), set)
 	}
-	return s.begin(c, c.login)
+	return s.begin(c, c.login, set)
 }
 
-func (s *Server) newPassword(ctx context.Context, next, event, role string) error {
+func newPassword(next, event, role string) (func(*gatewaystore.Tx) error, error) {
 	if err := CheckPassword(next); err != nil {
-		return err
+		return nil, err
 	}
 	hash, err := HashPassword(next)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
+	return func(t *gatewaystore.Tx) error {
 		if err := t.SaveAdmin(hash); err != nil { // ends every session
 			return err
 		}
 		return t.Audit(gatewaystore.Event{Type: event, Role: role, Result: "ok"})
-	})
+	}, nil
 }
 
 // SetupLife is how long the code from the console works.
@@ -364,18 +376,22 @@ func (s *Server) setup(purpose string) func(*call) (any, error) {
 		if !ok {
 			return nil, refuse("PERMISSION_DENIED", "code")
 		}
-		if err := s.newPassword(c.Context(), q.Password, "admin."+purpose, rolesAdmin); err != nil {
+		set, err := newPassword(q.Password, "admin."+purpose, rolesAdmin)
+		if err != nil {
 			return nil, err
-		}
-		if q.Label != "" {
-			if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error { return t.SetLabel(q.Label) }); err != nil {
-				return nil, err
-			}
-			s.Events.Publish("identity")
 		}
 		s.login.result(time.Now(), true)
 		c.status = http.StatusCreated
-		return s.begin(c, "")
+		v, err := s.begin(c, "", func(t *gatewaystore.Tx) error {
+			if err := set(t); err != nil || q.Label == "" {
+				return err
+			}
+			return t.SetLabel(q.Label)
+		})
+		if err == nil && q.Label != "" {
+			s.Events.Publish(TopicIdentity)
+		}
+		return v, err
 	}
 }
 
@@ -400,6 +416,7 @@ func (s *Server) issue(c *call) (any, error) {
 		purpose = "recovery"
 	}
 	code := NewCode()
+	defer s.Events.Wake()
 	if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
 		if purpose == "recovery" {
 			// Whoever lost control of the account starts with nobody signed in.
