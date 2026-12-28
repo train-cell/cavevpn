@@ -27,6 +27,7 @@ type filter struct {
 	loopback   bool
 	onLink     uint64 // only this link
 	notOnLink  uint64 // every link but this one
+	arrivedOn  uint64 // came in over this link, whatever address it asks for
 	who        identity
 	remote     netip.Prefix
 	local      netip.Addr
@@ -53,6 +54,7 @@ const (
 )
 
 func (l layer) v6() bool      { return l == connectV6 || l == acceptV6 || l == forwardV6 }
+func (l layer) accept() bool  { return l == acceptV4 || l == acceptV6 }
 func (l layer) forward() bool { return l >= forwardV4 }
 
 // identity is who sends. Windows knows the program and the account.
@@ -94,6 +96,14 @@ func renderFilters(g policy.Guard, link uint64, base uint64, now time.Time) []fi
 			}
 		}
 	}
+	if g.AnswersOnly && link != 0 {
+		// Windows asks these layers only about a connection that starts outside.
+		// Answers belong to one that the connect layers have already let out, and
+		// the errors that path MTU discovery needs are never shown to them.
+		for _, l := range []layer{acceptV4, acceptV6} {
+			add(filter{name: policy.CounterArrival, layer: l, arrivedOn: link, icmpType: -1})
+		}
+	}
 	for _, a := range g.Protect {
 		for _, l := range connections {
 			if l.v6() == a.Is6() {
@@ -106,6 +116,9 @@ func renderFilters(g policy.Guard, link uint64, base uint64, now time.Time) []fi
 			continue
 		}
 		for _, l := range connections {
+			if r.Link == policy.LinkTunnel && l.accept() {
+				continue // the guard is about what goes in there, not what comes out
+			}
 			renderRule(add, r, l, link)
 		}
 	}
@@ -117,7 +130,9 @@ func renderFilters(g policy.Guard, link uint64, base uint64, now time.Time) []fi
 			add(filter{name: policy.CounterGuard, layer: l, icmpType: -1})
 		}
 		// The rules about senders do not exist for packets that only pass
-		// through. While something is held back, they are held back too.
+		// through. While something is held back, they are held back too. Nothing
+		// is let through in the other direction: these layers see single packets
+		// and cannot tell an answer from the start of a connection.
 		if link != 0 && !held(g) {
 			add(filter{name: "tunnel", permit: true, layer: forwardV4, onLink: link, icmpType: -1})
 			add(filter{name: "tunnel", permit: true, layer: forwardV6, onLink: link, icmpType: -1})

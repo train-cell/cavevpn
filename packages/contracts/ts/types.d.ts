@@ -949,6 +949,8 @@ export interface CommandMap {
         expiresAt: string | null;
         reason: string;
         builtin: boolean;
+        networkId?: string | null;
+        inactiveReason?: string | null;
       }>;
     };
   };

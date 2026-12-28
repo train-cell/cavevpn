@@ -15,5 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && systemctl disable ssh.service ssh.socket \
   && rm -f /etc/ssh/ssh_host_* /etc/machine-id && touch /etc/machine-id \
   && mkdir -p /etc/systemd/journald.conf.d && printf '[Journal]\nStorage=volatile\n' > /etc/systemd/journald.conf.d/lab.conf
+# Images for containers forbid packages to start services. A server does not.
+RUN rm -f /usr/sbin/policy-rc.d
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

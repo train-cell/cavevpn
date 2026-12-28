@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
@@ -52,6 +53,15 @@ func LoadPending() (*Pending, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+func saveFiles(files map[string][]byte) error {
+	for name, b := range files {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o755), nethelper.WriteFile(name, b, 0o644)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func saveHost(h netstate.Host) error {

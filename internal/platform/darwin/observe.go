@@ -22,6 +22,12 @@ const (
 	// that went silent.
 	slowCheck = 15 * time.Second
 
+	// A router that has not told its hardware address yet is asked for it again
+	// every second, and after this many times with the slow check. macOS sends
+	// no message when the address arrives.
+	askRouter = time.Second
+	askTimes  = 10
+
 	pmset    = "/usr/bin/pmset"
 	ipconfig = "/usr/sbin/ipconfig"
 	arp      = "/usr/sbin/arp"
@@ -34,6 +40,8 @@ type observer struct {
 	done    <-chan struct{}
 	key     []byte
 	network string // signature of the last network reported
+	waiting bool   // there is a router, and it is not known yet who it is
+	asks    int    // how often it is still asked every second
 	battery *bool
 	wake    int64
 	user    uint32
@@ -56,12 +64,14 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	}
 	power := a.sys.powerChanges(ctx)
 	o := &observer{a: a, out: make(chan platform.Event, 16), done: ctx.Done(), key: key,
-		wake: a.sys.wakeTime(), user: a.sys.consoleUser(), battery: a.battery(ctx)}
+		asks: askTimes, wake: a.sys.wakeTime(), user: a.sys.consoleUser(), battery: a.battery(ctx)}
 	o.reportNetwork(ctx, true)
 	go func() {
 		defer close(o.out)
-		later := time.NewTimer(time.Hour)
-		later.Stop()
+		later := time.NewTimer(askRouter)
+		if !o.waiting {
+			later.Stop()
+		}
 		tick := time.NewTicker(slowCheck)
 		defer tick.Stop()
 		for {
@@ -74,6 +84,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 					continue
 				}
 				o.checkTunnel(ctx) // a lost tunnel is reported at once
+				o.asks = askTimes
 				later.Reset(settle)
 			case _, ok := <-power:
 				if !ok {
@@ -86,8 +97,15 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 				}
 			case <-later.C:
 				o.reportNetwork(ctx, false)
+				if o.waiting && o.asks > 0 {
+					o.asks--
+					later.Reset(askRouter)
+				}
 			case <-tick.C:
 				o.slow(ctx)
+				if o.waiting {
+					o.reportNetwork(ctx, false)
+				}
 			}
 		}
 	}()
@@ -151,9 +169,11 @@ func (o *observer) checkSilence(ctx context.Context) {
 func (o *observer) reportNetwork(ctx context.Context, first bool) {
 	n := o.info(ctx)
 	sig := n.ID + n.Kind
+	o.waiting = false
 	for _, to := range []netip.Addr{netip.IPv4Unspecified(), netip.IPv6Unspecified()} {
 		if u, err := o.a.uplinkFor(ctx, to); err == nil {
 			sig += fmt.Sprint(" ", u.index, u.mtu, u.gateway)
+			o.waiting = o.waiting || n.ID == "" && u.gateway.IsValid()
 		}
 	}
 	for _, l := range o.a.sys.nets() {

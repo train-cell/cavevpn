@@ -27,8 +27,12 @@ export interface DemoOptions {
   platform: Capabilities["platform"];
   /** Who brought Unbound, or that it is missing. */
   resolver: ResolverMode;
+  /** The computer left the network that its rules were given for. */
+  moved: boolean;
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
+
+const onOff = (on: boolean): string => (on ? "on" : "off");
 
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
@@ -56,7 +60,7 @@ export class DemoAgent implements Bridge {
   private profiles = demoProfiles();
   private filters = demoFilters();
   private preferences: Preferences;
-  private rules = demoRules();
+  private rules: ReturnType<typeof demoRules>;
   private updates: UpdateStatus[];
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
@@ -78,6 +82,7 @@ export class DemoAgent implements Bridge {
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
     this.updates = demoUpdates(options.updates);
+    this.rules = demoRules(options.moved);
     this.preferences = { ...demoPreferences(), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
     this.stored = options.history || options.stored;
     this.binding =
@@ -451,23 +456,46 @@ export class DemoAgent implements Bridge {
     "policy.preview": ({ kind, profile, rule, removeRuleId, resolverId }) => {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];
+      const warnings: string[] = [];
       if (profile) {
         const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
-        for (const key of ["displayName", "routingMode", "dnsPolicy", "failureMode", "preferredExitId", "lanAccess", "preset", "blockWithoutExitIp"] as const) {
-          if (old[key] !== profile[key]) lines.push({ path: key, before: String(old[key] ?? ""), after: String(profile[key] ?? ""), risk: (key === "lanAccess" && profile[key]) || (key === "failureMode" && profile[key] === "manual") ? "reduces-protection" : "none" });
+        const label = (id: string | null): string => this.exits.find((e) => e.exitId === id)?.label ?? "";
+        const say = (p: typeof profile): [string, string][] => [
+          ["displayName", p.displayName],
+          ["routingMode", p.routingMode],
+          ["dnsPolicy", p.dnsPolicy],
+          ["failureMode", p.failureMode],
+          ["preferredExitId", label(p.preferredExitId)],
+          ["allowedExitIds", p.allowedExitIds.map(label).join(", ")],
+          ["lanAccess", onOff(p.lanAccess)],
+          ["preset", p.preset],
+          ["blockWithoutExitIp", onOff(p.blockWithoutExitIp === true)],
+          ["autoConnect.onLogin", onOff(p.autoConnect.onLogin)],
+          ["autoConnect.onUntrustedWifi", onOff(p.autoConnect.onUntrustedWifi)],
+          ["autoConnect.trustedNetworkIds", String(p.autoConnect.trustedNetworkIds.length)],
+          ["autoConnect.onlyOnAcPower", onOff(p.autoConnect.onlyOnAcPower)],
+        ];
+        const before = new Map(say(old));
+        for (const [path, after] of say(profile)) {
+          if (before.get(path) !== after) lines.push({ path, before: before.get(path)!, after, risk: (path === "lanAccess" && profile.lanAccess) || (path === "failureMode" && profile.failureMode === "manual") ? "reduces-protection" : "none" });
         }
+        if (this.snapshot.state === "PAUSED") warnings.push("AFTER_THE_PAUSE");
         this.changes.set(changeId, () => (this.profiles = this.profiles.map((p) => (p.profileId === profile.profileId ? { ...profile, revision: profile.revision + 1 } : p))));
       } else if (rule) {
-        lines.push({ path: "rule", before: null, after: `${rule.action}, ${rule.destination}`, risk: rule.action === "allow" ? "reduces-protection" : "none" });
-        this.changes.set(changeId, () => (this.rules = [...this.rules, { ruleId: changeId, source: rule.source, destination: rule.destination, service: rule.service, action: rule.action, expiresAt: rule.minutes ? new Date(this.clock.now() + rule.minutes * 60_000).toISOString() : null, reason: rule.reason, builtin: false }]));
+        const service = rule.service === "custom-port" ? `${rule.protocol ?? "tcp"}/${rule.port ?? 0}` : rule.service;
+        lines.push({ path: "rules", before: "", after: `${rule.destination} ${service}`, risk: "reduces-protection" });
+        warnings.push("ONLY_ON_THIS_NETWORK", ...(rule.minutes ? [] : ["RULE_HAS_NO_END"]));
+        this.changes.set(changeId, () => (this.rules = [...this.rules, { ruleId: changeId, source: rule.source, destination: rule.destination, service, action: rule.action, expiresAt: rule.minutes ? new Date(this.clock.now() + rule.minutes * 60_000).toISOString() : null, reason: rule.reason, builtin: false, networkId: "net-1", inactiveReason: null }]));
       } else if (removeRuleId) {
-        lines.push({ path: "rule", before: this.rules.find((r) => r.ruleId === removeRuleId)?.destination ?? "", after: null, risk: "none" });
+        const old = this.rules.find((r) => r.ruleId === removeRuleId);
+        lines.push({ path: "rules", before: old ? `${old.destination} ${old.service}` : "", after: "", risk: "none" });
         this.changes.set(changeId, () => (this.rules = this.rules.filter((r) => r.ruleId !== removeRuleId)));
       } else if (resolverId) {
-        lines.push({ path: "resolverId", before: this.filters.resolverId, after: resolverId, risk: "none" });
+        const name = (id: string | null): string => this.filters.providers.find((r) => r.resolverId === id)?.name ?? "";
+        lines.push({ path: "resolver", before: name(this.filters.resolverId), after: name(resolverId), risk: "none" });
         this.changes.set(changeId, () => (this.filters = { ...this.filters, resolverId }));
       }
-      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings: rule?.action === "allow" ? ["LAN_ACCESS_OPENED"] : [], affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
+      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
     },
     "policy.apply": ({ changeId }) => {
       this.changes.get(changeId)?.();

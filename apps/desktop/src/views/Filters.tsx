@@ -17,13 +17,11 @@ const T = texts({
   "by.gateway": ["Η πύλη του σπιτιού", "The home gateway"],
   "by.tunnel": ["Η έξοδος, μέσα στη σήραγγα", "The exit, inside the tunnel"],
   provider: ["Πάροχος για όσα δεν μπλοκάρονται", "Provider for what is not blocked"],
+  "sees.REQUESTED_NAMES": ["τα ονόματα που ζητάς", "the names you ask for"],
+  "sees.ADDRESS_THE_REQUEST_COMES_FROM": ["τη διεύθυνση από την οποία βγαίνεις", "the address you come out from"],
   providerHint: ["Λαμβάνει κρυπτογραφημένα ερωτήματα. Βλέπει: {sees}.", "It gets encrypted queries. It sees: {sees}."],
   noProvider: ["Δεν έχει επιλεγεί", "Not chosen"],
   policy: ["Πολιτική απορρήτου: {url}", "Privacy policy: {url}"],
-  "sees.ip": ["την IP από την οποία βγαίνεις", "the IP you exit from"],
-  "sees.queries": ["τα ονόματα που ζητάς", "the names you ask for"],
-  "sees.names": ["τα ονόματα που ζητάς", "the names you ask for"],
-  "sees.time": ["την ώρα", "the time"],
   change: ["Αλλαγή παρόχου", "Change provider"],
   categories: ["Κατηγορίες", "Categories"],
   categoriesText: ["Τα φίλτρα δουλεύουν με ονόματα domain. Δεν βλέπουν το περιεχόμενο των σελίδων και δεν μπλοκάρουν διαφημίσεις που έρχονται από το ίδιο domain με το περιεχόμενο.", "Filters work with domain names. They do not see the content of pages, and they cannot block ads that come from the same domain as the content."],
@@ -162,7 +160,7 @@ function Answers({ filters }: { filters: FilterData }): ReactElement {
   const [chosen, setChosen] = useState<string | null>(null);
   const current = chosen ?? filters.resolverId ?? "";
   const provider = filters.providers.find((p) => p.resolverId === current);
-  const sees = (provider?.sees ?? []).map((what) => (Object.hasOwn(T, `sees.${what}`) ? t(`sees.${what}` as "sees.ip") : what)).join(", ");
+  const sees = (provider?.sees ?? []).map((what) => (Object.hasOwn(T, `sees.${what}`) ? t(`sees.${what}` as "sees.REQUESTED_NAMES") : what)).join(", ");
   return (
     <Group title={t("who")} text={t(`by.${filters.answeredBy}`)}>
       <div className="box">
