@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""Installs the Linux packages on plain computers in a disposable lab.
+
+    lab.py up PACKAGES           build and start, PACKAGES is what build.sh made
+    lab.py test [-k TEXT] [ubuntu|fedora|computer]
+    lab.py down                  remove everything
+
+The provider that counts leaks and the exits come from tools/lab, and most
+helpers from tools/lab-engine. Names and addresses differ, so all three labs can
+run at the same time. Every network in it is internal.
+
+The computers have systemd as their first process and nothing of Cave VPN. The
+packages are installed with apt and dnf, which find what is missing in their
+caches. A second package with a higher number serves the upgrade. It differs
+from the first one in that number and in the DNS root it trusts, because the
+real one cannot be reached from here.
+
+"ubuntu" and "fedora" are containers and share the kernel of this computer.
+"computer" is Ubuntu with its own kernel, emulated, for what a container cannot
+show: AppArmor. SELinux is not covered.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+NEXT = "0.1.1"
+
+
+def engines_lab():
+    """The lab of the service under our names and addresses."""
+    file = ROOT / "tools/lab-engine/agent_lab.py"
+    text = file.read_text().replace("cveng", "cvshl").replace("10.81.", "10.84.").replace("fd81:", "fd84:")
+    module = types.ModuleType("engines_lab")
+    module.__file__ = str(file)
+    exec(compile(text, str(file), "exec"), module.__dict__)
+    return module
+
+
+lab = engines_lab()
+check, WORK = lab.check, lab.WORK
+patience = 1  # more for the emulated computer
+
+
+def sh(box, cmd, ok=True, user=None, timeout=90, run=lab.sh):
+    return run(box, cmd, ok, user, timeout * patience)
+
+
+def until(what, f, seconds=30.0, wait=lab.until):
+    return wait(what, f, seconds * patience)
+
+
+lab.sh, lab.until = sh, until
+COMPOSE = ["docker", "compose", "-f", str(WORK / "docker-compose.yml"), "-f", str(WORK / "computers.yml")]
+
+
+class Ubuntu:
+    name, box, number = "ubuntu", "cvshl-pc-ubuntu", 1
+    kind = "deb"
+    # Everything it needs is in the cache. With --no-download apt loses the path of a local file.
+    install = "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {file}"
+    remove = "DEBIAN_FRONTEND=noninteractive apt-get remove -y cave-vpn"
+    present = "dpkg -s cave-vpn 2>/dev/null | grep -q '^Status: install ok installed'"
+    # Settings go with a purge, which a person asks for.
+    forget = "DEBIAN_FRONTEND=noninteractive apt-get purge -y cave-vpn"
+
+
+class Fedora:
+    name, box, number = "fedora", "cvshl-pc-fedora", 4
+    kind = "rpm"
+    install = "dnf -C install -y --setopt=install_weak_deps=False {file}"
+    remove = "dnf -C remove -y --no-autoremove cave-vpn"
+    present = "rpm -q cave-vpn >/dev/null"
+    forget = "dnf -C remove -y --no-autoremove cave-vpn; rm -r /var/lib/cavevpn"
+
+
+class Computer(Ubuntu):
+    """Ubuntu with its own kernel and AppArmor, emulated and therefore slow."""
+
+    name, box, number = "computer", "cvshl-pc-computer", 5
+
+
+SYSTEMS = (Ubuntu, Fedora, Computer)
+
+
+def file_of(pc, version):
+    return next(iter(sh(pc.box, f"ls /packages/*{version}*.{pc.kind}").stdout.split()))
+
+
+# ------------------------------------------------------------------ the lab
+
+
+def second_package(packages, arch):
+    """The same programs with a higher number and the DNS root of the lab."""
+    replace = json.loads((WORK / "overlay.json").read_text())["Replace"]
+    inside = {k.replace(str(ROOT), "/src"): v.replace(str(WORK), "/lab") for k, v in replace.items()}
+    (WORK / "overlay.inside.json").write_text(json.dumps({"Replace": inside}))
+    deb = next(packages.glob(f"cave-vpn_*_{arch}.deb"))
+    cache = os.environ.get("CAVEVPN_LINUX_CACHE", str(ROOT / f"target/linux-{arch}"))
+    subprocess.run(["docker", "run", "--rm", "--name", "cvshl-package", "-v", f"{ROOT}:/src:ro", "-v", f"{WORK}:/lab", "-v", f"{deb}:/first.deb:ro",
+                    "-v", f"{cache}:/cache", "-e", "GOPATH=/cache/go", "-e", "GOCACHE=/cache/go-build", "-w", "/src",
+                    "-e", "GOFLAGS=-buildvcs=false -overlay=/lab/overlay.inside.json", "-e", "PYTHONDONTWRITEBYTECODE=1", f"cavevpn-linux-build:{arch}",
+                    "bash", "-ec", "dpkg-deb -x /first.deb /first; python3 scripts/desktop/linux/package.py --out /lab/next "
+                    f"--app /first/usr/bin/cave-vpn --unbound /first/usr/libexec/cavevpn/unbound --version {NEXT} --deb --rpm"], check=True)
+
+
+def up(packages):
+    down()
+    subprocess.run(["docker", "build", "-q", "-t", "cvshl-go:dev", str(ROOT / "tools/lab-engine")], check=True, stdout=subprocess.DEVNULL)
+    lab.build()
+    arch = subprocess.run(["docker", "version", "--format", "{{.Server.Arch}}"], capture_output=True, text=True, check=True).stdout.strip()
+    second_package(packages, arch)
+    pc = WORK / "pc"
+    shutil.copytree(WORK / "images/client", pc / "client")
+    shutil.copy(HERE / "Dockerfile", pc)
+    for kind in ("deb", "rpm"):
+        (pc / kind).mkdir()
+        for folder in (packages, WORK / "next"):
+            for file in folder.glob(f"*.{kind}"):
+                if arch in file.name or {"arm64": "aarch64", "amd64": "x86_64"}[arch] in file.name:
+                    shutil.copy(file, pc / kind)
+    shutil.copy(HERE / "desktop.sh", WORK / "images")
+    shutil.copy(ROOT / "apps/desktop/src-tauri/tests/desktop_services.py", WORK / "images")
+    for folder in ("bin", "images"):
+        shutil.copytree(WORK / folder, pc / folder)
+    for file in ("Dockerfile.vm", "vm.sh"):
+        shutil.copy(HERE / file, pc)
+    services = {
+        f"pc-{s.name}": {
+            "image": s.box + ("" if s is Computer else "${CVSHL_PC--ready}"), "container_name": s.box,
+            "privileged": True, "cgroup": "private", "tmpfs": ["/run", "/run/lock", "/tmp"], "stop_signal": "SIGRTMIN+3",
+            "stop_grace_period": "5s", "volumes": [f"{WORK}/bin:/opt/cvlab:ro", f"{WORK}/images:/opt/images:ro"],
+            "networks": {"lan": {"interface_name": "eth0", "mac_address": f"02:84:10:00:00:0{s.number}"},
+                         "lan2": {"interface_name": "eth1", "mac_address": f"02:84:11:00:00:0{s.number}"}},
+        }
+        for s in SYSTEMS
+    }
+    services["pc-computer"].update(privileged=False, cap_add=["NET_ADMIN"], tmpfs=[], volumes=[], stop_signal="SIGTERM")
+    (WORK / "computers.yml").write_text(json.dumps({"services": services}))
+    for s in SYSTEMS:
+        for target in ("",) if s is Computer else ("", "-ready"):
+            how = ["-f", str(pc / "Dockerfile.vm")] if s is Computer else ["--target", s.name + target]
+            subprocess.run(["docker", "build", "-q", "-t", s.box + target, *how, str(pc)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([*COMPOSE, "up", "-d", "--build", "inet", "isp", "exit1", "exit2", "pc-ubuntu"], check=True)
+    online(Ubuntu)
+    lab.PC = Ubuntu.box
+    lab.start_provider()
+
+
+def online(pc):
+    if pc is Computer:
+        until("the computer", lambda: sh(pc.box, "systemctl is-active -q multi-user.target && ip -4 route show default | grep -q .", ok=False).returncode == 0, 90)
+        # The emulated board has no clock, and certificates are not valid in the past.
+        sh(pc.box, f"date -s @{int(time.time())}")
+        return
+    until(f"the network of {pc.name}", lambda: sh(pc.box, "ip -4 route show default | grep -q . && ip -6 route show default | grep -q .", ok=False).returncode == 0, 90)
+
+
+def down():
+    if (WORK / "computers.yml").exists():
+        subprocess.run([*COMPOSE, "down", "-v", "--remove-orphans", "-t", "2"], check=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+
+
+def fresh(pc, bare=False):
+    """The computer as it was before our package. A bare one lacks also the
+    libraries that the package brings along."""
+    global patience
+    patience = 8 if pc is Computer else 1
+    subprocess.run([*COMPOSE, "up", "-d", "--force-recreate", "--no-deps", f"pc-{pc.name}"], check=True, capture_output=True,
+                   env={**os.environ, "CVSHL_PC": "" if bare else "-ready"})
+    online(pc)
+    lab.PC = pc.box
+    if not bare or pc is Computer:
+        trust(pc)
+    line = lab.Line()
+    line.reset()
+    return line
+
+
+def trust(pc):
+    """Adds the lab's authority to the ones the computer trusts already."""
+    if pc.kind == "deb":
+        sh(pc.box, "cp /opt/images/dns/cert.pem /usr/local/share/ca-certificates/lab.crt && update-ca-certificates")
+    else:
+        sh(pc.box, "cp /opt/images/dns/cert.pem /etc/pki/ca-trust/source/anchors/lab.pem && update-ca-trust")
+
+
+# --------------------------------------------------------------- the person
+
+
+def install(pc, version="0.1.0", person="1000", ok=True):
+    env = f"SUDO_UID={person} " if person else ""
+    # sudo sets this for whoever types it. A shell of the administrator has none.
+    return sh(pc.box, "export " + env + "; " + pc.install.format(file=file_of(pc, version)) if env else pc.install.format(file=file_of(pc, version)), ok=ok, timeout=300)
+
+
+def remove(pc, ok=True, how=None):
+    # A unit of the lab names the guard, and systemd lists every name it reads.
+    # That it reads the units again is up to the package.
+    sh(pc.box, "sed -i 's/cavevpn-guard.service //' /etc/systemd/system/cvlab-reset.service", ok=pc is not Computer)
+    return sh(pc.box, how or pc.remove, ok=ok, timeout=200)
+
+
+def installed(pc):
+    return sh(pc.box, pc.present, ok=False).returncode == 0
+
+
+def refused(user):
+    """What the service answers to this user, or None if it lets them in."""
+    try:
+        lab.ask("service.status", user=user)
+    except lab.Refused as e:
+        return e.error.get("reasonCode", str(e))
+    return None
+
+
+def dns_of_the_system(pc):
+    """Everything a person would notice if the package touched their DNS."""
+    return sh(pc.box, "readlink /etc/resolv.conf; cat /etc/resolv.conf; resolvectl dns; resolvectl domain; "
+                      "ss -Hlntu 'sport = :53' | awk '{print $1, $5}' | sort").stdout
+
+
+def units(pc):
+    out = sh(pc.box, "for u in cavevpn-guard cavevpn-agent; do echo $u $(systemctl is-active $u) $(systemctl is-enabled $u); done", ok=False).stdout
+    return out.strip().split("\n")
+
+
+WORKING = ["cavevpn-guard active enabled", "cavevpn-agent active enabled"]
+
+
+def anything_left(pc, but_settings=False):
+    """Programs, services, settings of the network, folders and the account."""
+    places = "/usr/bin/cave-vpn /usr/bin/cavevpn /usr/libexec/cavevpn /usr/lib/sysusers.d/cavevpn-desktop.conf /usr/share/applications/cave-vpn.desktop /run/cavevpn /run/cavevpn-guard"
+    if not but_settings:
+        places += " /var/lib/cavevpn"
+    # Debian remembers until a purge which services were switched on. A link to
+    # a service that is gone starts nothing, but systemd still lists its name.
+    remembers = but_settings and pc.kind == "deb"
+    return sh(pc.box, f"ls -d {places} 2>/dev/null; find /etc/systemd /usr/lib/systemd /usr/share/icons /usr/share/doc /usr/share/metainfo "
+                      f"\\( -name 'cavevpn-*' -o -name '*cave-vpn*' \\) {'! -path *.wants/*' if remembers else ''}; "
+                      f"systemctl list-units --all --plain --no-legend 'cavevpn*'{' | grep -v not-found' if remembers else ''}; pgrep -a unbound; pgrep -a cavevpn; "
+                      "command -v nft >/dev/null && nft list tables | grep cavevpn; ip link show cavevpn0 2>/dev/null; ip rule | grep 17238; true", ok=False).stdout.strip()
+
+
+def connected(pc, line, version="0.1.0", profile="strict"):
+    """Installed, two exits saved, and all traffic through the first one."""
+    install(pc, version)
+    lab.prepare()
+    lab.connect(profile)
+    check(lab.seen_as() == "203.0.113.1", f"seen as {lab.seen_as()}")
+    line.reset(1)
+
+
+def open_network(pc):
+    """Ordinary programs reach the Internet without the VPN, by name and address."""
+    until("the Internet without the VPN", lambda: lab.seen_as() not in (None, "203.0.113.1", "203.0.113.2"), 20)
+
+
+class Desktop:
+    """The installed app on the screen of one person."""
+
+    def __init__(self, pc, user="1000"):
+        self.box, self.user, self.folder = pc.box, user, f"/tmp/desktop-{user}"
+        subprocess.run(["docker", "exec", "-d", "-u", user, "-e", f"HOME=/home/{'ada' if user == '1000' else 'bob'}", "-e", "LANG=C.UTF-8",
+                        pc.box, "/opt/images/desktop.sh"], check=True)
+        until("the window", lambda: self.x("search --onlyvisible --name '^Cave VPN$'", ok=False).stdout.strip(), 30)
+
+    def x(self, order, ok=True):
+        return sh(self.box, f"DISPLAY=:{self.user} xdotool {order}", ok=ok, user=self.user)
+
+    def tray(self):
+        """Every look of the tray so far: its menu and its words."""
+        lines = sh(self.box, f"cat {self.folder}/tray.log", user=self.user).stdout.splitlines()
+        return [json.loads(x)["followed"] for x in lines if '"followed"' in x]
+
+    def says(self, text, seconds=20.0):
+        try:
+            return until("", lambda: next((t for t in self.tray()[-1:] if text in str(t)), None), seconds)
+        except lab.Failed:
+            raise lab.Failed(f"the tray does not say {text!r}. It said {self.tray()[-4:]}") from None
+
+    def choose(self, label):
+        sh(self.box, f"echo 'click {label}' > {self.folder}/orders", user=self.user)
+
+    def click(self, x, y):
+        """A point in the window, counted from its corner."""
+        self.x(f"search --onlyvisible --name '^Cave VPN$' windowactivate --sync mousemove --window %1 {x} {y} click 1")
+
+    def picture(self, name):
+        shot = subprocess.run(["docker", "exec", "-u", self.user, "-e", f"DISPLAY=:{self.user}", self.box, "import", "-window", "root", "png:-"],
+                              capture_output=True, check=True).stdout
+        folder = WORK / "pictures"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{name}.png").write_bytes(shot)
+
+
+# ---------------------------------------------------------------- scenarios
+
+
+def honest_computer(pc, line):
+    """Nothing in the lab hides what the package does by itself."""
+    text = sh(pc.box, "ls /usr/sbin/policy-rc.d 2>/dev/null; systemctl list-unit-files --state=masked --no-legend | grep -E 'unbound|nftables|resolved|cavevpn'; "
+                      "systemctl show -p SystemState --value; ps -o comm= -p 1", ok=False).stdout.split()
+    check(text[-1:] == ["systemd"] and not any("policy" in t or "unbound" in t or "nft" in t for t in text), f"{text}")
+    return "systemd is the first process, no policy-rc.d, nothing masked"
+
+
+def first_installation(pc, line):
+    before = dns_of_the_system(pc)
+    r = install(pc)
+    check(units(pc) == WORKING, f"{units(pc)}\n{r.stdout[-1500:]}")
+    check(refused("1000") is None, "the person who installed it is not let in")
+    check(refused("1001") == "PERMISSION_DENIED", "somebody else is let in")
+    after = dns_of_the_system(pc)
+    check(after == before, f"the DNS of the system changed:\n{before}\n---\n{after}")
+    check(sh(pc.box, "command -v unbound", ok=False).stdout == "", "the Unbound of the system was installed")
+    ours = sh(pc.box, "/usr/libexec/cavevpn/unbound -V | awk 'NR==1 {print $2}'").stdout.strip()
+    program = lab.ask("service.status")["service"]["resolverProgram"]
+    check(program["origin"] == "bundled" and program["version"] == ours, f"it says {program}, the program {ours}")
+    check(f"Unbound {ours}" in sh(pc.box, "cavevpn doctor --lang en", ok=False).stdout, "doctor does not name the resolver")
+    failed = sh(pc.box, "systemctl --failed --no-legend --plain | grep -i cave", ok=False).stdout
+    check(failed == "", failed)
+    return f"service and guard run, only the person who installed is let in, DNS untouched, Unbound {ours}"
+
+
+def nobody_known(pc, line):
+    """A graphical installer does not say who sits there. Then nobody is let in."""
+    install(pc, person=None)
+    check(units(pc) == WORKING, f"{units(pc)}")
+    check((refused("1000"), refused("1001")) == ("PERMISSION_DENIED",) * 2, "somebody is let in")
+    sh(pc.box, "/usr/libexec/cavevpn/cavevpn-agent allow 1000 && systemctl restart cavevpn-agent")
+    check((refused("1000"), refused("1001")) == (None, "PERMISSION_DENIED"), "the line of the app does not work")
+    return "nobody is let in, and the line that the app shows helps exactly one person"
+
+
+def upgrade_while_connected(pc, line):
+    """Nothing leaves beside the tunnel, and it works again by itself."""
+    connected(pc, line)
+    before, guard = lab.pid(), sh(pc.box, "systemctl show -p ActiveEnterTimestampMonotonic --value cavevpn-guard").stdout
+    # Somebody downloads all the time and notes when nothing came.
+    sh(pc.box, "rm -f /tmp/tries; (while [ ! -e /tmp/stop ]; do s=$(date +%s%N); curl -s -4 -m 1 -o /dev/null http://198.51.100.10/ && r=1 || r=0; "
+               "echo $r $s >> /tmp/tries; sleep 0.05; done) >/dev/null 2>&1 &", user="1000")
+    time.sleep(1)
+    r = install(pc, NEXT)
+    s = until("the connection after the upgrade", lambda: (lambda x: x if x["state"] == "EXIT_ACTIVE" else None)(lab.ask("core.snapshot", {})), 60)
+    time.sleep(1)
+    sh(pc.box, "touch /tmp/stop")
+    tries = [line.split() for line in sh(pc.box, "cat /tmp/tries").stdout.splitlines()]
+    good = [int(t) for ok, t in tries if ok == "1"]
+    gap = max(b - a for a, b in zip(good, good[1:])) / 1e9
+    leaks = line.no_leak()
+    check(lab.pid() != before, "the old service is still running")
+    check(sh(pc.box, "cavevpn version").stdout.strip() == NEXT, "cavevpn has the old version")
+    check(lab.ask("service.status")["service"]["agentVersion"] == NEXT, "the service has the old version")
+    check(sh(pc.box, "systemctl show -p ActiveEnterTimestampMonotonic --value cavevpn-guard").stdout == guard, "the guard was started again")
+    check(units(pc) == WORKING, f"{units(pc)}\n{r.stdout[-1500:]}")
+    check(lab.seen_as() == "203.0.113.1", f"seen as {lab.seen_as()}")
+    return f"0 of {leaks['Frames']} frames leaked, longest pause {gap:.2f} s, connected again without anybody ({s['state']})"
+
+
+def what_the_administrator_chose_stays(pc, line):
+    """An upgrade does not switch on what somebody switched off."""
+    install(pc)
+    sh(pc.box, "systemctl disable --now cavevpn-agent")
+    install(pc, NEXT, person="1001")
+    check(units(pc) == ["cavevpn-guard active enabled", "cavevpn-agent inactive disabled"], f"{units(pc)}")
+    sh(pc.box, "systemctl enable --now cavevpn-agent")
+    check((refused("1000"), refused("1001")) == (None, "PERMISSION_DENIED"), "an upgrade put somebody on the list")
+    return "a service that was switched off stays off, and nobody new is on the list"
+
+
+def restart_of_the_computer(pc, line):
+    """With strict protection nothing leaves before the tunnel, also at the start."""
+    connected(pc, line)
+    subprocess.run(["docker", "restart", "-t", "10", pc.box], check=True, capture_output=True)
+    until("the service after the restart", lambda: units(pc) == WORKING, 60)
+    s = until("the connection after the restart", lambda: (lambda x: x if x["state"] == "EXIT_ACTIVE" else None)(try_snapshot()), 90)
+    r = line.no_leak()
+    check(lab.seen_as() == "203.0.113.1", f"seen as {lab.seen_as()}")
+    return f"0 of {r['Frames']} frames leaked from switching off to {s['state']}"
+
+
+def try_snapshot():
+    try:
+        return lab.ask("core.snapshot", {})
+    except lab.Failed:
+        return {"state": None}
+
+
+def removed_while_connected(pc, line):
+    """It says so, opens the network, and leaves only the settings."""
+    connected(pc, line)
+    r = remove(pc)
+    said = r.stdout + r.stderr
+    check("This will be undone" in said and "without the VPN" in said, f"it did not say that a connection was active:\n{said[-1500:]}")
+    check(not installed(pc), "it is still installed")
+    open_network(pc)
+    left = anything_left(pc, but_settings=True)
+    check(left == "", f"left behind: {left}")
+    check(sh(pc.box, "ls /var/lib/cavevpn/agent").stdout != "", "the settings are gone")
+    return "says that traffic goes out without the VPN now, network open, only /var/lib/cavevpn is left"
+
+
+def back_after_a_removal(pc, line):
+    """The exits are still there, and the services start again."""
+    connected(pc, line)
+    remove(pc)
+    install(pc, person=None)
+    check(units(pc) == WORKING, f"{units(pc)}")
+    check(refused("1000") is None, "the person from before is not let in")
+    check(lab.ask("core.snapshot", {})["state"] == "OFF", "it connected by itself after recover")
+    check(len(lab.ask("exits.list")["items"]) == 2, "the exits are gone")
+    lab.connect()
+    check(lab.seen_as() == "203.0.113.1", f"seen as {lab.seen_as()}")
+    line.reset(1)
+    lab.traffic()
+    line.no_leak()
+    return "services on, two exits still there, off until somebody connects, then through the exit without a leak"
+
+
+def removed_after_a_crash(pc, line):
+    """No service, no tunnel, and a closed guard: the worst moment to remove it."""
+    connected(pc, line)
+    sh(pc.box, "systemctl kill -s KILL cavevpn-agent; systemctl stop cavevpn-agent")
+    check(lab.seen_as() == "203.0.113.1", "the tunnel of the kernel ends with the service")
+    sh(pc.box, "ip link delete cavevpn0")
+    check(lab.seen_as() is None, "the guard let something through without the service")
+    lab.traffic()
+    line.no_leak()
+    remove(pc)
+    open_network(pc)
+    left = anything_left(pc, but_settings=True)
+    check(left == "", f"left behind: {left}")
+    return "network open, nothing left"
+
+
+def removed_while_the_service_hangs(pc, line):
+    connected(pc, line)
+    sh(pc.box, "systemctl kill -s STOP cavevpn-agent")
+    began = time.monotonic()
+    remove(pc)
+    took = time.monotonic() - began
+    open_network(pc)
+    left = anything_left(pc, but_settings=True)
+    check(left == "", f"left behind: {left}")
+    return f"network open after {took:.0f} s, nothing left"
+
+
+def removal_that_cannot_undo(pc, line):
+    """Without the network settings undone, the programs that can do it stay."""
+    connected(pc, line)
+    # As after an error of the disk: the records cannot be written, not even by
+    # root. A service that runs already would keep its own view of the files.
+    sh(pc.box, "systemctl stop cavevpn-agent; mkdir /tmp/ro && cp -a /var/lib/cavevpn /tmp/ro && mount --bind /tmp/ro/cavevpn /var/lib/cavevpn && mount -o remount,bind,ro /var/lib/cavevpn")
+    r = remove(pc, ok=False)
+    check(r.returncode != 0, "the removal claims to have worked")
+    check("Cave VPN was not removed" in r.stdout + r.stderr, f"it does not say why:\n{(r.stdout + r.stderr)[-1500:]}")
+    check(installed(pc) and sh(pc.box, "command -v cavevpn", ok=False).returncode == 0, "the tool to repair it is gone")
+    sh(pc.box, "umount /var/lib/cavevpn; systemctl restart cavevpn-agent")
+    remove(pc)
+    open_network(pc)
+    left = anything_left(pc, but_settings=True)
+    check(left == "", f"left behind: {left}")
+    return "it stops, says so and keeps the programs. Once the disk works again, the removal does too"
+
+
+def nothing_stays_when_asked(pc, line):
+    connected(pc, line)
+    remove(pc, how=pc.forget)
+    open_network(pc)
+    left = anything_left(pc)
+    check(left == "", f"left behind: {left}")
+    account = sh(pc.box, "getent passwd cavevpn-dns; getent group cavevpn-dns", ok=False).stdout
+    # Fedora never deletes accounts, because files of theirs could be left.
+    check(account == "" or pc is Fedora, f"the account is still there: {account}")
+    return "no file, service, rule" + ("" if pc is Fedora else " or account") + " is left"
+
+
+def account_of_somebody_else(pc, line):
+    """The gateway has an account of the same name."""
+    if pc is Fedora:
+        return "does not apply: packages of Fedora never delete accounts"
+    line_of_theirs = "u cavevpn-dns - \"Another package\" - -"
+    sh(pc.box, f"echo '{line_of_theirs}' > /usr/lib/sysusers.d/cavevpn-gateway.conf; systemd-sysusers cavevpn-gateway.conf")
+    install(pc)
+    sh(pc.box, pc.forget)
+    check(sh(pc.box, "getent passwd cavevpn-dns", ok=False).returncode == 0, "it deleted an account that was there before")
+    # And the other way round: ours first, then somebody else needs it too.
+    sh(pc.box, "rm /usr/lib/sysusers.d/cavevpn-gateway.conf; userdel cavevpn-dns")
+    install(pc)
+    sh(pc.box, f"echo '{line_of_theirs}' > /usr/lib/sysusers.d/cavevpn-gateway.conf")
+    sh(pc.box, pc.forget)
+    check(sh(pc.box, "getent passwd cavevpn-dns", ok=False).returncode == 0, "it deleted an account that another package declares")
+    return "stays when it was there before and when another package declares it"
+
+
+def own_resolver(pc, line):
+    """Names are looked up and filtered by our Unbound, over TLS."""
+    install(pc, NEXT)
+    lab.prepare()
+    lab.filters_on()
+    lab.names_are_filtered()
+    runs = sh(pc.box, "for p in $(pgrep -x unbound); do readlink /proc/$p/exe; cat /proc/$p/attr/current 2>/dev/null; echo; done").stdout.split()
+    check(runs[:1] == ["/usr/libexec/cavevpn/unbound"], f"another program answers: {runs}")
+    lab.disconnect()
+    return f"answered and filtered by {' '.join(runs)}"
+
+
+def unbound_of_ubuntu(pc, line):
+    """Why the package does not simply depend on the Unbound of the system."""
+    check(sh(pc.box, "cat /sys/module/apparmor/parameters/enabled").stdout.strip() == "Y", "AppArmor is off")
+    install(pc, NEXT)
+    sh(pc.box, "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-download unbound && systemctl stop unbound", timeout=900)
+    sh(pc.box, "mkdir -p /run/cavevpn/try && printf 'server:\\n  interface: 127.0.0.9@5300\\n  chroot: \"\"\\n  username: \"\"\\n  pidfile: \"\"\\n  do-daemonize: no\\n' > /run/cavevpn/try/unbound.conf")
+    tries = {p: sh(pc.box, f"timeout 5 {p} -d -c /run/cavevpn/try/unbound.conf 2>&1; echo $?", ok=False).stdout.strip().split("\n")
+             for p in ("/usr/sbin/unbound", "/usr/libexec/cavevpn/unbound")}
+    check(tries["/usr/libexec/cavevpn/unbound"][-1] == "124", f"ours does not run: {tries}")
+    theirs = tries["/usr/sbin/unbound"]
+    return f"with AppArmor on, ours runs. The one of Ubuntu with the same file: {'runs too' if theirs[-1] == '124' else theirs[0][-120:]}"
+
+
+def somebody_without_access(pc, line):
+    """The app says what to do, and opens by itself once that is done."""
+    install(pc, person=None)
+    d = Desktop(pc)
+    d.says("You may not use Cave VPN yet")
+    time.sleep(2)
+    d.picture(f"{pc.name}-denied")
+    # The words of the line are in the program. Here an administrator types them.
+    agent, restart = "/usr/libexec/cavevpn/cavevpn-agent", "systemctl restart cavevpn-agent"
+    sh(pc.box, f"grep -qF '{agent}' /usr/bin/cave-vpn && grep -qF '{restart}' /usr/bin/cave-vpn && {agent} allow 1000 && {restart}")
+    began = time.monotonic()
+    d.says("VPN is off")
+    return f"the tray says it, and {time.monotonic() - began:.1f} s after the line the app is in"
+
+
+def app_connects(pc, line):
+    """The packaged app, the packaged service, a click, and everything through the exit."""
+    install(pc)
+    lab.prepare()
+    d = Desktop(pc)
+    # Only the window offers this. The shell alone does not know the exits.
+    d.says("Choose exit")
+    time.sleep(3)
+    d.click(*SKIP_THE_GUIDE)
+    time.sleep(3)
+    d.click(*FIRST_EXIT)
+    time.sleep(1)
+    d.picture(f"{pc.name}-chosen")
+    d.click(*CONNECT)
+    d.says("External exit active", 40)
+    # From the moment the app says so, nothing may leave beside the tunnel.
+    line.reset(1)
+    until("the exit", lambda: lab.seen_as() == "203.0.113.1", 20)
+    d.picture(f"{pc.name}-connected")
+    lab.traffic()
+    r = line.no_leak()
+    looks = [t["tray"][0] for t in d.tray()]
+    d.choose("Disconnect")
+    d.says("VPN is off")
+    open_network(pc)
+    return f"0 of {r['Frames']} frames leaked once the app said it is connected. The tray: {' > '.join(dict.fromkeys(looks))}"
+
+
+# Where the window has them, counted from its corner. The pictures show it.
+SKIP_THE_GUIDE, FIRST_EXIT, CONNECT = (559, 758), (180, 248), (1128, 665)
+
+SCENARIOS = [honest_computer, first_installation, nobody_known, upgrade_while_connected, what_the_administrator_chose_stays,
+             restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
+             removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, account_of_somebody_else,
+             own_resolver, unbound_of_ubuntu, somebody_without_access, app_connects]
+# With a kernel of its own. The rest says nothing new there, or needs a screen.
+ON_THE_COMPUTER = {honest_computer, first_installation, own_resolver, unbound_of_ubuntu, removed_while_connected, back_after_a_removal, nothing_stays_when_asked}
+
+
+def test(only, systems):
+    bad = 0
+    for pc in systems:
+        for scenario in SCENARIOS:
+            name = f"{pc.name}: {scenario.__name__.replace('_', ' ')}"
+            if only not in name or (scenario not in ON_THE_COMPUTER if pc is Computer else scenario is unbound_of_ubuntu):
+                continue
+            began = time.monotonic()
+            try:
+                note = scenario(pc, fresh(pc, bare=scenario is first_installation))
+                print(f"ok    {name} ({time.monotonic() - began:.0f} s): {note}", flush=True)
+            except (lab.Failed, subprocess.SubprocessError, KeyError, IndexError, StopIteration) as e:
+                bad += 1
+                print(f"FAIL  {name}: {type(e).__name__} {e}", flush=True)
+    print(f"{bad} failed")
+    return bad
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("up").add_argument("packages", type=Path)
+    run = actions.add_parser("test")
+    run.add_argument("-k", default="")
+    run.add_argument("system", nargs="?", choices=[s.name for s in SYSTEMS])
+    actions.add_parser("down")
+    options = parser.parse_args()
+    if options.action == "up":
+        up(options.packages.resolve())
+    elif options.action == "down":
+        down()
+    else:
+        sys.exit(1 if test(options.k, [s for s in SYSTEMS if options.system in (None, s.name)]) else 0)
+
+
+if __name__ == "__main__":
+    main()
