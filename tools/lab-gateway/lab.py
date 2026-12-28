@@ -221,6 +221,62 @@ def copy(m: Machine, files: dict[str, tuple[str | bytes, int]]) -> None:
     docker("cp", "-", f"{m.id}:/", input=raw.getvalue())
 
 
+class Desktop(Machine):
+    """A computer with the desktop's service as its package installs it, and an
+    ordinary person who uses it. The app is replaced by a small program that
+    speaks the same protocol."""
+
+    HOME = "/home/ann"
+
+    def __init__(self, anchor: str) -> None:
+        image = PREFIX + "pc:dev"
+        if docker("image", "inspect", image, check=False).returncode:
+            docker("build", "-t", image, "-f", str(HERE / "Dockerfile.pc"), str(HERE), timeout=900)
+        start("pc", {"lan": 14}, "ip route replace default via 10.83.10.1 dev lan0; umount /etc/resolv.conf 2>/dev/null; ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf", image)
+        super().__init__("pc")
+        root = HERE.parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            # The one difference to the product: whose DNS root is trusted.
+            source = root / "internal/resolver/config.go"
+            text, n = re.subn(r"var rootKeys = \[\]string\{.*?\n\}", "var rootKeys = []string{\n\t" + json.dumps(anchor) + ",\n}", source.read_text(), flags=re.S)
+            if n != 1:
+                raise Failed("the trust anchors are somewhere else now")
+            (pathlib.Path(tmp) / "config.go").write_text(text)
+            (pathlib.Path(tmp) / "overlay.json").write_text(json.dumps({"Replace": {str(source): tmp + "/config.go"}}))
+            arch = docker("version", "--format", "{{.Server.Arch}}").stdout.decode().strip()
+            for package, place in (("cmd/cavevpn-agent", "/usr/libexec/cavevpn/cavevpn-agent"), ("native/linux/cavevpn-guard", "/usr/libexec/cavevpn/cavevpn-guard"), ("tools/lab-engine/ask", "/lab/ask")):
+                subprocess.run(["go", "build", "-trimpath", "-overlay", tmp + "/overlay.json", "-o", tmp + "/program", "./" + package], cwd=root, check=True, env={**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"})
+                self.write(place, (pathlib.Path(tmp) / "program").read_bytes(), "755")
+        self.write("/usr/lib/sysusers.d/cavevpn.conf", (root / "native/linux/cavevpn.sysusers").read_text())
+        for unit in ("native/linux/cavevpn-guard.service", "cmd/cavevpn-agent/cavevpn-agent.service"):
+            self.write("/usr/lib/systemd/system/" + unit.rsplit("/", 1)[1], (root / unit).read_text())
+        self.run(f"systemd-sysusers cavevpn.conf; userdel -r ubuntu 2>/dev/null; useradd -m -d {self.HOME} -u 1000 ann; systemctl daemon-reload; /usr/libexec/cavevpn/cavevpn-agent allow 1000; systemctl enable -q cavevpn-guard cavevpn-agent; systemctl start cavevpn-guard cavevpn-agent")
+
+    def person(self, cmd: str, check: bool = True) -> str:
+        return self.run(f"runuser -u ann -- sh -c {shlex.quote(cmd)}", check)
+
+    def ask(self, *args: object) -> dict:
+        for _ in range(8):
+            r = docker("exec", "-u", "1000", self.id, "/lab/ask", *(a if isinstance(a, str) else json.dumps(a) for a in args), check=False)
+            if r.returncode == 0:
+                return json.loads(r.stdout)
+            said = r.stderr.decode(errors="replace").strip()
+            # A busy disk makes the answer late, and the first question may still
+            # be in work when the second one comes. The app asks again, too.
+            if "deadline exceeded" not in said and '"reason":"GATEWAY_BUSY"' not in said:
+                break
+            time.sleep(2)
+        raise Failed(said)
+
+    def refuses(self, *args: object) -> str:
+        """The reason of a refusal, or nothing when it was accepted."""
+        try:
+            self.ask(*args)
+        except Failed as e:
+            return str(e)
+        return ""
+
+
 def ssh_server(m: Machine, key: str, port: int = 22) -> None:
     m.run(f"""ssh-keygen -A >/dev/null; id owner 2>/dev/null >&2 || useradd -m -d /srv/owner -s /bin/bash owner
 echo 'owner ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/owner; chmod 440 /etc/sudoers.d/owner
