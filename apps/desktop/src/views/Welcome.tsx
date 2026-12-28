@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Check } from "lucide-react";
-import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, reasonText } from "@cavevpn/ui";
+import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, lackText } from "@cavevpn/ui";
 import { chosenProfile, go, openDialog, perform, setQuery, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, CONNECTION } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
 import { useStatus, StatusIcon } from "../shell/StatusStrip";
+import { abilityName } from "../state/abilities";
 import { usesTunnel } from "../state/connection";
 import { AccessNeeded, Loaded } from "./parts";
 import { Look } from "./Settings";
@@ -31,13 +32,6 @@ const T = texts({
   ownText: ["Με server σε άλλο δίκτυο η IP σου αλλάζει. Με πύλη στο σπίτι οι σελίδες βλέπουν την οικιακή IP. Χρειάζεσαι ένα Linux με το cavectl. Η κίνηση πηγαίνει μόνο στα δικά σου μηχανήματα.", "With a server on another network your IP changes. With a gateway at home, sites see your home IP. You need a Linux machine with cavectl. Traffic goes only to your own machines."],
   check: ["Μπορεί αυτός ο υπολογιστής;", "Can this computer do it?"],
   checkText: ["Αυτά βρήκε η υπηρεσία.", "This is what the service found."],
-  "c.strict-killswitch": ["Αποκλεισμός διαρροών", "Leak block"],
-  "c.ipv6-egress": ["Έξοδος IPv6", "IPv6 exit"],
-  "c.local-filter": ["Τοπικά φίλτρα DNS", "Local DNS filters"],
-  "c.wireguard": ["WireGuard", "WireGuard"],
-  "c.secret-store": ["Ασφαλής φύλαξη κλειδιών", "Secure key storage"],
-  "c.untrusted-wifi": ["Αναγνώριση άγνωστου Wi-Fi", "Unknown Wi-Fi detection"],
-  "c.tray": ["Εικονίδιο στη γραμμή συστήματος", "Tray icon"],
   yes: ["Υποστηρίζεται", "Supported"],
   no: ["Δεν υποστηρίζεται", "Not supported"],
   permission: ["Τι άδεια θα ζητηθεί", "Which permission you will be asked for"],
@@ -98,13 +92,13 @@ export default function Welcome(): ReactElement {
       </aside>
       <main id="main" className="welcome__main">
         <div className="welcome__body">
-          <AccessNeeded />
           <div>
             <p className="cv-muted">{t("of", { n: step })}</p>
             <h1 ref={title} tabIndex={-1}>
               {heading}
             </h1>
           </div>
+          <AccessNeeded />
           {step === 1 ? (
             <>
               <p>{t("helloText")}</p>
@@ -161,9 +155,12 @@ function CheckStep(): ReactElement {
           <ul className="lines">
             {capabilities.items.map((item) => (
               <li key={item.name} className="row row--between">
-                <span>{Object.hasOwn(T, `c.${item.name}`) ? t(`c.${item.name}` as "c.wireguard") : item.name}</span>
+                <span className="line__text">
+                  {abilityName(item.name, lang)}
+                  {!item.supported && item.requirements?.length ? <span className="cv-muted">{lackText(item.requirements, lang)}</span> : null}
+                </span>
                 <Badge tone={item.supported ? "neutral" : "wait"} icon={item.supported ? <Check size={14} aria-hidden="true" /> : undefined}>
-                  {item.supported ? t("yes") : item.reasonCode ? reasonText(item.reasonCode, lang).title : t("no")}
+                  {t(item.supported ? "yes" : "no")}
                 </Badge>
               </li>
             ))}

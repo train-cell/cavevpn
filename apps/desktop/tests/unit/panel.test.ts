@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Exit, Snapshot } from "@cavevpn/contracts";
+import type { Capabilities, Exit, Snapshot } from "@cavevpn/contracts";
 import { STATE_LABELS } from "@cavevpn/ui";
 import { DEMO_START } from "../../src/demo/clock";
-import { SCENES, at, demoExits, demoProfiles } from "../../src/demo/data";
+import { SCENES, at, demoCapabilities, demoExits, demoProfiles } from "../../src/demo/data";
+import { strictLacks } from "../../src/state/abilities";
 import { factsOf } from "../../src/state/facts";
 import { panelOf, type Panel } from "../../src/state/panel";
 import { statusOf } from "../../src/state/status";
@@ -17,6 +18,49 @@ const panel = (snapshot: Snapshot | null, more: { profileId?: string; exitId?: s
     exitId: more.exitId ?? null,
     now: DEMO_START,
   });
+
+describe("strict protection", () => {
+  const mac = { capabilities: loaded(demoCapabilities("macos-arm64")) };
+  const on = (snapshot: Snapshot, id: string, more: Parameters<typeof stateWith>[1] = mac): Panel => panelOf({ agent: stateWith(snapshot, more), profile: profile(id), exitId: null, now: DEMO_START });
+
+  it("does not start where the computer cannot keep it, and says what is missing", () => {
+    for (const id of ["prof-movie", "prof-combined"]) {
+      const p = on(SCENES.OFF(), id);
+      expect([p.main, p.lacks], id).toEqual([{ action: "connect", enabled: false }, ["guard-before-network"]]);
+    }
+    const change = on(SCENES.EXIT_ACTIVE(), "prof-movie");
+    expect([change.main, change.others]).toEqual([{ action: "apply-profile", enabled: false }, ["clear-selection"]]);
+  });
+  it("is asked only of a profile that wants it", () => {
+    expect(on(SCENES.OFF(), "prof-exit").main).toEqual({ action: "connect", enabled: true });
+    expect(on(SCENES.OFF(), "prof-local").main).toEqual({ action: "enable-filters", enabled: true });
+    expect(on(SCENES.OFF(), "prof-movie", {}).main).toEqual({ action: "connect", enabled: true });
+  });
+  it("is left to the service while nobody knows, and is never taken for a yes", () => {
+    expect(on(SCENES.OFF(), "prof-movie", { capabilities: loaded<Capabilities>(null) }).main.enabled).toBe(true);
+    expect(strictLacks(null)).toBeNull();
+    expect(strictLacks({ ...demoCapabilities(), items: [] })).toBeNull();
+    expect(strictLacks(demoCapabilities())).toEqual([]);
+    const silent = demoCapabilities("macos-arm64").items.map((item) => ({ ...item, requirements: [] }));
+    expect(strictLacks({ ...demoCapabilities(), items: silent })).toEqual(["strict-killswitch"]);
+  });
+});
+
+describe("the way out", () => {
+  it("is open while the service looks what is left after a restart", () => {
+    const p = panel(SCENES.restart());
+    expect([p.main, p.others, p.strict]).toEqual([{ action: "disconnect", enabled: true }, ["recovery"], true]);
+    expect(panel({ ...SCENES.restart(), operation: null }).main).toEqual({ action: "disconnect", enabled: true });
+    expect(panel(SCENES.RECOVERING()).strict).toBe(false);
+  });
+  it("is open while the service checks again by itself", () => {
+    expect(panel(SCENES.recheck()).main).toEqual({ action: "disconnect", enabled: true });
+  });
+  it("waits for the network that is being put back", () => {
+    const restoring = { ...SCENES.RECOVERING(), operation: { ...SCENES.CONNECTING().operation!, type: "recovery-restore" as const } };
+    expect(panel(restoring).main).toEqual({ action: "wait", enabled: false });
+  });
+});
 
 describe("a check that passed with a note", () => {
   const facts = (snapshot: Snapshot) => Object.fromEntries(factsOf({ link: "ready", snapshot }, demoExits()[0]!, DEMO_START, "en").map((f) => [f.id, [f.tone, f.value]]));
@@ -36,6 +80,17 @@ describe("a check that passed with a note", () => {
     expect(facts(noted("egressV4", "egressV6"))["exit"]?.[0]).toBe("neutral");
     const onlyV4 = noted("egressV4");
     expect(facts({ ...onlyV4, checks: { ...onlyV4.checks, egressV6: "unsupported" } })["exit"]?.[0]).toBe("neutral");
+  });
+});
+
+describe("a guard that was removed", () => {
+  it("never looks like protection, although it is back", () => {
+    const snapshot = SCENES.tampered();
+    const facts = factsOf({ link: "ready", snapshot }, null, DEMO_START, "en");
+    expect(facts.map((f) => f.tone)).not.toContain("ok");
+    expect(facts.find((f) => f.id === "block")?.tone).toBe("error");
+    expect(statusOf({ link: "ready", snapshot }, DEMO_START, "en")).toMatchObject({ tone: "error", title: STATE_LABELS.en.ERROR });
+    expect(panel(snapshot)).toMatchObject({ kind: "unsure", active: null });
   });
 });
 
@@ -136,6 +191,7 @@ describe("the status line", () => {
       { link: "connecting", snapshot: SCENES["last-known"]() },
       { link: "unreachable", snapshot: old },
       { link: "incompatible", snapshot: old },
+      { link: "denied", snapshot: old },
     ] as const;
     for (const state of cases) {
       for (const lang of ["el", "en"] as const) {
@@ -159,4 +215,3 @@ describe("the status line", () => {
     expect(statusOf({ link: "ready", snapshot: SCENES.DEGRADED() }, DEMO_START, "en").detail).toBe("Not confirmed: public IP.");
   });
 });
-      { link: "denied", snapshot: old },

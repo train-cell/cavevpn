@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { ChevronsUpDown, Clock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
 import type { Operation } from "@cavevpn/contracts";
-import { Alert, Button, Menu, errorText, reasonText, type Lang } from "@cavevpn/ui";
+import { Alert, Button, Menu, errorText, lackText, reasonText, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { clock, useTicker } from "../lib/clock";
@@ -42,6 +42,11 @@ const T = texts({
   permission: ["Επιβεβαίωση στο λειτουργικό", "Confirm in the operating system"],
   permissionText: ["Το λειτουργικό ζητά άδεια για την αλλαγή δικτύου. Μέχρι να απαντήσεις δεν αλλάζει τίποτα.", "The operating system asks for permission to change the network. Nothing changes until you answer."],
   cannot: ["Αυτός ο συνδυασμός δεν λειτουργεί", "This combination does not work"],
+  noStrict: ["Το προφίλ ζητά αυστηρή προστασία", "The profile asks for strict protection"],
+  openProfile: ["Άνοιγμα προφίλ", "Open the profile"],
+  recovering: ["Έλεγχος μετά την επανεκκίνηση", "Checking after the restart"],
+  recoveringStrict: ["Η αυστηρή προστασία κρατά το Internet κλειστό. Ελέγχω ότι ο αποκλεισμός ισχύει ακόμη, το πολύ για 10 δευτερόλεπτα. Μπορείς να αποσυνδεθείς και τώρα.", "Strict protection keeps the Internet closed. I am checking that the block still holds, for 10 seconds at most. You can also disconnect now."],
+  recoveringOpen: ["Ελέγχω τι έμεινε από την προηγούμενη σύνδεση. Μέχρι τότε δεν ξέρω αν υπάρχει προστασία.", "I am checking what is left of the last connection. Until then I do not know whether you are protected."],
   slow: ["Αργεί περισσότερο από το συνηθισμένο", "This takes longer than usual"],
   slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
   blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
@@ -60,7 +65,7 @@ const T = texts({
 });
 
 /** Reasons that mean "the server did not answer". */
-const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST"]);
+const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST", "TUNNEL_SILENT"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
@@ -234,18 +239,18 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const lang = useLang();
   const failure = useFailure(CONNECTION);
   const snapshot = useAgent((s) => s.snapshot);
+  const denied = useAgent((s) => s.link === "denied");
   const { operation } = panel;
   // Only when the exit itself is silent. A refused permission has another reason.
   const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
   useTicker(moving || panel.kind === "paused");
-  const denied = useAgent((s) => s.link === "denied");
+  if (denied) return <AccessNeeded />;
   if (failure) {
     const text = errorText(failure, lang);
     return (
       <Alert
         tone="bad"
-  if (denied) return <AccessNeeded />;
         live="alert"
         title={text.title}
         actions={
@@ -262,6 +267,14 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="wait" live="status" title={t("permission")}>
         {t("permissionText")}
+      </Alert>
+    );
+  }
+  // Putting the network back on request has its own page, which says what it does.
+  if (snapshot?.state === "RECOVERING" && panel.main.action === "disconnect") {
+    return (
+      <Alert tone="wait" live="status" title={t("recovering")}>
+        {t(panel.strict ? "recoveringStrict" : "recoveringOpen")}
       </Alert>
     );
   }
@@ -297,6 +310,26 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="wait" title={<span className="cv-num">{t("paused", { left: formatDuration(Date.parse(snapshot.pausedUntil) - clock().now()) })}</span>}>
         {t("pausedText")}
+      </Alert>
+    );
+  }
+  if (panel.lacks.length && !panel.main.enabled) {
+    return (
+      <Alert
+        tone="wait"
+        title={t("noStrict")}
+        actions={
+          <Button
+            onClick={() => {
+              app.ui.set({ profileId: panel.profile?.profileId ?? null });
+              go(app, "profiles");
+            }}
+          >
+            {t("openProfile")}
+          </Button>
+        }
+      >
+        {lackText(panel.lacks, lang)}
       </Alert>
     );
   }
