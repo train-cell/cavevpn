@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ const (
 	reasonDNSNotManaged  = "DNS_NOT_MANAGED"
 	reasonDNSUnavailable = "DNS_UNAVAILABLE"
 	reasonGuardMissing   = "GUARD_MISSING"
-	reasonGuardTampered  = "GUARD_TAMPERED"
+	reasonGuardChanged   = "GUARD_CHANGED"
+	reasonGuardIneffect  = "GUARD_INEFFECTIVE"
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
 )
@@ -200,7 +202,7 @@ func (a *Adapter) Capabilities(context.Context) contracts.Capabilities {
 	guarded := len(st.ids) > 0
 	_, dns := a.sys.dns()
 	counters := a.capability("traffic-counters", miss, up, "")
-	return contracts.Capabilities{SchemaVersion: 1, Platform: "windows", Items: []contracts.CapabilitiesItemsItem{
+	return contracts.Capabilities{SchemaVersion: 1, Platform: "windows-" + arch(), Items: []contracts.CapabilitiesItemsItem{
 		a.capability("wireguard", miss, up, "tunnel"),
 		a.capability("firewall-guard", fw, guarded, "block"),
 		a.capability("hold-until-verified", fw, guarded, "block"),
@@ -212,6 +214,13 @@ func (a *Adapter) Capabilities(context.Context) contracts.Capabilities {
 		a.capability("lan-exceptions", fw, guarded, ""),
 		counters,
 	}}
+}
+
+func arch() string {
+	if runtime.GOARCH == "amd64" {
+		return "x64"
+	}
+	return runtime.GOARCH
 }
 
 func (a *Adapter) capability(name string, miss []string, configured bool, check string) contracts.CapabilitiesItemsItem {

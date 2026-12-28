@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "All the main window may do: five commands of the app and listening to its events. No shell, files, network or window control.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "allow-agent-call",
+    "allow-import-exit-file",
+    "allow-save-diagnostics",
+    "allow-open-help",
+    "allow-set-tray-text",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

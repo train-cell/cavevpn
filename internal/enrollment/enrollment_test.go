@@ -134,7 +134,10 @@ func TestSecondUseOfAKeyIsRefused(t *testing.T) {
 	}
 	_, err = r.Confirm(bg, b.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
 	code(t, err, "CONFLICT", "key-used")
-	own := nettest.Key(200)
+	own, err := r.h.Kernel.TunnelKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, err = r.Confirm(bg, b.ID, own, netstate.KeyCode(own))
 	code(t, err, "INVALID_REQUEST", "device-key")
 	if r.h.Kernel.Path(a.ID) != "HOME_GATEWAY" {
