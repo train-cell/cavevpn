@@ -32,6 +32,7 @@ cd "$ROOT/apps/desktop/src-tauri"
 program="$TARGET/release/cave-vpn"
 [ -f "$program" ] || program="$program.exe"
 python3 "$ROOT/scripts/desktop/check_release.py" "$program"
+python3 "$ROOT/tools/shipped_check.py" "$program"
 
 mkdir -p "$OUT"
 for kind in "$@"; do
