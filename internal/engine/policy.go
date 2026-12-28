@@ -286,6 +286,7 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 		{n.DNSPolicy == "local-filter" && e.m.prefs.ResolverID == nil, "DNS_PROVIDER_NOT_CHOSEN"},
 		{target{profile: n.Profile}.needsIP(), "STOPS_WITHOUT_CONFIRMED_ADDRESS"},
 		{n.FailureMode == "strict", "STAYS_BLOCKED_AFTER_RESTART"},
+		{e.m.f.phase == phasePaused && e.m.requestedProfile == n.ProfileID, "AFTER_THE_PAUSE"},
 	} {
 		if w.on {
 			pv.Warnings = append(pv.Warnings, w.code)
@@ -436,7 +437,14 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	touch, next := pv.touch && on, t
-	if touch && pv.Profile != nil {
+	paused := false
+	if pv.Profile != nil {
+		var exit string
+		if paused, exit = e.waitsFor(pv.Profile.ProfileID); paused {
+			t.exit = exit
+		}
+	}
+	if (touch || paused) && pv.Profile != nil {
 		var err *agentapi.Error
 		if next, err = e.aim(pv.Profile, "", false); err != nil {
 			return nil, err
@@ -467,6 +475,24 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 	switch {
 	case pv.RemoveRule != "":
 		ch.after = func() { e.finish(op.OperationID, "ok", ""); e.later(e.lanChanged) }
+	case paused:
+		ch.after = func() {
+			e.later(func() {
+				switch c := &e.co; {
+				case c.want == nil || c.want.profile.ProfileID != next.profile.ProfileID:
+				case c.pauseEnd == 0:
+					e.connect(op.OperationID, next)() // the pause ended just now
+					return
+				default:
+					if f := e.waitWith(next); f != nil {
+						e.revertPolicy(rev, back)
+						e.finish(op.OperationID, "error", f.exact())
+						return
+					}
+				}
+				e.finish(op.OperationID, "ok", "")
+			})
+		}
 	case !touch:
 		ch.after = func() { e.finish(op.OperationID, "ok", "") }
 	case pv.AddRule != nil:
@@ -488,6 +514,13 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		})}
 	}
 	return ch, nil
+}
+
+// waitsFor reports whether a pause ends with this profile, and with which exit.
+func (e *Engine) waitsFor(profile string) (bool, string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.m.f.phase == phasePaused && e.m.requestedProfile == profile, e.m.requestedExit
 }
 
 // watch starts the minute in which a person has to say that it works. It runs
@@ -556,11 +589,12 @@ func (e *Engine) rollback(op, id string) func() {
 			return
 		}
 		e.revertPolicy(rev, d.Reverse)
-		if e.co.cur == nil {
+		c := &e.co
+		if c.want == nil {
 			e.finish(op, "ok", "")
 			return
 		}
-		t := e.co.cur.target
+		t := *c.want
 		switch {
 		case d.Change.AddRule != nil || d.Change.RemoveRule != "":
 			// The guard follows the setting; both change here.
@@ -579,6 +613,14 @@ func (e *Engine) rollback(op, id string) func() {
 		case d.Reverse.Profile != nil && d.Reverse.Profile.ProfileID == t.profile.ProfileID:
 			t.profile, t.exit = d.Reverse.Profile.Profile, d.Exit
 		default:
+			e.finish(op, "ok", "")
+			return
+		}
+		if c.pauseEnd != 0 {
+			if f := e.waitWith(t); f != nil {
+				e.finish(op, "error", f.exact())
+				return
+			}
 			e.finish(op, "ok", "")
 			return
 		}

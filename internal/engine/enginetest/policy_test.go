@@ -169,6 +169,82 @@ func TestChangeOfAProfileInUse(t *testing.T) {
 	}
 }
 
+// What is chosen during a pause has to be what the pause ends with.
+func TestStrictChosenDuringAPause(t *testing.T) {
+	strict := func(a *app) map[string]any {
+		return a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+	}
+	for name, end := range map[string]func(w *world, a *app) *app{
+		"the person ends the pause":   func(_ *world, a *app) *app { a.op(a.ask("connection.resume", set{})); return a },
+		"its time is over":            func(_ *world, a *app) *app { time.Sleep(6 * time.Minute); return a },
+		"the computer starts again":   func(w *world, _ *app) *app { w.reboot(); return w.app(ann) },
+		"the agent starts again":      func(w *world, _ *app) *app { w.crash(); return w.app(ann) },
+		"no way to the exit any more": func(w *world, a *app) *app { w.os.hook(noRoute); a.ask("connection.resume", set{}); return a },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(nil)
+				a.connect("p1")
+				a.op(a.ask("connection.pause", set{"minutes": 5}))
+				pv := strict(a)
+				if !slices.Contains(pv["warnings"].([]any), any("AFTER_THE_PAUSE")) {
+					t.Errorf("warnings %v", pv["warnings"])
+				}
+				a.wantOp(a.op(a.apply(pv)), "ok", "")
+				a.until("PAUSED")
+				a = end(w, a)
+				time.Sleep(time.Minute)
+				w.os.mu.Lock()
+				g, boot := w.os.c.Guard, w.os.c.Boot
+				w.os.mu.Unlock()
+				if g == nil || !g.Strict || !boot || w.os.now() == "open" {
+					t.Errorf("state %s, guard %+v, comes back after a restart: %v, applications reach %q", say(a.snap()), g, boot, w.os.now())
+				}
+			})
+		})
+	}
+	t.Run("and taken back", func(t *testing.T) {
+		in(t, func(w *world) {
+			a, _ := w.ready(nil)
+			a.connect("p1")
+			a.op(a.ask("connection.pause", set{"minutes": 5}))
+			pv := strict(a)
+			a.wantOp(a.op(a.apply(pv)), "ok", "")
+			a.wantOp(a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]})), "ok", "")
+			a.until("PAUSED")
+			a.op(a.ask("connection.resume", set{}))
+			a.until("EXIT_ACTIVE")
+			w.os.mu.Lock()
+			defer w.os.mu.Unlock()
+			if a.mode("p1") != "manual" || w.os.c.Guard.Strict || w.os.c.Boot {
+				t.Errorf("mode %s, guard %+v, boot %v", a.mode("p1"), w.os.c.Guard, w.os.c.Boot)
+			}
+		})
+	})
+}
+
+// The minute runs out while the connection is lost. What is wanted from then on
+// is the old profile, not only what is stored.
+func TestUnconfirmedChangeOfALostConnection(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		time.Sleep(2 * time.Minute)
+		w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+		w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+		a.until("EXIT_ACTIVE")
+		w.os.mu.Lock()
+		defer w.os.mu.Unlock()
+		if a.mode("p1") != "manual" || w.os.c.Guard.Strict {
+			t.Errorf("the profile says %s, the guard is strict: %v", a.mode("p1"), w.os.c.Guard.Strict)
+		}
+	})
+}
+
 func TestOnlyOneChangeWaits(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
