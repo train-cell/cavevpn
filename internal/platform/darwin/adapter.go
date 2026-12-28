@@ -49,6 +49,7 @@ const (
 	reasonGuardChanged   = "GUARD_CHANGED"
 	reasonGuardIneffect  = "GUARD_INEFFECTIVE"
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
+	reasonNoAnswer       = "FAMILY_NOT_ANSWERED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
 
 	// macOS starts its network without waiting for a service, so the time between
