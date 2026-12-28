@@ -205,7 +205,7 @@ mod tests {
         );
         assert_eq!(
             titles(n.update(facts(S::Blocked))),
-            ["protection: Internet stopped for protection"]
+            ["protection: Internet is cut for protection"]
         );
         for _ in 0..6 {
             assert!(n.update(facts(S::Connecting)).is_empty());
