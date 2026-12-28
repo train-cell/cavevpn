@@ -39,9 +39,9 @@ func (e *Engine) due() time.Duration {
 		if at(min(c.pauseEnd-mono, c.pauseWall.Sub(now)), func() { e.resume(e.startOp("resume").OperationID)() }) {
 			return 0
 		}
-	case c.want == nil:
+	case c.want == nil && c.guard == nil:
 	case c.retryAt != 0:
-		if at(c.retryAt-mono, e.try) {
+		if at(c.retryAt-mono, e.try) || c.cur == nil && c.guard != nil && at(c.nextCheck-mono, e.watchBlock) {
 			return 0
 		}
 	default:
@@ -244,7 +244,7 @@ func (e *Engine) holdBack(ctx context.Context, l *link, reason string, a address
 }
 
 // peek looks whether a connection that was given up would work again. It also
-// keeps the proof fresh that traffic is stopped.
+// keeps the proof fresh that traffic is stopped, and sees to it that it is.
 func (e *Engine) peek() {
 	c := &e.co
 	l := c.last
@@ -255,26 +255,81 @@ func (e *Engine) peek() {
 	ctx, done := e.begin(true)
 	defer done()
 	plan := *c.guard
-	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
-		// Not even our own questions get out, so a person or another network has
-		// to start the next attempt.
-		_ = e.proveBlock(ctx, l, plan)
-		e.planChecks()
-		return
-	}
 	e.mu.Lock()
 	wrong := e.m.f.reason == ReasonMismatch || e.m.f.reason == ReasonVerifier
 	e.mu.Unlock()
+	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
+		// Not even our own questions get out. What can be told without them is
+		// whether an attempt would get as far as its own guard.
+		_ = e.proveBlock(ctx, l, plan)
+		e.mend(ctx, l)
+		e.planChecks()
+		if c.want != nil && !c.refused && !wrong && !e.frozen() && e.couldTry(ctx, *c.want) {
+			e.again()
+		}
+		return
+	}
 	f := e.check(ctx, l, plan, wrong)
 	if interrupted(ctx) {
 		c.nextCheck = e.mono() + 1
 		return
 	}
 	e.learned(l, f)
+	if l.mode() != ModeFilters {
+		e.mend(ctx, l)
+	}
 	e.planChecks()
 	if !e.frozen() && f.judge() == nil && addressFailure(l, f.ip) == nil {
 		e.again()
 	}
+}
+
+// watchBlock does the part of peek that cannot wait until the next attempt is
+// over: is traffic really stopped?
+func (e *Engine) watchBlock() {
+	c := &e.co
+	if c.last != nil && c.guard != nil && c.last.mode() != ModeFilters {
+		ctx, done := e.begin(true)
+		defer done()
+		_ = e.proveBlock(ctx, c.last, *c.guard)
+		e.mend(ctx, c.last)
+	}
+	e.planChecks()
+}
+
+// mend sets the guard again when a check has found that it stops nothing. The
+// adapter does that by itself when it sees a change, but it may miss one, or
+// the guard could not be set the first time.
+func (e *Engine) mend(ctx context.Context, l *link) {
+	e.mu.Lock()
+	holds := e.m.f.proofs[CheckBlock].status != failed
+	e.mu.Unlock()
+	if holds || interrupted(ctx) || e.co.theirs {
+		return
+	}
+	if e.fasten(*e.co.guard) == nil {
+		_ = e.proveBlock(ctx, l, *e.co.guard)
+	}
+}
+
+// couldTry reports whether what stopped the last attempt before it began is
+// over: no way to the exit, or keys that could not be read.
+func (e *Engine) couldTry(ctx context.Context, t target) bool {
+	if e.reason() == "STORAGE_FULL" {
+		return false // only an attempt can find out
+	}
+	links, f := e.links(ctx, t)
+	if f != nil {
+		return false
+	}
+	for _, l := range links {
+		plan := l.plan
+		plan.OperationID, plan.Generation, plan.Hold = randomID("op"), e.generation(), l.hold
+		if e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Prepare(ctx, plan, nil) }) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // again starts the attempts from the beginning.
@@ -350,7 +405,7 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 	case reason != "" && !e.frozen():
 		e.again()
 	case tampered:
-		c.nextCheck = e.mono() + 1
+		e.watchBlock()
 	}
 	e.automate(evs, moved)
 }

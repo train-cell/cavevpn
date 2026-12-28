@@ -290,11 +290,11 @@ func (s *system) match(f filter) ([]*wf.Match, error) {
 		programs, account = []string{s.self, s.resolver}, "LS"
 	}
 	for _, p := range programs { // conditions on the same field are alternatives
+		if p == s.resolver && CheckProgram(p) != nil {
+			continue // not installed, or somebody else could have exchanged it
+		}
 		id, err := wf.AppID(p)
 		if err != nil {
-			if p == s.resolver && isCode(err, uint32(windows.ERROR_FILE_NOT_FOUND), uint32(windows.ERROR_PATH_NOT_FOUND)) {
-				continue // not installed, so there is nothing to let through
-			}
 			return nil, err
 		}
 		add(wf.FieldALEAppID, wf.MatchTypeEqual, id)

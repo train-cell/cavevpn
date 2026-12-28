@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -64,9 +65,19 @@ func (c *changesFromService) send(x change) {
 func IsService() bool { ok, err := svc.IsWindowsService(); return err == nil && ok }
 
 // RunService runs f as the service until Windows stops it. f calls ready once
-// it can answer. An error makes Windows start the service again.
+// it can answer. An error makes Windows start the service again. It does not
+// run a program that somebody else could have exchanged.
 func RunService(f func(ctx context.Context, ready func()) error) error {
-	h := &handler{run: f}
+	h := &handler{run: func(ctx context.Context, ready func()) error {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if err := CheckProgram(self); err != nil {
+			return err
+		}
+		return f(ctx, ready)
+	}}
 	if err := svc.Run(ServiceName, h); err != nil {
 		return err
 	}
@@ -129,8 +140,12 @@ func (h *handler) Execute(_ []string, in <-chan svc.ChangeRequest, out chan<- sv
 }
 
 // Install registers the agent as a service that starts with Windows. Running it
-// again updates the entry.
+// again updates the entry. A program that somebody else could exchange is
+// refused with ErrUnprotected, because it would run with every right there is.
 func Install(program string) error {
+	if err := CheckProgram(program); err != nil {
+		return err
+	}
 	// Take the folder now, before another account can make one with its name.
 	if err := local.PrivateDir(defaultStateDir()); err != nil {
 		return err
@@ -187,8 +202,14 @@ func Start() error {
 	})
 }
 
-// Stop stops the service and waits until it has. The guard stays.
-func Stop() error { return withService(stopped) }
+// Stop stops the service and waits until it has. The guard stays. A service
+// that is not there is no error.
+func Stop() error {
+	if err := withService(stopped); !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return err
+	}
+	return nil
+}
 
 func stopped(s *mgr.Service) error {
 	st, err := s.Query()
