@@ -2,12 +2,15 @@ package enginetest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/storage"
 )
 
 func rule(destination, service string, minutes any) set {
@@ -19,6 +22,14 @@ func (a *app) apply(preview map[string]any) map[string]any {
 	return a.ask("policy.apply", set{"changeId": preview["changeId"], "draftHash": preview["draftHash"]})
 }
 
+// around is what the routes lead around the tunnel.
+func (w *world) around() []string {
+	w.os.mu.Lock()
+	defer w.os.mu.Unlock()
+	return slices.Compact(slices.Clone(w.os.c.Around))
+}
+
+// lan is what the guard lets through around the tunnel.
 func (w *world) lan() (out []string) {
 	w.os.mu.Lock()
 	defer w.os.mu.Unlock()
@@ -39,8 +50,8 @@ func TestRuleForTheLocalNetwork(t *testing.T) {
 			t.Errorf("a preview is not a change: %v", pv)
 		}
 		a.wantOp(a.op(a.apply(pv)), "ok", "")
-		if got := w.lan(); !slices.Equal(got, []string{"192.168.1.20/32"}) {
-			t.Errorf("reachable: %v", got)
+		if got, routed := w.lan(), w.around(); !slices.Equal(got, []string{"192.168.1.20/32"}) || !slices.Equal(got, routed) {
+			t.Errorf("let through: %v, routed: %v", got, routed)
 		}
 		if s := a.snap(); s.PendingConfirmation == nil || s.PendingConfirmation.RemainingSeconds < 55 {
 			t.Errorf("nobody is asked: %+v", s.PendingConfirmation)
@@ -49,8 +60,8 @@ func TestRuleForTheLocalNetwork(t *testing.T) {
 		a.c.Close()
 		time.Sleep(61 * time.Second)
 		a = w.app(ann)
-		if got := w.lan(); len(got) != 0 || a.snap().PendingConfirmation != nil {
-			t.Errorf("not taken back: %v", got)
+		if got := w.lan(); len(got) != 0 || len(w.around()) != 0 || a.snap().PendingConfirmation != nil {
+			t.Errorf("not taken back: %v, routed: %v", got, w.around())
 		}
 		a.until("EXIT_ACTIVE")
 
@@ -310,6 +321,76 @@ func TestLocalNetworkOnlyWhereTrusted(t *testing.T) {
 	})
 }
 
+// ownRule is the rule a person made, as the list shows it.
+func (a *app) ownRule() map[string]any {
+	a.w.t.Helper()
+	rules := a.ask("service.status", set{})["rules"].([]any)
+	last := rules[len(rules)-1].(map[string]any)
+	if last["builtin"] != false {
+		a.w.t.Fatalf("no rule of a person in %v", rules)
+	}
+	return last
+}
+
+// The same address is another computer in a café.
+func TestRuleStaysOnItsNetwork(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.10", "any-lan", nil)})
+		if !slices.Contains(pv["warnings"].([]any), any("ONLY_ON_THIS_NETWORK")) {
+			t.Errorf("warnings %v", pv["warnings"])
+		}
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+		if r := a.ownRule(); r["networkId"] != "net-home" || r["inactiveReason"] != nil || len(w.lan()) != 1 {
+			t.Errorf("at home: %v, open %v", r, w.lan())
+		}
+		for _, n := range []platform.NetworkInfo{{ID: "net-evil", Label: "Home", Kind: "wifi"}, {Label: "Free Wi-Fi", Kind: "wifi"}, {Kind: "other"}} {
+			w.os.move(n)
+			time.Sleep(time.Second)
+			if r := a.ownRule(); r["networkId"] != "net-home" || r["inactiveReason"] != "RULE_OTHER_NETWORK" || len(w.lan()) != 0 {
+				t.Errorf("on %+v: %v, open %v", n, r, w.lan())
+			}
+		}
+		a.refused("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.10", "any-lan", nil)}, "CONFLICT", "NETWORK_NOT_KNOWN")
+		w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+		time.Sleep(3 * time.Second)
+		if r := a.ownRule(); r["inactiveReason"] != nil || len(w.lan()) != 1 {
+			t.Errorf("back at home: %v, open %v", r, w.lan())
+		}
+	})
+}
+
+// Nobody knows where a rule of an older version was meant to count.
+func TestRuleWithoutANetworkOpensNothing(t *testing.T) {
+	in(t, func(w *world) {
+		w.ready(set{"failureMode": "strict"})
+		w.stop()
+		db, err := storage.OpenAgent(w.file(engine.DatabaseFile), storage.AgentOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := json.RawMessage(`{"destination":"192.168.1.10/32","service":"any-lan","permanent":true}`)
+		if err := db.Update(context.Background(), func(tx *storage.Tx) error {
+			tx.PutLease(storage.Lease{ID: "old", Kind: "lan-rule", Owner: ann, Doc: doc, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(1000 * time.Hour), Boot: w.boot, Mono: w.mono()})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		w.start()
+		a := w.app(ann)
+		a.connect("p1")
+		if r := a.ownRule(); r["networkId"] != nil || r["inactiveReason"] != "RULE_NAMES_NO_NETWORK" || len(w.lan()) != 0 {
+			t.Errorf("%v, open %v", r, w.lan())
+		}
+		a.wantOp(a.op(a.apply(a.ask("policy.preview", set{"kind": "firewall-rule", "removeRuleId": "old"}))), "ok", "")
+	})
+}
+
 func atHome(change set) set {
 	out := set{"lanAccess": true, "autoConnect": set{"onLogin": false, "onUntrustedWifi": false, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}}
 	for k, v := range change {
@@ -550,6 +631,69 @@ func TestConnectByItself(t *testing.T) {
 }
 
 // Strict protection does not open for a sign-in page. The person sees why.
+// A Wi-Fi network without a router that can be recognised never gets an
+// identity. It is no trusted one then.
+func TestWifiWithoutAnIdentity(t *testing.T) {
+	nameless := func(name string) platform.NetworkInfo { return platform.NetworkInfo{Label: name, Kind: "wifi"} }
+	begin := func(w *world) *app {
+		a, _ := w.ready(set{"autoConnect": set{"onLogin": false, "onUntrustedWifi": true, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}})
+		time.Sleep(time.Second)
+		return a
+	}
+	t.Run("protected after a few seconds", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(nameless("Free Wi-Fi"))
+			time.Sleep(3 * time.Second)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("three seconds after joining: %s", s)
+			}
+			a.within(4*time.Second, "EXIT_ACTIVE")
+		})
+	})
+	t.Run("a trusted one whose router answers late", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(nameless("Home"))
+			time.Sleep(3 * time.Second)
+			w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("at home: %s", s)
+			}
+		})
+	})
+	t.Run("the person disconnects there", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(nameless("Free Wi-Fi"))
+			time.Sleep(time.Minute)
+			a.op(a.ask("connection.disconnect", set{}))
+			w.os.emit(platform.EventPowerChanged)
+			w.os.emit(platform.EventNetworkChanged)
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("behind the person's back: %s", s)
+			}
+			w.os.move(nameless("Airport"))
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "EXIT_ACTIVE" {
+				t.Errorf("on the next one: %s", s)
+			}
+		})
+	})
+	t.Run("a cable without a router is none", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(platform.NetworkInfo{Kind: "wired"})
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("%s", s)
+			}
+		})
+	})
+}
+
 func TestSignInPageDoesNotOpenAStrictProfile(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(set{"failureMode": "strict"})

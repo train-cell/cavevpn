@@ -64,6 +64,11 @@ const (
 // lanRule lets this computer reach one part of the local network around the
 // tunnel.
 type lanRule struct {
+	// Network is where the person allowed it. A private address means another
+	// device everywhere else, so the rule counts on no other network. Rules from
+	// before this was kept name none and count nowhere: guessing would open
+	// something nobody was asked about.
+	Network     string       `json:"network,omitempty"`
 	Destination netip.Prefix `json:"destination"`
 	Service     string       `json:"service"`
 	Protocol    string       `json:"protocol,omitempty"`
@@ -85,6 +90,17 @@ func readRule(l storage.Lease) (lanRule, bool) {
 	var r lanRule
 	ok := l.Kind == leaseRule && json.Unmarshal(l.Doc, &r) == nil && r.Destination.IsValid()
 	return r, ok
+}
+
+// inactive says why the rule opens nothing on a network.
+func (r lanRule) inactive(network string) string {
+	switch r.Network {
+	case "":
+		return "RULE_NAMES_NO_NETWORK"
+	case network:
+		return ""
+	}
+	return "RULE_OTHER_NETWORK"
 }
 
 func (r lanRule) allow(until time.Time) []platform.LANAllow {
@@ -328,7 +344,7 @@ func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRe
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "rule"})
 	}
 	dst, ok := readDestination(in.Destination)
-	r := lanRule{Destination: dst, Service: in.Service, Reason: exits.CleanLabel(in.Reason), Permanent: in.Minutes == nil}
+	r := lanRule{Network: e.network().ID, Destination: dst, Service: in.Service, Reason: exits.CleanLabel(in.Reason), Permanent: in.Minutes == nil}
 	switch {
 	case in.Source != "this-device":
 		return refuseWith("PROFILE_UNSUPPORTED", map[string]any{"field": "rule.source", "missing": []string{"gateway"}})
@@ -338,6 +354,8 @@ func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRe
 		return refuseWith("PROFILE_UNSUPPORTED", map[string]any{"field": "rule.action", "missing": []string{"block-rule"}})
 	case !ok:
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "rule.destination", "rule": "NOT_LOCAL"})
+	case r.Network == "":
+		return because("CONFLICT", "NETWORK_NOT_KNOWN")
 	case in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > maxException):
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "rule.minutes", "maximum": maxException})
 	case in.Service == "custom-port":
@@ -346,6 +364,7 @@ func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRe
 		}
 		r.Port, r.Protocol = uint16(*in.Port), *in.Protocol
 	}
+	pv.Warnings = append(pv.Warnings, "ONLY_ON_THIS_NETWORK")
 	d := always
 	if in.Minutes != nil {
 		d = time.Duration(*in.Minutes) * time.Minute
@@ -536,6 +555,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 					e.finish(op.OperationID, "error", ReasonBlock)
 					return
 				}
+				_ = e.lead() // before the person tries it
 				e.finish(op.OperationID, "ok", "")
 				e.watch(rev.ID)
 			})
@@ -759,7 +779,8 @@ func (e *Engine) rules() []contracts.ServiceStatusResponseRulesItem {
 	var own []contracts.ServiceStatusResponseRulesItem
 	for _, l := range e.m.leases {
 		if r, ok := readRule(l); ok {
-			it := contracts.ServiceStatusResponseRulesItem{RuleID: l.ID, Source: "this-device", Destination: r.Destination.String(), Service: r.Service, Action: "allow", Reason: r.Reason}
+			it := contracts.ServiceStatusResponseRulesItem{RuleID: l.ID, Source: "this-device", Destination: r.Destination.String(), Service: r.Service, Action: "allow", Reason: r.Reason,
+				NetworkID: opt(r.Network), InactiveReason: opt(r.inactive(e.m.network.ID))}
 			if r.Service == "custom-port" {
 				it.Service = fmt.Sprintf("%s/%d", r.Protocol, r.Port)
 			}

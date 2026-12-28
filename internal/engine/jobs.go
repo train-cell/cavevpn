@@ -184,7 +184,11 @@ func (e *Engine) noted(ev platform.Event) {
 			e.m.networks = e.m.networks[1:]
 		}
 	} else if ev.Kind == platform.EventNetworkChanged {
-		moved, e.m.network = e.m.network.ID != "", ev.Network // no network at all
+		// No network at all, or one that has not told who it is. Two of those are
+		// different ones when at least their names differ.
+		old := e.m.network
+		moved = known && (old.ID != "" || old.Kind != n.Kind || old.Label != n.Label)
+		e.m.network = n
 	}
 	e.jobs.moved = e.jobs.moved || moved
 	e.jobs.events = slices.DeleteFunc(e.jobs.events, func(o platform.Event) bool { return o.Kind == ev.Kind })
