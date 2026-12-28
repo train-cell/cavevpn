@@ -12,6 +12,8 @@ export default defineConfig({
   use: { trace: "retain-on-failure", locale: "el-GR" },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: "gate.spec.ts" },
+    // Safari refuses secure cookies on localhost, so it only gets as far as the
+    // page that says so.
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: "gate.spec.ts", grep: /first setup|does not answer/ },
   ],
 });

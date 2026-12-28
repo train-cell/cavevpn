@@ -85,19 +85,20 @@ export function useNames(): Names {
       if (kind === "exceptions") return `${rest.join(" ")} (${filter(first)})`;
       return v;
     };
+    const quoted = (name: string): string => (lang === "el" ? `«${name}»` : `“${name}”`);
     const path = (p: string): string => {
       const [kind, id = "", part] = p.split("/");
       switch (kind) {
         case "profiles": {
           const name = named(status?.profiles, id);
-          return `${w(part === "filters" ? "filters" : part === "name" ? "named" : "profile")}${name ? ` «${name}»` : ""}`;
+          return `${w(part === "filters" ? "filters" : part === "name" ? "named" : "profile")}${name ? ` ${quoted(name)}` : ""}`;
         }
         case "groups": {
           const name = named(status?.groups, id);
-          return `${w(part === "name" ? "named" : "group")}${name ? ` «${name}»` : ""}`;
+          return `${w(part === "name" ? "named" : "group")}${name ? ` ${quoted(name)}` : ""}`;
         }
         case "devices":
-          return `${w("device")} «${device(id)}»`;
+          return `${w("device")} ${quoted(device(id))}`;
         case "rules":
           return w("rule");
         case "exceptions":
