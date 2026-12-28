@@ -250,7 +250,11 @@ func (w *world) app(uid string) *app {
 	w.t.Helper()
 	here, there := net.Pipe()
 	w.line.in <- named{there, agentapi.Caller{UID: uid, PID: 1, Root: uid == "0"}}
-	a := &app{w: w, c: ipc.NewClient(here)}
+	return w.talk(here)
+}
+
+func (w *world) talk(c net.Conn) *app {
+	a := &app{w: w, c: ipc.NewClient(c)}
 	w.t.Cleanup(func() { a.c.Close() })
 	go func() {
 		last := int64(0)
