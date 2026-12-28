@@ -39,6 +39,12 @@ export type Session = {
   role: string;
   expiresAt: string;
   passwordUntil: string;
+};
+
+export type SignedIn = {
+  role: string;
+  expiresAt: string;
+  passwordUntil: string;
   csrfToken: string;
 };
 
@@ -417,6 +423,17 @@ export type Restored = {
   preview: Preview;
   sameGateway: boolean;
   devices: number;
+  expired: number;
+};
+
+export type BackupCheck = {
+  sameGateway: boolean;
+  devices: number;
+  unknown: {
+    id: string;
+    name: string;
+    code: string;
+  }[];
 };
 
 export type SelfCode = {

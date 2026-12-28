@@ -1,7 +1,7 @@
 import { Badge, Button, IconButton, Mark, Skeleton, ToastProvider, cx, useToast, type Lang } from "@cavevpn/ui";
 import { Contrast, Filter, HousePlug, LineChart, LogOut, MonitorSmartphone, Moon, Route, Settings2, Sun, SunMoon, Waypoints, type LucideIcon } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
-import type { Refusal, Transport } from "../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { Refusal, UNREACHABLE, type Transport } from "../api/client";
 import { Changes } from "../state/change";
 import { Live } from "../state/live";
 import type { Look, Theme } from "../state/look";
@@ -9,24 +9,24 @@ import { useStore, type Store } from "../state/store";
 import { explain } from "../text/reasons";
 import { LangContext, useLang, useText, type Pair } from "../text/text";
 import { ChangeBand, ChangeDialogs } from "./ChangeFlow";
-import { ToolsContext, useThing, useTools } from "./context";
+import { Problem, ToolsContext, useThing, useTools } from "./context";
 import { Gate } from "./Gate";
 
 interface View {
   id: string;
   name: Pair;
   icon: LucideIcon;
-  page: ReturnType<typeof lazy<() => ReactElement>>;
+  load: () => Promise<{ default: () => ReactElement }>;
 }
 
 const VIEWS: readonly View[] = [
-  { id: "overview", name: ["Επισκόπηση", "Overview"], icon: Waypoints, page: lazy(() => import("../views/Overview")) },
-  { id: "devices", name: ["Συσκευές", "Devices"], icon: MonitorSmartphone, page: lazy(() => import("../views/Devices")) },
-  { id: "paths", name: ["Διαδρομές", "Paths"], icon: Route, page: lazy(() => import("../views/Paths")) },
-  { id: "filters", name: ["Φίλτρα", "Filters"], icon: Filter, page: lazy(() => import("../views/Filters")) },
-  { id: "access", name: ["Τοπική πρόσβαση", "Local access"], icon: HousePlug, page: lazy(() => import("../views/Access")) },
-  { id: "activity", name: ["Δραστηριότητα", "Activity"], icon: LineChart, page: lazy(() => import("../views/Activity")) },
-  { id: "settings", name: ["Ρυθμίσεις", "Settings"], icon: Settings2, page: lazy(() => import("../views/Settings")) },
+  { id: "overview", name: ["Επισκόπηση", "Overview"], icon: Waypoints, load: () => import("../views/Overview") },
+  { id: "devices", name: ["Συσκευές", "Devices"], icon: MonitorSmartphone, load: () => import("../views/Devices") },
+  { id: "paths", name: ["Διαδρομές", "Paths"], icon: Route, load: () => import("../views/Paths") },
+  { id: "filters", name: ["Φίλτρα", "Filters"], icon: Filter, load: () => import("../views/Filters") },
+  { id: "access", name: ["Τοπική πρόσβαση", "Local access"], icon: HousePlug, load: () => import("../views/Access") },
+  { id: "activity", name: ["Δραστηριότητα", "Activity"], icon: LineChart, load: () => import("../views/Activity") },
+  { id: "settings", name: ["Ρυθμίσεις", "Settings"], icon: Settings2, load: () => import("../views/Settings") },
 ];
 
 const text = {
@@ -42,6 +42,7 @@ const text = {
   opening: ["Σύνδεση με την πύλη", "Connecting to the gateway"],
   live: ["Ζωντανή ενημέρωση", "Live"],
   notLive: ["Χωρίς ζωντανή ενημέρωση", "Not live"],
+  again: ["Φόρτωσε ξανά τον πίνακα", "Load the panel again"],
   waiting: ["{n} {n|συσκευή περιμένει|συσκευές περιμένουν}", "{n} {n|device is|devices are} waiting"],
 } as const;
 
@@ -120,7 +121,6 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
   const current = VIEWS.find((v) => v.id === view)!;
-  const Page = current.page;
   const name = status?.label && status.label !== "home" ? status.label : "";
 
   const title = useText({ page: current.name })("page");
@@ -166,13 +166,58 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
           <div className="main__band">
             <ChangeBand />
           </div>
-          <Suspense fallback={<Skeleton rows={5} label={say("opening")} />}>
-            <Page key={view} />
-          </Suspense>
+          <Page key={view} view={current} own={own} />
         </main>
       </div>
       <ChangeDialogs />
     </ToolsContext>
+  );
+}
+
+const loaded = new Map<string, () => ReactElement>();
+
+/**
+ * The code of a page comes when it is opened first. The gateway may be away
+ * just then, or have a newer panel with other files, and that must not take the
+ * rest of the panel with it.
+ */
+function Page({ view: { id, name, load }, own }: { view: View; own: boolean }): ReactElement {
+  const say = useText({ name, ...text });
+  const [failed, setFailed] = useState(false);
+  const [Shown, setShown] = useState<(() => ReactElement) | undefined>(() => loaded.get(id));
+  useEffect(() => {
+    if (Shown) return;
+    let timer = 0;
+    let over = false;
+    const get = async (): Promise<void> => {
+      try {
+        const { default: page } = await load();
+        loaded.set(id, page);
+        if (!over) setShown(() => page);
+      } catch {
+        if (over) return;
+        setFailed(true);
+        timer = window.setTimeout(() => void get(), 3000);
+      }
+    };
+    void get();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [Shown, id, load]);
+  if (Shown) return <Shown />;
+  if (!failed) return <Skeleton rows={5} label={say("opening")} />;
+  return (
+    <div className="stack">
+      <h1>{say("name")}</h1>
+      <Problem error={new Refusal(UNREACHABLE, "", 0)} />
+      {own ? (
+        <p>
+          <Button onClick={() => location.reload()}>{say("again")}</Button>
+        </p>
+      ) : null}
+    </div>
   );
 }
 

@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -320,8 +321,11 @@ func (c *cli) backup(ctx context.Context, args []string) error {
 var riskWords = map[string][2]string{"reduces-protection": {"less protection", "λιγότερη προστασία"}, "interrupts-traffic": {"connections end", "κλείνουν συνδέσεις"}}
 
 func (c *cli) restore(ctx context.Context, args []string) error {
-	var yes bool
-	words, err := c.gateway("restore", args, func(f *flag.FlagSet) { f.BoolVar(&yes, "yes", false, "do not ask, for scripts") }, 1)
+	var yes, admit bool
+	words, err := c.gateway("restore", args, func(f *flag.FlagSet) {
+		f.BoolVar(&yes, "yes", false, "do not ask, for scripts. Devices this gateway does not know come back as expired")
+		f.BoolVar(&admit, "accept-unknown-devices", false, "let devices in that this gateway does not know now")
+	}, 1)
 	if err != nil {
 		return err
 	}
@@ -341,20 +345,50 @@ func (c *cli) restore(ctx context.Context, args []string) error {
 	}
 	c.say("Backup of %s from %s with %d devices.", "Αντίγραφο της πύλης %s από %s με %d συσκευές.", printable(b.Label), b.CreatedAt.Local().Format("2006-01-02 15:04"), len(b.Devices))
 	c.say("Devices that joined after it lose their access for good. Everybody is signed out of the panel. Revoked devices stay revoked.", "Συσκευές που μπήκαν μετά χάνουν οριστικά την πρόσβαση. Όλοι αποσυνδέονται από τον πίνακα. Οι αποκλεισμένες συσκευές μένουν αποκλεισμένες.")
+	var found struct {
+		Unknown []api.UnknownDevice `json:"unknown"`
+	}
+	if err := c.api(ctx, "POST", "/v1/console/restore/check", raw, &found); err != nil {
+		return err
+	}
+	if len(found.Unknown) > 0 {
+		c.say("This gateway does not know these devices of the backup now:", "Η πύλη δεν γνωρίζει τώρα αυτές τις συσκευές του αντιγράφου:")
+		for _, d := range found.Unknown {
+			fmt.Fprintf(c.out, "  %s  %s\n", d.Code, printable(d.Name))
+		}
+	}
 	if !yes {
 		if err := c.ask("Restore it?", "Να γίνει επαναφορά;"); err != nil {
 			return err
 		}
 	}
+	path := "/v1/console/restore"
+	if len(found.Unknown) > 0 {
+		if !admit && !yes {
+			c.say("Whoever can write to the file can add a device of their own. Compare each code above with the one the device shows.", "Όποιος μπορεί να γράψει στο αρχείο μπορεί να βάλει και δική του συσκευή. Σύγκρινε κάθε κωδικό πιο πάνω με αυτόν που δείχνει η συσκευή.")
+			admit = c.ask("Are all of them yours, and should they get in? With no they come back as expired and you invite them again.", "Είναι όλες δικές σου και να μπουν; Με όχι επανέρχονται ως ληγμένες και τις καλείς ξανά.") == nil
+		}
+		if admit {
+			// Only the ones that were shown. The gateway looks again.
+			ids := url.Values{}
+			for _, d := range found.Unknown {
+				ids.Add("device", d.ID)
+			}
+			path += "?" + ids.Encode()
+		}
+	}
 	var r struct {
 		Preview     changes.Preview `json:"preview"`
 		SameGateway bool            `json:"sameGateway"`
+		Expired     int             `json:"expired"`
 	}
-	if err := c.api(ctx, "POST", "/v1/console/restore", raw, &r); err != nil {
+	if err := c.api(ctx, "POST", path, raw, &r); err != nil {
 		return err
 	}
 	if !r.SameGateway {
 		c.say("This machine has another key than the one in the backup, so no device can connect yet. Invite each one again in the panel.", "Το μηχάνημα έχει άλλο κλειδί από αυτό του αντιγράφου, οπότε καμία συσκευή δεν μπορεί να συνδεθεί ακόμη. Κάλεσε ξανά την καθεμία από τον πίνακα.")
+	} else if r.Expired > 0 {
+		c.say("Devices that came back as expired: %d. Invite each one again in the panel.", "Συσκευές που επανήλθαν ως ληγμένες: %d. Κάλεσε ξανά την καθεμία από τον πίνακα.", r.Expired)
 	}
 	for _, l := range r.Preview.Lines {
 		before, after := "-", "-"
@@ -382,7 +416,7 @@ func (c *cli) restore(ctx context.Context, args []string) error {
 		}
 	}
 	var st changes.State
-	path := "/v1/changes/" + r.Preview.ChangeID
+	path = "/v1/changes/" + r.Preview.ChangeID
 	if err := c.api(ctx, "POST", path+"/apply", nil, &st); err != nil {
 		return err
 	}
