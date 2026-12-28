@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"testing/synctest"
 	"time"
 
+	lists "github.com/train-cell/cavevpn/data/filters"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/engine"
@@ -112,6 +114,51 @@ func TestLostAnswer(t *testing.T) {
 }
 
 // A slow answer does not keep the app waiting, and the same key finds it later.
+// The change reaches the computer, but its answer does not reach the app. Asking
+// again finds the same change, and it is made once.
+func TestLostAnswerOfAChange(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		tunnels := w.os.count("Activate")
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+		base := a.snap().Revision
+		payload := set{"changeId": pv["changeId"], "draftHash": pv["draftHash"]}
+		ctx, cancel := context.WithCancel(context.Background())
+		w.os.hook(func(context.Context, string) error { cancel(); return nil })
+		b, _ := json.Marshal(payload)
+		_, _ = a.c.Do(ctx, contracts.Envelope{Command: "policy.apply", Payload: b, IdempotencyKey: "lost-change-1", ExpectedRevision: &base})
+		a.c.Close()
+
+		a = w.app(ann)
+		s := a.snap()
+		if s.Operation == nil || s.Operation.Type != "policy-apply" || s.PendingConfirmation == nil && s.Operation.Result != "pending" {
+			t.Errorf("the new window does not see the change: %+v", s.Operation)
+		}
+		f := a.send("policy.apply", payload, "lost-change-1", &base)
+		if f.Error != nil {
+			t.Fatalf("%+v", f.Error)
+		}
+		var again map[string]any
+		_ = json.Unmarshal(f.Result, &again)
+		if o := a.op(again); o.OperationID != s.Operation.OperationID {
+			t.Errorf("a second change: %s and %s", s.Operation.OperationID, o.OperationID)
+		} else {
+			a.wantOp(o, "ok", "")
+		}
+		a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+		a.until("EXIT_ACTIVE")
+		for _, p := range a.ask("profiles.list", set{})["items"].([]any) {
+			if p := p.(map[string]any); p["failureMode"] != "strict" || p["revision"] != 2.0 {
+				t.Errorf("the profile is %v", p)
+			}
+		}
+		if n := w.os.count("Activate"); n > tunnels+1 {
+			t.Errorf("the tunnel was made %d times for one change", n-tunnels)
+		}
+	})
+}
+
 func TestSlowSystem(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
@@ -298,6 +345,19 @@ func TestNoSilentReplacementOfAnExit(t *testing.T) {
 		a.refused("connection.connect", set{"profileId": "p2"}, "NO_SAFE_EXIT", "no-dns")
 		a.addProfile("p3", set{"allowedExitIds": []string{y}})
 		a.refused("connection.connect", set{"profileId": "p3"}, "NO_SAFE_EXIT", "no-dns")
+
+		// The one place somebody pointed at does not have what a strict profile
+		// needs. They hear what is missing, and no other place is used instead.
+		a.addProfile("p4", set{"failureMode": "strict"})
+		a.refused("connection.connect", set{"profileId": "p4", "exitId": y}, "NO_SAFE_EXIT", "no-dns")
+		if a.until("OFF"); w.os.count("Prepare") != 0 {
+			t.Error("something was changed")
+		}
+		a.wantOp(a.connect("p4"), "ok", "")
+		a.refused("connection.switch", set{"exitId": y}, "NO_SAFE_EXIT", "no-dns")
+		if s := a.until("EXIT_ACTIVE"); *s.ActiveExitID == y || s.RequestedExitID != nil || a.mode("p4") != "strict" {
+			t.Errorf("exit %v, asked for %v, profile %s", *s.ActiveExitID, s.RequestedExitID, a.mode("p4"))
+		}
 	})
 }
 
@@ -325,6 +385,73 @@ func TestProfilesThatContradictThemselves(t *testing.T) {
 			t.Errorf("used by %v", u)
 		}
 		a.ask("profiles.remove", set{"profileId": c["profileId"]})
+	})
+}
+
+// Of all combinations only those below can be saved. Nothing else is stored, not
+// even in a weaker form.
+func TestEveryCombinationOfAProfile(t *testing.T) {
+	type combination struct {
+		route, dns, failure, preset string
+		lan, gateway                bool
+	}
+	both, all := []bool{false, true}, []string{"strict", "manual"}
+	allowed := map[combination]bool{}
+	add := func(route string, gateway bool, dns, failures, presets []string, lans []bool) {
+		for _, d := range dns {
+			for _, f := range failures {
+				for _, p := range presets {
+					for _, l := range lans {
+						allowed[combination{route, d, f, p, l, gateway}] = true
+					}
+				}
+			}
+		}
+	}
+	plain := []string{"none", "movie"}
+	add("LOCAL_FILTER", false, []string{"local-filter"}, []string{"manual"}, []string{"none"}, both)
+	add("DIRECT", false, []string{"tunnel", "local-filter"}, all, plain, both)
+	add("DIRECT", false, []string{"local-filter"}, []string{"strict"}, []string{"combined"}, []bool{false})
+	add("HOME_GATEWAY", true, []string{"gateway"}, all, plain, both)
+	add("GATEWAY_EXIT", true, []string{"gateway"}, all, plain, both)
+	add("GATEWAY_EXIT", true, []string{"gateway"}, []string{"strict"}, []string{"combined"}, []bool{false})
+
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		saved := 0
+		for _, route := range []string{"LOCAL_FILTER", "DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT"} {
+			for _, dns := range []string{"gateway", "local-filter", "tunnel"} {
+				for _, failure := range all {
+					for _, preset := range []string{"none", "movie", "combined"} {
+						for _, lan := range both {
+							for _, gateway := range both {
+								c := combination{route, dns, failure, preset, lan, gateway}
+								change := set{"routingMode": route, "dnsPolicy": dns, "failureMode": failure, "preset": preset, "lanAccess": lan}
+								if gateway {
+									change["gatewayId"] = "home"
+								}
+								p := profile("tried", change)
+								if !allowed[c] {
+									a.refused("profiles.save", set{"profile": p}, "PROFILE_UNSUPPORTED")
+									continue
+								}
+								got := a.ask("profiles.save", set{"profile": p})
+								saved++
+								for k, v := range change {
+									if got[k] != v {
+										t.Errorf("%+v: %s was saved as %v", c, k, got[k])
+									}
+								}
+								a.ask("profiles.remove", set{"profileId": "tried"})
+							}
+						}
+					}
+				}
+			}
+		}
+		if saved != len(allowed) || saved != 36 {
+			t.Errorf("%d of %d were saved", saved, len(allowed))
+		}
 	})
 }
 
@@ -587,6 +714,50 @@ func (w *world) serve(category, text string) {
 	}
 }
 
+func (a *app) category(name string) map[string]any {
+	a.w.t.Helper()
+	for _, c := range a.ask("filters.list", set{})["categories"].([]any) {
+		if c := c.(map[string]any); c["category"] == name {
+			return c
+		}
+	}
+	a.w.t.Fatalf("no category %s", name)
+	return nil
+}
+
+// A new computer that was never online has the lists of the package, with their
+// date. A category without a list says so and stays off.
+func TestFirstStartWithoutInternet(t *testing.T) {
+	in(t, func(w *world) {
+		w.lists = fstest.MapFS{}
+		if err := fs.WalkDir(lists.Files, ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && !strings.HasSuffix(p, "trackers.txt") {
+				b, _ := fs.ReadFile(lists.Files, p)
+				w.lists.(fstest.MapFS)[p] = &fstest.MapFile{Data: b}
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := w.ready(set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"})
+		c := a.category("ads")
+		if _, err := time.Parse("2006.01.02", c["version"].(string)); err != nil || c["listState"] != "bundled" || c["enabled"] != true || c["license"] == nil || c["hash"] == nil {
+			t.Errorf("the list of the package: %v", c)
+		}
+		for _, name := range []string{"trackers", "phishing", "malware"} {
+			if c := a.category(name); c["enabled"] != false || c["listState"] == "bundled" || len(c["availableSources"].([]any)) == 0 {
+				t.Errorf("%s: %v", name, c)
+			}
+			a.refused("filters.setCategory", set{"category": name, "enabled": true}, "CONFLICT", "LIST_NEEDED")
+		}
+		a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		if s := a.until("LOCAL_FILTERS"); !slices.Equal(s.FiltersActive, []string{"ads"}) {
+			t.Errorf("active %v", s.FiltersActive)
+		}
+	})
+}
+
 func TestListUpdates(t *testing.T) {
 	in(t, func(w *world) {
 		a := w.filtering()
@@ -598,8 +769,19 @@ func TestListUpdates(t *testing.T) {
 		if n := len(w.dirs("lists")); n != 0 {
 			t.Errorf("%d files of a failed download", n)
 		}
+		for _, why := range []string{filters.ReasonBroken, filters.ReasonIncomplete, filters.ReasonChecksum, filters.ReasonUntrusted} {
+			w.download = func(filters.Source, string) (*filters.List, error) { return nil, &filters.Error{Reason: why} }
+			a.wantOp(a.op(a.ask("filters.update", up)), "error", why)
+			c := a.category("ads")
+			if !w.dns.blocks("doubleclick.net") || c["enabled"] != true || c["listState"] != "bundled" || c["reasonCode"] != why {
+				t.Errorf("after %s: %v", why, c)
+			}
+		}
 		w.serve("ads", "fresh-ads.example")
 		a.wantOp(a.op(a.ask("filters.update", up)), "ok", "")
+		if c := a.category("ads"); c["listState"] != "downloaded" || c["reasonCode"] != nil {
+			t.Errorf("after the good one: %v", c)
+		}
 		if !w.dns.blocks("fresh-ads.example") || w.dns.blocks("doubleclick.net") {
 			t.Error("the new list is not in use")
 		}
