@@ -1,0 +1,250 @@
+name: cavevpn-lab
+
+services:
+  verifier:
+    build: .
+    container_name: cvpn-verifier
+    hostname: cvpn-verifier
+    stop_grace_period: 1s
+    command: bash /lab/scripts/verifier.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 0
+    volumes:
+      - labshared:/lab/shared
+    networks:
+      lab_inet:
+        ipv4_address: 10.77.99.10
+        ipv6_address: fd77:99::10
+
+  isp:
+    build: .
+    container_name: cvpn-isp
+    hostname: cvpn-isp
+    stop_grace_period: 1s
+    command: bash /lab/scripts/isp.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 0
+      net.ipv6.conf.all.forwarding: 1
+    volumes:
+      - labshared:/lab/shared
+    networks:
+      lab_lan:
+        ipv4_address: 10.77.10.254
+        ipv6_address: fd77:10::254
+      lab_wan:
+        ipv4_address: 10.77.20.254
+        ipv6_address: fd77:20::254
+      lab_inet:
+        ipv4_address: 10.77.99.254
+        ipv6_address: fd77:99::254
+
+  exit1:
+    build: .
+    container_name: cvpn-exit
+    hostname: cvpn-exit
+    stop_grace_period: 1s
+    command: bash /lab/scripts/exit.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    environment:
+      EXIT_NAME: exit1
+      EXIT_WAN_V4: 10.77.20.30
+      EXIT_WAN_V6: fd77:20::30
+      EXIT_INET_V4: 10.77.99.30
+      EXIT_INET_V6: fd77:99::30
+      EXIT_WG_V4: 10.77.200.1/24
+      EXIT_WG_V6: fd77:200::1/64
+      EXIT_WG_V4_IP: 10.77.200.1
+      EXIT_WG_V6_IP: fd77:200::1
+      EXIT_WG_V4_SUBNET: 10.77.200.0/24
+      EXIT_WG_V6_SUBNET: fd77:200::/64
+      CLIENT1_WG_V4: 10.77.200.2/32
+      CLIENT1_WG_V6: fd77:200::2/128
+      CLIENT2_WG_V4: 10.77.200.3/32
+      CLIENT2_WG_V6: fd77:200::3/128
+      GW_WG_V4: 10.77.200.10/32
+      GW_WG_V6: fd77:200::10/128
+      WG_PORT: "51820"
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 0
+      net.ipv6.conf.all.forwarding: 1
+    volumes:
+      - labshared:/lab/shared
+    depends_on:
+      - verifier
+      - isp
+    networks:
+      lab_wan:
+        ipv4_address: 10.77.20.30
+        ipv6_address: fd77:20::30
+      lab_inet:
+        ipv4_address: 10.77.99.30
+        ipv6_address: fd77:99::30
+
+  exit2:
+    build: .
+    container_name: cvpn-exit2
+    hostname: cvpn-exit2
+    stop_grace_period: 1s
+    command: bash /lab/scripts/exit.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    environment:
+      EXIT_NAME: exit2
+      EXIT_WAN_V4: 10.77.20.40
+      EXIT_WAN_V6: fd77:20::40
+      EXIT_INET_V4: 10.77.99.40
+      EXIT_INET_V6: fd77:99::40
+      EXIT_WG_V4: 10.77.201.1/24
+      EXIT_WG_V6: fd77:201::1/64
+      EXIT_WG_V4_IP: 10.77.201.1
+      EXIT_WG_V6_IP: fd77:201::1
+      EXIT_WG_V4_SUBNET: 10.77.201.0/24
+      EXIT_WG_V6_SUBNET: fd77:201::/64
+      CLIENT1_WG_V4: 10.77.201.2/32
+      CLIENT1_WG_V6: fd77:201::2/128
+      CLIENT2_WG_V4: 10.77.201.3/32
+      CLIENT2_WG_V6: fd77:201::3/128
+      GW_WG_V4: 10.77.201.10/32
+      GW_WG_V6: fd77:201::10/128
+      WG_PORT: "51821"
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 0
+      net.ipv6.conf.all.forwarding: 1
+    volumes:
+      - labshared:/lab/shared
+    depends_on:
+      - verifier
+      - isp
+    networks:
+      lab_wan:
+        ipv4_address: 10.77.20.40
+        ipv6_address: fd77:20::40
+      lab_inet:
+        ipv4_address: 10.77.99.40
+        ipv6_address: fd77:99::40
+
+  gateway:
+    build: .
+    container_name: cvpn-gateway
+    hostname: cvpn-gateway
+    stop_grace_period: 1s
+    command: bash /lab/scripts/gateway.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv6.conf.all.disable_ipv6: 0
+      net.ipv6.conf.all.forwarding: 1
+    volumes:
+      - labshared:/lab/shared
+    depends_on:
+      - isp
+      - exit1
+    networks:
+      lab_lan:
+        ipv4_address: 10.77.10.2
+        ipv6_address: fd77:10::2
+      lab_wan:
+        ipv4_address: 10.77.20.2
+        ipv6_address: fd77:20::2
+
+  client:
+    build: .
+    container_name: cvpn-client
+    hostname: cvpn-client
+    stop_grace_period: 1s
+    command: bash /lab/scripts/client.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    environment:
+      CLIENT_NAME: client1
+      CLIENT_WG_V4: 10.77.200.2/24
+      CLIENT_WG_V6: fd77:200::2/64
+      CLIENT_HOME_WG_V4: 10.77.100.2/24
+      CLIENT_HOME_WG_V6: fd77:100::2/64
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 0
+    volumes:
+      - labshared:/lab/shared
+    depends_on:
+      - isp
+      - exit1
+      - exit2
+      - gateway
+    networks:
+      lab_lan:
+        ipv4_address: 10.77.10.10
+        ipv6_address: fd77:10::10
+
+  client2:
+    build: .
+    container_name: cvpn-client2
+    hostname: cvpn-client2
+    stop_grace_period: 1s
+    command: bash /lab/scripts/client.sh
+    privileged: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    environment:
+      CLIENT_NAME: client2
+      CLIENT_WG_V4: 10.77.200.3/24
+      CLIENT_WG_V6: fd77:200::3/64
+      CLIENT_HOME_WG_V4: 10.77.100.3/24
+      CLIENT_HOME_WG_V6: fd77:100::3/64
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 0
+    volumes:
+      - labshared:/lab/shared
+    depends_on:
+      - isp
+      - exit1
+      - gateway
+    networks:
+      lab_lan:
+        ipv4_address: 10.77.10.11
+        ipv6_address: fd77:10::11
+
+networks:
+  lab_lan:
+    enable_ipv6: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    ipam:
+      config:
+        - subnet: 10.77.10.0/24
+        - subnet: fd77:10::/64
+  lab_wan:
+    enable_ipv6: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    ipam:
+      config:
+        - subnet: 10.77.20.0/24
+        - subnet: fd77:20::/64
+  lab_inet:
+    enable_ipv6: true
+    labels:
+      io.github.train-cell.cavevpn: "true"
+    ipam:
+      config:
+        - subnet: 10.77.99.0/24
+        - subnet: fd77:99::/64
+
+volumes:
+  labshared:
+    labels:
+      io.github.train-cell.cavevpn: "true"
