@@ -230,6 +230,7 @@ export const EXPLAINED: Texts = {
 /** What a computer, an exit or a rule lacks, by the names in "missing" and "requirements". */
 export const LACKING: Texts = {
   "administrator-rights": ["Η υπηρεσία δεν έχει δικαιώματα διαχειριστή", "Εγκατάστησε ξανά το Cave VPN.", "The service has no administrator rights", "Install Cave VPN again."],
+  "programs-that-only-administrators-can-change": ["Τα προγράμματα του Cave VPN βρίσκονται σε φάκελο που αλλάζουν και άλλοι εκτός από διαχειριστές", "Εγκατάστησέ το ξανά στον προτεινόμενο φάκελο.", "The programs of Cave VPN are in a folder that others than administrators can change", "Install it again in the suggested folder."],
   "kernel-wireguard": ["Ο πυρήνας του συστήματος δεν έχει WireGuard", "Ενημέρωσε το σύστημα.", "The kernel of the system has no WireGuard", "Update the system."],
   "kernel-nftables": ["Ο πυρήνας του συστήματος δεν έχει nftables", "Ενημέρωσε το σύστημα.", "The kernel of the system has no nftables", "Update the system."],
   "kernel-ipv6": ["Το IPv6 είναι κλειστό στο σύστημα", "", "IPv6 is turned off in the system", ""],
@@ -245,7 +246,6 @@ export const LACKING: Texts = {
   "pf-on-loopback": ["Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται", "Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf.", "The rules of macOS ignore traffic inside the computer, so local filters are not protected", "Remove \"set skip on lo0\" from /etc/pf.conf."],
   "secret-store": ["Το σύστημα δεν έχει χώρο όπου να φυλάσσονται με ασφάλεια τα κλειδιά", "Εγκατάστησε ξανά το Cave VPN.", "The system has no place where keys can be kept safely", "Install Cave VPN again."],
   "signed-wireguard-driver": ["Λείπει ο υπογεγραμμένος οδηγός του WireGuard", "Εγκατάστησε ξανά το Cave VPN.", "The signed WireGuard driver is missing", "Install Cave VPN again."],
-  "programs-that-only-administrators-can-change": ["Ο φάκελος του Cave VPN μπορεί να αλλάξει και από κάποιον που δεν είναι διαχειριστής, οπότε η υπηρεσία δεν ξεκινά προγράμματα από εκεί", "Εγκατάστησε ξανά το Cave VPN.", "Somebody who is no administrator can change the folder of Cave VPN, so the service starts no programs from it", "Install Cave VPN again."],
   "name-resolution-not-set-by-group-policy": ["Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή", "Ρώτησε τον διαχειριστή.", "Your organisation sets the DNS on this computer", "Ask the administrator."],
   "ipv4-route-to-exit": ["Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4", "Έλεγξε το δίκτυο.", "This network does not reach the exit over IPv4", "Check the network."],
   "ipv6-route-to-exit": ["Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv6", "Έλεγξε το δίκτυο ή διάλεξε έξοδο με διεύθυνση IPv4.", "This network does not reach the exit over IPv6", "Check the network, or choose an exit with an IPv4 address."],
