@@ -89,6 +89,7 @@ const (
 	ReasonPermission  = "PERMISSION_PENDING"
 	ReasonPath        = "GATEWAY_PATH_CHECK"
 	ReasonSilent      = "TUNNEL_SILENT"
+	ReasonTampered    = "GUARD_TAMPERED"
 )
 
 var checkReason = map[string]string{CheckTunnel: ReasonTunnel, CheckRoute: ReasonRoute, CheckBlock: ReasonBlock, CheckDNS: ReasonDNS, CheckV4: ReasonEgress, CheckV6: ReasonEgress}

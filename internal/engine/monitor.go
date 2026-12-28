@@ -303,7 +303,7 @@ func sameAllow(a, b platform.LANAllow) bool {
 // react answers to what happened on the system.
 func (e *Engine) react(evs []platform.Event, moved bool) {
 	c := &e.co
-	reason, asleep := "", false
+	reason, asleep, tampered := "", false, false
 	for _, ev := range evs {
 		switch ev.Kind {
 		case platform.EventNetworkChanged:
@@ -322,18 +322,27 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 		case platform.EventTunnelLost:
 			reason = orElse(reason, ReasonTunnel)
 		case platform.EventGuardTampered:
-			reason = orElse(reason, ReasonBlock)
+			tampered = true
 		}
+	}
+	if tampered && c.guard != nil && c.pauseEnd == 0 {
+		// The adapter has put it back already. For a moment it was not there, and
+		// somebody who looks later has to find that.
+		e.update(func(m *model) {
+			m.f.set(CheckBlock, proof{status: failed, reason: ReasonTampered, detail: ReasonTampered, wall: e.now(), at: e.mono(), ttl: localTTL})
+		})
 	}
 	switch {
 	case asleep:
 		// Nothing is known about the time in between.
 		e.update(func(m *model) { m.f.proofs = nil })
-	case reason == "" || c.want == nil || c.pauseEnd != 0:
-	case c.cur != nil:
+	case c.want == nil || c.pauseEnd != 0:
+	case c.cur != nil && (reason != "" || tampered):
 		e.recheck(reason, false)
-	case reason != ReasonBlock && !e.frozen():
+	case reason != "" && !e.frozen():
 		e.again()
+	case tampered:
+		c.nextCheck = e.mono() + 1
 	}
 	e.automate(evs, moved)
 }
