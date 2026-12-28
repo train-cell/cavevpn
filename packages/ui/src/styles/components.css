@@ -863,6 +863,14 @@
   font-weight: 500;
 }
 
+.cv-table .cv-table__note {
+  border-top: 0;
+}
+
+.cv-table .cv-table__note td {
+  padding-top: 0;
+}
+
 .cv-table [data-numeric] {
   text-align: right;
   font-variant-numeric: tabular-nums;
