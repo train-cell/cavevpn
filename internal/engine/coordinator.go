@@ -55,7 +55,11 @@ type coordinator struct {
 	nameless    bool          // it did not
 	dnsOwner    string        // whose names are in the resolver's memory
 
-	refused   bool // the gateway no longer offers what is wanted
+	refused bool     // the gateway no longer offers what is wanted
+	found   struct { // what the name of an exit led to when it was last looked up
+		name string
+		at   []netip.AddrPort
+	}
 	pathTries int
 
 	known   map[string]string // addresses of exits by name, as they are stored

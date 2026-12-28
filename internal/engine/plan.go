@@ -317,6 +317,9 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 		for _, a := range found[:min(len(found), 4)] {
 			out = append(out, netip.AddrPortFrom(a.Unmap(), uint16(port)))
 		}
+		if len(out) > 0 {
+			e.co.found.name, e.co.found.at = endpoint, slices.Clone(out)
+		}
 	}
 	if len(out) == 0 && ref != "" {
 		if b, err := e.o.Secrets.Get(ctx, ref); err == nil {
@@ -326,6 +329,12 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 				}
 			}
 		}
+	}
+	// An exit that never worked has no known address. The first attempt found
+	// one before the guard was up, and the next ones go on with it. Otherwise a
+	// silent exit would be called a missing network from the second attempt on.
+	if len(out) == 0 && e.co.found.name == endpoint {
+		out = slices.Clone(e.co.found.at)
 	}
 	if len(out) == 0 {
 		return nil, broken(ReasonOffline, "EXIT_NOT_FOUND")

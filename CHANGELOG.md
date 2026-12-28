@@ -53,7 +53,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - An exit, a blocked name or an exception that you remove is gone from the copies of the database too, not only from the database. The administrative record is never copied.
 - Behind an exit, a DNS provider with a wrong certificate is named as such. Before, the guard stopped the question that tells the reasons apart, and the app said that the provider does not answer.
 - While the connection is tried again, the exact reason stays visible next to the general one. It is forgotten when you choose another exit.
-- "Check now" starts the next attempt at once when the connection is waiting for it.
+- With strict protection, an exit that is known by its name and does not answer is no longer called a missing network after the first attempt.
+- "Check again" starts the next attempt at once when the connection is waiting for it.
 - Names work again at once when a DNS provider with false signatures is replaced by the true one, or when the clock of the computer is right again. Before, they were refused for up to a minute more.
 - Local filters notice at every check when the DNS provider is gone. Before, the resolver could conclude the answer from earlier ones, and the check passed.
 - "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
