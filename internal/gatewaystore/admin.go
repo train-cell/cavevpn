@@ -92,19 +92,18 @@ type Session struct {
 	CreatedAt   time.Time
 	ExpiresAt   time.Time // the earlier of idle and absolute end
 	ConfirmedAt time.Time // last time the password was given
-	csrf        []byte
+	seen, end   time.Time
 }
 
 // Fresh reports whether the password was given a short time ago.
 func (s Session) Fresh(now time.Time) bool { return now.Sub(s.ConfirmedAt) < ReauthWindow }
 
-// CSRF compares the token of a request with the one of the session.
-func (s Session) CSRF(token string) bool {
-	return subtle.ConstantTimeCompare(s.csrf, digest(token)) == 1
-}
+// ErrOtherScreen means that a request has the cookie of a session and not its
+// request token.
+var ErrOtherScreen = errors.New("the request token is not the one of the session")
 
 // StartSession signs a screen in. An empty login begins a new one.
-func (t *Tx) StartSession(token, csrf, role, login string) (Session, error) {
+func (t *Tx) StartSession(token, request, role, login string) (Session, error) {
 	a, err := t.Admin()
 	if err != nil {
 		return Session{}, err
@@ -112,20 +111,20 @@ func (t *Tx) StartSession(token, csrf, role, login string) (Session, error) {
 	if login == "" {
 		login = NewID("lo")
 	}
-	s := Session{Role: role, Login: login, CreatedAt: t.now, ExpiresAt: t.now.Add(SessionIdle), ConfirmedAt: t.now, csrf: digest(csrf)}
+	s := Session{Role: role, Login: login, CreatedAt: t.now, ExpiresAt: t.now.Add(SessionIdle), ConfirmedAt: t.now}
 	_, err = t.exec("INSERT INTO admin_sessions (token_hash, csrf_hash, admin_id, role, login, created_at, seen_at, expires_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		digest(token), digest(csrf), a.ID, role, login, t.now.UnixMilli(), t.now.UnixMilli(), t.now.Add(SessionMax).UnixMilli(), t.now.UnixMilli())
+		digest(token), digest(request), a.ID, role, login, t.now.UnixMilli(), t.now.UnixMilli(), t.now.Add(SessionMax).UnixMilli(), t.now.UnixMilli())
 	return s, err
 }
 
-// UseSession finds a session. With touch it also counts as activity. Reading
-// events in the background must not keep an abandoned screen signed in.
-func (t *Tx) UseSession(token string, touch bool) (Session, error) {
+// UseSession finds the session that both secrets of a request belong to.
+func (t *Tx) UseSession(token, request string) (Session, error) {
 	var s Session
+	var want []byte
 	var created, seen, expires, confirmed int64
 	id := digest(token)
 	if err := t.one("SELECT role, login, created_at, seen_at, expires_at, confirmed_at, csrf_hash FROM admin_sessions WHERE token_hash = ?", []any{id},
-		&s.Role, &s.Login, &created, &seen, &expires, &confirmed, &s.csrf); err != nil {
+		&s.Role, &s.Login, &created, &seen, &expires, &confirmed, &want); err != nil {
 		return s, err
 	}
 	s.CreatedAt, s.ConfirmedAt = fromMilli(created), fromMilli(confirmed)
@@ -133,19 +132,30 @@ func (t *Tx) UseSession(token string, touch bool) (Session, error) {
 	if !t.now.Before(idle) || !t.now.Before(fromMilli(expires)) {
 		return s, ErrNotFound // Clean removes the row
 	}
-	if touch {
-		if t.now.Sub(fromMilli(seen)) > touchInterval {
-			if _, err := t.exec("UPDATE admin_sessions SET seen_at = ? WHERE token_hash = ?", t.now.UnixMilli(), id); err != nil {
-				return s, err
-			}
-		}
-		idle = t.now.Add(SessionIdle)
+	if subtle.ConstantTimeCompare(want, digest(request)) != 1 {
+		return Session{}, ErrOtherScreen
 	}
-	s.ExpiresAt = idle
-	if end := fromMilli(expires); end.Before(idle) {
-		s.ExpiresAt = end
-	}
+	s.seen, s.end = fromMilli(seen), fromMilli(expires)
+	s.ExpiresAt = earlier(idle, s.end)
 	return s, nil
+}
+
+// Touch counts a request as activity of a person. Reading events in the
+// background must not keep an abandoned screen signed in.
+func (t *Tx) Touch(token string, s *Session) error {
+	s.ExpiresAt = earlier(t.now.Add(SessionIdle), s.end)
+	if t.now.Sub(s.seen) <= touchInterval {
+		return nil
+	}
+	_, err := t.exec("UPDATE admin_sessions SET seen_at = ? WHERE token_hash = ?", t.now.UnixMilli(), digest(token))
+	return err
+}
+
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // SignedIn reports whether a sign-in still has a session. Its token changes

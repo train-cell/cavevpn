@@ -73,7 +73,7 @@ export class DemoGateway {
       if (body?.["password"] !== WORD) return refused(403, "PERMISSION_DENIED", "password");
       this.passwordUntil = now + FRESH_MS;
       if (path === "/v1/session") this.record("session.started", new Date(now).toISOString());
-      return done({ role: "admin", expiresAt: new Date(now + 15 * 60_000).toISOString(), passwordUntil: new Date(this.passwordUntil).toISOString(), csrfToken: "example" } satisfies Api.Session, 201);
+      return done({ role: "admin", expiresAt: new Date(now + 15 * 60_000).toISOString(), passwordUntil: new Date(this.passwordUntil).toISOString(), csrfToken: "example" } satisfies Api.SignedIn, 201);
     }
     if (route === "DELETE /v1/session") return done({} satisfies Api.Empty);
     if (route === "GET /v1/devices") return done({ devices: this.devices, observedAt: new Date(now).toISOString() } satisfies Api.Devices);

@@ -39,6 +39,12 @@ export type Session = {
   role: string;
   expiresAt: string;
   passwordUntil: string;
+};
+
+export type SignedIn = {
+  role: string;
+  expiresAt: string;
+  passwordUntil: string;
   csrfToken: string;
 };
 

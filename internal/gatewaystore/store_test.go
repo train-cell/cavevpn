@@ -214,13 +214,18 @@ func TestSessionsEnd(t *testing.T) {
 	token := ""
 	start := func() {
 		token = NewID("tok")
-		do(t, s, func(tx *Tx) error { _, err := tx.StartSession(token, "csrf", "admin", ""); return err })
+		do(t, s, func(tx *Tx) error { _, err := tx.StartSession(token, "request", "admin", ""); return err })
 	}
 	use := func(touch bool) error {
 		return s.Do(bg, func(tx *Tx) error {
-			got, err := tx.UseSession(token, touch)
-			if err == nil && (!got.CSRF("csrf") || got.CSRF("other")) {
-				t.Error("request token")
+			for _, other := range []string{"", "other", token} {
+				if _, err := tx.UseSession(token, other); err == nil {
+					t.Errorf("the request token %q is accepted", other)
+				}
+			}
+			got, err := tx.UseSession(token, "request")
+			if err == nil && touch {
+				err = tx.Touch(token, &got)
 			}
 			return err
 		})
@@ -520,13 +525,19 @@ func BenchmarkSession(b *testing.B) {
 		if err := tx.SaveAdmin("h"); err != nil {
 			return err
 		}
-		_, err := tx.StartSession("tok", "csrf", "admin", "")
+		_, err := tx.StartSession("tok", "request", "admin", "")
 		return err
 	}); err != nil {
 		b.Fatal(err)
 	}
 	for b.Loop() {
-		if err := s.Do(bg, func(tx *Tx) error { _, err := tx.UseSession("tok", true); return err }); err != nil {
+		if err := s.Do(bg, func(tx *Tx) error {
+			ss, err := tx.UseSession("tok", "request")
+			if err != nil {
+				return err
+			}
+			return tx.Touch("tok", &ss)
+		}); err != nil {
 			b.Fatal(err)
 		}
 	}
