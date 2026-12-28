@@ -68,6 +68,7 @@ export class DemoAgent implements Bridge {
   private count = 100;
   private stored: boolean;
   private script: (() => void)[] = [];
+  private nextEnd: (() => void) | null = null;
   readonly gateway: DemoGateway;
   private approved = false;
   private bytes = { rx: 4_200_000, tx: 610_000 };
@@ -90,6 +91,7 @@ export class DemoAgent implements Bridge {
         ? null
         : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "Οικογένεια" };
     clock.every(5000, () => this.tick());
+    this.watchEnds();
   }
 
   // Bridge ---------------------------------------------------------------
@@ -193,6 +195,19 @@ export class DemoAgent implements Bridge {
   }
 
   // Behaviour --------------------------------------------------------------
+
+  /** Takes away what has ended and says so, as the service does. */
+  private watchEnds(): void {
+    this.nextEnd?.();
+    const now = this.clock.now();
+    const alive = ({ expiresAt }: { expiresAt: string | null }): boolean => expiresAt === null || Date.parse(expiresAt) > now;
+    const before = this.exceptions.length + this.rules.length;
+    this.exceptions = this.exceptions.filter(alive);
+    this.rules = this.rules.filter(alive);
+    const ends = [...this.exceptions, ...this.rules].flatMap(({ expiresAt }) => (expiresAt === null ? [] : [Date.parse(expiresAt)]));
+    this.nextEnd = ends.length ? this.clock.after(Math.min(...ends) - now, () => this.watchEnds()) : null;
+    if (this.exceptions.length + this.rules.length < before && this.link === "ready") this.emit("filters.changed", {});
+  }
 
   private tick(): void {
     if (this.link !== "ready" || this.snapshot.state !== "EXIT_ACTIVE") return;
@@ -365,6 +380,7 @@ export class DemoAgent implements Bridge {
       const now = this.clock.now();
       const item = { id: `ex-${++this.count}`, domain, includeSubdomains, categories, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + minutes * 60_000).toISOString() };
       this.exceptions = [...this.exceptions, item];
+      this.watchEnds();
       return item;
     },
     "exceptions.remove": ({ id }) => {
@@ -499,6 +515,7 @@ export class DemoAgent implements Bridge {
     },
     "policy.apply": ({ changeId }) => {
       this.changes.get(changeId)?.();
+      this.watchEnds();
       this.emit("policy.pending", { changeId, expiresAt: new Date(this.clock.now() + 60_000).toISOString(), remainingSeconds: 60 });
       this.emit("profiles.changed", {});
       this.emit("filters.changed", {});

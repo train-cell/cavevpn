@@ -32,6 +32,40 @@ test.describe("filters", () => {
     await expect(cave.page.getByRole("rowheader", { name: "ads.example.org" })).toBeVisible();
   });
 
+  test("an exception that ends leaves the page by itself, and so does the answer it gave", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
+    const answer = cave.page.getByTestId("why-answer");
+    await section.getByLabel("Domain").fill("ads.example.org");
+    await section.getByRole("button", { name: "Check" }).click();
+    await answer.getByRole("button", { name: "Temporary exception" }).click();
+    await cave.page.getByRole("dialog").getByRole("button", { name: "Add exception" }).click();
+    await expect(answer).toContainText("One of your exceptions applies");
+    const added = await cave.sent();
+    const { minutes } = added.at(-1)!.payload as { minutes: number };
+    const row = cave.page.getByRole("row").filter({ hasText: "ads.example.org" });
+
+    await cave.advance(minutes * 60_000 - 1000);
+    await expect(row).toContainText("Ends");
+    await expect(answer).toContainText("Allowed");
+    await cave.advance(1000);
+    await expect(row).toHaveCount(0);
+    await expect(answer).toContainText("Blocked");
+    await expect(answer).not.toContainText("One of your exceptions applies");
+    expect(await cave.sent()).toEqual(added);
+  });
+
+  test("an exception reads as ended at its very second, also when the service is silent", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const row = cave.page.getByRole("row").filter({ hasText: "cdn.example.org" });
+    await cave.advance(3_000_000 - 1000);
+    await expect(row).toContainText("Ends");
+    await cave.link("unreachable");
+    await cave.advance(1000);
+    await expect(row).toContainText("Ended");
+    await expect(row).not.toContainText("Ends");
+  });
+
   test("names what was wrong with a domain and asks nobody", async ({ cave }) => {
     await cave.open({ lang: "en" }, "filters");
     const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
@@ -122,6 +156,29 @@ test.describe("changes with a preview", () => {
       agent["rules"] = agent["rules"].map((rule) => (rule.builtin ? rule : { ...rule, inactiveReason: "RULE_OTHER_NETWORK" }));
     });
     await cave.show("CHECKING");
+    await expect(office).toContainText("Not in force now");
+    await expect(office).not.toContainText("Allow");
+  });
+
+  test("a rule of your own that ends leaves the page by itself", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    const office = cave.page.getByRole("row").filter({ hasText: "192.168.1.40" });
+    await cave.advance(3 * 3_600_000 - 1000);
+    await expect(office).toContainText("Allow");
+    await cave.advance(1000);
+    await expect(office).toHaveCount(0);
+    await expect(cave.page.getByRole("main")).toContainText("You have not added a rule.");
+    expect(await cave.commands()).toEqual([]);
+  });
+
+  test("a rule that has ended never reads as open, also when the service is silent", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    const office = cave.page.getByRole("row").filter({ hasText: "192.168.1.40" });
+    await cave.advance(3 * 3_600_000 - 1000);
+    await cave.link("unreachable");
+    await expect(office).toContainText("Allow");
+    await cave.advance(1000);
+    await expect(office).toContainText("Ended");
     await expect(office).toContainText("Not in force now");
     await expect(office).not.toContainText("Allow");
   });
