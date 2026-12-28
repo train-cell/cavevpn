@@ -92,9 +92,9 @@ func question(code string) (invite.Ask, []byte, error) {
 	return q, b, err
 }
 
-func answerTo(q invite.Ask, b []byte) (invite.Answer, bool) {
-	var a invite.Answer
-	return a, invite.ParseInside(b, &a) == nil && a.SchemaVersion == 1 && a.ID == q.ID
+func answerTo(q invite.Ask, i invite.Invite, b []byte) (invite.Answer, bool) {
+	a, err := invite.Open(b, i.ChannelKey, q, i.Addresses)
+	return a, err == nil
 }
 
 // knock asks the gateway through a tunnel of its own. It tries the addresses
@@ -160,7 +160,7 @@ func knockAt(ctx context.Context, private []byte, i invite.Invite, at netip.Addr
 			select {
 			case p := <-w.in:
 				if b, ok := payload(p, i.Confirm, from); ok {
-					if a, ok := answerTo(q, b); ok {
+					if a, ok := answerTo(q, i, b); ok {
 						return a, nil
 					}
 				}
@@ -234,13 +234,13 @@ func payload(p []byte, from, to netip.AddrPort) ([]byte, bool) {
 
 // through asks over the tunnel the system has open already. A second tunnel
 // with the same key would take the session away from it.
-func through(ctx context.Context, at netip.AddrPort, code string) (invite.Answer, error) {
-	c, err := (&net.Dialer{}).DialContext(ctx, "udp", at.String())
+func through(ctx context.Context, i invite.Invite) (invite.Answer, error) {
+	c, err := (&net.Dialer{}).DialContext(ctx, "udp", i.Confirm.String())
 	if err != nil {
 		return invite.Answer{}, errSilent
 	}
 	defer c.Close()
-	q, body, err := question(code)
+	q, body, err := question("")
 	if err != nil {
 		return invite.Answer{}, err
 	}
@@ -255,7 +255,7 @@ func through(ctx context.Context, at netip.AddrPort, code string) (invite.Answer
 			if err != nil {
 				break
 			}
-			if a, ok := answerTo(q, b[:n]); ok {
+			if a, ok := answerTo(q, i, b[:n]); ok {
 				return a, nil
 			}
 		}
