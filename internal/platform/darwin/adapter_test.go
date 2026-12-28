@@ -296,6 +296,29 @@ func TestNoTunnelWithoutAGuard(t *testing.T) {
 	}
 }
 
+// Every change is on record before it is made, whatever fails afterwards.
+func TestRecordedBeforeItHappens(t *testing.T) {
+	for failing, want := range map[string][]string{
+		"-f -":            {resGuard},
+		"ifconfig":        {resGuard, resLink, resDNS},
+		"route -n add":    {resGuard, resLink, resDNS},
+		"scutil ":         {resGuard, resLink, resDNS},
+		"nothing at all!": {resGuard, resLink, resDNS},
+	} {
+		m, j, ctx := newMac(), journal{}, context.Background()
+		m.failOn = failing
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		if err := a.Guard(ctx, testPlan(), j); err == nil {
+			_ = a.Activate(ctx, testPlan(), j)
+		}
+		for _, id := range want {
+			if _, ok := j[id]; !ok {
+				t.Errorf("%q failed: %s is not in the journal: %v", failing, id, j)
+			}
+		}
+	}
+}
+
 func TestVerifyLooksAtTraffic(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)
