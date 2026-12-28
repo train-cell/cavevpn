@@ -57,6 +57,11 @@ func (e *Engine) ownProfile(c *call, id string) (*storage.Profile, *agentapi.Err
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.m.profiles[id]
+	if locked(p) { // everybody uses it with exits of their own
+		own := *p
+		own.Owner = c.who.UID
+		return &own, nil
+	}
 	if p == nil || !mine(p.Owner, c.who) {
 		return nil, refuse("NOT_FOUND")
 	}
@@ -178,7 +183,7 @@ func (e *Engine) profilesList(c *call) (any, *agentapi.Error) {
 	defer e.mu.Unlock()
 	var all []*storage.Profile
 	for _, p := range e.m.profiles {
-		if mine(p.Owner, c.who) {
+		if locked(p) || mine(p.Owner, c.who) {
 			all = append(all, p)
 		}
 	}
@@ -209,37 +214,50 @@ func (e *Engine) favoritesSet(c *call) (*change, *agentapi.Error) {
 
 var profileID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
-// checkProfile names the first field that does not fit. A profile that
-// contradicts itself is never stored, so nothing has to be weakened later.
+// contradiction names two settings that cannot be true together. Such a profile
+// is never stored, so nothing has to be weakened later.
+func contradiction(p *contracts.Profile) (field, rule string) {
+	gateway := p.RoutingMode == ModeHome || p.RoutingMode == ModeHomeExit
+	switch {
+	case p.RoutingMode == profileFilters && p.FailureMode == "strict":
+		return "failureMode", "STRICT_NEEDS_TUNNEL"
+	case p.RoutingMode == profileFilters && p.DNSPolicy != "local-filter", p.RoutingMode == ModeDirect && p.DNSPolicy == "gateway", gateway && p.DNSPolicy != "gateway":
+		return "dnsPolicy", "DNS_DOES_NOT_FIT_ROUTE"
+	case p.RoutingMode == profileFilters && p.Preset != "none":
+		return "preset", "PRESET_NEEDS_TUNNEL"
+	case p.RoutingMode == ModeHome && p.Preset == "combined":
+		return "preset", "COMBINED_NEEDS_EXIT"
+	case gateway && val(p.GatewayID) == "":
+		return "gatewayId", "GATEWAY_MISSING"
+	case !gateway && val(p.GatewayID) != "":
+		return "gatewayId", "GATEWAY_DOES_NOT_FIT_ROUTE"
+	case p.Preset == "combined" && p.FailureMode != "strict":
+		return "failureMode", "COMBINED_IS_STRICT"
+	case p.Preset == "combined" && p.LanAccess:
+		return "lanAccess", "COMBINED_HAS_NO_LAN"
+	case p.Preset == "combined" && p.RoutingMode == ModeDirect && p.DNSPolicy != "local-filter":
+		return "dnsPolicy", "COMBINED_NEEDS_FILTERS"
+	}
+	return "", ""
+}
+
+// checkProfile names the first field that does not fit.
 func (e *Engine) checkProfile(p *contracts.Profile, who agentapi.Caller) *agentapi.Error {
 	bad := func(field, rule string) *agentapi.Error {
 		return refuseWith("PROFILE_UNSUPPORTED", map[string]any{"field": field, "rule": rule, "missing": []string{rule}})
 	}
 	p.DisplayName = exits.CleanLabel(p.DisplayName)
-	gateway := p.RoutingMode == ModeHome || p.RoutingMode == ModeHomeExit
 	switch {
+	case p.Managed != nil && *p.Managed || p.ProfileID == managedID:
+		return refuse(ReasonManaged)
 	case p.DisplayName == "" || !profileID.MatchString(p.ProfileID):
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "displayName"})
-	case p.Managed != nil && *p.Managed:
-		return refuse("POLICY_MANAGED")
-	case p.RoutingMode == profileFilters && p.FailureMode == "strict":
-		return bad("failureMode", "STRICT_NEEDS_TUNNEL")
-	case p.RoutingMode == profileFilters && p.DNSPolicy != "local-filter", p.RoutingMode == ModeDirect && p.DNSPolicy == "gateway", gateway && p.DNSPolicy != "gateway":
-		return bad("dnsPolicy", "DNS_DOES_NOT_FIT_ROUTE")
-	case p.RoutingMode == profileFilters && p.Preset != "none":
-		return bad("preset", "PRESET_NEEDS_TUNNEL")
-	case p.RoutingMode == ModeHome && p.Preset == "combined":
-		return bad("preset", "COMBINED_NEEDS_EXIT")
-	case gateway && val(p.GatewayID) == "":
-		return bad("gatewayId", "GATEWAY_MISSING")
-	case !gateway && val(p.GatewayID) != "":
-		return bad("gatewayId", "GATEWAY_DOES_NOT_FIT_ROUTE")
-	case p.Preset == "combined" && p.FailureMode != "strict":
-		return bad("failureMode", "COMBINED_IS_STRICT")
-	case p.Preset == "combined" && p.LanAccess:
-		return bad("lanAccess", "COMBINED_HAS_NO_LAN")
-	case p.Preset == "combined" && p.RoutingMode == ModeDirect && p.DNSPolicy != "local-filter":
-		return bad("dnsPolicy", "COMBINED_NEEDS_FILTERS")
+	}
+	if field, rule := contradiction(p); field != "" {
+		return bad(field, rule)
+	}
+	if field := e.below(*p, false); field != "" {
+		return tooLow(field)
 	}
 	if p.AllowedExitIDs == nil {
 		p.AllowedExitIDs = []string{}
@@ -329,6 +347,9 @@ func (e *Engine) profilesClone(c *call) (*change, *agentapi.Error) {
 	if p.DisplayName == "" {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "displayName"})
 	}
+	if field := e.below(p.Profile, false); field != "" {
+		return nil, tooLow(field)
+	}
 	return e.putProfile(p), nil
 }
 
@@ -345,10 +366,10 @@ func (e *Engine) profilesRemove(c *call) (*change, *agentapi.Error) {
 	busy := e.m.usesProfile(req.ProfileID)
 	e.mu.Unlock()
 	switch {
+	case locked(p):
+		return nil, refuse(ReasonManaged)
 	case busy:
 		return nil, because("CONFLICT", "PROFILE_IN_USE")
-	case p.Managed != nil && *p.Managed:
-		return nil, refuse("POLICY_MANAGED")
 	}
 	return &change{bump: true, events: []string{"profiles.changed", "exits.changed"}, audit: "profile-removed",
 		db: func(tx *storage.Tx) { tx.DeleteProfile(req.ProfileID) }, apply: func(m *model) { delete(m.profiles, req.ProfileID) }}, nil

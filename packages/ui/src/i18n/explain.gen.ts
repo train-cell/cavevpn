@@ -105,6 +105,8 @@ export const EXPLAINED: Texts = {
   UNKNOWN_COMMAND: ["Η υπηρεσία δεν γνωρίζει αυτή την εντολή", "", "The service does not know this command", ""],
   GUARD_ACTIVE: ["Όσο ισχύει η προστασία, οι άλλες έξοδοι δεν είναι προσβάσιμες", "Αποσυνδέσου για να τις συγκρίνεις.", "While protection is active, other exits cannot be reached", "Disconnect to compare them."],
   TOO_SOON: ["Η τελευταία μέτρηση έγινε πριν από λίγο", "Περίμενε λίγο.", "The last measurement was a moment ago", "Wait a little."],
+  MANAGED_PROFILE_INVALID: ["Αυτό δεν είναι προφίλ διαχειριστή που μπορεί να ισχύσει", "Δεν άλλαξε τίποτα. Διόρθωσε το πεδίο που αναφέρεται.", "This is not a managed profile that can work", "Nothing was changed. Correct the field that is named."],
+  MANAGED_PROFILE_DAMAGED: ["Το προφίλ του διαχειριστή δεν διαβάζεται, οπότε η υπηρεσία δεν ξεκινά", "Ο διαχειριστής μπορεί να το βάλει ξανά με cavevpn-agent manage ή να το αφαιρέσει με cavevpn-agent unmanage.", "The managed profile cannot be read, so the service does not start", "The administrator can put it in place again with cavevpn-agent manage, or take it away with cavevpn-agent unmanage."],
   MODEL_OFF: ["Δεν έχεις ορίσει μοντέλο σε αυτόν τον υπολογιστή", "Οι κανόνες απαντούν και χωρίς αυτό.", "You did not set a model on this computer", "The rules answer without one."],
   MODEL_UNREACHABLE: ["Το μοντέλο δεν απάντησε", "Έλεγξε ότι λειτουργεί και ότι η διεύθυνση και το όνομα είναι σωστά.", "The model did not answer", "Check that it runs and that the address and the name are right."],
   MODEL_TOO_SLOW: ["Το μοντέλο άργησε πάρα πολύ", "Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο.", "The model took too long", "Try again, or choose a smaller model."],

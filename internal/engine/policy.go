@@ -252,7 +252,7 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	defer e.mu.Unlock()
 	var old contracts.Profile
 	if o := e.m.profiles[n.ProfileID]; o != nil {
-		if !mine(o.Owner, c.who) {
+		if !mine(o.Owner, c.who) { // the one of the administrator was refused above
 			return refuse("NOT_FOUND")
 		}
 		if o.Revision != n.Revision {
@@ -354,6 +354,8 @@ func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRe
 		return refuseWith("PROFILE_UNSUPPORTED", map[string]any{"field": "rule.action", "missing": []string{"block-rule"}})
 	case !ok:
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "rule.destination", "rule": "NOT_LOCAL"})
+	case e.lanClosed():
+		return tooLow("lanAccess")
 	case r.Network == "":
 		return because("CONFLICT", "NETWORK_NOT_KNOWN")
 	case in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > maxException):
@@ -784,6 +786,9 @@ func (e *Engine) rules() []contracts.ServiceStatusResponseRulesItem {
 		if r, ok := readRule(l); ok {
 			it := contracts.ServiceStatusResponseRulesItem{RuleID: l.ID, Source: "this-device", Destination: r.Destination.String(), Service: r.Service, Action: "allow", Reason: r.Reason,
 				NetworkID: opt(r.Network), InactiveReason: opt(r.inactive(e.m.network.ID))}
+			if e.lanClosed() {
+				it.InactiveReason = ptr(ReasonManaged)
+			}
 			if r.Service == "custom-port" {
 				it.Service = fmt.Sprintf("%s/%d", r.Protocol, r.Port)
 			}
