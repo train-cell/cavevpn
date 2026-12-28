@@ -362,4 +362,46 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `HISTORY_OFF` | Το ιστορικό είναι κλειστό, οπότε δεν αποθηκεύεται τίποτα. | History is off, so nothing is stored. |
 | `HISTORY_UNUSABLE` | Το αρχείο του ιστορικού δεν διαβάζεται. Καθάρισε το ιστορικό. | The history file cannot be used. Clear the history. |
 
+### What the computer lacks
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `administrator-rights` | Η υπηρεσία δεν έχει δικαιώματα διαχειριστή. Εγκατάστησε ξανά το Cave VPN. | The service has no administrator rights. Install Cave VPN again. |
+| `kernel-wireguard` | Ο πυρήνας του συστήματος δεν έχει WireGuard. Ενημέρωσε το σύστημα. | The kernel of the system has no WireGuard. Update the system. |
+| `kernel-nftables` | Ο πυρήνας του συστήματος δεν έχει nftables. Ενημέρωσε το σύστημα. | The kernel of the system has no nftables. Update the system. |
+| `kernel-ipv6` | Το IPv6 είναι κλειστό στο σύστημα. | IPv6 is turned off in the system. |
+| `cavevpn-guard.service` | Δεν είναι ενεργή η υπηρεσία που κλείνει το δίκτυο όσο ξεκινά ο υπολογιστής. Εγκατάστησε ξανά το Cave VPN ή διάλεξε προφίλ χωρίς αυστηρή προστασία. | The service that closes the network while the computer starts is not enabled. Install Cave VPN again, or choose a profile without strict protection. |
+| `guard-before-network` | Το macOS δεν μπορεί να κλείσει το δίκτυο πριν ανοίξει, οπότε εδώ δεν υπάρχει αυστηρή προστασία. Διάλεξε προφίλ χωρίς αυστηρή προστασία. | macOS cannot close the network before it opens, so there is no strict protection here. Choose a profile without strict protection. |
+| `cavevpn-dns-account` | Λείπει ο λογαριασμός συστήματος για το τοπικό DNS. Εγκατάστησε ξανά το Cave VPN. | The system account for local DNS is missing. Install Cave VPN again. |
+| `_cavevpndns-account` | Λείπει ο λογαριασμός συστήματος για το τοπικό DNS. Εγκατάστησε ξανά το Cave VPN. | The system account for local DNS is missing. Install Cave VPN again. |
+| `systemd-resolved` | Δεν λειτουργεί το systemd-resolved, που αλλάζει το DNS με ασφάλεια. Ενεργοποίησέ το. | systemd-resolved, which changes DNS safely, is not running. Turn it on. |
+| `resolv.conf-managed-by-systemd-resolved` | Άλλο πρόγραμμα γράφει το DNS στο /etc/resolv.conf. Άφησε το systemd-resolved να διαχειρίζεται το αρχείο. | Another program writes the DNS in /etc/resolv.conf. Let systemd-resolved manage the file. |
+| `networkmanager-managed-link` | Το NetworkManager δεν δέχτηκε τη σήραγγα και δεν υπάρχει άλλος τρόπος να οριστεί το DNS. Ενεργοποίησε το systemd-resolved. | NetworkManager did not accept the tunnel, and there is no other way to set the DNS. Turn on systemd-resolved. |
+| `packet-filter` | Το τείχος προστασίας του macOS δεν απαντά. Κάνε επανεκκίνηση του Mac. | The firewall of macOS does not answer. Restart the Mac. |
+| `pf-anchor-com.apple` | Οι κανόνες του macOS άλλαξαν και αγνοούν τους δικούς μας. Επανέφερε το αρχικό /etc/pf.conf. | The rules of macOS were changed and ignore ours. Restore the original /etc/pf.conf. |
+| `pf-on-loopback` | Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται. Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf. | The rules of macOS ignore traffic inside the computer, so local filters are not protected. Remove "set skip on lo0" from /etc/pf.conf. |
+| `signed-wireguard-driver` | Λείπει ο υπογεγραμμένος οδηγός του WireGuard. Εγκατάστησε ξανά το Cave VPN. | The signed WireGuard driver is missing. Install Cave VPN again. |
+| `name-resolution-not-set-by-group-policy` | Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή. Ρώτησε τον διαχειριστή. | Your organisation sets the DNS on this computer. Ask the administrator. |
+| `ipv4-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4. Έλεγξε το δίκτυο. | This network does not reach the exit over IPv4. Check the network. |
+| `ipv6-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv6. Έλεγξε το δίκτυο ή διάλεξε έξοδο με διεύθυνση IPv4. | This network does not reach the exit over IPv6. Check the network, or choose an exit with an IPv4 address. |
+| `wireguard` | Εδώ δεν μπορεί να ανοίξει σήραγγα WireGuard. | No WireGuard tunnel can be opened here. |
+| `dns` | Εδώ δεν μπορεί να αλλάξει το DNS. | The DNS cannot be changed here. |
+| `strict-killswitch` | Εδώ δεν υπάρχει αυστηρή προστασία. Διάλεξε προφίλ χωρίς αυτήν. | There is no strict protection here. Choose a profile without it. |
+| `hold-until-verified` | Εδώ δεν μπορεί να ελεγχθεί η έξοδος πριν τη χρησιμοποιήσουν οι εφαρμογές. Διάλεξε προφίλ που δεν το ζητά. | An exit cannot be checked here before applications use it. Choose a profile that does not ask for it. |
+| `local-filters` | Εδώ δεν λειτουργούν τα τοπικά φίλτρα. | Local filters do not work here. |
+
+### What an exit or a rule lacks
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `dns-provider` | Δεν έχεις διαλέξει πάροχο DNS για τα τοπικά φίλτρα. Διάλεξε έναν στα φίλτρα. | No DNS provider is chosen for local filters. Choose one under filters. |
+| `exit-ip-verifier` | Δεν έχει οριστεί υπηρεσία που επιβεβαιώνει τη δημόσια διεύθυνση. Όρισέ την στις ρυθμίσεις. | No service that confirms the public address is set. Set one in the settings. |
+| `gateway` | Κανόνες για άλλες συσκευές εφαρμόζει μόνο η οικιακή πύλη. Όρισέ τους στην πύλη. | Only the home gateway applies rules for other devices. Set them on the gateway. |
+| `block-rule` | Ό,τι δεν περνά από το VPN κόβεται ήδη, οπότε εδώ γίνονται μόνο εξαιρέσεις. | Everything outside the VPN is stopped already, so only exceptions can be made here. |
+| `not-allowed` | Το προφίλ δεν επιτρέπει αυτή την έξοδο. Διάλεξε άλλη ή άλλαξε το προφίλ. | The profile does not allow this exit. Choose another one, or change the profile. |
+| `disabled` | Η έξοδος είναι απενεργοποιημένη. Διάλεξε άλλη. | The exit is disabled. Choose another one. |
+| `expired` | Η έξοδος έχει λήξει. Ζήτησε καινούριο αρχείο από τον διαχειριστή της. | The exit has expired. Ask whoever runs it for a new file. |
+| `no-dns` | Η έξοδος δεν δίνει δικό της DNS. Διάλεξε άλλη ή προφίλ με τοπικά φίλτρα. | The exit brings no DNS of its own. Choose another one, or a profile with local filters. |
+| `no-expected-ip` | Για αυτή την έξοδο δεν έχει οριστεί ποια δημόσια διεύθυνση περιμένουμε. Επιβεβαίωσέ την μία φορά. | No public address is known that this exit should have. Confirm it once. |
+
 <!-- reason codes: end -->

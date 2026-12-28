@@ -3,6 +3,8 @@
 // in docs/ipc.md is made from them, so an app can use the same words.
 package explain
 
+import "slices"
+
 // Text is one explanation. Do is empty when there is nothing to do.
 type Text struct{ What, Do string }
 
@@ -56,11 +58,11 @@ func For(code, lang string) Text {
 func Has(code string) bool { _, ok := index[code]; return ok }
 
 // All returns every entry in the order of the documentation.
-func All() []Entry { return table }
+func All() []Entry { return slices.Concat(table, lacking) }
 
 var index = func() map[string]Entry {
-	m := make(map[string]Entry, len(table))
-	for _, e := range table {
+	m := make(map[string]Entry, len(table)+len(lacking))
+	for _, e := range All() {
 		m[e.Code] = e
 	}
 	return m

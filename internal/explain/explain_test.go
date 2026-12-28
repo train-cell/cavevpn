@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/train-cell/cavevpn/internal/platform/darwin"
+	"github.com/train-cell/cavevpn/internal/platform/linux"
 )
 
 func TestTexts(t *testing.T) {
@@ -80,6 +83,50 @@ func TestNoCodeWithoutText(t *testing.T) {
 	}
 	if n < 250 {
 		t.Errorf("only %d codes found", n)
+	}
+}
+
+// Everything that can be missing has a text too, or a person reads the name of a
+// thing and nothing else.
+func TestNothingMissingWithoutText(t *testing.T) {
+	line := regexp.MustCompile(`\bmissing\(|"missing":|[mM]issing\w* += |\b(?:miss|noV6|noDNS|tunnel) = |need (?::= \[\]string|= append)|^\s+(?:NotAllowed|Disabled|Expired|NoDNS|NoExpectedIP) += `)
+	name := regexp.MustCompile(`"([a-z_][a-z0-9_.-]*[a-z0-9])"`)
+	// Words from the same lines that name something else.
+	skip := regexp.MustCompile(`^(missing|field|rule|rule\.source|rule\.action)$`)
+	found := map[string]bool{}
+	for _, pattern := range []string{"../engine/*.go", "../exits/*.go", "../platform/linux/*.go", "../platform/darwin/*.go", "../platform/windows/*.go"} {
+		files, _ := filepath.Glob(pattern)
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range strings.Split(string(b), "\n") {
+				if !line.MatchString(l) {
+					continue
+				}
+				for _, m := range name.FindAllStringSubmatch(l, -1) {
+					if !skip.MatchString(m[1]) {
+						found[m[1]] = true
+						if !Has(m[1]) {
+							t.Errorf("%s in %s has no text", m[1], f)
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, a := range []string{linux.DNSAccount, darwin.DNSAccount} {
+		found[a+"-account"] = true
+	}
+	found[linux.GuardUnit] = true
+	for _, e := range lacking {
+		if !found[e.Code] {
+			t.Errorf("nothing sends %s", e.Code)
+		}
 	}
 }
 
