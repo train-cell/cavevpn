@@ -41,6 +41,10 @@ var ownAccounts = []Account{AccountAgent, AccountDNS}
 const (
 	CounterGuard = "guard_drops"
 	CounterDNS   = "dns_drops"
+	// CounterArrival counts what was refused on its way in. It is kept apart,
+	// because others decide how much of it there is: an adapter that looks for
+	// its own test packet in CounterGuard must not find somebody else's.
+	CounterArrival = "arrival_drops"
 )
 
 // Rule is one named decision about outgoing packets. A zero field matches
@@ -82,6 +86,12 @@ type Guard struct {
 	// inside, a packet that left with such an address would show the provider
 	// what the tunnel looks like. This comes before every rule.
 	Protect []netip.Addr
+	// AnswersOnly is true when nothing may start a connection through the tunnel
+	// towards this side. An exit is somebody else's computer, or one that can be
+	// broken into, and a program that listens on every address would answer it.
+	// It covers what lies behind this computer too: containers, virtual machines
+	// and the local network. It depends on no setting of the profile.
+	AnswersOnly bool
 }
 
 // Empty is true when there is nothing to install.
@@ -107,8 +117,8 @@ var (
 // Essentials are the few packets a computer needs to stay on its network. They
 // are the whole exception list of the guard that runs before the agent starts.
 //
-// Path MTU discovery needs no rule: those messages arrive, and the guard only
-// decides about what leaves. Echo and every other ICMP type stay blocked.
+// Path MTU discovery needs no rule here: those messages arrive, and DecideArrival
+// lets them in. Echo and every other ICMP type stay blocked.
 func Essentials() []Rule {
 	return []Rule{
 		{Name: "loopback", Reason: "The computer talks to itself.", Accept: true, Link: LinkLoopback},
@@ -129,7 +139,7 @@ func Essentials() []Rule {
 
 // BootGuard blocks everything except what the computer needs to join its
 // network. It names no server, because it is stored on disk.
-func BootGuard() Guard { return Guard{Rules: Essentials(), Block: true} }
+func BootGuard() Guard { return Guard{Rules: Essentials(), Block: true, AnswersOnly: true} }
 
 // BuildGuard turns a checked plan into rules. alsoTransport lists tunnel
 // endpoints that stay reachable for the tunnel socket during a switch, so the
@@ -139,7 +149,9 @@ func BuildGuard(p platform.Plan, now time.Time, alsoTransport ...netip.AddrPort)
 	if !full && !p.DNS.Manage {
 		return Guard{}
 	}
-	g := Guard{Block: full}
+	// Also without a tunnel in the plan: the last one is still there until the
+	// adapter has removed it.
+	g := Guard{Block: full, AnswersOnly: true}
 	if p.Hold {
 		g.Rules = append(g.Rules, heldResolver(p)...)
 	}
@@ -318,6 +330,44 @@ func (g Guard) Decide(pk Packet, now time.Time) (accept bool, rule string) {
 		}
 	}
 	return !g.Block, "default"
+}
+
+// Messages about a packet that did not get through. Path MTU discovery needs
+// "fragmentation needed" (part of type 3) and "packet too big" (2). The others
+// tell a program at once what it would only learn by waiting. Redirects are left
+// out: an exit has no say in where packets go.
+var (
+	ErrorsV4 = []uint8{3, 11, 12}
+	ErrorsV6 = []uint8{1, 2, 3, 4}
+)
+
+// Arrival describes one packet that comes in, for DecideArrival.
+type Arrival struct {
+	Link     Link
+	Local    netip.Addr // where it wants to go
+	Protocol string     // "udp", "tcp", "icmp", "icmpv6" or another name
+	ICMPType uint8
+	// Answer means that the packet belongs to a connection that was started on
+	// this side, by this computer or by something behind it.
+	Answer bool
+	// About means that the packet quotes one of such a connection.
+	About bool
+}
+
+// DecideArrival is the other half of Decide: what may come in.
+func (g Guard) DecideArrival(a Arrival) (accept bool, rule string) {
+	switch {
+	case a.Link == LinkOutside && slices.Contains(g.Protect, a.Local):
+		return false, "tunnel-address"
+	case a.Link != LinkTunnel || !g.AnswersOnly:
+		return true, "default"
+	case a.Answer:
+		return true, "answers"
+	case a.About && (a.Protocol == "icmp" && slices.Contains(ErrorsV4, a.ICMPType) ||
+		a.Protocol == "icmpv6" && slices.Contains(ErrorsV6, a.ICMPType)):
+		return true, "errors"
+	}
+	return false, "unasked"
 }
 
 func (r Rule) matches(pk Packet, now time.Time) bool {
