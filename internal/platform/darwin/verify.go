@@ -65,7 +65,7 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 		return finding("fail", reasonGuardMissing)
 	}
 	if note := a.read(digestFile); note != "" && rulesDigest(l) != note {
-		return finding("fail", reasonGuardTampered)
+		return finding("fail", reasonGuardChanged)
 	}
 	// The rules can look right and still not be asked.
 	main, err := a.sys.run(ctx, "", pfctl, "-s", "rules")
@@ -73,7 +73,7 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 		return finding("unknown", reasonGuardMissing)
 	}
 	if mainEvaluates(main) != nil {
-		return finding("fail", reasonGuardMissing)
+		return finding("fail", reasonGuardIneffect)
 	}
 	if !g.Block {
 		return finding("pass", "")
@@ -90,7 +90,7 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 		case a.liveCounts(ctx)[policy.CounterGuard] > before:
 			seen = true // the last rule of the guard caught it
 		case sent == nil:
-			return finding("fail", reasonGuardMissing)
+			return finding("fail", reasonGuardIneffect)
 		}
 	}
 	if !seen {

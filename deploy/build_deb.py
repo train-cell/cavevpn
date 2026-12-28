@@ -101,9 +101,8 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
     doc = f"usr/share/doc/{NAME}"
     files[f"{doc}/README.md"] = ((linux / "README.md").read_bytes(), 0o644)
     files[f"{doc}/copyright"] = ((ROOT / "LICENSE").read_bytes(), 0o644)
-    notice = ROOT / "NOTICE"
-    if notice.exists():
-        files[f"{doc}/NOTICE"] = (notice.read_bytes(), 0o644)
+    # The licences of the libraries ask for their texts to travel with them.
+    files[f"{doc}/THIRD_PARTY_NOTICES.md"] = ((ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(), 0o644)
     return files
 
 

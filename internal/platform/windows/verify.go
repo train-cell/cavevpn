@@ -67,7 +67,7 @@ func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
 	case len(st.ids) == 0 || p.Strict && st.boot == 0:
 		return finding("fail", reasonGuardMissing)
 	case st.foreign > 0 || digest(st.ids) != a.note():
-		return finding("fail", reasonGuardTampered)
+		return finding("fail", reasonGuardChanged)
 	case !g.Block:
 		return finding("pass", "")
 	}
@@ -80,7 +80,7 @@ func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
 		}
 		switch err := a.sys.probe(up.index, v6); {
 		case err == nil:
-			return finding("fail", reasonGuardMissing)
+			return finding("fail", reasonGuardIneffect)
 		case errors.Is(err, errBlocked):
 			seen = true
 		}
