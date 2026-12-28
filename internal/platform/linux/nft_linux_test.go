@@ -211,17 +211,18 @@ func TestReversePathSettingAfterACrash(t *testing.T) {
 		want     string // what Inspect says before the recovery
 		after    string // the setting after the recovery
 	}{
-		"only in the journal":             {false, "0", true, gone, "0"},
-		"earlier value saved":             {true, "0", true, owned, "0"},
-		"setting changed":                 {true, "1", true, owned, "0"},
-		"changed, without a journal":      {true, "1", false, owned, "0"},
-		"value saved, without a journal":  {true, "0", false, owned, "0"},
-		"set by somebody else, never us":  {false, "1", false, gone, "1"},
-		"nothing happened, and no record": {false, "0", false, gone, "0"},
+		"only in the journal": {false, "0", true, gone, "0"},
+		"earlier value saved": {true, "0", true, owned, "0"},
+		"setting changed":     {true, "1", true, owned, "0"},
+		"journal from before a restart, set by the system since": {false, "1", true, gone, "1"},
+		"changed, without a journal":                             {true, "1", false, owned, "0"},
+		"value saved, without a journal":                         {true, "0", false, owned, "0"},
+		"set by somebody else, never us":                         {false, "1", false, gone, "1"},
+		"nothing happened, and no record":                        {false, "0", false, gone, "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := New(Options{StateDir: t.TempDir(), RunDir: t.TempDir()})
-			saved := filepath.Join(a.o.StateDir, sysctlFile)
+			saved := filepath.Join(a.o.RunDir, sysctlFile)
 			if c.saved {
 				if err := os.WriteFile(saved, []byte("0"), 0o600); err != nil {
 					t.Fatal(err)
