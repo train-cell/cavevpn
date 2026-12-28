@@ -1,0 +1,450 @@
+//go:build linux
+
+package resolver
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/train-cell/cavevpn/internal/dns"
+	"github.com/train-cell/cavevpn/internal/dns/relay"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "dns-relay" {
+		os.Exit(relay.Main(os.Args[2:], os.Stdin, os.Stdout))
+	}
+	code := m.Run()
+	if lab != "" {
+		os.RemoveAll(lab)
+	}
+	os.Exit(code)
+}
+
+var lab string // a directory the unprivileged account can enter
+
+const zone = `. 3600 IN SOA a.root.lab. admin.root.lab. 1 3600 900 86400 60
+. 3600 IN NS a.root.lab.
+a.root.lab. 3600 IN A 10.81.0.10
+www.site.lab. 3600 IN A 192.0.2.10
+ads.site.lab. 3600 IN A 192.0.2.11
+cname.site.lab. 3600 IN CNAME x.tracker.lab.
+x.tracker.lab. 3600 IN A 192.0.2.12
+dname.lab. 3600 IN DNAME tracker.lab.
+svc.site.lab. 3600 IN HTTPS 1 x.tracker.lab. alpn=h2
+*.many.lab. 3600 IN A 192.0.2.13
+`
+
+func run(t testing.TB, dir, bin string, args ...string) string {
+	t.Helper()
+	c := exec.Command(bin, args...)
+	c.Dir = dir
+	b, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", bin, err, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func needLab(t testing.TB) string {
+	t.Helper()
+	if os.Getenv("CAVEVPN_LAB") == "" {
+		t.Skip("needs the test container, see tools/lab-engine/run.sh")
+	}
+	if lab == "" {
+		d, err := os.MkdirTemp("", "lab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		exe, _ := os.Executable()
+		b, _ := os.ReadFile(exe)
+		if err := errors.Join(os.Chmod(d, 0o755), os.WriteFile(filepath.Join(d, "agent"), b, 0o755)); err != nil {
+			t.Fatal(err)
+		}
+		lab = d
+	}
+	return lab
+}
+
+// signedRoot makes a root zone with a fresh key and returns the file and the
+// trust anchor for it.
+func signedRoot(t testing.TB, dir string) (file, anchor string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "root"), []byte(zone), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	key := run(t, dir, "ldns-keygen", "-k", "-a", "ECDSAP256SHA256", ".")
+	run(t, dir, "ldns-signzone", "-f", "root.signed", "root", key)
+	ds, err := os.ReadFile(filepath.Join(dir, key+".ds"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "root.signed"), strings.TrimSpace(string(ds))
+}
+
+type provider struct {
+	Provider
+	pool   *x509.CertPool
+	ca     string
+	anchor string
+	cmd    *exec.Cmd
+}
+
+var nextAddr atomic.Int32
+
+// startProvider runs a DNS-over-TLS server with a real certificate for certName.
+func startProvider(t testing.TB, certName string) *provider {
+	t.Helper()
+	needLab(t)
+	dir := t.TempDir()
+	addr := netip.AddrFrom4([4]byte{10, 81, 0, byte(10 + nextAddr.Add(1))})
+	run(t, dir, "ip", "addr", "replace", addr.String()+"/32", "dev", "lo")
+	file, anchor := signedRoot(t, dir)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "lab " + addr.String()}, DNSNames: []string{certName},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb, _ := x509.MarshalPKCS8PrivateKey(key)
+	ca := filepath.Join(needLab(t), fmt.Sprintf("ca-%s.pem", addr))
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	conf := fmt.Sprintf(`server:
+  interface: %[1]s@853
+  access-control: 0.0.0.0/0 allow
+  tls-service-key: "%[2]s/key.pem"
+  tls-service-pem: "%[2]s/cert.pem"
+  chroot: ""
+  username: ""
+  pidfile: ""
+  directory: "%[2]s"
+  do-daemonize: no
+  use-syslog: no
+  module-config: "iterator"
+  local-zone: "invalid." nodefault
+remote-control:
+  control-enable: no
+auth-zone:
+  name: "."
+  zonefile: "%[3]s"
+  for-downstream: yes
+  for-upstream: yes
+  fallback-enabled: no
+`, addr, dir, file)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(cert)
+	if err := errors.Join(os.WriteFile(filepath.Join(dir, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}), 0o600),
+		os.WriteFile(filepath.Join(dir, "cert.pem"), cert, 0o644), os.WriteFile(ca, cert, 0o644),
+		os.WriteFile(filepath.Join(dir, "p.conf"), []byte(conf), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	p := &provider{Provider: Provider{ID: addr.String(), Addrs: []netip.Addr{addr}, TLSName: "dns.provider.test"}, pool: pool, ca: ca, anchor: anchor}
+	p.start(t, filepath.Join(dir, "p.conf"))
+	return p
+}
+
+func (p *provider) start(t testing.TB, conf string) {
+	t.Helper()
+	p.cmd = exec.Command("unbound", "-d", "-c", conf)
+	if err := p.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.kill)
+	for range 200 {
+		if c, err := net.Dial("tcp", p.Endpoints()[0].String()); err == nil {
+			c.Close()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the lab provider did not start")
+}
+
+func (p *provider) kill() {
+	if p.cmd != nil {
+		_ = p.cmd.Process.Kill()
+		_, _ = p.cmd.Process.Wait()
+		p.cmd = nil
+	}
+}
+
+func service(t testing.TB, p *provider, change func(*Options)) *Service {
+	t.Helper()
+	d := needLab(t)
+	a, err := relay.FindAccount("cavevpn-dns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Unbound: "/usr/sbin/unbound", RelayCommand: []string{filepath.Join(d, "agent"), "dns-relay"}, Account: a, Dir: filepath.Join(d, "run"),
+		CABundle: p.ca, roots: p.pool, anchors: []string{p.anchor}, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53}
+	if change != nil {
+		change(&o)
+	}
+	s := NewService(o)
+	t.Cleanup(s.Stop)
+	return s
+}
+
+func short(t testing.TB, d time.Duration) context.Context {
+	c, cancel := context.WithTimeout(context.Background(), d)
+	t.Cleanup(cancel)
+	return c
+}
+
+func lookup(t testing.TB, s *Service, name string, typ dnsmessage.Type) dns.Reply {
+	t.Helper()
+	r, err := dns.Exchange(short(t, 5*time.Second), "udp", s.Addrs()[0], name, typ)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return r
+}
+
+func rules(r ...string) *dns.Index {
+	var b dns.Builder
+	for _, n := range r {
+		name, below := strings.CutPrefix(n, "*.")
+		b.Add(name, below)
+	}
+	return b.Build()
+}
+
+func TestResolvesValidatesAndFilters(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, nil)
+	ctx := short(t, 20*time.Second)
+	if err := s.SetRules(ctx, map[string]*dns.Index{dns.Trackers: rules("*.tracker.lab"), dns.Ads: rules("ads.site.lab")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := s.Start(ctx, p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	up := time.Since(start)
+	start = time.Now()
+	if err := s.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("start %v, complete check %v", up, time.Since(start))
+	if r := lookup(t, s, "www.site.lab", 1); !r.Authentic || len(r.Addrs) != 1 || r.Addrs[0].String() != "192.0.2.10" {
+		t.Fatalf("got %+v", r)
+	}
+	for _, n := range []string{"ads.site.lab", "x.tracker.lab", "cname.site.lab", "x.dname.lab"} {
+		if r := lookup(t, s, n, 1); r.RCode != dnsmessage.RCodeNameError || r.Authentic {
+			t.Errorf("%s was not blocked: %+v", n, r)
+		}
+	}
+	tot, ok := s.Totals(ctx)
+	if !ok || tot.Blocked[dns.Trackers] != 3 || tot.Blocked[dns.Ads] != 1 {
+		t.Errorf("totals %+v", tot)
+	}
+	// Both processes work without privileges, and the resolver is not
+	// reachable from outside.
+	if b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", s.back.cmd.Process.Pid)); !strings.Contains(string(b), "CapEff:\t0000000000000000") || strings.Contains(string(b), "Uid:\t0") {
+		t.Error("the resolver has privileges")
+	}
+	if !s.back.addr.Addr().IsLoopback() {
+		t.Error("the resolver listens on the network")
+	}
+}
+
+func TestReasonsAreToldApart(t *testing.T) {
+	good := startProvider(t, "dns.provider.test")
+	wrongName := startProvider(t, "somebody.else.test")
+	for _, tc := range []struct {
+		name string
+		p    *provider
+		opt  func(*Options)
+		want error
+	}{
+		{"certificate for another name", wrongName, nil, ErrUntrusted},
+		{"certificate nobody vouches for", good, func(o *Options) { o.CABundle, o.roots = wrongName.ca, wrongName.pool }, ErrUntrusted},
+		{"signed with another key", good, func(o *Options) { o.anchors = []string{wrongName.anchor} }, ErrValidation},
+		{"nobody there", &provider{Provider: Provider{ID: "x", Addrs: addrs("10.81.0.250"), TLSName: "dns.provider.test"}, pool: good.pool, ca: good.ca, anchor: good.anchor}, nil, ErrUnreachable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := service(t, tc.p, tc.opt)
+			if err := s.Start(short(t, 10*time.Second), tc.p.Provider, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Check(short(t, 8*time.Second)); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if r, err := dns.Exchange(short(t, 4*time.Second), "udp", s.Addrs()[0], "www.site.lab", 1); err == nil && r.RCode == dnsmessage.RCodeSuccess {
+				t.Fatal("an address was delivered anyway")
+			}
+			s.Stop()
+		})
+	}
+}
+
+func TestPortInUseChangesNothing(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	other, err := net.ListenPacket("udp", "127.0.0.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := service(t, p, nil)
+	if err := s.Start(short(t, 5*time.Second), p.Provider, false); !errors.Is(err, ErrPortInUse) {
+		t.Fatalf("got %v", err)
+	}
+	go func() {
+		b := make([]byte, 512)
+		n, from, _ := other.ReadFrom(b)
+		_, _ = other.WriteTo(b[:n], from)
+	}()
+	c, _ := net.Dial("udp", "127.0.0.1:53")
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	_, _ = c.Write([]byte("still mine"))
+	b := make([]byte, 64)
+	if n, err := c.Read(b); err != nil || string(b[:n]) != "still mine" {
+		t.Fatal("the other program was disturbed")
+	}
+	other.Close()
+	if err := s.Start(short(t, 5*time.Second), p.Provider, false); err != nil {
+		t.Fatalf("after the port became free: %v", err)
+	}
+}
+
+func TestMissingProgram(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, func(o *Options) { o.Unbound = "/nowhere/unbound" })
+	if err := s.Start(short(t, 5*time.Second), p.Provider, false); !errors.Is(err, ErrMissing) {
+		t.Fatalf("got %v", err)
+	}
+	if l, err := net.Listen("tcp", "127.0.0.1:53"); err != nil {
+		t.Fatal("the port was kept after a failure")
+	} else {
+		l.Close()
+	}
+}
+
+// While a process is dead nothing answers, and afterwards the filter is active
+// again without anybody asking for it.
+func TestDeadProcessesComeBack(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, nil)
+	ctx := short(t, 40*time.Second)
+	if err := errors.Join(s.SetRules(ctx, map[string]*dns.Index{dns.Ads: rules("ads.site.lab")}, nil), s.Start(ctx, p.Provider, false), s.Check(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	lookup(t, s, "ads.site.lab", 1)
+	if _, ok := s.Totals(ctx); !ok {
+		t.Fatal("no totals")
+	}
+	for _, victim := range []string{"relay", "unbound"} {
+		s.mu.Lock()
+		pid := s.back.cmd.Process.Pid
+		if victim == "relay" {
+			pid = s.proc.PID()
+		}
+		s.mu.Unlock()
+		proc, _ := os.FindProcess(pid)
+		_ = proc.Kill()
+		select {
+		case <-s.Changed():
+		case <-time.After(3 * time.Second):
+			t.Fatalf("nobody noticed the death of %s", victim)
+		}
+		start := time.Now()
+		for s.Check(ctx) != nil {
+			if time.Since(start) > 10*time.Second {
+				t.Fatalf("%s did not come back", victim)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Logf("%s back and checked after %v", victim, time.Since(start))
+		if r := lookup(t, s, "ads.site.lab", 1); r.RCode != dnsmessage.RCodeNameError {
+			t.Fatalf("not filtering after %s came back", victim)
+		}
+	}
+	if tot, _ := s.Totals(ctx); tot.Blocked[dns.Ads] < 2 {
+		t.Errorf("the totals were lost with the process: %+v", tot)
+	}
+}
+
+// Two providers never share a cache, and names keep resolving while one
+// replaces the other.
+func TestSwitchHasNoGapAndNoSharedCache(t *testing.T) {
+	a, b := startProvider(t, "dns.provider.test"), startProvider(t, "dns.provider.test")
+	pem1, _ := os.ReadFile(a.ca)
+	pem2, _ := os.ReadFile(b.ca)
+	both := filepath.Join(needLab(t), "both.pem")
+	if err := os.WriteFile(both, append(pem1, pem2...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := service(t, a, func(o *Options) {
+		o.CABundle, o.anchors = both, []string{a.anchor, b.anchor}
+		o.roots.AppendCertsFromPEM(pem2)
+	})
+	ctx := short(t, 30*time.Second)
+	if err := errors.Join(s.Start(ctx, a.Provider, false), s.Check(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	lookup(t, s, "www.site.lab", 1)
+	first := s.back.addr
+	if err := s.Start(ctx, a.Provider, false); err != nil || s.back.addr != first {
+		t.Fatalf("a working resolver was replaced: %v", err)
+	}
+	stop, failed := make(chan struct{}), atomic.Int64{}
+	done := make(chan int)
+	go func() {
+		n := 0
+		for {
+			select {
+			case <-stop:
+				done <- n
+				return
+			default:
+			}
+			c, cancel := context.WithTimeout(ctx, time.Second)
+			if r, err := dns.Exchange(c, "udp", s.Addrs()[0], "www.site.lab", 1); err != nil || r.RCode != 0 {
+				failed.Add(1)
+			}
+			cancel()
+			n++
+		}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if err := s.Start(ctx, b.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(stop)
+	if err := s.Check(ctx); err != nil {
+		t.Errorf("after the switch: %v", err)
+	}
+	if n := <-done; failed.Load() != 0 || n < 20 {
+		t.Errorf("%d of %d questions failed during the switch", failed.Load(), n)
+	}
+	b.kill()
+	time.Sleep(50 * time.Millisecond)
+	if r, err := dns.Exchange(short(t, 3*time.Second), "udp", s.Addrs()[0], "ads.site.lab", 1); err == nil && r.RCode == 0 {
+		t.Error("an answer that only the first provider had given arrived")
+	}
+}
