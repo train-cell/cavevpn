@@ -210,6 +210,11 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
     panel = ROOT / "apps/admin-web/dist"
     if not (panel / "index.html").exists():
         sys.exit("The admin panel is not built. Run: pnpm --filter @cavevpn/admin-web build")
+    # A panel from before a change of the API locks its owner out.
+    built = (panel / "index.html").stat().st_mtime
+    parts = [ROOT / "apps/admin-web/index.html", *(ROOT / "apps/admin-web/src").rglob("*"), *(ROOT / "packages/ui/src").rglob("*")]
+    if newer := next((p for p in parts if p.is_file() and p.stat().st_mtime > built), None):
+        sys.exit(f"The admin panel is older than {newer.relative_to(ROOT)}. Run: pnpm --filter @cavevpn/admin-web build")
     for source in sorted(p for p in panel.rglob("*") if p.is_file() and p.suffix != ".map"):
         place, data = f"usr/share/cavevpn/panel/{source.relative_to(panel).as_posix()}", source.read_bytes()
         files[place] = (data, 0o644)
