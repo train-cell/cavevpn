@@ -421,9 +421,8 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	c.want = &l.target
 	c.addressFail, c.nextAddress = 0, 0
 	e.settle()
-	if !l.local() && e.o.Resolver.Running() {
-		e.o.Resolver.Stop()
-		c.dnsOwner = ""
+	if !l.local() {
+		e.stopResolver()
 	}
 	if op == c.op {
 		e.settled("ok", "")
@@ -537,6 +536,9 @@ func (e *Engine) try() {
 			// Nothing was changed, so what was up still is.
 			c.cur, c.want, c.back = c.back, &c.back.target, nil
 			c.was = true
+			if !c.cur.local() {
+				e.stopResolver()
+			}
 			e.reshow()
 			return
 		}
@@ -569,6 +571,7 @@ func (e *Engine) giveUp(f *failure) {
 		// Nothing was changed, so nothing is left to protect or to undo.
 		c.want, c.last = nil, nil
 		e.forget()
+		e.stopResolver()
 		e.idle(f)
 	case c.want.strict() || c.was:
 		e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, f.reason })
@@ -689,10 +692,9 @@ func (e *Engine) release(why *failure) bool {
 	return true
 }
 
+// stopResolver also gives back a port that was only reserved.
 func (e *Engine) stopResolver() {
-	if e.o.Resolver.Running() {
-		e.o.Resolver.Stop()
-	}
+	e.o.Resolver.Stop()
 	e.co.dnsOwner = ""
 }
 

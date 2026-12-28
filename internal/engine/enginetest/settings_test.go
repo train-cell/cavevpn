@@ -397,7 +397,7 @@ func TestLocalFilters(t *testing.T) {
 
 func TestResolverTroubleIsTold(t *testing.T) {
 	for err, want := range map[error]string{
-		resolver.ErrPortInUse: "DNS_PORT_IN_USE", resolver.ErrMissing: "DNS_PROGRAM_MISSING", resolver.ErrUntrusted: "DNS_PROVIDER_UNTRUSTED",
+		resolver.ErrMissing: "DNS_PROGRAM_MISSING", resolver.ErrUntrusted: "DNS_PROVIDER_UNTRUSTED",
 	} {
 		t.Run(want, func(t *testing.T) {
 			in(t, func(w *world) {
@@ -409,9 +409,40 @@ func TestResolverTroubleIsTold(t *testing.T) {
 				if w.os.has("dns") || w.os.count("Prepare") != 1 {
 					t.Error("the system points at a resolver that does not run")
 				}
+				if w.dns.now().reserved {
+					t.Error("the port was not given back")
+				}
 			})
 		})
 	}
+}
+
+// The port is taken before anything on the system changes, so a connection that
+// works is not touched when another program has it.
+func TestDNSPortInUse(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.addProfile("p2", set{"dnsPolicy": "local-filter"})
+		a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+		w.dns.set(func(d *fakeDNS) { d.portErr = resolver.ErrPortInUse })
+		a.wantOp(a.connect("p2"), "error", "DNS_PORT_IN_USE")
+		a.until("OFF DNS_PORT_IN_USE")
+		if w.os.count("Prepare") != 0 {
+			t.Error("the system was asked although the port is taken")
+		}
+		a.wantOp(a.connect("p1"), "ok", "")
+		from := len(w.os.flows())
+		a.wantOp(a.connect("p2"), "error", "DNS_PORT_IN_USE")
+		if s := a.until("EXIT_ACTIVE"); *s.ActiveProfileID != "p1" || len(w.os.flows()) != from {
+			t.Errorf("the working connection was touched: %v", w.os.flows()[from:])
+		}
+		w.dns.set(func(d *fakeDNS) { d.portErr = nil })
+		a.wantOp(a.connect("p2"), "ok", "")
+		a.wantOp(a.connect("p1"), "ok", "")
+		if w.dns.now().reserved {
+			t.Error("the port was not given back")
+		}
+	})
 }
 
 func TestResolverStopsAndComesBack(t *testing.T) {
@@ -433,10 +464,10 @@ func TestAnotherProfileGetsAFreshResolver(t *testing.T) {
 	in(t, func(w *world) {
 		a := w.filtering()
 		a.addProfile("p2", set{"dnsPolicy": "local-filter"})
-		n := w.dns.fresh
+		n := w.dns.now().fresh
 		a.wantOp(a.connect("p2"), "ok", "")
 		a.until("EXIT_ACTIVE")
-		if w.dns.fresh != n+1 {
+		if w.dns.now().fresh != n+1 {
 			t.Error("the answers of the old profile are still there")
 		}
 	})
@@ -448,8 +479,8 @@ func TestChangeOfProvider(t *testing.T) {
 		a.ask("resolver.setUpstream", set{"resolverId": "mullvad-dns"})
 		time.Sleep(time.Second)
 		a.until("LOCAL_FILTERS")
-		if w.dns.provider != "mullvad-dns" {
-			t.Errorf("provider %s", w.dns.provider)
+		if w.dns.now().provider != "mullvad-dns" {
+			t.Errorf("provider %s", w.dns.now().provider)
 		}
 		// A provider that does not work is not kept.
 		var once bool
@@ -466,8 +497,8 @@ func TestChangeOfProvider(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		a.until("LOCAL_FILTERS")
 		synctest.Wait()
-		if r := a.ask("filters.list", set{}); w.dns.provider != "mullvad-dns" || r["resolverId"] != "mullvad-dns" {
-			t.Errorf("provider %s, setting %v", w.dns.provider, r["resolverId"])
+		if r := a.ask("filters.list", set{}); w.dns.now().provider != "mullvad-dns" || r["resolverId"] != "mullvad-dns" {
+			t.Errorf("provider %s, setting %v", w.dns.now().provider, r["resolverId"])
 		}
 	})
 }
