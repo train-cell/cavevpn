@@ -70,6 +70,11 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
       await cave.picture(cave.page, `${view}-${look}`);
     });
   }
+  test(`rules of another network ${look}`, async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", theme, lang, moved: true }, "firewall");
+    await ready(cave, "firewall");
+    await cave.picture(cave.page, `firewall-moved-${look}`);
+  });
   for (const [name, width, height] of [["medium", 1100, 732], ["small", 880, 632]] as const) {
     test(`main window ${name} ${look}`, async ({ cave }) => {
       await cave.page.setViewportSize({ width, height });
