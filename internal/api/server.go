@@ -340,11 +340,20 @@ func (s *Server) admit(c *call, rt route) error {
 	}
 	var now time.Time
 	err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
+		ss, err := t.UseSession(c.token, c.Header.Get(csrfHeader))
+		if err != nil {
+			return err
+		}
 		// What a screen reads by itself is no sign that somebody is there.
-		ss, err := t.UseSession(c.token, rt.effect != waits && c.URL.Query().Get("background") != "1")
+		if rt.effect != waits && c.URL.Query().Get("background") != "1" {
+			err = t.Touch(c.token, &ss)
+		}
 		c.session, now = &ss, t.Now()
 		return err
 	})
+	if errors.Is(err, gatewaystore.ErrOtherScreen) {
+		return refuse("PERMISSION_DENIED", "request-token")
+	}
 	if errors.Is(err, gatewaystore.ErrNotFound) {
 		return errSignIn
 	}
@@ -352,9 +361,6 @@ func (s *Server) admit(c *call, rt route) error {
 		return err
 	}
 	c.role, c.login, c.fresh = c.session.Role, c.session.Login, c.session.Fresh(now)
-	if (rt.effect == plain || rt.effect == writes) && !c.session.CSRF(c.Header.Get(csrfHeader)) {
-		return refuse("PERMISSION_DENIED", "request-token")
-	}
 	if rt.access == recent && !c.fresh {
 		return refuse("PERMISSION_DENIED", "password-again")
 	}

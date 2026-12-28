@@ -54,10 +54,14 @@
 
 Χωρίς επιλογή παρόχου δεν ανοίγουν τοπικά φίλτρα και δεν αλλάζει το DNS του υπολογιστή.
 
-| ID | Πάροχος | Όνομα πιστοποιητικού |
-|---|---|---|
-| `quad9-secured` | Quad9 | `dns.quad9.net` |
-| `mullvad-dns` | Mullvad DNS | `dns.mullvad.net` |
-| `cloudflare-1111` | Cloudflare 1.1.1.1 | `cloudflare-dns.com` |
+| ID | Πάροχος | Όνομα πιστοποιητικού | Επίσημη σελίδα, διαβάστηκε στις 2026-12-29 |
+|---|---|---|---|
+| `quad9-secured` | Quad9 | `dns.quad9.net` | <https://docs.quad9.net/services/> |
+| `mullvad-dns` | Mullvad DNS | `dns.mullvad.net` | <https://mullvad.net/en/help/dns-over-https-and-dns-over-tls> |
+| `cloudflare-1111` | Cloudflare 1.1.1.1 | `cloudflare-dns.com` | <https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-tls/> |
+
+Το Quad9 αποκλείει και μόνο του κακόβουλα ονόματα. Τα άλλα δύο, με αυτές τις διευθύνσεις, δεν φιλτράρουν.
+
+Στο εργαστήριο ο πάροχος είναι προσομοιωμένος, με δική του αρχή πιστοποίησης. Με τους πραγματικούς παρόχους δεν έχει γίνει αυτόματη δοκιμή, γιατί το εργαστήριο δεν βγαίνει στο Internet.
 
 Ο πάροχος βλέπει τα ονόματα που ζητά ο υπολογιστής και την IP από την οποία έρχονται. Δεν βλέπει το περιεχόμενο των σελίδων.

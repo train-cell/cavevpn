@@ -1,17 +1,38 @@
 #!/usr/bin/env bash
-# Cave VPN Real Compiled Package Builder (P13-02, P13-03, E13-01, E13-05, E13-06)
-# Builds REAL compiled binaries + runtime bundles + .deb archives with SHA-256
-# checksums and honest architecture/runtime/signing manifests.
-# NEVER publishes, NEVER embeds test fixtures or private keys, NEVER fakes signing.
+# Builds the packages into dist/, with checksums and packages.json.
+# Usage: scripts/package.sh [all|linux-arm64|linux-x64|linux-desktop-arm64|linux-desktop-x64|macos-arm64|windows-x64]
+#
+# Nothing is published and nothing is signed with a developer certificate. The
+# manifest of a package says so, and whether anybody has tried it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
+SERVICE_FLAGS="-s -w -X main.version=$VERSION"
+
+# A service that does not know its version would take an older one for an update.
+service_knows_its_version() {
+  local said
+  said="$(cd "$ROOT" && go run -trimpath -ldflags="$SERVICE_FLAGS" ./cmd/cavevpn-agent version)"
+  [ "$said" = "$VERSION" ] || { echo "the service says version $said, not $VERSION" >&2; exit 1; }
+}
 TARGET="${1:-all}"
 
-rm -rf "$DIST"
+# Only what is built now is replaced, so packages for two systems can lie side by
+# side. "all" starts from nothing.
 mkdir -p "$DIST"
+case "$TARGET" in
+  all) old=("$DIST"/*) ;;
+  linux-arm64) old=("$DIST"/cavevpn-gateway_*_arm64.deb) ;;
+  linux-x64) old=("$DIST"/cavevpn-gateway_*_amd64.deb) ;;
+  linux-desktop-arm64) old=("$DIST"/cave-vpn_*_arm64.deb "$DIST"/cave-vpn-*.aarch64.rpm) ;;
+  linux-desktop-x64) old=("$DIST"/cave-vpn_*_amd64.deb "$DIST"/cave-vpn-*.x86_64.rpm) ;;
+  macos-arm64) old=("$DIST"/cavevpn_*_macos-arm64*) ;;
+  windows-x64) old=("$DIST"/cavevpn-windows-x64-*) ;;
+  *) echo "unknown target: $TARGET" >&2; exit 2 ;;
+esac
+rm -rf "${old[@]}"
 
 # Ensure SBOM & THIRD_PARTY_NOTICES.md are current and UI bundles are built
 python3 "$ROOT/tools/gen_sbom.py"
@@ -41,6 +62,16 @@ build_server_deb() {
   python3 "$ROOT/deploy/build_deb.py" --version "$VERSION" --arch "$1" --out "$DIST"
 }
 
+# The desktop app for Linux with its service, guard and resolver, as .deb and
+# .rpm. It is built in a container of the oldest supported system.
+build_linux_desktop() {
+  local stage
+  stage="$(mktemp -d)"
+  trap 'rm -rf "$stage"' RETURN
+  "$ROOT/scripts/desktop/linux/build.sh" "$stage" "$1" deb rpm
+  mv "$stage"/*.deb "$stage"/*.rpm "$DIST/"
+}
+
 # The app and its background service in one installer. Nothing is installed or
 # started here. Without an Apple certificate macOS warns before it opens it.
 build_macos_pkg() {
@@ -52,8 +83,9 @@ build_macos_pkg() {
   mkdir -p "$root/Applications" "$home/bin" "$home/doc" "$root/Library/LaunchDaemons" "$stage/scripts"
 
   echo "Building the macOS app and its service..."
+  service_knows_its_version
   "$ROOT/scripts/desktop/bundle.sh" "$root/Applications" app
-  (cd "$ROOT" && GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$home/bin/cavevpn-agent" ./cmd/cavevpn-agent)
+  (cd "$ROOT" && GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$SERVICE_FLAGS" -o "$home/bin/cavevpn-agent" ./cmd/cavevpn-agent)
   install -m 755 "$ROOT/native/macos/uninstall" "$home/bin/uninstall"
   install -m 644 "$ROOT/native/macos/$id.agent.plist" "$root/Library/LaunchDaemons/"
   install -m 755 "$ROOT/native/macos/postinstall" "$stage/scripts/postinstall"
@@ -86,10 +118,11 @@ build_windows_x64_bundle() {
   mkdir -p "$pkgroot"
 
   echo "Building the Windows service..."
+  service_knows_its_version
   (
     cd "$ROOT"
     export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
-    go build -trimpath -ldflags="-s -w" -o "$pkgroot/cavevpn-agent.exe" ./cmd/cavevpn-agent
+    go build -trimpath -ldflags="$SERVICE_FLAGS" -o "$pkgroot/cavevpn-agent.exe" ./cmd/cavevpn-agent
     go build -trimpath -ldflags="-s -w" -o "$pkgroot/cavevpn-setup.exe" ./native/windows/cavevpn-setup
   )
   # The same program under its short name runs doctor and recover.
@@ -125,6 +158,11 @@ case "$TARGET" in
   all)
     build_server_deb arm64
     build_server_deb amd64
+    if arch="$(docker version --format '{{.Server.Arch}}' 2>/dev/null)"; then
+      build_linux_desktop "$arch"
+    else
+      echo "Docker does not run, so the Linux packages of the desktop app are missing." >&2
+    fi
     if [ "$(uname -s)" = "Darwin" ]; then
       build_macos_pkg
     fi
@@ -132,16 +170,17 @@ case "$TARGET" in
     ;;
   linux-arm64) build_server_deb arm64 ;;
   linux-x64)   build_server_deb amd64 ;;
+  linux-desktop-arm64) build_linux_desktop arm64 ;;
+  linux-desktop-x64)   build_linux_desktop amd64 ;;
   macos-arm64) build_macos_pkg ;;
   windows-x64) build_windows_x64_bundle ;;
-  *) echo "unknown target: $TARGET" >&2; exit 2 ;;
 esac
 
 # Generate SHA-256 checksums and structured dist/packages.json
 (
   cd "$DIST"
   shopt -s nullglob
-  shasum -a 256 *.tar.gz *.deb *.pkg | tee SHA256SUMS.txt
+  shasum -a 256 *.tar.gz *.deb *.rpm *.pkg | tee SHA256SUMS.txt
 )
 
 python3 - "$DIST" <<'PY'
@@ -149,7 +188,7 @@ import hashlib, json, sys
 from pathlib import Path
 d = Path(sys.argv[1])
 pkgs = []
-for f in sorted([f for kind in ("*.tar.gz", "*.deb", "*.pkg") for f in d.glob(kind)]):
+for f in sorted([f for kind in ("*.tar.gz", "*.deb", "*.rpm", "*.pkg") for f in d.glob(kind)]):
     h = hashlib.sha256(f.read_bytes()).hexdigest()
     pkgs.append({"file": f"dist/{f.name}", "bytes": f.stat().st_size, "sha256": h})
 (d / "packages.json").write_text(json.dumps({"schemaVersion": 1, "packages": pkgs}, indent=2) + "\n", encoding="utf-8")

@@ -1,0 +1,150 @@
+# Set up a home gateway
+
+A computer at home that stays on becomes the way home for your devices. They can go out through the house or through an exit elsewhere, and names are filtered before they leave.
+
+## What you need
+
+- A computer or a virtual machine with Ubuntu 24.04 or Debian 13, 64 bit, Intel, AMD or ARM.
+- Not the computer you work on. The gateway cannot be installed next to the Cave VPN desktop app, so use a virtual machine there.
+- A way to its screen or console, in case SSH stops working.
+- To reach it from outside: one UDP port that your router forwards to it.
+
+**In a virtual machine** choose the *bridged* network, so the machine gets an address of its own from your router. Behind the *NAT* network of the virtualisation program, devices outside cannot reach it.
+
+## 1. Install
+
+Check the file, then install it:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS.txt
+sudo apt install ./cavevpn-gateway_*.deb
+```
+
+Nothing on the network of the machine has changed yet.
+
+## 2. See the plan
+
+```bash
+sudo cavectl setup --dry-run
+```
+
+It lists what opens, what stays reachable and what closes. Services you want to keep reachable go in with `--keep`, for example `--keep tcp/443`. If the machine has other jobs, use `--shared`, and the rest of its firewall stays as it is.
+
+## 3. Set it up
+
+```bash
+sudo cavectl setup
+```
+
+If you are connected over SSH, open a **second** connection and run there:
+
+```bash
+sudo cavectl confirm
+```
+
+You have five minutes. Without the confirmation the machine goes back to what it was, also after a restart. That way a wrong setting cannot lock you out.
+
+## 4. Open the panel
+
+Setup shows a one-time code and the **gateway code**. The panel answers on the gateway itself only. From your computer:
+
+```bash
+ssh -L 7879:localhost:7879 you@gateway
+```
+
+Open <http://localhost:7879>, type the one-time code and choose a password. Safari cannot stay signed in at this address, so use another browser or the Cave VPN app.
+
+## 5. Add a device
+
+1. In the panel choose **Devices**, **Invite a device**.
+2. Paste the invitation into the Cave VPN app of the device. It holds no secret and works for five minutes.
+3. Compare the codes on both screens. If they differ, stop.
+4. Confirm on both sides.
+
+A phone or another computer without the app can use the WireGuard app. Choose **Another WireGuard app**, and the panel shows each value to type.
+
+### Manage it from the app
+
+The Cave VPN app reaches the gateway through your own `ssh`, on Linux with these limits:
+
+- Connect once with `ssh you@gateway` in a terminal and check the fingerprint. The app refuses a computer you have never accepted.
+- The SSH key has to work without asking for a passphrase. The app cannot ask for one and does not reach your `ssh-agent`. If your key has a passphrase, manage the gateway with `cavectl` on the gateway itself or with the browser as in step 4.
+
+On macOS this way over SSH is not tested.
+
+## 6. Forward the port
+
+In your router, forward UDP port 51820 to the gateway. The panel stays closed to the Internet. Never forward port 7879 or 7443.
+
+## Filters
+
+The gateway downloads no lists. Bring a list to it and import it:
+
+```bash
+sudo cavectl filters import ads list.txt --source "name of the list" --license "its licence"
+```
+
+The categories are `malware`, `phishing`, `trackers` and `ads`. When a page does not open, **Filters** in the panel says which list blocks it.
+
+## Different paths for different devices
+
+A **path** says where a group goes out and what is filtered. In the panel you give each group one path:
+
+| Path | Websites see | When it fails |
+|---|---|---|
+| Through the house | Your home | The device is offline |
+| Through an exit | The exit | The group is offline. It never goes through the house instead |
+| Names only | The place where the device is | Names stop, the rest goes on |
+| For a TV | Your home | As above, with a filter for malicious names only |
+
+**Full protection** adds every filter without exceptions, and closes the path when any part of it is missing.
+
+To add your own exit server:
+
+```bash
+sudo cavectl exits prepare
+```
+
+It shows the command for [the exit server](exit.md) and a fingerprint to compare there. Then bring the file back and run `sudo cavectl exits import cavevpn-exit.json`. A WireGuard file of a provider goes in the same way.
+
+## Changes that go back by themselves
+
+The panel shows what a change does before it applies. A change that cuts connections or lowers protection is on trial for one minute. If you do not confirm, the gateway goes back, even if the window was closed or the power went out.
+
+## When something is wrong
+
+At the console of the gateway, also without a network:
+
+```bash
+sudo cavectl doctor      # what works, what does not, what to do
+sudo cavectl rollback    # undo the change that waits
+sudo cavectl recover     # a one-time code for a new password
+```
+
+A lost device: **Devices**, the device, **Revoke access**. Its key stops at once and is not accepted again, also after a restart or a restored backup.
+
+## Backup
+
+```bash
+sudo cavectl backup --out gateway.json
+sudo cavectl restore gateway.json
+```
+
+The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own. Restoring names each device the gateway does not know now and asks about it. Say yes only when each code matches the one on the device.
+
+## Update and remove
+
+Install the newer package over the old one. Connected devices stay connected.
+
+```bash
+sudo apt remove cavevpn-gateway    # keeps keys, devices and settings
+sudo apt purge cavevpn-gateway     # leaves nothing of the project
+```
+
+Unbound, the name service program, stays installed and switched off. `sudo apt purge unbound` removes it.
+
+## Known limits
+
+- When you move a device to another path, its app can show the old one for up to 20 seconds. The traffic follows the new path at once. If the profile in the app asks for another path, the app then closes the line and says so. Choose the profile that fits.
+- A computer with a strict block cannot join a gateway. Disconnect first, join, then connect again.
+- On Windows the app cannot open the panel yet. Use the browser through SSH.

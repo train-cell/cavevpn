@@ -92,6 +92,7 @@ func New(o Options) (*Engine, error) {
 		revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{}, seen: map[string]ExitIP{},
 		watchers: map[chan Event]struct{}{}, timers: map[string]func() bool{}, wake: make(chan struct{}, 1),
 	}
+	e.files.sweep()
 	switch err := e.files.read(fileState, &e.st); {
 	case errors.Is(err, errNoFile):
 		e.st = savedState{SchemaVersion: netstate.SchemaVersion}

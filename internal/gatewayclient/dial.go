@@ -86,6 +86,8 @@ func sshReason(said string) sshError {
 		return sshError{"EXIT_MISMATCH", "SSH_HOST_CHANGED"}
 	case strings.Contains(said, "Host key verification failed"), strings.Contains(said, "host key is known"):
 		return sshError{"PERMISSION_DENIED", "SSH_HOST_UNKNOWN"}
+	case strings.Contains(said, "Bad owner or permissions"), strings.Contains(said, "bad configuration option"), strings.Contains(said, "UNPROTECTED PRIVATE KEY"):
+		return sshError{"PERMISSION_DENIED", "SSH_SETTINGS"}
 	case strings.Contains(said, "Permission denied"):
 		return sshError{"PERMISSION_DENIED", "SSH_LOGIN_REFUSED"}
 	case strings.Contains(said, "open failed"), strings.Contains(said, "stdio forwarding failed"):

@@ -153,6 +153,10 @@ func TestDamagedJournal(t *testing.T) {
 			t.Errorf("report %v", r)
 		}
 		a.refused("connection.connect", set{"profileId": "p1"}, "INTERNAL", "RECOVERY_RECORD_DAMAGED")
+		a.wantOp(a.op(a.ask("connection.disconnect", set{})), "error", "RECOVERY_RECORD_DAMAGED")
+		if s := say(a.snap()); s != "ERROR RECOVERY_RECORD_DAMAGED" {
+			t.Errorf("after an attempt to disconnect: %s", s)
+		}
 		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "ok", "")
 		a.until("OFF")
 		if w.os.now() != "open" || w.os.has("boot") {

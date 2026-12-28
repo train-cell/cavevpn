@@ -64,7 +64,7 @@ describe("the way out", () => {
 
 describe("a check that passed with a note", () => {
   const facts = (snapshot: Snapshot) => Object.fromEntries(factsOf({ link: "ready", snapshot }, demoExits()[0]!, DEMO_START, "en").map((f) => [f.id, [f.tone, f.value]]));
-  const noted = (...checks: string[]): Snapshot => ({ ...SCENES.EXIT_ACTIVE(), evidence: SCENES.EXIT_ACTIVE().evidence.map((e) => (checks.includes(e.check) ? { ...e, reasonCode: "FLOW_NOT_OBSERVED" } : e)) });
+  const noted = (...checks: string[]): Snapshot => ({ ...SCENES.EXIT_ACTIVE(), evidence: SCENES.EXIT_ACTIVE().evidence.map((e) => (checks.includes(e.check) ? { ...e, reasonCode: "FAMILY_NOT_ANSWERED" } : e)) });
 
   it("is green only without the note", () => {
     expect(facts(SCENES.EXIT_ACTIVE())["ipv6"]).toEqual(["ok", "Through the exit"]);

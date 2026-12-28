@@ -73,12 +73,22 @@
     "Session": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["role", "expiresAt", "passwordUntil"],
+      "properties": {
+        "role": {"type": "string"},
+        "expiresAt": {"type": "string", "format": "date-time"},
+        "passwordUntil": {"description": "Until then critical actions need no new password.", "type": "string", "format": "date-time"}
+      }
+    },
+    "SignedIn": {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["role", "expiresAt", "passwordUntil", "csrfToken"],
       "properties": {
         "role": {"type": "string"},
         "expiresAt": {"type": "string", "format": "date-time"},
         "passwordUntil": {"description": "Until then critical actions need no new password.", "type": "string", "format": "date-time"},
-        "csrfToken": {"type": "string"}
+        "csrfToken": {"description": "The second secret of the session, told only here. Every request has to bring it.", "type": "string"}
       }
     },
     "Finding": {
@@ -705,8 +715,32 @@
     "Restored": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["preview", "sameGateway", "devices"],
-      "properties": {"preview": {"$ref": "#/$defs/Preview"}, "sameGateway": {"type": "boolean"}, "devices": {"type": "integer", "minimum": 0}}
+      "required": ["preview", "sameGateway", "devices", "expired"],
+      "properties": {
+        "preview": {"$ref": "#/$defs/Preview"},
+        "sameGateway": {"type": "boolean"},
+        "devices": {"type": "integer", "minimum": 0},
+        "expired": {"description": "Devices that came back without access and have to be invited again.", "type": "integer", "minimum": 0}
+      }
+    },
+    "BackupCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sameGateway", "devices", "unknown"],
+      "properties": {
+        "sameGateway": {"type": "boolean"},
+        "devices": {"type": "integer", "minimum": 0},
+        "unknown": {
+          "description": "Devices whose key this gateway does not have now. They come back as expired unless the owner names them.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "code"],
+            "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "code": {"type": "string"}}
+          }
+        }
+      }
     },
     "SelfCode": {"type": "object", "additionalProperties": false, "required": ["code"], "properties": {"code": {"type": "string"}}},
     "Self": {

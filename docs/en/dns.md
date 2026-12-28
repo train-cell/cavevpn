@@ -10,7 +10,7 @@ Every program asks for a name before it opens a page. With local filters on, Cav
 - **The lists.** Ads, trackers, phishing, malware and your own names. Small starter lists for ads and trackers come with the app. The files for phishing and malware are only placeholders, so download a list for these two.
 - **Exceptions.** A name on a list for ads or trackers can be allowed for up to 24 hours. Names on a list for phishing or malware cannot.
 
-"Why blocked?" shows which list and which rule stopped a name. It looks at the lists on your computer and asks nobody.
+"Why is it blocked?" shows which list and which rule stopped a name. It looks at the lists on your computer and asks nobody.
 
 ## What you can rely on
 

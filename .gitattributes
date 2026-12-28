@@ -7,3 +7,5 @@
 packages/contracts/ts/types.d.ts linguist-generated=true
 internal/contracts/types_gen.go linguist-generated=true
 pnpm-lock.yaml linguist-generated=true
+# Everybody adds lines here, so both sides stay.
+CHANGELOG.md merge=union

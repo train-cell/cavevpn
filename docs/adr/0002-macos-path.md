@@ -33,3 +33,11 @@
 ## Τι έχει ελεγχθεί
 
 Ο κώδικας χτίζεται. Οι κανόνες PF συγκρίνονται με την κοινή πολιτική σε 300.000 τυχαία πακέτα που φεύγουν και 360.000 που φτάνουν. Η σήραγγα έχει μεταφέρει πακέτα μέσα στη μνήμη ενός test. **Δεν έχει τρέξει σε πραγματικό Mac.** Χρειάζεται ένα Mac για δοκιμές, όπου επιτρέπεται να αλλάξει το δίκτυο.
+
+## Πηγές
+
+Διαβάστηκαν στις 2026-12-29:
+
+- Το `NEPacketTunnelProvider` της Apple: <https://developer.apple.com/documentation/networkextension/nepackettunnelprovider>. Πώς διανέμεται: <https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment>
+- Η σελίδα του WireGuard για όσους το ενσωματώνουν προτείνει στο macOS το WireGuardKit, που στηρίζεται στο Network Extension: <https://www.wireguard.com/embedding/>
+- Το `wireguard-go`, που τρέχει και ως απλό πρόγραμμα: <https://git.zx2c4.com/wireguard-go/about/>

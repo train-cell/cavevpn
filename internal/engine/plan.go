@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -56,8 +57,9 @@ type link struct {
 	hold     bool          // applications wait until then
 	provider resolver.Provider
 	families []string
-	expect   addresses // what the public address should be, if somebody said so
-	byName   bool      // the exit is known by name, not by address
+	expect   addresses           // what the public address should be, if somebody said so
+	byName   bool                // the exit is known by name, not by address
+	around   []platform.LANAllow // the exceptions that the routes know
 }
 
 func (*link) String() string   { return "link" }
@@ -142,17 +144,23 @@ func (e *Engine) lan(t target) []platform.LANAllow {
 		}
 	}
 	for _, l := range e.m.leases {
-		if r, ok := readRule(l); ok {
+		if r, ok := readRule(l); ok && r.inactive(e.m.network.ID) == "" {
 			out = append(out, r.allow(l.ExpiresAt)...)
 		}
 	}
+	// The order is complete, so the same rules always give the same guard.
 	slices.SortFunc(out, func(a, b platform.LANAllow) int {
-		if c := a.Prefix.Addr().Compare(b.Prefix.Addr()); c != 0 {
-			return c
-		}
-		return int(a.Port) - int(b.Port)
+		return cmp.Or(a.Prefix.Addr().Compare(b.Prefix.Addr()), cmp.Compare(a.Prefix.Bits(), b.Prefix.Bits()),
+			cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.Port, b.Port), when(a.ExpiresAt).Compare(when(b.ExpiresAt)))
 	})
 	return out
+}
+
+func when(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 // links works out every way to reach the target, best first. It changes
@@ -285,6 +293,7 @@ const lookupLimit = 5 * time.Second
 // endpoints finds the addresses of an exit. While our guard is up without a
 // working tunnel no name can be looked up: the question would have to go
 // through the tunnel it is needed for. Then the last known address has to do.
+// While an exit is exchanged for another one, the old tunnel still works.
 func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.AddrPort, *failure) {
 	if a, err := netip.ParseAddrPort(endpoint); err == nil {
 		return []netip.AddrPort{a}, nil
@@ -295,7 +304,7 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 		return nil, &failure{reason: "SECRET_MISSING"}
 	}
 	var out []netip.AddrPort
-	if e.co.cur != nil || !e.holding() {
+	if e.co.cur != nil || e.co.back != nil || !e.holding() {
 		c, cancel := context.WithTimeout(ctx, lookupLimit)
 		found, _ := e.o.Lookup(c, host)
 		cancel()
@@ -308,6 +317,9 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 		for _, a := range found[:min(len(found), 4)] {
 			out = append(out, netip.AddrPortFrom(a.Unmap(), uint16(port)))
 		}
+		if len(out) > 0 {
+			e.co.found.name, e.co.found.at = endpoint, slices.Clone(out)
+		}
 	}
 	if len(out) == 0 && ref != "" {
 		if b, err := e.o.Secrets.Get(ctx, ref); err == nil {
@@ -317,6 +329,12 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 				}
 			}
 		}
+	}
+	// An exit that never worked has no known address. The first attempt found
+	// one before the guard was up, and the next ones go on with it. Otherwise a
+	// silent exit would be called a missing network from the second attempt on.
+	if len(out) == 0 && e.co.found.name == endpoint {
+		out = slices.Clone(e.co.found.at)
 	}
 	if len(out) == 0 {
 		return nil, broken(ReasonOffline, "EXIT_NOT_FOUND")

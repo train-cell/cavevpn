@@ -81,8 +81,24 @@ func TestNoCodeWithoutText(t *testing.T) {
 			}
 		}
 	}
-	if n < 250 {
-		t.Errorf("only %d codes found", n)
+	// The app adds reasons of its own.
+	reason, inApp := regexp.MustCompile(`(?:refuse\(|"reason", )"([A-Z][A-Z0-9_]*)"`), 0
+	for _, dir := range []string{"../../crates/core/src", "../../apps/desktop/src-tauri/src"} {
+		files, _ := filepath.Glob(dir + "/*.rs")
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range reason.FindAllStringSubmatch(string(b), -1) {
+				if inApp++; !Has(m[1]) {
+					t.Errorf("%s in %s has no text", m[1], f)
+				}
+			}
+		}
+	}
+	if n < 250 || inApp < 5 {
+		t.Errorf("only %d codes found, %d in the app", n, inApp)
 	}
 }
 
@@ -94,7 +110,7 @@ func TestNothingMissingWithoutText(t *testing.T) {
 	// Words from the same lines that name something else.
 	skip := regexp.MustCompile(`^(missing|field|rule|rule\.source|rule\.action)$`)
 	found := map[string]bool{}
-	for _, pattern := range []string{"../engine/*.go", "../exits/*.go", "../platform/linux/*.go", "../platform/darwin/*.go", "../platform/windows/*.go"} {
+	for _, pattern := range []string{"../engine/*.go", "../exits/*.go", "../secrets/*.go", "../platform/linux/*.go", "../platform/darwin/*.go", "../platform/windows/*.go"} {
 		files, _ := filepath.Glob(pattern)
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {

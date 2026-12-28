@@ -52,6 +52,9 @@ export function refusal(reply: Reply): Refusal {
   return new Refusal(typeof p.reasonCode === "string" ? p.reasonCode : "INTERNAL", typeof p.safeParams?.detail === "string" ? p.safeParams.detail : "", reply.status, reply.retryAfter);
 }
 
+/** The session is over, or this page never had both of its secrets. */
+export const signedOut = (error: unknown): boolean => error instanceof Refusal && (error.status === 401 || error.detail === "sign-in" || error.detail === "request-token");
+
 export const newKey = (): string => crypto.randomUUID();
 export const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 

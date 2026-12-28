@@ -37,6 +37,7 @@ type computer struct {
 	Tunnel  string // address of the other end, empty when there is no interface
 	Route   bool
 	DNS     []string
+	Around  []string        // local addresses that are routed around the tunnel
 	Foreign map[string]bool // resources another program changed
 }
 
@@ -318,7 +319,12 @@ func (o *fakeOS) Activate(ctx context.Context, p platform.Plan, rec platform.Rec
 		if err := o.put(ctx, "Activate", "tunnel", rec, func() { o.c.Tunnel = p.Tunnel.Endpoint.String() }); err != nil {
 			return err
 		}
-		if err := o.put(ctx, "Activate", "route", rec, func() { o.c.Route = true }); err != nil {
+		if err := o.put(ctx, "Activate", "route", rec, func() {
+			o.c.Route, o.c.Around = true, nil
+			for _, l := range p.LAN {
+				o.c.Around = append(o.c.Around, l.Prefix.String())
+			}
+		}); err != nil {
 			return err
 		}
 	} else {
@@ -391,6 +397,17 @@ func (o *fakeOS) Observe(ctx context.Context) (<-chan platform.Event, error) {
 		}
 	}()
 	return out, nil
+}
+
+// startAgain leaves what a restart of the computer leaves: files, and a guard
+// that was made to last. That one lets nothing through at first.
+func (o *fakeOS) startAgain() {
+	o.c.Tunnel, o.c.Route = "", false
+	if !o.c.Boot {
+		o.c.Guard = nil
+	} else if o.c.Guard != nil {
+		o.c.Guard.Hold = true
+	}
 }
 
 // remove is the reverse of put. Routes and names go first, the guard last.

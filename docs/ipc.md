@@ -44,6 +44,8 @@ A subscriber sends the same command again with `"visible": false` when its windo
 
 If a sequence number is missing, or `streamId` changes, drop what you have and ask for a new snapshot. The agent keeps a bounded queue for each subscriber. It may merge `metrics.tick`. It never drops an event marked `terminal`: if a subscriber cannot keep up, the agent closes the connection instead.
 
+`networks.changed` says that the computer is on another network now, with the VPN on or off. Rules for the local network belong to one network, so read `service.status` again, and `networks.list` if you show it.
+
 ## Errors
 
 An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAction`. It never carries text from the operating system. The app translates the codes. [Reason codes](#reason-codes) lists all of them with a text in Greek and English.
@@ -197,6 +199,15 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `PROVIDER_IN_USE` | Ο πάροχος DNS χρησιμοποιείται τώρα. Διάλεξε άλλον αντί να τον αφαιρέσεις. | The DNS provider is in use. Choose another one instead of removing it. |
 | `EXIT_IN_USE` | Η έξοδος χρησιμοποιείται τώρα. Άλλαξε έξοδο ή αποσυνδέσου πρώτα. | The exit is in use. Switch or disconnect first. |
 | `NO_ADDRESS_SEEN` | Δεν έχει φανεί ακόμη δημόσια διεύθυνση για αυτή την έξοδο. Συνδέσου σε αυτήν και κάνε τον έλεγχο. | No public address of this exit was seen yet. Connect to it and run the check. |
+| `FILE_UNREADABLE` | Το αρχείο δεν διαβάζεται. Έλεγξε ότι υπάρχει και ότι έχεις δικαίωμα να το ανοίξεις. | The file cannot be read. Check that it exists and that you may open it. |
+| `FILE_TOO_LARGE` | Το αρχείο είναι πολύ μεγάλο για αρχείο ρυθμίσεων. Διάλεξε το αρχείο που σου έδωσε ο πάροχος ή ο server σου. | The file is too large for a configuration file. Choose the one that your provider or your server gave you. |
+| `FILE_NOT_TEXT` | Το αρχείο δεν περιέχει κείμενο. Διάλεξε το αρχείο που σου έδωσε ο πάροχος ή ο server σου. | The file does not contain text. Choose the one that your provider or your server gave you. |
+| `FILE_EMPTY` | Το αρχείο είναι κενό. Κατέβασέ το ξανά ή διάλεξε άλλο. | The file is empty. Download it again, or choose another one. |
+| `FORMAT_UNKNOWN` | Η εφαρμογή δεν ξέρει αυτή τη μορφή αρχείου. Ενημέρωσε το Cave VPN. | The app does not know this file format. Update Cave VPN. |
+| `FILE_NOT_WRITTEN` | Το αρχείο δεν αποθηκεύτηκε. Διάλεξε φάκελο στον οποίο μπορείς να γράψεις. | The file was not saved. Choose a folder you may write to. |
+| `NO_BROWSER` | Δεν άνοιξε πρόγραμμα περιήγησης. Όρισε ένα ως προεπιλογή στο σύστημα. | No browser opened. Set one as the default of the system. |
+| `UNKNOWN_TOPIC` | Αυτή η σελίδα βοήθειας δεν υπάρχει. Ενημέρωσε το Cave VPN. | This help page does not exist. Update Cave VPN. |
+| `SHELL_ONLY` | Αυτή η ενέργεια γίνεται μόνο από το παράθυρο επιλογής αρχείου. | This can only be done through the file dialog. |
 | `DRAFT_EXPIRED` | Το αρχείο άνοιξε πριν από πολλή ώρα ή έχει ήδη χρησιμοποιηθεί. Άνοιξέ το ξανά. | The file was opened too long ago, or it was used already. Open it again. |
 | `GATEWAY_INVITE` | Αυτό είναι πρόσκληση πύλης, όχι έξοδος. Άνοιξέ τη από τις συσκευές. | This is an invitation of a gateway, not an exit. Open it under devices. |
 | `PREVIEW_EXPIRED` | Η προεπισκόπηση έληξε. Κάνε νέα. | The preview has expired. Make a new one. |
@@ -212,6 +223,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `ALREADY_THERE` | Υπάρχει ήδη. | It is there already. |
 | `TOO_MANY` | Οι κανόνες είναι πάρα πολλοί. Αφαίρεσε κάποιους. | There are too many rules. Remove some. |
 | `STILL_THERE` | Κάτι δικό μας έμεινε στο σύστημα. Δοκίμασε ξανά ή τρέξε την ανάκτηση. | Something of ours is still on the system. Try again, or run recovery. |
+| `NETWORK_NOT_KNOWN` | Το δίκτυο που είσαι δεν αναγνωρίζεται, οπότε δεν μπορεί να ανοίξει κάτι μόνο σε αυτό. | The network you are on cannot be recognised, so nothing can be opened for it alone. |
 | `NOT_LOCAL` | Επιτρέπονται μόνο διευθύνσεις του τοπικού δικτύου. | Only addresses of the local network are allowed. |
 | `STRICT_NEEDS_TUNNEL` | Η αυστηρή προστασία χρειάζεται VPN. | Strict protection needs a VPN. |
 | `DNS_DOES_NOT_FIT_ROUTE` | Αυτή η επιλογή DNS δεν ταιριάζει με τη διαδρομή. | This DNS choice does not fit the route. |
@@ -283,6 +295,10 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `LAN_NEEDS_TRUSTED_NETWORK` | Το τοπικό δίκτυο ανοίγει μόνο σε δίκτυα που έχεις δηλώσει έμπιστα. Δήλωσε το δίκτυό σου έμπιστο. | The local network opens only on networks you marked as trusted. Mark your network as trusted. |
 | `STOPS_WITHOUT_CONFIRMED_ADDRESS` | Χωρίς επιβεβαιωμένη δημόσια διεύθυνση η κίνηση σταματά. | Without a confirmed public address traffic stops. |
 | `STAYS_BLOCKED_AFTER_RESTART` | Η κίνηση μένει κλειστή και μετά από επανεκκίνηση, μέχρι να συνδεθεί το VPN. | Traffic also stays stopped after a restart, until the VPN is connected. |
+| `AFTER_THE_PAUSE` | Ισχύει μόλις τελειώσει η παύση. | It applies as soon as the pause is over. |
+| `ONLY_ON_THIS_NETWORK` | Ο κανόνας ισχύει μόνο στο δίκτυο που είσαι τώρα. | The rule applies only on the network you are on now. |
+| `RULE_OTHER_NETWORK` | Ο κανόνας δόθηκε για άλλο δίκτυο και εδώ δεν ανοίγει τίποτα. | The rule was given for another network and opens nothing here. |
+| `RULE_NAMES_NO_NETWORK` | Ο κανόνας είναι από παλαιότερη έκδοση και δεν λέει για ποιο δίκτυο δόθηκε, οπότε δεν ανοίγει τίποτα. Αφαίρεσέ τον και βάλ' τον ξανά στο δίκτυο που τον χρειάζεσαι. | The rule comes from an older version and does not say for which network it was given, so it opens nothing. Remove it and add it again on the network where you need it. |
 | `RULE_HAS_NO_END` | Ο κανόνας δεν λήγει μόνος του. | The rule does not end by itself. |
 | `NO_DEFAULT_ROUTE` | Το αρχείο δεν στέλνει όλη την κίνηση από την έξοδο. | The file does not send all traffic through the exit. |
 | `NO_DNS` | Το αρχείο δεν ορίζει DNS. Χρησιμοποίησε προφίλ με τοπικά φίλτρα. | The file names no DNS. Use a profile with local filters. |
@@ -328,7 +344,8 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `SSH_UNSUPPORTED` | Η σύνδεση με SSH δεν γίνεται σε αυτόν τον υπολογιστή. Συνδέσου στο δίκτυο της πύλης. | SSH cannot be used on this computer. Join the network of the gateway. |
 | `SSH_HOST_UNKNOWN` | Αυτός ο υπολογιστής δεν έχει συνδεθεί ποτέ εκεί με SSH. Συνδέσου μία φορά με ssh σε τερματικό και έλεγξε το αποτύπωμα. | This computer has never connected there with SSH. Connect once with ssh in a terminal and check the fingerprint. |
 | `SSH_HOST_CHANGED` | Ο διακομιστής SSH έχει άλλο κλειδί από πριν. Μπορεί να είναι επίθεση. Μη συνεχίσεις πριν μάθεις από τον διαχειριστή του γιατί άλλαξε. | The SSH server has another key than before. This may be an attack. Do not go on before its administrator tells you why it changed. |
-| `SSH_LOGIN_REFUSED` | Ο διακομιστής δεν δέχτηκε τη σύνδεση SSH. Έλεγξε τον χρήστη και το κλειδί SSH. | The server refused the SSH login. Check the user and the SSH key. |
+| `SSH_LOGIN_REFUSED` | Ο διακομιστής δεν δέχτηκε τη σύνδεση SSH. Έλεγξε τον χρήστη και το κλειδί SSH. Το κλειδί πρέπει να δουλεύει χωρίς να ζητά φράση. Αλλιώς διαχειρίσου την πύλη με το cavectl πάνω της. | The server refused the SSH login. Check the user and the SSH key. The key has to work without asking for a passphrase. Otherwise manage the gateway with cavectl on the gateway itself. |
+| `SSH_SETTINGS` | Το ssh δεν δέχεται τις δικές σου ρυθμίσεις ή το αρχείο του κλειδιού σου. Εκτέλεσε ssh προς την πύλη σε τερματικό. Λέει ποιο αρχείο φταίει. | ssh does not accept your own settings or your key file. Run ssh to the gateway in a terminal. It says which file is wrong. |
 | `SSH_UNREACHABLE` | Ο διακομιστής SSH δεν απαντά. Έλεγξε τη διεύθυνση και το δίκτυο. | The SSH server does not answer. Check the address and the network. |
 | `ADMIN_CALL` | Αυτή η ενέργεια δεν επιτρέπεται στη διαχείριση της πύλης. | This action is not allowed in the administration of the gateway. |
 | `ADMIN_SESSIONS` | Είναι ανοιχτές πάρα πολλές συνδέσεις διαχείρισης. Κλείσε μία. | Too many administration sessions are open. Close one. |
@@ -342,6 +359,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `SIGNING_KEY_MISSING` | Αυτή η έκδοση δεν έχει κλειδί για ενημερώσεις, οπότε είναι κλειστές. | This build has no key for updates, so they are off. |
 | `CONSENT_REQUIRED` | Η αναζήτηση ενημερώσεων είναι κλειστή. Άνοιξέ την στις ρυθμίσεις. | Looking for updates is turned off. Turn it on in the settings. |
 | `NOT_MANAGED_HERE` | Αυτό το μέρος το ενημερώνει το σύστημα. Χρησιμοποίησε τον διαχειριστή πακέτων. | The system updates this part. Use its package manager. |
+| `VERSION_UNKNOWN` | Αυτή η υπηρεσία δεν ξέρει την έκδοσή της, οπότε δεν δέχεται ενημερώσεις. Εγκατάστησε μια κανονική έκδοση. | This service does not know its version, so it takes no updates. Install a released version. |
 | `SOURCE_UNREACHABLE` | Η πηγή των ενημερώσεων δεν απαντά. Δοκίμασε αργότερα. | The source of the updates does not answer. Try later. |
 | `SIGNATURE_INVALID` | Η ενημέρωση δεν είναι υπογεγραμμένη από το έργο. Δεν έγινε δεκτή. | The update is not signed by the project. It was refused. |
 | `MANIFEST_INVALID` | Η περιγραφή της ενημέρωσης δεν διαβάζεται. Δεν έγινε δεκτή. | The description of the update cannot be read. It was refused. |
@@ -368,6 +386,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | Code | Ελληνικά | English |
 |---|---|---|
 | `administrator-rights` | Η υπηρεσία δεν έχει δικαιώματα διαχειριστή. Εγκατάστησε ξανά το Cave VPN. | The service has no administrator rights. Install Cave VPN again. |
+| `programs-that-only-administrators-can-change` | Τα προγράμματα του Cave VPN βρίσκονται σε φάκελο που αλλάζουν και άλλοι εκτός από διαχειριστές. Εγκατάστησέ το ξανά στον προτεινόμενο φάκελο. | The programs of Cave VPN are in a folder that others than administrators can change. Install it again in the suggested folder. |
 | `kernel-wireguard` | Ο πυρήνας του συστήματος δεν έχει WireGuard. Ενημέρωσε το σύστημα. | The kernel of the system has no WireGuard. Update the system. |
 | `kernel-nftables` | Ο πυρήνας του συστήματος δεν έχει nftables. Ενημέρωσε το σύστημα. | The kernel of the system has no nftables. Update the system. |
 | `kernel-ipv6` | Το IPv6 είναι κλειστό στο σύστημα. | IPv6 is turned off in the system. |
@@ -381,6 +400,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `packet-filter` | Το τείχος προστασίας του macOS δεν απαντά. Κάνε επανεκκίνηση του Mac. | The firewall of macOS does not answer. Restart the Mac. |
 | `pf-anchor-com.apple` | Οι κανόνες του macOS άλλαξαν και αγνοούν τους δικούς μας. Επανέφερε το αρχικό /etc/pf.conf. | The rules of macOS were changed and ignore ours. Restore the original /etc/pf.conf. |
 | `pf-on-loopback` | Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται. Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf. | The rules of macOS ignore traffic inside the computer, so local filters are not protected. Remove "set skip on lo0" from /etc/pf.conf. |
+| `secret-store` | Το σύστημα δεν έχει χώρο όπου να φυλάσσονται με ασφάλεια τα κλειδιά. Εγκατάστησε ξανά το Cave VPN. | The system has no place where keys can be kept safely. Install Cave VPN again. |
 | `signed-wireguard-driver` | Λείπει ο υπογεγραμμένος οδηγός του WireGuard. Εγκατάστησε ξανά το Cave VPN. | The signed WireGuard driver is missing. Install Cave VPN again. |
 | `name-resolution-not-set-by-group-policy` | Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή. Ρώτησε τον διαχειριστή. | Your organisation sets the DNS on this computer. Ask the administrator. |
 | `ipv4-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4. Έλεγξε το δίκτυο. | This network does not reach the exit over IPv4. Check the network. |
