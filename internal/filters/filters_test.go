@@ -167,6 +167,12 @@ func TestCatalogueIsSane(t *testing.T) {
 		if err != nil || u.Scheme != "https" || seen[s.ID] || s.License == "" || s.Name == "" || s.Homepage == "" || s.Approx == 0 || s.MaxBytes < int64(s.Approx)*30 {
 			t.Errorf("%+v", s)
 		}
+		if s.Evidence.Parts == "" || len(s.Evidence.Read) < 2 {
+			t.Errorf("%s: nobody wrote down where the licence was read", s.ID)
+		}
+		if _, err := time.Parse(time.DateOnly, s.Evidence.On); err != nil {
+			t.Errorf("%s: no date for the licence check", s.ID)
+		}
 		seen[s.ID] = true
 	}
 	for _, c := range []string{dns.Ads, dns.Trackers, dns.Phishing, dns.Malware} {
