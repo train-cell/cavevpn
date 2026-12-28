@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 // TempPrefix starts the name of a file that is still being written. One that is
@@ -19,6 +21,23 @@ const TempPrefix = "tmp-"
 // ErrForeign means that a folder belongs to somebody else, who could exchange
 // the files in it.
 var ErrForeign = errors.New("the folder belongs to somebody else")
+
+// IntendAll records every change that is planned before the first of them starts.
+// A journal that can do so writes them as one entry and waits for the disk once.
+// Another one gets them in turn.
+func IntendAll(rec platform.Recorder, planned ...platform.Resource) error {
+	if r, ok := rec.(interface {
+		IntendAll([]platform.Resource) error
+	}); ok {
+		return r.IntendAll(planned)
+	}
+	for _, r := range planned {
+		if err := rec.Intend(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // WriteFile replaces a file so that a crash leaves the old or the new content.
 // Its folder is made private.

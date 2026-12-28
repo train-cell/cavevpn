@@ -61,12 +61,16 @@ type Desired struct {
 }
 
 type line struct {
-	T       string             `json:"t"`
-	Op      *Op                `json:"op,omitempty"`
-	ID      string             `json:"id,omitempty"`
-	Res     *platform.Resource `json:"res,omitempty"`
-	OK      bool               `json:"ok,omitempty"`
-	Desired *Desired           `json:"want,omitempty"`
+	T   string             `json:"t"`
+	Op  *Op                `json:"op,omitempty"`
+	ID  string             `json:"id,omitempty"`
+	Res *platform.Resource `json:"res,omitempty"`
+	// All replaces Res when one entry covers several changes. It stays one line
+	// with one checksum: after a power cut either every change is on record or
+	// none, and none of them has happened yet.
+	All     []platform.Resource `json:"all,omitempty"`
+	OK      bool                `json:"ok,omitempty"`
+	Desired *Desired            `json:"want,omitempty"`
 }
 
 const (
@@ -219,18 +223,12 @@ func (j *Journal) apply(l line) {
 	case lineEnd:
 		delete(j.ops, l.ID)
 	case lineIntend:
-		if l.Res == nil {
-			return
+		if l.Res != nil {
+			j.intend(*l.Res, l)
 		}
-		o := Owned{Resource: *l.Res, OpID: l.ID, Observed: l.OK}
-		if old, ok := j.owned[l.Res.ID]; ok {
-			// Changing something twice must still lead back to the state from
-			// before the first change.
-			o.Resource.Previous = old.Resource.Previous
-		} else {
-			j.order = append(j.order, l.Res.ID)
+		for _, r := range l.All {
+			j.intend(r, l)
 		}
-		j.owned[l.Res.ID] = o
 	case lineObserved:
 		if l.Res == nil {
 			return
@@ -254,6 +252,18 @@ func (j *Journal) apply(l line) {
 			j.desired = *l.Desired
 		}
 	}
+}
+
+func (j *Journal) intend(r platform.Resource, l line) {
+	o := Owned{Resource: r, OpID: l.ID, Observed: l.OK}
+	if old, ok := j.owned[r.ID]; ok {
+		// Changing something twice must still lead back to the state from before
+		// the first change.
+		o.Resource.Previous = old.Resource.Previous
+	} else {
+		j.order = append(j.order, r.ID)
+	}
+	j.owned[r.ID] = o
 }
 
 // write appends one line. With flush the line is on disk before it returns, and
@@ -428,6 +438,20 @@ func (r recorder) Intend(res platform.Resource) error {
 		return errors.New("resource without identity")
 	}
 	return r.j.write(line{T: lineIntend, ID: r.op, Res: &res}, true)
+}
+
+// IntendAll records several planned changes at the cost of one flush. All of
+// them are on the disk before it returns, and none of them may start earlier.
+func (r recorder) IntendAll(all []platform.Resource) error {
+	if len(all) == 0 {
+		return nil
+	}
+	for _, res := range all {
+		if res.ID == "" || res.Kind == "" {
+			return errors.New("resource without identity")
+		}
+	}
+	return r.j.write(line{T: lineIntend, ID: r.op, All: all}, true)
 }
 
 func (r recorder) Observed(res platform.Resource) error {

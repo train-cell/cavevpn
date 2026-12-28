@@ -20,11 +20,14 @@ real one cannot be reached from here.
 show: AppArmor. SELinux is not covered.
 """
 import argparse
+import difflib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import types
@@ -69,6 +72,9 @@ class Ubuntu:
     install = "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {file}"
     remove = "DEBIAN_FRONTEND=noninteractive apt-get remove -y cave-vpn"
     present = "dpkg -s cave-vpn 2>/dev/null | grep -q '^Status: install ok installed'"
+    only_files, finish = "dpkg --unpack {file}", "dpkg --configure -a"
+    back = install.replace("install -y", "install -y --allow-downgrades")
+    files = "dpkg -L cave-vpn"
     # Settings go with a purge, which a person asks for.
     forget = "DEBIAN_FRONTEND=noninteractive apt-get purge -y cave-vpn"
 
@@ -79,6 +85,9 @@ class Fedora:
     install = "dnf -C install -y --setopt=install_weak_deps=False {file}"
     remove = "dnf -C remove -y --no-autoremove cave-vpn"
     present = "rpm -q cave-vpn >/dev/null"
+    only_files, finish = "rpm -U --noscripts {file}", "dnf -C reinstall -y {file}"
+    back = "dnf -C downgrade -y {file}"
+    files = "rpm -ql cave-vpn"
     forget = "dnf -C remove -y --no-autoremove cave-vpn; rm -r /var/lib/cavevpn"
 
 
@@ -245,7 +254,7 @@ def anything_left(pc, but_settings=False):
     # Debian remembers until a purge which services were switched on. A link to
     # a service that is gone starts nothing, but systemd still lists its name.
     remembers = but_settings and pc.kind == "deb"
-    return sh(pc.box, f"ls -d {places} 2>/dev/null; find /etc/systemd /usr/lib/systemd /usr/share/icons /usr/share/doc /usr/share/metainfo "
+    return sh(pc.box, f"ls -d {places} 2>/dev/null; find /etc/systemd /usr/lib/systemd /usr/share/icons /usr/share/doc /usr/share/licenses /usr/share/metainfo "
                       f"\\( -name 'cavevpn-*' -o -name '*cave-vpn*' \\) {'! -path *.wants/*' if remembers else ''}; "
                       f"systemctl list-units --all --plain --no-legend 'cavevpn*'{' | grep -v not-found' if remembers else ''}; pgrep -ax 'unbound|cavevpn.*|cave-vpn'; "
                       "command -v nft >/dev/null && nft list tables | grep cavevpn; ip link show cavevpn0 2>/dev/null; ip rule | grep 17238; true", ok=False).stdout.strip()
@@ -367,6 +376,41 @@ def upgrade_while_connected(pc, line):
     return f"0 of {leaks['Frames']} frames leaked, longest pause {gap:.2f} s, connected again without anybody ({s['state']})"
 
 
+def active_again(seconds=90):
+    """The connection comes back without anybody."""
+    until("the connection", lambda: try_snapshot()["state"] == "EXIT_ACTIVE", seconds)
+    check(lab.seen_as() == "203.0.113.1", f"seen as {lab.seen_as()}")
+    check(len(lab.ask("exits.list")["items"]) == 2, "the exits are gone")
+
+
+def upgrade_that_was_cut_off(pc, line):
+    """The power goes when the new files are there and nothing has run yet."""
+    connected(pc, line)
+    sh(pc.box, pc.only_files.format(file=file_of(pc, NEXT)), timeout=200)
+    subprocess.run(["docker", "kill", "-s", "KILL", pc.box], check=True, capture_output=True)
+    subprocess.run(["docker", "start", pc.box], check=True, capture_output=True)
+    active_again()
+    check(lab.ask("service.status")["service"]["agentVersion"] == NEXT, "the old version runs from the new files")
+    sh(pc.box, pc.finish.format(file=file_of(pc, NEXT)), timeout=200)
+    active_again()
+    check(installed(pc) and units(pc) == WORKING, f"{units(pc)}")
+    r = line.no_leak()
+    return f"0 of {r['Frames']} frames leaked, connected again after the start, and the package manager could finish"
+
+
+def the_version_before_again(pc, line):
+    """Somebody goes back, with the settings that the newer one has written."""
+    connected(pc, line)
+    install(pc, NEXT)
+    active_again()
+    sh(pc.box, pc.back.format(file=file_of(pc, "0.1.0")), timeout=200)
+    active_again()
+    check(lab.ask("service.status")["service"]["agentVersion"] == "0.1.0", "the newer version is still running")
+    check(units(pc) == WORKING, f"{units(pc)}")
+    r = line.no_leak()
+    return f"0 of {r['Frames']} frames leaked, both exits still there, connected again without anybody"
+
+
 def what_the_administrator_chose_stays(pc, line):
     """An upgrade does not switch on what somebody switched off."""
     install(pc)
@@ -485,6 +529,65 @@ def nothing_stays_when_asked(pc, line):
     return "no file, service, rule" + ("" if pc is Fedora else " or account") + " is left"
 
 
+def foreign(pc):
+    """The network settings of the computer that are not ours."""
+    return sh(pc.box, "ip -o link show wg-other | cut -d' ' -f2-; ip -o addr show wg-other; ip rule; ip -6 rule; ip route show table all | grep wg-other; "
+                      "nft list ruleset; resolvectl dns wg-other; resolvectl domain wg-other; cat /etc/resolv.conf; nmcli -t -f NAME,TYPE con show").stdout
+
+
+def others_stay_as_they_are(pc, line):
+    """Another VPN, a firewall and its DNS are there, and the removal runs twice."""
+    sh(pc.box, "ip link add wg-other type wireguard && ip addr add 10.99.0.1/24 dev wg-other && ip link set wg-other up && "
+               "ip rule add fwmark 0x99 lookup 99 priority 4999 && ip route add 10.98.0.0/24 dev wg-other table 99 && "
+               "nft 'add table inet other; add chain inet other input { type filter hook input priority 0; }; add rule inet other input tcp dport 9 drop' && "
+               "resolvectl dns wg-other 10.99.0.53 && resolvectl domain wg-other '~other.invalid'")
+    time.sleep(2)
+    before = foreign(pc)
+    for thing in ("wg-other", "0x99", "table inet other", "10.99.0.53"):
+        check(thing in before, f"the lab did not set up {thing}:\n{before}")
+
+    def same(when):
+        now = foreign(pc)
+        check(now == before, f"different {when}:\n" + "\n".join(x for x in difflib.unified_diff(before.split("\n"), now.split("\n"), lineterm="", n=0)))
+
+    connected(pc, line)
+    now = foreign(pc)
+    check("table inet cavevpn" in now and "table inet other" in now and "0x99" in now, f"while connected:\n{now}")
+    for _ in range(2):
+        sh(pc.box, "cavevpn recover --yes")
+        same("after recover")
+    lab.connect("strict")
+    remove(pc)
+    same("after the removal")
+    remove(pc, ok=False)
+    same("after the second removal")
+    open_network(pc)
+    return "another WireGuard, its rule, route and DNS, and a firewall table are the same after recover and removal, each of them twice"
+
+
+def nothing_from_the_workshop(pc, line):
+    """What is installed holds no key, no test program and no folder of the builder."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT / "scripts/desktop"))
+    from check_release import FORBIDDEN, HOMES
+    install(pc)
+    # Images of containers leave most documentation out.
+    names = sh(pc.box, pc.files + ''' | while read -r f; do [ ! -f "$f" ] || echo "$f"; done''').stdout.split()
+    check(any(n.endswith(("/copyright", "/LICENSE")) for n in names), "no licence is installed")
+    raw = subprocess.run(["docker", "exec", pc.box, "tar", "-c", "-P", *names], capture_output=True, check=True).stdout
+    bad, read = [], 0
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+        for member in tar:
+            if member.isfile():
+                content = tar.extractfile(member).read()
+                read += len(content)
+                bad += [f"{member.name}: {what}" for mark, what in FORBIDDEN.items() if mark in content]
+                bad += [f"{member.name}: {m.group().decode()}" for m in HOMES.finditer(content)]
+    check(not bad, "\n".join(bad))
+    check(read > 30_000_000, f"only {read} bytes were read")
+    return f"{read} bytes in {len(names)} files are clean"
+
+
 def account_of_somebody_else(pc, line):
     """The gateway has an account of the same name."""
     if pc is Fedora:
@@ -581,9 +684,10 @@ def app_connects(pc, line):
 # Where the window has them, counted from its corner. The pictures show it.
 SKIP_THE_GUIDE, FIRST_EXIT, CONNECT = (559, 758), (180, 248), (1128, 665)
 
-SCENARIOS = [honest_computer, first_installation, nobody_known, upgrade_while_connected, what_the_administrator_chose_stays,
+SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the_workshop, upgrade_while_connected,
+             upgrade_that_was_cut_off, the_version_before_again, what_the_administrator_chose_stays,
              restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
-             removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, account_of_somebody_else,
+             removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
              own_resolver, unbound_of_ubuntu, somebody_without_access, app_connects]
 # With a kernel of its own. The rest says nothing new there, or needs a screen.
 ON_THE_COMPUTER = {honest_computer, first_installation, own_resolver, unbound_of_ubuntu, removed_while_connected, back_after_a_removal, nothing_stays_when_asked}
