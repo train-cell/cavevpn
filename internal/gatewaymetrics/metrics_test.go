@@ -1,0 +1,143 @@
+package gatewaymetrics
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/nethelper"
+)
+
+var bg = context.Background()
+
+func at(sec int) time.Time {
+	return time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(sec) * time.Second)
+}
+
+func status(sec int, run string, rx, q, b uint64) nethelper.Status {
+	return nethelper.Status{At: at(sec), RunID: run, Peers: []nethelper.PeerStatus{{ID: "a", Rx: rx, Tx: rx / 2}},
+		Resolvers: []nethelper.ResolverStats{{Queries: &q, Blocked: &b}}, Drops: map[string]uint64{"x": 1}, CPUSeconds: float64(sec) / 100, MemoryBytes: 1000}
+}
+
+func points(t *testing.T, r *Recorder, window string, i int) []Point {
+	t.Helper()
+	s, err := r.Summary(bg, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Series[i].Points
+}
+
+func TestGapsInsteadOfInventedNumbers(t *testing.T) {
+	r, _ := New(t.TempDir(), false, nil)
+	for _, s := range []nethelper.Status{
+		status(0, "one", 1000, 10, 1), status(10, "one", 1500, 20, 2), // normal
+		status(20, "one", 100, 30, 3),   // counter went back
+		status(30, "two", 200, 5, 0),    // restart
+		status(40, "two", 300, 10, 1),   // normal again
+		status(1000, "two", 900, 90, 9), // nobody looked for a long time
+	} {
+		if err := r.Add(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := points(t, r, "session", 0)
+	want := []float64{-1, 500, -1, -1, 100, -1}
+	for i, w := range want {
+		if (got[i].Value == nil) != (w < 0) || w >= 0 && *got[i].Value != w {
+			t.Errorf("sample %d: %v, want %v", i, got[i].Value, w)
+		}
+	}
+	s, _ := r.Summary(bg, "session")
+	if *s.DNS.Queries != 25 || *s.DNS.Blocked != 3 || *s.DNS.BlockedRatio != 0.12 {
+		t.Errorf("%d %d %v", *s.DNS.Queries, *s.DNS.Blocked, *s.DNS.BlockedRatio)
+	}
+	if s.Latency.Enough || s.Latency.P50Ms != nil {
+		t.Error("a median out of nothing")
+	}
+}
+
+func TestUnknownIsNotZero(t *testing.T) {
+	r, _ := New(t.TempDir(), false, nil)
+	for i := range 3 {
+		st := status(i*10, "one", 0, 0, 0)
+		st.Resolvers[0].Queries = nil
+		if err := r.Add(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := r.Summary(bg, "session")
+	if s.DNS.Available || s.DNS.Queries != nil || s.Series[2].Available || s.Series[2].ReasonCode == nil {
+		t.Fatalf("%+v", s.DNS)
+	}
+}
+
+func TestHistoryExistsOnlyWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	r, err := New(dir, false, func() time.Time { return at(400) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "history.db")
+	exists := func() bool { _, err := os.Stat(file); return err == nil }
+	_ = r.Add(status(0, "one", 0, 0, 0))
+	if _, err := r.Summary(bg, "24h"); !errors.Is(err, ErrOff) || exists() {
+		t.Fatal("a file without permission", err)
+	}
+	if err := r.History(true); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 30; i++ {
+		if err := r.Add(status(i*10, "one", uint64(i*100), uint64(i), 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sum float64
+	for _, p := range points(t, r, "24h", 0) {
+		if p.Value != nil {
+			sum += *p.Value
+		}
+	}
+	if sum != 3000 {
+		t.Fatalf("history has %v of 3000 bytes", sum)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err = New(dir, true, func() time.Time { return at(400) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(points(t, r, "7d", 0)); n != 1 {
+		t.Fatalf("%d hours after reopening", n)
+	}
+	if err := r.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(points(t, r, "24h", 0)); n != 0 {
+		t.Fatalf("%d points after deleting", n)
+	}
+	if err := r.History(false); err != nil || exists() {
+		t.Fatal("the file stayed", err)
+	}
+}
+
+func TestMemoryIsBounded(t *testing.T) {
+	r, _ := New(t.TempDir(), false, nil)
+	for i := range 2000 {
+		st := status(i*10, "one", uint64(i), 0, 0)
+		st.Health = []nethelper.Health{{UpstreamMs: float64(i%100 + 1)}}
+		_ = r.Add(st)
+		r.Note(at(i), "x")
+	}
+	s, _ := r.Summary(bg, "session")
+	if len(s.Series[0].Points) != keep || len(s.Events) != 100 || s.Latency.SampleCount != 1000 {
+		t.Fatal(len(s.Series[0].Points), len(s.Events), s.Latency.SampleCount)
+	}
+	if *s.Latency.P50Ms != 51 || *s.Latency.P95Ms != 96 {
+		t.Fatal(*s.Latency.P50Ms, *s.Latency.P95Ms)
+	}
+}

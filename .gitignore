@@ -47,3 +47,6 @@ crash-dumps/
 # Generated verification output and local agent worktrees
 /reports/
 /.claude/
+
+# Binaries the lab builds for its containers
+/tools/lab/bin/
