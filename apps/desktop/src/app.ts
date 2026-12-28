@@ -88,7 +88,7 @@ export function currentPanel(app: App): Panel {
 }
 
 export function usePanel(): Panel {
-  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles }));
+  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, capabilities: s.capabilities }));
   const ui = useUi((s) => ({ profileId: s.profileId, exitId: s.exitId }));
   return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, now: clock().now() });
 }

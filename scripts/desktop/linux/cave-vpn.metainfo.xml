@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.train-cell.cave-vpn</id>
+  <launchable type="desktop-id">cave-vpn.desktop</launchable>
+  <name>Cave VPN</name>
+  <summary>Choose where your traffic goes out</summary>
+  <summary xml:lang="el">Διάλεξε από πού βγαίνει η κίνησή σου</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.train-cell">
+    <name>Cave VPN contributors</name>
+  </developer>
+  <description>
+    <p>Cave VPN connects this computer through a WireGuard server that you choose: your own, one at home, or the file of a provider. It sells no servers and needs no account.</p>
+    <p xml:lang="el">Το Cave VPN συνδέει αυτόν τον υπολογιστή μέσω ενός διακομιστή WireGuard που διαλέγεις εσύ: δικού σου, ενός στο σπίτι ή με το αρχείο ενός παρόχου. Δεν πουλά διακομιστές και δεν χρειάζεται λογαριασμό.</p>
+    <p>It stops ads and trackers by name. With strict protection, your traffic does not leave when the tunnel breaks.</p>
+    <p xml:lang="el">Σταματά διαφημίσεις και παρακολούθηση με βάση το όνομα. Με την αυστηρή προστασία, η κίνησή σου δεν βγαίνει όταν πέσει η σήραγγα.</p>
+  </description>
+  <url type="homepage">https://github.com/train-cell/cavevpn</url>
+  <url type="bugtracker">https://github.com/train-cell/cavevpn/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

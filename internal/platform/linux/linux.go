@@ -86,6 +86,7 @@ const (
 	ReasonMissing         = "MISSING_REQUIREMENT"
 	ReasonNotApplicable   = "NOT_APPLICABLE"
 	ReasonFlowNotObserved = "FLOW_NOT_OBSERVED"
+	ReasonNoAnswer        = "FAMILY_NOT_ANSWERED"
 )
 
 // Facts is what the adapter found on this machine.

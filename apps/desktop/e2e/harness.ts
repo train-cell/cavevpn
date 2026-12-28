@@ -81,7 +81,7 @@ export class Cave {
     await expect(async () => {
       await this.search.fill(text);
       await expect(this.search).toHaveValue(text, { timeout: 300 });
-    }).toPass({ timeout: 5000 });
+    }).toPass({ timeout: base.info().project.timeout / 6 });
   }
 
   /** Chooses an exit the way a person does who knows its name. */
@@ -114,7 +114,7 @@ export class Cave {
     await this.page.waitForFunction(() => {
       const { maps, index } = window.caveDemo!;
       return maps.size > 0 && index.hasCities && [...maps].every((map) => map.settled);
-    }, undefined, { timeout: 15_000 });
+    }, undefined, { timeout: base.info().project.timeout / 2 });
     // One more turn of the page, so that what arrived last is drawn as well.
     await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await this.page.waitForFunction(() => [...window.caveDemo!.maps].every((map) => map.settled));
@@ -135,9 +135,12 @@ export class Cave {
   }
 }
 
-export const test = base.extend<{ cave: Cave }>({
-  cave: async ({ page }, use) => {
+export const test = base.extend<{ cave: Cave; globe: boolean }>({
+  /** Tests of the globe itself always draw it. Elsewhere the flat map stands in for it when the processor would have to draw. */
+  globe: [true, { option: true }],
+  cave: async ({ page, globe }, use) => {
     const cave = new Cave(page);
+    if (!globe) await page.addInitScript(() => localStorage.getItem("cavevpn.map") ?? localStorage.setItem("cavevpn.map", '"flat"'));
     await use(cave);
     expect(cave.problems, "the page logged nothing and asked nobody outside").toEqual([]);
   },
