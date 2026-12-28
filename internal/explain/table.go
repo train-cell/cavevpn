@@ -26,6 +26,7 @@ var table = []Entry{
 
 	{"PERMISSION_PENDING", States, Text{"Το σύστημα περιμένει την απάντησή σου.", "Απάντησε στο παράθυρο του συστήματος."}, Text{"The system is waiting for your answer.", "Answer the window of the system."}},
 	{"TUNNEL_LOST", States, Text{"Χάθηκε η σύνδεση με την έξοδο.", "Η επανασύνδεση γίνεται μόνη της. Αν δεν πετύχει, διάλεξε άλλη έξοδο."}, Text{"The connection to the exit was lost.", "It reconnects by itself. If that fails, choose another exit."}},
+	{"TUNNEL_SILENT", States, Text{"Η σήραγγα στέλνει, αλλά δεν έρχεται απάντηση. Γίνεται έλεγχος.", ""}, Text{"The tunnel sends, but no answer comes back. It is being checked.", ""}},
 	{"ROUTE_LOST", States, Text{"Η κίνηση δεν περνά πια από τη σήραγγα.", "Αποσύνδεσε άλλα VPN και συνδέσου ξανά."}, Text{"Traffic does not go through the tunnel any more.", "Disconnect other VPNs and connect again."}},
 	{"BLOCK_NOT_CONFIRMED", States, Text{"Δεν επιβεβαιώθηκε ότι η υπόλοιπη κίνηση είναι κλειστή.", "Συνδέσου ξανά. Αν μείνει, τρέξε την ανάκτηση."}, Text{"It is not confirmed that other traffic is stopped.", "Connect again. If it stays like this, run recovery."}},
 	{"EGRESS_FAILED", States, Text{"Η έξοδος απαντά, αλλά δεν φτάνει στο Internet.", "Διάλεξε άλλη έξοδο ή έλεγξε τον διακομιστή."}, Text{"The exit answers, but it does not reach the Internet.", "Choose another exit, or check the server."}},

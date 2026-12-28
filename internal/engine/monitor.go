@@ -45,7 +45,7 @@ func (e *Engine) due() time.Duration {
 			return 0
 		}
 	default:
-		if at(c.nextCheck-mono, e.heartbeat) || c.cur != nil && c.nextAddress != 0 && at(c.nextAddress-mono, e.recheckAddress) {
+		if at(c.nextCheck-mono, e.heartbeat) || c.cur != nil && c.cur.mode() != ModeFilters && at(c.nextFlow-mono, e.listen) || c.cur != nil && c.nextAddress != 0 && at(c.nextAddress-mono, e.recheckAddress) {
 			return 0
 		}
 	}

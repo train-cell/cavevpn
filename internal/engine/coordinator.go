@@ -42,6 +42,7 @@ type coordinator struct {
 	pauseWall time.Time
 
 	nextCheck   time.Duration
+	nextFlow    time.Duration
 	nextAddress time.Duration
 	addressFail int
 	portal      bool   // the network had a sign-in page
