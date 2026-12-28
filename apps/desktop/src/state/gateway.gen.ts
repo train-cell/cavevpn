@@ -44,6 +44,14 @@ export type Session = {
   expiresAt: string;
   /** Until then critical actions need no new password. */
   passwordUntil: string;
+};
+
+export type SignedIn = {
+  role: string;
+  expiresAt: string;
+  /** Until then critical actions need no new password. */
+  passwordUntil: string;
+  /** The second secret of the session, told only here. Every request has to bring it. */
   csrfToken: string;
 };
 
@@ -436,6 +444,19 @@ export type Restored = {
   preview: Preview;
   sameGateway: boolean;
   devices: number;
+  /** Devices that came back without access and have to be invited again. */
+  expired: number;
+};
+
+export type BackupCheck = {
+  sameGateway: boolean;
+  devices: number;
+  /** Devices whose key this gateway does not have now. They come back as expired unless the owner names them. */
+  unknown: Array<{
+    id: string;
+    name: string;
+    code: string;
+  }>;
 };
 
 export type SelfCode = {

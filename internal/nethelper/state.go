@@ -21,6 +21,7 @@ const (
 	filePending = "pending.json"
 	filePeers   = "peers.json"
 	fileRevoked = "revoked.json"
+	unfinished  = ".new-*"
 )
 
 // savedState is the last version somebody confirmed.
@@ -83,6 +84,14 @@ func (s store) write(name string, v any) error {
 	return WriteFile(s.path(name), b, 0o600)
 }
 
+// sweep removes files that a power cut left half written.
+func (s store) sweep() {
+	left, _ := filepath.Glob(s.path(unfinished))
+	for _, f := range left {
+		_ = os.Remove(f)
+	}
+}
+
 func (s store) remove(name string) error {
 	err := os.Remove(s.path(name))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -97,7 +106,7 @@ func (s store) remove(name string) error {
 // WriteFile replaces a file so that a power cut leaves either the old or the
 // new content, never a mixture.
 func WriteFile(path string, b []byte, mode fs.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".new-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), unfinished)
 	if err != nil {
 		return err
 	}

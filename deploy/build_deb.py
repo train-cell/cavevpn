@@ -33,7 +33,7 @@ Priority: optional
 Maintainer: Cave VPN contributors <noreply@cavevpn.invalid>
 Installed-Size: {size}
 Depends: systemd (>= 249), nftables (>= 1.0.2), unbound (>= 1.13), dns-root-data, ca-certificates, iproute2
-Conflicts: cavevpn
+Conflicts: cave-vpn
 Description: Cave VPN home gateway and exit server
  WireGuard gateway with filtering resolvers and strict paths for each group of
  devices, or an own exit server somewhere else. Nothing changes on the machine
