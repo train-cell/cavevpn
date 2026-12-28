@@ -355,6 +355,9 @@ func TestSwitchAndHold(t *testing.T) {
 	if has("203.0.113.7") {
 		t.Error("the old exit is still open")
 	}
+	if m.link.dropped != 1 {
+		t.Error("the handshake with the new exit was thrown away")
+	}
 	next.Hold = false
 	if err := a.Guard(ctx, next, nil); err != nil || !decide(m.run, connectV4, app) {
 		t.Errorf("applications stay out after the hold: %v", err)

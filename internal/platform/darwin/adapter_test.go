@@ -428,6 +428,9 @@ func TestSwitchAndHold(t *testing.T) {
 	if strings.Contains(m.anchor, "203.0.113.7") {
 		t.Error("the old exit is still open")
 	}
+	if m.link.dropped != 1 {
+		t.Error("the handshake with the new exit was thrown away")
+	}
 }
 
 func TestObserve(t *testing.T) {
