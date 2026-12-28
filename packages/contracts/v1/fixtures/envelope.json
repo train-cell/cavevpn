@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "requestId": "req-test-0007",
+  "command": "connection.connect",
+  "expectedRevision": 18,
+  "idempotencyKey": "test-key-0007",
+  "payload": {
+    "profileId": "prof-example",
+    "displayName": "Example",
+    "routingMode": "DIRECT"
+  }
+}

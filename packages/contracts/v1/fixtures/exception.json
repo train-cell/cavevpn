@@ -1,0 +1,8 @@
+{
+  "id": "exc-test-01",
+  "scope": "example-cdn.test",
+  "category": "ads",
+  "expiresAt": "2026-12-28T10:15:00Z",
+  "owner": "local-user",
+  "revision": 3
+}

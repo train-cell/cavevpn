@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "streamId": "stream-test",
+  "sequence": 83,
+  "revision": 19,
+  "generation": 7,
+  "event": "connection.state",
+  "operationId": "op-test-0007",
+  "data": {
+    "desired": "DIRECT",
+    "observed": "CHECKING",
+    "activeExitId": null,
+    "requestedExitId": "exit-lab-01",
+    "checks": {
+      "tunnel": "pass",
+      "dns": "pending",
+      "egressV4": "unknown",
+      "egressV6": "unknown",
+      "block": "pass"
+    }
+  }
+}

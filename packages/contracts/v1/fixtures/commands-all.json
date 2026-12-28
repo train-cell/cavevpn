@@ -1,0 +1,652 @@
+[
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0001",
+    "command": "core.snapshot",
+    "payload": {
+      "schemaVersion": 1,
+      "revision": 19,
+      "generation": 7,
+      "state": "CHECKING",
+      "desired": "DIRECT",
+      "activeExitId": null,
+      "requestedExitId": "exit-example",
+      "checks": {
+        "tunnel": "pass",
+        "dns": "pending",
+        "egressV4": "unknown",
+        "egressV6": "unknown",
+        "block": "pass"
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0002",
+    "command": "capabilities.get",
+    "payload": {
+      "schemaVersion": 1,
+      "platform": "lab",
+      "items": [
+        {
+          "name": "strict-killswitch",
+          "supported": true,
+          "configured": true,
+          "verified": true,
+          "lastCheckedAt": "2026-12-28T10:00:00Z",
+          "reasonCode": null,
+          "requirements": [
+            "nftables",
+            "wireguard"
+          ]
+        },
+        {
+          "name": "ipv6-egress",
+          "supported": true,
+          "configured": true,
+          "verified": false,
+          "lastCheckedAt": null,
+          "reasonCode": "VERIFIER_UNREACHABLE",
+          "requirements": [
+            "exit-ipv6"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0003",
+    "command": "operations.get",
+    "payload": {
+      "operationId": "op-test-0007",
+      "idempotencyKey": "test-key-0007",
+      "type": "connect",
+      "revision": 19,
+      "stage": "VERIFYING",
+      "generation": 7,
+      "result": "pending",
+      "reasonCode": null
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0004",
+    "command": "profiles.list",
+    "payload": {
+      "profileId": "prof-combined-01",
+      "displayName": "Συνδυασμένη προστασία",
+      "routingMode": "GATEWAY_EXIT",
+      "dnsPolicy": "gateway",
+      "failureMode": "block",
+      "preferredExitId": "exit-lab-01",
+      "lanAccess": false,
+      "preset": "combined",
+      "revision": 2
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0005",
+    "command": "exits.list",
+    "payload": {
+      "exitId": "exit-lab-01",
+      "label": "Lab Exit Frankfurt",
+      "locationId": "DE-FRA",
+      "locationKind": "declared",
+      "transport": "wireguard",
+      "capabilities": [
+        "ipv4",
+        "ipv6",
+        "filters",
+        "dns"
+      ],
+      "enabled": true,
+      "health": "up",
+      "lastCheckedAt": "2026-12-28T10:00:00Z",
+      "rttMs": 14,
+      "publicIpVerified": false,
+      "costNote": "Self-hosted lab exit"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0006",
+    "command": "favorites.set",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0006"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0007",
+    "command": "preferences.patch",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0007"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0008",
+    "command": "profiles.save",
+    "payload": {
+      "profileId": "prof-combined-01",
+      "displayName": "Συνδυασμένη προστασία",
+      "routingMode": "GATEWAY_EXIT",
+      "dnsPolicy": "gateway",
+      "failureMode": "block",
+      "preferredExitId": "exit-lab-01",
+      "lanAccess": false,
+      "preset": "combined",
+      "revision": 2
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0008"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0009",
+    "command": "profiles.clone",
+    "payload": {
+      "profileId": "prof-combined-01",
+      "displayName": "Συνδυασμένη προστασία",
+      "routingMode": "GATEWAY_EXIT",
+      "dnsPolicy": "gateway",
+      "failureMode": "block",
+      "preferredExitId": "exit-lab-01",
+      "lanAccess": false,
+      "preset": "combined",
+      "revision": 2
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0009"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0010",
+    "command": "profiles.remove",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0010"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0011",
+    "command": "filters.list",
+    "payload": {
+      "category": "malware",
+      "enabled": true,
+      "listState": "bundled",
+      "source": "urlhaus-cc0-snapshot",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ruleCount": 120,
+      "lastGoodFetch": "2026-12-28T09:00:00Z"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0012",
+    "command": "filters.setCategory",
+    "payload": {
+      "category": "malware",
+      "enabled": true,
+      "listState": "bundled",
+      "source": "urlhaus-cc0-snapshot",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ruleCount": 120,
+      "lastGoodFetch": "2026-12-28T09:00:00Z"
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0012"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0013",
+    "command": "filters.update",
+    "payload": {
+      "category": "malware",
+      "enabled": true,
+      "listState": "bundled",
+      "source": "urlhaus-cc0-snapshot",
+      "license": "CC0-1.0",
+      "version": "2026.12.28",
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ruleCount": 120,
+      "lastGoodFetch": "2026-12-28T09:00:00Z"
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0013"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0014",
+    "command": "resolver.setUpstream",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0014"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0015",
+    "command": "exceptions.list",
+    "payload": {
+      "id": "exc-test-01",
+      "scope": "example-cdn.test",
+      "category": "ads",
+      "expiresAt": "2026-12-28T10:15:00Z",
+      "owner": "local-user",
+      "revision": 3
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0016",
+    "command": "exceptions.add",
+    "payload": {
+      "id": "exc-test-01",
+      "scope": "example-cdn.test",
+      "category": "ads",
+      "expiresAt": "2026-12-28T10:15:00Z",
+      "owner": "local-user",
+      "revision": 3
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0016"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0017",
+    "command": "exceptions.remove",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0017"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0018",
+    "command": "gateway.inspect",
+    "payload": {
+      "deviceId": "dev-laptop-01",
+      "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "peerAddress": "10.77.100.2/32",
+      "group": "home",
+      "status": "active",
+      "expiresAt": null,
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0019",
+    "command": "gateway.enroll",
+    "payload": {
+      "deviceId": "dev-laptop-01",
+      "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "peerAddress": "10.77.100.2/32",
+      "group": "home",
+      "status": "active",
+      "expiresAt": null,
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef"
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0019"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0020",
+    "command": "gateway.confirm",
+    "payload": {
+      "deviceId": "dev-laptop-01",
+      "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "peerAddress": "10.77.100.2/32",
+      "group": "home",
+      "status": "active",
+      "expiresAt": null,
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef"
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0020"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0021",
+    "command": "gateway.leave",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0021"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0022",
+    "command": "gatewayAdmin.open",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0023",
+    "command": "gatewayAdmin.close",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0024",
+    "command": "gatewayAdmin.request",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0024"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0025",
+    "command": "updates.check",
+    "payload": {
+      "channel": "app",
+      "currentVersion": "0.1.0",
+      "state": "idle",
+      "availableVersion": null,
+      "signatureOk": null,
+      "reason": null
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0026",
+    "command": "updates.verify",
+    "payload": {
+      "channel": "app",
+      "currentVersion": "0.1.0",
+      "state": "idle",
+      "availableVersion": null,
+      "signatureOk": null,
+      "reason": null
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0027",
+    "command": "updates.install",
+    "payload": {
+      "channel": "app",
+      "currentVersion": "0.1.0",
+      "state": "idle",
+      "availableVersion": null,
+      "signatureOk": null,
+      "reason": null
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0027"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0028",
+    "command": "exits.inspect",
+    "payload": {
+      "exitId": "exit-lab-01",
+      "label": "Lab Exit Frankfurt",
+      "locationId": "DE-FRA",
+      "locationKind": "declared",
+      "transport": "wireguard",
+      "capabilities": [
+        "ipv4",
+        "ipv6",
+        "filters",
+        "dns"
+      ],
+      "enabled": true,
+      "health": "up",
+      "lastCheckedAt": "2026-12-28T10:00:00Z",
+      "rttMs": 14,
+      "publicIpVerified": false,
+      "costNote": "Self-hosted lab exit"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0029",
+    "command": "exits.save",
+    "payload": {
+      "exitId": "exit-lab-01",
+      "label": "Lab Exit Frankfurt",
+      "locationId": "DE-FRA",
+      "locationKind": "declared",
+      "transport": "wireguard",
+      "capabilities": [
+        "ipv4",
+        "ipv6",
+        "filters",
+        "dns"
+      ],
+      "enabled": true,
+      "health": "up",
+      "lastCheckedAt": "2026-12-28T10:00:00Z",
+      "rttMs": 14,
+      "publicIpVerified": false,
+      "costNote": "Self-hosted lab exit"
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0029"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0030",
+    "command": "exits.remove",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0030"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0031",
+    "command": "connection.connect",
+    "payload": {
+      "profileId": "prof-combined-01",
+      "displayName": "Συνδυασμένη προστασία",
+      "routingMode": "GATEWAY_EXIT",
+      "dnsPolicy": "gateway",
+      "failureMode": "block",
+      "preferredExitId": "exit-lab-01",
+      "lanAccess": false,
+      "preset": "combined",
+      "revision": 2
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0031"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0032",
+    "command": "connection.switch",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0032"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0033",
+    "command": "connection.cancel",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0033"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0034",
+    "command": "connection.disconnect",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0034"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0035",
+    "command": "connection.pause",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0035"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0036",
+    "command": "connection.resume",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0036"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0037",
+    "command": "policy.preview",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0038",
+    "command": "policy.apply",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0038"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0039",
+    "command": "policy.confirm",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0039"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0040",
+    "command": "policy.rollback",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0040"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0041",
+    "command": "health.run",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0042",
+    "command": "dns.explain",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0043",
+    "command": "metrics.summary",
+    "payload": {
+      "name": "vpn_transfer_bytes_total",
+      "value": 1048576,
+      "unit": "bytes",
+      "at": "2026-12-28T10:00:00Z",
+      "labels": {
+        "direction": "rx",
+        "leg": "exit",
+        "family": "v4",
+        "outcome": "ok"
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0044",
+    "command": "history.clear",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0044"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0045",
+    "command": "diagnostics.preview",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0046",
+    "command": "diagnostics.save",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0047",
+    "command": "recovery.inspect",
+    "payload": {
+      "example": true
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0048",
+    "command": "recovery.restore",
+    "payload": {
+      "example": true
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0048"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0049",
+    "command": "service.status",
+    "payload": {
+      "example": true
+    }
+  }
+]

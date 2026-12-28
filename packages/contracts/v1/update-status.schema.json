@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/update-status.schema.json",
+  "title": "UpdateStatus",
+  "type": "object",
+  "required": ["channel", "currentVersion", "state"],
+  "properties": {
+    "channel": {"enum": ["app", "service", "atlas", "filters"]},
+    "currentVersion": {"type": "string"},
+    "state": {"enum": ["idle", "checking", "available", "verifying", "installing", "rejected", "rolled-back"]},
+    "availableVersion": {"type": ["string", "null"]},
+    "signatureOk": {"type": ["boolean", "null"]},
+    "reason": {"type": ["string", "null"]}
+  },
+  "additionalProperties": false
+}

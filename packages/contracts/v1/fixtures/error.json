@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "reasonCode": "STALE_REVISION",
+  "safeParams": {"expected": 18, "actual": 19},
+  "retryable": true,
+  "nextAction": "refresh_and_preview"
+}

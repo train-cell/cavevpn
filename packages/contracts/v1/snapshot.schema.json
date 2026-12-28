@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/snapshot.schema.json",
+  "title": "Snapshot",
+  "type": "object",
+  "required": ["schemaVersion", "revision", "generation", "state", "checks"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "revision": {"type": "integer"},
+    "generation": {"type": "integer"},
+    "state": {"enum": ["OFF", "LOCAL_FILTERS", "PAUSED", "RECOVERING", "DISCONNECTING", "CONNECTING", "CHECKING", "HOME_ACTIVE", "EXIT_ACTIVE", "DEGRADED", "BLOCKED", "ERROR"]},
+    "desired": {"enum": ["OFF", "LOCAL_FILTERS", "DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT"]},
+    "activeExitId": {"type": ["string", "null"]},
+    "requestedExitId": {"type": ["string", "null"]},
+    "checks": {
+      "type": "object",
+      "required": ["tunnel", "dns", "egressV4", "egressV6", "block"],
+      "properties": {
+        "tunnel": {"enum": ["pass", "fail", "pending", "unknown"]},
+        "dns": {"enum": ["pass", "fail", "pending", "unknown"]},
+        "egressV4": {"enum": ["pass", "fail", "unknown"]},
+        "egressV6": {"enum": ["pass", "fail", "unknown"]},
+        "block": {"enum": ["pass", "fail", "pending", "unknown"]}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

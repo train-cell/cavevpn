@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/filter-category.schema.json",
+  "title": "FilterCategory",
+  "type": "object",
+  "required": ["category", "enabled", "listState"],
+  "properties": {
+    "category": {"enum": ["ads", "trackers", "phishing", "malware", "personal"]},
+    "enabled": {"type": "boolean"},
+    "listState": {"enum": ["bundled", "downloaded", "needs-download", "failed"]},
+    "source": {"type": ["string", "null"]},
+    "license": {"type": ["string", "null"]},
+    "version": {"type": ["string", "null"]},
+    "hash": {"type": ["string", "null"]},
+    "ruleCount": {"type": ["integer", "null"]},
+    "lastGoodFetch": {"type": ["string", "null"]}
+  },
+  "additionalProperties": false
+}
