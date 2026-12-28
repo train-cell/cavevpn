@@ -76,3 +76,54 @@ func TestStartInStrictModeWithoutNetwork(t *testing.T) {
 		})
 	}
 }
+
+// After sleep and on another network the system may have changed underneath, so
+// the guard is set again and not only looked at.
+func TestGuardIsSetAgain(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		for name, change := range map[string]func(){
+			"sleep": func() {
+				w.os.emit(platform.EventSuspend)
+				w.sleep(time.Hour)
+				w.os.emit(platform.EventResume)
+			},
+			"another network": func() { w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"}) },
+		} {
+			n := w.os.count("Guard")
+			change()
+			time.Sleep(3 * time.Second)
+			a.until("EXIT_ACTIVE")
+			if w.os.count("Guard") == n {
+				t.Errorf("%s: the guard was not set again", name)
+			}
+		}
+		// Watching goes on for as long as the connection lives.
+		w.sleep(12 * time.Hour)
+		n := w.os.count("Guard")
+		w.os.move(platform.NetworkInfo{ID: "net-home", Kind: "wifi"})
+		time.Sleep(3 * time.Second)
+		if a.until("EXIT_ACTIVE"); w.os.count("Guard") == n || w.os.count("Observe") > 1 {
+			t.Errorf("after half a day: guard %d, watched %d times", w.os.count("Guard")-n, w.os.count("Observe"))
+		}
+	})
+}
+
+func TestLostRoutesAreSetAgain(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		a.until("EXIT_ACTIVE")
+		n := len(a.states())
+		activated, prepared := w.os.count("Activate"), w.os.count("Prepare")
+		w.os.set(func(o *fakeOS) { o.c.Route = false })
+		time.Sleep(70 * time.Second)
+		if !w.os.has("route") || w.os.count("Activate") != activated+1 || w.os.count("Prepare") != prepared {
+			t.Errorf("routes %v, %d times activated, %d times prepared", w.os.has("route"), w.os.count("Activate")-activated, w.os.count("Prepare")-prepared)
+		}
+		if s := a.states()[n:]; slices.Contains(s, "BLOCKED ROUTE_LOST") {
+			t.Errorf("a short loss became a new connection: %v", s)
+		}
+	})
+}
