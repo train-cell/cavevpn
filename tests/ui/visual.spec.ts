@@ -90,6 +90,18 @@ test("high contrast", async ({ cave }) => {
   await cave.picture(cave.page, "map-high-contrast-el");
 });
 
+test("forced colours", async ({ cave, browserName }) => {
+  test.skip(browserName === "webkit", "WebKit has no forced colours");
+  await cave.page.emulateMedia({ forcedColors: "active" });
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "settings");
+  await ready(cave, "settings");
+  await cave.picture(cave.page, "forced-colors-settings");
+  await cave.open({ scene: "BLOCKED", lang: "en" });
+  await ready(cave, "");
+  await cave.withoutGlobe();
+  await cave.picture(cave.page, "forced-colors-blocked");
+});
+
 test("flat map", async ({ cave }) => {
   await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
   await ready(cave, "");
