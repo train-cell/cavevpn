@@ -196,6 +196,13 @@ func TestParseRefusesWhatIsNotAList(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", tc.name, err, tc.err)
 		}
 	}
+	// Many lists say how long they are, which shows a cut off download.
+	if _, st, err := parse(t, ParseOptions{}, "# Version: 2026.1228.1\n# Number of entries: 1,000\n"+good(990)); err != nil || st.Version != "2026.1228.1" {
+		t.Errorf("complete list: %+v %v", st, err)
+	}
+	if _, _, err := parse(t, ParseOptions{}, "# Number of entries: 1,000\n"+good(900)); !errors.Is(err, ErrListShort) {
+		t.Errorf("cut off list: %v", err)
+	}
 	// Single bad lines cost a rule and nothing else.
 	x, st, err := parse(t, ParseOptions{Below: true}, good(300)+"com\nco.uk\n1.2.3.4\nx y.example\n"+strings.Repeat("z", 100_000)+".example\nafter.example\n")
 	if err != nil || st.Rules != 301 || st.Skipped != 5 {
