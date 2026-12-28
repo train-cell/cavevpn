@@ -2,6 +2,7 @@ package schema
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -77,5 +78,36 @@ func TestExclusiveMinimum(t *testing.T) {
 func TestUnknownKeywordFailsToLoad(t *testing.T) {
 	if _, err := Compile([]byte(`{"type":"string","maxLength":3}`)); err == nil {
 		t.Fatal("a keyword this package does not know must not be ignored")
+	}
+}
+
+// A measurement has no place for a name, an address or the text of an error.
+func TestMeasurementsTakeOnlyKnownWords(t *testing.T) {
+	b, err := os.ReadFile("../../../packages/contracts/v1/metric.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Compile(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const good = `{"name":"vpn_probe_failures_total","value":1,"unit":"count","at":"2027-01-01T00:00:00Z","labels":{"family":"v4","outcome":"error"}}`
+	if err := s.ValidateJSON([]byte(good)); err != nil {
+		t.Fatalf("a good one is refused: %v", err)
+	}
+	for name, c := range map[string][2]string{
+		"unknown label":        {`"family":"v4"`, `"server":"athens"`},
+		"address as a value":   {`"v4"`, `"192.0.2.7"`},
+		"raw error as a value": {`"error"`, `"dial udp: no route to host"`},
+		"raw error beside it":  {`"value":1`, `"value":1,"error":"dial udp: no route to host"`},
+		"unknown name":         {`vpn_probe_failures_total`, `vpn_visited_sites_total`},
+	} {
+		bad := strings.Replace(good, c[0], c[1], 1)
+		if bad == good {
+			t.Fatalf("%s: nothing was changed", name)
+		}
+		if s.ValidateJSON([]byte(bad)) == nil {
+			t.Errorf("%s is accepted", name)
+		}
 	}
 }
