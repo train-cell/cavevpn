@@ -1,0 +1,32 @@
+# A whole computer for the questions a container cannot answer: the
+# distribution's own kernel with AppArmor switched on, and a server on which
+# nobody prepared anything. It is emulated, so it needs no rights and no
+# hardware help. BASE is ubuntu:24.04 or debian:13. Images for containers forbid
+# packages to start services (policy-rc.d), and a real server does not.
+ARG BASE=ubuntu:24.04
+FROM ${BASE} AS computer
+ENV DEBIAN_FRONTEND=noninteractive
+RUN . /etc/os-release; case $ID in \
+      ubuntu) own="linux-image-virtual systemd-resolved"; old= ;; \
+      *) own="linux-image-$(dpkg --print-architecture) initramfs-tools"; old=resolvconf ;; \
+    esac; apt-get update && apt-get install -y --no-install-recommends $own \
+      systemd systemd-sysv dbus udev kmod procps iproute2 apparmor openssh-server ca-certificates python3 apt-utils \
+  && mkdir -p /opt/packages && cd /opt/packages \
+  && apt-get install -y --download-only -o Dir::Cache::archives=/opt/packages nftables unbound dns-root-data dnsutils $old \
+  && rm -rf partial lock && apt-ftparchive packages . > Packages \
+  && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/* \
+  && rm -f /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/docker-* /etc/dpkg/dpkg.cfg.d/docker-* /etc/dpkg/dpkg.cfg.d/excludes \
+  && echo 'deb [trusted=yes] file:/opt/packages ./' > /etc/apt/sources.list \
+  && apt-get update && systemctl enable ssh.service && systemctl disable ssh.socket \
+  && systemctl mask apt-daily.timer apt-daily-upgrade.timer systemd-networkd-wait-online.service \
+  && printf '[Match]\nName=e*\n[Network]\nDHCP=ipv4\n' > /etc/systemd/network/lab.network && systemctl enable systemd-networkd \
+  && mkdir -p -m 700 /root/.ssh && printf 'PermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/lab.conf \
+  && echo '/dev/vda / ext4 defaults 0 1' > /etc/fstab && echo cave-vm > /etc/hostname
+
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm qemu-system-x86 ipxe-qemu e2fsprogs openssh-client iproute2 procps zstd \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=computer / /computer/
+RUN cp /computer/boot/vmlinuz-* /kernel && { cp /computer/boot/initrd.img-* /initrd 2>/dev/null || true; } \
+  && rm -rf /computer/boot/* /computer/proc/* /computer/sys/* /computer/dev/* /computer/run/* \
+  && truncate -s 3G /disk && mke2fs -q -t ext4 -d /computer /disk && rm -rf /computer && zstd -q --rm /disk

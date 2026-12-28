@@ -12,9 +12,12 @@ and the Internet.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import re
 import shlex
 import subprocess
+import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -115,7 +118,68 @@ class Machine:
         self.wait_boot()
 
 
-def start(name: str, places: dict[str, int], boot: str) -> Machine:
+class Computer(Machine):
+    """An emulated computer with the distribution's own kernel. Everything goes
+    through its SSH server, as with a computer that stands somewhere else."""
+
+    def __init__(self, base: str) -> None:
+        system = base.split(":")[0]
+        super().__init__("vm-" + system)
+        image = PREFIX + "vm:" + base.replace(":", "-")
+        if docker("image", "inspect", image, check=False).returncode:
+            docker("build", "-t", image, "--build-arg", f"BASE={base}", "-f", str(HERE / "Dockerfile.vm"), str(HERE), timeout=1800)
+        docker("rm", "-f", self.id, check=False)
+        docker("run", "-d", "--name", self.id, "--cap-add", "NET_ADMIN", "--network", PREFIX + "wan", "--ip", f"10.83.{NETS['wan']}.{ {'ubuntu': 5, 'debian': 6}[system]}", image, "sleep", "infinity")
+        self.host("unzstd -q --sparse /disk.zst; ip route replace default via 10.83.20.1; ssh-keygen -q -t ed25519 -N '' -f /key")
+        self.host("""ssh-keygen -q -t ed25519 -N '' -f /hostkey
+for f in 'key.pub /root/.ssh/authorized_keys' 'hostkey /etc/ssh/ssh_host_ed25519_key' 'hostkey.pub /etc/ssh/ssh_host_ed25519_key.pub'; do set -- $f; debugfs -w -R "rm $2" /disk; debugfs -w -R "write /$1 $2" /disk; done
+debugfs -w -R 'set_inode_field /root/.ssh/authorized_keys mode 0100600' /disk; debugfs -w -R 'set_inode_field /etc/ssh/ssh_host_ed25519_key mode 0100600' /disk
+debugfs -w -R 'rm /etc/resolv.conf' /disk""")
+        if base.startswith("ubuntu"):
+            self.host("debugfs -w -R 'symlink /etc/resolv.conf ../run/systemd/resolve/stub-resolv.conf' /disk")
+
+    def host(self, cmd: str, check: bool = True) -> str:
+        """In the container around the computer."""
+        return super().run(cmd, check)
+
+    def boot(self) -> None:
+        """A new computer. Nothing of an earlier one is on its disk."""
+        self.host("pkill qemu-system; true")
+        machine = 'case $(uname -m) in aarch64) echo "qemu-system-aarch64 -M virt -cpu max,pauth-impdef=on" tty=ttyAMA0;; *) echo "qemu-system-x86_64 -M q35 -cpu max" tty=ttyS0;; esac'
+        program, tty = self.host(machine).strip().rsplit(" tty=", 1)
+        docker("exec", "-d", self.id, "sh", "-c", f"exec {program} -smp 2 -m 1280 -snapshot -kernel /kernel $(test -e /initrd && echo -initrd /initrd) -append 'root=/dev/vda rw console={tty} quiet apparmor=1 security=apparmor' -drive file=/disk,if=virtio,format=raw -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 -nographic > /console 2>&1 < /dev/null")
+        self.wait_boot()
+
+    def shell(self, cmd: str) -> list[str]:
+        return ["exec", "-i", self.id, "ssh", "-T", "-q", "-i", "/key", "-p", "2222", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new", "root@127.0.0.1", cmd]
+
+    def run(self, cmd: str, check: bool = True, timeout: int = 300, input: str | None = None) -> str:
+        r = docker(*self.shell(cmd), check=False, timeout=timeout, input=input.encode() if input is not None else b"")
+        out = (r.stdout + r.stderr).decode(errors="replace")
+        if check and r.returncode:
+            raise Failed(f"{self.name}: {cmd[:200]} -> {r.returncode}\n{out[-1500:]}")
+        return out
+
+    def ok(self, cmd: str, timeout: int = 120) -> bool:
+        return docker(*self.shell(cmd), check=False, timeout=timeout, input=b"").returncode == 0
+
+    def write(self, path: str, text: str | bytes, mode: str = "644") -> None:
+        raw = text.encode() if isinstance(text, str) else text
+        docker(*self.shell(f"mkdir -p $(dirname {path}) && cat > {path} && chmod {mode} {path}"), input=raw)
+
+    def wait_boot(self) -> None:
+        begin = time.monotonic()
+        while time.monotonic() - begin < 600:
+            if self.ok("systemctl is-system-running --wait >/dev/null 2>&1; systemctl is-active -q multi-user.target"):
+                # The emulated board has no clock this kernel can read, and a
+                # certificate of today is not valid yet in the past.
+                self.run(f"date -s @{int(time.time())}")
+                return
+            time.sleep(1)
+        raise Failed(f"the computer does not start: {self.host('tail -c 3000 /console', check=False)}")
+
+
+def start(name: str, places: dict[str, int], boot: str, image: str = "") -> Machine:
     """One machine with systemd, an SSH server that is off, and its network."""
     m = Machine(name)
     first, *rest = places.items()
@@ -125,7 +189,7 @@ def start(name: str, places: dict[str, int], boot: str) -> Machine:
         return ["--ip", f"10.83.{n}.{host}", "--ip6", f"fd83:{n}::{host:x}"]
 
     docker("create", "--name", m.id, "--hostname", name, "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp",
-           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", "--network", PREFIX + first[0], *where(*first), IMAGE)
+           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", "--network", PREFIX + first[0], *where(*first), image or IMAGE)
     for net, host in rest:
         docker("network", "connect", *where(net, host), PREFIX + net, m.id)
     names = "\n".join(f"""i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.{NETS[net]}\\./ {{print $2; exit}}'); [ "$i" = {net}0 ] || {{ ip link set $i down; ip link set $i name {net}0; ip link set {net}0 up; }}
@@ -155,6 +219,62 @@ def copy(m: Machine, files: dict[str, tuple[str | bytes, int]]) -> None:
             i.size, i.mode = len(b), mode
             tar.addfile(i, io.BytesIO(b))
     docker("cp", "-", f"{m.id}:/", input=raw.getvalue())
+
+
+class Desktop(Machine):
+    """A computer with the desktop's service as its package installs it, and an
+    ordinary person who uses it. The app is replaced by a small program that
+    speaks the same protocol."""
+
+    HOME = "/home/ann"
+
+    def __init__(self, anchor: str) -> None:
+        image = PREFIX + "pc:dev"
+        if docker("image", "inspect", image, check=False).returncode:
+            docker("build", "-t", image, "-f", str(HERE / "Dockerfile.pc"), str(HERE), timeout=900)
+        start("pc", {"lan": 14}, "ip route replace default via 10.83.10.1 dev lan0; umount /etc/resolv.conf 2>/dev/null; ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf", image)
+        super().__init__("pc")
+        root = HERE.parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            # The one difference to the product: whose DNS root is trusted.
+            source = root / "internal/resolver/config.go"
+            text, n = re.subn(r"var rootKeys = \[\]string\{.*?\n\}", "var rootKeys = []string{\n\t" + json.dumps(anchor) + ",\n}", source.read_text(), flags=re.S)
+            if n != 1:
+                raise Failed("the trust anchors are somewhere else now")
+            (pathlib.Path(tmp) / "config.go").write_text(text)
+            (pathlib.Path(tmp) / "overlay.json").write_text(json.dumps({"Replace": {str(source): tmp + "/config.go"}}))
+            arch = docker("version", "--format", "{{.Server.Arch}}").stdout.decode().strip()
+            for package, place in (("cmd/cavevpn-agent", "/usr/libexec/cavevpn/cavevpn-agent"), ("native/linux/cavevpn-guard", "/usr/libexec/cavevpn/cavevpn-guard"), ("tools/lab-engine/ask", "/lab/ask")):
+                subprocess.run(["go", "build", "-trimpath", "-overlay", tmp + "/overlay.json", "-o", tmp + "/program", "./" + package], cwd=root, check=True, env={**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"})
+                self.write(place, (pathlib.Path(tmp) / "program").read_bytes(), "755")
+        self.write("/usr/lib/sysusers.d/cavevpn.conf", (root / "native/linux/cavevpn.sysusers").read_text())
+        for unit in ("native/linux/cavevpn-guard.service", "cmd/cavevpn-agent/cavevpn-agent.service"):
+            self.write("/usr/lib/systemd/system/" + unit.rsplit("/", 1)[1], (root / unit).read_text())
+        self.run(f"systemd-sysusers cavevpn.conf; userdel -r ubuntu 2>/dev/null; useradd -m -d {self.HOME} -u 1000 ann; systemctl daemon-reload; /usr/libexec/cavevpn/cavevpn-agent allow 1000; systemctl enable -q cavevpn-guard cavevpn-agent; systemctl start cavevpn-guard cavevpn-agent")
+
+    def person(self, cmd: str, check: bool = True) -> str:
+        return self.run(f"runuser -u ann -- sh -c {shlex.quote(cmd)}", check)
+
+    def ask(self, *args: object) -> dict:
+        for _ in range(8):
+            r = docker("exec", "-u", "1000", self.id, "/lab/ask", *(a if isinstance(a, str) else json.dumps(a) for a in args), check=False)
+            if r.returncode == 0:
+                return json.loads(r.stdout)
+            said = r.stderr.decode(errors="replace").strip()
+            # A busy disk makes the answer late, and the first question may still
+            # be in work when the second one comes. The app asks again, too.
+            if "deadline exceeded" not in said and '"reason":"GATEWAY_BUSY"' not in said:
+                break
+            time.sleep(2)
+        raise Failed(said)
+
+    def refuses(self, *args: object) -> str:
+        """The reason of a refusal, or nothing when it was accepted."""
+        try:
+            self.ask(*args)
+        except Failed as e:
+            return str(e)
+        return ""
 
 
 def ssh_server(m: Machine, key: str, port: int = 22) -> None:
