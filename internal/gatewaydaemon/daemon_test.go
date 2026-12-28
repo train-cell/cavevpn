@@ -490,6 +490,27 @@ func TestPreviewSurvivesGivingThePasswordAgain(t *testing.T) {
 	s.do("POST", "/v1/changes/"+id+"/apply", nil).is(200, "")
 }
 
+func TestGuessesAtTheSameMomentCountOneByOne(t *testing.T) {
+	g := start(t)
+	g.owner()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	got := map[int]int{}
+	for range 30 {
+		s := g.screen()
+		wg.Go(func() {
+			a := s.do("POST", "/v1/session", map[string]string{"password": "not the password"})
+			mu.Lock()
+			defer mu.Unlock()
+			got[a.status]++
+		})
+	}
+	wg.Wait()
+	if got[403] < 1 || got[403] > 5 || got[403]+got[429] != 30 {
+		t.Fatalf("answers to 30 guesses at once: %v", got)
+	}
+}
+
 func TestGuessingGetsSlow(t *testing.T) {
 	g := start(t)
 	g.owner()
