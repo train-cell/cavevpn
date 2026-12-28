@@ -1,151 +1,109 @@
-// gatewayd is the self-hosted Linux gateway daemon (P08-02, section 3).
-//   - Admin HTTP API binds EXCLUSIVELY to loopback (127.0.0.1 / ::1).
-//   - Separate optional tunnel-only listener serves ONLY GET /v1/self/health.
-//   - Generates a unique per-installation self-signed TLS certificate & SHA-256
-//     fingerprint (never installs a root CA into any OS trust store).
+// Command gatewayd is the unprivileged daemon of a home gateway. It keeps the
+// database and serves the management interface on this machine only. Every
+// change of the network is made by net-helper, which checks it again.
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/hex"
-	"encoding/pem"
+	"context"
+	"errors"
 	"fmt"
-	"math/big"
+	"io/fs"
+	"log/slog"
 	"net"
-	"net/http"
 	"os"
-	"path/filepath"
-	"time"
+	"os/signal"
+	"strconv"
+	"syscall"
 
-	"github.com/train-cell/cavevpn/internal/api"
-	"github.com/train-cell/cavevpn/internal/changes"
-	"github.com/train-cell/cavevpn/internal/enrollment"
+	"github.com/train-cell/cavevpn/internal/gatewaydaemon"
+	"github.com/train-cell/cavevpn/internal/gatewayhost"
+	"github.com/train-cell/cavevpn/internal/invite"
+	"github.com/train-cell/cavevpn/internal/nethelper"
+	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
-func ensureLoopback(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("invalid listen addr %q: %w", addr, err)
-	}
-	ip := net.ParseIP(host)
-	if ip == nil && host != "localhost" {
-		return fmt.Errorf("refusing non-loopback admin bind %q", addr)
-	}
-	if ip != nil && !ip.IsLoopback() {
-		return fmt.Errorf("refusing non-loopback admin bind %q (section 3)", addr)
-	}
-	return nil
-}
-
-// verifyPinnedIdentity enforces E08-08: once a gateway certificate fingerprint
-// or SSH host key has been pinned, any identity change MUST be rejected with a
-// clear explanation, NO "proceed anyway" option, and ZERO OS trust store changes.
-func verifyPinnedIdentity(pinnedFingerprint, observedFingerprint string) error {
-	if pinnedFingerprint == "" {
-		return fmt.Errorf("GATEWAY_IDENTITY_UNPINNED: explicit first-time fingerprint confirmation required")
-	}
-	if pinnedFingerprint != observedFingerprint {
-		return fmt.Errorf("GATEWAY_IDENTITY_CHANGED: pinned=%s observed=%s (connection refused; no override permitted; trust store untouched)", pinnedFingerprint, observedFingerprint)
-	}
-	return nil
-}
-
-func ensureInstallCert(stateDir string) (string, error) {
-	certPath := filepath.Join(stateDir, "gateway.crt")
-	keyPath := filepath.Join(stateDir, "gateway.key")
-	if b, err := os.ReadFile(certPath); err == nil {
-		blk, _ := pem.Decode(b)
-		if blk != nil {
-			sum := sha256.Sum256(blk.Bytes)
-			return "sha256:" + hex.EncodeToString(sum[:]), nil
-		}
-	}
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		return "", err
-	}
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return "", err
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()),
-		Subject:      pkix.Name{CommonName: "cavevpn-gateway-local"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
-		DNSNames:     []string{"localhost"},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
-	if err != nil {
-		return "", err
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyBytes, _ := x509.MarshalECPrivateKey(priv)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(der)
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
-}
-
 func main() {
-	addr := os.Getenv("CAVEVPN_GATEWAYD_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:7879"
+	if len(os.Args) > 1 {
+		if os.Args[1] == "--version" {
+			fmt.Println(gatewayhost.Version)
+			return
+		}
+		fmt.Fprintln(os.Stderr, "gatewayd takes no arguments. Use cavectl to manage this gateway.")
+		os.Exit(2)
 	}
-	if err := ensureLoopback(addr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey { // the journal has its own
+			return slog.Attr{}
+		}
+		return a
+	}}))
+	if err := run(log); err != nil {
+		log.Error("stopped", "err", err)
 		os.Exit(1)
 	}
-	stateDir := os.Getenv("CAVEVPN_STATE_DIR")
-	if stateDir == "" {
-		stateDir = "/var/lib/cavevpn"
-	}
-	fp, err := ensureInstallCert(stateDir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "cert init:", err)
-		os.Exit(1)
-	}
-	hub, err := enrollment.OpenHub(filepath.Join(stateDir, "enrollments.json"), 5*time.Minute)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "enrollment store:", err)
-		os.Exit(1)
-	}
-	chg := changes.NewManager(60 * time.Second)
-	srv := api.New(hub, chg)
+}
 
-	// Optional separate tunnel-only self-health listener (E08-06)
-	if selfAddr := os.Getenv("CAVEVPN_SELF_HEALTH_ADDR"); selfAddr != "" {
-		go func() {
-			ln, err := net.Listen("tcp", selfAddr)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "self-health listen:", err)
-				return
-			}
-			fmt.Fprintln(os.Stdout, "self-health listener bound to", selfAddr)
-			_ = http.Serve(ln, srv.SelfHealthHandler())
-		}()
-	}
-
-	ln, err := net.Listen("tcp", addr)
+func run(log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	host, err := gatewayhost.LoadHost(gatewayhost.HostFile)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return err
 	}
-	fmt.Fprintf(os.Stdout, "gatewayd admin loopback=%s certFingerprint=%s\n", addr, fp)
-	if err := http.Serve(ln, srv.Handler()); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if host.Role != netstate.RoleGateway {
+		return errors.New("this machine is an exit server, which has no management interface")
 	}
+	var panel fs.FS
+	if _, err := os.Stat(gatewayhost.Panel + "/index.html"); err == nil {
+		panel = os.DirFS(gatewayhost.Panel)
+	}
+	helper := nethelper.NewClient(nethelper.Socket)
+	defer helper.Close()
+	d, err := gatewaydaemon.New(ctx, gatewaydaemon.Options{
+		Dir: gatewayhost.DaemonState, Filters: gatewayhost.Filters, Version: gatewayhost.Version, Host: host, Helper: helper, Panel: panel, Log: log,
+	})
+	if err != nil {
+		return err
+	}
+	l, err := open(ctx, host)
+	if err != nil {
+		return err
+	}
+	if err := gatewayhost.Notify("READY=1"); err != nil {
+		log.Warn("systemd was not told", "err", err)
+	}
+	return d.Run(ctx, l)
+}
+
+func open(ctx context.Context, host netstate.Host) (l gatewaydaemon.Listeners, err error) {
+	// Loopback has two addresses, and "localhost" may mean either of them. A
+	// machine without IPv6 has only the first.
+	both := func(port int) (out []net.Listener, err error) {
+		v4, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v4)
+		if v6, err := net.Listen("tcp6", "[::1]:"+strconv.Itoa(port)); err == nil {
+			out = append(out, v6)
+		}
+		return out, nil
+	}
+	if l.Browser, err = both(gatewayhost.PanelPort); err != nil {
+		return l, err
+	}
+	if l.Desktop, err = both(invite.ChannelPort); err != nil {
+		return l, err
+	}
+	if l.Console, err = gatewaydaemon.ListenConsole(gatewayhost.Console); err != nil {
+		return l, err
+	}
+	for _, a := range []string{host.Gateway4().String(), host.Gateway6().String()} {
+		x, err := gatewaydaemon.ListenInside(ctx, net.JoinHostPort(a, strconv.Itoa(netstate.SelfPort)))
+		if err != nil {
+			return l, err
+		}
+		l.Self = append(l.Self, x)
+	}
+	return l, nil
 }

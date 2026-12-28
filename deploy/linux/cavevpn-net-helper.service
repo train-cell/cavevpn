@@ -1,0 +1,54 @@
+[Unit]
+Description=Cave VPN network helper
+Documentation=file:///usr/share/doc/cavevpn-gateway/README.md
+ConditionPathExists=/etc/cavevpn/host.json
+Wants=network-online.target
+After=network-online.target nftables.service
+Before=cavevpn-gatewayd.service
+
+[Service]
+Type=notify
+# Named namespaces are mounts. This makes the ones created later visible inside
+# the helper's own view of the file system, also where systemd does not share
+# mounts by itself, as in a container. "ip netns" does the same on first use.
+ExecStartPre=+/bin/sh -c 'mkdir -p /run/netns && { mountpoint -q /run/netns || mount --bind /run/netns /run/netns; } && mount --make-shared /run/netns'
+ExecStart=/usr/lib/cavevpn/net-helper
+Slice=cavevpn.slice
+Restart=always
+RestartSec=1
+TimeoutStartSec=90
+
+RuntimeDirectory=cavevpn-net
+RuntimeDirectoryPreserve=yes
+StateDirectory=cavevpn-net
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/cavevpn-filters
+SupplementaryGroups=cavevpn cavevpn-dns
+UMask=0077
+
+# Network administration, and entering the namespaces of its own exits. The
+# system call filter keeps the second one from being used for anything else.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN
+SystemCallFilter=@system-service setns
+SystemCallFilter=~@mount @module @raw-io @reboot @swap @obsolete @clock @cpu-emulation @debug @keyring
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=net
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateDevices=yes
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
