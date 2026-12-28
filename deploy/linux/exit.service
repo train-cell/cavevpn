@@ -1,0 +1,16 @@
+[Unit]
+Description=Cave VPN Personal Exit Role (WireGuard + nftables + tunnel Unbound)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=WAN_IF=eth0
+Environment=WG_PORT=51820
+Environment=SSH_PORT=22
+ExecStart=/usr/share/cavevpn/deploy/exit/install-exit.sh --apply --wan-if=${WAN_IF} --wg-port=${WG_PORT} --ssh-port=${SSH_PORT}
+ExecStop=/usr/sbin/nft delete table inet cavevpn_exit
+
+[Install]
+WantedBy=multi-user.target
