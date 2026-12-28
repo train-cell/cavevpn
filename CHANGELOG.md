@@ -16,6 +16,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
 - Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
+- A background service that owns the connection. It writes down every change before making it, so after a crash at any step it knows what to undo or go on with. It says "protected" only after it checked the tunnel, the routes, DNS and the guard, and goes back to "checking" when a check gets old.
+- `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
+- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why blocked?" names the list and the rule without asking anybody.
+- Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
+- Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
+- WireGuard files can be checked before they are saved. Commands inside them are refused.
+- Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
+- Rules per network, exceptions for devices next to you that end by themselves, and changes that are taken back when you do not confirm them within 60 seconds.
+- Every reason and every missing requirement has a text in both languages that says what is wrong and what helps.
 - Disposable container lab for WireGuard, nftables and Unbound tests.
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.
 - Updates that are signed, installed next to the running version and taken back when they do not work. They stay off until the project has a signing key.
@@ -25,6 +34,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 - The project is now called Cave VPN.
+- An exit that stops answering is noticed after about 15 seconds instead of up to a minute. This adds no traffic, and an idle tunnel is left alone.
+- Local filters start in about half a second also where IPv6 leads nowhere.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 
 ### Removed
