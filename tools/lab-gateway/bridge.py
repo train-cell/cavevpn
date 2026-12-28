@@ -57,8 +57,15 @@ for line in sys.stdin:
     try:
         tab = tabs.setdefault(q.get("tab", "main"), Browser())
         if n := q.get("repeat"):
-            times = [tab.ask(q["method"], q["path"], q.get("body"), q.get("head"))["ms"] for _ in range(n)]
-            out = {"status": 200, "body": sorted(times), "ms": 0}
+            times = []
+            for _ in range(n):
+                out = tab.ask(q["method"], q["path"], q.get("body"), q.get("head"))
+                if out["status"] != 200:
+                    break  # a refusal is fast and says nothing about speed
+                times.append(out["ms"])
+                time.sleep(0.015)  # below the number of requests a second that the gateway answers
+            else:
+                out = {"status": 200, "body": sorted(times), "ms": 0}
         else:
             out = tab.ask(q["method"], q["path"], q.get("body"), q.get("head"))
     except Exception as e:  # noqa: BLE001 - the test wants to see it
