@@ -1,6 +1,7 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, strictLacks } from "../state/abilities";
+import { mismatches } from "../state/connection";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type ResolverMode, type SceneName, type UpdateMode } from "./data";
@@ -36,6 +37,9 @@ const onOff = (on: boolean): string => (on ? "on" : "off");
 
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
+/** What the service answers without asking which version of the settings the window has seen. */
+const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "diagnostics.preview", "recovery.inspect", "service.status"]);
+
 const PRINT = "630D-CD29-66C4-3366-9112-5448";
 const KEY_DEVICE = "DEMO0000000000000000000000000000000000000000=";
 const PRINT_DEVICE = "A17F-0B52-9E3C-771D-42C8-06EB";
@@ -66,6 +70,7 @@ export class DemoAgent implements Bridge {
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
   private binding: ResponseOf<"gateway.inspect">["binding"];
   private count = 100;
+  private unheard = false;
   private stored: boolean;
   private script: (() => void)[] = [];
   private nextEnd: (() => void) | null = null;
@@ -104,6 +109,7 @@ export class DemoAgent implements Bridge {
     if (code) throw new AgentError(apiError(code));
     const handler = this.handlers[command] as ((payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>>) | undefined;
     if (!handler) throw new AgentError(apiError("NOT_IMPLEMENTED", false));
+    if (this.unheard && !READS.has(command)) throw new AgentError(apiError("STALE_REVISION"));
     return structuredClone(await handler(payload));
   }
 
@@ -181,8 +187,19 @@ export class DemoAgent implements Bridge {
     else delete this.options.fail[command];
   }
   setExits(change: (exits: Exit[]) => Exit[]): void {
-    this.exits = change(this.exits);
-    this.emit("exits.changed", {});
+    this.elsewhere({ exits: change });
+  }
+  /**
+   * Another window or program changes something. This window hears of it at
+   * once, or, "unheard", only after the service has turned its next wish away.
+   */
+  elsewhere(change: { exits?: (all: Exit[]) => Exit[]; profiles?: (all: Profile[]) => Profile[] }, unheard = false): void {
+    if (change.exits) this.exits = change.exits(this.exits);
+    if (change.profiles) this.profiles = change.profiles(this.profiles);
+    this.unheard = unheard;
+    if (unheard) return;
+    if (change.exits) this.emit("exits.changed", {});
+    if (change.profiles) this.emit("profiles.changed", {});
   }
   emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
     const { streamId, sequence, revision, generation } = this.snapshot;
@@ -235,9 +252,11 @@ export class DemoAgent implements Bridge {
 
   private connect(profileId: string, exitId: string | null, type: "connect" | "switch"): { operationId: string; operation: Operation } {
     const profile = this.profiles.find((p) => p.profileId === profileId);
-    const target = this.exits.find((e) => e.exitId === (exitId ?? profile?.preferredExitId));
-    if (!profile) throw new AgentError(apiError("NOT_FOUND"));
-    if (profile.routingMode !== "LOCAL_FILTER" && (!target || !target.enabled)) throw new AgentError(apiError("NO_SAFE_EXIT"));
+    const wanted = exitId ?? profile?.preferredExitId ?? null;
+    const target = this.exits.find((e) => e.exitId === wanted);
+    if (!profile || (wanted !== null && !target)) throw new AgentError(apiError("NOT_FOUND", false));
+    const missing = profile.routingMode === "LOCAL_FILTER" ? [] : target ? mismatches(target, profile, this.clock.now()) : ["no-exit"];
+    if (missing.length) throw new AgentError({ ...apiError("NO_SAFE_EXIT", false), safeParams: { missing } });
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
     if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
@@ -334,6 +353,7 @@ export class DemoAgent implements Bridge {
   private readonly handlers: Handlers = {
     "core.snapshot": () => {
       queueMicrotask(() => this.tellLink());
+      this.unheard = false;
       if (this.options.scene === "last-known") return this.snapshot;
       if (this.link !== "ready") throw this.noLink();
       return this.snapshot;
@@ -437,6 +457,10 @@ export class DemoAgent implements Bridge {
     "exits.deviceKey": () => ({ handle: "key-demo", publicKey: KEY_DEVICE, fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
     "exits.save": ({ label, locationId, locationKind, costNote, replaceExitId }) => {
       const old = this.exits.find((e) => e.exitId === replaceExitId);
+      if (replaceExitId && !old) throw new AgentError(apiError("NOT_FOUND", false));
+      const others = new Set(this.exits.filter((e) => e !== old).map((e) => e.label));
+      const wanted = label;
+      for (let n = 2; others.has(label); n++) label = `${wanted} (${n})`;
       const saved = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, rank: null, rankReason: null, rttMs: null, lastCheckedAt: null, health: "unknown" as const, exitIpStatus: "not-configured" as const, usedByProfileIds: [], families: ["ipv4" as const] }), label, locationId, locationKind, costNote: costNote ?? null };
       this.exits = [...this.exits.filter((e) => e.exitId !== saved.exitId), saved];
       return saved;
@@ -452,6 +476,7 @@ export class DemoAgent implements Bridge {
       return this.done("exit-measure");
     },
     "exits.remove": ({ exitId, dryRun }) => {
+      if (!this.exits.some((e) => e.exitId === exitId)) throw new AgentError(apiError("NOT_FOUND", false));
       const affectedProfileIds = this.profiles.filter((p) => p.preferredExitId === exitId || p.allowedExitIds.includes(exitId)).map((p) => p.profileId);
       if (!dryRun) {
         this.exits = this.exits.filter((e) => e.exitId !== exitId);
