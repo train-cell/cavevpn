@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"time"
 	"unsafe"
@@ -36,7 +35,6 @@ func thisComputer() computer {
 		data = `C:\ProgramData`
 	}
 	state := filepath.Join(data, "Cave VPN")
-	self, _ := os.Executable()
 	account, _ := relay.FindAccount()
 	return computer{
 		state:   state,
@@ -53,7 +51,7 @@ func thisComputer() computer {
 			return windows.Dial(ctx)
 		},
 		resolver: resolver.Options{
-			Unbound: filepath.Join(filepath.Dir(self), "unbound.exe"), Bundled: true, Account: account,
+			Unbound: windows.Beside("unbound.exe"), Bundled: true, Account: account,
 			Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53,
 		},
 		command: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe"`,
