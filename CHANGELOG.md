@@ -13,6 +13,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Joining a home gateway and managing its devices from the app. The gateway asks for the password again before a critical action, and the app never stores it.
 - Everything works by keyboard and screen reader, at 400% zoom, with reduced motion and with the colours of the system.
 - A demo build that plays every state without touching the network. It always says that it is a simulation, and its code cannot get into a release.
+- A benchmark that measures any build of the interface from the outside, and a budget that fails when starting, searching, dragging, resting or memory get worse.
 - Strict and combined protection are offered only on a computer that can keep them. Elsewhere the app says why, also before connecting with a profile that asks for them, and never chooses something weaker by itself.
 - Libraries for WireGuard profile parsing, policy rendering, DNS rules, SQLite storage, recovery journal and gateway enrollment, with unit tests.
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
