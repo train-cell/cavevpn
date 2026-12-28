@@ -20,25 +20,6 @@ type Envelope struct {
 	Payload          json.RawMessage `json:"payload"`
 }
 
-type Checks struct {
-	Tunnel   string `json:"tunnel"`
-	DNS      string `json:"dns"`
-	EgressV4 string `json:"egressV4"`
-	EgressV6 string `json:"egressV6"`
-	Block    string `json:"block"`
-}
-
-type Snapshot struct {
-	SchemaVersion   int     `json:"schemaVersion"`
-	Revision        int64   `json:"revision"`
-	Generation      int64   `json:"generation"`
-	State           string  `json:"state"`
-	Desired         string  `json:"desired,omitempty"`
-	ActiveExitID    *string `json:"activeExitId"`
-	RequestedExitID *string `json:"requestedExitId"`
-	Checks          Checks  `json:"checks"`
-}
-
 type StreamEvent struct {
 	SchemaVersion int             `json:"schemaVersion"`
 	StreamID      string          `json:"streamId"`
@@ -58,20 +39,30 @@ type ApiError struct {
 	NextAction    *string        `json:"nextAction,omitempty"`
 }
 
+// ResponseFrame answers one request. Exactly one of Result or Error is set.
+type ResponseFrame struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	RequestID     string          `json:"requestId"`
+	OK            bool            `json:"ok"`
+	Revision      int64           `json:"revision"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	Error         *ApiError       `json:"error,omitempty"`
+}
+
 // DecodeEnvelope enforces size and major schema version limits (E01-01).
 func DecodeEnvelope(raw []byte) (Envelope, error) {
 	var e Envelope
 	if len(raw) > MaxControlMessageBytes {
-		return e, fmt.Errorf("PROFILE_UNSUPPORTED: payload exceeds %d bytes", MaxControlMessageBytes)
+		return e, fmt.Errorf("INVALID_REQUEST: payload exceeds %d bytes", MaxControlMessageBytes)
 	}
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return e, fmt.Errorf("PROFILE_UNSUPPORTED: %w", err)
+		return e, fmt.Errorf("INVALID_REQUEST: %w", err)
 	}
 	if e.SchemaVersion != SupportedSchemaVersion {
-		return e, fmt.Errorf("UPDATE_REJECTED: unsupported schemaVersion %d", e.SchemaVersion)
+		return e, fmt.Errorf("SCHEMA_UNSUPPORTED: unsupported schemaVersion %d", e.SchemaVersion)
 	}
 	if e.RequestID == "" || e.Command == "" {
-		return e, fmt.Errorf("PROFILE_UNSUPPORTED: missing requestId or command")
+		return e, fmt.Errorf("INVALID_REQUEST: missing requestId or command")
 	}
 	return e, nil
 }
