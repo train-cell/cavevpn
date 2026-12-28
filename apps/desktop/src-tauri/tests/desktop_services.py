@@ -82,6 +82,15 @@ def menu():
 
 
 def look():
+    """The icon and the menu come in two answers. If the app changes them in
+    between, the pair was never on the screen, so it has to come twice."""
+    before = None
+    while (now := look_once()) != before:
+        before = now
+    return now
+
+
+def look_once():
     props, _, rows = menu()
     pixels = props.get("IconPixmap") or []
     return {
