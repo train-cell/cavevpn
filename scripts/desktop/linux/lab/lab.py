@@ -131,7 +131,7 @@ def up(packages):
     shutil.copy(ROOT / "apps/desktop/src-tauri/tests/desktop_services.py", WORK / "images")
     for folder in ("bin", "images"):
         shutil.copytree(WORK / folder, pc / folder)
-    for file in ("Dockerfile.vm", "vm.sh"):
+    for file in ("Dockerfile.vm", "vm.py"):
         shutil.copy(HERE / file, pc)
     services = {
         f"pc-{s.name}": {
@@ -247,7 +247,7 @@ def anything_left(pc, but_settings=False):
     remembers = but_settings and pc.kind == "deb"
     return sh(pc.box, f"ls -d {places} 2>/dev/null; find /etc/systemd /usr/lib/systemd /usr/share/icons /usr/share/doc /usr/share/metainfo "
                       f"\\( -name 'cavevpn-*' -o -name '*cave-vpn*' \\) {'! -path *.wants/*' if remembers else ''}; "
-                      f"systemctl list-units --all --plain --no-legend 'cavevpn*'{' | grep -v not-found' if remembers else ''}; pgrep -a unbound; pgrep -a cavevpn; "
+                      f"systemctl list-units --all --plain --no-legend 'cavevpn*'{' | grep -v not-found' if remembers else ''}; pgrep -ax 'unbound|cavevpn.*|cave-vpn'; "
                       "command -v nft >/dev/null && nft list tables | grep cavevpn; ip link show cavevpn0 2>/dev/null; ip rule | grep 17238; true", ok=False).stdout.strip()
 
 
@@ -520,12 +520,19 @@ def unbound_of_ubuntu(pc, line):
     check(sh(pc.box, "cat /sys/module/apparmor/parameters/enabled").stdout.strip() == "Y", "AppArmor is off")
     install(pc, NEXT)
     sh(pc.box, "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-download unbound && systemctl stop unbound", timeout=900)
-    sh(pc.box, "mkdir -p /run/cavevpn/try && printf 'server:\\n  interface: 127.0.0.9@5300\\n  chroot: \"\"\\n  username: \"\"\\n  pidfile: \"\"\\n  do-daemonize: no\\n' > /run/cavevpn/try/unbound.conf")
-    tries = {p: sh(pc.box, f"timeout 5 {p} -d -c /run/cavevpn/try/unbound.conf 2>&1; echo $?", ok=False).stdout.strip().split("\n")
-             for p in ("/usr/sbin/unbound", "/usr/libexec/cavevpn/unbound")}
-    check(tries["/usr/libexec/cavevpn/unbound"][-1] == "124", f"ours does not run: {tries}")
-    theirs = tries["/usr/sbin/unbound"]
-    return f"with AppArmor on, ours runs. The one of Ubuntu with the same file: {'runs too' if theirs[-1] == '124' else theirs[0][-120:]}"
+    # Where the service keeps the file of its resolver, with the least in it.
+    sh(pc.box, "mkdir -p /run/cavevpn/try && printf 'server:\\n  directory: \"/run/cavevpn/try\"\\n  interface: 127.0.0.9@5300\\n  chroot: \"\"\\n  username: \"\"\\n  pidfile: \"\"\\n"
+               "  do-daemonize: no\\n  use-syslog: no\\n' > /run/cavevpn/try/unbound.conf")
+
+    def runs(program):
+        return sh(pc.box, f"timeout 5 {program} -d -c /run/cavevpn/try/unbound.conf", ok=False).returncode == 124
+
+    check(runs("/usr/libexec/cavevpn/unbound"), "ours does not run")
+    if runs("/usr/sbin/unbound"):
+        return "both run with a file in our folder"
+    refused_by = sh(pc.box, "journalctl -k --no-pager | grep 'apparmor=\"DENIED\"' | grep -o 'profile=\"[^\"]*\" name=\"/run/cavevpn[^\"]*\"' | sort -u", ok=False).stdout.strip()
+    check(refused_by, "the one of Ubuntu does not run, and not because of AppArmor")
+    return f"ours runs, the one of Ubuntu may not read our folder: {refused_by}"
 
 
 def somebody_without_access(pc, line):
