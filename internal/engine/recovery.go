@@ -91,7 +91,7 @@ func (e *Engine) stay(t target, known bool, reason string) {
 		e.lookAtGuard(t)
 	}
 	e.update(func(m *model) {
-		m.f = facts{phase: phaseBlocked, reason: reason, mode: ModeDirect, exitIP: ipNotConfigured, proofs: m.f.proofs}
+		m.f = facts{phase: phaseBlocked, reason: reason, mode: ModeDirect, exitIP: ipNotConfigured, proofs: m.f.proofs, looking: m.f.looking}
 		m.desired = e.jn().Desired().Mode
 	})
 	if known {
@@ -99,10 +99,15 @@ func (e *Engine) stay(t target, known bool, reason string) {
 	}
 }
 
+// lookLimit is enough for most computers to find their network after a start. A
+// person can do nothing while the state is "recovering", so it ends then.
+const lookLimit = 10 * time.Second
+
 // lookAtGuard finds out whether the guard of the last run is still there. Until
 // then nobody can say whether traffic is stopped, and the state is "recovering".
 func (e *Engine) lookAtGuard(t target) {
 	c := &e.co
+	e.update(func(m *model) { m.f.looking = e.mono() + lookLimit })
 	ctx, done := e.begin(true)
 	defer done()
 	ls, f := e.links(ctx, t)

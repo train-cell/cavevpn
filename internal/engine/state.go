@@ -142,6 +142,10 @@ type facts struct {
 	exitIPNeeded  bool   // block when it cannot be confirmed
 	exitIPSkipped bool   // a person went on without it
 
+	// looking is until when nobody has to know yet whether the guard of the last
+	// run works. Right after a start there is often no network to try it with.
+	looking time.Duration
+
 	// asking is set while the gateway has not said yet whether the way it gives
 	// this computer is still the one the person chose.
 	asking bool
@@ -155,6 +159,9 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	stopped := func(reason string) (string, string) {
 		if f.mode != ModeFilters && f.proofs[CheckBlock].now(now) == pass {
 			return StateBlocked, reason
+		}
+		if now < f.looking && f.proofs[CheckBlock].now(now) == unknown {
+			return StateRecovering, reason
 		}
 		return StateError, reason
 	}

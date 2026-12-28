@@ -159,6 +159,9 @@ func (m *model) snapshot(now time.Time, mono time.Duration) (contracts.Snapshot,
 		PausedUntil: optStamp(m.pausedUntil),
 	}
 	until := forever
+	if mono < m.f.looking {
+		until = m.f.looking
+	}
 	status := func(c string) string { return m.f.proofs[c].now(mono) }
 	s.Checks = contracts.SnapshotChecks{Tunnel: status(CheckTunnel), DNS: status(CheckDNS), EgressV4: status(CheckV4), EgressV6: status(CheckV6), Block: status(CheckBlock)}
 	for _, c := range append(slices.Clone(checkOrder), CheckExitIP) {
