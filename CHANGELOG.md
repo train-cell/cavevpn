@@ -9,6 +9,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Libraries for WireGuard profile parsing, policy rendering, DNS rules, SQLite storage, recovery journal and gateway enrollment, with unit tests.
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
 - Offline globe with bundled Natural Earth data, in Greek and English.
+- Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
+- Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
+- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has not been tested on a real Mac yet.
+- Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. It has not been tested on a real computer yet.
+- Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
+- A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
 - Disposable container lab for WireGuard, nftables and Unbound tests.
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.
 - Updates that are signed, installed next to the running version and taken back when they do not work. They stay off until the project has a signing key.
@@ -16,3 +22,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 - The project is now called Cave VPN.
+- The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
+
+### Removed
+- `cavevpn-linux-agent` and the old adapters, which only printed commands.
+- The Windows helper that reported a guard without adding a single filter.
