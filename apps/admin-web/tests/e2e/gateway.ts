@@ -1,0 +1,81 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test as base, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { binary, root } from "./build";
+
+export const PASSWORD = "sun over the old bridge";
+
+type Answer = Record<string, string>;
+
+/** The real daemon above a simulated kernel. Each test has its own. */
+export class Gateway {
+  private waiting: ((answer: Answer) => void)[] = [];
+  url = "";
+
+  private constructor(private readonly process: ChildProcess) {
+    createInterface({ input: process.stdout! }).on("line", (line) => this.waiting.shift()?.(JSON.parse(line) as Answer));
+  }
+
+  static async start(...flags: string[]): Promise<Gateway> {
+    const g = new Gateway(spawn(binary, flags, { cwd: root, stdio: ["pipe", "pipe", "inherit"] }));
+    g.url = (await new Promise<Answer>((done) => g.waiting.push(done)))["url"]!;
+    return g;
+  }
+
+  async ask(command: { do: string; on?: boolean; id?: string; invite?: string }): Promise<Answer> {
+    const answer = new Promise<Answer>((done) => this.waiting.push(done));
+    this.process.stdin!.write(`${JSON.stringify(command)}\n`);
+    const got = await answer;
+    if (got["error"]) throw new Error(got["error"]);
+    return got;
+  }
+
+  async stop(): Promise<void> {
+    if (this.process.exitCode !== null) return;
+    const gone = new Promise((done) => this.process.once("exit", done));
+    this.process.stdin!.end();
+    await gone;
+  }
+}
+
+export const test = base.extend<{ gateway: Gateway; problems: string[]; owner: Page }>({
+  gateway: async ({}, use) => {
+    const g = await Gateway.start();
+    await use(g);
+    await g.stop();
+  },
+  /** Anything the browser refuses or complains about fails the test. */
+  problems: [
+    async ({ page }, use) => {
+      const seen: string[] = [];
+      page.on("pageerror", (e) => seen.push(String(e)));
+      page.on("console", (m) => {
+        // A refusal the test provokes is logged by the browser as well.
+        if (m.type() === "error" && !/status of (401|403|404|409|422|429|503)|ERR_CONNECTION_REFUSED/.test(m.text())) seen.push(m.text());
+      });
+      await use(seen);
+      expect(seen).toEqual([]);
+    },
+    { auto: true },
+  ],
+  /** The panel in English, set up and signed in. */
+  owner: async ({ page, gateway }, use) => {
+    await page.addInitScript(() => localStorage.setItem("cave-panel-look", JSON.stringify({ lang: "en", theme: "light" })));
+    await page.goto(gateway.url);
+    const { code } = await gateway.ask({ do: "code" });
+    await page.getByLabel("One-time code").fill(code!);
+    await page.locator('input[name="password"]').fill(PASSWORD);
+    await page.getByRole("button", { name: "Finish the setup" }).click();
+    await expect(page.getByRole("navigation")).toBeVisible();
+    await use(page);
+  },
+});
+export { expect };
+
+export async function noBarriers(page: Page): Promise<void> {
+  // A colour halfway through its transition is nobody's colour.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+}
