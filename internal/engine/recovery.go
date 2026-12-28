@@ -10,6 +10,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/engine/rescue"
 	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/storage"
@@ -141,10 +142,14 @@ func (e *Engine) inspect(ctx context.Context) ([]platform.ResourceState, error) 
 	return e.o.Adapter.Inspect(ctx, e.jn().Resources())
 }
 
-// leftovers finds what carries our mark although no journal names it.
+// leftovers finds what carries our mark although no journal names it. What
+// another program changed is theirs now, except for a guard: as long as one is
+// there, traffic may be stopped, and nobody may be told that all is off.
 func (e *Engine) leftovers(ctx context.Context) []platform.ResourceState {
 	states, _ := e.o.Adapter.Inspect(ctx, nil)
-	return slices.DeleteFunc(states, func(s platform.ResourceState) bool { return s.State == "missing" })
+	return slices.DeleteFunc(states, func(s platform.ResourceState) bool {
+		return s.State == "missing" || s.State != "owned" && s.Resource.Kind != "firewall"
+	})
 }
 
 func (e *Engine) freeze() { e.update(func(m *model) { m.frozen = true }) }
@@ -184,21 +189,8 @@ func (e *Engine) report(ctx context.Context) (contracts.RecoveryReport, *agentap
 		}
 		return r, refuse("INTERNAL")
 	}
-	r.GuardActive = ptr(false)
-	for _, s := range states {
-		it := contracts.RecoveryReportOwnedResourcesItem{ID: s.Resource.ID, Kind: s.Resource.Kind, State: s.State, RecommendedAction: "restore"}
-		switch {
-		case s.State == "changed-by-other":
-			it.RecommendedAction = "ask"
-			r.Conflicts = append(r.Conflicts, s.Resource.ID)
-		case phase != phaseIdle && phase != phaseFailed && !frozen:
-			it.RecommendedAction = "keep" // it belongs to a connection somebody wants
-		}
-		if s.Resource.Kind == "firewall" && s.State != "missing" {
-			r.GuardActive = ptr(true)
-		}
-		r.OwnedResources = append(r.OwnedResources, it)
-	}
+	items, conflicts, guard := rescue.Items(states, phase != phaseIdle && phase != phaseFailed && !frozen)
+	r.OwnedResources, r.Conflicts, r.GuardActive = items, append(r.Conflicts, conflicts...), &guard
 	left := slices.ContainsFunc(states, func(s platform.ResourceState) bool { return s.State != "missing" })
 	r.Needed = e.jn() == nil || frozen || left && (phase == phaseFailed || phase == phaseIdle)
 	return r, nil
@@ -216,8 +208,8 @@ func (e *Engine) announceRecovery() {
 	e.mu.Unlock()
 }
 
-// restore undoes what a person chose. Afterwards nothing is wanted any more, so
-// a restart does not bring the guard back.
+// restore undoes what a person chose, or everything. Afterwards nothing is
+// wanted any more, so a restart does not bring the guard back.
 func (e *Engine) restore(op string, ids []string, override bool) func() {
 	return func() {
 		c := &e.co
@@ -227,34 +219,13 @@ func (e *Engine) restore(op string, ids []string, override bool) func() {
 		e.update(func(m *model) { m.f.phase, m.f.reason = phaseRecovering, "" })
 		ctx, done := e.begin(false)
 		defer done()
-		if e.jn() == nil || len(e.jn().Owned()) == 0 {
-			if f := e.removeMarked(ctx); f != nil {
-				if !f.interrupted {
-					e.stuck(f)
-				}
-				e.settled("error", f.exact())
-				return
+		f := e.undo(ctx, op, ids, override)
+		if f != nil {
+			if !f.interrupted {
+				e.stuck(f)
 			}
-		} else {
-			e.forget()
-			if f := e.undo(ctx, op, ids, override); f != nil {
-				if !f.interrupted {
-					e.stuck(f)
-				}
-				e.settled("error", f.exact())
-				return
-			}
-			e.settle()
-			// A journal that lost something does not know about all of it.
-			if left := e.leftovers(ctx); len(ids) == 0 && slices.ContainsFunc(left, func(s platform.ResourceState) bool { return s.State == "owned" }) {
-				if f := e.removeMarked(ctx); f != nil {
-					if !f.interrupted {
-						e.stuck(f)
-					}
-					e.settled("error", f.exact())
-					return
-				}
-			}
+			e.settled("error", f.exact())
+			return
 		}
 		c.last, c.guard = nil, nil
 		e.stopResolver()
@@ -264,53 +235,53 @@ func (e *Engine) restore(op string, ids []string, override bool) func() {
 	}
 }
 
+// adapterCalls sends every call through the queue of the coordinator.
+type adapterCalls struct{ e *Engine }
+
+func (a adapterCalls) Inspect(ctx context.Context, rs []platform.Resource) ([]platform.ResourceState, error) {
+	return ask(ctx, a.e, func(ctx context.Context) ([]platform.ResourceState, error) { return a.e.o.Adapter.Inspect(ctx, rs) })
+}
+
+func (a adapterCalls) Restore(ctx context.Context, rs []platform.Resource, override bool, rec platform.Recorder) ([]platform.ResourceState, error) {
+	return ask(ctx, a.e, func(ctx context.Context) ([]platform.ResourceState, error) {
+		return a.e.o.Adapter.Restore(ctx, rs, override, rec)
+	})
+}
+
+func (a adapterCalls) RemoveOwned(ctx context.Context) error {
+	return a.e.system(ctx, a.e.o.Adapter.RemoveOwned)
+}
+
 func (e *Engine) undo(ctx context.Context, op string, ids []string, override bool) *failure {
-	if len(ids) == 0 {
-		return e.teardown(ctx, override)
+	if len(ids) == 0 || e.jn() == nil {
+		if _, err := rescue.Undo(ctx, adapterCalls{e}, e.jn(), override, op); err != nil {
+			switch {
+			case errors.Is(err, rescue.ErrStillThere):
+				return broken("INTERNAL", "STILL_THERE")
+			case errors.Is(err, journal.ErrFull):
+				return &failure{reason: "STORAGE_FULL"}
+			}
+			return failedWith(ctx, err)
+		}
+		if e.jn() == nil {
+			jn, err := journal.Renew(filepath.Join(e.o.Dir, JournalFile), e.now(), journal.Options{})
+			if err != nil {
+				return &failure{reason: "STORAGE_FULL"}
+			}
+			e.record.Store(jn)
+		}
+		return nil
 	}
+	e.forget()
 	rs := slices.DeleteFunc(e.jn().Resources(), func(r platform.Resource) bool { return !slices.Contains(ids, r.ID) })
-	if err := e.system(ctx, func(ctx context.Context) error {
-		_, err := e.o.Adapter.Restore(ctx, rs, override, e.recorder(op))
-		return err
-	}); err != nil {
+	if _, err := (adapterCalls{e}).Restore(ctx, rs, override, e.recorder(op)); err != nil {
 		return failedWith(ctx, err)
 	}
 	if len(e.jn().Owned()) > 0 {
 		return &failure{reason: ReasonConflict}
 	}
+	e.settle()
 	return nil
-}
-
-// removeMarked works without a journal, from the marks on the system alone. A
-// damaged journal is kept next to the new one.
-func (e *Engine) removeMarked(ctx context.Context) *failure {
-	// What another program put in place stays, and that is not a failure:
-	// everything of ours is gone all the same.
-	if err := e.system(ctx, e.o.Adapter.RemoveOwned); err != nil {
-		if f := failedWith(ctx, err); f.reason != ReasonConflict {
-			return f
-		}
-	}
-	if e.jn() == nil {
-		jn, err := FreshJournal(e.o.Dir, e.now())
-		if err != nil {
-			return &failure{reason: "STORAGE_FULL"}
-		}
-		e.record.Store(jn)
-	}
-	if !e.forget() {
-		return &failure{reason: "STORAGE_FULL"}
-	}
-	return nil
-}
-
-// FreshJournal puts a damaged journal aside and starts a new one.
-func FreshJournal(dir string, now time.Time) (*journal.Journal, error) {
-	path := filepath.Join(dir, JournalFile)
-	if err := os.Rename(path, path+".damaged-"+now.UTC().Format("20060102-150405")); err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	return journal.Open(path, journal.Options{})
 }
 
 const backupEvery = 24 * time.Hour

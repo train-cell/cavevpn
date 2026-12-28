@@ -94,11 +94,16 @@ func (o *fakeOS) apps() string {
 
 // changed saves the computer. The caller holds mu.
 func (o *fakeOS) changed() {
-	if now := o.apps(); o.flow[len(o.flow)-1] != now {
+	now := o.apps()
+	news := o.flow[len(o.flow)-1] != now
+	if news {
 		o.flow = append(o.flow, now)
 	}
 	if o.path == "" {
 		return
+	}
+	if news {
+		appendTo(o.path+".flow", now)
 	}
 	b, _ := json.Marshal(o.c)
 	if err := os.WriteFile(o.path+".new", b, 0o600); err != nil {
@@ -109,9 +114,23 @@ func (o *fakeOS) changed() {
 	}
 }
 
+func appendTo(path, line string) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = f.WriteString(line + "\n")
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		panic(err)
+	}
+}
+
 func (o *fakeOS) step(ctx context.Context, name string) error {
 	o.mu.Lock()
 	o.calls = append(o.calls, name)
+	if o.path != "" {
+		appendTo(o.path+".calls", name)
+	}
 	f, deaf := o.before, o.deaf
 	o.mu.Unlock()
 	if f != nil {

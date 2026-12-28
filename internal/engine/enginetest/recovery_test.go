@@ -93,6 +93,12 @@ func TestPauseEndsWithTheAgent(t *testing.T) {
 
 // Another program changed what we had set. That is never overwritten.
 func TestForeignChange(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		foreignChange(t, override)
+	}
+}
+
+func foreignChange(t *testing.T, override bool) {
 	in(t, func(w *world) {
 		a, _ := w.ready(set{"failureMode": "strict"})
 		a.connect("p1")
@@ -113,14 +119,18 @@ func TestForeignChange(t *testing.T) {
 		if !slices.Equal(w.os.c.DNS, []string{"192.0.2.53"}) || !w.os.has("guard") {
 			t.Error("the change was overwritten, or the guard is gone")
 		}
-		// Only what is ours goes, until the person says otherwise.
-		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "error", "RESTORE_CONFLICT")
-		if !slices.Equal(w.os.c.DNS, []string{"192.0.2.53"}) {
-			t.Error("the change was overwritten")
-		}
-		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": true})), "ok", "")
+		// Only what is ours goes, unless the person says otherwise.
+		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": override})), "ok", "")
 		a.until("OFF")
-		a.wantOp(a.connect("p1"), "ok", "")
+		if got := slices.Equal(w.os.c.DNS, []string{"192.0.2.53"}); got == override {
+			t.Errorf("the change of the other program is there: %v", got)
+		}
+		if w.os.now() != "open" || w.os.has("boot") {
+			t.Error("the network is not back")
+		}
+		w.restart()
+		a = w.app(ann)
+		a.until("OFF")
 	})
 }
 
