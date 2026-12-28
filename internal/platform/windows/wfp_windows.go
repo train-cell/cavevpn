@@ -264,6 +264,9 @@ func (s *system) match(f filter) ([]*wf.Match, error) {
 	if f.notOnLink != 0 {
 		add(link, wf.MatchTypeNotEqual, f.notOnLink)
 	}
+	if f.arrivedOn != 0 {
+		add(wf.FieldIPArrivalInterface, wf.MatchTypeEqual, f.arrivedOn)
+	}
 	if f.remote.IsValid() {
 		add(wf.FieldIPRemoteAddress, wf.MatchTypeEqual, f.remote)
 	}

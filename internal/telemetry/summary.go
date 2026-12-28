@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/explain"
 )
 
 // Reasons a series has no values. The app has a sentence for each.
@@ -162,34 +163,10 @@ func (r *recorder) sessionChart() chart {
 	}}
 }
 
-// reasonCodes repeats the list of the contract; a test compares them.
-var reasonCodes = map[string]bool{
-	"PERMISSION_DENIED":    true,
-	"POLICY_MANAGED":       true,
-	"AGENT_UNREACHABLE":    true,
-	"PROFILE_UNSUPPORTED":  true,
-	"STALE_REVISION":       true,
-	"NO_SAFE_EXIT":         true,
-	"DNS_UNAVAILABLE":      true,
-	"EXIT_MISMATCH":        true,
-	"VERIFIER_UNREACHABLE": true,
-	"UPDATE_REJECTED":      true,
-	"RESTORE_CONFLICT":     true,
-	"STORAGE_FULL":         true,
-	"INVALID_REQUEST":      true,
-	"NOT_FOUND":            true,
-	"CONFLICT":             true,
-	"BUSY":                 true,
-	"TIMEOUT":              true,
-	"SCHEMA_UNSUPPORTED":   true,
-	"NOT_IMPLEMENTED":      true,
-	"INTERNAL":             true,
-}
-
-// known keeps a reason only when it is one of the contract. Anything else
+// known keeps a reason only when the product has words for it. Anything else
 // could be a message with a name in it.
 func known(reason string) string {
-	if reason == "" || reasonCodes[reason] {
+	if reason == "" || explain.Has(reason) {
 		return reason
 	}
 	return "INTERNAL"

@@ -207,6 +207,24 @@ func TestConnectCrashAndRestore(t *testing.T) {
 	}
 }
 
+// A plan without anything takes the guard away. The tunnel has to go first, or
+// the exit could reach this computer in between.
+func TestNoTunnelWithoutAGuard(t *testing.T) {
+	m, j := &pc{}, journal{}
+	a := newAdapter(t.TempDir(), m)
+	connect(t, a, testPlan(), j)
+	m.log = nil
+	if err := a.Guard(context.Background(), platform.Plan{}, j); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"close", "clear guard"}; !slices.Equal(m.log, want) {
+		t.Errorf("steps %v, want %v", m.log, want)
+	}
+	if _, left := j[resLink]; left {
+		t.Error("the journal still names the tunnel")
+	}
+}
+
 func TestRecoveryIsNotUndoneByARestart(t *testing.T) {
 	m, ctx := &pc{}, context.Background()
 	a := newAdapter(t.TempDir(), m)

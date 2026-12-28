@@ -526,6 +526,7 @@ func TestExceptionsAndRulesOfOnesOwn(t *testing.T) {
 		// Time that a sleeping computer spends counts as well.
 		a.ask("exceptions.add", set{"domain": "doubleclick.net", "includeSubdomains": true, "categories": []string{"ads"}, "minutes": 30})
 		w.sleep(time.Hour)
+		synctest.Wait() // the end of the exception is a new revision
 		if n := len(a.ask("exceptions.list", set{})["items"].([]any)); n != 0 {
 			t.Error("the exception outlived the sleep")
 		}
