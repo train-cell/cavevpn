@@ -112,6 +112,29 @@ describe("the connection panel", () => {
     const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(exits) }), profile: { ...profile("prof-exit"), preferredExitId: null }, exitId: null, now: DEMO_START });
     expect([p.kind, p.main.action, p.chosen]).toEqual(["choose", "choose-exit", null]);
   });
+  it("says why the preferred exit cannot be used instead of taking the best one of another country", () => {
+    const exits = demoExits().map((e) => (e.exitId === "exit-ams" ? { ...e, enabled: false } : e));
+    const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(exits) }), profile: profile("prof-movie"), exitId: null, now: DEMO_START });
+    expect([p.chosen?.exitId, p.mismatches, p.main]).toEqual(["exit-ams", ["disabled"], { action: "connect", enabled: false }]);
+  });
+  it("stays inside the place that was picked", () => {
+    const inside = (id: string, exitIds: string[], snapshot = SCENES.OFF()) => panelOf({ agent: stateWith(snapshot), profile: profile("prof-exit"), exitId: null, place: { id, exitIds }, now: DEMO_START });
+    expect(inside("country-se", ["exit-sto"]).chosen?.exitId).toBe("exit-sto");
+    // Several fit and the service has ranked them.
+    expect(inside("country-xx", ["exit-sto", "exit-ams"]).chosen?.exitId).toBe("exit-ams");
+    const none = inside("country-pt", []);
+    expect([none.kind, none.main.action, none.chosen, none.place]).toEqual(["choose", "choose-exit", null, { id: "country-pt", exits: 0, missing: [] }]);
+    const unfit = inside("country-xx", ["exit-nyc-2", "exit-syd"]);
+    expect([unfit.main.action, unfit.chosen, unfit.place?.missing]).toEqual(["choose-exit", null, ["no-dns", "disabled"]]);
+    // Looking at a country while connected asks for nothing.
+    expect(inside("country-se", ["exit-sto"], SCENES.EXIT_ACTIVE()).main.action).toBe("disconnect");
+    // An attempt that failed elsewhere does not pull the choice out of the place.
+    expect(inside("country-se", ["exit-sto"], SCENES.silent()).chosen?.exitId).toBe("exit-sto");
+  });
+  it("names an exit that is gone, and puts nothing in its place", () => {
+    const p = panel(SCENES.OFF(), { exitId: "exit-old" });
+    expect([p.gone, p.chosen, p.main.action]).toEqual([true, null, "choose-exit"]);
+  });
   it("does not call an unread list empty", () => {
     const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded<Exit[]>(null) }), profile: profile("prof-exit"), exitId: null, now: DEMO_START });
     expect([p.kind, p.main]).toEqual(["ready", { action: "connect", enabled: false }]);
