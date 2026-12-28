@@ -176,6 +176,10 @@ def main():
             expected_go = gen_types.gofmt(gen_types.render_go(V1))
             if not gen_types.OUT_GO.exists() or gen_types.OUT_GO.read_text(encoding="utf-8") != expected_go:
                 errs.append("schema drift: internal/contracts/types_gen.go out of sync (run tools/gen_types.py)")
+        if shutil.which("rustfmt"):
+            expected_rs = gen_types.rustfmt(gen_types.render_rs(V1))
+            if not gen_types.OUT_RS.exists() or gen_types.OUT_RS.read_text(encoding="utf-8") != expected_rs:
+                errs.append("schema drift: crates/contracts/src/types_gen.rs out of sync (run tools/gen_types.py)")
 
     if errs:
         print("CONTRACTS FAIL")

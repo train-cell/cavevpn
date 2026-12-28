@@ -1,96 +1,80 @@
-//! Typed message contracts mirroring packages/contracts/v1 (P01-03, BE-03).
-//! Enforces schemaVersion == 1 (E01-01) and round-trips every v1 fixture.
+//! Messages between the desktop app and the agent.
+//!
+//! The types in `types_gen.rs` come from the JSON Schemas in
+//! `packages/contracts/v1`. The three frames below are written by hand because
+//! they carry another message as raw JSON, which the app passes on untouched.
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
-pub const SUPPORTED_SCHEMA_VERSION: u8 = 1;
-pub const MAX_CONTROL_MESSAGE_BYTES: usize = 64 * 1024;
-pub const MAX_PROFILE_IMPORT_BYTES: usize = 1024 * 1024;
+mod types_gen;
+pub use types_gen::*;
 
+pub const SCHEMA_VERSION: u8 = 1;
+/// Largest request line, except for a file import.
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+/// Largest `exits.inspect` line.
+pub const MAX_IMPORT_LINE_BYTES: usize = 2 * 1024 * 1024;
+/// Largest profile file the app reads.
+pub const MAX_IMPORT_FILE_BYTES: usize = 1024 * 1024;
+/// Largest answer or event line.
+pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// What a command does to the agent's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Read,
+    Mutate,
+    Operation,
+}
+
+include!(concat!(env!("OUT_DIR"), "/table.rs"));
+
+/// The kind of a command, or nothing when the contract does not have it.
+pub fn command_kind(command: &str) -> Option<Kind> {
+    COMMANDS
+        .binary_search_by_key(&command, |(name, _)| name)
+        .ok()
+        .map(|i| COMMANDS[i].1)
+}
+
+/// Whether an event may never be dropped, or nothing for an unknown event.
+pub fn event_is_terminal(event: &str) -> Option<bool> {
+    EVENTS
+        .binary_search_by_key(&event, |(name, _)| name)
+        .ok()
+        .map(|i| EVENTS[i].1)
+}
+
+/// One request line.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageEnvelope<'a> {
+    pub schema_version: u8,
+    pub request_id: &'a str,
+    pub command: &'a str,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<&'a str>,
+    #[serde(borrow)]
+    pub payload: &'a RawValue,
+}
+
+/// One answer line.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Envelope {
+pub struct ResponseFrame {
     pub schema_version: u8,
     pub request_id: String,
-    pub command: String,
-    #[serde(default)]
-    pub expected_revision: Option<u64>,
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
-    pub payload: serde_json::Value,
-}
-
-impl Envelope {
-    /// Validate major schema version and message size before any side effect (E01-01).
-    pub fn decode_checked(raw: &[u8]) -> Result<Self, ApiError> {
-        if raw.len() > MAX_CONTROL_MESSAGE_BYTES {
-            return Err(ApiError::new("PROFILE_UNSUPPORTED", false, Some("reduce_payload")));
-        }
-        let env: Self = serde_json::from_slice(raw)
-            .map_err(|_| ApiError::new("PROFILE_UNSUPPORTED", false, Some("fix_schema")))?;
-        if env.schema_version != SUPPORTED_SCHEMA_VERSION {
-            return Err(ApiError::new(
-                "UPDATE_REJECTED",
-                false,
-                Some("incompatible_major_schema_readonly"),
-            ));
-        }
-        if env.request_id.is_empty() || env.command.is_empty() {
-            return Err(ApiError::new("PROFILE_UNSUPPORTED", false, Some("fix_envelope")));
-        }
-        Ok(env)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ConnState {
-    Off,
-    LocalFilters,
-    Paused,
-    Recovering,
-    Disconnecting,
-    Connecting,
-    Checking,
-    HomeActive,
-    ExitActive,
-    Degraded,
-    Blocked,
-    Error,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Check {
-    Pass,
-    Fail,
-    Pending,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Checks {
-    pub tunnel: Check,
-    pub dns: Check,
-    pub egress_v4: Check,
-    pub egress_v6: Check,
-    pub block: Check,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    pub schema_version: u8,
+    pub ok: bool,
     pub revision: u64,
-    pub generation: u64,
-    pub state: ConnState,
-    #[serde(default)]
-    pub desired: Option<String>,
-    pub active_exit_id: Option<String>,
-    pub requested_exit_id: Option<String>,
-    pub checks: Checks,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Box<RawValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ApiError>,
 }
 
+/// One event line.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamEvent {
@@ -102,190 +86,75 @@ pub struct StreamEvent {
     pub event: String,
     #[serde(default)]
     pub operation_id: Option<String>,
-    pub data: serde_json::Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CapabilityItem {
-    pub name: String,
-    pub supported: bool,
-    pub configured: bool,
-    pub verified: bool,
-    #[serde(default)]
-    pub last_checked_at: Option<String>,
-    #[serde(default)]
-    pub reason_code: Option<String>,
-    #[serde(default)]
-    pub requirements: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Capabilities {
-    pub schema_version: u8,
-    pub platform: String,
-    pub items: Vec<CapabilityItem>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiError {
-    pub schema_version: u8,
-    pub reason_code: String,
-    #[serde(default)]
-    pub safe_params: Option<serde_json::Value>,
-    pub retryable: bool,
-    #[serde(default)]
-    pub next_action: Option<String>,
+    pub data: Box<RawValue>,
 }
 
 impl ApiError {
-    pub fn new(reason_code: &str, retryable: bool, next_action: Option<&str>) -> Self {
+    pub fn new(code: ApiErrorReasonCode) -> Self {
         Self {
-            schema_version: SUPPORTED_SCHEMA_VERSION,
-            reason_code: reason_code.to_string(),
+            schema_version: SCHEMA_VERSION,
+            reason_code: code,
             safe_params: None,
-            retryable,
-            next_action: next_action.map(ToString::to_string),
+            retryable: false,
+            next_action: None,
         }
+    }
+
+    pub fn retryable(mut self) -> Self {
+        self.retryable = true;
+        self
+    }
+
+    /// Adds a value that is safe to show. Never pass system text or a path.
+    pub fn with(mut self, key: &str, value: impl Into<serde_json::Value>) -> Self {
+        self.safe_params
+            .get_or_insert_with(Default::default)
+            .insert(key.to_owned(), value.into());
+        self
+    }
+
+    pub fn next(mut self, action: &str) -> Self {
+        self.next_action = Some(action.to_owned());
+        self
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExitInfo {
-    pub exit_id: String,
-    pub label: String,
-    pub location_id: String,
-    #[serde(default)]
-    pub location_kind: Option<String>,
-    pub transport: String,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-    pub enabled: bool,
-    #[serde(default)]
-    pub health: Option<String>,
-    #[serde(default)]
-    pub last_checked_at: Option<String>,
-    #[serde(default)]
-    pub rtt_ms: Option<i64>,
-    #[serde(default)]
-    pub public_ip_verified: Option<bool>,
-    #[serde(default)]
-    pub cost_note: Option<String>,
-}
+#[cfg(test)]
+mod fixtures {
+    use serde::{de::DeserializeOwned, Serialize};
+    use serde_json::Value;
+    use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileInfo {
-    pub profile_id: String,
-    pub display_name: String,
-    pub routing_mode: String,
-    #[serde(default)]
-    pub dns_policy: Option<String>,
-    #[serde(default)]
-    pub failure_mode: Option<String>,
-    #[serde(default)]
-    pub preferred_exit_id: Option<String>,
-    #[serde(default)]
-    pub lan_access: Option<bool>,
-    #[serde(default)]
-    pub preset: Option<String>,
-    #[serde(default)]
-    pub revision: Option<u64>,
-}
+    pub fn read(name: &str) -> String {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/contracts/v1/fixtures")
+            .join(format!("{name}.json"));
+        std::fs::read_to_string(path).unwrap()
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FilterCategory {
-    pub category: String,
-    pub enabled: bool,
-    pub list_state: String,
-    #[serde(default)]
-    pub source: Option<String>,
-    #[serde(default)]
-    pub license: Option<String>,
-    #[serde(default)]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub hash: Option<String>,
-    #[serde(default)]
-    pub rule_count: Option<u64>,
-    #[serde(default)]
-    pub last_good_fetch: Option<String>,
-}
+    /// A missing optional field means the same as null, and 1024 the same as
+    /// 1024.0.
+    fn normalize(v: Value) -> Value {
+        match v {
+            Value::Number(n) => n.as_f64().into(),
+            Value::Object(m) => Value::Object(
+                m.into_iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, v)| (k, normalize(v)))
+                    .collect(),
+            ),
+            Value::Array(a) => Value::Array(a.into_iter().map(normalize).collect()),
+            v => v,
+        }
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExceptionRule {
-    pub id: String,
-    pub scope: String,
-    pub category: String,
-    pub expires_at: String,
-    #[serde(default)]
-    pub owner: Option<String>,
-    #[serde(default)]
-    pub revision: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GatewayBinding {
-    pub device_id: String,
-    pub public_key: String,
-    #[serde(default)]
-    pub peer_address: Option<String>,
-    #[serde(default)]
-    pub group: Option<String>,
-    pub status: String,
-    #[serde(default)]
-    pub expires_at: Option<String>,
-    #[serde(default)]
-    pub fingerprint: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateStatus {
-    pub channel: String,
-    pub current_version: String,
-    pub state: String,
-    #[serde(default)]
-    pub available_version: Option<String>,
-    #[serde(default)]
-    pub signature_ok: Option<bool>,
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MetricSample {
-    pub name: String,
-    pub value: Option<f64>,
-    pub unit: String,
-    pub at: String,
-    #[serde(default)]
-    pub labels: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OperationInfo {
-    pub operation_id: String,
-    #[serde(default)]
-    pub idempotency_key: Option<String>,
-    #[serde(rename = "type")]
-    pub op_type: String,
-    #[serde(default)]
-    pub revision: Option<u64>,
-    pub stage: String,
-    pub generation: u64,
-    #[serde(default)]
-    pub result: Option<String>,
-    #[serde(default)]
-    pub reason_code: Option<String>,
+    pub fn roundtrip<T: DeserializeOwned + Serialize>(name: &str) {
+        let raw: Value = serde_json::from_str(&read(name)).unwrap();
+        let typed: T = serde_json::from_value(raw.clone())
+            .unwrap_or_else(|e| panic!("fixture {name} does not decode: {e}"));
+        let back = serde_json::to_value(typed).unwrap();
+        assert_eq!(normalize(raw), normalize(back), "fixture {name}");
+    }
 }
 
 #[cfg(test)]
@@ -293,40 +162,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_v1_fixtures_roundtrip() {
-        let _: Envelope = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/envelope.json")).unwrap();
-        let snap: Snapshot = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/snapshot.json")).unwrap();
-        assert_eq!(snap.state, ConnState::Checking);
-        let _: Capabilities = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/capabilities.json")).unwrap();
-        let _: ApiError = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/error.json")).unwrap();
-        let _: ExitInfo = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/exit.json")).unwrap();
-        let _: ProfileInfo = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/profile.json")).unwrap();
-        let _: FilterCategory = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/filter-category.json")).unwrap();
-        let _: ExceptionRule = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/exception.json")).unwrap();
-        let _: GatewayBinding = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/gateway-binding.json")).unwrap();
-        let _: UpdateStatus = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/update-status.json")).unwrap();
-        let _: MetricSample = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/metric.json")).unwrap();
-        let _: OperationInfo = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/operation.json")).unwrap();
-        let _: StreamEvent = serde_json::from_str(include_str!("../../../packages/contracts/v1/fixtures/event.json")).unwrap();
+    fn frames_survive_a_round_trip() {
+        fixtures::roundtrip::<ResponseFrame>("response");
+        fixtures::roundtrip::<StreamEvent>("event");
+        let raw = fixtures::read("envelope");
+        let typed: MessageEnvelope = serde_json::from_str(&raw).unwrap();
+        let back: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&typed).unwrap()).unwrap();
+        assert_eq!(
+            back,
+            serde_json::from_str::<serde_json::Value>(&raw).unwrap()
+        );
     }
 
     #[test]
-    fn every_command_fixture_decodes() {
-        let raw = include_str!("../../../packages/contracts/v1/fixtures/commands-all.json");
-        let list: Vec<Envelope> = serde_json::from_str(raw).unwrap();
-        assert!(!list.is_empty());
-        for env in &list {
-            let bytes = serde_json::to_vec(env).unwrap();
-            let decoded = Envelope::decode_checked(&bytes).unwrap();
-            assert_eq!(decoded.command, env.command);
+    fn the_command_table_matches_every_fixture() {
+        let raw = fixtures::read("commands-all");
+        let list: Vec<&RawValue> = serde_json::from_str(&raw).unwrap();
+        assert_eq!(list.len(), COMMANDS.len());
+        for line in list {
+            let env: MessageEnvelope = serde_json::from_str(line.get()).unwrap();
+            let kind = command_kind(env.command).expect(env.command);
+            assert_eq!(
+                env.expected_revision.is_some(),
+                kind != Kind::Read,
+                "{}",
+                env.command
+            );
         }
     }
 
     #[test]
-    fn e01_01_rejects_unknown_major_schema_version() {
-        let bad = br#"{"schemaVersion":2,"requestId":"req-1","command":"core.snapshot","payload":{}}"#;
-        let err = Envelope::decode_checked(bad).unwrap_err();
-        assert_eq!(err.reason_code, "UPDATE_REJECTED");
-        assert!(!err.retryable);
+    fn unknown_commands_and_events_have_no_entry() {
+        for name in ["", "core", "core.snapshot ", "shell.run", "zz.last"] {
+            assert_eq!(command_kind(name), None);
+        }
+        assert_eq!(event_is_terminal("metrics.tick"), Some(false));
+        assert_eq!(event_is_terminal("connection.state"), Some(true));
+        assert_eq!(event_is_terminal("made.up"), None);
     }
 }
