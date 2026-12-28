@@ -41,7 +41,12 @@ cd "$ROOT/apps/desktop/src-tauri"
 program="$TARGET/release/cave-vpn"
 [ -f "$program" ] || program="$program.exe"
 python3 "$ROOT/scripts/desktop/check_release.py" "$program"
-python3 "$ROOT/tools/shipped_check.py" "$program"
+if [ -n "${CAVEVPN_CHECK_LATER:-}" ]; then
+  # Inside a container without pnpm. Whoever started it checks this copy.
+  cp "$program" "$CAVEVPN_CHECK_LATER"
+else
+  python3 "$ROOT/tools/shipped_check.py" "$program"
+fi
 
 mkdir -p "$OUT"
 if [ ${#linux[@]} -gt 0 ]; then
