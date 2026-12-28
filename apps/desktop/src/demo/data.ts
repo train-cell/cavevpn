@@ -203,6 +203,8 @@ export const SCENES = {
   DEGRADED: () => demoSnapshot({ ...running, state: "DEGRADED", checks: good, evidence: proof(good), exitIp: { status: "stale", checkedAt: at(-900) }, reasonCode: "VERIFIER_UNREACHABLE" }),
   BLOCKED: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), reasonCode: "NO_SAFE_EXIT" }),
   ERROR: () => demoSnapshot({ ...running, state: "ERROR", activeExitId: null, checks: { ...none, dns: "fail", block: "unknown" }, evidence: proof({ ...none, dns: "fail" }), reasonCode: "DNS_UNAVAILABLE" }),
+  // Nothing leaks, and no page over IPv6 opens, because the exit has not answered there.
+  quiet: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good).map((e) => (e.check === "egressV6" ? { ...e, reasonCode: "FLOW_NOT_OBSERVED" } : e)), exitIp: { status: "verified", checkedAt: at(-8) } }),
   permission: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", operation: { ...connecting("TUNNELING", "PERMISSION_PENDING")!, stage: "PREFLIGHT" } }),
   silent: () => demoSnapshot({ requestedExitId: "exit-new", operation: { operationId: "op-demo-4", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "NO_HANDSHAKE" } }),
   denied: () => demoSnapshot({ operation: { operationId: "op-demo-3", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "PERMISSION_DENIED" } }),

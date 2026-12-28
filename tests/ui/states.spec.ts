@@ -94,6 +94,18 @@ test("without a service the window cannot confirm anything and offers a way on",
   expect(await cave.commands()).toEqual([]);
 });
 
+test("a check that passed with a note is not green, and the details say why", async ({ cave }) => {
+  await cave.open({ scene: "quiet", lang: "en" });
+  await expect(cave.status).toHaveAttribute("data-tone", "ok");
+  await expect(cave.fact("ipv6")).toHaveAttribute("data-tone", "neutral");
+  await expect(cave.fact("ipv6")).toContainText("Inside the tunnel, no answer yet");
+  await cave.page.getByRole("button", { name: "Details" }).click();
+  const line = cave.page.locator(".proof").filter({ hasText: "Inside the tunnel, no answer yet" });
+  await expect(line).toHaveCount(1);
+  await expect(line).toContainText("There was no network to make the check with");
+  await expect(line.locator(".status-icon--neutral")).toHaveCount(1);
+});
+
 test.describe("an account without access", () => {
   const command = "sudo cavevpn-demo allow this-account";
 
