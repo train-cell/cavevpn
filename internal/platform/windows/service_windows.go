@@ -23,10 +23,11 @@ const (
 	// PipeName is where the app reaches the agent.
 	PipeName = `\\.\pipe\cavevpn-agent`
 
-	// pipeAccess: the system owns the pipe. People who are signed in at this
-	// computer may read and write, but not create a pipe of the same name.
-	// Callers over the network are refused.
-	pipeAccess = "O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;IU)"
+	// ClientRights is what a client may ask for when it opens the pipe: to read
+	// and to write. GENERIC_WRITE asks for more and is refused, because it
+	// contains the right to add a pipe of the same name. Whoever has that could
+	// answer in place of the agent.
+	ClientRights = 0x12019b
 	// serviceAccess: only administrators may change the service. Everybody may
 	// see whether it runs.
 	serviceAccess = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x2008d;;;IU)"
@@ -245,6 +246,16 @@ var (
 	advapi32    = windows.NewLazySystemDLL("advapi32.dll")
 	impersonate = advapi32.NewProc("ImpersonateNamedPipeClient")
 )
+
+// pipeAccess: the system owns the pipe, people who are signed in at this
+// computer get ClientRights, and callers over the network are refused.
+var pipeAccess = fmt.Sprintf("O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;%#x;;;IU)", ClientRights)
+
+// Dial connects to the agent. The agent can see who is calling, which
+// winio.DialPipe does not allow, but cannot act as that account.
+func Dial(ctx context.Context) (net.Conn, error) {
+	return winio.DialPipeAccessImpLevel(ctx, PipeName, ClientRights, winio.PipeImpLevelIdentification)
+}
 
 // ErrTooEarly means that nothing has been read from the connection yet. Windows
 // tells who is calling only after that.
