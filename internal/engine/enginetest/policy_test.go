@@ -1,0 +1,339 @@
+package enginetest
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/platform"
+)
+
+func rule(destination, service string, minutes any) set {
+	return set{"source": "this-device", "destination": destination, "service": service, "action": "allow", "minutes": minutes, "reason": "test"}
+}
+
+func (a *app) apply(preview map[string]any) map[string]any {
+	a.w.t.Helper()
+	return a.ask("policy.apply", set{"changeId": preview["changeId"], "draftHash": preview["draftHash"]})
+}
+
+func (w *world) lan() (out []string) {
+	w.os.mu.Lock()
+	defer w.os.mu.Unlock()
+	if g := w.os.c.Guard; g != nil {
+		for _, l := range g.LAN {
+			out = append(out, l.Prefix.String())
+		}
+	}
+	return slices.Compact(out)
+}
+
+func TestRuleForTheLocalNetwork(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.20", "printer", 60)})
+		if pv["needsConfirmation"] != true || len(w.lan()) != 0 {
+			t.Errorf("a preview is not a change: %v", pv)
+		}
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		if got := w.lan(); !slices.Equal(got, []string{"192.168.1.20/32"}) {
+			t.Errorf("reachable: %v", got)
+		}
+		if s := a.snap(); s.PendingConfirmation == nil || s.PendingConfirmation.RemainingSeconds < 55 {
+			t.Errorf("nobody is asked: %+v", s.PendingConfirmation)
+		}
+		// The window is closed. The minute goes on all the same.
+		a.c.Close()
+		time.Sleep(61 * time.Second)
+		a = w.app(ann)
+		if got := w.lan(); len(got) != 0 || a.snap().PendingConfirmation != nil {
+			t.Errorf("not taken back: %v", got)
+		}
+		a.until("EXIT_ACTIVE")
+
+		pv = a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.20", "printer", 5)})
+		a.op(a.apply(pv))
+		a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+		time.Sleep(3 * time.Minute)
+		if got := w.lan(); len(got) != 1 {
+			t.Errorf("a confirmed rule is gone: %v", got)
+		}
+		rules := a.ask("service.status", set{})["rules"].([]any)
+		if last := rules[len(rules)-1].(map[string]any); len(rules) != 4 || last["builtin"] != false || last["expiresAt"] == nil {
+			t.Errorf("rules %v", rules)
+		}
+		time.Sleep(3 * time.Minute)
+		if got := w.lan(); len(got) != 0 {
+			t.Errorf("the rule did not end: %v", got)
+		}
+		if slices.Contains(w.os.flows()[1:], "open") {
+			t.Errorf("a gap: %q", w.os.flows())
+		}
+	})
+}
+
+func TestRulesThatAreRefused(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		for _, dst := range []string{"8.8.8.8", "0.0.0.0/0", "192.168.0.0/15", "example.org", "::/0", "100.64.0.1"} {
+			a.refused("policy.preview", set{"kind": "firewall-rule", "rule": rule(dst, "ssh", 5)}, "INVALID_REQUEST")
+		}
+		r := rule("192.168.1.1", "ssh", 5)
+		r["action"] = "block"
+		a.refused("policy.preview", set{"kind": "firewall-rule", "rule": r}, "PROFILE_UNSUPPORTED")
+	})
+}
+
+func TestPreviewsAreExact(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		p := profile("p1", set{"revision": 1, "failureMode": "strict"})
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": p})
+		a.refused("policy.apply", set{"changeId": pv["changeId"], "draftHash": "00000000000000000000000000000000"}, "CONFLICT", "PREVIEW_DIFFERS")
+		a.ask("favorites.set", set{"exitId": x, "favorite": true})
+		a.refused("policy.apply", set{"changeId": pv["changeId"], "draftHash": pv["draftHash"]}, "STALE_REVISION")
+		pv = a.ask("policy.preview", set{"kind": "profile", "profile": p})
+		time.Sleep(11 * time.Minute)
+		a.refused("policy.apply", set{"changeId": pv["changeId"], "draftHash": pv["draftHash"]}, "NOT_FOUND", "PREVIEW_EXPIRED")
+		b := w.app(bob)
+		pv = a.ask("policy.preview", set{"kind": "profile", "profile": p})
+		b.refused("policy.apply", set{"changeId": pv["changeId"], "draftHash": pv["draftHash"]}, "NOT_FOUND")
+	})
+}
+
+func (a *app) mode(id string) string {
+	a.w.t.Helper()
+	for _, p := range a.ask("profiles.list", set{})["items"].([]any) {
+		if m := p.(map[string]any); m["profileId"] == id {
+			return m["failureMode"].(string)
+		}
+	}
+	return ""
+}
+
+func TestChangeOfAProfileInUse(t *testing.T) {
+	for _, end := range []string{"confirmed", "nobody answers", "taken back", "agent ends", "does not work"} {
+		t.Run(end, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(nil)
+				a.connect("p1")
+				pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+				if end == "does not work" {
+					w.os.hook(func(_ context.Context, step string) error {
+						if step == "Hold" {
+							return errors.New("no")
+						}
+						return nil
+					})
+				}
+				o := a.op(a.apply(pv))
+				strict := "manual"
+				switch end {
+				case "confirmed":
+					a.wantOp(o, "ok", "")
+					a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+					time.Sleep(2 * time.Minute)
+					strict = "strict"
+				case "nobody answers":
+					time.Sleep(65 * time.Second)
+				case "taken back":
+					a.wantOp(a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]})), "ok", "")
+				case "agent ends":
+					w.crash()
+					a = w.app(ann)
+				case "does not work":
+					a.wantOp(o, "error", "INTERNAL")
+				}
+				a.until("EXIT_ACTIVE")
+				time.Sleep(time.Second)
+				if got := a.mode("p1"); got != strict {
+					t.Errorf("the profile is %s", got)
+				}
+				w.os.mu.Lock()
+				now := w.os.c.Guard.Strict
+				w.os.mu.Unlock()
+				if now != (strict == "strict") {
+					t.Errorf("strict guard: %v", now)
+				}
+				if slices.Contains(w.os.flows()[1:], "open") {
+					t.Errorf("a gap: %q", w.os.flows())
+				}
+				if a.snap().PendingConfirmation != nil {
+					t.Error("it still asks")
+				}
+			})
+		})
+	}
+}
+
+func TestOnlyOneChangeWaits(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("10.0.0.5", "ssh", 60)})
+		a.op(a.apply(pv))
+		two := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("10.0.0.6", "ssh", 60)})
+		a.refused("policy.apply", set{"changeId": two["changeId"], "draftHash": two["draftHash"]}, "CONFLICT", "WAITS_FOR_CONFIRMATION")
+	})
+}
+
+func TestChangeOfProviderAndFiltersByPreview(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		pv := a.ask("policy.preview", set{"kind": "filters", "filters": []set{{"category": "ads", "enabled": false}}})
+		if !w.dns.blocks("doubleclick.net") {
+			t.Fatal("a preview is not a change")
+		}
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		if w.dns.blocks("doubleclick.net") || slices.Contains(a.snap().FiltersActive, "ads") {
+			t.Error("still on")
+		}
+		a.wantOp(a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]})), "ok", "")
+		time.Sleep(time.Second)
+		if !w.dns.blocks("doubleclick.net") {
+			t.Error("not taken back")
+		}
+		pv = a.ask("policy.preview", set{"kind": "resolver", "resolverId": "mullvad-dns"})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		if w.dns.provider != "mullvad-dns" {
+			t.Errorf("provider %s", w.dns.provider)
+		}
+		a.within(70*time.Second, "LOCAL_FILTERS")
+		time.Sleep(65 * time.Second)
+		if w.dns.provider != "quad9-secured" {
+			t.Errorf("not taken back: %s", w.dns.provider)
+		}
+	})
+}
+
+// General access to the local network counts only where the person trusts it.
+func TestLocalNetworkOnlyWhereTrusted(t *testing.T) {
+	in(t, func(w *world) {
+		auto := set{"onLogin": false, "onUntrustedWifi": false, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}
+		a, _ := w.ready(set{"lanAccess": true, "autoConnect": auto})
+		a.until("OFF")
+		a.connect("p1")
+		if len(w.lan()) == 0 {
+			t.Error("the printer at home is not reachable")
+		}
+		// Somebody else's network with the same name.
+		w.os.move(platform.NetworkInfo{ID: "net-evil", Label: "Home", Kind: "wifi"})
+		time.Sleep(3 * time.Second)
+		if got := w.lan(); len(got) != 0 {
+			t.Errorf("open on a network nobody trusts: %v", got)
+		}
+		w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+		time.Sleep(3 * time.Second)
+		if len(w.lan()) == 0 {
+			t.Error("closed at home")
+		}
+		a.until("EXIT_ACTIVE")
+	})
+}
+
+func TestConnectByItself(t *testing.T) {
+	auto := func(login, wifi, ac bool, trusted ...string) set {
+		return set{"autoConnect": set{"onLogin": login, "onUntrustedWifi": wifi, "trustedNetworkIds": append([]string{}, trusted...), "onlyOnAcPower": ac}}
+	}
+	cafe := platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"}
+	t.Run("not without a rule", func(t *testing.T) {
+		in(t, func(w *world) {
+			a, _ := w.ready(auto(false, false, false))
+			w.os.move(cafe)
+			w.reboot()
+			a = w.app(ann)
+			a.watch(true)
+			time.Sleep(time.Minute)
+			a.until("OFF")
+		})
+	})
+	t.Run("on another Wi-Fi", func(t *testing.T) {
+		in(t, func(w *world) {
+			a, _ := w.ready(auto(false, true, false, "net-home"))
+			time.Sleep(time.Second)
+			a.until("OFF") // trusted
+			w.os.move(cafe)
+			a.until("EXIT_ACTIVE")
+			// The person knows better.
+			a.op(a.ask("connection.disconnect", set{}))
+			w.os.emit(platform.EventNetworkChanged)
+			w.os.emit(platform.EventResume)
+			time.Sleep(time.Minute)
+			a.until("OFF")
+			// Another network that only has a trusted name.
+			w.os.move(platform.NetworkInfo{ID: "net-2", Label: "Home", Kind: "wifi"})
+			a.until("EXIT_ACTIVE")
+		})
+	})
+	t.Run("after signing in", func(t *testing.T) {
+		in(t, func(w *world) {
+			a, _ := w.ready(auto(true, false, false))
+			a.until("OFF")
+			w.reboot()
+			b := w.app(bob)
+			b.watch(true)
+			time.Sleep(time.Second)
+			b.until("OFF") // the rule is not theirs
+			a = w.app(ann)
+			a.watch(true)
+			a.until("EXIT_ACTIVE")
+			a.op(a.ask("connection.disconnect", set{}))
+			a.c.Close()
+			a = w.app(ann)
+			a.watch(true)
+			time.Sleep(time.Second)
+			a.until("OFF") // opening the window again is not signing in
+		})
+	})
+	t.Run("only with power", func(t *testing.T) {
+		in(t, func(w *world) {
+			yes, no := true, false
+			a, _ := w.ready(auto(false, true, true))
+			a.op(a.ask("connection.disconnect", set{}))
+			n := cafe
+			n.OnBattery = &yes
+			w.os.move(n)
+			time.Sleep(time.Minute)
+			a.until("OFF")
+			w.os.set(func(o *fakeOS) { o.net.OnBattery = &no })
+			w.os.emit(platform.EventPowerChanged)
+			a.until("EXIT_ACTIVE")
+		})
+	})
+	t.Run("not into a sign-in page", func(t *testing.T) {
+		in(t, func(w *world) {
+			yes, no := true, false
+			a, _ := w.ready(auto(false, true, false, "net-home"))
+			n := cafe
+			n.CaptivePortal = &yes
+			w.os.move(n)
+			time.Sleep(time.Second)
+			a.until("OFF CAPTIVE_PORTAL")
+			w.os.set(func(o *fakeOS) { o.net.CaptivePortal = &no })
+			w.os.emit(platform.EventNetworkChanged)
+			a.until("EXIT_ACTIVE")
+		})
+	})
+}
+
+// Strict protection does not open for a sign-in page. The person sees why.
+func TestSignInPageDoesNotOpenAStrictProfile(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		yes, no := true, false
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.move(platform.NetworkInfo{ID: "net-hotel", Kind: "wifi", CaptivePortal: &yes})
+		a.until("BLOCKED CAPTIVE_PORTAL")
+		time.Sleep(10 * time.Minute)
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		w.os.set(func(o *fakeOS) { delete(o.dead, athens); o.net.CaptivePortal = &no })
+		w.os.emit(platform.EventNetworkChanged)
+		a.until("EXIT_ACTIVE")
+	})
+}
