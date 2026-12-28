@@ -12,7 +12,7 @@ const PAGES = [
 
 test("every page opens from the address, has one heading and no barriers", async ({ owner, gateway }) => {
   for (const [name, id] of PAGES) {
-    await owner.goto(`${gateway.url}#${id}`);
+    await owner.goto(`${gateway.url}#/${id}`);
     await expect(owner.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(owner.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(owner.locator(".cv-skeleton")).toHaveCount(0);
@@ -43,7 +43,7 @@ for (const [theme, width, lang] of [
     await owner.addInitScript((look) => localStorage.setItem("cave-panel-look", JSON.stringify(look)), { lang, theme });
     await owner.setViewportSize({ width, height: 800 });
     for (const [, id] of PAGES) {
-      await owner.goto(`${gateway.url}#${id}`);
+      await owner.goto(`${gateway.url}#/${id}`);
       await owner.reload();
       await expect(owner.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(owner.locator(".cv-skeleton")).toHaveCount(0);
