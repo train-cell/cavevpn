@@ -531,7 +531,7 @@ func TestRecoverThroughTheRunningAgent(t *testing.T) {
 	a := m.app()
 	a.until("EXIT_ACTIVE")
 	c, out := m.console("en", nil)
-	if code := c.Doctor(context.Background()); code != rescue.Fine {
+	if code := c.Doctor(context.Background()); code != rescue.Fine || !strings.Contains(out.String(), "Unbound 1.26.3, the one that comes with Cave VPN.\n") {
 		t.Errorf("doctor says %d\n%s", code, out)
 	}
 	c, out = m.console("en", func(c *rescue.Console) { c.JSON = true })
@@ -563,6 +563,7 @@ func TestRecoverDoesNotCompete(t *testing.T) {
 	m.start("")
 	m.app().until("EXIT_ACTIVE")
 	_ = m.proc.Process.Signal(syscall.SIGSTOP)
+	time.Sleep(200 * time.Millisecond) // until all of it stands still
 	defer func() { _ = m.proc.Process.Signal(syscall.SIGCONT) }()
 	c, out := m.console("en", nil)
 	if code := c.Recover(context.Background()); code != rescue.Cannot || !strings.Contains(out.String(), "STOP-IT") || m.computer().Guard == nil {

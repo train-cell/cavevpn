@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -37,6 +38,7 @@ var (
 // Options describe the installation.
 type Options struct {
 	Unbound      string   // path of the program
+	Bundled      bool     // it came with Cave VPN and is not the one of the system
 	RelayCommand []string // starts the relay, see relay.Options
 	Account      *relay.Account
 	Dir          string // runtime directory that Account may enter
@@ -64,6 +66,10 @@ type Service struct {
 	running  bool
 	stop     context.CancelFunc
 	seq      int
+
+	look    sync.Mutex
+	program Program
+	seen    os.FileInfo // the file that program describes
 }
 
 // NewService prepares a service. Nothing runs before Start.
@@ -90,6 +96,65 @@ func (s *Service) Addrs() []netip.AddrPort {
 		return nil
 	}
 	return slices.Clone(s.sockets.Addrs)
+}
+
+// Reserve takes the port and returns the addresses names will be answered at.
+// A guard has to know them before anything answers there, and a port that is
+// taken shows before anything on the system was changed. Stop gives it back.
+func (s *Service) Reserve() ([]netip.AddrPort, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.reserveLocked(); err != nil {
+		return nil, err
+	}
+	return slices.Clone(s.sockets.Addrs), nil
+}
+
+func (s *Service) reserveLocked() error {
+	if s.sockets != nil {
+		return nil
+	}
+	sockets, err := relay.Bind(s.o.Port, s.o.Addrs...)
+	if err == nil {
+		s.sockets = sockets
+	}
+	return err
+}
+
+// Program says which Unbound this computer uses.
+type Program struct {
+	Bundled bool
+	Version string
+}
+
+var versionLine = regexp.MustCompile(`(?m)^Version ([0-9][0-9A-Za-z.+~-]{0,31})\r?$`)
+
+// Program asks Unbound for its version, once for every file it sees. It is
+// false when there is none that works.
+func (s *Service) Program(ctx context.Context) (Program, bool) {
+	s.look.Lock()
+	defer s.look.Unlock()
+	st, err := os.Stat(s.o.Unbound)
+	if err != nil || st.IsDir() {
+		return Program{}, false
+	}
+	if s.seen != nil && os.SameFile(st, s.seen) && st.ModTime().Equal(s.seen.ModTime()) && st.Size() == s.seen.Size() {
+		return s.program, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.o.Unbound, "-V")
+	cmd.Env, cmd.Dir, cmd.WaitDelay = []string{}, filepath.Dir(s.o.Unbound), 100*time.Millisecond
+	if relay.Restrict(cmd, s.o.Account) != nil {
+		return Program{}, false
+	}
+	out, err := cmd.Output()
+	m := versionLine.FindSubmatch(out)
+	if err != nil || m == nil {
+		return Program{}, false
+	}
+	s.seen, s.program = st, Program{Bundled: s.o.Bundled, Version: string(m[1])}
+	return s.program, true
 }
 
 // Running reports whether both processes are there.
@@ -120,12 +185,8 @@ func (s *Service) Start(ctx context.Context, p Provider, fresh bool) error {
 	if s.running && !fresh && s.provider.ID == p.ID && slices.Equal(s.provider.Addrs, p.Addrs) && alive(s.proc) && s.back.alive() {
 		return nil
 	}
-	if s.sockets == nil {
-		sockets, err := relay.Bind(s.o.Port, s.o.Addrs...)
-		if err != nil {
-			return err
-		}
-		s.sockets = sockets
+	if err := s.reserveLocked(); err != nil {
+		return err
 	}
 	back, err := s.startUnbound(ctx, p)
 	if err == nil {
@@ -381,13 +442,12 @@ func (s *Service) CheckFilter(ctx context.Context) error {
 }
 
 // ask repeats a question that got lost, quickly at first: on this computer an
-// answer takes well under a millisecond.
+// answer takes well under a millisecond. The last wait leaves time for a slow
+// line, where the first question has to set up the encrypted connection. Then it
+// gives up, so that the reason can still be found and told.
 func ask(ctx context.Context, at netip.AddrPort, name string) (r dns.Reply, err error) {
-	for _, wait := range []time.Duration{250 * time.Millisecond, time.Second, 0} {
-		c, cancel := ctx, context.CancelFunc(func() {})
-		if wait > 0 {
-			c, cancel = context.WithTimeout(ctx, wait)
-		}
+	for _, wait := range []time.Duration{250 * time.Millisecond, time.Second, 3 * time.Second} {
+		c, cancel := context.WithTimeout(ctx, wait)
 		r, err = dns.Exchange(c, "udp", at, name, dnsmessage.TypeA)
 		cancel()
 		if err == nil || ctx.Err() != nil {

@@ -88,6 +88,9 @@ func (a app) ask(command, payload string) (json.RawMessage, error) {
 		env.ExpectedRevision, env.IdempotencyKey = &f.Revision, "ask-"+strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	f, err := a.c.Do(ctx, env)
+	for err == nil && f.Error != nil && f.Error.ReasonCode == "TIMEOUT" && f.Error.Retryable {
+		f, err = a.c.Do(ctx, env) // the same key, so it is not done twice
+	}
 	if err != nil {
 		return nil, err
 	}
