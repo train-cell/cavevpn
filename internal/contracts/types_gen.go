@@ -577,8 +577,9 @@ type MetricSummarySeriesItem struct {
 }
 
 type MetricSummarySeriesItemPointsItem struct {
-	At    string   `json:"at"`
-	Value *float64 `json:"value"`
+	At              string   `json:"at"`
+	Value           *float64 `json:"value"`
+	MeasuredSeconds *float64 `json:"measuredSeconds,omitempty"`
 }
 
 type MetricsSummaryRequest struct {

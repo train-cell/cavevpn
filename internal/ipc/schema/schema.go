@@ -56,6 +56,7 @@ type Schema struct {
 	anyOf    []*Schema
 	minLen   int
 	minimum  *float64
+	above    *float64
 	pattern  *regexp.Regexp
 	dateTime bool
 	ref      string
@@ -78,6 +79,7 @@ type rawSchema struct {
 	AnyOf                []*rawSchema          `json:"anyOf"`
 	MinLength            int                   `json:"minLength"`
 	Minimum              *float64              `json:"minimum"`
+	ExclusiveMinimum     *float64              `json:"exclusiveMinimum"`
 	Pattern              string                `json:"pattern"`
 	Format               string                `json:"format"`
 }
@@ -171,7 +173,7 @@ func Compile(b []byte) (*Schema, error) {
 }
 
 func build(r *rawSchema) (*Schema, error) {
-	s := &Schema{enum: r.Enum, required: r.Required, minLen: r.MinLength, minimum: r.Minimum, ref: r.Ref}
+	s := &Schema{enum: r.Enum, required: r.Required, minLen: r.MinLength, minimum: r.Minimum, above: r.ExclusiveMinimum, ref: r.Ref}
 	if len(r.Type) > 0 {
 		var one string
 		if json.Unmarshal(r.Type, &one) == nil {
@@ -338,6 +340,9 @@ func (s *Schema) check(v any, at string) error {
 	case float64:
 		if s.minimum != nil && x < *s.minimum {
 			return &Violation{at, "minimum"}
+		}
+		if s.above != nil && x <= *s.above {
+			return &Violation{at, "exclusiveMinimum"}
 		}
 	case []any:
 		if s.items != nil {

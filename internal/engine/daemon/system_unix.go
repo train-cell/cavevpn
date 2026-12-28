@@ -10,10 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// prepare makes the private folder. The service manager may start the agent
+// Prepare makes the private folder. The service manager may start the agent
 // with any umask, and other accounts have to reach the socket and the files of
 // the resolver, so everything private states its own mode.
-func prepare(dir string) error {
+func Prepare(dir string) error {
 	syscall.Umask(0o022)
 	// Keys are in memory, and a crash must not write them to a file.
 	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {

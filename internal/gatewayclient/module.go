@@ -43,6 +43,11 @@ type Module struct {
 	mu   sync.Mutex
 	b    *binding
 
+	up        bool // the system's tunnel to the gateway stands
+	following bool
+	heard     time.Duration // when the gateway last answered, on the monotonic clock
+	wake      chan struct{}
+
 	admin channels
 	run   context.Context
 	stop  context.CancelFunc
@@ -50,7 +55,7 @@ type Module struct {
 
 	// Tests replace these.
 	knock   func(ctx context.Context, private []byte, i invite.Invite, first int, code string) (invite.Answer, int, error)
-	through func(ctx context.Context, at netip.AddrPort, code string) (invite.Answer, error)
+	through func(ctx context.Context, i invite.Invite) (invite.Answer, error)
 }
 
 var (
@@ -61,7 +66,7 @@ var (
 
 // New prepares the module. It needs no network and no gateway.
 func New(secrets agentapi.SecretStore) *Module {
-	m := &Module{secrets: secrets, knock: knock, through: through}
+	m := &Module{secrets: secrets, knock: knock, through: through, wake: make(chan struct{}, 1), heard: never}
 	m.admin.dial = dialGateway
 	return m
 }
@@ -427,6 +432,17 @@ func (m *Module) confirm(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 	case b.Status != pending:
 		return nil, because("CONFLICT", "INVITE_EXPIRED")
 	}
+	// The question leaves outside any tunnel of the system. A strict guard would
+	// swallow it, and it gets no hole for this. Between two connections nobody
+	// knows yet which guard comes next.
+	switch s := m.host.Snapshot(); s.State {
+	case "CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING":
+		return nil, again(because("CONFLICT", "GATEWAY_GUARD_ACTIVE"))
+	default:
+		if guarded(s) {
+			return nil, again(because("CONFLICT", "GATEWAY_GUARD_ACTIVE"))
+		}
+	}
 	key, r, ferr := m.load(ctx, b)
 	if ferr != nil {
 		return nil, ferr
@@ -530,6 +546,8 @@ const (
 	deviceMTU = 1420
 	keepalive = 25 * time.Second
 	refresh   = 1500 * time.Millisecond
+	every     = 20 * time.Second // how long a change of path may stay unnoticed
+	never     = -time.Hour
 )
 
 // Tunnel tells the engine how to reach the gateway for one route.
@@ -551,18 +569,14 @@ func (m *Module) Tunnel(ctx context.Context, gatewayID, mode string) (agentapi.T
 		return none, err
 	}
 	defer clear(key)
-	if b.Mode != mode {
+	if b.Mode != mode && m.busy.TryLock() {
 		// The owner of the gateway may have moved this computer since. Asking is
-		// better than refusing for an old reason.
-		ask, cancel := context.WithTimeout(ctx, refresh)
-		if a, at, err := m.knock(ask, key, r.Invite, b.Endpoint, ""); err == nil && a.ReasonCode == "" && a.Status == active {
-			b.Endpoint = at
-			if m.learn(ctx, b, r, a) == nil {
-				m.changed()
-				r.Expected = a.Expected
-			}
+		// better than refusing for an old reason, unless the answer is new.
+		m.refresh(ctx, b, r, key)
+		m.busy.Unlock()
+		if _, n, err := m.load(ctx, b); err == nil {
+			r = n
 		}
-		cancel()
 	}
 	if b.Mode != mode {
 		// Nobody is told that traffic leaves through the exit while the gateway
@@ -596,37 +610,146 @@ func (m *Module) Tunnel(ctx context.Context, gatewayID, mode string) (agentapi.T
 	return s, nil
 }
 
-// Observe asks the gateway once after each new connection through it, so the
-// group and the path on the screen are the present ones.
+// refresh asks the gateway before a connection. A tunnel that still stands is
+// used first: a second one with the same key would take the session from it.
+func (m *Module) refresh(ctx context.Context, b *binding, r record, key []byte) {
+	m.mu.Lock()
+	up, age := m.up, m.host.Mono()-m.heard
+	m.mu.Unlock()
+	if age < every {
+		return
+	}
+	if up {
+		c, cancel := context.WithTimeout(ctx, refresh)
+		_, heard := m.ask(c, b, r, func(ctx context.Context) (invite.Answer, int, error) {
+			a, err := m.through(ctx, r.Invite)
+			return a, b.Endpoint, err
+		})
+		cancel()
+		if heard {
+			return
+		}
+	}
+	if guarded(m.host.Snapshot()) {
+		return
+	}
+	c, cancel := context.WithTimeout(ctx, refresh)
+	defer cancel()
+	m.ask(c, b, r, func(ctx context.Context) (invite.Answer, int, error) {
+		return m.knock(ctx, key, r.Invite, b.Endpoint, "")
+	})
+}
+
+// ask reads what the gateway says now, and stores it when it is news. It
+// reports whether the tunnel itself is another one than before.
+func (m *Module) ask(ctx context.Context, b *binding, r record, how func(context.Context) (invite.Answer, int, error)) (moved, heard bool) {
+	a, at, err := how(ctx)
+	if err != nil || a.ReasonCode != "" || a.Status != active {
+		return false, false
+	}
+	m.mu.Lock()
+	m.heard = m.host.Mono()
+	m.mu.Unlock()
+	moved = string(a.Mode) != b.Mode || !same(a.Expected, r.Expected)
+	if !moved && a.Group == b.Group && at == b.Endpoint {
+		return false, true
+	}
+	b.Endpoint = at
+	if m.learn(ctx, b, r, a) != nil {
+		return false, false
+	}
+	m.changed()
+	return moved, true
+}
+
+// follow keeps an eye on the gateway while this computer is connected through
+// it. Its owner may move the computer to another path at any time, and the app
+// must not keep calling the old one active.
+func (m *Module) follow() {
+	defer m.jobs.Done()
+	t := time.NewTimer(0)
+	defer t.Stop()
+	for {
+		select {
+		case <-m.run.Done():
+			return
+		case <-m.wake:
+		case <-t.C:
+		}
+		t.Reset(every)
+		m.mu.Lock()
+		if !m.up {
+			m.following = false
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Unlock()
+		m.look()
+	}
+}
+
+func (m *Module) look() {
+	s := m.host.Snapshot()
+	b := m.current()
+	if b == nil || b.Status != active || !running(s) || !m.busy.TryLock() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.run, 3*time.Second)
+	defer cancel()
+	key, r, ferr := m.load(ctx, b)
+	clear(key)
+	moved := false
+	if ferr == nil {
+		moved, _ = m.ask(ctx, b, r, func(ctx context.Context) (invite.Answer, int, error) {
+			a, err := m.through(ctx, r.Invite)
+			return a, b.Endpoint, err
+		})
+	}
+	m.busy.Unlock()
+	if !moved && b.Mode == s.Desired {
+		return
+	}
+	if h, ok := m.host.(agentapi.Rechecker); ok {
+		h.Recheck()
+	}
+}
+
+// running tells whether the system's own tunnel to the gateway is open.
+func running(s contracts.Snapshot) bool {
+	return gatewayRoute(s.Desired) && (s.State == "HOME_ACTIVE" || s.State == "EXIT_ACTIVE" || s.State == "DEGRADED")
+}
+
+// guarded tells whether the system refuses everything outside the tunnel now.
+func guarded(s contracts.Snapshot) bool { return s.State == "BLOCKED" || s.Checks.Block == "pass" }
+
+// Observe starts to follow the gateway with each new connection through it.
 func (m *Module) Observe(event string, data any) {
 	s, ok := data.(contracts.Snapshot)
-	if event != "connection.state" || !ok || !gatewayRoute(s.Desired) || s.State != "HOME_ACTIVE" && s.State != "EXIT_ACTIVE" {
+	if event != "connection.state" || !ok {
 		return
 	}
-	b := m.current()
-	if b == nil || b.Status != active || !m.busy.TryLock() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	was := m.up
+	switch {
+	case running(s):
+		m.up = true
+	case s.State != "CONNECTING" && s.State != "CHECKING" && s.State != "DISCONNECTING" && s.State != "RECOVERING":
+		m.up = false // on the way to another connection the old tunnel may still stand
+	}
+	if m.up == was || m.run.Err() != nil {
 		return
 	}
-	m.jobs.Go(func() {
-		defer m.busy.Unlock()
-		ctx, cancel := context.WithTimeout(m.run, 3*time.Second)
-		defer cancel()
-		key, r, ferr := m.load(ctx, b)
-		if ferr != nil {
-			return
-		}
-		clear(key)
-		a, err := m.through(ctx, r.Invite.Confirm, "")
-		if err != nil || a.ReasonCode != "" || a.Status != active {
-			return
-		}
-		if a.Group == b.Group && string(a.Mode) == b.Mode && same(a.Expected, r.Expected) {
-			return
-		}
-		if m.learn(ctx, b, r, a) == nil {
-			m.changed()
-		}
-	})
+	if m.up && !m.following {
+		m.following = true
+		m.jobs.Add(1)
+		go m.follow()
+		return
+	}
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
 }
 
 // ObserveProbe is part of agentapi.Observer.

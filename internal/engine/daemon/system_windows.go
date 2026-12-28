@@ -15,8 +15,8 @@ import (
 // created inside later.
 const folderAccess = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 
-// prepare makes the private folder.
-func prepare(dir string) error {
+// Prepare makes the private folder.
+func Prepare(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

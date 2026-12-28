@@ -248,7 +248,7 @@ func (e *Engine) peek() {
 	ctx, done := e.begin(true)
 	defer done()
 	plan := *c.guard
-	if plan.Tunnel == nil && l.mode() != ModeFilters {
+	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
 		// Not even our own questions get out, so a person or another network has
 		// to start the next attempt.
 		_ = e.proveBlock(ctx, l, plan)
@@ -276,7 +276,7 @@ func (e *Engine) again() {
 	if c.op == "" {
 		e.replaceOp(e.startOp("connect").OperationID)
 	}
-	c.tries, c.retryAt = 0, e.mono()+1
+	c.tries, c.retryAt, c.refused = 0, e.mono()+1, false
 }
 
 // renewLAN adapts the exceptions for the local network to the network the

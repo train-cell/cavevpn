@@ -105,8 +105,11 @@ def idle(pc):
         time.sleep(3)
         find = "pgrep -nx cvlab"
         def look():
-            out = sh(pc.box, f"p=$({find}); cat /proc/$p/schedstat; grep VmRSS /proc/$p/status").stdout.split()
-            return int(out[0]), int(out[2]), int(out[4])
+            # Every thread has its own line. The file of the process itself only
+            # covers the first one.
+            out = sh(pc.box, f"p=$({find}); cat /proc/$p/task/*/schedstat; grep VmRSS /proc/$p/status").stdout.splitlines()
+            threads = [list(map(int, l.split())) for l in out[:-1]]
+            return sum(t[0] for t in threads), sum(t[2] for t in threads), int(out[-1].split()[1])
         a = look()
         time.sleep(IDLE)
         b = look()

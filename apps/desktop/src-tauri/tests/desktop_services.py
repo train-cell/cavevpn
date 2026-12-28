@@ -3,10 +3,12 @@
 
 Prints every notification as a line of JSON and takes orders on standard
 input: `tray` shows the icon and its menu, `click TEXT` chooses a menu item,
-`press` clicks the last notification, `leave` removes the tray host.
+`press` clicks the last notification, `leave` removes the tray host, `follow`
+prints the tray whenever it changes from now on.
 """
 import json
 import sys
+import time
 
 import dbus
 import dbus.service
@@ -79,15 +81,34 @@ def menu():
     return props, proxy, rows
 
 
-def show_tray():
+def look():
     props, _, rows = menu()
     pixels = props.get("IconPixmap") or []
-    say(
-        tray=[r[1] for r in rows if r[1]],
-        tip=str(props["ToolTip"][2]) if "ToolTip" in props else str(props.get("Title", "")),
+    return {
+        "tray": [r[1] for r in rows if r[1]],
+        "tip": str(props["ToolTip"][2]) if "ToolTip" in props else str(props.get("Title", "")),
         # A short number that changes with the picture.
-        icon=sum((i + 1) * b for i, b in enumerate(bytes(pixels[0][2]))) % 1000003 if pixels else None,
-    )
+        "icon": sum((i + 1) * b for i, b in enumerate(bytes(pixels[0][2]))) % 1000003 if pixels else None,
+    }
+
+
+def show_tray():
+    say(**look())
+
+
+last_look = None
+
+
+def follow():
+    global last_look
+    try:
+        now = look()
+    except Exception:  # noqa: BLE001 - the app is not there yet, or not any more
+        return True
+    if now != last_look:
+        last_look = now
+        say(followed=now, at=time.time())
+    return True
 
 
 def click(label):
@@ -113,6 +134,9 @@ def obey(source, _):
             click(rest)
         elif order == "press":
             notifications.ActionInvoked(dbus.UInt32(Notifications.last), "default")
+        elif order == "follow":
+            follow()
+            GLib.timeout_add(20, follow)
         elif order == "leave":
             bus.release_name(WATCHER)
             say(left=True)
@@ -126,6 +150,8 @@ notifications = Notifications(bus, "/org/freedesktop/Notifications")
 if "--no-tray" not in sys.argv:
     watcher_name = dbus.service.BusName(WATCHER, bus)
     watcher = Watcher(bus, "/StatusNotifierWatcher")
+if "--follow" in sys.argv:  # from the first moment on
+    GLib.timeout_add(20, follow)
 GLib.io_add_watch(sys.stdin, GLib.IO_IN | GLib.IO_HUP, obey)
 say(ready=True)
 loop.run()

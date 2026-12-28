@@ -112,8 +112,8 @@ def read_invite(text: str) -> dict:
 
 
 class World:
-    def __init__(self, lab: Lab, deb: bytes) -> None:
-        self.lab, self.deb = lab, deb
+    def __init__(self, lab: Lab, deb: bytes, old: bytes) -> None:
+        self.lab, self.deb, self.old = lab, deb, old
         self.panel: Panel = None  # type: ignore[assignment]
 
     def install(self, m: Machine) -> None:
@@ -139,6 +139,14 @@ class World:
         else:
             p.ask("POST", "/v1/session", {"password": PASSWORD})
         return p
+
+    def lists(self) -> None:
+        """Real names, because the product takes a list of reserved ones for a
+        sample. Nothing here can leave the lab."""
+        for f in self.panel.ask("GET", "/v1/filters")["filters"]:
+            if f["state"] != "ready":
+                c = f["category"]
+                self.lab.gw.run(f"printf 'cavelab-{c}.net\\ncavelab-{c}.org\\n' > /tmp/{c}; cavectl filters import {c} /tmp/{c} --source lab --license none")
 
     def fresh(self) -> None:
         """Critical requests need a password that was given a moment ago."""
@@ -557,11 +565,8 @@ def address_check(w: World) -> None:
     p.ask("POST", f"/v1/profiles/{w.away}/check")
     seen = p.ask("GET", "/v1/exits")["exits"][0]["seen"]
     check(seen and seen.get("v4") == EXIT4 and seen.get("v6") == EXIT6, "the owner's service confirms what websites see for both families")
-    p.change({"kind": "profile.create", "name": "All", "mode": "GATEWAY_EXIT", "exitId": w.exit_id, "filters": ["malware", "phishing", "trackers", "ads"], "combined": True}) if ready(p) else None
-    if not ready(p):
-        for cat in ("malware", "phishing", "trackers", "ads"):
-            lab.gw.run(f"printf '{cat}-list.example\\nlisted-{cat}.example\\n' > /tmp/{cat}; cavectl filters import {cat} /tmp/{cat} --source lab", check=False)
-        p.change({"kind": "profile.create", "name": "All", "mode": "GATEWAY_EXIT", "exitId": w.exit_id, "filters": ["malware", "phishing", "trackers", "ads"], "combined": True})
+    w.lists()
+    p.change({"kind": "profile.create", "name": "All", "mode": "GATEWAY_EXIT", "exitId": w.exit_id, "filters": ["malware", "phishing", "trackers", "ads"], "combined": True})
     w.all = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "All")["id"]
     p.change({"kind": "group.profile", "groupId": w.group, "profileId": w.all})
     until(lambda: c.sees() == EXIT4, "combined protection carries the device", 30)
@@ -583,17 +588,13 @@ def address_check(w: World) -> None:
     p.change({"kind": "verifier.set", "url": ""})
 
 
-def ready(p: Panel) -> bool:
-    return all(f["state"] == "ready" for f in p.ask("GET", "/v1/filters")["filters"])
-
-
 @test("P09-06 T05")
 def combined_protection(w: World) -> None:
     lab, p, c = w.lab, w.panel, w.c1
     rev = {"If-Match": str(p.ask("GET", "/v1/policy")["revision"])}
     r = p.raw("POST", "/v1/changes/preview", {"kind": "profile.update", "profileId": w.all, "filters": ["ads"]}, head=rev)
     check(r["status"] == 422, "combined protection cannot be switched on with a filter missing")
-    e = p.ask("POST", "/v1/filters/explain", {"domain": "listed-ads.example", "profileId": w.all})
+    e = p.ask("POST", "/v1/filters/explain", {"domain": "doubleclick.net", "profileId": w.all})
     check(e["blocked"] and not e["canExcept"], "its filters have no exceptions")
     busy(c.m)
     cap = Capture(lab.isp, "wan0", LEAK)
@@ -608,6 +609,7 @@ def combined_protection(w: World) -> None:
 @test("P11-03")
 def television(w: World) -> None:
     p, tv = w.panel, Client(w.lab.tv)
+    w.lists()
     w.fresh()
     p.change({"kind": "profile.create", "name": "TV", "mode": "DNS_ONLY", "filters": ["ads", "malware"]})
     tvp = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "TV")["id"]
@@ -615,7 +617,7 @@ def television(w: World) -> None:
     group = next(x for x in p.ask("GET", "/v1/groups")["groups"] if x["name"] == "TV")["id"]
     tv.join(p, "Television", group)
     until(lambda: tv.address("web.example") == WEB4, "names for the TV", 20)
-    check(tv.address("listed-ads.example") == "NXDOMAIN" and tv.sees() == "-", "the TV gets filtered names and no path through the gateway, as the profile says")
+    check(tv.address("doubleclick.net") == "NXDOMAIN" and tv.sees() == "-", "the TV gets filtered names and no path through the gateway, as the profile says")
     neighbour = w.lab.neighbour.run("ip route; cat /etc/resolv.conf; nc -z -w1 10.83.10.2 53 && echo dns; true", check=False)
     check("dns" not in neighbour, "machines at home that did not join are not touched and get no service from the gateway")
     w.tv = tv
@@ -625,10 +627,10 @@ def television(w: World) -> None:
 def revocation(w: World) -> None:
     p, gw = w.panel, w.lab.gw
     w.c2.m.run(f"systemd-run -q --unit=lab-flow-one sh -c 'curl -s -N http://{WEB4}/stream > /tmp/kept'")
-    w.tv.m.run("true")
     victim = Client(w.lab.tv)
     w.fresh()
-    p.ask("POST", f"/v1/devices/{w.tv.id}/revoke")
+    if hasattr(w, "tv"):
+        p.ask("POST", f"/v1/devices/{w.tv.id}/revoke")
     victim.join(p, "Old phone")
     victim.m.run(f"rm -f /tmp/lost; systemd-run -q --unit=lab-flow-lost sh -c 'curl -s -N http://{WEB4}/stream > /tmp/lost'")
     time.sleep(1)
@@ -652,6 +654,13 @@ def revocation(w: World) -> None:
     until(lambda: w.c2.sees() == HOME4, "after a restart of the gateway", 60)
     check(victim.public not in gw.run("wg show cavevpn0 peers") and victim.sees() == "-", "after a restart the revoked device stays out and the others are back")
     until(lambda: w.c1.sees() == EXIT4, "the device behind the exit is back too", 60)
+
+
+def ask_and_lose(p: Panel, path: str) -> None:
+    try:
+        p.raw("POST", path)
+    except (Failed, OSError, ValueError):
+        pass  # the machine lost its power while it answered
 
 
 @test("T09 E09-06")
@@ -681,15 +690,16 @@ def interrupted_changes(w: World) -> None:
     for delay in (0.0, 0.05, 0.15, 0.4, 1.0, 2.5):
         w.fresh()
         pv = p.preview({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
-        threading.Thread(target=lambda: p.raw("POST", f"/v1/changes/{pv['changeId']}/apply"), daemon=True).start()
+        path = f"/v1/changes/{pv['changeId']}/apply"
+        lost = threading.Thread(target=ask_and_lose, args=(p, path), daemon=True)
+        lost.start()
         time.sleep(delay)
         gw.power_loss()
         gw.power_on()
         w.panel = p = w.sign_in(gw)
         until(lambda: p.ask("GET", "/v1/status")["observedAt"], "the helper answers", 40)
         cur = p.ask("GET", "/v1/changes/current")["change"]
-        path = w.c1.sees()
-        outcomes.append(f"{delay}s: {cur['stage']}/{cur['reason'] or '-'} -> {path}")
+        outcomes.append(f"{delay}s: {cur['stage']}/{cur['reason'] or '-'} -> {w.c1.sees()}")
         if cur["stage"] == "waiting":
             raise Failed("a change survived the loss of power without a confirmation: " + outcomes[-1])
         until(lambda: w.c1.sees() == EXIT4, f"the confirmed path is back after a loss of power {delay} s into the change", 60)
@@ -704,7 +714,8 @@ def interrupted_changes(w: World) -> None:
     pv = p.preview({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
     p.ask("POST", f"/v1/changes/{pv['changeId']}/apply")
     gw.run("systemctl kill -s KILL cavevpn-net-helper")
-    until(lambda: p.ask("GET", "/v1/changes/current")["change"]["stage"] == "rolled-back", "a crash ends the change", 40)
+    # Until the helper is back the honest answer is that it cannot be reached.
+    until(lambda: (p.raw("GET", "/v1/changes/current")["body"].get("change") or {}).get("stage") == "rolled-back", "a crash ends the change", 40)
     until(lambda: w.c1.sees() == EXIT4, "the confirmed path is back after a crash", 40)
     note("a crash of the helper ends the change and brings the confirmed version back")
 
@@ -756,6 +767,65 @@ def two_homes(w: World) -> None:
         p2.p.kill()
     finally:
         docker("rm", "-f", PREFIX + "gw2", check=False)
+
+
+LEFT = """find / -xdev \( -path /proc -o -path /sys -o -path /lab -o -path /tmp -o -path /var/lib/dpkg \) -prune -o -iname '*cavevpn*' -print -o -name cavectl -print
+find /run -iname '*cavevpn*'; getent passwd | grep cavevpn; getent group | grep cavevpn; ip -br link | grep cavevpn; ip netns; nft list tables | grep cavevpn; ip rule | grep 177; systemctl list-units --all --no-legend 'cavevpn*'; true"""
+
+
+@test("package life")
+def package_life(w: World) -> None:
+    """Install, set up, upgrade under a connected device, remove, purge, install again."""
+    if not w.old:
+        raise Failed("needs --old with a package of a lower version")
+    lab = w.lab
+    m = start("gw3", {"lan": 4, "wan": 4}, "ip addr add 192.0.2.9/30 dev wan0; ip route replace default via 10.83.20.1 dev wan0")
+    phone = Client(lab.neighbour)
+    try:
+        m.run(OWN_THINGS)
+        before = rules_of_others(m)
+        check(m.run(LEFT, check=False).strip() == "", "a clean machine has nothing of the project")
+        same = lambda s: re.sub(r"net\..*\n", "", s)
+        new, w.deb = w.deb, w.old
+        w.install(m)
+        w.deb = new
+        old_version = m.run("cavectl version").split()[-1]
+        p = w.sign_in(m, w.setup_gateway(m))
+        phone.join(p, "Phone")
+        check(phone.sees() == HOME4, f"version {old_version} is set up and a device is online")
+        identity = p.ask("GET", "/v1/identity")["code"]
+        phone.m.run(f"rm -f /tmp/flow; systemd-run -q --unit=lab-flow-up sh -c 'curl -s -N http://{WEB4}/stream > /tmp/flow'; sleep 1")
+        watch = phone.m.spawn("a=0; g=0; m=0; i=0; while [ $i -lt 200 ]; do b=$(stat -c %s /tmp/flow); if [ $b = $a ]; then g=$((g+1)); [ $g -gt $m ] && m=$g; else g=0; fi; a=$b; i=$((i+1)); sleep 0.05; done; echo longest $m; pgrep -x curl >/dev/null && echo alive")
+        m.write("/tmp/new.deb", new)
+        m.run("dpkg -i /tmp/new.deb", timeout=120)
+        now = m.run("cavectl version").split()[-1]
+        check(now != old_version and m.ok(f"dpkg --compare-versions '{now}' gt '{old_version}'"), f"upgraded from {old_version} to {now}")
+        said = watch.communicate(timeout=60)[0].decode()
+        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
+        check("alive" in said, f"the download that was running went on through the upgrade, longest pause {gap} ms")
+        p.p.kill()
+        p = w.sign_in(m)
+        check(p.ask("GET", "/v1/identity")["code"] == identity and [d["status"] for d in p.ask("GET", "/v1/devices")["devices"]] == ["active"] and phone.sees() == HOME4, "after the upgrade the identity, the device and the connection are the same")
+        until(lambda: m.ok("cavectl doctor"), "healthy after the upgrade", 40)
+        check(same(rules_of_others(m)) == same(before), "things of others survived installation, setup and upgrade")
+        p.p.kill()
+        m.run("dpkg -r cavevpn-gateway", timeout=120)
+        check(phone.sees() == "-" and rules_of_others(m) == before, "after removing the package the tunnel is gone, and everything else is exactly as before the setup")
+        m.run("dpkg -i /tmp/new.deb && cavectl setup --yes --resolver-file /etc/lab/dns.json --lan-interface lan0", timeout=120)
+        until(lambda: phone.sees() == HOME4, "the same device is online after installing and setting up again", 30)
+        note("remove keeps the keys: after a new installation and setup the same device is online without joining again")
+        m.run("dpkg --purge cavevpn-gateway", timeout=120)
+        left = m.run(LEFT, check=False).strip()
+        check(left == "", f"after purge nothing of the project is on the machine {left}")
+        check(rules_of_others(m) == before, "things of others survived removal and purge")
+        m.run("dpkg -i /tmp/new.deb", timeout=120)
+        p = w.sign_in(m, w.setup_gateway(m))
+        check(p.ask("GET", "/v1/identity")["code"] != identity and p.ask("GET", "/v1/devices")["devices"] == [], "installed again after purge, it is a new gateway that knows nobody")
+        p.p.kill()
+    finally:
+        calm(phone.m)
+        phone.m.run("ip link del wg0; printf 'nameserver 127.0.0.1\n' > /etc/resolv.conf", check=False)
+        docker("rm", "-f", PREFIX + "gw3", check=False)
 
 
 @test("T09 console")
@@ -867,6 +937,7 @@ def uninstall(w: World) -> None:
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--deb", required=True)
+    a.add_argument("--old", help="a package of a lower version, for the upgrade")
     a.add_argument("--out", help="write the results as JSON")
     a.add_argument("--keep", action="store_true", help="leave the lab running")
     a.add_argument("--stop", action="store_true", help="stop at the first failure and leave the lab running")
@@ -876,9 +947,9 @@ def main() -> int:
     begin = time.monotonic()
     lab.up()
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
-    w = World(lab, pathlib.Path(o.deb).read_bytes())
+    w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "package_life", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
         if i > last or o.names and name in skip and name not in o.names:
