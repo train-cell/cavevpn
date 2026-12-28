@@ -17,6 +17,12 @@ const (
 	// slowCheck looks at what Windows does not announce: filters that another
 	// program removed, and an exit that went silent.
 	slowCheck = 20 * time.Second
+
+	// A router that has not told its hardware address yet is asked for it again
+	// every second, and after this many times with the slow check. Windows
+	// announces links, addresses and routes, but no neighbours.
+	askRouter = time.Second
+	askTimes  = 10
 )
 
 type observer struct {
@@ -25,6 +31,8 @@ type observer struct {
 	done    <-chan struct{}
 	key     []byte
 	network string // signature of the last network reported
+	waiting bool   // there is a router, and it is not known yet who it is
+	asks    int    // how often it is still asked every second
 	battery *bool
 	lost    bool
 	lastRx  uint64
@@ -43,12 +51,14 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	if err != nil {
 		return nil, fail(err)
 	}
-	o := &observer{a: a, out: make(chan platform.Event, 16), done: ctx.Done(), key: key, battery: a.sys.battery()}
+	o := &observer{a: a, out: make(chan platform.Event, 16), done: ctx.Done(), key: key, asks: askTimes, battery: a.sys.battery()}
 	o.reportNetwork(true)
 	go func() {
 		defer close(o.out)
-		later := time.NewTimer(time.Hour)
-		later.Stop()
+		later := time.NewTimer(askRouter)
+		if !o.waiting {
+			later.Stop()
+		}
 		tick := time.NewTicker(slowCheck)
 		defer tick.Stop()
 		for {
@@ -63,6 +73,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 				switch c {
 				case changeNetwork:
 					o.checkTunnel() // a lost tunnel is reported at once
+					o.asks = askTimes
 					later.Reset(settle)
 				case changeSuspend:
 					o.send(platform.EventSuspend)
@@ -75,12 +86,19 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 				}
 			case <-later.C:
 				o.reportNetwork(false)
+				if o.waiting && o.asks > 0 {
+					o.asks--
+					later.Reset(askRouter)
+				}
 			case <-tick.C:
 				if a.repairGuard(false) {
 					o.send(platform.EventGuardTampered)
 				}
 				o.checkTunnel()
 				o.checkSilence()
+				if o.waiting {
+					o.reportNetwork(false)
+				}
 			}
 		}
 	}()
@@ -135,9 +153,11 @@ func (o *observer) checkSilence() {
 func (o *observer) reportNetwork(first bool) {
 	n := o.info()
 	sig := n.ID + n.Kind
+	o.waiting = false
 	for _, v6 := range []bool{false, true} {
 		if u, err := o.a.sys.uplink(v6); err == nil {
 			sig += fmt.Sprint(" ", u.index, u.mtu, u.gateway)
+			o.waiting = o.waiting || n.ID == "" && u.gateway.IsValid() && !u.gateway.IsUnspecified()
 		}
 	}
 	for _, l := range o.a.sys.nets() {
