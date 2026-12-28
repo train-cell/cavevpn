@@ -19,6 +19,20 @@ test("the same press works with the keyboard alone", async ({ cave }) => {
   expect(await cave.commands()).toEqual(["connection.connect"]);
 });
 
+test("a pause has a length, says what it opens, and never reads as protected", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.panel.getByRole("button", { name: "Pause" }).click();
+  const choice = cave.page.getByRole("menuitem", { name: /15 minutes/ });
+  await expect(choice).toContainText("Traffic will leave without the VPN");
+  await choice.click();
+  expect(await cave.sent()).toEqual([{ command: "connection.pause", payload: { minutes: 15 } }]);
+  await expect(cave.status).toContainText("Paused until");
+  await expect(cave.status).toContainText("traffic leaves without the VPN");
+  await expect(cave.panel).not.toContainText("Protected");
+  await cave.main.click();
+  await expect.poll(() => cave.commands()).toEqual(["connection.pause", "connection.resume"]);
+});
+
 test("a double click sends one command", async ({ cave }) => {
   await cave.open({ scene: "OFF" });
   await cave.main.dblclick();

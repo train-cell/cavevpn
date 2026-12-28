@@ -72,6 +72,24 @@ test("a click on an exit selects it and does not connect", async ({ cave }) => {
   expect(await cave.commands()).toEqual([]);
 });
 
+test("an exit behind the Earth takes no click and comes back with the turn", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  const map = (await cave.page.getByTestId("map").boundingBox())!;
+  const sydney: Point = [151.21, -33.87];
+  const place = (): Promise<{ x: number; y: number; facing: number }> => cave.page.evaluate((p) => [...window.caveDemo!.maps][0]!.locate(p as [number, number]), sydney);
+  const hidden = await place();
+  expect(hidden.facing).toBeLessThan(0);
+  await cave.page.mouse.click(map.x + hidden.x, map.y + hidden.y);
+  await expect(cave.panel).not.toContainText("Sydney");
+  await expect(cave.page.locator(".card-place")).not.toContainText("Sydney");
+
+  await cave.pick("Sydney");
+  await expect(cave.panel).toContainText("Sydney");
+  await expect.poll(async () => (await place()).facing).toBeGreaterThan(0.9);
+  expect(await cave.commands()).toEqual([]);
+});
+
 test("servers at the same place open as a list instead of an endless zoom", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "en" });
   await cave.mapReady();
