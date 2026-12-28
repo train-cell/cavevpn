@@ -554,6 +554,31 @@ def rule_stays_home(line):
     return f"a rule from home opens nothing on another network, works again {took:.1f} s after coming home, and closes when it is taken back"
 
 
+def wifi_without_a_name(line):
+    """A Wi-Fi network that names no router. The person asked for protection on networks that are not trusted."""
+    add_profile("wifi", failureMode="manual", autoConnect={"onLogin": False, "onUntrustedWifi": True, "trustedNetworkIds": [], "onlyOnAcPower": False})
+    # There is no radio here. In the files that the agent sees, the second card
+    # has the mark of one.
+    card, agent = "/sys/devices/virtual/net/eth1", f"nsenter -t {pid()} -m"
+    sh(PC, f"mkdir -p /run/radio/phy80211; cp {card}/type /run/radio/; {agent} mount --bind /run/radio {card}")
+    sh(ISP, ". /etc/lab/links; echo 1 > /proc/sys/net/ipv4/conf/$LAN2/proxy_arp")
+    try:
+        check(ask("core.snapshot")["state"] == "OFF", "something is connected already")
+        sh(PC, "networkctl down eth0; ip link set eth1 up; ip addr add 10.81.11.77/24 dev eth1; ip route add default dev eth1")
+        began = time.monotonic()
+        check(until("the network", seen_as, 10) != "203.0.113.1", "protected before anybody could know")
+        ask("until", "EXIT_ACTIVE")
+        took = time.monotonic() - began
+        check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+        disconnect()
+    finally:
+        sh(PC, f"ip addr flush dev eth1; ip link set eth1 down; {agent} umount {card}; networkctl up eth0", ok=False)
+        until("the usual network", lambda: "dev eth0" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
+        disconnect()
+        ask("profiles.remove", {"profileId": "wifi"})
+    return f"protected by itself {took:.1f} s after joining"
+
+
 def provider_gone(line):
     """The DNS provider does not answer. The reason is named, and nobody else is asked."""
     sh("cveng-inet", "pkill -STOP unbound")
@@ -676,7 +701,7 @@ def console_tool(line):
     return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, port_taken, dns_neighbour, measures, console_tool]
 
 
 def prepare():

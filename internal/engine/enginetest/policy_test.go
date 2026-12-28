@@ -631,6 +631,69 @@ func TestConnectByItself(t *testing.T) {
 }
 
 // Strict protection does not open for a sign-in page. The person sees why.
+// A Wi-Fi network without a router that can be recognised never gets an
+// identity. It is no trusted one then.
+func TestWifiWithoutAnIdentity(t *testing.T) {
+	nameless := func(name string) platform.NetworkInfo { return platform.NetworkInfo{Label: name, Kind: "wifi"} }
+	begin := func(w *world) *app {
+		a, _ := w.ready(set{"autoConnect": set{"onLogin": false, "onUntrustedWifi": true, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}})
+		time.Sleep(time.Second)
+		return a
+	}
+	t.Run("protected after a few seconds", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(nameless("Free Wi-Fi"))
+			time.Sleep(3 * time.Second)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("three seconds after joining: %s", s)
+			}
+			a.within(4*time.Second, "EXIT_ACTIVE")
+		})
+	})
+	t.Run("a trusted one whose router answers late", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(nameless("Home"))
+			time.Sleep(3 * time.Second)
+			w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("at home: %s", s)
+			}
+		})
+	})
+	t.Run("the person disconnects there", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(nameless("Free Wi-Fi"))
+			time.Sleep(time.Minute)
+			a.op(a.ask("connection.disconnect", set{}))
+			w.os.emit(platform.EventPowerChanged)
+			w.os.emit(platform.EventNetworkChanged)
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("behind the person's back: %s", s)
+			}
+			w.os.move(nameless("Airport"))
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "EXIT_ACTIVE" {
+				t.Errorf("on the next one: %s", s)
+			}
+		})
+	})
+	t.Run("a cable without a router is none", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := begin(w)
+			w.os.move(platform.NetworkInfo{Kind: "wired"})
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "OFF" {
+				t.Errorf("%s", s)
+			}
+		})
+	})
+}
+
 func TestSignInPageDoesNotOpenAStrictProfile(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(set{"failureMode": "strict"})

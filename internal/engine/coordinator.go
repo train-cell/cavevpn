@@ -50,8 +50,10 @@ type coordinator struct {
 	nextFlow    time.Duration
 	nextAddress time.Duration
 	addressFail int
-	portal      bool   // the network had a sign-in page
-	dnsOwner    string // whose names are in the resolver's memory
+	portal      bool          // the network had a sign-in page
+	nameBy      time.Duration // until when a Wi-Fi network has time to tell who it is
+	nameless    bool          // it did not
+	dnsOwner    string        // whose names are in the resolver's memory
 
 	refused   bool // the gateway no longer offers what is wanted
 	pathTries int

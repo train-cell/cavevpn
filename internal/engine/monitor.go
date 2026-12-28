@@ -29,6 +29,9 @@ func (e *Engine) due() time.Duration {
 	if left, ok := e.nextLease(now, mono); ok && at(left, e.endLeases) {
 		return 0
 	}
+	if c.nameBy != 0 && at(c.nameBy-mono, e.noName) {
+		return 0
+	}
 	e.mu.Lock()
 	confirm := e.m.confirm
 	e.mu.Unlock()
