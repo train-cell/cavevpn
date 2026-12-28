@@ -28,8 +28,10 @@ func thisComputer() computer {
 		dial:      func() (net.Conn, error) { return net.Dial("unix", socket.Path) },
 		resolver: resolver.Options{
 			Unbound: ours("/usr/libexec/cavevpn/unbound", "/usr/sbin/unbound"), Account: account,
-			// An address of our own, because other DNS programs take 127.0.0.1.
-			Addrs: []netip.Addr{netip.MustParseAddr("127.0.77.1"), netip.IPv6Loopback()}, Port: 53,
+			// An address that no other DNS program uses, and no second one. ::1 can
+			// belong to somebody else as soon as this service stands still, and the
+			// system would send its questions there.
+			Addrs: []netip.Addr{netip.MustParseAddr("127.0.77.1")}, Port: 53,
 		},
 		command: "sudo cavevpn", start: "sudo systemctl start cavevpn-agent", stop: "sudo systemctl stop cavevpn-agent",
 	}
