@@ -32,7 +32,7 @@ func WriteOverrides(w io.Writer, p *Policy, serial uint32, now time.Time) error 
 	zoneHead(bw, serial)
 	nodes := map[string]bool{}
 	for _, e := range p.exceptions {
-		if !now.Before(e.src.Until) {
+		if e.src.over(now) {
 			continue
 		}
 		nodes[nameOf(e.key)] = true

@@ -38,9 +38,14 @@ type Exception struct {
 	Below  bool
 	// Categories the exception covers: trackers, ads or both.
 	Categories []string
-	// Until ends the exception. A Time read from the running clock also carries
-	// a monotonic reading, so setting the clock back does not prolong it.
+	// Until ends the exception. It is over as soon as either the wall clock or
+	// the running time says so: setting the clock back does not prolong it, and
+	// neither does a night in standby, which running time may not count.
 	Until time.Time
+}
+
+func (e *Exception) over(now time.Time) bool {
+	return !now.Before(e.Until) || !now.Round(0).Before(e.Until.Round(0))
 }
 
 type exception struct {
@@ -124,7 +129,7 @@ func (p *Policy) decide(key, asked []byte, now time.Time) Verdict {
 		v := Verdict{Blocked: true, Category: Order[c], list: x, rule: i}
 		for e := range p.exceptions {
 			ex := &p.exceptions[e]
-			if !ex.covers(key) && (asked == nil || !ex.covers(asked)) || !now.Before(ex.src.Until) {
+			if !ex.covers(key) && (asked == nil || !ex.covers(asked)) || ex.src.over(now) {
 				continue
 			}
 			if ex.cats[c] {
