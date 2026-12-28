@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,88 @@ func TestRulesThatAreRefused(t *testing.T) {
 		r := rule("192.168.1.1", "ssh", 5)
 		r["action"] = "block"
 		a.refused("policy.preview", set{"kind": "firewall-rule", "rule": r}, "PROFILE_UNSUPPORTED")
+	})
+}
+
+// The same rules lead to the same guard, whatever order they were made in.
+func TestSameRulesSameGuard(t *testing.T) {
+	rules := []set{rule("192.168.1.0/24", "ssh", nil), rule("192.168.1.0/28", "ssh", nil), rule("192.168.1.0/24", "printer", nil), rule("192.168.1.20", "ssh", nil), rule("10.0.0.0/8", "ssh", nil)}
+	guard := func(w *world) string {
+		w.os.mu.Lock()
+		defer w.os.mu.Unlock()
+		b, _ := json.Marshal(w.os.c.Guard.LAN)
+		return string(b)
+	}
+	first := ""
+	for turn := range 10 {
+		in(t, func(w *world) {
+			a, _ := w.ready(nil)
+			for i := range rules {
+				n := (i + turn) % len(rules)
+				if turn%2 == 1 {
+					n = len(rules) - 1 - n
+				}
+				pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rules[n]})
+				a.wantOp(a.op(a.apply(pv)), "ok", "")
+				if a.snap().PendingConfirmation != nil {
+					a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+				}
+			}
+			a.wantOp(a.connect("p1"), "ok", "")
+			if first == "" {
+				first = guard(w)
+			}
+			if got := guard(w); got != first {
+				t.Errorf("another guard for the same rules:\n%s\n%s", first, got)
+			}
+			for _, r := range rules {
+				if want := strings.TrimSuffix(r["destination"].(string), "/32"); !strings.Contains(first, want) {
+					t.Errorf("%s is missing in %s", want, first)
+				}
+			}
+			// The profile that combines everything knows no exceptions at all.
+			a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+			a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+			w.says("198.51.100.7", nil)
+			a.known(a.ask("exits.list", set{})["items"].([]any)[0].(map[string]any)["exitId"].(string))
+			a.addProfile("all", set{"preset": "combined", "failureMode": "strict", "dnsPolicy": "local-filter"})
+			a.wantOp(a.connect("all"), "ok", "")
+			if got := w.lan(); len(got) != 0 {
+				t.Errorf("the combined profile lets through %v", got)
+			}
+		})
+	}
+}
+
+// What a person writes is a name or it is refused. It never becomes a part of
+// what the system is told to do.
+func TestTextOfAPersonIsNeverARule(t *testing.T) {
+	in(t, func(w *world) {
+		const evil = `$(reboot)"; accept; #`
+		w.start()
+		a := w.app(ann)
+		a.addExit("x "+evil, athens)
+		a.addProfile("p1", set{"displayName": "p " + evil, "dnsPolicy": "local-filter"})
+		a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+		r := rule("192.168.1.20", "ssh", nil)
+		r["reason"] = "r " + evil
+		a.op(a.apply(a.ask("policy.preview", set{"kind": "firewall-rule", "rule": r})))
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.os.mu.Lock()
+		b, err := json.Marshal([]any{w.os.plans, w.os.c})
+		w.os.mu.Unlock()
+		if err != nil || strings.Contains(string(b), "reboot") || !strings.Contains(string(b), "192.168.1.20/32") {
+			t.Errorf("%v in %s", err, b)
+		}
+		for field, v := range map[string]string{"destination": "192.168.1.20 " + evil, "service": "ssh " + evil, "source": evil, "action": evil} {
+			r := rule("192.168.1.20", "ssh", nil)
+			r[field] = v
+			a.refused("policy.preview", set{"kind": "firewall-rule", "rule": r}, "INVALID_REQUEST")
+		}
+		for _, name := range []string{evil, "a.example" + evil, "a.example\"\ninclude: /etc/passwd", "a.example\x00"} {
+			a.refused("personalRules.add", set{"domain": name, "includeSubdomains": true}, "INVALID_REQUEST")
+			a.refused("exceptions.add", set{"domain": name, "includeSubdomains": true, "categories": []string{"ads"}, "minutes": 5}, "INVALID_REQUEST")
+		}
 	})
 }
 
