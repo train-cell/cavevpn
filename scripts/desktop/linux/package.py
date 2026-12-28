@@ -126,10 +126,18 @@ def deb(stage, options, arch):
 def rpm(stage, options, arch):
     work = stage.parent / "rpm"
     work.mkdir()
+    # A system can be set up to leave documentation out. The licences of what
+    # we ship have to be there anyway, and Fedora has a folder for them.
+    stage = Path(shutil.copytree(stage, work / "tree", symlinks=True))
+    texts, licences = stage / "usr/share/doc" / NAME, stage / "usr/share/licenses" / NAME
+    licences.mkdir(parents=True)
+    (texts / "copyright").rename(licences / "LICENSE")
+    (texts / "THIRD_PARTY_NOTICES.md").rename(licences / "THIRD_PARTY_NOTICES.md")
+    texts.rmdir()
     listed = []
     for path in sorted(p for p in stage.rglob("*") if not p.is_dir() or p.name in ("cavevpn", NAME)):
         place = "/" + path.relative_to(stage).as_posix()
-        kind = "%dir " if path.is_dir() else "%doc " if "/share/doc/" in place else ""
+        kind = "%dir " if path.is_dir() else "%license " if "/share/licenses/" in place else ""
         listed.append(f"{kind}{place}")
     spec = work / f"{NAME}.spec"
     spec.write_text(f"""\
