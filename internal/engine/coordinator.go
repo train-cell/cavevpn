@@ -214,6 +214,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 		return f
 	}
 	partDone()
+	l.around = held.LAN
 
 	e.stage(op, "VERIFYING")
 	e.show(phaseChecking, l)

@@ -536,6 +536,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 					e.finish(op.OperationID, "error", ReasonBlock)
 					return
 				}
+				_ = e.lead() // before the person tries it
 				e.finish(op.OperationID, "ok", "")
 				e.watch(rev.ID)
 			})

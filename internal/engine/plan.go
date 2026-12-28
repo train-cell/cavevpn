@@ -56,8 +56,9 @@ type link struct {
 	hold     bool          // applications wait until then
 	provider resolver.Provider
 	families []string
-	expect   addresses // what the public address should be, if somebody said so
-	byName   bool      // the exit is known by name, not by address
+	expect   addresses           // what the public address should be, if somebody said so
+	byName   bool                // the exit is known by name, not by address
+	around   []platform.LANAllow // the exceptions that the routes know
 }
 
 func (*link) String() string   { return "link" }

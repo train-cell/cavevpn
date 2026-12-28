@@ -19,6 +19,14 @@ func (a *app) apply(preview map[string]any) map[string]any {
 	return a.ask("policy.apply", set{"changeId": preview["changeId"], "draftHash": preview["draftHash"]})
 }
 
+// around is what the routes lead around the tunnel.
+func (w *world) around() []string {
+	w.os.mu.Lock()
+	defer w.os.mu.Unlock()
+	return slices.Compact(slices.Clone(w.os.c.Around))
+}
+
+// lan is what the guard lets through around the tunnel.
 func (w *world) lan() (out []string) {
 	w.os.mu.Lock()
 	defer w.os.mu.Unlock()
@@ -39,8 +47,8 @@ func TestRuleForTheLocalNetwork(t *testing.T) {
 			t.Errorf("a preview is not a change: %v", pv)
 		}
 		a.wantOp(a.op(a.apply(pv)), "ok", "")
-		if got := w.lan(); !slices.Equal(got, []string{"192.168.1.20/32"}) {
-			t.Errorf("reachable: %v", got)
+		if got, routed := w.lan(), w.around(); !slices.Equal(got, []string{"192.168.1.20/32"}) || !slices.Equal(got, routed) {
+			t.Errorf("let through: %v, routed: %v", got, routed)
 		}
 		if s := a.snap(); s.PendingConfirmation == nil || s.PendingConfirmation.RemainingSeconds < 55 {
 			t.Errorf("nobody is asked: %+v", s.PendingConfirmation)
@@ -49,8 +57,8 @@ func TestRuleForTheLocalNetwork(t *testing.T) {
 		a.c.Close()
 		time.Sleep(61 * time.Second)
 		a = w.app(ann)
-		if got := w.lan(); len(got) != 0 || a.snap().PendingConfirmation != nil {
-			t.Errorf("not taken back: %v", got)
+		if got := w.lan(); len(got) != 0 || len(w.around()) != 0 || a.snap().PendingConfirmation != nil {
+			t.Errorf("not taken back: %v, routed: %v", got, w.around())
 		}
 		a.until("EXIT_ACTIVE")
 
