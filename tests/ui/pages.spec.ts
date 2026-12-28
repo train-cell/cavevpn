@@ -198,7 +198,10 @@ test.describe("the gateway administrator", () => {
     await password.fill("demo");
     await password.press("Enter");
     await expect(dialog).toBeHidden();
-    await expect(row(cave, "Φορητός")).toContainText("Revoked");
+    // This computer ended its own access, so there is nothing left to administer from here.
+    await expect(cave.page.locator("main")).toContainText("Access was revoked");
+    await expect(cave.page.getByRole("region", { name: "Gateway administration" })).toHaveCount(0);
+    expect(await cave.commands()).toContain("gatewayAdmin.close");
     const sent = await asked(cave, "revoke");
     expect(sent).toHaveLength(2);
     expect(sent[0]!.idempotencyKey).toBeTruthy();
@@ -206,13 +209,51 @@ test.describe("the gateway administrator", () => {
     expect(await cave.page.evaluate(() => document.documentElement.outerHTML)).not.toContain('value="demo"');
   });
 
-  test("a gateway that waits cannot be managed and shows both steps with what each needs", async ({ cave }) => {
+  test("signing in over SSH is explained, and on Windows only the way by hand is offered", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "active" }, "devices");
+    await expect(cave.page.getByLabel("Access over SSH (optional)")).toBeVisible();
+    await cave.page.getByText("With your own SSH connection").click();
+    await expect(cave.page.getByText("ssh -L 7443:localhost:7443 <user>@<gateway>")).toBeVisible();
+    await expect(cave.page.getByText("The SSH field stays empty.")).toBeVisible();
+    await cave.open({ lang: "en", gateway: "active", platform: "windows-x64" }, "devices");
+    await expect(cave.page.getByText("With your own SSH connection")).toBeVisible();
+    await expect(cave.page.getByLabel("Access over SSH (optional)")).toHaveCount(0);
+  });
+});
+
+test.describe("joining a gateway", () => {
+  test("the name is the one for the gateway, and it starts with what the gateway calls itself", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "devices");
+    await button(cave, "Add gateway").click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByLabel("Or paste the text").fill("cavevpn-invite:example");
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByLabel("What to call the gateway here")).toHaveValue("Σπίτι");
+    await expect(dialog.getByRole("button", { name: "Register" })).toBeDisabled();
+    await dialog.getByRole("checkbox").check({ force: true });
+    await dialog.getByLabel("What to call the gateway here").fill("Home");
+    await dialog.getByRole("button", { name: "Register" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await cave.sent()).find((s) => s.command === "gateway.enroll")!.payload).toEqual({ invite: "cavevpn-invite:example", label: "Home" });
+    await expect(cave.page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  });
+
+  test("a gateway that waits shows both steps, and its silence is a step and not an error", async ({ cave }) => {
     await cave.open({ lang: "en", gateway: "pending" }, "devices");
-    await expect(cave.page.locator("main")).toContainText("Registration is not complete");
+    const main = cave.page.locator("main");
+    await expect(main).toContainText("Registration is not complete");
     await expect(cave.page.getByText("DEMO0000000000000000000000000000000000000000=")).toBeVisible();
     await expect(cave.page.getByRole("group", { name: "Gateway fingerprint" })).toBeVisible();
     await expect(cave.page.getByRole("group", { name: "Fingerprint of this computer" })).toBeVisible();
     await expect(cave.page.getByLabel("Administrator password")).toHaveCount(0);
+    await button(cave, "The fingerprints match").click();
+    await expect(main.getByRole("status").filter({ hasText: "The gateway has not approved this computer yet" })).toBeVisible();
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    // It waits. Nothing on the page says that the computer has joined.
+    await expect(main).toContainText("Registration is not complete");
+    await button(cave, "Try again").click();
+    await expect(main).toContainText("Linked gateway");
+    await expect(cave.page.getByLabel("Administrator password")).toBeVisible();
   });
 });
 

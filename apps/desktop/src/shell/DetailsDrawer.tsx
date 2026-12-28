@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Eye, EyeOff, RefreshCw } from "lucide-react";
 import type { Snapshot } from "@cavevpn/contracts";
-import { Alert, Button, Drawer, reasonText } from "@cavevpn/ui";
+import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
 import { useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from "../lib/format";
@@ -127,7 +127,7 @@ function Details(): ReactElement {
         >
           {t("recheck")}
         </Button>
-        {failure ? <Alert tone="bad" live="alert" title={reasonText(failure.reasonCode, lang).title}>{reasonText(failure.reasonCode, lang).next}</Alert> : null}
+        {failure ? <Alert tone="bad" live="alert" title={errorText(failure, lang).title}>{errorText(failure, lang).next}</Alert> : null}
       </section>
       <PublicIp snapshot={snapshot} />
       {ACTIVE_STATES.includes(snapshot.state) ? <Session /> : null}
@@ -209,7 +209,7 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
           </Button>
         </>
       ) : null}
-      {[failure, confirmFailure].map((error, i) => (error ? <Alert key={i} tone="bad" live="alert" title={reasonText(error.reasonCode, lang).title}>{reasonText(error.reasonCode, lang).next}</Alert> : null))}
+      {[failure, confirmFailure].map((error, i) => (error ? <Alert key={i} tone="bad" live="alert" title={errorText(error, lang).title}>{errorText(error, lang).next}</Alert> : null))}
     </section>
   );
 }

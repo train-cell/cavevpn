@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { Download, RefreshCw, Search, Undo2 } from "lucide-react";
 import type { DnsExplanation, FilterCategory } from "@cavevpn/contracts";
-import { Alert, Badge, Button, Checkbox, Modal, SelectField, Switch, Table, TextField, reasonText, useToast } from "@cavevpn/ui";
+import { Alert, Badge, Button, Checkbox, Modal, SelectField, Switch, Table, TextField, errorText, reasonText, useToast } from "@cavevpn/ui";
 import { useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { readDomain } from "../lib/domain";
@@ -154,7 +154,7 @@ function Answers({ filters }: { filters: FilterData }): ReactElement {
             <Button onClick={() => setChosen(null)}>{t("cancel")}</Button>
           </div>
         ) : null}
-        {change.failure && !change.preview ? <Problem code={change.failure.reasonCode} /> : null}
+        {change.failure && !change.preview ? <Problem error={change.failure} /> : null}
       </div>
       <ReviewDialog change={change} onApplied={() => setChosen(null)} />
     </Group>
@@ -465,7 +465,7 @@ function UndoButton({ label, name, disabled, run }: { label: string; name: strin
       <Button variant="quiet" aria-label={label} disabled={disabled} pending={pending ? "…" : null} icon={<Undo2 size={16} aria-hidden="true" />} onClick={() => void run()}>
         {t("undo")}
       </Button>
-      {failure ? <Badge tone="bad">{reasonText(failure.reasonCode, lang).title}</Badge> : null}
+      {failure ? <Badge tone="bad">{errorText(failure, lang).title}</Badge> : null}
     </>
   );
 }
