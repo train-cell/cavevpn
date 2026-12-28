@@ -13,6 +13,7 @@ Nothing outside a temporary home folder is touched.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -198,6 +199,60 @@ def the_tray_follows_the_agent_without_waiting_for_the_page():
         assert s.until(lambda: s.tray()["tray"][0] == "Internet stopped for protection", 3), s.tray()
         s.agent.stop()
         assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
+
+
+def without_the_agent_nothing_ever_claims_protection():
+    """Killed or frozen in the middle of an active connection, then an app that
+    starts again after a clean end and after a crash."""
+    notes = []
+    with home_folder() as home:
+        for blow, limit in ((signal.SIGKILL, 1.0), (signal.SIGSTOP, 6.0)):
+            with Stage("EXIT_ACTIVE", home=home) as s:
+                s.up()
+                assert s.until(lambda: s.tray()["tray"][0] == "External exit active"), s.tray()
+                active = s.tray()
+                begin = time.time()
+                s.agent.process.send_signal(blow)
+                assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
+                time.sleep(3)
+                changes = s.tray_history(begin)
+                took = changes[0][0] - begin
+                assert took < limit, f"the tray claimed protection for {took:.1f} s after {blow.name}"
+                claims = [c for _, c in changes if c["icon"] == active["icon"] or "External exit active" in str(c)]
+                assert not claims, claims
+                notes.append(f"{blow.name} seen after {took * 1000:.0f} ms")
+                if blow == signal.SIGSTOP:
+                    s.agent.process.send_signal(signal.SIGCONT)
+                    s.agent.stop()
+                # What the page saw meanwhile comes out once an agent answers.
+                s.state = "OFF"
+                s.start_agent()
+                assert s.until(lambda: any(t.startswith("OFF/") for t in s.all_said("state")), 15), s.all_said("state")
+                assert not [t for t in s.all_said("state") if not t.startswith("OFF/")], s.all_said("state")
+                assert {"connecting", "unreachable"} & set(s.all_said("link")), s.all_said("link")
+        for end in ("quit", "crash"):
+            with Stage("EXIT_ACTIVE", home=home) as s:
+                s.up()
+                assert s.until(lambda: s.tray()["tray"][0] == "External exit active"), s.tray()
+                s.agent.process.kill()
+                if end == "crash":
+                    s.app.kill()
+                else:
+                    quit_from_tray(s)
+                assert s.ended() is not None
+            with Stage(home=home, agent=False) as s:
+                assert s.until(s.window)
+                time.sleep(3)
+                shown = s.tray_history()
+                assert shown and not [c for _, c in shown if c["icon"] == active["icon"]], shown
+                assert {c["tray"][0] for _, c in shown} == {"Current protection can't be confirmed"}, shown
+                s.state = "OFF"
+                s.start_agent()
+                s.up()
+                assert s.until(lambda: s.all_said("state")[-1:] and s.all_said("state")[-1].startswith("OFF/"))
+                early = [t for t in s.all_said("state") if not t.startswith("OFF/")]
+                assert all(t.endswith("/last-known/0/0") for t in early), early
+    return ", ".join(notes)
 
 
 def the_tray_can_stop_the_vpn_with_a_frozen_page():
@@ -392,6 +447,7 @@ BOTH = [
 ]
 ONLY_LINUX = [
     the_tray_follows_the_agent_without_waiting_for_the_page,
+    without_the_agent_nothing_ever_claims_protection,
     the_tray_can_stop_the_vpn_with_a_frozen_page,
     one_failure_is_one_notification,
     closing_hides_the_window_and_says_so_once,
