@@ -25,8 +25,9 @@ func TestStrangersAreTurnedAway(t *testing.T) {
 		if err == nil {
 			t.Error("a stranger got an answer")
 		}
-		if a := w.app("0"); a.snap().State != "OFF" {
-			t.Error("the administrator got no answer")
+		// Right after the start the agent may still be looking at what was left.
+		if s := w.app("0").snap().State; s != "OFF" && s != "RECOVERING" {
+			t.Errorf("the administrator is told %q", s)
 		}
 	})
 }
