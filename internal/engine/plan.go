@@ -286,6 +286,7 @@ const lookupLimit = 5 * time.Second
 // endpoints finds the addresses of an exit. While our guard is up without a
 // working tunnel no name can be looked up: the question would have to go
 // through the tunnel it is needed for. Then the last known address has to do.
+// While an exit is exchanged for another one, the old tunnel still works.
 func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.AddrPort, *failure) {
 	if a, err := netip.ParseAddrPort(endpoint); err == nil {
 		return []netip.AddrPort{a}, nil
@@ -296,7 +297,7 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 		return nil, &failure{reason: "SECRET_MISSING"}
 	}
 	var out []netip.AddrPort
-	if e.co.cur != nil || !e.holding() {
+	if e.co.cur != nil || e.co.back != nil || !e.holding() {
 		c, cancel := context.WithTimeout(ctx, lookupLimit)
 		found, _ := e.o.Lookup(c, host)
 		cancel()
