@@ -2,12 +2,15 @@ package enginetest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/storage"
 )
 
 func rule(destination, service string, minutes any) set {
@@ -315,6 +318,76 @@ func TestLocalNetworkOnlyWhereTrusted(t *testing.T) {
 			t.Error("closed at home")
 		}
 		a.until("EXIT_ACTIVE")
+	})
+}
+
+// ownRule is the rule a person made, as the list shows it.
+func (a *app) ownRule() map[string]any {
+	a.w.t.Helper()
+	rules := a.ask("service.status", set{})["rules"].([]any)
+	last := rules[len(rules)-1].(map[string]any)
+	if last["builtin"] != false {
+		a.w.t.Fatalf("no rule of a person in %v", rules)
+	}
+	return last
+}
+
+// The same address is another computer in a café.
+func TestRuleStaysOnItsNetwork(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.10", "any-lan", nil)})
+		if !slices.Contains(pv["warnings"].([]any), any("ONLY_ON_THIS_NETWORK")) {
+			t.Errorf("warnings %v", pv["warnings"])
+		}
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+		if r := a.ownRule(); r["networkId"] != "net-home" || r["inactiveReason"] != nil || len(w.lan()) != 1 {
+			t.Errorf("at home: %v, open %v", r, w.lan())
+		}
+		for _, n := range []platform.NetworkInfo{{ID: "net-evil", Label: "Home", Kind: "wifi"}, {Label: "Free Wi-Fi", Kind: "wifi"}, {Kind: "other"}} {
+			w.os.move(n)
+			time.Sleep(time.Second)
+			if r := a.ownRule(); r["networkId"] != "net-home" || r["inactiveReason"] != "RULE_OTHER_NETWORK" || len(w.lan()) != 0 {
+				t.Errorf("on %+v: %v, open %v", n, r, w.lan())
+			}
+		}
+		a.refused("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.10", "any-lan", nil)}, "CONFLICT", "NETWORK_NOT_KNOWN")
+		w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+		time.Sleep(3 * time.Second)
+		if r := a.ownRule(); r["inactiveReason"] != nil || len(w.lan()) != 1 {
+			t.Errorf("back at home: %v, open %v", r, w.lan())
+		}
+	})
+}
+
+// Nobody knows where a rule of an older version was meant to count.
+func TestRuleWithoutANetworkOpensNothing(t *testing.T) {
+	in(t, func(w *world) {
+		w.ready(set{"failureMode": "strict"})
+		w.stop()
+		db, err := storage.OpenAgent(w.file(engine.DatabaseFile), storage.AgentOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := json.RawMessage(`{"destination":"192.168.1.10/32","service":"any-lan","permanent":true}`)
+		if err := db.Update(context.Background(), func(tx *storage.Tx) error {
+			tx.PutLease(storage.Lease{ID: "old", Kind: "lan-rule", Owner: ann, Doc: doc, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(1000 * time.Hour), Boot: w.boot, Mono: w.mono()})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		w.start()
+		a := w.app(ann)
+		a.connect("p1")
+		if r := a.ownRule(); r["networkId"] != nil || r["inactiveReason"] != "RULE_NAMES_NO_NETWORK" || len(w.lan()) != 0 {
+			t.Errorf("%v, open %v", r, w.lan())
+		}
+		a.wantOp(a.op(a.apply(a.ask("policy.preview", set{"kind": "firewall-rule", "removeRuleId": "old"}))), "ok", "")
 	})
 }
 
