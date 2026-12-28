@@ -355,6 +355,8 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 			a = e.recheck("", address).ip
 		} else if e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
 			e.peek()
+		} else if e.co.retryAt != 0 {
+			e.co.retryAt = e.mono() // whoever asks now does not want to wait for the next attempt
 		}
 		done <- a
 	})

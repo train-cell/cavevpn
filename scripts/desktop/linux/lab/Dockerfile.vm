@@ -1,0 +1,40 @@
+# A whole Ubuntu with its own kernel, because a container shares the kernel of
+# its host and that one may not know AppArmor. The computer is emulated, so it
+# needs no rights and no hardware help. It is slow.
+FROM ubuntu:24.04 AS computer
+ENV DEBIAN_FRONTEND=noninteractive
+RUN rm -f /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/docker-* && userdel -r ubuntu
+RUN apt-get update && apt-get install -y --no-install-recommends linux-image-virtual systemd systemd-sysv \
+      systemd-resolved dbus udev kmod procps iproute2 iputils-ping curl network-manager apparmor openssh-server
+RUN systemctl enable ssh.service NetworkManager systemd-resolved && systemctl disable ssh.socket \
+    && systemctl mask apt-daily.timer apt-daily-upgrade.timer \
+    && useradd --create-home --uid 1000 --shell /bin/bash ada && useradd --create-home --uid 1001 --shell /bin/bash bob \
+    && printf 'PermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/lab.conf \
+    && printf '[device]\nmatch-device=*\nmanaged=1\n' > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf \
+    && echo '/dev/vda / ext4 defaults 0 1' > /etc/fstab && echo cave-vm > /etc/hostname \
+    && ssh-keygen -q -t ed25519 -N '' -f /key \
+    && for home in /root /home/ada /home/bob; do install -d -m 700 -o "$(stat -c %u $home)" $home/.ssh \
+         && install -m 600 -o "$(stat -c %u $home)" /key.pub $home/.ssh/authorized_keys; done
+COPY bin/ /opt/cvlab/
+COPY images/ /opt/images/
+COPY deb/ /packages/
+# The libraries are there already: under emulation they alone take half an hour.
+# The Unbound of Ubuntu only waits in the cache, to show what its profile does.
+RUN dpkg-deb -f /packages/*0.1.0*.deb Depends | sed 's/([^)]*)//g; s/,/ /g' | xargs apt-get install -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends --download-only unbound
+
+FROM ubuntu:24.04
+RUN userdel -r ubuntu; useradd --uid 1000 ada && useradd --uid 1001 bob && apt-get update \
+    && apt-get install -y --no-install-recommends qemu-system-arm qemu-system-x86 ipxe-qemu e2fsprogs openssh-client iproute2 procps \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=computer / /computer/
+RUN cp /computer/boot/vmlinuz-* /kernel && { cp /computer/boot/initrd.img-* /initrd 2>/dev/null || true; } \
+    && for id in 0 1000 1001; do install -m 600 -o $id /computer/key /key-$id; done \
+    && rm -rf /computer/key* /computer/boot/* /computer/proc/* /computer/sys/* /computer/dev/* /computer/run/* /computer/etc/resolv.conf \
+    && ln -s ../run/systemd/resolve/stub-resolv.conf /computer/etc/resolv.conf \
+    && truncate -s 4G /disk && mke2fs -q -t ext4 -d /computer /disk && rm -rf /computer
+COPY vm.sh /usr/local/bin/vm
+# The commands of the lab run in the computer and not around it.
+RUN mkdir -p /opt/cvlab && for name in bash /opt/cvlab/ask /opt/cvlab/cvlab /opt/images/desktop.sh; do \
+      case $name in /*) to=$name ;; *) to=/usr/local/bin/$name ;; esac; mkdir -p "$(dirname $to)"; ln -s /usr/local/bin/vm $to; done
+CMD ["/usr/local/bin/vm", "boot"]

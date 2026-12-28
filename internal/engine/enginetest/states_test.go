@@ -7,9 +7,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/platform"
 )
 
@@ -169,5 +173,201 @@ func TestEveryCommandInEveryState(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// A window may read the state as soon as it hears that an operation ended. The
+// state it was told last must be the one after the operation, so it never shows
+// an exit that nobody wants any more.
+func TestTheEndIsToldLast(t *testing.T) {
+	refuse := func(_ context.Context, step string) error {
+		if step == "Prepare" {
+			return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"something"}}}
+		}
+		return nil
+	}
+	type done struct{ result, state, requested string }
+	for name, c := range map[string]struct {
+		on   bool // there is a connection before
+		does func(w *world, a *app, x, y string) (op any)
+		want done // when the end is told
+	}{
+		"refused": {true, func(w *world, a *app, _, y string) any {
+			w.os.hook(refuse)
+			return a.ask("connection.switch", set{"exitId": y})["operationId"]
+		}, done{"error", "EXIT_ACTIVE", ""}},
+		"refused from off": {false, func(w *world, a *app, _, y string) any {
+			w.os.hook(refuse)
+			return a.ask("connection.connect", set{"profileId": "p1", "exitId": y})["operationId"]
+		}, done{"error", "OFF", ""}},
+		"does not answer": {true, func(w *world, a *app, _, y string) any {
+			w.os.set(func(o *fakeOS) { o.dead[berlin] = true })
+			return a.ask("connection.switch", set{"exitId": y})["operationId"]
+		}, done{"error", "CONNECTING", ""}},
+		"cancelled": {true, func(w *world, a *app, _, y string) any {
+			w.holdAt("Verify")
+			o := a.ask("connection.switch", set{"exitId": y})["operationId"]
+			a.until("CHECKING")
+			a.ask("connection.cancel", set{"operationId": o})
+			return o
+		}, done{"cancelled", "CONNECTING", ""}},
+		"cancelled from off": {false, func(w *world, a *app, _, y string) any {
+			w.holdAt("Verify")
+			o := a.ask("connection.connect", set{"profileId": "p1", "exitId": y})["operationId"]
+			a.until("CHECKING")
+			a.ask("connection.cancel", set{"operationId": o})
+			return o
+		}, done{"cancelled", "DISCONNECTING", ""}},
+		"disconnected": {true, func(w *world, a *app, _, _ string) any {
+			return a.ask("connection.disconnect", set{})["operationId"]
+		}, done{"ok", "OFF", ""}},
+		"works": {true, func(w *world, a *app, _, y string) any {
+			return a.ask("connection.switch", set{"exitId": y})["operationId"]
+		}, done{"ok", "EXIT_ACTIVE", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, x := w.ready(nil)
+				y := a.addExit("Berlin", berlin)
+				if c.on {
+					a.wantOp(a.op(a.ask("connection.connect", set{"profileId": "p1", "exitId": x})), "ok", "")
+				}
+				id := c.does(w, a, x, y)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				var last contracts.Snapshot
+				for _, ev := range a.evs {
+					switch ev.Event {
+					case "connection.state":
+						_ = json.Unmarshal(ev.Data, &last)
+					case "operation.progress":
+						var o contracts.Operation
+						_ = json.Unmarshal(ev.Data, &o)
+						if any(o.OperationID) != id || o.Result == "pending" {
+							continue
+						}
+						got := done{o.Result, last.State, ""}
+						if last.RequestedExitID != nil {
+							got.requested = *last.RequestedExitID
+						}
+						if got != c.want {
+							t.Errorf("the end is told with %+v, want %+v (the exits are %s and %s)", got, c.want, x, y)
+						}
+						return
+					}
+				}
+				t.Error("nobody was told")
+			})
+		})
+	}
+}
+
+// "Active" is only said once applications really get through, whatever led there.
+func TestActiveMeansThatApplicationsPass(t *testing.T) {
+	for name, act := range map[string]func(a *app, y string){
+		"connect": func(a *app, _ string) { a.ask("connection.connect", set{"profileId": "p1"}) },
+		"switch":  func(a *app, y string) { a.ask("connection.switch", set{"exitId": y}) },
+		"lost": func(a *app, _ string) {
+			a.w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+			a.w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+		},
+	} {
+		for _, step := range []string{"Guard", "Guard/guard:intended"} { // the hold ends here
+			t.Run(name+" "+strings.ReplaceAll(step, "/", "-"), func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": "strict"})
+					y := a.addExit("Berlin", berlin)
+					if name != "connect" {
+						a.wantOp(a.connect("p1"), "ok", "")
+					}
+					if name == "lost" {
+						w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+						w.os.emit(platform.EventTunnelLost)
+						a.until("BLOCKED TUNNEL_LOST")
+					}
+					var held atomic.Bool
+					gate := make(chan struct{})
+					w.os.hook(func(ctx context.Context, s string) error {
+						if s == step {
+							held.Store(true)
+							select {
+							case <-gate:
+							case <-ctx.Done():
+							}
+						}
+						return nil
+					})
+					act(a, y)
+					for !held.Load() {
+						_ = nap(1)
+					}
+					for range 20 {
+						_ = nap(3)
+						if s := a.snap(); w.os.now() != "closed" || strings.HasSuffix(s.State, "_ACTIVE") {
+							t.Errorf("%s while applications reach %q", say(s), w.os.now())
+							break
+						}
+					}
+					close(gate)
+					a.until("EXIT_ACTIVE")
+					if !strings.HasPrefix(w.os.now(), "tunnel") {
+						t.Errorf("active, but applications reach %q", w.os.now())
+					}
+				})
+			})
+		}
+	}
+}
+
+// The same for a change of settings: when its end is told, the old settings are
+// stored again, so the next request of the window fits what the agent has.
+func TestTheEndComesAfterTheSettings(t *testing.T) {
+	for name, act := range map[string]func(w *world, a *app, pv map[string]any) (op any){
+		"taken back": func(_ *world, a *app, pv map[string]any) any {
+			a.wantOp(a.op(a.apply(pv)), "ok", "")
+			return a.ask("policy.rollback", set{"changeId": pv["changeId"]})["operationId"]
+		},
+		"taken back during a pause": func(_ *world, a *app, pv map[string]any) any {
+			a.op(a.ask("connection.pause", set{"minutes": 5}))
+			pv = a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+			a.wantOp(a.op(a.apply(pv)), "ok", "")
+			return a.ask("policy.rollback", set{"changeId": pv["changeId"]})["operationId"]
+		},
+		"does not work": func(w *world, a *app, pv map[string]any) any {
+			w.os.hook(func(_ context.Context, step string) error {
+				if step == "Hold" {
+					return errors.New("no")
+				}
+				return nil
+			})
+			return a.apply(pv)["operationId"]
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(nil)
+				a.connect("p1")
+				id := act(w, a, a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})}))
+				time.Sleep(20 * time.Second)
+				synctest.Wait()
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				settled := false
+				for _, ev := range a.evs {
+					settled = settled || ev.Event == "policy.settled"
+					var o contracts.Operation
+					if ev.Event != "operation.progress" || json.Unmarshal(ev.Data, &o) != nil || any(o.OperationID) != id || o.Result == "pending" {
+						continue
+					}
+					if !settled {
+						t.Error("the end is told before the old settings are back")
+					}
+					return
+				}
+				t.Error("nobody was told of the end")
+			})
+		})
 	}
 }

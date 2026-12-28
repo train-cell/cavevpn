@@ -46,6 +46,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The name service of a gateway runs under an AppArmor profile of its own, and `cavectl doctor` says when the profile is missing.
 - Guides for a gateway and an exit server, in Greek and English.
 - Admin panel of the gateway in Greek and English: where each group goes out, devices and invitations, paths and exits, filters and exceptions, local access, activity, settings and backups. Every change shows its effect first and waits for a confirmation with the gateway's own countdown. It works by keyboard and screen reader, in light, dark and high contrast colours.
+- Linux: one package for Ubuntu and Debian and one for Fedora, with the app, its service, the guard and the resolver. An update keeps the connection, and a removal gives the network back first, or stops and says why.
 - Linux: a resolver of our own, Unbound 1.26.3 with OpenSSL 3.5.10, built from Debian's sources. The packages do not touch the DNS service of the system. Its security updates come with Cave VPN.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 
@@ -60,16 +61,27 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A profile that is changed during a pause applies when the pause ends, also after a restart. Before, the pause ended with the old profile, so "strict" was shown and not in force.
 - When a change is not confirmed in time and the connection is lost meanwhile, the connection goes back to the old profile too, not only the stored settings.
 - An exit, a blocked name or an exception that you remove is gone from the copies of the database too, not only from the database. The administrative record is never copied.
+- Behind an exit, a DNS provider with a wrong certificate is named as such. Before, the guard stopped the question that tells the reasons apart, and the app said that the provider does not answer.
+- While the connection is tried again, the exact reason stays visible next to the general one. It is forgotten when you choose another exit.
+- With strict protection, an exit that is known by its name and does not answer is no longer called a missing network after the first attempt.
+- "Check again" starts the next attempt at once when the connection is waiting for it.
+- Names work again at once when a DNS provider with false signatures is replaced by the true one, or when the clock of the computer is right again. Before, they were refused for up to a minute more.
 - Local filters notice at every check when the DNS provider is gone. Before, the resolver could conclude the answer from earlier ones, and the check passed.
 - "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
 - Linux: a device you allow on the local network is reachable at once. Before, it only was after the next connection.
 - A rule for the local network counts only on the network it was given for, because the same address belongs to another device elsewhere. Rules from before name no network, so they open nothing any more. The list says so, and you can add them again.
+- When an exit is refused or a change is taken back, the end is told only after the state and the settings are right again. Before, a window could show the refused exit for a moment, or its next request was turned away as outdated.
+- Disconnecting while the record for the recovery is damaged no longer shows "disconnecting" for ever.
+- The list of rules follows at once when the computer changes network, also with the VPN off. Before, a rule from home was still shown as in force elsewhere until you opened the window again.
 - Access to the local network can be taken back at any time and ends at once, also while the connection is stopped or being made. It needs no new connection. What was open at home is closed on another network, with or without a connection.
 - In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
 - macOS and Windows: a trusted network is recognised also when its router answers late. Neither system announces that answer, so the service looks again.
 - macOS: the service no longer takes the answers to its own questions about routes for changes of the network, which kept it busy without end.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
+
+### Fixed
+- Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 
 ### Security
 - The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.

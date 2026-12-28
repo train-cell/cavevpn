@@ -13,6 +13,8 @@ const (
 	versionsFolder = "versions"
 	currentLink    = "current"
 	stagingPrefix  = ".new-"
+	// In every version's folder: the checksum of the package it came from.
+	originFile = ".cavevpn-package"
 	// A new version gets this many starts to prove itself.
 	mostStarts = 3
 )
@@ -137,9 +139,11 @@ func (m *Module) stage(ctx context.Context, part Part, manifest *Manifest, progr
 	if err := os.MkdirAll(versions, 0o755); err != nil {
 		return diskReason(err)
 	}
-	if _, err := os.Stat(part.folder(manifest.Version)); err == nil {
-		// Only a finished folder ever gets this name.
+	if part.ready(manifest) {
 		return ""
+	}
+	if part.used() == manifest.Version {
+		return Interrupted // What is in use is never replaced under its feet.
 	}
 	work := filepath.Join(versions, stagingPrefix+manifest.Version)
 	archive, folder := filepath.Join(work, "package"), filepath.Join(work, "files")
@@ -159,6 +163,12 @@ func (m *Module) stage(ctx context.Context, part Part, manifest *Manifest, progr
 			}
 			return diskReason(err)
 		}
+		if err := writeOrigin(folder, manifest); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return Unsafe // The package brought a name that is ours.
+			}
+			return diskReason(err)
+		}
 		m.step("unpacked")
 		if part.Check != nil {
 			limited, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -168,6 +178,10 @@ func (m *Module) stage(ctx context.Context, part Part, manifest *Manifest, progr
 			}
 		}
 		m.step("checked")
+		// A folder with this name that came from another package makes room.
+		if err := os.Rename(part.folder(manifest.Version), filepath.Join(work, "other")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return diskReason(err)
+		}
 		if err := os.Rename(folder, part.folder(manifest.Version)); err != nil {
 			return diskReason(err)
 		}
@@ -233,8 +247,11 @@ func (m *Module) commit(channel string, part Part) {
 	if r.Trial == nil {
 		return
 	}
-	r.Previous, r.Failed, r.Reason, r.Manifest = r.Trial.From, "", "", nil
+	r.Previous, r.Failed, r.Reason = r.Trial.From, "", ""
 	to := r.Trial.To
+	if offer := m.offers[channel]; offer == nil || offer.Version == to {
+		r.Manifest = nil // A newer one that came meanwhile stays on offer.
+	}
 	r.Trial = nil
 	if m.notes.save() != nil {
 		// Without a note the next start counts this one again and judges it
@@ -247,11 +264,22 @@ func (m *Module) commit(channel string, part Part) {
 	part.tidy(to, r.Previous)
 }
 
-// ready tells whether a version is unpacked, checked and waiting.
-func (p Part) ready(version string) bool {
+// ready tells whether a version is unpacked, checked and waiting. Only a
+// finished folder ever gets its name, and it has to come from the package that
+// this manifest describes.
+func (p Part) ready(manifest *Manifest) bool {
 	if p.Root == "" {
 		return false
 	}
-	_, err := os.Stat(p.folder(version))
-	return err == nil
+	origin, err := os.ReadFile(filepath.Join(p.folder(manifest.Version), originFile))
+	return err == nil && string(origin) == manifest.SHA256
+}
+
+func writeOrigin(folder string, manifest *Manifest) error {
+	file, err := os.OpenFile(filepath.Join(folder, originFile), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(manifest.SHA256)
+	return errors.Join(err, file.Sync(), file.Close(), syncFolder(folder))
 }
