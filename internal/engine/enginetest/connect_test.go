@@ -273,6 +273,27 @@ func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 }
 
 // A tunnel that ends unexpectedly leaves traffic stopped, also in manual mode.
+// Between two attempts the agent waits longer and longer. A person who asks for
+// a check does not have to.
+func TestCheckDoesNotWaitForTheNextAttempt(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		a.until("BLOCKED TUNNEL_LOST")
+		n := w.os.count("Prepare")
+		for end := n + 4; w.os.count("Prepare") < end; {
+			_ = nap(20)
+		}
+		a.until("BLOCKED TUNNEL_LOST")
+		_ = nap(40)
+		w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+		a.ask("health.run", set{"checks": []string{"tunnel"}, "revealExitIp": false})
+		a.within(2*time.Second, "EXIT_ACTIVE")
+	})
+}
+
 func TestLostTunnel(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
