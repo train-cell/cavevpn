@@ -1,0 +1,56 @@
+# Local channel between the app and the agent
+
+The desktop app has no network privileges. It asks the privileged agent, `cavevpn-agent`, over a local channel. There is no TCP port.
+
+The message shapes live in [`packages/contracts/v1`](../packages/contracts/v1). `commands.json` lists every command with its request, response and an example. Run `python3 tools/gen_types.py` after changing a schema.
+
+## Transport
+
+| Platform | Address |
+|---|---|
+| Linux | `/run/cavevpn/agent.sock` |
+| macOS | `/var/run/cavevpn/agent.sock` |
+| Windows | `\\.\pipe\cavevpn-agent` |
+
+- `CAVEVPN_AGENT_SOCKET` overrides the address in development builds and in the lab. Release builds of the desktop app ignore it.
+- Messages are UTF-8 JSON, one object per line. A connection stays open and can carry several requests at once. Match answers by `requestId`.
+- A request line may be up to 64 KiB. `exits.inspect` may be up to 2 MiB on the wire, for 1 MiB of profile text. A response line may be up to 1 MiB.
+- The agent answers within 2 seconds. Longer work returns an operation immediately and continues through events.
+
+## Who may connect
+
+The agent asks the operating system who is on the other end. It accepts root and the user IDs recorded at installation, and nothing in a message can change that. Everyone else gets `PERMISSION_DENIED` and the connection closes.
+
+## Requests
+
+| Kind | Rule |
+|---|---|
+| `read` | Changes nothing. Needs no revision. |
+| `mutate` | Needs `expectedRevision` and `idempotencyKey`. The answer carries the result. |
+| `operation` | Same as `mutate`, and the answer carries an `operationId`. Accepted does not mean finished. |
+
+- An unknown major `schemaVersion` is refused with `SCHEMA_UNSUPPORTED` before anything happens.
+- A wrong `expectedRevision` is refused with `STALE_REVISION`. Every response carries the current `revision`.
+- The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`.
+- When a client disconnects, accepted work continues. It is never repeated.
+
+## Events
+
+Send `core.snapshot` with `"subscribe": true`. The answer holds `streamId` and `sequence`, and events on that connection start at the next sequence number.
+
+If a sequence number is missing, or `streamId` changes, drop what you have and ask for a new snapshot. The agent keeps a bounded queue for each subscriber. It may merge `metrics.tick`. It never drops an event marked `terminal`: if a subscriber cannot keep up, the agent closes the connection instead.
+
+## Errors
+
+An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAction`. It never carries text from the operating system. The app translates the codes.
+
+## Modules inside the agent
+
+The engine owns the socket, revisions, idempotency and connection state. Other features register handlers through [`internal/agentapi`](../internal/agentapi/agentapi.go).
+
+| Commands | Owner |
+|---|---|
+| `core.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
+| `gateway.*`, `gatewayAdmin.*` | Gateway client module |
+| `metrics.*`, `history.*`, `diagnostics.*` | Telemetry module |
+| `updates.*` | Updates module |
