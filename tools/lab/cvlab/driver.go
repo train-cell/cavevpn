@@ -473,6 +473,9 @@ func bench(args []string) error {
 		if err := a.RemoveOwned(ctx); err != nil {
 			return err
 		}
+		// The kernel finishes the removal later and makes the next change wait for
+		// it. Nobody connects again within that moment.
+		time.Sleep(300 * time.Millisecond)
 		if err := run(p, ""); err != nil {
 			return err
 		}
