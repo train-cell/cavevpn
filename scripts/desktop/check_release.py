@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Looks inside a finished desktop program for things that must not ship.
 
-    python3 scripts/desktop/check_release.py PROGRAM
+    python3 scripts/desktop/check_release.py PROGRAM [FOLDER_OF_THE_INTERFACE]
+
+With the folder it also checks that the program carries exactly this interface
+and not one that an earlier build left behind.
 
 Reads the bytes of the program, so it judges what people get and not what the
 build was supposed to do.
@@ -28,7 +31,7 @@ HOMES = re.compile(rb"(?:/Users/|/home/|/root/|[A-Z]:\\Users\\)[A-Za-z0-9._-]+")
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         print(__doc__, file=sys.stderr)
         return 2
     path = Path(sys.argv[1])
@@ -38,6 +41,13 @@ def main() -> int:
     if not problems and b"agent_call" not in content:
         # Compressed or not our program: then a clean result means nothing.
         problems.append("nothing recognisable, so this check proves nothing")
+    if len(sys.argv) == 3:
+        folder = Path(sys.argv[2])
+        # The names carry a checksum of the content.
+        files = [f"/{f.relative_to(folder).as_posix()}".encode() for f in folder.rglob("*") if f.is_file() and f.parent.name == "assets"]
+        problems += [f"an older interface, without {name.decode()}" for name in files if name not in content][:3]
+        if not files:
+            problems.append("no interface that could be compared, the folder is empty")
     for problem in problems:
         print(f"{path.name} contains {problem}")
     if not problems:

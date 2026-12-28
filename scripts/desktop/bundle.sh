@@ -20,7 +20,8 @@ if [ $# -eq 0 ]; then
   esac
 fi
 
-[ -f "$ROOT/apps/desktop/dist/index.html" ] || (cd "$ROOT" && pnpm -r build)
+# Always fresh. In a container without pnpm, whoever started it did that.
+[ -n "${CAVEVPN_CHECK_LATER:-}" ] || (cd "$ROOT" && pnpm --filter @cavevpn/desktop... build)
 CLI="$("$ROOT/scripts/desktop/tools.sh")"
 
 # Source paths end up in panic messages. They would name the person who built
@@ -40,7 +41,7 @@ cd "$ROOT/apps/desktop/src-tauri"
 
 program="$TARGET/release/cave-vpn"
 [ -f "$program" ] || program="$program.exe"
-python3 "$ROOT/scripts/desktop/check_release.py" "$program"
+python3 "$ROOT/scripts/desktop/check_release.py" "$program" "$ROOT/apps/desktop/dist"
 if [ -n "${CAVEVPN_CHECK_LATER:-}" ]; then
   # Inside a container without pnpm. Whoever started it checks this copy.
   cp "$program" "$CAVEVPN_CHECK_LATER"
