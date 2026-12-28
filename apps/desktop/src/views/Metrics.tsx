@@ -66,6 +66,8 @@ const T = texts({
   "e.PROTECTION_RESTORED": ["Η προστασία επανήλθε πλήρως", "Protection is complete again"],
   "e.PROTECTION_UNCONFIRMED": ["Η προστασία δεν επιβεβαιώθηκε", "Protection was not confirmed"],
   "e.TRAFFIC_BLOCKED": ["Η κίνηση μπλοκαρίστηκε", "Traffic was blocked"],
+  // Two states in one moment, so the usual "not confirmed, because" would leave the end out.
+  guardBack: ["Άλλο πρόγραμμα αφαίρεσε για μια στιγμή τον αποκλεισμό διαρροών και το Cave VPN τον έβαλε ξανά", "Another program removed the leak block for a moment, and Cave VPN put it back"],
   "e.PAUSED": ["Έγινε παύση", "Protection was paused"],
   "e.SETTINGS_ROLLED_BACK": ["Οι προηγούμενες ρυθμίσεις επέστρεψαν", "The earlier settings came back"],
   storage: ["Αποθήκευση και ιδιωτικότητα", "Storage and privacy"],
@@ -125,6 +127,7 @@ function eventText(event: MetricSummary["events"][number], t: Text, lang: Lang):
   const key = `e.${event.code}`;
   const name = Object.hasOwn(T, key) ? t(key as "e.PAUSED") : hasReason(event.code) ? reasonText(event.code, lang).title : event.code;
   const { seconds, reasonCode } = event.params;
+  if (reasonCode === "GUARD_TAMPERED") return t("guardBack");
   const took = typeof seconds === "number" && seconds > 0 ? ` ${t("took", { time: `${formatNumber(seconds, lang, 1)} s` })}` : "";
   const why = typeof reasonCode === "string" && reasonCode ? `. ${reasonText(reasonCode, lang).title}` : "";
   return `${name}${took}${why}`;
@@ -135,6 +138,7 @@ export default function Metrics(): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const ready = useReady();
+  const denied = useAgent((s) => s.link === "denied");
   const [span, setSpan] = useState<Window>("session");
   const [summary, setSummary] = useState<MetricSummary | null>(null);
   const failure = useFailure("metrics");
@@ -159,7 +163,7 @@ export default function Metrics(): ReactElement {
         <Segmented<Window> label={t("window")} name="window" value={span} onChange={setSpan} choices={(["session", "24h", "7d"] as const).map((value) => ({ value, label: t(value) }))} />
         {shown?.lastSampleAt ? <p className="cv-muted cv-num">{t("last", { age: formatAge(shown.lastSampleAt, now, lang) })}</p> : null}
       </div>
-      {!ready ? <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
+      {denied ? null : !ready ? <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
       {shown ? <Shown summary={shown} /> : ready && !failure ? <Skeleton label={t("loading")} /> : null}
       <Storage enabled={history} />
     </>

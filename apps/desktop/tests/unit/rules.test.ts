@@ -10,15 +10,33 @@ import { themeOf, viewFromHash } from "../../src/state/ui";
 const exits = demoExits();
 const direct = demoProfiles()[0]!;
 
+describe("a profile that asks for strict protection", () => {
+  const strict = { ...demoProfiles().find((p) => p.profileId === "prof-movie")! };
+  it("is named as a problem where the computer cannot keep it, and is not changed", () => {
+    const before = structuredClone(strict);
+    expect(profileIssues(strict, demoExits(), null, ["guard-before-network"])).toEqual({ failureMode: "strict" });
+    expect(strict).toEqual(before);
+    expect(profileIssues(withPreset(strict, "combined"), demoExits(), null, ["guard-before-network"]).failureMode).toBe("strict");
+    expect(profileIssues({ ...strict, failureMode: "manual" }, demoExits(), null, ["guard-before-network"])).toEqual({});
+  });
+  it("is no problem where the computer can, or has not said", () => {
+    expect(profileIssues(strict, demoExits(), null, [])).toEqual({});
+    expect(profileIssues(strict, demoExits(), null, null)).toEqual({});
+  });
+  it("needs a VPN", () => {
+    expect(profileIssues({ ...strict, routingMode: "LOCAL_FILTER", dnsPolicy: "local-filter" }, demoExits(), null, []).failureMode).toBe("strict-tunnel");
+  });
+});
+
 describe("profiles", () => {
   it("puts each problem on its own field", () => {
-    expect(profileIssues(direct, exits, null)).toEqual({});
-    expect(profileIssues({ ...direct, displayName: " " }, exits, null)).toEqual({ displayName: "name" });
-    expect(profileIssues({ ...direct, routingMode: "HOME_GATEWAY" }, exits, null)).toEqual({ routingMode: "gateway", preferredExitId: "exit-gateway" });
-    expect(profileIssues({ ...direct, routingMode: "LOCAL_FILTER" }, exits, null)).toEqual({ dnsPolicy: "dns-tunnel-local" });
-    expect(profileIssues({ ...direct, preferredExitId: "exit-nyc-2" }, exits, null)).toEqual({ dnsPolicy: "dns-tunnel" });
-    expect(profileIssues({ ...direct, preferredExitId: "gone" }, exits, null)).toEqual({ preferredExitId: "exit" });
-    expect(profileIssues({ ...direct, preferredExitId: "exit-home" }, exits, null)).toEqual({ preferredExitId: "exit-external" });
+    expect(profileIssues(direct, exits, null, [])).toEqual({});
+    expect(profileIssues({ ...direct, displayName: " " }, exits, null, [])).toEqual({ displayName: "name" });
+    expect(profileIssues({ ...direct, routingMode: "HOME_GATEWAY" }, exits, null, [])).toEqual({ routingMode: "gateway", preferredExitId: "exit-gateway" });
+    expect(profileIssues({ ...direct, routingMode: "LOCAL_FILTER" }, exits, null, [])).toEqual({ dnsPolicy: "dns-tunnel-local" });
+    expect(profileIssues({ ...direct, preferredExitId: "exit-nyc-2" }, exits, null, [])).toEqual({ dnsPolicy: "dns-tunnel" });
+    expect(profileIssues({ ...direct, preferredExitId: "gone" }, exits, null, [])).toEqual({ preferredExitId: "exit" });
+    expect(profileIssues({ ...direct, preferredExitId: "exit-home" }, exits, null, [])).toEqual({ preferredExitId: "exit-external" });
   });
   it("locks the safety fields of combined protection and leaves them alone for a movie", () => {
     expect(withPreset({ ...direct, failureMode: "manual", lanAccess: true }, "combined")).toMatchObject(COMBINED_LOCKS);

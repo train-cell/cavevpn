@@ -2,7 +2,7 @@ import type { Exit, Profile, Snapshot } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import { say, texts } from "../lib/text";
 import { isConfirmed, type AgentState } from "./agent";
-import { expiredEvidence } from "./connection";
+import { expiredEvidence, noteOnPass } from "./connection";
 import type { StatusTone } from "./status";
 
 export interface Fact {
@@ -27,6 +27,7 @@ const T = texts({
   dnsAnswers: ["Απαντά", "Answers"],
   ipv6Pass: ["Μέσα από την έξοδο", "Through the exit"],
   ipv6Home: ["Μέσα από την πύλη", "Through the gateway"],
+  quiet: ["Μέσα στη σήραγγα, χωρίς απάντηση ακόμη", "Inside the tunnel, no answer yet"],
   overdue: ["Έλεγχος σε αναμονή", "Check overdue"],
   ipv6None: ["Δεν το δίνει η έξοδος", "Not offered by the exit"],
   blockPass: ["Ενεργός", "On"],
@@ -59,12 +60,17 @@ export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Ex
   const check = (id: keyof typeof PROOF, value: Check, pass: string): Fact => {
     if (value === "pass" && snapshot.state === "BLOCKED") return id === "block" ? fact(id, pass, "blocked") : fact(id, t("nothing"), "blocked");
     if (value === "pass" && !PROTECTS.has(snapshot.state)) return fact(id, id === "dns" ? t("dnsAnswers") : pass, "neutral");
-    if (value === "pass") return old.has(PROOF[id]) ? fact(id, t("overdue"), "warn") : fact(id, pass, "ok");
+    if (value === "pass" && old.has(PROOF[id])) return fact(id, t("overdue"), "warn");
+    if (value === "pass" && noteOnPass(snapshot, PROOF[id])) return fact(id, id === "ipv6" ? t("quiet") : id === "dns" ? t("dnsAnswers") : pass, "neutral");
+    if (value === "pass") return fact(id, pass, "ok");
     if (value === "fail") return fact(id, t("failed"), "error");
     if (value === "pending") return fact(id, t("checking"), "wait");
     if (value === "unsupported") return fact(id, id === "ipv6" ? t("ipv6None") : t("unsupported"), "neutral");
     return fact(id, resting ? t("notChecked") : t("unknown"), resting ? "neutral" : "unknown");
   };
+  // The exit carries traffic only when it answered, over whichever family.
+  const passed = (["egressV4", "egressV6"] as const).filter((family) => checks[family] === "pass");
+  const quiet = passed.length > 0 && passed.every((family) => noteOnPass(snapshot, family));
   const exit = (): Fact => {
     switch (snapshot.state) {
       case "OFF":
@@ -74,7 +80,7 @@ export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Ex
       case "HOME_ACTIVE":
         return fact("exit", t("homeIp"), "neutral");
       case "EXIT_ACTIVE":
-        return fact("exit", active?.label ?? t("unnamed"), old.has("tunnel") || old.has("route") || old.has("egressV4") ? "warn" : "ok");
+        return fact("exit", active?.label ?? t("unnamed"), old.has("tunnel") || old.has("route") || old.has("egressV4") ? "warn" : quiet ? "neutral" : "ok");
       case "DEGRADED":
         return snapshot.activeExitId ? fact("exit", active?.label ?? t("unnamed"), "warn") : fact("exit", t("homeIp"), "warn");
       case "BLOCKED":

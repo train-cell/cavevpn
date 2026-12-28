@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { EXPLAINED } from "../src/i18n/explain.gen";
+import { EXPLAINED, LACKING } from "../src/i18n/explain.gen";
 import { OWN_REASONS } from "../src/i18n/reasons";
-import { STATE_LABELS, errorText, hasReason, reasonText } from "../src/i18n/state";
+import { STATE_LABELS, errorText, hasReason, lackText, reasonText } from "../src/i18n/state";
 import { fill, translator } from "../src/i18n/translate";
 
 describe("texts", () => {
@@ -28,10 +28,12 @@ describe("texts", () => {
     expect(reasonText("SOMETHING_NEW", "el").title).not.toContain("SOMETHING_NEW");
   });
   it("say what the service says, word for word", async () => {
-    const [fs, { TARGET, readTable, reasonsSource, titleAndNext }] = [await import("node:fs"), await import("../scripts/reasons")];
-    expect(fs.readFileSync(TARGET, "utf8")).toBe(reasonsSource(readTable()));
+    const [fs, { TARGET, readTables, reasonsSource, titleAndNext }] = [await import("node:fs"), await import("../scripts/reasons")];
+    expect(fs.readFileSync(TARGET, "utf8")).toBe(reasonsSource(...readTables()));
     expect(titleAndNext("It broke. The old one stays.", "Try later.")).toEqual(["It broke", "The old one stays. Try later."]);
-    expect(() => reasonsSource('\t{"NEW_CODE", Details, somethingElse},\n')).toThrow("read 0 of 1 rows");
+    const [table, missing] = readTables();
+    expect(() => reasonsSource('\t{"NEW_CODE", Details, somethingElse},\n', missing)).toThrow("read 0 of 1 rows");
+    expect(() => reasonsSource(table, `${missing}\t{"a new thing", Computer, somethingElse},\n`)).toThrow(/read (\d+) of (?!\1)\d+ rows/);
   });
   it("have a version of our own only for the fixed titles", () => {
     expect(Object.keys(OWN_REASONS)).toEqual(["PERMISSION_DENIED", "POLICY_MANAGED", "AGENT_UNREACHABLE", "PROFILE_UNSUPPORTED", "STALE_REVISION", "NO_SAFE_EXIT", "DNS_UNAVAILABLE", "EXIT_MISMATCH", "VERIFIER_UNREACHABLE", "UPDATE_REJECTED", "RESTORE_CONFLICT", "STORAGE_FULL"]);
@@ -42,5 +44,18 @@ describe("texts", () => {
     expect(errorText({ reasonCode: "EXIT_MISMATCH", safeParams: { reason: "NOT_KNOWN_YET" } }, "en").next).toContain("NOT_KNOWN_YET");
     expect(errorText({ reasonCode: "INVALID_REQUEST", safeParams: { reason: "some text of a system", field: "label" } }, "en")).toEqual(reasonText("INVALID_REQUEST", "en"));
     expect(errorText({ reasonCode: "BUSY" }, "el")).toEqual(reasonText("BUSY", "el"));
+  });
+  it("say what a computer or an exit lacks", () => {
+    const refusal = { reasonCode: "PROFILE_UNSUPPORTED", safeParams: { missing: ["guard-before-network"] } } as const;
+    expect(errorText(refusal, "en")).toEqual({ title: reasonText("PROFILE_UNSUPPORTED", "en").title, next: "macOS cannot close the network before it opens, so there is no strict protection here. Choose a profile without strict protection." });
+    expect(errorText(refusal, "el").next).toContain("αυστηρή προστασία");
+    // Two accounts with the same sentence are one sentence.
+    expect(lackText(["cavevpn-dns-account", "_cavevpndns-account"], "en")).toBe(lackText(["cavevpn-dns-account"], "en"));
+    expect(lackText(["something-new"], "en")).toContain("something-new");
+    for (const [name, texts] of Object.entries(LACKING)) for (const text of [texts[0], texts[2]]) expect(text, name).not.toBe("");
+  });
+  it("never show text of a system that came in place of a name", () => {
+    const next = errorText({ reasonCode: "PROFILE_UNSUPPORTED", safeParams: { missing: ["open /etc/pf.conf: permission denied", 7, null] } }, "en").next;
+    expect(next).toBe(reasonText("PROFILE_UNSUPPORTED", "en").next);
   });
 });
