@@ -25,11 +25,13 @@ var commands = map[string]func(args []string) error{
 	"flow":     flow,
 	"arrivals": arrivals,
 	"lookup":   lookup,
+	"serve":    serve,
+	"reach":    reach,
 }
 
 func main() {
 	if len(os.Args) < 2 || commands[os.Args[1]] == nil {
-		fmt.Fprintln(os.Stderr, "usage: cvlab driver|keygen|watch|ask|traffic|flow|lookup|arrivals|inet|state|bench ...")
+		fmt.Fprintln(os.Stderr, "usage: cvlab driver|keygen|watch|ask|traffic|flow|lookup|serve|reach|arrivals|inet|state|bench ...")
 		os.Exit(2)
 	}
 	if err := commands[os.Args[1]](os.Args[2:]); err != nil {
