@@ -5,6 +5,8 @@ package nettest
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"net"
@@ -33,11 +35,16 @@ type Kernel struct {
 	outer  func() (nethelper.ExitIP, error)
 	begun  time.Time
 	events chan string
+	key    *ecdh.PrivateKey
 }
 
 // NewKernel is empty.
 func NewKernel() *Kernel {
-	return &Kernel{peers: map[string]netstate.Peer{}, seen: map[string]nethelper.PeerStatus{}, flows: map[netip.Addr]bool{}, fail: map[string]error{}, begun: time.Now(), events: make(chan string, 4)}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return &Kernel{key: key, peers: map[string]netstate.Peer{}, seen: map[string]nethelper.PeerStatus{}, flows: map[netip.Addr]bool{}, fail: map[string]error{}, begun: time.Now(), events: make(chan string, 4)}
 }
 
 // ErrBroken is a failure a test asked for.
@@ -199,7 +206,12 @@ func Key(n byte) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
-func (k *Kernel) TunnelKey() (string, error)                          { return Key(200), nil }
+// Private is the key of the simulated tunnel, for a test that opens a real one.
+func (k *Kernel) Private() []byte { return k.key.Bytes() }
+
+func (k *Kernel) TunnelKey() (string, error) {
+	return base64.StdEncoding.EncodeToString(k.key.PublicKey().Bytes()), nil
+}
 func (k *Kernel) NewExitKey(string) (string, error)                   { return Key(201), nil }
 func (k *Kernel) StoreExitKey(string, []byte, []byte) (string, error) { return Key(202), nil }
 func (k *Kernel) DropExitKey(string) error                            { return nil }
