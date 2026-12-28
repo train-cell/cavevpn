@@ -1,0 +1,30 @@
+[Unit]
+Description=Cave VPN network guard
+Documentation=https://github.com/train-cell/cavevpn
+DefaultDependencies=no
+# Before any network manager, and after the services that replace the whole
+# firewall when they start.
+Wants=network-pre.target
+Before=network-pre.target network.target shutdown.target
+After=local-fs.target systemd-modules-load.service nftables.service
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/cavevpn
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/cavevpn/cavevpn-guard
+# There is no ExecStop: stopping this unit must never open the network.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RuntimeDirectory=cavevpn-guard
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/run/cavevpn-guard
+
+[Install]
+WantedBy=sysinit.target

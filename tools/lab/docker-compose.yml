@@ -1,250 +1,120 @@
+# The disposable lab. Nothing here reaches the real network: every network is
+# internal, and the "Internet" consists of addresses reserved for documentation.
 name: cavevpn-lab
 
+x-node: &node
+  privileged: true
+  stop_grace_period: 2s
+  labels: {io.github.train-cell.cavevpn: "true"}
+  volumes:
+    - ./bin:/opt/cvlab:ro
+    - ./images:/opt/images:ro
+
+# These run no systemd, so a small init has to collect finished processes.
+x-infra: &infra
+  <<: *node
+  init: true
+  image: cvplt-infra
+  build: {context: images, target: infra}
+
+x-client: &client
+  <<: *node
+  cgroup: private
+  tmpfs: [/run, /run/lock, /tmp]
+  stop_signal: SIGRTMIN+3
+  depends_on: [isp]
+
+
 services:
-  verifier:
-    build: .
-    container_name: cvpn-verifier
-    hostname: cvpn-verifier
-    stop_grace_period: 1s
-    command: bash /lab/scripts/verifier.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    sysctls:
-      net.ipv6.conf.all.disable_ipv6: 0
-    volumes:
-      - labshared:/lab/shared
+  inet:
+    <<: *infra
+    container_name: cvplt-inet
+    command: /opt/images/inet.sh
     networks:
-      lab_inet:
-        ipv4_address: 10.77.99.10
-        ipv6_address: fd77:99::10
+      wan: {ipv4_address: 10.82.20.10, ipv6_address: "fd82:0:20::10"}
 
   isp:
-    build: .
-    container_name: cvpn-isp
-    hostname: cvpn-isp
-    stop_grace_period: 1s
-    command: bash /lab/scripts/isp.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    sysctls:
-      net.ipv4.ip_forward: 1
-      net.ipv6.conf.all.disable_ipv6: 0
-      net.ipv6.conf.all.forwarding: 1
-    volumes:
-      - labshared:/lab/shared
+    <<: *infra
+    container_name: cvplt-isp
+    command: /opt/images/isp.sh
     networks:
-      lab_lan:
-        ipv4_address: 10.77.10.254
-        ipv6_address: fd77:10::254
-      lab_wan:
-        ipv4_address: 10.77.20.254
-        ipv6_address: fd77:20::254
-      lab_inet:
-        ipv4_address: 10.77.99.254
-        ipv6_address: fd77:99::254
+      lan: {ipv4_address: 10.82.10.254, ipv6_address: "fd82:0:10::254"}
+      lan2: {ipv4_address: 10.82.11.254, ipv6_address: "fd82:0:11::254"}
+      wan: {ipv4_address: 10.82.20.254, ipv6_address: "fd82:0:20::254"}
 
   exit1:
-    build: .
-    container_name: cvpn-exit
-    hostname: cvpn-exit
-    stop_grace_period: 1s
-    command: bash /lab/scripts/exit.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    environment:
-      EXIT_NAME: exit1
-      EXIT_WAN_V4: 10.77.20.30
-      EXIT_WAN_V6: fd77:20::30
-      EXIT_INET_V4: 10.77.99.30
-      EXIT_INET_V6: fd77:99::30
-      EXIT_WG_V4: 10.77.200.1/24
-      EXIT_WG_V6: fd77:200::1/64
-      EXIT_WG_V4_IP: 10.77.200.1
-      EXIT_WG_V6_IP: fd77:200::1
-      EXIT_WG_V4_SUBNET: 10.77.200.0/24
-      EXIT_WG_V6_SUBNET: fd77:200::/64
-      CLIENT1_WG_V4: 10.77.200.2/32
-      CLIENT1_WG_V6: fd77:200::2/128
-      CLIENT2_WG_V4: 10.77.200.3/32
-      CLIENT2_WG_V6: fd77:200::3/128
-      GW_WG_V4: 10.77.200.10/32
-      GW_WG_V6: fd77:200::10/128
-      WG_PORT: "51820"
-    sysctls:
-      net.ipv4.ip_forward: 1
-      net.ipv6.conf.all.disable_ipv6: 0
-      net.ipv6.conf.all.forwarding: 1
-    volumes:
-      - labshared:/lab/shared
-    depends_on:
-      - verifier
-      - isp
+    <<: *infra
+    container_name: cvplt-exit1
+    command: /opt/images/exit.sh 1
     networks:
-      lab_wan:
-        ipv4_address: 10.77.20.30
-        ipv6_address: fd77:20::30
-      lab_inet:
-        ipv4_address: 10.77.99.30
-        ipv6_address: fd77:99::30
+      wan: {ipv4_address: 10.82.20.31, ipv6_address: "fd82:0:20::31"}
 
   exit2:
-    build: .
-    container_name: cvpn-exit2
-    hostname: cvpn-exit2
-    stop_grace_period: 1s
-    command: bash /lab/scripts/exit.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    environment:
-      EXIT_NAME: exit2
-      EXIT_WAN_V4: 10.77.20.40
-      EXIT_WAN_V6: fd77:20::40
-      EXIT_INET_V4: 10.77.99.40
-      EXIT_INET_V6: fd77:99::40
-      EXIT_WG_V4: 10.77.201.1/24
-      EXIT_WG_V6: fd77:201::1/64
-      EXIT_WG_V4_IP: 10.77.201.1
-      EXIT_WG_V6_IP: fd77:201::1
-      EXIT_WG_V4_SUBNET: 10.77.201.0/24
-      EXIT_WG_V6_SUBNET: fd77:201::/64
-      CLIENT1_WG_V4: 10.77.201.2/32
-      CLIENT1_WG_V6: fd77:201::2/128
-      CLIENT2_WG_V4: 10.77.201.3/32
-      CLIENT2_WG_V6: fd77:201::3/128
-      GW_WG_V4: 10.77.201.10/32
-      GW_WG_V6: fd77:201::10/128
-      WG_PORT: "51821"
-    sysctls:
-      net.ipv4.ip_forward: 1
-      net.ipv6.conf.all.disable_ipv6: 0
-      net.ipv6.conf.all.forwarding: 1
-    volumes:
-      - labshared:/lab/shared
-    depends_on:
-      - verifier
-      - isp
+    <<: *infra
+    container_name: cvplt-exit2
+    command: /opt/images/exit.sh 2
     networks:
-      lab_wan:
-        ipv4_address: 10.77.20.40
-        ipv6_address: fd77:20::40
-      lab_inet:
-        ipv4_address: 10.77.99.40
-        ipv6_address: fd77:99::40
+      wan: {ipv4_address: 10.82.20.32, ipv6_address: "fd82:0:20::32"}
 
-  gateway:
-    build: .
-    container_name: cvpn-gateway
-    hostname: cvpn-gateway
-    stop_grace_period: 1s
-    command: bash /lab/scripts/gateway.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    sysctls:
-      net.ipv4.ip_forward: 1
-      net.ipv6.conf.all.disable_ipv6: 0
-      net.ipv6.conf.all.forwarding: 1
-    volumes:
-      - labshared:/lab/shared
-    depends_on:
-      - isp
-      - exit1
-    networks:
-      lab_lan:
-        ipv4_address: 10.77.10.2
-        ipv6_address: fd77:10::2
-      lab_wan:
-        ipv4_address: 10.77.20.2
-        ipv6_address: fd77:20::2
+  # The cards keep fixed addresses, because the provider recognises the computer
+  # under test by them and has to do so across a restart.
 
-  client:
-    build: .
-    container_name: cvpn-client
-    hostname: cvpn-client
-    stop_grace_period: 1s
-    command: bash /lab/scripts/client.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    environment:
-      CLIENT_NAME: client1
-      CLIENT_WG_V4: 10.77.200.2/24
-      CLIENT_WG_V6: fd77:200::2/64
-      CLIENT_HOME_WG_V4: 10.77.100.2/24
-      CLIENT_HOME_WG_V6: fd77:100::2/64
-    sysctls:
-      net.ipv6.conf.all.disable_ipv6: 0
-    volumes:
-      - labshared:/lab/shared
-    depends_on:
-      - isp
-      - exit1
-      - exit2
-      - gateway
+  # systemd-networkd and systemd-resolved, like a server or a small desktop.
+  ubuntu:
+    <<: *client
+    image: cvplt-ubuntu
+    build: {context: images, target: ubuntu, additional_contexts: {native: ../../native/linux}}
+    container_name: cvplt-ubuntu
     networks:
-      lab_lan:
-        ipv4_address: 10.77.10.10
-        ipv6_address: fd77:10::10
+      lan: {interface_name: eth0, mac_address: "02:82:10:00:00:01"}
+      lan2: {interface_name: eth1, mac_address: "02:82:11:00:00:01"}
 
-  client2:
-    build: .
-    container_name: cvpn-client2
-    hostname: cvpn-client2
-    stop_grace_period: 1s
-    command: bash /lab/scripts/client.sh
-    privileged: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    environment:
-      CLIENT_NAME: client2
-      CLIENT_WG_V4: 10.77.200.3/24
-      CLIENT_WG_V6: fd77:200::3/64
-      CLIENT_HOME_WG_V4: 10.77.100.3/24
-      CLIENT_HOME_WG_V6: fd77:100::3/64
-    sysctls:
-      net.ipv6.conf.all.disable_ipv6: 0
-    volumes:
-      - labshared:/lab/shared
-    depends_on:
-      - isp
-      - exit1
-      - gateway
+  # NetworkManager and systemd-resolved, like the Ubuntu desktop.
+  ubuntu-nm:
+    <<: *client
+    image: cvplt-ubuntu-nm
+    build: {context: images, target: ubuntu-nm, additional_contexts: {native: ../../native/linux}}
+    container_name: cvplt-ubuntu-nm
     networks:
-      lab_lan:
-        ipv4_address: 10.77.10.11
-        ipv6_address: fd77:10::11
+      lan: {interface_name: eth0, mac_address: "02:82:10:00:00:02"}
+      lan2: {interface_name: eth1, mac_address: "02:82:11:00:00:02"}
+
+  # Neither: the adapter has to say what is missing.
+  ubuntu-bare:
+    <<: *client
+    image: cvplt-ubuntu-bare
+    build: {context: images, target: ubuntu-bare, additional_contexts: {native: ../../native/linux}}
+    container_name: cvplt-ubuntu-bare
+    networks:
+      lan: {interface_name: eth0, mac_address: "02:82:10:00:00:03"}
+      lan2: {interface_name: eth1, mac_address: "02:82:11:00:00:03"}
+
+  # NetworkManager, systemd-resolved and firewalld, like Fedora Workstation.
+  fedora:
+    <<: *client
+    image: cvplt-fedora
+    build: {context: images, target: fedora, additional_contexts: {native: ../../native/linux}}
+    container_name: cvplt-fedora
+    networks:
+      lan: {interface_name: eth0, mac_address: "02:82:10:00:00:04"}
+      lan2: {interface_name: eth1, mac_address: "02:82:11:00:00:04"}
 
 networks:
-  lab_lan:
+  lan:
+    name: cvplt-lan
+    internal: true
     enable_ipv6: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    ipam:
-      config:
-        - subnet: 10.77.10.0/24
-        - subnet: fd77:10::/64
-  lab_wan:
+    labels: {io.github.train-cell.cavevpn: "true"}
+    ipam: {config: [{subnet: 10.82.10.0/24}, {subnet: "fd82:0:10::/64"}]}
+  lan2:
+    name: cvplt-lan2
+    internal: true
     enable_ipv6: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    ipam:
-      config:
-        - subnet: 10.77.20.0/24
-        - subnet: fd77:20::/64
-  lab_inet:
+    labels: {io.github.train-cell.cavevpn: "true"}
+    ipam: {config: [{subnet: 10.82.11.0/24}, {subnet: "fd82:0:11::/64"}]}
+  wan:
+    name: cvplt-wan
+    internal: true
     enable_ipv6: true
-    labels:
-      io.github.train-cell.cavevpn: "true"
-    ipam:
-      config:
-        - subnet: 10.77.99.0/24
-        - subnet: fd77:99::/64
-
-volumes:
-  labshared:
-    labels:
-      io.github.train-cell.cavevpn: "true"
+    labels: {io.github.train-cell.cavevpn: "true"}
+    ipam: {config: [{subnet: 10.82.20.0/24}, {subnet: "fd82:0:20::/64"}]}

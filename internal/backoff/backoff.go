@@ -1,47 +1,31 @@
-// Package backoff implements BE-04 / P05-06 reconnect backoff (1, 2, 4, 8, 16,
-// 30s with <=20% deterministic jitter, max 6 retries), terminal non-retryable
-// error classification (permission denied, bad key, invalid config), and
-// suspend/resume recovery without silent exit switching.
+// Package backoff decides whether and when a failed connection is tried again.
 package backoff
 
-import (
-	"time"
-)
+import "time"
 
-var Schedule = []time.Duration{
-	1 * time.Second,
-	2 * time.Second,
-	4 * time.Second,
-	8 * time.Second,
-	16 * time.Second,
-	30 * time.Second,
+// Schedule is the wait after each failure in a row.
+var Schedule = []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
+
+// Trying again cannot help with these. A person has to change something, or
+// the network has to.
+var final = map[string]bool{
+	"PERMISSION_DENIED": true, "POLICY_MANAGED": true, "PROFILE_UNSUPPORTED": true, "NO_SAFE_EXIT": true,
+	"INVALID_REQUEST": true, "NOT_FOUND": true, "CONFLICT": true, "STORAGE_FULL": true, "NOT_IMPLEMENTED": true,
+	"EXIT_MISMATCH": true, "EXIT_IP_UNCONFIRMED": true, "EXIT_REMOVED": true, "RESTORE_CONFLICT": true,
+	"SECRET_STORE_LOCKED": true, "SECRET_MISSING": true, "UPDATE_REJECTED": true,
+	"DNS_PORT_IN_USE": true, "DNS_PROGRAM_MISSING": true, "DNS_PROVIDER_UNTRUSTED": true, "FILTER_NOT_WORKING": true,
 }
 
-const MaxRetries = 6
+// ShouldRetry reports whether waiting may help.
+func ShouldRetry(reason string) bool { return !final[reason] }
 
-// ShouldRetry returns false for terminal errors that must NEVER auto-retry (BE-04).
-func ShouldRetry(reasonCode string) bool {
-	switch reasonCode {
-	case "PERMISSION_DENIED", "POLICY_MANAGED", "PROFILE_UNSUPPORTED", "EXIT_MISMATCH", "UPDATE_REJECTED":
-		return false
-	default:
-		return true
-	}
-}
-
-// Delay returns the bounded delay for attempt (0..5) with up to +20% jitter
-// driven by deterministic jitterFrac in [0.0, 1.0]. Returns (0, false) after 6 failures.
-func Delay(attempt int, jitterFrac float64) (time.Duration, bool) {
-	if attempt < 0 || attempt >= MaxRetries {
+// Delay returns the wait after the given number of failures in a row, starting
+// with 1. jitter from 0 to 1 adds up to a fifth. After the last step it returns
+// false: from then on only a person or a network change starts a new attempt.
+func Delay(failures int, jitter float64) (time.Duration, bool) {
+	if failures < 1 || failures > len(Schedule) {
 		return 0, false
 	}
-	if jitterFrac < 0 {
-		jitterFrac = 0
-	}
-	if jitterFrac > 1 {
-		jitterFrac = 1
-	}
-	base := Schedule[attempt]
-	extra := time.Duration(float64(base) * 0.20 * jitterFrac)
-	return base + extra, true
+	d := Schedule[failures-1]
+	return d + time.Duration(float64(d)*0.2*min(max(jitter, 0), 1)), true
 }
