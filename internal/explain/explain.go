@@ -1,84 +1,64 @@
-// Package explain provides deterministic Greek and English explanations of
-// real VPN events (P11-04, Section 8, E11-06) plus an optional, disabled-by-
-// default local AI provider interface. Missing or failing AI NEVER affects VPN
-// operation or deterministic rule explanations, and NEVER sends data to cloud.
+// Package explain says in plain Greek and English what a reason code means and
+// what a person can do. The recovery program prints these texts, and the table
+// in docs/ipc.md is made from them, so an app can use the same words.
 package explain
 
-type Event struct {
-	Code    string
-	Leg     string
-	Missing string
+// Text is one explanation. Do is empty when there is nothing to do.
+type Text struct{ What, Do string }
+
+// Entry is one code in both languages.
+type Entry struct {
+	Code   string
+	Group  string
+	El, En Text
 }
 
-type Result struct {
-	Summary       string
-	AllowedAction string
-	Source        string // "deterministic-rules" | "local-ai"
-}
+// Groups in the order they are documented.
+const (
+	Refusals = "Errors"
+	States   = "Connection"
+	Checks   = "Checks"
+	Details  = "Details of an error"
+	Files    = "Import files"
+	Lists    = "Filter lists"
+	Names    = "Why a name opens or not"
+	Notes    = "Notes and warnings"
+)
 
-// LocalAIProvider is an optional local-only enhancer (disabled by default).
-type LocalAIProvider interface {
-	ExplainLocal(ev Event, lang string) (string, error)
-}
-
-var elSummary = map[string][2]string{
-	"PERMISSION_DENIED":    {"Δεν δόθηκε άδεια δικτύου από το λειτουργικό.", "Επανέλαβε ρητά αφού εγκρίνεις την άδεια."},
-	"POLICY_MANAGED":       {"Αυτή τη ρύθμιση ελέγχει ο διαχειριστής συστήματος.", "Προβολή μόνο για ανάγνωση."},
-	"AGENT_UNREACHABLE":    {"Δεν μπορώ να επιβεβαιώσω την τρέχουσα προστασία.", "Επανασύνδεση IPC ή χρήση τοπικής κονσόλας cavectl."},
-	"PROFILE_UNSUPPORTED":  {"Το προφίλ ζητά μη διαθέσιμη δυνατότητα.", "Έλεγξε τα ασύμβατα πεδία χωρίς αθόρυβη υποβάθμιση."},
-	"STALE_REVISION":       {"Η πολιτική άλλαξε όσο την επεξεργαζόσουν.", "Ανανέωση και νέα προεπισκόπηση."},
-	"NO_SAFE_EXIT":         {"Καμία έξοδος δεν καλύπτει το προφίλ.", "Επίλεξε άλλη εξουσιοδοτημένη έξοδο ή άλλαξε ρητά απαιτήσεις."},
-	"DNS_UNAVAILABLE":      {"Δεν επιβεβαιώθηκε το προστατευμένο DNS.", "Εκτέλεσε διαγνωστικό έλεγχο στον resolver."},
-	"EXIT_MISMATCH":        {"Η έξοδος διαφέρει από την αναμενόμενη.", "Κράτησε τον αποκλεισμό και επανέλεγξε την έξοδο."},
-	"VERIFIER_UNREACHABLE": {"Η δημόσια IP δεν επιβεβαιώθηκε πρόσφατα.", "Η σύνδεση μένει ενεργή όσο ισχύουν τα τοπικά τεκμήρια. Δοκίμασε ξανά."},
-	"UPDATE_REJECTED":      {"Η ενημέρωση δεν πέρασε τον έλεγχο υπογραφής/έκδοσης.", "Παραμένει η τρέχουσα έκδοση."},
-	"RESTORE_CONFLICT":     {"Το δίκτυο άλλαξε από άλλη υπηρεσία.", "Έλεγξε τις επηρεαζόμενες ρυθμίσεις και χρησιμοποίησε ανάκτηση."},
-	"STORAGE_FULL":         {"Δεν επαρκεί ο χώρος για ασφαλή εγγραφή journal.", "Διέγραψε προαιρετικό ιστορικό πριν από νέα αλλαγή."},
-	"BLOCKED":              {"Το Internet έχει διακοπεί για προστασία.", "Δοκίμασε επανασύνδεση ή άνοιξε τις οδηγίες ανάκτησης."},
-}
-
-var enSummary = map[string][2]string{
-	"PERMISSION_DENIED":    {"Network permission was denied by the OS.", "Retry explicitly after granting OS permission."},
-	"POLICY_MANAGED":       {"This setting is enforced by system policy.", "Read-only view."},
-	"AGENT_UNREACHABLE":    {"Cannot confirm current protection state.", "Reconnect IPC or use local cavectl recovery."},
-	"PROFILE_UNSUPPORTED":  {"Profile requests an unavailable capability.", "Review incompatible fields without silent downgrade."},
-	"STALE_REVISION":       {"Policy changed while editing.", "Refresh state and create a new preview."},
-	"NO_SAFE_EXIT":         {"No authorized exit satisfies this profile.", "Pick another exit or explicitly change requirements."},
-	"DNS_UNAVAILABLE":      {"Protected DNS could not be confirmed.", "Run resolver diagnostics."},
-	"EXIT_MISMATCH":        {"Observed exit differs from expected address.", "Keep strict block active and re-verify exit."},
-	"VERIFIER_UNREACHABLE": {"Public IP was not recently confirmed.", "Connection remains active while local proofs hold. Retry probe."},
-	"UPDATE_REJECTED":      {"Update failed signature or version verification.", "Current installed version remains active."},
-	"RESTORE_CONFLICT":     {"Network settings were changed by another service.", "Inspect affected settings and run recovery."},
-	"STORAGE_FULL":         {"Insufficient storage for safe journal persistence.", "Clear optional history before applying changes."},
-	"BLOCKED":              {"Internet traffic is blocked for protection.", "Retry connection or open recovery instructions."},
-}
-
-// Explain always produces a complete deterministic explanation; optional local
-// AI runs ONLY if aiEnabled==true && ai!=nil, and any AI failure falls back
-// transparently to deterministic rules (E11-06).
-func Explain(e Event, lang string, aiEnabled bool, ai LocalAIProvider) Result {
-	table := elSummary
-	missingPrefix := " Λείπει: "
-	if lang == "en" {
-		table = enSummary
-		missingPrefix = " Missing: "
+// Lang picks a language from a locale such as el_GR.UTF-8. Everything that is
+// not Greek reads English.
+func Lang(locale string) string {
+	if len(locale) >= 2 && (locale[0] == 'e' || locale[0] == 'E') && (locale[1] == 'l' || locale[1] == 'L') && (len(locale) == 2 || locale[2] == '_' || locale[2] == '-' || locale[2] == '.') {
+		return "el"
 	}
-	pair, ok := table[e.Code]
-	if !ok {
-		if lang == "en" {
-			pair = [2]string{"Unknown event.", "Inspect diagnostics."}
-		} else {
-			pair = [2]string{"Άγνωστο συμβάν.", "Έλεγξε τα διαγνωστικά."}
+	return "en"
+}
+
+// For returns the text for a code. An unknown code gets a general one that
+// names the code, because that is what somebody can search for.
+func For(code, lang string) Text {
+	if e, ok := index[code]; ok {
+		if lang == "el" {
+			return e.El
 		}
+		return e.En
 	}
-	summary := pair[0]
-	if e.Missing != "" {
-		summary += missingPrefix + e.Missing + "."
+	if lang == "el" {
+		return Text{"Άγνωστη αιτία: " + code + ".", "Άνοιξε τα διαγνωστικά."}
 	}
-	if aiEnabled && ai != nil {
-		if txt, err := ai.ExplainLocal(e, lang); err == nil && txt != "" {
-			return Result{Summary: txt, AllowedAction: pair[1], Source: "local-ai"}
-		}
-	}
-	return Result{Summary: summary, AllowedAction: pair[1], Source: "deterministic-rules"}
+	return Text{"Unknown reason: " + code + ".", "Open diagnostics."}
 }
+
+// Has reports whether a code has a text of its own.
+func Has(code string) bool { _, ok := index[code]; return ok }
+
+// All returns every entry in the order of the documentation.
+func All() []Entry { return table }
+
+var index = func() map[string]Entry {
+	m := make(map[string]Entry, len(table))
+	for _, e := range table {
+		m[e.Code] = e
+	}
+	return m
+}()

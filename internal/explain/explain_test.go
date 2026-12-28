@@ -1,24 +1,116 @@
 package explain
 
 import (
-	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 )
 
-type brokenAI struct{}
-
-func (brokenAI) ExplainLocal(Event, string) (string, error) {
-	return "", errors.New("local model missing")
+func TestTexts(t *testing.T) {
+	seen := map[string]bool{}
+	for _, e := range All() {
+		if seen[e.Code] {
+			t.Errorf("%s is there twice", e.Code)
+		}
+		seen[e.Code] = true
+		if (e.El.Do == "") != (e.En.Do == "") {
+			t.Errorf("%s: only one language says what to do", e.Code)
+		}
+		for lang, s := range map[string]string{"el": e.El.What, "en": e.En.What, "el do": e.El.Do, "en do": e.En.Do} {
+			if s == "" && strings.HasSuffix(lang, "do") {
+				continue
+			}
+			if !strings.HasSuffix(s, ".") || strings.ContainsAny(s, "—–!|") || strings.TrimSpace(s) != s {
+				t.Errorf("%s %s: %q", e.Code, lang, s)
+			}
+			if greek := strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Greek, r) }); greek != strings.HasPrefix(lang, "el") {
+				t.Errorf("%s %s is in the wrong language: %q", e.Code, lang, s)
+			}
+		}
+	}
+	if x := For("SOMETHING_NEW", "en"); !strings.Contains(x.What, "SOMETHING_NEW") {
+		t.Errorf("%+v", x)
+	}
 }
 
-func TestE11_06DeterministicRulesWorkWhenOptionalLocalAIMissingOrFails(t *testing.T) {
-	rEl := Explain(Event{Code: "DNS_UNAVAILABLE", Missing: "DoT upstream"}, "el", false, nil)
-	if rEl.Source != "deterministic-rules" || !strings.Contains(rEl.Summary, "DNS") || !strings.Contains(rEl.Summary, "DoT upstream") {
-		t.Fatalf("unexpected el explain: %+v", rEl)
+func TestLang(t *testing.T) {
+	for locale, want := range map[string]string{"el_GR.UTF-8": "el", "el": "el", "EL-gr": "el", "en_US": "en", "": "en", "C": "en", "elx": "en"} {
+		if got := Lang(locale); got != want {
+			t.Errorf("%q reads %s", locale, got)
+		}
 	}
-	rEn := Explain(Event{Code: "VERIFIER_UNREACHABLE"}, "en", true, brokenAI{})
-	if rEn.Source != "deterministic-rules" || !strings.Contains(rEn.Summary, "Public IP") {
-		t.Fatalf("broken AI must fall back cleanly to deterministic rules: %+v", rEn)
+}
+
+// Codes that are not reasons: states, stages, modes and marks of files.
+var other = regexp.MustCompile(`^(OFF|LOCAL_FILTERS?|PAUSED|RECOVERING|DISCONNECTING|CONNECTING|CHECKING|HOME_ACTIVE|EXIT_ACTIVE|DEGRADED|BLOCKED|ERROR|DIRECT|HOME_GATEWAY|GATEWAY_EXIT|PREFLIGHT|PREPARING|GUARDED|TUNNELING|VERIFYING|COMMITTING|CANCELLED|CVE1|MIT|DNS|X)$`)
+
+// Every code the engine and its parts can send has a text.
+func TestNoCodeWithoutText(t *testing.T) {
+	code, n := regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)"`), 0
+	for _, dir := range []string{"engine", "filters", "exits", "wgconf", "resolver"} {
+		files, _ := filepath.Glob("../" + dir + "/*.go")
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range code.FindAllStringSubmatch(string(b), -1) {
+				if len(m[1]) > 1 && !other.MatchString(m[1]) {
+					n++
+					if !Has(m[1]) {
+						t.Errorf("%s in %s has no text", m[1], filepath.Base(f))
+					}
+				}
+			}
+		}
+	}
+	if n < 150 {
+		t.Errorf("only %d codes found", n)
+	}
+}
+
+const begin, end = "<!-- reason codes: begin -->\n", "<!-- reason codes: end -->"
+
+func documented() string {
+	var b strings.Builder
+	group := ""
+	for _, e := range All() {
+		if e.Group != group {
+			group = e.Group
+			b.WriteString("\n### " + group + "\n\n| Code | Ελληνικά | English |\n|---|---|---|\n")
+		}
+		b.WriteString("| `" + e.Code + "` | " + strings.TrimSpace(e.El.What+" "+e.El.Do) + " | " + strings.TrimSpace(e.En.What+" "+e.En.Do) + " |\n")
+	}
+	return b.String() + "\n"
+}
+
+// The table in the documentation is this table. To write it again:
+// CAVEVPN_WRITE_DOCS=1 go test ./internal/explain
+func TestDocumentation(t *testing.T) {
+	const path = "../../docs/ipc.md"
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, rest, ok := strings.Cut(string(b), begin)
+	_, foot, ok2 := strings.Cut(rest, end)
+	if !ok || !ok2 {
+		t.Fatal("docs/ipc.md has no place for the reason codes")
+	}
+	want := head + begin + documented() + end + foot
+	if string(b) == want {
+		return
+	}
+	if os.Getenv("CAVEVPN_WRITE_DOCS") == "" {
+		t.Fatal("docs/ipc.md has other reason codes than the program")
+	}
+	if err := os.WriteFile(path, []byte(want), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
