@@ -25,8 +25,9 @@ func TestStrangersAreTurnedAway(t *testing.T) {
 		if err == nil {
 			t.Error("a stranger got an answer")
 		}
-		if a := w.app("0"); a.snap().State != "OFF" {
-			t.Error("the administrator got no answer")
+		// Right after the start the agent may still be looking at what was left.
+		if s := w.app("0").snap().State; s != "OFF" && s != "RECOVERING" {
+			t.Errorf("the administrator is told %q", s)
 		}
 	})
 }
@@ -644,7 +645,13 @@ func TestPreferences(t *testing.T) {
 func TestWhichResolverRuns(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
-		for want, p := range map[string]resolver.Program{`{"origin":"bundled","version":"1.26.3"}`: {Bundled: true, Version: "1.26.3"}, `{"origin":"system","version":"1.19.2"}`: {Version: "1.19.2"}, `null`: {}} {
+		for want, p := range map[string]resolver.Program{
+			`{"origin":"bundled","state":"ready","version":"1.26.3"}`: {State: resolver.ProgramReady, Bundled: true, Version: "1.26.3"},
+			`{"origin":"system","state":"ready","version":"1.19.2"}`:  {State: resolver.ProgramReady, Version: "1.19.2"},
+			`{"origin":"bundled","state":"checking","version":null}`:  {State: resolver.ProgramChecking, Bundled: true},
+			`{"origin":"system","state":"broken","version":null}`:     {State: resolver.ProgramBroken},
+			`null`: {State: resolver.ProgramMissing},
+		} {
 			w.dns.set(func(d *fakeDNS) { d.program = p })
 			if got, _ := json.Marshal(a.ask("service.status", set{})["service"].(map[string]any)["resolverProgram"]); string(got) != want {
 				t.Errorf("got %s instead of %s", got, want)
