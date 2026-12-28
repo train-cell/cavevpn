@@ -618,6 +618,7 @@ def combined_protection(w: World) -> None:
     was = size()
     time.sleep(1)
     check(size() > was and w.c2.m.ok("pgrep -x curl"), "a download on the other path went on all the time")
+    calm(w.c2.m)
     calm(c.m)
 
 
