@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stands for every program in install_test.go. It notes its call and then does
-# what the file beside it says.
-echo "${0##*/} $*" >> "$CALLS"
-. "$0.then"
+# Stands for every program of a pretended Mac. It is called through a link, and
+# the file beside the link says what to do. A real Mac looks at every new
+# program before it starts it for the first time, which can take half a minute.
+. "$0.does"

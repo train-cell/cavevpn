@@ -234,6 +234,16 @@ func ipnet(p netip.Prefix) *net.IPNet {
 	return &net.IPNet{IP: p.Addr().AsSlice(), Mask: net.CIDRMask(p.Bits(), p.Addr().BitLen())}
 }
 
+func prefixOf(n *net.IPNet) (netip.Prefix, bool) {
+	if n == nil {
+		return netip.Prefix{}, false
+	}
+	a, ok := netip.AddrFromSlice(n.IP)
+	ones, bits := n.Mask.Size()
+	a = a.Unmap()
+	return netip.PrefixFrom(a, ones), ok && bits == a.BitLen()
+}
+
 func (a *Adapter) wireguard() (*wgctrl.Client, error) {
 	a.wgOnce.Do(func() { a.wg, a.wgErr = wgctrl.New() })
 	return a.wg, a.wgErr

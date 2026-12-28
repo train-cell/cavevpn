@@ -30,6 +30,7 @@ const (
 	chainLeaving = "leaving"
 	chainArrives = "arriving"
 	chainAnswers = "answering"
+	chainNames   = "asking"
 	setPrefix    = "lease_"
 	// rulePrefix starts the comment of every rule we write, so that a rule
 	// somebody added to our table can be told apart.
@@ -48,6 +49,8 @@ type guardOptions struct {
 	Accounts map[policy.Account]uint32
 	// Hold leaves out everything that lets an older flow continue.
 	Hold bool
+	// Inside are the links that end within this computer.
+	Inside []insideNet
 }
 
 // liveGuard is what the kernel has right now.
@@ -118,14 +121,13 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 		b.add("tunnel-address", append(e, drop(policy.CounterGuard)...)...)
 	}
 	for _, r := range g.Rules {
+		if r.Link == policy.LinkInside {
+			b.inside(r, o)
+			continue
+		}
 		b.rule(r)
 	}
 	if g.Block {
-		if !o.Hold && len(g.Protect) > 0 {
-			e := ifname(expr.MetaKeyIIFNAME, tunnelLink, true)
-			e = append(e, tracked(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED)...)
-			b.add("container-replies", append(e, &expr.Verdict{Kind: expr.VerdictAccept})...)
-		}
 		b.add("default", drop(policy.CounterGuard)...)
 	}
 
@@ -160,6 +162,13 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 		b.chain = c.AddChain(&nftables.Chain{Name: chainAnswers, Table: t, Type: nftables.ChainTypeFilter,
 			Hooknum: nftables.ChainHookPrerouting, Priority: prio, Policy: &accept})
 		b.answers()
+	}
+	if len(g.Names) > 0 && len(o.Inside) > 0 {
+		// Before the rules of a container engine. The first translation counts.
+		prio := *nftables.ChainPriorityNATDest - 10
+		b.chain = c.AddChain(&nftables.Chain{Name: chainNames, Table: t, Type: nftables.ChainTypeNAT,
+			Hooknum: nftables.ChainHookPrerouting, Priority: &prio})
+		b.names(g.Names, o.Inside)
 	}
 	if b.err != nil {
 		return liveGuard{}, b.err
@@ -219,7 +228,7 @@ func clearGuard() error {
 		if err != nil {
 			return err
 		}
-		kept := ch.Name != chainLeaving && ch.Name != chainArrives && ch.Name != chainAnswers
+		kept := ch.Name != chainLeaving && ch.Name != chainArrives && ch.Name != chainAnswers && ch.Name != chainNames
 		for _, r := range rules {
 			if name, ok := userdata.GetString(r.UserData, userdata.TypeComment); ok && strings.HasPrefix(name, rulePrefix) {
 				if err := c.DelRule(r); err != nil {
@@ -302,6 +311,49 @@ func (b *builder) answers() {
 	b.add("unasked", append(from, drop(policy.CounterArrival)...)...)
 }
 
+// names sends questions from containers to the chosen resolver. One to this
+// computer or to another container stays what it is, and so does one that
+// already goes to the right place.
+func (b *builder) names(servers []netip.Addr, nets []insideNet) {
+	accept := &expr.Verdict{Kind: expr.VerdictAccept}
+	b.add("names-here", &expr.Fib{Register: 1, FlagDADDR: true, ResultADDRTYPE: true},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(unix.RTN_LOCAL)}, accept)
+	keep := []netip.Prefix{}
+	for _, s := range servers {
+		keep = append(keep, netip.PrefixFrom(s, s.BitLen()))
+	}
+	for _, n := range nets {
+		for _, r := range n.routes {
+			keep = append(keep, r.to)
+		}
+	}
+	for _, p := range keep {
+		b.add("names-here", slices.Concat(family(p.Addr()), address(p.Addr(), false, p.Bits()), []expr.Any{accept})...)
+	}
+	seen := map[bool]bool{}
+	for _, s := range servers {
+		if seen[s.Is6()] {
+			continue // the first of each family
+		}
+		seen[s.Is6()] = true
+		to := &expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1}
+		if s.Is6() {
+			to.Family = unix.NFPROTO_IPV6
+		}
+		for _, n := range nets {
+			for _, proto := range []string{"udp", "tcp"} {
+				b.add("names", slices.Concat(linkNumber(expr.MetaKeyIIF, n.index), family(s), l4proto(proto), port(2, 53),
+					[]expr.Any{&expr.Immediate{Register: 1, Data: s.AsSlice()}, to})...)
+			}
+		}
+	}
+}
+
+func linkNumber(key expr.MetaKey, index int) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: key, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(uint32(index))}}
+}
+
 // tracked matches when the kernel has the packet's connection in one of states.
 func tracked(states uint32) []expr.Any {
 	return []expr.Any{
@@ -316,6 +368,18 @@ func icmpType(t uint8) []expr.Any {
 	return []expr.Any{
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{t}},
+	}
+}
+
+// inside names links by their number. A name can be given to another link, a
+// number is not used twice.
+func (b *builder) inside(r policy.Rule, o guardOptions) {
+	for _, n := range o.Inside {
+		to := linkNumber(expr.MetaKeyOIF, n.index)
+		if o.Hold { // what an unchecked exit sends waits like everything else
+			to = append(to, ifname(expr.MetaKeyIIFNAME, tunnelLink, false)...)
+		}
+		b.add(r.Name, append(to, &expr.Verdict{Kind: expr.VerdictAccept})...)
 	}
 }
 
@@ -357,6 +421,10 @@ func (b *builder) sentBy(r policy.Rule, sender []expr.Any) {
 				e = append(e, ifname(expr.MetaKeyOIFNAME, "lo", true)...)
 			case policy.LinkTunnel:
 				e = append(e, ifname(expr.MetaKeyOIFNAME, tunnelLink, true)...)
+			case policy.LinkOutside:
+			default:
+				b.err = errors.New("a rule for an unknown kind of link") // it would match every one
+				return
 			}
 			e = append(e, sender...)
 			if r.Transport {
