@@ -378,6 +378,22 @@ func TestOneFamilyIsEnough(t *testing.T) {
 	}
 }
 
+// The first start of a new program can be slow, and that is no failure.
+func TestSlowFirstStart(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	slow := filepath.Join(needLab(t), "slow-unbound")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nsleep 4\nexec /usr/sbin/unbound \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := service(t, p, func(o *Options) { o.Unbound = slow })
+	if err := s.Start(short(t, 20*time.Second), p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(short(t, 5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPortInUseChangesNothing(t *testing.T) {
 	p := startProvider(t, "dns.provider.test")
 	other, err := net.ListenPacket("udp", "127.0.0.1:53")

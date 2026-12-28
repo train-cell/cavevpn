@@ -132,6 +132,8 @@ def a_restart_stays_closed(line):
 def a_dead_exit_is_noticed(line):
     protected()
     line.reset(1)
+    # Otherwise the exit comes back without its IPv6 address.
+    lab.sh(lab.EXITS[1], "sysctl -qw net.ipv6.conf.wg0.keep_addr_on_down=1")
     lab.sh(lab.EXITS[1], "ip link set wg0 down")
     began = time.monotonic()
     try:
