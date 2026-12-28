@@ -319,6 +319,10 @@ export interface ServiceStatus {
   resolver: "running" | "stopped" | "port-in-use" | "missing";
   secretStore: "ready" | "locked" | "unavailable";
   storage: "ok" | "full" | "read-only";
+  resolverProgram: {
+    origin: "bundled" | "system";
+    version: string;
+  } | null;
 }
 
 export interface Snapshot {
