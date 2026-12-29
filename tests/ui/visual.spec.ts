@@ -16,6 +16,12 @@ const ready = async (cave: Cave, view: string): Promise<void> => {
   await expect(cave.page.locator("main .cv-skeleton")).toHaveCount(0);
 };
 
+const both = async (cave: Cave, name: string, look: string): Promise<void> => {
+  await expect(cave.status).toBeVisible();
+  await cave.picture(cave.status, `status-${name}-${look}`);
+  await cave.picture(cave.panel, `panel-${name}-${look}`);
+};
+
 for (const { theme, lang } of LOOKS) {
   const look = `${theme}-${lang}`;
 
@@ -30,9 +36,28 @@ for (const { theme, lang } of LOOKS) {
     // The head and the panel of every state. The map behind them has its own pictures.
     for (const state of STATES) {
       await cave.open({ scene: state, theme, lang });
-      await expect(cave.status).toBeVisible();
-      await cave.picture(cave.panel, `panel-${state.toLowerCase().replace("_", "-")}-${look}`);
+      await both(cave, state.toLowerCase().replace("_", "-"), look);
     }
+  });
+
+  test(`moments that must not look protected ${look}`, async ({ cave }) => {
+    const moments = {
+      restart: { scene: "restart" },
+      tampered: { scene: "tampered" },
+      quiet: { scene: "quiet" },
+      "last-known": { scene: "last-known" },
+      unreachable: { scene: "EXIT_ACTIVE", link: "unreachable" },
+      denied: { scene: "EXIT_ACTIVE", link: "denied" },
+    };
+    for (const [name, query] of Object.entries(moments)) {
+      await cave.open({ ...query, theme, lang }, "settings");
+      await cave.page.locator(".rail button").first().click();
+      await both(cave, name, look);
+    }
+    await cave.open({ platform: "macos-arm64", theme, lang });
+    await cave.panel.locator(".panel__pick").click();
+    await cave.panel.getByRole("menuitemradio", { name: /Συνδυασμένη/ }).click();
+    await both(cave, "no-strict", look);
   });
 }
 
@@ -45,6 +70,11 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
       await cave.picture(cave.page, `${view}-${look}`);
     });
   }
+  test(`rules of another network ${look}`, async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", theme, lang, moved: true }, "firewall");
+    await ready(cave, "firewall");
+    await cave.picture(cave.page, `firewall-moved-${look}`);
+  });
   for (const [name, width, height] of [["medium", 1100, 732], ["small", 880, 632]] as const) {
     test(`main window ${name} ${look}`, async ({ cave }) => {
       await cave.page.setViewportSize({ width, height });
@@ -79,6 +109,9 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await cave.open({ onboarding: true, theme, lang });
     await expect(cave.page.locator("h1")).toBeVisible();
     await cave.picture(cave.page, `welcome-${look}`);
+    await cave.open({ onboarding: true, link: "denied", theme, lang });
+    await expect(cave.page.locator(".access")).toBeVisible();
+    await cave.picture(cave.page, `welcome-denied-${look}`);
   });
 }
 

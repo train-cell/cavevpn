@@ -5,10 +5,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
+- A new interface in Greek and English, in dark, light and high contrast colours. The main window says in words and signs what is protected right now, and it shows nothing green that the service has not confirmed. When the service does not answer, it says that it cannot confirm the protection.
+- Connecting to the last or preferred exit takes one press from the start of the app. Choosing another exit first shows both, the active one and the chosen one.
+- A globe with 250 countries and territories and 5,508 cities that works without the Internet, with a flat map and a list that offer the same. Places are found in Greek and English, with or without accents. It draws only when something changes.
+- Pages for profiles, filters, firewall, devices and gateway, measurements, recovery, settings and help. A change of protection shows its effect before it is applied and goes back by itself when nobody confirms it.
+- Joining a home gateway and managing its devices from the app. The gateway asks for the password again before a critical action, and the app never stores it.
+- Everything works by keyboard and screen reader, at 400% zoom, with reduced motion and with the colours of the system.
+- A demo build that plays every state without touching the network. It always says that it is a simulation, and its code cannot get into a release.
+- A benchmark that measures any build of the interface from the outside, and a budget that fails when starting, searching, dragging, resting or memory get worse.
+- Strict and combined protection are offered only on a computer that can keep them. Elsewhere the app says why, also before connecting with a profile that asks for them, and never chooses something weaker by itself.
 - Libraries for WireGuard profile parsing, policy rendering, DNS rules, SQLite storage, recovery journal and gateway enrollment, with unit tests.
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
-- Offline globe with bundled Natural Earth data, in Greek and English.
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
 - macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has not been tested on a real Mac yet.
@@ -29,28 +38,61 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.
 - Updates that are signed, installed next to the running version and taken back when they do not work. They stay off until the project has a signing key.
 - Third-party notices now carry the full licence texts and copyright lines, read from the locked sources. A check fails when a dependency brings a licence that is not allowed, and another one searches the finished packages for build tools that must stay behind.
-
+- Home gateway for Ubuntu and Debian. Each group of devices gets a path of its own, through the house or through an exit, with its own name service and filters. A path that fails stays closed and never falls back to the house. Installing the package changes nothing on the network of the machine.
+- Your own exit server from the same package. The app shows the command, both sides compare a fingerprint, and the private key never leaves your computer.
+- `cavectl` in Greek and English for both roles. Setup shows every change first and goes back by itself when it is not confirmed from a new SSH connection. `cavectl doctor` works without a network and says what to do.
+- Devices join a gateway only after both sides compared their codes. A revoked key stops at once and is not accepted again.
+- Join and manage a gateway from the app, over your own SSH. Tried on Linux, not yet on macOS. On Windows the app cannot open the panel.
+- The name service of a gateway runs under an AppArmor profile of its own, and `cavectl doctor` says when the profile is missing.
+- Guides for a gateway and an exit server, in Greek and English.
 - Admin panel of the gateway in Greek and English: where each group goes out, devices and invitations, paths and exits, filters and exceptions, local access, activity, settings and backups. Every change shows its effect first and waits for a confirmation with the gateway's own countdown. It works by keyboard and screen reader, in light, dark and high contrast colours.
+- Linux: one package for Ubuntu and Debian and one for Fedora, with the app, its service, the guard and the resolver. An update keeps the connection, and a removal gives the network back first, or stops and says why.
 - Linux: a resolver of our own, Unbound 1.26.3 with OpenSSL 3.5.10, built from Debian's sources. The packages do not touch the DNS service of the system. Its security updates come with Cave VPN.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 
 ### Changed
+- Approving, revoking and moving a device ask the kernel for its connections once for each way out instead of twice, and for all ways out at the same time.
+- The admin panel of a gateway stays open when one of its pages cannot be loaded, for example right after an update, and shows that page as soon as it can.
 - The project is now called Cave VPN.
 - An exit that carries only one address family no longer looks as if it carried both. The check names the family that has not answered yet.
 - An exit with two DNS servers works when one of them is silent.
 - An exit that stops answering is noticed after about 15 seconds instead of up to a minute. This adds no traffic, and an idle tunnel is left alone.
 - Local filters start in about half a second also where IPv6 leads nowhere.
+- A profile that is changed during a pause applies when the pause ends, also after a restart. Before, the pause ended with the old profile, so "strict" was shown and not in force.
+- When a change is not confirmed in time and the connection is lost meanwhile, the connection goes back to the old profile too, not only the stored settings.
+- An exit, a blocked name or an exception that you remove is gone from the copies of the database too, not only from the database. The administrative record is never copied.
+- Behind an exit, a DNS provider with a wrong certificate is named as such. Before, the guard stopped the question that tells the reasons apart, and the app said that the provider does not answer.
+- While the connection is tried again, the exact reason stays visible next to the general one. It is forgotten when you choose another exit.
+- With strict protection, an exit that is known by its name and does not answer is no longer called a missing network after the first attempt.
+- "Check again" starts the next attempt at once when the connection is waiting for it.
+- Names work again at once when a DNS provider with false signatures is replaced by the true one, or when the clock of the computer is right again. Before, they were refused for up to a minute more.
+- Local filters notice at every check when the DNS provider is gone. Before, the resolver could conclude the answer from earlier ones, and the check passed.
+- "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
+- Linux: a device you allow on the local network is reachable at once. Before, it only was after the next connection.
+- A rule for the local network counts only on the network it was given for, because the same address belongs to another device elsewhere. Rules from before name no network, so they open nothing any more. The list says so, and you can add them again.
+- When an exit is refused or a change is taken back, the end is told only after the state and the settings are right again. Before, a window could show the refused exit for a moment, or its next request was turned away as outdated.
+- Disconnecting while the record for the recovery is damaged no longer shows "disconnecting" for ever.
+- The list of rules follows at once when the computer changes network, also with the VPN off. Before, a rule from home was still shown as in force elsewhere until you opened the window again.
+- Access to the local network can be taken back at any time and ends at once, also while the connection is stopped or being made. It needs no new connection. What was open at home is closed on another network, with or without a connection.
+- In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
 - macOS and Windows: a trusted network is recognised also when its router answers late. Neither system announces that answer, so the service looks again.
 - macOS: the service no longer takes the answers to its own questions about routes for changes of the network, which kept it busy without end.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
+- Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 
 ### Security
+- The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.
+- Restoring a backup names the devices the gateway does not know and lets them in only when you say so. Before, somebody who could change the file could add a device of their own. For scripts there is `--accept-unknown-devices`.
+- Password guesses that reach a gateway at the same moment count one by one. Before, all of them were tried before the first wait.
+- The package of the gateway now names the desktop app's package correctly as one it cannot share a machine with.
 - An exit can no longer open a connection to this computer. Before, it reached every program that listens on all addresses, such as a development server or a shared folder, also when the local network could not. This holds in every profile, for IPv4 and IPv6, and covers containers, virtual machines and the local network behind the computer. Answers still come in, and so do the messages that find the right packet size.
 - Windows: the setup copies the programs to the program folder of Windows and the service runs only from there. Before, a service with every right ran from the folder it was unpacked in, where any program of the person could exchange it.
 
 ### Removed
+- `install-gateway.sh` and `install-exit.sh`. `cavectl setup` and `cavectl exit init` replace them.
+- The first interface, whose states, exits and measurements were fixed examples.
 - `cavevpn-linux-agent` and the old adapters, which ran `wg`, `ip`, `nft`, `pfctl` and a Windows helper as separate programs.
 - The Windows helper that reported a guard without adding a single filter.

@@ -1,877 +1,1536 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "checkedAt": "2026-12-28",
-  "source": "PLAN.md section 17",
-  "competitors": [
+  "services": [
     {
-      "index": 1,
       "id": "F-GLOBE-SEARCH",
       "source": "NordVPN",
       "url": "https://nordvpn.com/features/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR local; third-party exit server cost if remote country needed",
-      "privacy_impact": "Zero remote map tiles or geocoding calls",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Offline globe with a search in Greek and English. A choice shows a preview and connects only after a second press.",
+        "el": "Υδρόγειος χωρίς Internet, με αναζήτηση σε ελληνικά και αγγλικά. Η επιλογή δείχνει προεπισκόπηση και συνδέει μόνο με δεύτερο πάτημα."
+      },
+      "limit": {
+        "en": "A gateway at home and one exit are not the same as two exits in two places.",
+        "el": "Μια πύλη στο σπίτι και μία έξοδος δεν ισοδυναμούν με δύο εξόδους σε δύο τόπους."
+      },
+      "privacy": {
+        "en": "No map tiles and no place names are asked from anybody.",
+        "el": "Κανένας δεν ερωτάται για εικόνες χάρτη ή ονόματα τόπων."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M3",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T13",
         "T14",
-        "E03-01",
-        "E03-04"
+        "E03"
       ],
-      "stage": "M3",
-      "status": "verified",
-      "known_deviation": "Home gateway + one external exit is not equivalent to two independent remote hops"
+      "proof": [
+        "tests/ui/places.spec.ts::finds places in Greek and English, with and without accents",
+        "tests/ui/globe.spec.ts::a click on an exit selects it and does not connect",
+        "tests/ui/globe.spec.ts::a computer without 3D graphics gets the flat map and every place"
+      ]
     },
     {
-      "index": 2,
       "id": "F-ONECLICK-AUTO",
       "source": "McAfee Secure VPN",
       "url": "https://www.mcafee.com/en-us/vpn.html",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "No vendor account or telemetry",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "One button for every day. Connecting by itself is a rule that you switch on.",
+        "el": "Ένα κουμπί για κάθε μέρα. Η αυτόματη σύνδεση είναι κανόνας που ανοίγεις εσύ."
+      },
+      "limit": {
+        "en": "The permanent block of the operating system is a setting of its own and is not switched on by the app.",
+        "el": "Ο μόνιμος αποκλεισμός του λειτουργικού είναι χωριστή ρύθμιση και δεν ανοίγει από την εφαρμογή."
+      },
+      "privacy": {
+        "en": "No account and no server of ours.",
+        "el": "Χωρίς λογαριασμό και χωρίς δικό μας server."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T18",
         "E11-03"
       ],
-      "stage": "M5",
-      "status": "verified",
-      "known_deviation": "Auto-connect requires explicit consent; OS lockdown is a separate control"
+      "proof": [
+        "tests/ui/connection.spec.ts::one press from the start connects to the chosen exit",
+        "internal/engine/enginetest/policy_test.go::TestConnectByItself",
+        "tools/lab-engine/agent_lab.py::wifi_without_a_name"
+      ]
     },
     {
-      "index": 3,
       "id": "F-PAUSE-PREVIEW",
       "source": "Surfshark",
       "url": "https://surfshark.com/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "No silent relaxation of strict mode",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A pause has a length, says what it opens and never looks protected. The way of the traffic is shown before connecting.",
+        "el": "Η παύση έχει διάρκεια, λέει τι ανοίγει και δεν φαίνεται ποτέ ως προστασία. Η διαδρομή φαίνεται πριν από τη σύνδεση."
+      },
+      "limit": {
+        "en": "Single programs cannot be left out of the VPN. A strict profile has no pause.",
+        "el": "Δεν εξαιρούνται μεμονωμένα προγράμματα από το VPN. Το αυστηρό προφίλ δεν έχει παύση."
+      },
+      "privacy": {
+        "en": "A strict block is never opened silently.",
+        "el": "Ο αυστηρός αποκλεισμός δεν ανοίγει ποτέ σιωπηλά."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T18",
         "E11-01"
       ],
-      "stage": "M5",
-      "status": "verified",
-      "known_deviation": "Pause allowed only in compatible manual mode; cancels on wake/restart"
+      "proof": [
+        "tests/ui/connection.spec.ts::a pause has a length, says what it opens, and never reads as protected",
+        "internal/engine/enginetest/connect_test.go::TestPause",
+        "internal/engine/enginetest/connect_test.go::TestStrictCannotPause",
+        "internal/engine/enginetest/connect_test.go::TestSleepAndNetworkChange"
+      ]
     },
     {
-      "index": 4,
       "id": "F-GROUPS-RAM",
       "source": "ExpressVPN",
       "url": "https://www.expressvpn.com/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Optional Linux host or VM for gateway",
-      "privacy_impact": "Session telemetry stays in RAM; disk history opt-in",
-      "tests": [
-        "T10",
-        "P11-03"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Groups of devices with rules of their own. Counters live in memory unless you ask for a history.",
+        "el": "Ομάδες συσκευών με δικούς τους κανόνες. Οι μετρητές μένουν στη μνήμη, εκτός αν ζητήσεις ιστορικό."
+      },
+      "limit": {
+        "en": "Counters in memory are not a server without disks.",
+        "el": "Οι μετρητές στη μνήμη δεν κάνουν τον server χωρίς δίσκους."
+      },
+      "privacy": {
+        "en": "The history is off until you switch it on.",
+        "el": "Το ιστορικό είναι κλειστό μέχρι να το ανοίξεις."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
       "stage": "M4",
-      "status": "verified",
-      "known_deviation": "RAM session metrics are not a diskless RAM-only server guarantee"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [
+        "T10"
+      ],
+      "proof": [
+        "internal/gatewaystore/store_test.go::TestGroupWithDevicesStays",
+        "internal/telemetry/telemetry_test.go::TestE10_01WithoutConsentNothingIsStored"
+      ]
     },
     {
-      "index": 5,
       "id": "F-PROFILES-OPEN",
       "source": "Proton VPN",
       "url": "https://protonvpn.com/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Open-source auditable code and leak tests",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Saved profiles, open source and leak tests that anybody can repeat.",
+        "el": "Αποθηκευμένα προφίλ, ανοικτός κώδικας και τεστ διαρροών που τα επαναλαμβάνει ο καθένας."
+      },
+      "limit": {
+        "en": "Nobody outside the project has audited it.",
+        "el": "Δεν το έχει ελέγξει κανείς έξω από το project."
+      },
+      "privacy": {
+        "en": "Everything stays on your computer.",
+        "el": "Όλα μένουν στον υπολογιστή σου."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T04",
         "T05",
         "T07"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Independent third-party security audit: unknown (not performed)"
+      "proof": [
+        "tools/lab/run_lab_tests.py::exit_disappears",
+        "tools/lab/run_lab_tests.py::exit_without_ipv6",
+        "tools/lab/run_lab_tests.py::leak_test_can_fail"
+      ]
     },
     {
-      "index": 6,
       "id": "F-TRUTHFUL-STATE",
       "source": "Mullvad",
       "url": "https://mullvad.net/en/help/using-mullvad-vpn-app",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Separates local tunnel proof from opt-in external IP proof",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "\"Tunnel active\" and \"external exit active\" are different words with different proofs.",
+        "el": "Το «σήραγγα ενεργή» και το «εξωτερική έξοδος ενεργή» είναι άλλες λέξεις με άλλες αποδείξεις."
+      },
+      "limit": {
+        "en": "The country of an exit is what its owner declared. It proves no place.",
+        "el": "Η χώρα μιας εξόδου είναι ό,τι δήλωσε ο ιδιοκτήτης της. Δεν αποδεικνύει τόπο."
+      },
+      "privacy": {
+        "en": "Your public address is asked only when you allow it.",
+        "el": "Η δημόσια διεύθυνση ελέγχεται μόνο αν το επιτρέψεις."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T05",
         "T11",
-        "E05-05"
+        "E05"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Declared country is not cryptographic proof of physical location"
+      "proof": [
+        "internal/engine/enginetest/connect_test.go::TestBlockIsOnlyClaimedWithProof",
+        "internal/engine/enginetest/address_test.go::TestNobodyIsAskedWithoutConsent",
+        "internal/engine/enginetest/address_test.go::TestAddressServiceFailsAndThenLies",
+        "tests/ui/states.spec.ts::nothing looks protected in a state that protects nothing",
+        "tools/lab-engine/agent_lab.py::connects"
+      ]
     },
     {
-      "index": 7,
       "id": "F-ANTITRACKER-PAUSE",
       "source": "IVPN",
       "url": "https://www.ivpn.net/en/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Local RPZ filtering with zero DNS query logging",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Filters against ads, trackers, phishing and malware, and a pause that counts down and checks again at its end.",
+        "el": "Φίλτρα για διαφημίσεις, trackers, phishing και malware, και παύση που μετρά αντίστροφα και ξαναελέγχει στο τέλος."
+      },
+      "limit": {
+        "en": "Two hops only as your gateway at home and one exit.",
+        "el": "Δύο βήματα μόνο ως πύλη στο σπίτι και μία έξοδος."
+      },
+      "privacy": {
+        "en": "No list of the names that you looked up.",
+        "el": "Κανένας κατάλογος με τα ονόματα που ζήτησες."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T07",
-        "E06-04",
+        "E06",
         "E11-01"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Multi-hop limited to home gateway + external exit"
+      "proof": [
+        "tools/lab-engine/agent_lab.py::local_filters",
+        "internal/engine/enginetest/settings_test.go::TestLocalFilters",
+        "internal/engine/enginetest/connect_test.go::TestPause"
+      ]
     },
     {
-      "index": 8,
       "id": "F-DNS-EXPLAIN-MTU",
       "source": "Windscribe",
       "url": "https://windscribe.com/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Local Why-Blocked lookup without network queries or logging",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Says why a name is blocked without asking anybody. Keeps working when the path takes only smaller packets.",
+        "el": "Λέει γιατί αποκλείεται ένα όνομα χωρίς να ρωτά κανέναν. Συνεχίζει να δουλεύει όταν η διαδρομή δέχεται μόνο μικρότερα πακέτα."
+      },
+      "limit": {
+        "en": "The packet size has no page of its own.",
+        "el": "Το μέγεθος πακέτου δεν έχει δική του σελίδα."
+      },
+      "privacy": {
+        "en": "The name that you type is not stored.",
+        "el": "Το όνομα που γράφεις δεν αποθηκεύεται."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T07",
-        "E06-04",
+        "E06",
         "E09-05"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "No arbitrary script hooks in imported configs"
+      "proof": [
+        "internal/dns/dns_test.go::TestDecide",
+        "tools/lab/run_lab_tests.py::smaller_mtu",
+        "tools/lab/run_lab_tests.py::smaller_path_behind_exit",
+        "tests/ui/pages.spec.ts::says why a domain is blocked and offers an exception that ends"
+      ]
     },
     {
-      "index": 9,
       "id": "F-KILLSWITCH-MODES",
       "source": "Private Internet Access",
       "url": "https://www.privateinternetaccess.com/vpn-features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Explicit manual vs strict OS-level guard",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Two block modes: by hand, or strict, which holds after a crash and a restart.",
+        "el": "Δύο τρόποι αποκλεισμού: με το χέρι, ή αυστηρός, που κρατά και μετά από κατάρρευση ή επανεκκίνηση."
+      },
+      "limit": {
+        "en": "No ports are opened towards you.",
+        "el": "Δεν ανοίγουν θύρες προς εσένα."
+      },
+      "privacy": {
+        "en": "Nothing leaves outside the tunnel in strict mode.",
+        "el": "Στο αυστηρό προφίλ δεν φεύγει τίποτε έξω από τη σήραγγα."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T05",
         "T06",
         "T20"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Inbound port forwarding excluded from default setup"
+      "proof": [
+        "tools/lab/run_lab_tests.py::exit_disappears",
+        "tools/lab/run_lab_tests.py::agent_killed",
+        "tools/lab/run_lab_tests.py::restart_computer",
+        "tools/lab/run_lab_tests.py::manual_does_not_survive_restart",
+        "tools/lab/run_lab_tests.py::hostile_dhcp",
+        "internal/engine/enginetest/guard_test.go::TestStrictWithoutItsGuardAtTheStart"
+      ]
     },
     {
-      "index": 10,
       "id": "F-NET-RULES-PREVIEW",
       "source": "CyberGhost macOS",
       "url": "https://support.cyberghostvpn.com/hc/en-us/articles/360021003560-How-to-Use-the-Advanced-Features-from-CyberGhost-VPN-on-macOS",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Previews network rule conflicts before applying",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A change is shown before it counts, with what it opens, and is undone if you do not confirm it.",
+        "el": "Κάθε αλλαγή φαίνεται πριν ισχύσει, με το τι ανοίγει, και αναιρείται αν δεν την επιβεβαιώσεις."
+      },
+      "limit": {
+        "en": "A sign-in page of a network is not passed by itself. You are told how the profile and the network collide.",
+        "el": "Η σελίδα εισόδου ενός δικτύου δεν παρακάμπτεται αυτόματα. Βλέπεις πώς συγκρούονται προφίλ και δίκτυο."
+      },
+      "privacy": {
+        "en": "Stays on your computer.",
+        "el": "Μένει στον υπολογιστή σου."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T18",
         "E11-02"
       ],
-      "stage": "M5",
-      "status": "verified",
-      "known_deviation": "No automatic captive-portal bypass"
+      "proof": [
+        "tests/ui/pages.spec.ts::a new rule shows its difference first, then waits for a confirmation, and time undoes it",
+        "internal/engine/enginetest/policy_test.go::TestPreviewsAreExact",
+        "internal/engine/enginetest/policy_test.go::TestSignInPageDoesNotOpenAStrictProfile"
+      ]
     },
     {
-      "index": 11,
       "id": "F-SMART-RECOMMEND",
       "source": "TunnelBear",
       "url": "https://www.tunnelbear.com/features/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Ranks only user-authorized policy-compliant exits",
-      "tests": [
-        "T15",
-        "P09-05"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Recommends only among exits that the profile allows, and says why.",
+        "el": "Προτείνει μόνο ανάμεσα στις εξόδους που επιτρέπει το προφίλ, και λέει γιατί."
+      },
+      "limit": {
+        "en": "Without a measurement it says so. It never shows 0 ms.",
+        "el": "Χωρίς μέτρηση το λέει. Δεν δείχνει ποτέ 0 ms."
+      },
+      "privacy": {
+        "en": "Only your own exits are measured.",
+        "el": "Μετριούνται μόνο οι δικές σου έξοδοι."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
       "stage": "M4",
-      "status": "verified",
-      "known_deviation": "Unmeasured exits display No Measurement instead of 0ms"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T15"
+      ],
+      "proof": [
+        "internal/exits/exits_test.go::TestRankUsesOnlyMeasurements",
+        "internal/exits/exits_test.go::TestChooseNeverLowersARequirement",
+        "tests/ui/places.spec.ts::a thousand exits keep their order and only the visible ones are in the page"
+      ]
     },
     {
-      "index": 12,
       "id": "F-ONBOARD-COMPAT",
       "source": "hide.me Windows",
       "url": "https://hide.me/en/software/windows",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "No commercial signup",
-      "tests": [
-        "P02-04",
-        "E02-04"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Four short steps without an account, with a check of what the computer can do.",
+        "el": "Τέσσερα σύντομα βήματα χωρίς λογαριασμό, με έλεγχο του τι μπορεί ο υπολογιστής."
+      },
+      "limit": {
+        "en": "Not tried on a real Windows computer.",
+        "el": "Δεν έχει δοκιμαστεί σε πραγματικό υπολογιστή Windows."
+      },
+      "privacy": {
+        "en": "Nothing is switched on unless you press it.",
+        "el": "Τίποτε δεν ανοίγει αν δεν το πατήσεις."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M3",
-      "status": "implemented_unverified",
-      "known_deviation": "Windows x64 runtime verification pending D-04"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "E02"
+      ],
+      "proof": [
+        "tests/ui/pages.spec.ts::goes through four steps, turns on only what the person presses, and is offered once",
+        "tests/ui/pages.spec.ts::can be left at every step without turning anything on",
+        "tests/ui/pages.spec.ts::offers neither strict nor combined protection, and says why"
+      ]
     },
     {
-      "index": 13,
       "id": "F-SCOPE-AWARENESS",
       "source": "Mozilla VPN",
       "url": "https://www.mozilla.org/en-US/products/vpn/features/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Reports browser DoH bypass clearly without TLS interception",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "The help says that a browser with its own encrypted DNS passes the filters, and how to turn that off.",
+        "el": "Η βοήθεια λέει ότι ένας browser με δικό του κρυπτογραφημένο DNS παρακάμπτει τα φίλτρα και πώς κλείνει αυτό."
+      },
+      "limit": {
+        "en": "It does not look into the browser. Rules for one website would need an extension.",
+        "el": "Δεν κοιτά μέσα στον browser. Κανόνες ανά ιστότοπο θα χρειάζονταν πρόσθετο."
+      },
+      "privacy": {
+        "en": "Encrypted connections are never opened.",
+        "el": "Οι κρυπτογραφημένες συνδέσεις δεν ανοίγονται ποτέ."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "E06-06"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Per-site browser extension deferred to ROADMAP.md"
+      "proof": [
+        "tests/ui/pages.spec.ts::help is searched without the Internet and without the service"
+      ]
     },
     {
-      "index": 14,
       "id": "F-SCOPED-LAN-LEASE",
       "source": "Norton VPN",
       "url": "https://support.norton.com/sp/en/us/home/current/solutions/v117552006",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "RFC1918-only LAN allowlists with expiry",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Opens one service of one device at home, on one network, with an end.",
+        "el": "Ανοίγει μία υπηρεσία μίας συσκευής στο σπίτι, σε ένα δίκτυο, με λήξη."
+      },
+      "limit": {
+        "en": "Filtering names does not hide parts of a page.",
+        "el": "Το φιλτράρισμα ονομάτων δεν κρύβει κομμάτια μιας σελίδας."
+      },
+      "privacy": {
+        "en": "A rule from home opens nothing on another network.",
+        "el": "Ένας κανόνας του σπιτιού δεν ανοίγει τίποτε σε άλλο δίκτυο."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T08",
         "E06-04"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "DNS filtering does not hide cosmetic page elements"
+      "proof": [
+        "tools/lab/run_lab_tests.py::lan_exception",
+        "tools/lab/run_lab_tests.py::public_addresses_as_lan",
+        "tools/lab-engine/agent_lab.py::rule_stays_home",
+        "internal/engine/enginetest/policy_test.go::TestRulesThatAreRefused"
+      ]
     },
     {
-      "index": 15,
       "id": "F-EXCEPTION-IMPACT",
       "source": "Bitdefender VPN",
       "url": "https://www.bitdefender.com/consumer/support/answer/7127/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Explicit coverage reduction warning on exceptions",
-      "tests": [
-        "E06-04",
-        "UI-09"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "An exception shows what it weakens and when it ends.",
+        "el": "Μια εξαίρεση δείχνει τι αδυνατίζει και πότε λήγει."
+      },
+      "limit": {
+        "en": "An exception for ads never opens a name that is listed as malware.",
+        "el": "Μια εξαίρεση για διαφημίσεις δεν ανοίγει ποτέ όνομα που είναι στη λίστα malware."
+      },
+      "privacy": {
+        "en": "Exceptions stay on your computer.",
+        "el": "Οι εξαιρέσεις μένουν στον υπολογιστή σου."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M3",
-      "status": "verified",
-      "known_deviation": "Ads exception never overrides malware blocks"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "E06-04"
+      ],
+      "proof": [
+        "tests/ui/pages.spec.ts::says why a domain is blocked and offers an exception that ends",
+        "internal/engine/enginetest/settings_test.go::TestExceptionDoesNotCoverMalware",
+        "internal/dns/relay/relay_test.go::TestExceptionEndsByItself"
+      ]
     },
     {
-      "index": 16,
       "id": "F-DOT-CATALOG",
       "source": "AdGuard VPN",
       "url": "https://adguard-vpn.com/kb/general/why-adguard-vpn/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Explicit DoT upstream selection with disclosure of who sees queries",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "You choose who answers DNS, over an encrypted connection whose name is checked.",
+        "el": "Διαλέγεις ποιος απαντά στο DNS, με κρυπτογραφημένη σύνδεση και έλεγχο του ονόματός του."
+      },
+      "limit": {
+        "en": "When the provider is away there is no answer instead of an unencrypted one.",
+        "el": "Όταν λείπει ο πάροχος δεν υπάρχει απάντηση, αντί για μια χωρίς κρυπτογράφηση."
+      },
+      "privacy": {
+        "en": "Before switching on it says who will see the questions.",
+        "el": "Πριν ανοίξει λέει ποιος θα βλέπει τα ερωτήματα."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T07",
         "E06-02"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "No plaintext DNS fallback"
+      "proof": [
+        "internal/resolver/lab_test.go::TestResolvesValidatesAndFilters",
+        "internal/resolver/lab_test.go::TestReasonsAreToldApart",
+        "tools/lab-engine/agent_lab.py::provider_gone"
+      ]
     },
     {
-      "index": 17,
       "id": "F-DEVICE-COVERAGE",
       "source": "Brave Firewall + VPN",
       "url": "https://brave.com/firewall-vpn/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Clearly distinguishes system-wide vs browser coverage",
-      "tests": [
-        "E06-06",
-        "UI-06"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Protects the whole computer and not one program.",
+        "el": "Προστατεύει ολόκληρο τον υπολογιστή και όχι ένα πρόγραμμα."
+      },
+      "limit": {
+        "en": "Programs in containers on Linux are still being worked on.",
+        "el": "Τα προγράμματα σε containers στο Linux είναι ακόμη σε εξέλιξη."
+      },
+      "privacy": {
+        "en": "The leak tests watch the wire outside the computer.",
+        "el": "Τα τεστ διαρροών παρακολουθούν το καλώδιο έξω από τον υπολογιστή."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
       "stage": "M3",
-      "status": "verified",
-      "known_deviation": "App-level firewall exclusions disabled in strict profile"
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T05",
+        "E06-06"
+      ],
+      "proof": [
+        "tools/lab/run_lab_tests.py::connect_and_verify",
+        "tools/lab/run_lab_tests.py::exit_disappears"
+      ]
     },
     {
-      "index": 18,
       "id": "F-LOCAL-FILTERS-ONLY",
       "source": "Cloudflare WARP",
       "url": "https://developers.cloudflare.com/warp-client/warp-modes/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Permanent non-VPN badge when running local DNS filters only",
-      "tests": [
-        "T07",
-        "UI-06"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Filters without a VPN, always with the words that the VPN is off.",
+        "el": "Φίλτρα χωρίς VPN, πάντα με τη φράση ότι το VPN είναι κλειστό."
+      },
+      "limit": {
+        "en": "Your address does not change and other traffic is not encrypted.",
+        "el": "Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται."
+      },
+      "privacy": {
+        "en": "No server of ours is needed.",
+        "el": "Δεν χρειάζεται δικός μας server."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Does not hide home IP or tunnel non-DNS traffic"
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T07"
+      ],
+      "proof": [
+        "tools/lab/run_lab_tests.py::local_filters_only",
+        "tools/lab-engine/agent_lab.py::local_filters",
+        "tests/ui/states.spec.ts::nothing looks protected in a state that protects nothing"
+      ]
     },
     {
-      "index": 19,
       "id": "F-BROWSER-DIAG",
       "source": "PureVPN",
       "url": "https://www.purevpn.com/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "No third-party diagnostic leaks",
-      "tests": [
-        "E06-06"
-      ],
-      "stage": "M6",
-      "status": "verified",
-      "known_deviation": "Optional WebRTC synthetic check deferred to ROADMAP.md"
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A check of what a browser gives away.",
+        "el": "Έλεγχος του τι αποκαλύπτει ένας browser."
+      },
+      "limit": {
+        "en": "Not in the first version. See the roadmap.",
+        "el": "Δεν υπάρχει στην πρώτη έκδοση. Δες το ROADMAP."
+      },
+      "privacy": {
+        "en": "It will need no service of others.",
+        "el": "Δεν θα χρειάζεται υπηρεσία τρίτων."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
     },
     {
-      "index": 20,
       "id": "F-MOVIE-STABILITY",
       "source": "Kaspersky VPN",
       "url": "https://usa.kaspersky.com/vpn-secure-connection/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Locks exit and suspends heavy probes without weakening security",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "The movie profile stays on its exit and asks less often. It lowers no safety.",
+        "el": "Το προφίλ «Ταινία» μένει στην έξοδό του και ρωτά πιο αραιά. Δεν χαλαρώνει την ασφάλεια."
+      },
+      "limit": {
+        "en": "It does not get around DRM or the rules of a streaming service.",
+        "el": "Δεν παρακάμπτει DRM ή τους κανόνες μιας υπηρεσίας βίντεο."
+      },
+      "privacy": {
+        "en": "What you watch is not recorded.",
+        "el": "Δεν καταγράφεται τι βλέπεις."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T12",
-        "E11-04",
-        "E12-01"
+        "E11-04"
       ],
-      "stage": "M5",
-      "status": "verified",
-      "known_deviation": "No DRM bypass or guaranteed streaming catalog access"
+      "proof": [
+        "internal/engine/enginetest/address_test.go::TestMovieAsksLessOften",
+        "internal/engine/enginetest/settings_test.go::TestNoSilentReplacementOfAnExit",
+        "apps/desktop/tests/unit/rules.test.ts::locks the safety fields of combined protection and leaves them alone for a movie"
+      ]
     },
     {
-      "index": 21,
       "id": "F-PREFERRED-EXIT",
       "source": "Hotspot Shield",
       "url": "https://support.hotspotshield.com/en/general/announcements/hotspot-shield-app-features-and-settings",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Explicit preferred exit without persistent browsing history",
-      "tests": [
-        "E04-06",
-        "T15"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "You name a preferred exit. If it is away you are told, and no other country takes its place.",
+        "el": "Ορίζεις προτιμώμενη έξοδο. Αν λείπει το μαθαίνεις, και καμία άλλη χώρα δεν παίρνει τη θέση της."
+      },
+      "limit": {
+        "en": "It reports a failure instead of changing the country silently.",
+        "el": "Αναφέρει αποτυχία αντί να αλλάξει σιωπηλά τη χώρα."
+      },
+      "privacy": {
+        "en": "No history of places is needed.",
+        "el": "Δεν χρειάζεται ιστορικό τόπων."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
       "stage": "M3",
-      "status": "verified",
-      "known_deviation": "Never silently switches to another country"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T15",
+        "E04-06"
+      ],
+      "proof": [
+        "internal/engine/enginetest/settings_test.go::TestNoSilentReplacementOfAnExit",
+        "internal/engine/enginetest/connect_test.go::TestSixFailuresAndThenAPersonDecides"
+      ]
     },
     {
-      "index": 22,
       "id": "F-ENROLL-PUBLIC-PACK",
       "source": "IPVanish",
       "url": "https://apps.apple.com/us/app/ipvanish-vpn-fast-secure/id763638165?platform=watch",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Optional Linux gateway",
-      "privacy_impact": "Public config pack only; private keys stay on device",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A device joins with a public key and a fingerprint that a person compares.",
+        "el": "Μια συσκευή μπαίνει με δημόσιο κλειδί και αποτύπωμα που συγκρίνει άνθρωπος."
+      },
+      "limit": {
+        "en": "No link is ever opened by itself.",
+        "el": "Κανένας σύνδεσμος δεν ανοίγει μόνος του."
+      },
+      "privacy": {
+        "en": "The private key never leaves the device.",
+        "el": "Το ιδιωτικό κλειδί δεν φεύγει ποτέ από τη συσκευή."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T02",
         "E08-02"
       ],
-      "stage": "M2",
-      "status": "verified",
-      "known_deviation": "Strict schema validation; no arbitrary URL opening"
+      "proof": [
+        "internal/enrollment/enrollment_test.go::TestJoiningNeedsBothSides",
+        "internal/gatewayclient/module_test.go::TestJoiningNeedsBothSides",
+        "tests/ui/pages.spec.ts::approves an invited device with the two things that its own screen shows"
+      ]
     },
     {
-      "index": 23,
       "id": "F-PLATFORM-MATRIX",
       "source": "Astrill",
       "url": "https://www.astrill.com/features/website-and-app-filter",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Per-OS honest capability table",
-      "tests": [
-        "P00-04",
-        "P07-01"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Shows what this computer can and cannot do and does not offer the rest.",
+        "el": "Δείχνει τι μπορεί και τι δεν μπορεί αυτός ο υπολογιστής και δεν προσφέρει τα υπόλοιπα."
+      },
+      "limit": {
+        "en": "There are no rules by website, because many websites share one address.",
+        "el": "Δεν υπάρχουν κανόνες ανά ιστότοπο, γιατί πολλοί ιστότοποι μοιράζονται μία διεύθυνση."
+      },
+      "privacy": {
+        "en": "Stays on your computer.",
+        "el": "Μένει στον υπολογιστή σου."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M0",
-      "status": "verified",
-      "known_deviation": "Avoids misleading shared-CDN IP website splitting"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "E07"
+      ],
+      "proof": [
+        "internal/engine/enginetest/connect_test.go::TestLimitsOfTheSystemAreNamed",
+        "tests/ui/pages.spec.ts::offers neither strict nor combined protection, and says why"
+      ]
     },
     {
-      "index": 24,
       "id": "F-OS-RECOVERY-DOCS",
       "source": "PrivateVPN",
       "url": "https://help.privatevpn.com/en/articles/302305-how-to-setup-kill-switch-compilation",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Documents intentional disconnect state and offline recovery",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Recovery works without the app, without the service and without the Internet.",
+        "el": "Η ανάκτηση δουλεύει χωρίς την εφαρμογή, χωρίς την υπηρεσία και χωρίς Internet."
+      },
+      "limit": {
+        "en": "The guides have pictures of macOS only.",
+        "el": "Οι οδηγοί έχουν εικόνες μόνο από macOS."
+      },
+      "privacy": {
+        "en": "Undoes only what Cave VPN did.",
+        "el": "Αναιρεί μόνο ό,τι έκανε το Cave VPN."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M6",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
-        "P13-05",
+        "T09",
         "E13-03"
       ],
-      "stage": "M6",
-      "status": "implemented_unverified",
-      "known_deviation": "Real OS screenshots limited to available local platform"
+      "proof": [
+        "tests/lab/agent_scenarios.py::recovery_works_without_the_agent",
+        "tools/lab/run_lab_tests.py::recover_without_a_journal",
+        "tools/lab/run_lab_tests.py::recover_beside_foreign_changes",
+        "tests/ui/pages.spec.ts::the way out is readable without the service"
+      ]
     },
     {
-      "index": 25,
       "id": "F-ADAPTER-CONTRACT",
       "source": "VyprVPN",
       "url": "https://www.vyprvpn.com/features",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Unified DNS and IPv6 leak contract across adapters",
-      "tests": [
-        "P07-01",
-        "T04"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "One set of leak tests for DNS and IPv6 that every way of connecting has to pass.",
+        "el": "Ένα σύνολο τεστ διαρροών για DNS και IPv6 που πρέπει να περάσει κάθε τρόπος σύνδεσης."
+      },
+      "limit": {
+        "en": "WireGuard is the only protocol of the first version.",
+        "el": "Το WireGuard είναι το μόνο πρωτόκολλο της πρώτης έκδοσης."
+      },
+      "privacy": {
+        "en": "IPv6 is carried or stopped, never forgotten.",
+        "el": "Το IPv6 είτε περνά είτε σταματά, δεν ξεχνιέται ποτέ."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M1",
-      "status": "verified",
-      "known_deviation": "WireGuard only in v1; OpenVPN in ROADMAP.md"
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T04",
+        "E07"
+      ],
+      "proof": [
+        "tools/lab/run_lab_tests.py::exit_without_ipv6",
+        "tools/lab/run_lab_tests.py::ipv6_only_network",
+        "tools/lab/run_lab_tests.py::connect_and_verify"
+      ]
     },
     {
-      "index": 26,
       "id": "F-USER-EXITS-HEALTH",
       "source": "AirVPN",
       "url": "https://airvpn.org/status/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "User-supplied exit nodes",
-      "privacy_impact": "Health checks strictly for user's own exits",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Shows whether each of your exits answers and how fast.",
+        "el": "Δείχνει αν απαντά κάθε έξοδός σου και πόσο γρήγορα."
+      },
+      "limit": {
+        "en": "It shows no load of a server, because it cannot know it.",
+        "el": "Δεν δείχνει φόρτο server, γιατί δεν μπορεί να τον ξέρει."
+      },
+      "privacy": {
+        "en": "Only your own exits are asked.",
+        "el": "Ρωτώνται μόνο οι δικές σου έξοδοι."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M3",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T11",
         "E03-06"
       ],
-      "stage": "M3",
-      "status": "verified",
-      "known_deviation": "No fabricated server load percentages"
+      "proof": [
+        "tools/lab-engine/agent_lab.py::measures",
+        "tests/lab/agent_scenarios.py::a_dead_exit_is_noticed",
+        "tests/ui/places.spec.ts::a place without an exit is found, and says so instead of inventing one"
+      ]
     },
     {
-      "index": 27,
       "id": "F-NO-ACCOUNT",
       "source": "RiseupVPN",
       "url": "https://riseup.net/en/vpn",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Zero vendor accounts or shared backend",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "No account and no server of ours. Every installation makes its own keys.",
+        "el": "Χωρίς λογαριασμό και χωρίς δικό μας server. Κάθε εγκατάσταση φτιάχνει τα δικά της κλειδιά."
+      },
+      "limit": {
+        "en": "Two homes from one package have not been tried side by side yet.",
+        "el": "Δύο σπίτια από το ίδιο πακέτο δεν έχουν δοκιμαστεί ακόμη δίπλα δίπλα."
+      },
+      "privacy": {
+        "en": "The window asks nobody outside the computer.",
+        "el": "Το παράθυρο δεν ρωτά κανέναν έξω από τον υπολογιστή."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M0",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T16",
         "E00-05"
       ],
-      "stage": "M0",
-      "status": "verified",
-      "known_deviation": "Each user operates independent installation and keys"
+      "proof": [
+        "tests/ui/release.spec.ts::the release loads only its own files and runs no text as code",
+        "apps/desktop/tests/unit/source.test.ts::asks nothing from the Internet"
+      ]
     },
     {
-      "index": 28,
       "id": "F-ISOLATED-DNS-CACHE",
       "source": "PrivadoVPN Control Tower",
       "url": "https://support.privadovpn.com/kb/article/1809-control-tower-profiles/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Optional Linux gateway",
-      "privacy_impact": "Isolated Unbound caches per routing profile",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Each way out has a resolver and a cache of its own.",
+        "el": "Κάθε διαδρομή έχει δικό της resolver και δική της μνήμη απαντήσεων."
+      },
+      "limit": {
+        "en": "There are no statistics by person.",
+        "el": "Δεν υπάρχουν στατιστικά ανά άτομο."
+      },
+      "privacy": {
+        "en": "What one group asks, another cannot see in the cache.",
+        "el": "Ό,τι ζητά μια ομάδα δεν φαίνεται σε άλλη μέσα από τη μνήμη."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
       "tests": [
         "T03",
         "E06-03"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "No per-user query analytics"
+      "proof": [
+        "internal/netstate/netstate_test.go::TestMainRulesSeparateProfiles",
+        "internal/netstate/netstate_test.go::TestAnswersCarryTheirProfileBeforeRouting",
+        "internal/resolver/lab_test.go::TestSwitchHasNoGapAndNoSharedCache"
+      ]
     },
     {
-      "index": 29,
       "id": "F-UNTRUSTED-WIFI",
       "source": "Avast SecureLine",
       "url": "https://support.avast.com/en-en/article/secureline-vpn-auto-connect/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Does not trust SSID alone",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Connects by itself on a network that you do not trust. A name alone never makes a network trusted.",
+        "el": "Συνδέεται μόνο του σε δίκτυο που δεν εμπιστεύεσαι. Το όνομα μόνο του δεν κάνει ένα δίκτυο έμπιστο."
+      },
+      "limit": {
+        "en": "Only after you switch it on.",
+        "el": "Μόνο αφού το ανοίξεις."
+      },
+      "privacy": {
+        "en": "Trusted networks are stored on your computer.",
+        "el": "Τα έμπιστα δίκτυα αποθηκεύονται στον υπολογιστή σου."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T18",
         "E11-03"
       ],
-      "stage": "M5",
-      "status": "verified",
-      "known_deviation": "Opt-in only with explicit consent"
+      "proof": [
+        "tools/lab-engine/agent_lab.py::wifi_without_a_name",
+        "internal/engine/enginetest/policy_test.go::TestWifiWithoutAnIdentity",
+        "internal/engine/enginetest/policy_test.go::TestLocalNetworkOnlyWhereTrusted",
+        "tests/ui/pages.spec.ts::a trusted network is chosen by its identity and not by its name"
+      ]
     },
     {
-      "index": 30,
       "id": "F-LOCAL-FAVORITES",
       "source": "VPN Unlimited",
       "url": "https://www.vpnunlimited.com/help/manuals/how-to-use-on-windows",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Local-only favorites; session-only recents",
-      "tests": [
-        "P03-05",
-        "UI-04"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Favorites and preferred exits are stored on this computer.",
+        "el": "Τα αγαπημένα και οι προτιμώμενες έξοδοι αποθηκεύονται σε αυτόν τον υπολογιστή."
+      },
+      "limit": {
+        "en": "They are not copied to your other devices.",
+        "el": "Δεν αντιγράφονται στις άλλες συσκευές σου."
+      },
+      "privacy": {
+        "en": "Recent places are forgotten when the app closes.",
+        "el": "Οι πρόσφατοι τόποι ξεχνιούνται όταν κλείνει η εφαρμογή."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M3",
-      "status": "verified",
-      "known_deviation": "No cloud synchronization"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "E03"
+      ],
+      "proof": [
+        "tests/ui/places.spec.ts::the star changes the favorite and nothing else"
+      ]
     },
     {
-      "index": 31,
       "id": "F-LOCAL-REVOKE",
       "source": "F-Secure VPN",
       "url": "https://www.f-secure.com/en/vpn",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Optional Linux gateway",
-      "privacy_impact": "Revocation persists across reboot and rollback",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "You remove a device at your own gateway. It stays out after a restart and after an older backup.",
+        "el": "Αφαιρείς μια συσκευή στη δική σου πύλη. Μένει έξω και μετά από επανεκκίνηση ή παλιό αντίγραφο."
+      },
+      "limit": {
+        "en": "There is no portal on the Internet.",
+        "el": "Δεν υπάρχει σελίδα διαχείρισης στο Internet."
+      },
+      "privacy": {
+        "en": "No account of ours is involved.",
+        "el": "Δεν εμπλέκεται δικός μας λογαριασμός."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
       "tests": [
         "T02",
         "E08-03"
       ],
-      "stage": "M2",
-      "status": "verified",
-      "known_deviation": "No cloud device portal"
+      "proof": [
+        "internal/enrollment/enrollment_test.go::TestRevocationHitsOneDeviceForEver",
+        "internal/enrollment/enrollment_test.go::TestOldDatabaseCannotReviveADevice",
+        "internal/gatewaystore/store_test.go::TestBackupHasNoSecretsAndRevivesNobody"
+      ]
     }
   ],
-  "infrastructure": [
+  "tools": [
     {
-      "index": 1,
       "id": "T-WIREGUARD",
       "source": "WireGuard",
       "url": "https://www.wireguard.com/embedding/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR",
-      "privacy_impact": "Standard Noise_IKpsk2 protocol without custom crypto",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "The first protocol: in the kernel on Linux, wireguard-go on macOS, wireguard-nt on Windows.",
+        "el": "Το πρώτο πρωτόκολλο: στον πυρήνα στο Linux, wireguard-go στο macOS, wireguard-nt στα Windows."
+      },
+      "limit": {
+        "en": "A preshared key is used only if the imported file has one.",
+        "el": "Το επιπλέον κοινό κλειδί χρησιμοποιείται μόνο αν το έχει το αρχείο που εισάγεις."
+      },
+      "privacy": {
+        "en": "No cryptography of our own.",
+        "el": "Καμία δική μας κρυπτογραφία."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
-        "T01",
-        "T03",
         "T04",
         "T05",
-        "T19",
+        "T06",
         "T20"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "PSK supported only when already in imported profile"
+      "proof": [
+        "tools/lab/run_lab_tests.py::connect_and_verify",
+        "tools/lab-engine/agent_lab.py::connects"
+      ]
     },
     {
-      "index": 2,
       "id": "T-OPENVPN",
       "source": "OpenVPN Community Edition",
       "url": "https://openvpn.net/community/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR (license review required)",
-      "privacy_impact": "Deferred adapter must pass identical leak suite",
-      "tests": [],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A second protocol behind the same leak tests.",
+        "el": "Δεύτερο πρωτόκολλο πίσω από τα ίδια τεστ διαρροών."
+      },
+      "limit": {
+        "en": "Not in the first version. See the roadmap.",
+        "el": "Δεν υπάρχει στην πρώτη έκδοση. Δες το ROADMAP."
+      },
+      "privacy": {
+        "en": "Has to pass the same tests.",
+        "el": "Πρέπει να περάσει τα ίδια τεστ."
+      },
+      "needs": {
+        "en": "Its licence has to be checked first.",
+        "el": "Πρέπει πρώτα να ελεγχθεί η άδειά του."
+      },
       "stage": "ROADMAP",
-      "status": "deferred",
-      "known_deviation": "Out of scope for v1"
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
     },
     {
-      "index": 3,
       "id": "T-GW-SETUP",
       "source": "PiVPN",
       "url": "https://www.pivpn.io/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Linux host or VM",
-      "privacy_impact": "Minimal-step reproducible cavectl setup",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Sets up a gateway on a clean Linux in a few steps, and first shows what it will do.",
+        "el": "Στήνει πύλη σε καθαρό Linux με λίγα βήματα και δείχνει πρώτα τι θα κάνει."
+      },
+      "limit": {
+        "en": "It changes no firewall rules of others.",
+        "el": "Δεν αλλάζει κανόνες firewall που δεν είναι δικοί του."
+      },
+      "privacy": {
+        "en": "No script is run straight from the Internet.",
+        "el": "Κανένα script δεν εκτελείται κατευθείαν από το Internet."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
       "tests": [
         "T01",
         "T16"
       ],
-      "stage": "M2",
-      "status": "verified",
-      "known_deviation": "Does not run curl|bash or alter unrelated host firewall rules"
+      "proof": [
+        "internal/hostsetup/plan_test.go::TestSecondRunChangesNothing",
+        "internal/hostsetup/plan_test.go::TestNobodyIsLockedOut"
+      ]
     },
     {
-      "index": 4,
       "id": "T-ENROLL-EXPIRY",
       "source": "wg-easy",
       "url": "https://wg-easy.github.io/wg-easy/development/guides/clients/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Linux gateway",
-      "privacy_impact": "Client-generated keypairs; 5m pending expiry; persistent revoke",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "The device makes its own key. An invitation ends after five minutes. A removed device stays out.",
+        "el": "Η συσκευή φτιάχνει το δικό της κλειδί. Μια πρόσκληση λήγει σε πέντε λεπτά. Η συσκευή που αφαιρείται μένει έξω."
+      },
+      "limit": {
+        "en": "A phone needs the official WireGuard app and a file made on it.",
+        "el": "Ένα τηλέφωνο χρειάζεται την επίσημη εφαρμογή WireGuard και δικό του κλειδί."
+      },
+      "privacy": {
+        "en": "The gateway never makes or returns a private key.",
+        "el": "Η πύλη δεν φτιάχνει και δεν επιστρέφει ποτέ ιδιωτικό κλειδί."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
       "tests": [
         "T02",
-        "E08-01",
-        "E08-03"
+        "E08"
       ],
-      "stage": "M2",
-      "status": "verified",
-      "known_deviation": "Gateway never generates or returns client private keys"
+      "proof": [
+        "internal/enrollment/enrollment_test.go::TestExpiredInvitationLeavesNothing",
+        "internal/enrollment/enrollment_test.go::TestSecondUseOfAKeyIsRefused",
+        "internal/gatewaydaemon/daemon_test.go::TestDeviceJoinsAndLeaves"
+      ]
     },
     {
-      "index": 5,
       "id": "T-EXIT-ROLE-IMPORT",
       "source": "Amnezia Self-hosted",
       "url": "https://amnezia.org/self-hosted",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "User VPS in external network",
-      "privacy_impact": "Dedicated exit role; SSH preserved; admin/DNS never on WAN",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Turns a rented Linux server into your exit and gives a file for the app.",
+        "el": "Κάνει έναν νοικιασμένο server Linux δική σου έξοδο και δίνει αρχείο για την εφαρμογή."
+      },
+      "limit": {
+        "en": "Not tried on a server that was really rented.",
+        "el": "Δεν έχει δοκιμαστεί σε server που νοικιάστηκε πραγματικά."
+      },
+      "privacy": {
+        "en": "The app never asks for the password or key of your server.",
+        "el": "Η εφαρμογή δεν ζητά ποτέ κωδικό ή κλειδί του server σου."
+      },
+      "needs": {
+        "en": "A rented Linux server.",
+        "el": "Έναν νοικιασμένο server Linux."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
       "tests": [
         "T19",
-        "E08-07"
+        "E04"
       ],
-      "stage": "M2",
-      "status": "verified",
-      "known_deviation": "UI never stores cloud or SSH credentials"
+      "proof": [
+        "internal/hostsetup/plan_test.go::TestExitPlanNamesEverythingThatCloses",
+        "internal/exits/exits_test.go::TestExitFile"
+      ]
     },
     {
-      "index": 6,
       "id": "T-EXIT-PERF-BASE",
       "source": "Tailscale",
       "url": "https://tailscale.com/docs/features/exit-nodes",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "windows-x64",
-        "macos-arm64",
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "0 EUR local",
-      "privacy_impact": "Zero vendor coordination server",
-      "tests": [
-        "P12-04"
-      ],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A method to measure speed against plain WireGuard on the same computer.",
+        "el": "Μέθοδος μέτρησης της ταχύτητας απέναντι σε απλό WireGuard στον ίδιο υπολογιστή."
+      },
+      "limit": {
+        "en": "Used only as an example of a method.",
+        "el": "Χρησιμοποιείται μόνο ως παράδειγμα μεθόδου."
+      },
+      "privacy": {
+        "en": "No server of others takes part.",
+        "el": "Δεν συμμετέχει server τρίτων."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
       "stage": "M6",
-      "status": "verified",
-      "known_deviation": "Used strictly as performance methodology reference"
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "E12"
+      ],
+      "proof": []
     },
     {
-      "index": 7,
       "id": "T-MESH-HEADSCALE",
       "source": "Headscale",
       "url": "https://headscale.net/stable/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Self-hosted coordination server",
-      "privacy_impact": "Separated from core Cave VPN path",
-      "tests": [],
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A network between your own devices.",
+        "el": "Δίκτυο ανάμεσα στις δικές σου συσκευές."
+      },
+      "limit": {
+        "en": "Not in the first version. See the roadmap.",
+        "el": "Δεν υπάρχει στην πρώτη έκδοση. Δες το ROADMAP."
+      },
+      "privacy": {
+        "en": "Would stay apart from the VPN.",
+        "el": "Θα έμενε χωριστά από το VPN."
+      },
+      "needs": {
+        "en": "A server of your own.",
+        "el": "Δικό σου server."
+      },
       "stage": "ROADMAP",
-      "status": "deferred",
-      "known_deviation": "Out of scope for v1"
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
     },
     {
-      "index": 8,
       "id": "T-ROLE-BOUNDARIES",
       "source": "NetBird",
       "url": "https://docs.netbird.io/manage/exit-nodes/security-dns-and-performance",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64"
-      ],
-      "infra_cost_prereqs": "Linux gateway",
-      "privacy_impact": "Strict privilege separation between admin, peer self-health, LAN and egress",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Internet, administration, home network and DNS are separate permissions.",
+        "el": "Internet, διαχείριση, δίκτυο σπιτιού και DNS είναι χωριστά δικαιώματα."
+      },
+      "limit": {
+        "en": "There is no administration over the Internet.",
+        "el": "Δεν υπάρχει διαχείριση μέσα από το Internet."
+      },
+      "privacy": {
+        "en": "A device sees only its own state.",
+        "el": "Κάθε συσκευή βλέπει μόνο τη δική της κατάσταση."
+      },
+      "needs": {
+        "en": "A Linux computer or virtual machine at home for the gateway.",
+        "el": "Έναν υπολογιστή ή μια εικονική μηχανή Linux στο σπίτι για την πύλη."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "implemented_unverified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
       "tests": [
         "T08",
         "E08-06"
       ],
-      "stage": "M2",
-      "status": "verified",
-      "known_deviation": "No central SaaS management"
+      "proof": [
+        "internal/gatewaydaemon/daemon_test.go::TestEverythingNeedsASession",
+        "internal/gatewaydaemon/daemon_test.go::TestSelfServiceShowsNothingElse",
+        "internal/gatewaydaemon/daemon_test.go::TestOtherWebsitesAndNamesAreRefused"
+      ]
     },
     {
-      "index": 9,
       "id": "T-DNS-PRIVACY-LEVELS",
       "source": "Pi-hole",
       "url": "https://docs.pi-hole.net/ftldns/privacylevels/",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64",
-        "macos-arm64",
-        "windows-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR",
-      "privacy_impact": "Aggregate counters only; zero query log retention",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Counts how much was blocked, never what.",
+        "el": "Μετρά πόσα αποκλείστηκαν, ποτέ ποια."
+      },
+      "limit": {
+        "en": "You cannot look up which websites were visited.",
+        "el": "Δεν μπορείς να δεις ποιοι ιστότοποι ζητήθηκαν."
+      },
+      "privacy": {
+        "en": "Names have no place in the data. A test tries to put them there.",
+        "el": "Τα ονόματα δεν έχουν θέση στα δεδομένα. Ένα τεστ προσπαθεί να τα βάλει."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "verified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "T07",
         "T10"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "No per-domain browsing log table"
+      "proof": [
+        "internal/telemetry/telemetry_test.go::TestE10_05NothingPersonalCanEnter",
+        "internal/telemetry/telemetry_test.go::TestE10_01WithoutConsentNothingIsStored"
+      ]
     },
     {
-      "index": 10,
       "id": "T-RESOLVER-CONFLICT",
       "source": "AdGuard Home",
       "url": "https://adguard.com/en/adguard-home/overview.html",
-      "checked_at": "2026-12-28",
-      "platforms": [
-        "linux-x64",
-        "linux-arm64",
-        "macos-arm64",
-        "windows-x64"
-      ],
-      "infra_cost_prereqs": "0 EUR",
-      "privacy_impact": "Detects occupied DNS port without killing existing resolver",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Notices that another program answers DNS on this computer and leaves it running.",
+        "el": "Αντιλαμβάνεται ότι άλλο πρόγραμμα απαντά στο DNS σε αυτόν τον υπολογιστή και το αφήνει να τρέχει."
+      },
+      "limit": {
+        "en": "Two programs cannot share one address and port.",
+        "el": "Δύο προγράμματα δεν μοιράζονται την ίδια διεύθυνση και θύρα."
+      },
+      "privacy": {
+        "en": "The settings of the other program are not touched.",
+        "el": "Οι ρυθμίσεις του άλλου προγράμματος δεν αλλάζουν."
+      },
+      "needs": {
+        "en": "Nothing that costs money.",
+        "el": "Τίποτε που κοστίζει."
+      },
+      "stage": "M1",
+      "platforms": {
+        "linux-arm64": "verified",
+        "linux-x64": "implemented_unverified",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
       "tests": [
         "E06-01"
       ],
-      "stage": "M1",
-      "status": "verified",
-      "known_deviation": "Never forces two resolvers onto the same address:port"
+      "proof": [
+        "tools/lab-engine/agent_lab.py::port_taken",
+        "tools/lab-engine/agent_lab.py::dns_neighbour",
+        "internal/engine/enginetest/settings_test.go::TestDNSPortInUse"
+      ]
     }
   ]
 }

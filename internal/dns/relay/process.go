@@ -21,6 +21,10 @@ var ErrRefused = errors.New("the DNS relay refused the rules")
 
 const replyTimeout = 5 * time.Second
 
+// quietly is all that a child gets as its environment. The real one could carry
+// settings of whoever started the agent.
+var quietly = []string{"GOTRACEBACK=none"}
+
 // Options say how to start the relay.
 type Options struct {
 	// Command starts this program in its relay role, such as
@@ -60,9 +64,7 @@ func Start(o Options) (*Process, error) {
 		}
 	}()
 	cmd := exec.Command(o.Command[0], append(append([]string(nil), o.Command[1:]...), args...)...)
-	// No environment: it could carry settings of whoever started the agent.
-	cmd.Env, cmd.ExtraFiles = []string{"GOTRACEBACK=none"}, files
-	cmd.Dir = rootDir
+	cmd.Env, cmd.Dir, cmd.ExtraFiles = quietly, rootDir, files
 	if err := restrict(cmd, o.Account); err != nil {
 		return nil, err
 	}

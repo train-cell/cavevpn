@@ -40,6 +40,22 @@ The service tells the module which parts it may replace (`updates.Part`). A part
 
 A program that updates itself calls `updates.Guard` before anything else, and ends if it returns true.
 
+## The Linux packages
+
+One package holds the app, its service, the guard and a resolver.
+
+| System | Install | Remove |
+| --- | --- | --- |
+| Ubuntu 22.04 or later, Debian 12 or later | `sudo apt install ./cave-vpn_VERSION_ARCH.deb` | `sudo apt remove cave-vpn` |
+| Fedora | `sudo dnf install ./cave-vpn-VERSION.ARCH.rpm` | `sudo dnf remove cave-vpn` |
+
+- **Who may use it.** Only the person who installed it with `sudo` or `pkexec`. A graphical installer often does not say who that is, and then nobody may. The app shows the line for an administrator, and works a few seconds after somebody has run it. Another person on the same computer needs that line too.
+- **Update.** An active connection comes back by itself. While the service restarts nothing leaves beside the tunnel. What the administrator switched off stays off.
+- **Removal.** The connection ends first and the network is given back, also when the service hangs or has crashed. If that is not possible, the removal stops and says what to do, because the program that can undo it would be gone.
+- **Settings** in `/var/lib/cavevpn` stay after a removal. `sudo apt purge cave-vpn` deletes them. On Fedora, delete the folder yourself.
+
+`scripts/package.sh linux-desktop-arm64` or `linux-desktop-x64` builds both files. It needs Docker. `scripts/desktop/linux/lab/lab.py` installs, updates and removes them on computers without the Internet and watches what leaves.
+
 ## The resolver inside the Linux packages
 
 The desktop packages for Linux bring their own Unbound, in `/usr/libexec/cavevpn/unbound`. The one of the system would start as a service of its own on port 53, and on some systems it may only read its own folder.
@@ -68,6 +84,7 @@ The desktop app and the home gateway cannot share a computer in this version. Bo
 | `SIGNING_KEY_MISSING` | This build has no key, so updates are off |
 | `CONSENT_REQUIRED` | Looking for updates is turned off |
 | `NOT_MANAGED_HERE` | The package manager of the system updates this part |
+| `VERSION_UNKNOWN` | This build does not know its own version, so it could not tell an older one from a newer one |
 | `SOURCE_UNREACHABLE` | No answer from the source |
 | `SIGNATURE_INVALID`, `MANIFEST_INVALID` | Not from the project, or damaged |
 | `WRONG_TARGET`, `MANIFEST_EXPIRED`, `VERSION_OLDER`, `INCOMPATIBLE` | Real, but not for this computer now |

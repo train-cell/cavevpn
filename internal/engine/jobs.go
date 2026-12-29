@@ -15,6 +15,7 @@ import (
 var (
 	errSuperseded = errors.New("something newer was asked for")
 	errMoved      = errors.New("the network changed")
+	errRules      = errors.New("an exception was taken back")
 	errLimit      = errors.New("it took too long")
 )
 
@@ -95,6 +96,19 @@ func (e *Engine) later(f func()) {
 	e.jobs.poke()
 }
 
+// atOnce is later for what must not wait until an attempt or a check has ended.
+// That work starts over afterwards.
+func (e *Engine) atOnce(f func()) {
+	e.mu.Lock()
+	e.jobs.todo = append(e.jobs.todo, f)
+	if e.jobs.stop != nil && e.jobs.roams {
+		e.m.generation++
+		e.jobs.stop(errRules)
+	}
+	e.mu.Unlock()
+	e.jobs.poke()
+}
+
 func (e *Engine) takeTodo() []func() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -159,7 +173,7 @@ func (e *Engine) noted(ev platform.Event) {
 	defer e.mu.Unlock()
 	moved := false
 	// The first event only says where we are.
-	known := e.m.networkKnown
+	known, before := e.m.networkKnown, e.m.network.ID
 	e.m.networkKnown = known || ev.Kind == platform.EventNetworkChanged
 	if n := ev.Network; n.ID != "" {
 		moved = ev.Kind == platform.EventNetworkChanged && known && n.ID != e.m.network.ID
@@ -170,7 +184,14 @@ func (e *Engine) noted(ev platform.Event) {
 			e.m.networks = e.m.networks[1:]
 		}
 	} else if ev.Kind == platform.EventNetworkChanged {
-		moved, e.m.network = e.m.network.ID != "", ev.Network // no network at all
+		// No network at all, or one that has not told who it is. Two of those are
+		// different ones when at least their names differ.
+		old := e.m.network
+		moved = known && (old.ID != "" || old.Kind != n.Kind || old.Label != n.Label)
+		e.m.network = n
+	}
+	if e.m.network.ID != before { // some rules belong to one network only
+		e.publish(nil, "networks.changed", nil)
 	}
 	e.jobs.moved = e.jobs.moved || moved
 	e.jobs.events = slices.DeleteFunc(e.jobs.events, func(o platform.Event) bool { return o.Kind == ev.Kind })

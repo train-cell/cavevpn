@@ -87,6 +87,7 @@ func (t *Tx) Export(gatewayKey string) (Backup, error) {
 
 // envelope carries a hash, so a damaged file is noticed before anything
 // changes. It is no signature: whoever can edit the file can edit the hash.
+// That is why Unknown exists.
 type envelope struct {
 	SHA256 string          `json:"sha256"`
 	Backup json.RawMessage `json:"backup"`
@@ -135,42 +136,70 @@ func Strict(raw []byte, into any) error {
 	return nil
 }
 
+// Unknown lists the devices of a backup that would get in and whose key no
+// device of this gateway has now. After the loss of the database that is all of
+// them. Otherwise one of them may belong to somebody who could write to the
+// file, so the owner has to know each one.
+func (t *Tx) Unknown(b Backup) ([]BackupDevice, error) {
+	now, err := t.Devices()
+	if err != nil {
+		return nil, err
+	}
+	retired, err := t.RetiredKeys()
+	if err != nil {
+		return nil, err
+	}
+	out := []BackupDevice{}
+	for _, d := range b.Devices {
+		if !holds(now, d.PublicKey) && !slices.Contains(retired, d.PublicKey) && !slices.Contains(b.RetiredKeys, d.PublicKey) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// holds reports whether a confirmed device has this key.
+func holds(list []Device, key string) bool {
+	return slices.ContainsFunc(list, func(d Device) bool { return d.Status == Active && d.PublicKey == key })
+}
+
 // Import replaces devices, groups and names with the ones of a backup. Keys
 // that were retired here or there stay retired. On another machine the gateway
 // has another key, so its devices have to be confirmed again: they come back
-// as expired lines the owner can invite from.
+// as expired lines the owner can invite from. So does an unknown device whose
+// ID is not in admit. The answer is how many came back that way.
 //
 // The policy is not switched here. It goes through a change like any other.
-func (t *Tx) Import(b Backup, sameGateway bool) error {
+func (t *Tx) Import(b Backup, sameGateway bool, admit []string) (expired int, err error) {
 	for _, k := range b.RetiredKeys {
 		if err := t.RetireKey(k); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	// What is connected now and unknown to the backup would come back with a
 	// stolen file, so it is retired as well.
 	now, err := t.Devices()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, d := range now {
 		if d.PublicKey != "" && !slices.ContainsFunc(b.Devices, func(x BackupDevice) bool { return x.PublicKey == d.PublicKey }) {
 			if err := t.RetireKey(d.PublicKey); err != nil {
-				return err
+				return 0, err
 			}
 		}
 	}
 	if _, err := t.exec("DELETE FROM device_bindings"); err != nil {
-		return err
+		return 0, err
 	}
 	for _, g := range b.Groups {
 		if err := t.PutGroup(g.ID, g.Name); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	for id, name := range b.Profiles {
 		if err := t.PutProfileName(id, name); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	for k, v := range b.Settings {
@@ -178,28 +207,29 @@ func (t *Tx) Import(b Backup, sameGateway bool) error {
 			continue
 		}
 		if err := t.Set(k, v); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if b.Label != "" {
 		if err := t.SetLabel(b.Label); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	retired, err := t.RetiredKeys()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, d := range b.Devices {
 		status, key, ended := Active, any(d.PublicKey), any(nil)
-		if !sameGateway || slices.Contains(retired, d.PublicKey) {
+		if !sameGateway || slices.Contains(retired, d.PublicKey) || !holds(now, d.PublicKey) && !slices.Contains(admit, d.ID) {
 			status, key, ended = Expired, nil, t.now.UnixMilli()
+			expired++
 		}
 		if _, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
 			d.ID, d.Name, d.GroupID, status, key, d.AddressIndex, d.CreatedAt.UnixMilli(), d.CreatedAt.UnixMilli(), ended); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	// Whoever restores a gateway starts with a new sign-in.
-	return t.EndAllSessions()
+	return expired, t.EndAllSessions()
 }

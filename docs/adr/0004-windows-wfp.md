@@ -41,3 +41,10 @@
 ## Τι έχει ελεγχθεί
 
 Ο κώδικας χτίζεται για x64 και ARM64. Τα φίλτρα συγκρίνονται με την κοινή πολιτική σε 300.000 τυχαίες συνδέσεις που φεύγουν και 120.000 που φτάνουν. **Δεν έχει τρέξει σε πραγματικά Windows.** Χρειάζονται Windows 11 x64 με δικαίωμα διαχειριστή και το υπογεγραμμένο `wireguard.dll`.
+
+## Πηγές
+
+Διαβάστηκαν στις 2026-12-29:
+
+- Το WFP: <https://learn.microsoft.com/en-us/windows/win32/fwp/windows-filtering-platform-start-page>
+- Πόσο ζει κάθε φίλτρο, μόνιμα φίλτρα και φίλτρα εκκίνησης: <https://learn.microsoft.com/en-us/windows/win32/fwp/object-management>

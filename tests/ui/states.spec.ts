@@ -102,7 +102,7 @@ test("a check that passed with a note is not green, and the details say why", as
   await cave.page.getByRole("button", { name: "Details" }).click();
   const line = cave.page.locator(".proof").filter({ hasText: "Inside the tunnel, no answer yet" });
   await expect(line).toHaveCount(1);
-  await expect(line).toContainText("There was no network to make the check with");
+  await expect(line).toContainText("The exit has not answered for this address family yet");
   await expect(line.locator(".status-icon--neutral")).toHaveCount(1);
 });
 

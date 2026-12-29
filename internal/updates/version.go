@@ -75,3 +75,10 @@ func newer(a, b string) bool {
 	y, okY := parseVersion(b)
 	return okX && okY && x.compare(y) > 0
 }
+
+// released tells whether a program knows which version it is. A build without
+// one calls itself 0.0.0-dev.
+func released(text string) bool {
+	v, ok := parseVersion(text)
+	return ok && v.number != [3]uint64{}
+}

@@ -2,7 +2,23 @@
 
 A self-hosted WireGuard VPN with local DNS filtering, a desktop app and an offline globe. You bring the exits: your home gateway, your own server, or a WireGuard profile from a provider you trust.
 
-[Ελληνικά](docs/el/quickstart.md) · [English](docs/en/quickstart.md)
+![The main window with the globe, the places and the checks of the connection, in the demo](docs/images/window.png)
+
+<details>
+<summary>Another page, in light colours</summary>
+
+![The page for DNS filters, in the demo](docs/images/filters.png)
+
+</details>
+
+**Start here:** [English](docs/en/quickstart.md) · [Ελληνικά](docs/el/quickstart.md)
+
+| Guide | |
+|---|---|
+| DNS and local filters | [English](docs/en/dns.md) · [Ελληνικά](docs/el/dns.md) |
+| Your own exit server | [English](docs/en/exit.md) · [Ελληνικά](docs/el/exit.md) |
+| A gateway at home | [English](docs/en/gateway.md) · [Ελληνικά](docs/el/gateway.md) |
+| Check it yourself | [English](docs/en/verify.md) · [Ελληνικά](docs/el/verify.md) |
 
 > [!WARNING]
 > **Cave VPN is under active development and does not protect you yet.** There is no release. Do not rely on it for privacy or safety until the support table below says a platform is verified.
@@ -33,7 +49,18 @@ It is not a commercial VPN network, an anonymity network or a censorship-circumv
 | `apps/admin-web` | React | Gateway administration, on loopback only. |
 | `packages/contracts` | JSON Schema | Messages shared by every part. |
 
+What each feature does, where it was proven and where not yet is in the [feature matrix](docs/feature-matrix.md) ([Ελληνικά](docs/el/feature-matrix.md)).
+
 See [the architecture record](docs/adr/0001-architecture.md) for trust boundaries and the threat model.
+
+## Look at it without risk
+
+```bash
+pnpm install --frozen-lockfile
+python3 tools/task.py demo
+```
+
+This opens the finished app with made-up data. It says so on every page, and nothing on your computer changes.
 
 ## Build and test
 

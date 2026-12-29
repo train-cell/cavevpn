@@ -1,0 +1,4 @@
+# An ordinary computer with systemd-resolved, for the desktop's own service.
+FROM cvgw-lab:dev
+RUN apt-get update && apt-get install -y --no-install-recommends systemd-resolved \
+  && systemctl unmask systemd-resolved.service && systemctl enable systemd-resolved.service && rm -rf /var/lib/apt/lists/*

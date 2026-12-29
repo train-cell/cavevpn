@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -97,19 +96,64 @@ func CheckPassword(p string) error {
 // guard slows guessing down. Everybody comes from this machine, so there is no
 // address to tell people apart. After a few failures all wait, longer each
 // time. The console is never affected.
+//
+// Passwords are compared one after the other. Guesses sent at the same moment
+// would otherwise all be let in before the first of them has failed.
 type guard struct {
-	mu    sync.Mutex
-	fails int
-	until time.Time
+	mu     sync.Mutex
+	fails  int
+	until  time.Time
+	inside int // the one being compared, and those waiting for their turn
+	turn   sync.Mutex
+	now    func() time.Time // nil is the clock of the machine
 }
 
-func (g *guard) wait(now time.Time) time.Duration {
+// maxInside is how many may be there at once while nobody has failed, for
+// example a second window. A person never waits behind a crowd.
+const maxInside = 3
+
+func (g *guard) clock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+// enter waits for its turn, or says how long to stay away. Whoever got in has
+// to call leave.
+func (g *guard) enter() (away time.Duration) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return max(0, g.until.Sub(now))
+	away = g.until.Sub(g.clock())
+	if away <= 0 && g.inside > 0 && (g.fails > 0 || g.inside >= maxInside) {
+		away = time.Second
+	}
+	if away > 0 {
+		g.mu.Unlock()
+		return away
+	}
+	g.inside++
+	g.mu.Unlock()
+
+	g.turn.Lock()
+	g.mu.Lock()
+	away = g.until.Sub(g.clock()) // the one before may have closed the door
+	g.mu.Unlock()
+	if away > 0 {
+		g.leave()
+		return away
+	}
+	return 0
 }
 
-func (g *guard) result(now time.Time, ok bool) {
+func (g *guard) leave() {
+	g.mu.Lock()
+	g.inside--
+	g.mu.Unlock()
+	g.turn.Unlock()
+}
+
+// result counts what a comparison found, before the next one begins.
+func (g *guard) result(ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if ok {
@@ -118,7 +162,7 @@ func (g *guard) result(now time.Time, ok bool) {
 	}
 	g.fails++
 	if g.fails >= 5 {
-		g.until = now.Add(min(15*time.Minute, 15*time.Second<<min(g.fails-5, 10)))
+		g.until = g.clock().Add(min(15*time.Minute, 15*time.Second<<min(g.fails-5, 10)))
 	}
 }
 
@@ -155,25 +199,18 @@ func secret() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// csrfOf derives the request token from the session token. Only a page of this
-// origin can read the answer that carries it, and it does not lead back to the
-// session.
-func csrfOf(token string) string {
-	h := sha256.Sum256([]byte("cavevpn-request-token\x00" + token))
-	return base64.RawURLEncoding.EncodeToString(h[:])
-}
-
 // SessionView is what a signed-in screen knows about its session.
 type SessionView struct {
 	Role      string    `json:"role"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	// PasswordUntil is until when critical actions need no new password.
 	PasswordUntil time.Time `json:"passwordUntil"`
-	CSRFToken     string    `json:"csrfToken"`
+	// RequestToken is only in the answer to a password or a one-time code.
+	RequestToken string `json:"csrfToken,omitempty"`
 }
 
-func view(s gatewaystore.Session, token string) SessionView {
-	return SessionView{Role: s.Role, ExpiresAt: s.ExpiresAt, PasswordUntil: s.ConfirmedAt.Add(gatewaystore.ReauthWindow), CSRFToken: csrfOf(token)}
+func view(s gatewaystore.Session) SessionView {
+	return SessionView{Role: s.Role, ExpiresAt: s.ExpiresAt, PasswordUntil: s.ConfirmedAt.Add(gatewaystore.ReauthWindow)}
 }
 
 func (s *Server) cookie(w http.ResponseWriter, token string, life time.Duration) {
@@ -184,11 +221,16 @@ func (s *Server) cookie(w http.ResponseWriter, token string, life time.Duration)
 	http.SetCookie(w, c)
 }
 
-// begin starts a session. What has to happen with it, such as a new password
+// begin starts a session. It has two secrets, because a browser sends the
+// cookie to every port of localhost, and another program may listen there. The
+// second one is in the answer, which only a page of this port can read, and
+// each request has to bring both. Nothing else ever tells it.
+//
+// What has to happen with it, such as a new password
 // that ends all others, goes into the same transaction: no reader may find the
 // owner signed out in between.
 func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error) (SessionView, error) {
-	token := secret()
+	token, request := secret(), secret()
 	var ss gatewaystore.Session
 	defer s.Events.Wake()
 	err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) (err error) {
@@ -202,7 +244,7 @@ func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error
 				return err
 			}
 		}
-		if ss, err = t.StartSession(token, csrfOf(token), rolesAdmin, login); err != nil {
+		if ss, err = t.StartSession(token, request, rolesAdmin, login); err != nil {
 			return err
 		}
 		return t.Audit(gatewaystore.Event{Type: "session.started", Role: rolesAdmin, Result: "ok"})
@@ -211,16 +253,18 @@ func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error
 		return SessionView{}, err
 	}
 	s.cookie(c.w, token, gatewaystore.SessionMax)
-	return view(ss, token), nil
+	v := view(ss)
+	v.RequestToken = request
+	return v, nil
 }
 
 // password checks the administrator's password and counts failures.
 func (s *Server) password(c *call, given string) error {
-	now := time.Now()
-	if wait := s.login.wait(now); wait > 0 {
-		c.w.Header().Set("Retry-After", fmt.Sprint(int(wait/time.Second)+1))
+	if away := s.login.enter(); away > 0 {
+		c.w.Header().Set("Retry-After", fmt.Sprint(int((away+time.Second-1)/time.Second)))
 		return errWait
 	}
+	defer s.login.leave()
 	var a gatewaystore.Admin
 	err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) (err error) { a, err = t.Admin(); return err })
 	if errors.Is(err, gatewaystore.ErrNotFound) {
@@ -230,7 +274,7 @@ func (s *Server) password(c *call, given string) error {
 		return err
 	}
 	ok := len(given) <= maxPassword && VerifyPassword(a.PasswordHash, given)
-	s.login.result(now, ok)
+	s.login.result(ok)
 	if !ok {
 		_ = s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
 			return t.Audit(gatewaystore.Event{Type: "session.refused", Role: "unknown", Result: "PERMISSION_DENIED"})
@@ -260,7 +304,7 @@ func (s *Server) readSession(c *call) (any, error) {
 	if c.session == nil {
 		return SessionView{Role: c.role}, nil
 	}
-	return view(*c.session, c.token), nil
+	return view(*c.session), nil
 }
 
 func (s *Server) signOut(c *call) (any, error) {
@@ -380,7 +424,7 @@ func (s *Server) setup(purpose string) func(*call) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.login.result(time.Now(), true)
+		s.login.result(true)
 		c.status = http.StatusCreated
 		v, err := s.begin(c, "", func(t *gatewaystore.Tx) error {
 			if err := set(t); err != nil || q.Label == "" {
@@ -431,6 +475,6 @@ func (s *Server) issue(c *call) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	s.login.result(time.Now(), true)
+	s.login.result(true)
 	return map[string]any{"purpose": purpose, "code": code, "minutes": int(SetupLife / time.Minute)}, nil
 }

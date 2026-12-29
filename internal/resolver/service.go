@@ -2,8 +2,6 @@ package resolver
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"math/rand/v2"
 	"net"
@@ -47,7 +45,6 @@ type Options struct {
 
 	patience time.Duration // for the version, 0 means versionLimit
 	anchors  []string      // tests have their own root
-	roots    *x509.CertPool
 }
 
 // Service is the running DNS of this computer.
@@ -70,7 +67,10 @@ type Service struct {
 	program program
 }
 
-const startLimit = 10 * time.Second
+const (
+	startLimit = 10 * time.Second
+	lookAfter  = 700 * time.Millisecond // most providers have answered by then
+)
 
 // NewService prepares a service. Nothing runs before Start.
 func NewService(o Options) *Service {
@@ -355,9 +355,35 @@ func (s *Service) Check(ctx context.Context) error {
 	s.mu.Lock()
 	at, p := s.sockets.Addrs[0], s.provider
 	s.mu.Unlock()
+	err := s.check(ctx, at, p)
+	if errors.Is(err, ErrValidation) && s.Start(ctx, p, true) == nil {
+		// Unbound refuses for a minute after false signatures, also when the true
+		// provider is back or the clock is right again. So a new one has to say it.
+		if again := s.check(ctx, at, p); again == nil || ctx.Err() == nil {
+			return again
+		}
+	}
+	return err
+}
+
+func (s *Service) check(ctx context.Context, at netip.AddrPort, p Provider) error {
 	if err := s.CheckFilter(ctx); err != nil {
 		return err
 	}
+	// Finding out why there is no answer takes as long as waiting for one, so it
+	// begins while the question is still open. Otherwise the caller's time would
+	// be over before the reason is known.
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	now, reason := make(chan struct{}), make(chan error, 1)
+	go func() {
+		select {
+		case <-now:
+		case <-c.Done():
+		case <-time.After(lookAfter):
+		}
+		reason <- s.diagnose(c, p)
+	}()
 	r, err := ask(ctx, at, randomName())
 	switch {
 	case err == nil && r.RCode == dnsmessage.RCodeNameError && r.Authentic:
@@ -369,7 +395,8 @@ func (s *Service) Check(ctx context.Context) error {
 	case ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled):
 		return ctx.Err()
 	}
-	return s.diagnose(ctx, p)
+	close(now)
+	return <-reason
 }
 
 // CheckFilter is the part of Check that does not leave this computer.
@@ -421,8 +448,9 @@ func ask(ctx context.Context, at netip.AddrPort, name string) (r dns.Reply, err 
 	return r, err
 }
 
-// randomName does not exist, so the answer is a signed "no" from the root and
-// cannot come from a cache.
+// randomName does not exist, so the answer is a signed "no" from the root. No
+// cache has it: nobody asked for this name before, and the configuration forbids
+// Unbound to conclude it from what it knows about other names.
 func randomName() string {
 	b := make([]byte, 12)
 	for i := range b {
@@ -434,33 +462,12 @@ func randomName() string {
 // bogus recognises the extended errors that mean "validation failed".
 func bogus(code uint16) bool { return code >= 5 && code <= 12 || code == 1 || code == 2 }
 
-// diagnose finds out why the provider does not answer, by connecting to it the
-// same way the resolver does.
+// diagnose finds out why the provider does not answer.
 func (s *Service) diagnose(ctx context.Context, p Provider) error {
-	c, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	results := make(chan error, len(p.Addrs))
-	for _, e := range p.Endpoints() {
-		go func() {
-			d := tls.Dialer{Config: &tls.Config{ServerName: p.TLSName, RootCAs: s.o.roots, MinVersion: tls.VersionTLS12}}
-			conn, err := d.DialContext(c, "tcp", e.String())
-			if err == nil {
-				conn.Close()
-			}
-			results <- err
-		}()
-	}
-	untrusted, connected := false, false
-	for range p.Addrs {
-		err := <-results
-		var cert *tls.CertificateVerificationError
-		untrusted = untrusted || errors.As(err, &cert)
-		connected = connected || err == nil
-	}
-	switch {
-	case connected:
+	switch relay.Look(ctx, relay.Options{Command: s.o.RelayCommand, Account: s.o.Account}, p.TLSName, s.o.CABundle, p.Endpoints()) {
+	case relay.Trusted:
 		return ErrValidation // it is there and it is the right one, but its answers were refused
-	case untrusted:
+	case relay.Untrusted:
 		return ErrUntrusted
 	}
 	return ErrUnreachable

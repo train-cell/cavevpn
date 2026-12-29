@@ -27,7 +27,8 @@ DOC = ROOT / ".project" / "tasks.json"
 PLAN = ROOT / "PLAN.md"
 
 VALID_STATUS = {"pending", "active", "implemented_unverified", "blocked", "verified"}
-PERSONAL_PATH = re.compile(r"(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|C:\\\\Users\\\\[A-Za-z0-9._-]+)")
+# Only a path of its own counts: the address of a page may have a part called "home".
+PERSONAL_PATH = re.compile(r"""(?:^|[\s"'`=:(])(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|C:\\\\?Users\\\\?[A-Za-z0-9._-]+)""", re.M)
 REQUIRED_TASK_FIELDS = {
     "id", "phase", "milestone", "dependsOn", "status", "scope",
     "files", "tests", "evidence", "revision", "blockers", "nextAction",

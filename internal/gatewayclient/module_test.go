@@ -832,6 +832,8 @@ func TestTargets(t *testing.T) {
 	}
 	for said, want := range map[string]string{
 		"@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @": "SSH_HOST_CHANGED", "Host key verification failed.": "SSH_HOST_UNKNOWN", "me@gw: Permission denied (publickey).": "SSH_LOGIN_REFUSED",
+		"Bad owner or permissions on /srv/me/.ssh/config": "SSH_SETTINGS", "/srv/me/.ssh/config: terminating, 1 bad configuration options": "SSH_SETTINGS",
+		"@ WARNING: UNPROTECTED PRIVATE KEY FILE! @\nme@gw: Permission denied (publickey).":   "SSH_SETTINGS",
 		"channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed": "GATEWAY_NOT_RUNNING", "ssh: connect to host gw port 22: No route to host": "SSH_UNREACHABLE",
 	} {
 		if got := sshReason(said); got.reason != want {

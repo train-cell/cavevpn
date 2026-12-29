@@ -949,6 +949,8 @@ export interface CommandMap {
         expiresAt: string | null;
         reason: string;
         builtin: boolean;
+        networkId?: string | null;
+        inactiveReason?: string | null;
       }>;
     };
   };
@@ -959,6 +961,7 @@ export interface EventMap {
   "operation.progress": Operation;
   "exits.changed": Record<string, never>;
   "profiles.changed": Record<string, never>;
+  "networks.changed": Record<string, never>;
   "filters.changed": Record<string, never>;
   "preferences.changed": Preferences;
   "policy.pending": {
