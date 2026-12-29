@@ -410,7 +410,10 @@ func (e *Engine) store(f func(*storage.Tx) error) error {
 	if e.db == nil {
 		return errNoDatabase
 	}
-	err := e.db.Update(e.ctx, f)
+	// A write that began is finished, also when the agent stops meanwhile. Cut off
+	// in the middle, SQLite gives the connection back only after Close returned,
+	// and its extra file stays behind.
+	err := e.db.Update(context.WithoutCancel(e.ctx), f)
 	now := "ok"
 	switch {
 	case errors.Is(err, storage.ErrStorageFull):
