@@ -695,7 +695,10 @@ def address_check(w: World) -> None:
     lab.internet.run("iptables -V >/dev/null 2>&1; nft 'add table inet stop; add chain inet stop c { type filter hook input priority 0; }; add rule inet stop c tcp dport 443 drop'")
     p.raw("POST", f"/v1/profiles/{w.all}/check")
     view = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
-    check(view["gate"] == "open" and c.sees() == EXIT4, "when only the service that checks the address is down, the Internet keeps working")
+    found = ", ".join(f"{x['name']} {x['result']['status']} {x['result'].get('code') or ''}".strip() for x in view["verdict"]["checks"])
+    check(view["gate"] == "open", f"when only the service that checks the address is down, the path stays open: gate {view['gate']}, {found}")
+    said = c.m.run(f"curl -sS -m 4 -w ' after %{{time_total}} s' http://{WEB4}/ 2>&1", check=False).strip()
+    check(said.startswith(EXIT4 + " "), f"and websites keep answering: {said}")
     lab.internet.run("nft delete table inet stop; echo 203.0.113.200 > /lab/lie")
     p.raw("POST", f"/v1/profiles/{w.all}/check")
     until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)["gate"] == "closed", "another address closes combined protection", 30)
@@ -706,6 +709,81 @@ def address_check(w: World) -> None:
     until(lambda: c.sees() == EXIT4, "open again with the right address", 40)
     w.fresh()
     p.change({"kind": "verifier.set", "url": ""})
+
+
+@test("E09-01 P09-06")
+def silent_provider(w: World) -> None:
+    """The encrypted name service answers late once, then not at all, and then
+    the exit goes too. Combined protection may close only for the last one."""
+    lab, p, c, gw = w.lab, w.panel, w.c1, w.lab.gw
+    provider = lambda signal: lab.internet.run(f"kill -{signal} $(cat /lab/dns.pid)")
+    look = lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
+    upstream = lambda: next(x["result"]["status"] for x in look()["verdict"]["checks"] if x["name"] == "upstream")
+    says = lambda since: re.findall(r"combined protection is not proven.*", gw.run(f"journalctl -u cavevpn-net-helper --since @{since} -o cat --no-pager"))
+    until(lambda: look()["gate"] == "open" and upstream() == "pass" and c.sees() == EXIT4, "combined protection is complete at the start", 40)
+    try:
+        calm(c.m)
+        c.m.run(f"rm -f /tmp/flow; systemd-run -q --unit=lab-flow-film sh -c 'curl -s -N http://{WEB4}/stream > /tmp/flow'; sleep 1")
+        # 50 ms steps for 12 s: the longest time in which nothing arrived.
+        pauses = "a=0; g=0; m=0; i=0; while [ $i -lt 240 ]; do b=$(stat -c %s /tmp/flow); if [ $b = $a ]; then g=$((g+1)); [ $g -gt $m ] && m=$g; else g=0; fi; a=$b; i=$((i+1)); sleep 0.05; done; echo longest $m; pgrep -x curl >/dev/null && echo alive"
+        since = gw.run("date +%s").strip()
+        inside = gw.run("ip netns | awk '/^cavevpn-x/ {print $1; exit}'").strip()
+        questions = gw.spawn(f"ip netns exec {inside} timeout 11 tcpdump -l -nn -tt -i lo 'udp dst port 53' 2>/dev/null")
+        watch = c.m.spawn(pauses)
+        time.sleep(0.5)
+        provider("STOP")
+        # A new address anywhere on the machine makes the gateway look at once.
+        gw.run("ip addr add 10.83.99.9/32 dev lo; ip addr del 10.83.99.9/32 dev lo")
+        time.sleep(4)
+        provider("CONT")
+        said = watch.communicate(timeout=60)[0].decode()
+        asked: dict[str, list[float]] = {}
+        for at, to in re.findall(r"^([\d.]+) .* > ([\d.]+)\.53: .*SOA\? \. ", questions.communicate(timeout=60)[0].decode(), re.M):
+            asked.setdefault(to, []).append(float(at))
+        waited = max((b - a for v in asked.values() for a, b in zip(v, v[1:]) if b - a < 4), default=0)
+        check(waited > 2.5, f"the answer of the provider was late, so the gateway asked a second time after {waited:.1f} s")
+        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
+        now = look()
+        check(not says(since) and now["gate"] == "open", f"one late answer does not close combined protection: gate {now['gate']}, missing {now['verdict']['missing']}, log {says(since)}")
+        check("alive" in said and gap < 1000, f"a download went on meanwhile, its longest pause was {gap} ms")
+
+        cap = Capture(lab.isp, "wan0", LEAK)
+        watch = c.m.spawn(pauses.replace("-lt 240", "-lt 500"))
+        provider("STOP")
+        took = until(lambda: upstream() == "fail", "the panel says that the provider does not answer", 40)
+        note(f"the panel says that the provider does not answer after {took:.0f} s")
+        shut = []
+        begin = time.monotonic()
+        while time.monotonic() - begin < 25:
+            now = look()
+            if now["gate"] != "open":
+                shut.append([round(time.monotonic() - begin, 1), now["verdict"]["missing"]])
+            time.sleep(1)
+        check(not shut and not says(since), f"without the provider for longer the path stays open: closed at {shut}, log {says(since)}")
+        check(p.ask("GET", "/v1/status")["state"] == "attention", "and the overview asks for attention")
+        got = c.address(f"n{int(time.time())}.example")
+        check(got in ("SERVFAIL", "SILENT"), f"a new name gets no answer, and nobody else is asked ({got})")
+        check(c.address("doubleclick.net") == "NXDOMAIN", "the filters go on")
+        said = watch.communicate(timeout=90)[0].decode()
+        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
+        check("alive" in said and gap < 1000, f"the download went on, its longest pause was {gap} ms")
+        seen = c.sees()
+        check(seen == EXIT4, f"a new connection to an address leaves through the exit: {seen}")
+
+        lab.exit.run("ip link set core0 down")
+        took = until(lambda: look()["gate"] == "closed", "without the provider and without the exit the path closes", 60)
+        check("tunnel" in look()["verdict"]["missing"], f"when the exit goes as well, the path closes after {took:.0f} s and the panel names the tunnel")
+        check(c.sees() == "-", "the device has no Internet then")
+        nothing(cap, "and in all that time nothing of the device left through the house")
+        lab.exit.run("ip link set core0 up; /lab/net.sh")
+        took = until(lambda: look()["gate"] == "open" and c.sees() == EXIT4, "with the exit back the path opens, although the provider is still silent", 90)
+        note(f"with the exit back the path is open after {took:.0f} s, although the provider is still silent")
+        provider("CONT")
+        until(lambda: upstream() == "pass" and c.address("web.example") == WEB4, "names work again", 60)
+    finally:
+        lab.internet.run("kill -CONT $(cat /lab/dns.pid)", check=False)
+        lab.exit.run("ip link set core0 up; /lab/net.sh", check=False)
+        calm(c.m)
 
 
 @test("P09-06 T05")
@@ -1408,11 +1486,21 @@ def uninstall(w: World) -> None:
         check(m.run(LEFT, check=False).strip() == "" and not m.ok("command -v cavectl"), f"after apt removed the package nothing of it is left on {m.name}")
 
 
+def keep_logs(place: pathlib.Path, seconds: float) -> None:
+    """What the machines wrote down while a test failed. The lab is gone soon."""
+    for name in docker("ps", "--filter", f"name=^{PREFIX}", "--format", "{{.Names}}").stdout.decode().split():
+        r = docker("exec", name, "sh", "-c", f"journalctl -b --no-pager -o short-iso-precise --since -{int(seconds) + 5}s -u 'cavevpn*' 2>/dev/null | grep -v '^-- No entries'", check=False)
+        if r.stdout.strip():
+            file = place.with_name(f"{place.name}-{name.removeprefix(PREFIX)}.log")
+            file.write_bytes(r.stdout)
+            print(f"   the journal of {name} is in {file}", flush=True)
+
+
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--deb", required=True)
     a.add_argument("--old", help="a package of a lower version, for the upgrade")
-    a.add_argument("--out", help="write the results as JSON")
+    a.add_argument("--out", help="write the results as JSON, and beside it the journals of a test that fails")
     a.add_argument("--keep", action="store_true", help="leave the lab running")
     a.add_argument("--stop", action="store_true", help="stop at the first failure and leave the lab running")
     a.add_argument("names", nargs="*", help="only these tests, plus the ones they build on")
@@ -1423,7 +1511,7 @@ def main() -> int:
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
         if i > last or o.names and name in skip and name not in o.names:
@@ -1440,6 +1528,11 @@ def main() -> int:
             print("   FAIL", str(e)[:3000], flush=True)
             if not isinstance(e, Failed):
                 traceback.print_exc()
+            if o.out:
+                try:
+                    keep_logs(pathlib.Path(o.out).with_suffix("").with_name(f"{pathlib.Path(o.out).stem}-{name}"), time.monotonic() - t)
+                except (OSError, Failed, subprocess.TimeoutExpired) as e2:
+                    print(f"   the journals could not be saved: {e2}", flush=True)
             if o.stop:
                 break
         results[name] |= {"seconds": round(time.monotonic() - t, 1), "evidence": list(notes)}
