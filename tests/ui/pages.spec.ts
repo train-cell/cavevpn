@@ -48,6 +48,10 @@ test.describe("changes with a preview", () => {
     await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
     await button(cave, "New rule").click();
     const dialog = cave.page.getByRole("dialog");
+    // Only what the service can do is offered: it allows from this computer and nothing else.
+    await expect(dialog).toContainText("lets this computer use one service on the local network");
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await expect(dialog.getByLabel("From", { exact: true })).toHaveCount(0);
     await dialog.getByLabel("To", { exact: true }).fill("8.8.8.8");
     await dialog.getByLabel("Reason").fill("Printer");
     await dialog.getByRole("button", { name: "Check" }).click();
@@ -56,6 +60,7 @@ test.describe("changes with a preview", () => {
     await dialog.getByLabel("To", { exact: true }).fill("192.168.1.50");
     await dialog.getByRole("button", { name: "Check" }).click();
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
+    expect((await cave.sent())[0]!.payload).toMatchObject({ rule: { source: "this-device", action: "allow" } });
     await cave.page.getByRole("dialog").getByRole("button", { name: /Apply/ }).click();
     await expect.poll(() => cave.commands()).toEqual(["policy.preview", "policy.apply"]);
   });
