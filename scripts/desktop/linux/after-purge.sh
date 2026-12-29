@@ -10,3 +10,5 @@ fi
 rm -rf /var/lib/cavevpn
 rm -f /etc/systemd/system/sysinit.target.wants/cavevpn-guard.service \
     /etc/systemd/system/multi-user.target.wants/cavevpn-agent.service
+# systemd forgets the names behind those links only when it looks again.
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi

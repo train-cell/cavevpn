@@ -178,12 +178,12 @@ def quit_from_tray(s):
 def the_tray_follows_the_agent_without_waiting_for_the_page():
     with Stage() as s:
         s.up()
-        assert s.until(lambda: s.tray().get("tray") == ["VPN off", "Open", "Quit"]), s.tray()
+        assert s.until(lambda: s.tray().get("tray") == ["VPN is off", "Open", "Quit"]), s.tray()
         icons = {s.tray()["icon"]}
         for state, words, action in [
             ("CHECKING", "Checking exit and DNS", None),
             ("EXIT_ACTIVE", "External exit active", "Disconnect"),
-            ("BLOCKED", "Internet stopped for protection", "Open"),
+            ("BLOCKED", "Internet is cut for protection", "Open"),
             ("DEGRADED", "Limited protection", "Disconnect"),
         ]:
             s.agent.order(f"state {state}")
@@ -196,9 +196,9 @@ def the_tray_follows_the_agent_without_waiting_for_the_page():
         assert s.until(lambda: s.tray()["tray"] == ["Page words", "Server", "Page action", "Open", "Quit"]), s.tray()
         # The words belong to the old state, so they go with it.
         s.agent.order("state BLOCKED")
-        assert s.until(lambda: s.tray()["tray"][0] == "Internet stopped for protection", 3), s.tray()
+        assert s.until(lambda: s.tray()["tray"][0] == "Internet is cut for protection", 3), s.tray()
         s.agent.stop()
-        assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
+        assert s.until(lambda: s.tray()["tray"][0] == "I cannot confirm the current protection"), s.tray()
 
 
 def without_the_agent_nothing_ever_claims_protection():
@@ -213,7 +213,7 @@ def without_the_agent_nothing_ever_claims_protection():
                 active = s.tray()
                 begin = time.time()
                 s.agent.process.send_signal(blow)
-                assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
+                assert s.until(lambda: s.tray()["tray"][0] == "I cannot confirm the current protection"), s.tray()
                 time.sleep(3)
                 changes = s.tray_history(begin)
                 took = changes[0][0] - begin
@@ -245,7 +245,7 @@ def without_the_agent_nothing_ever_claims_protection():
                 time.sleep(3)
                 shown = s.tray_history()
                 assert shown and not [c for _, c in shown if c["icon"] == active["icon"]], shown
-                assert {c["tray"][0] for _, c in shown} == {"Current protection can't be confirmed"}, shown
+                assert {c["tray"][0] for _, c in shown} == {"I cannot confirm the current protection"}, shown
                 s.state = "OFF"
                 s.start_agent()
                 s.up()
@@ -425,7 +425,7 @@ def another_user_cannot_play_the_agent():
     if os.path.exists(SYSTEM_ADDRESS):
         os.remove(SYSTEM_ADDRESS)
     with Stage("EXIT_ACTIVE", address=SYSTEM_ADDRESS, user="65534") as s:
-        assert s.until(lambda: s.tray()["tray"][0] == "Current protection can't be confirmed"), s.tray()
+        assert s.until(lambda: s.tray()["tray"][0] == "I cannot confirm the current protection"), s.tray()
         assert s.agent.wait(lambda l: l.get("connected")), "it did try"
         time.sleep(1)
         assert not [l for l in s.agent.lines if "request" in l], s.agent.lines
