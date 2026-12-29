@@ -11,7 +11,7 @@ import { SCENES, manyExits, type SceneName } from "./data";
 declare global {
   interface Window {
     /** Only in a demo build. */
-    caveDemo?: { agent: DemoAgent; clock: DemoClock; maps: typeof running };
+    caveDemo?: { agent: DemoAgent; clock: DemoClock; maps: typeof running; index: typeof geoIndex };
   }
 }
 
@@ -59,6 +59,6 @@ export const start = (): Start => {
       // A blocked storage changes nothing here.
     }
   }
-  window.caveDemo = { agent, clock, maps: running };
+  window.caveDemo = { agent, clock, maps: running, index: geoIndex };
   return { bridge: agent, Banner: DemoBanner };
 };

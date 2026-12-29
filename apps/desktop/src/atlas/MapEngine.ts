@@ -4,6 +4,7 @@ import { loadCoarse, loadFine, loadPicker, loadRelief } from "./assets";
 import { CameraController, DRAG_THRESHOLD, MAX_ZOOM, type Projection } from "./CameraController";
 import { FlatRenderer } from "./FlatRenderer";
 import type { GlobeRenderer } from "./GlobeRenderer";
+import { keepGlobe, takeGlobe } from "./globeShelf";
 import { MarkerLayer, type MarkerHit, type MarkerScene } from "./MarkerLayer";
 
 /** `lost` means that the graphics card gave up. The list works on, and the flat map follows. */
@@ -37,11 +38,14 @@ export class MapEngine {
   /** The person has moved the map, so nothing moves it for them. */
   touched = false;
 
-  private readonly globeCanvas = document.createElement("canvas");
+  private readonly globeCanvas: HTMLCanvasElement;
   private readonly flatCanvas = document.createElement("canvas");
   private readonly signCanvas = document.createElement("canvas");
   private readonly signs: MarkerLayer;
-  private globe: GlobeRenderer | null = null;
+  private globe: GlobeRenderer | null;
+  private refined: boolean;
+  /** Parts of the map that are still on their way. */
+  private coming = 0;
   private flat: FlatRenderer | null = null;
   private status: MapStatus = "loading";
   private wanted: Projection | null = null;
@@ -66,6 +70,12 @@ export class MapEngine {
     theme: ThemeName,
   ) {
     this.theme = theme;
+    const kept = takeGlobe();
+    this.globeCanvas = kept?.canvas ?? document.createElement("canvas");
+    this.globe = kept?.globe ?? null;
+    this.refined = kept?.refined ?? false;
+    this.globe?.setPalette(MAP_PALETTE[theme]);
+    this.globeCanvas.addEventListener("webglcontextlost", (event) => this.lose(event), { signal: this.off.signal });
     this.signs = new MarkerLayer(this.signCanvas, PALETTE[theme], MAP_PALETTE[theme], FONT);
     for (const canvas of [this.globeCanvas, this.flatCanvas, this.signCanvas]) {
       canvas.className = "map__canvas";
@@ -164,13 +174,13 @@ export class MapEngine {
   private async startGlobe(): Promise<boolean> {
     if (this.globe) {
       this.use("globe");
+      if (!this.refined) void this.refine();
       return true;
     }
     try {
       const [{ GlobeRenderer }, pack] = await Promise.all([import("./GlobeRenderer"), loadCoarse()]);
       if (this.off.signal.aborted || this.wanted !== "globe") return true;
       this.globe = new GlobeRenderer(this.globeCanvas, MAP_PALETTE[this.theme]);
-      this.globeCanvas.addEventListener("webglcontextlost", (event) => this.lose(event), { signal: this.off.signal });
       this.globe.setGeometry(pack);
       this.globe.setLand(this.land);
       this.use("globe");
@@ -186,9 +196,10 @@ export class MapEngine {
 
   /** Hills and finer coasts come after the first picture, one at a time. */
   private async refine(): Promise<void> {
-    await idle();
-    if (this.off.signal.aborted) return;
+    this.coming++;
     try {
+      await idle();
+      if (this.off.signal.aborted) return;
       const relief = await loadRelief();
       if (this.globe) this.globe.setRelief(relief, performance.now());
       else relief.close();
@@ -198,9 +209,12 @@ export class MapEngine {
       if (this.off.signal.aborted) return;
       this.globe?.setGeometry(fine);
       this.globe?.setLand(this.land);
+      this.refined = true;
       this.invalidate();
     } catch {
       // The coarse map is complete. Detail is a bonus.
+    } finally {
+      this.coming--;
     }
   }
 
@@ -212,11 +226,15 @@ export class MapEngine {
         this.flat = new FlatRenderer(this.flatCanvas, MAP_PALETTE[this.theme]);
         this.flat.setGeometry(pack, "coarse");
         this.flat.setLand(this.land);
-        void loadFine().then(async (fine) => {
-          await idle();
-          this.flat?.setGeometry(fine, "fine");
-          this.invalidate();
-        }, () => undefined);
+        this.coming++;
+        void loadFine()
+          .then(async (fine) => {
+            await idle();
+            this.flat?.setGeometry(fine, "fine");
+            this.invalidate();
+          })
+          .catch(() => undefined)
+          .finally(() => this.coming--);
       }
       this.use("flat");
     } catch {
@@ -417,6 +435,11 @@ export class MapEngine {
     return this.camera.project(point);
   }
 
+  /** Everything has arrived and is drawn, and nothing moves. */
+  get settled(): boolean {
+    return (this.status === "globe" || this.status === "flat") && this.coming === 0 && this.request === 0 && !this.camera.moving;
+  }
+
   dispose(): void {
     if (this.off.signal.aborted) return;
     this.off.abort();
@@ -424,7 +447,7 @@ export class MapEngine {
     cancelAnimationFrame(this.request);
     window.clearTimeout(this.settle);
     this.sizes.disconnect();
-    this.globe?.dispose();
+    if (this.globe) keepGlobe({ globe: this.globe, canvas: this.globeCanvas, refined: this.refined });
     this.flat?.dispose();
     this.signs.dispose();
     this.globe = null;
