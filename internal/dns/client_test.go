@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"maps"
 	"net"
 	"net/netip"
 	"sync"
@@ -40,7 +41,7 @@ func slowServer(t *testing.T, after time.Duration, lost int) (at netip.AddrPort,
 			time.AfterFunc(after, func() { _, _ = s.WriteToUDPAddrPort(b, who) })
 		}
 	}()
-	return s.LocalAddr().(*net.UDPAddr).AddrPort(), func() map[string]int { mu.Lock(); defer mu.Unlock(); return seen }
+	return s.LocalAddr().(*net.UDPAddr).AddrPort(), func() map[string]int { mu.Lock(); defer mu.Unlock(); return maps.Clone(seen) }
 }
 
 func TestSlowAndLossyLines(t *testing.T) {
@@ -154,5 +155,46 @@ func TestAnswerWithoutTheQuestion(t *testing.T) {
 				t.Errorf("it counts as an answer: %v", got)
 			}
 		})
+	}
+}
+
+// The next server is asked when one says nothing or does not know the name.
+func TestAddressesAsksTheNextServer(t *testing.T) {
+	silent, _ := slowServer(t, 0, 1000)
+	empty, asked := slowServer(t, 0, 0) // an answer without any address
+	want := netip.MustParseAddr("203.0.113.2")
+	c, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	go func() {
+		b := make([]byte, 1500)
+		for {
+			n, who, err := c.ReadFromUDPAddrPort(b)
+			if err != nil {
+				return
+			}
+			var m dnsmessage.Message
+			if m.Unpack(b[:n]) != nil {
+				continue
+			}
+			m.Response, m.Additionals = true, nil
+			m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: want.As4()}}}
+			r, _ := m.Pack()
+			_, _ = c.WriteToUDPAddrPort(r, who)
+		}
+	}()
+	good := c.LocalAddr().(*net.UDPAddr).AddrPort()
+	begin := time.Now()
+	got := Addresses(t.Context(), []netip.AddrPort{silent, empty, good}, "exit.example.", dnsmessage.TypeA)
+	if len(got) != 1 || got[0] != want || len(asked()) == 0 {
+		t.Errorf("%v, the second server was asked by %v", got, asked())
+	}
+	if took := time.Since(begin); took > serverLimit+2*time.Second {
+		t.Errorf("the silent server cost %v", took)
+	}
+	if got := Addresses(t.Context(), []netip.AddrPort{empty}, "exit.example", dnsmessage.TypeA); got != nil {
+		t.Errorf("addresses out of nowhere: %v", got)
 	}
 }

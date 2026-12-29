@@ -71,13 +71,15 @@ type Options struct {
 	Updates  func() []contracts.UpdateStatus
 
 	// Download gets a filter list. Address asks the service the person chose
-	// for the public address. Lookup finds an exit given by name. Probe asks a
+	// for the public address, and finds it through the name servers of the
+	// connection. Lookup finds an exit given by name, through these
+	// name servers if there are any, and otherwise through the system. Probe asks a
 	// name server inside the tunnel something it has to look up. Handshake
 	// times one WireGuard handshake without a tunnel. Complete asks a model on
 	// this computer, if the person set one.
 	Download  func(ctx context.Context, s filters.Source, etag string, now time.Time) (*filters.List, error)
-	Address   func(ctx context.Context, url string, v4 bool) (netip.Addr, error)
-	Lookup    func(ctx context.Context, host string) ([]netip.Addr, error)
+	Address   func(ctx context.Context, url string, v4 bool, names []netip.Addr) (netip.Addr, error)
+	Lookup    func(ctx context.Context, host string, names []netip.Addr) ([]netip.Addr, error)
 	Probe     func(ctx context.Context, server netip.Addr) error
 	Handshake func(ctx context.Context, s exits.Spec, at netip.AddrPort) (time.Duration, error)
 	Complete  func(ctx context.Context, url, model string, question []advice.Message) (string, error)
