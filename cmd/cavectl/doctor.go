@@ -204,6 +204,7 @@ func (c *cli) checkSetup(ctx context.Context, r *report, h netstate.Host, f host
 	if st.Unknown > 0 {
 		r.add("peers", "problem", [2]string{"The tunnel knows %d devices that are not on the list.", "Η σήραγγα γνωρίζει %d συσκευές που δεν είναι στη λίστα."}, repairIt, st.Unknown)
 	}
+	c.checkSetAside(r, st)
 	c.checkProfiles(ctx, r, h, client, st)
 	for _, g := range st.Held {
 		r.add("held", "warning", [2]string{"The group %s is on hold, because a change that hid more was undone without anybody confirming it.", "Η ομάδα %s είναι σε αναμονή, γιατί μια αλλαγή που έκρυβε περισσότερα αναιρέθηκε χωρίς επιβεβαίωση."}, [2]string{"Allow the weaker profile with: sudo cavectl reopen " + g, "Επίτρεψε το πιο αδύναμο προφίλ με: sudo cavectl reopen " + g}, g)
@@ -222,6 +223,18 @@ func (c *cli) checkSetup(ctx context.Context, r *report, h netstate.Host, f host
 }
 
 var repairIt = [2]string{"Build it again with: sudo cavectl repair", "Ξαναφτιάξ' το με: sudo cavectl repair"}
+
+// stateDir is where the network helper keeps its own files.
+const stateDir = "/var/lib/cavevpn-net/"
+
+// checkSetAside tells about files that were damaged. The helper starts without
+// them, and full protection may be closed because of it.
+func (c *cli) checkSetAside(r *report, st nethelper.Status) {
+	for _, f := range st.SetAside {
+		r.add("damaged-file", "warning", [2]string{"The list of exits with a wrong address was damaged and is kept as %s. Every exit counts as wrong until its address is seen right, so full protection may be closed.", "Η λίστα με τις εξόδους που είχαν λάθος διεύθυνση ήταν κατεστραμμένη και κρατήθηκε ως %s. Κάθε έξοδος μετρά ως λάθος μέχρι να φανεί η σωστή διεύθυνσή της, οπότε η Πλήρης προστασία μπορεί να είναι κλειστή."},
+			[2]string{"Check the disk. When everything is open again, delete the file: sudo rm " + stateDir + f, "Έλεγξε τον δίσκο. Όταν όλα είναι πάλι ανοιχτά, σβήσε το αρχείο: sudo rm " + stateDir + f}, stateDir+f)
+	}
+}
 
 func (c *cli) checkReach(r *report, h netstate.Host, f hostsetup.Facts) {
 	var here []netip.Addr

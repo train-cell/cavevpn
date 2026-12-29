@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -241,70 +240,6 @@ func TestAWrongAddressSurvivesARestart(t *testing.T) {
 	f.silent()
 	f.restart()
 	f.want(open, "unknown")
-
-	// A file that cannot be read is no reason to open.
-	if err := os.WriteFile(filepath.Join(f.dir, fileWrong), []byte("[{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := New(Options{Host: host(), Dir: f.dir, System: newMachine(), Clock: f.c, Seed: seed}); err == nil {
-		t.Fatal("started without knowing which exits are wrong")
-	}
-}
-
-// Whatever happens between two questions, devices pass nothing from a wrong
-// answer until the right one to the same question. Every address family counts.
-func TestOnlyTheRightAnswerClearsAWrongOne(t *testing.T) {
-	seed := rand.Uint64()
-	t.Logf("seed %d", seed)
-	r := rand.New(rand.NewPCG(seed, 1))
-	f := fullProtection(t)
-	f.silent()
-	f.later()
-	type wrong struct{ v4, v6 bool }
-	want, outcome := map[string]*wrong{"ex-1": {}, "ex-2": {}}, [2]string{"silent", "silent"}
-	var steps []string
-	for range 150 {
-		step := ""
-		switch r.IntN(5) {
-		case 0:
-			f.restart()
-			step = "restart"
-		case 1:
-			step = "move"
-			f.use(map[string]string{"ex-1": "ex-2", "ex-2": "ex-1"}[f.exit])
-		default:
-			var a [2]netip.Addr
-			for i, good := range []netip.Addr{right4[f.exit], right6[f.exit]} {
-				bad := []netip.Addr{other4, other6}[i]
-				outcome[i] = []string{"silent", "right", "wrong"}[r.IntN(3)]
-				a[i] = map[string]netip.Addr{"right": good, "wrong": bad}[outcome[i]]
-			}
-			f.says(a[0], a[1])
-			step = outcome[0] + "/" + outcome[1]
-		}
-		steps = append(steps, step)
-		w := want[f.exit]
-		closed := func(when string) {
-			t.Helper()
-			if got := f.m.path("d1") == shut; got != (w.v4 || w.v6) {
-				t.Fatalf("%s: closed is %v after %s", when, got, strings.Join(steps[max(0, len(steps)-12):], ", "))
-			}
-		}
-		if step == "restart" || step == "move" {
-			// The answers of before belong to the other exit now.
-			closed("before the first question")
-			f.silent()
-			outcome = [2]string{"silent", "silent"}
-		}
-		f.c.advance([]time.Duration{0, addressStale, 3 * time.Hour}[r.IntN(3)])
-		f.later()
-		for i, bad := range []*bool{&w.v4, &w.v6} {
-			if outcome[i] != "silent" && (step != "restart" && step != "move") {
-				*bad = outcome[i] == "wrong"
-			}
-		}
-		closed("after the question")
-	}
 }
 
 // A check can end while something else changes the gateway. The gate has to

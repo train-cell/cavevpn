@@ -723,6 +723,64 @@ func TestStatusIsHonestWithoutTheHelper(t *testing.T) {
 	s.do("POST", "/v1/devices/"+id+"/revoke", nil).is(503, "")
 }
 
+// Right after the first start the store is empty, because the helper has not
+// said yet what is in force. Nobody may hear "this does not exist" then.
+func TestQuestionsBeforeTheFirstPolicy(t *testing.T) {
+	early := func(t *testing.T) (*gateway, *screen, string) {
+		g := &gateway{t: t, h: nettest.StartFor(t), dir: t.TempDir(), clock: &clock{}}
+		run, err := os.MkdirTemp("", "gh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(run) })
+		path := filepath.Join(run, "h")
+		real := g.h.Client
+		g.h.Client = nethelper.NewClient(path) // nobody listens there yet
+		g.run()
+		g.h.Client = real
+		t.Cleanup(func() { g.stop() })
+		return g, g.owner(), path
+	}
+	explain := map[string]string{"domain": "ads.example.com", "profileId": "home"}
+	t.Run("they wait for the helper", func(t *testing.T) {
+		g, s, path := early(t)
+		got := make(chan answer, 1)
+		go func() { got <- s.do("POST", "/v1/filters/explain", explain) }()
+		select {
+		case r := <-got:
+			r.is(200, "") // says what came instead
+			t.Fatal("answered without a policy")
+		case <-time.After(300 * time.Millisecond):
+		}
+		if _, err := g.h.Serve(path, 901); err != nil {
+			t.Fatal(err)
+		}
+		(<-got).is(200, "")
+	})
+	t.Run("without the helper they can be asked again", func(t *testing.T) {
+		_, s, _ := early(t)
+		for _, x := range []struct {
+			method, path string
+			body         any
+		}{{"GET", "/v1/policy", nil}, {"POST", "/v1/filters/explain", explain}, {"GET", "/v1/profiles", nil}, {"GET", "/v1/groups", nil}, {"POST", "/v1/backups", nil}, {"POST", "/v1/enrollments", map[string]string{"name": "Phone", "groupId": "home"}}} {
+			var p struct {
+				ReasonCode string
+				Retryable  bool
+			}
+			s.do(x.method, x.path, x.body).is(503, "").into(&p)
+			if p.ReasonCode != "AGENT_UNREACHABLE" || !p.Retryable {
+				t.Errorf("%s: %+v", x.path, p)
+			}
+		}
+		s.do("POST", "/v1/changes/preview", map[string]any{"kind": "block.add", "domain": "b.example.com"}, "If-Match", "1").is(503, "")
+		var st struct{ State string }
+		s.do("GET", "/v1/status", nil).is(200, "").into(&st)
+		if st.State != "unknown" {
+			t.Errorf("state %q", st.State)
+		}
+	})
+}
+
 func TestExplainFollowsTheOrderOfTheResolver(t *testing.T) {
 	g := start(t)
 	s := g.owner()

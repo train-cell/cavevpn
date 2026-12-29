@@ -69,7 +69,7 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 	if d.store, err = gatewaystore.Open(ctx, o.Dir, o.Now); err != nil {
 		return nil, err
 	}
-	history := false
+	history, known := false, false
 	if err := d.store.Do(ctx, func(t *gatewaystore.Tx) error {
 		// Requests of a process that no longer exists will never be answered.
 		if err := t.ReleaseUnfinished(); err != nil {
@@ -84,6 +84,10 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 			if err := t.SetLabel(i.Label); err != nil {
 				return err
 			}
+		}
+		_, err = t.ActivePolicy()
+		if known = err == nil; err != nil && !errors.Is(err, gatewaystore.ErrNoPolicy) {
+			return err
 		}
 		h, err := t.Setting("history", "off")
 		history = h == "on"
@@ -103,6 +107,9 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 	change := &changes.Service{Store: d.store, Helper: o.Helper, Host: o.Host, Changed: func() { bus.Publish(api.TopicChange); bus.Publish(api.TopicPolicy) }}
 	d.api = &api.Server{Store: d.store, Devices: devices, Changes: change, Helper: o.Helper, Metrics: d.metrics, Events: bus, Host: o.Host, Version: o.Version, Filters: o.Filters, Panel: o.Panel, Key: d.channel.key, Log: o.Log}
 	d.api.Prepare()
+	if known {
+		d.api.Begin()
+	}
 	return d, nil
 }
 
@@ -195,26 +202,28 @@ func (d *Daemon) Run(ctx context.Context, l Listeners) error {
 // follow keeps up with the helper. Whenever the connection starts, both sides
 // first agree on what is in force.
 func (d *Daemon) follow(ctx context.Context) {
-	pause := 250 * time.Millisecond
+	pause, asked := 250*time.Millisecond, false
 	for ctx.Err() == nil {
 		events, err := d.o.Helper.Watch(ctx)
 		if err == nil {
 			err = d.agree(ctx)
 		}
 		if err == nil {
-			pause = 250 * time.Millisecond
+			pause, asked = 250*time.Millisecond, false
 			d.api.Events.Publish(api.TopicHealth)
 			d.consume(ctx, events)
 			d.api.Events.Publish(api.TopicHealth)
 			d.metrics.Note(time.Now(), "AGENT_UNREACHABLE")
-		} else if ctx.Err() == nil {
+		} else if ctx.Err() == nil && !asked { // tries for a waiting question come often
 			d.o.Log.Warn("the network helper does not answer", "code", nethelper.Code(err), "err", err)
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(pause):
+			pause, asked = min(pause*2, 10*time.Second), false
+		case <-d.api.Asked():
+			asked = true
 		}
-		pause = min(pause*2, 10*time.Second)
 	}
 }
 
@@ -268,6 +277,8 @@ func (d *Daemon) agree(ctx context.Context) error {
 	if err := d.api.Changes.Adopt(ctx); err != nil {
 		return err
 	}
+	d.api.Begin()
+	d.api.Events.Publish(api.TopicPolicy)
 	return d.api.Devices.Reconcile(ctx, hello.Revoked)
 }
 

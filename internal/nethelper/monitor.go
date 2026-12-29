@@ -201,15 +201,16 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 	gen := e.gen
 	e.mu.RUnlock()
 	v := e.view()
-	next := checkIdle
-	if e.used(ctx, v) {
+	next, used := checkIdle, e.used(ctx, v)
+	if used {
 		next = checkUsed
 	}
 	list := e.probeAll(ctx, v)
 	if e.mend(ctx, gen, list) {
 		return time.Second
 	}
-	changed, silent := false, false
+	e.saveWrong() // once more, when the disk did not take it the last time
+	silent, behind := false, false
 	for _, h := range list {
 		if ctx.Err() != nil {
 			return next
@@ -217,7 +218,7 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		silent = silent || h.Upstream.Status == "fail" && h.Tunnel.Status == "pass"
 		if !h.Local() {
 			next = checkBroken
-		} else if next == checkUsed || h.Address.Status != "pass" {
+		} else if used || h.Address.Status != "pass" {
 			// Only through a tunnel that works, and rarely when nobody uses it.
 			h.Address = e.address(ctx, v, *v.Policy.ProfileByID(h.ProfileID), false)
 		}
@@ -225,38 +226,55 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		if e.gen != gen {
 			// The machine changed while this ran. The result describes a past one.
 			e.mu.Unlock()
+			e.saveWrong()
 			return checkBroken
 		}
-		changed = !sameHealth(e.health[h.ProfileID], h) || changed
+		changed := !sameHealth(e.health[h.ProfileID], h)
 		e.health[h.ProfileID] = h
 		e.mu.Unlock()
+		// The gate follows before anything slow, such as the disk or the
+		// question about the next exit, which may take long to stay silent.
+		behind = !e.follow(ctx, gen)
+		e.saveWrong()
+		if changed {
+			e.publish(Event{Kind: "health"})
+		}
 	}
-	if silent {
+	switch {
+	case behind:
+		next = time.Second
+	case silent:
 		// Nobody is cut off for it, so it has to be seen soon when the exit goes too.
 		next = checkBroken
 	}
-	if !changed && !e.gateWaits() {
-		return next
+	return next
+}
+
+// follow moves the gate to where the proofs say: a profile that promises
+// everything closes when proof is missing and opens again when it returns. It
+// is false when that has to be tried again soon.
+func (e *Engine) follow(ctx context.Context, gen uint64) bool {
+	if !e.gateWaits() {
+		return true
 	}
-	// A profile that promises everything closes when proof is missing and
-	// opens again when it returns.
 	if !e.change.TryLock() {
-		next = time.Second // somebody changes something else, the gate comes right after
-	} else {
-		err := error(nil)
-		e.mu.RLock()
-		waiting, same := e.pending != nil, e.gen == gen
-		e.mu.RUnlock()
-		if same {
-			err = e.openProven(ctx)
-		}
-		e.change.Unlock()
-		if err != nil && !waiting {
+		return false // somebody changes something else right now
+	}
+	defer e.change.Unlock()
+	e.mu.RLock()
+	waiting, same := e.pending != nil, e.gen == gen
+	e.mu.RUnlock()
+	if !same {
+		return false
+	}
+	if err := e.openProven(ctx); err != nil {
+		e.log.Error("the gate did not move, it is tried again", "cause", cause(err))
+		if !waiting {
 			e.setHealthy(false)
 		}
+		return false
 	}
-	e.publish(Event{Kind: "health"})
-	return next
+	return true
 }
 
 func (e *Engine) used(ctx context.Context, v netstate.View) bool {
@@ -298,7 +316,7 @@ func (e *Engine) probe(ctx context.Context, v netstate.View, p netstate.Profile)
 	h := e.sys.Probe(short, v, p)
 	e.mu.RLock()
 	h.ProfileID, h.Address = p.ID, e.addressLocked(p)
-	h.Gate = gate(e.closed[p.Slot])
+	h.Gate = e.gateLocked(p.Slot)
 	e.mu.RUnlock()
 	return h
 }

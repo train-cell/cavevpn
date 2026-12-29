@@ -24,6 +24,9 @@ import (
 // Errors a caller can act on.
 var (
 	ErrNotFound = errors.New("not found")
+	// ErrNoPolicy is the time before the network helper answered for the first
+	// time. Nothing is missing then, it is only not known yet.
+	ErrNoPolicy = fmt.Errorf("no policy yet: %w", ErrNotFound)
 	ErrConflict = errors.New("conflict")
 	ErrFull     = errors.New("storage is full")
 	ErrNewer    = errors.New("the database belongs to a newer version")
