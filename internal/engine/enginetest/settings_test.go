@@ -284,7 +284,13 @@ func TestImportLeavesNoSecretsBehind(t *testing.T) {
 func TestDraftsExpire(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
-		d := a.ask("exits.inspect", set{"format": "wireguard", "content": wg(berlin, "")})
+		file, keys := wg(berlin, ""), w.secrets.len()
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": file})
+		// Whoever looks at a file and leaves it at that leaves no trace.
+		if n := len(a.ask("exits.list", set{})["items"].([]any)); n != 1 || w.secrets.len() != keys {
+			t.Errorf("%d exits and %d keys after a look at a file", n, w.secrets.len())
+		}
+		w.nowhere(strings.Fields(strings.SplitAfter(file, "PrivateKey = ")[1])[0], berlin)
 		time.Sleep(11 * time.Minute)
 		a.refused("exits.save", set{"handle": d["handle"], "label": "x", "locationId": nil, "locationKind": "unknown", "costNote": nil}, "NOT_FOUND", "DRAFT_EXPIRED")
 	})
