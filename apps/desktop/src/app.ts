@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { ApiError, Exit, Profile } from "@cavevpn/contracts";
+import type { ApiError, Exit, GatewayBinding, Profile } from "@cavevpn/contracts";
 import { useZone, type Lang } from "@cavevpn/ui";
 import { geoIndex } from "./atlas/assets";
 import { clock } from "./lib/clock";
@@ -10,6 +10,7 @@ import type { Actions, Outcome } from "./state/actions";
 import { isConfirmed, type Agent, type AgentState, type ListName } from "./state/agent";
 import { defaultProfile, usesTunnel } from "./state/connection";
 import { panelOf, type ActionId, type Panel, type PanelInput } from "./state/panel";
+import { profileThrough, takesExit } from "./state/route";
 import { languageOf, type Dialog, type UiState, type View } from "./state/ui";
 
 /** The parts of the running app. Made once, outside React. */
@@ -74,12 +75,23 @@ export function previewExit(app: App, exit: Exit): void {
   }));
 }
 
+/**
+ * The gateway at home becomes the choice of the main button. What is chosen is
+ * a profile that goes through it, because it is no exit. What is still missing
+ * for that is on the page that opens.
+ */
+export function previewGateway(app: App, binding: GatewayBinding): void {
+  const profile = profileThrough(app.agent.store.get().profiles.data, binding);
+  if (binding.status !== "active" || !profile) go(app, "devices");
+  else app.ui.set({ profileId: profile.profileId, exitId: null, placeId: null });
+}
+
 export const LAST_PROFILE = "profile";
 
 export function chosenProfile(app: App): Profile | null {
   return pickProfile(app.agent.store.get(), app.ui.get().profileId);
 }
-function pickProfile(state: Pick<AgentState, "profiles" | "exits" | "snapshot">, picked: string | null): Profile | null {
+function pickProfile(state: Pick<AgentState, "profiles" | "exits" | "gateway" | "snapshot">, picked: string | null): Profile | null {
   const own = picked === null ? null : (state.profiles.data?.find((p) => p.profileId === picked) ?? null);
   return own ?? defaultProfile(state, kept(LAST_PROFILE, isString), clock().now());
 }
@@ -98,7 +110,7 @@ export function currentPanel(app: App): Panel {
 }
 
 export function usePanel(): Panel {
-  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, capabilities: s.capabilities, last: s.last }));
+  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, gateway: s.gateway, capabilities: s.capabilities, service: s.service, last: s.last }));
   const ui = useUi((s) => ({ profileId: s.profileId, exitId: s.exitId, placeId: s.placeId }));
   return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, place: pickedPlace(agent.exits.data, ui.placeId), now: clock().now() });
 }
@@ -113,6 +125,8 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
   const done = { ok: true, value: undefined } as const;
   // Choosing a country and taking the exit there is a choice too.
   const picked = ui.get().exitId !== null || panel.place !== null;
+  // An exit goes with the one route that takes one, and with no other. Everything else the service refuses.
+  const whole = panel.profile !== null && takesExit(panel.profile) === (panel.chosen !== null);
   const start = async <T>(run: Promise<Outcome<T>>, exitId: string | null = null): Promise<Outcome<T>> => {
     const result = await run;
     if (result.ok && exitId !== null) agent.store.set(({ last }) => ({ last: { exitId, picked: picked || (last?.exitId === exitId && last.picked) } }));
@@ -123,15 +137,16 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
   switch (action) {
     case "connect":
     case "connect-unverified": {
-      if (!panel.profile || !panel.chosen) return { ok: false, error: null };
+      if (!panel.profile || !whole) return { ok: false, error: null };
+      const exitId = panel.chosen?.exitId ?? null;
       keep(LAST_PROFILE, panel.profile.profileId);
       return start(
         actions.call(CONNECTION, "connection.connect", {
           profileId: panel.profile.profileId,
-          exitId: panel.chosen.exitId,
+          exitId,
           ...(action === "connect-unverified" ? { allowUnverifiedExitIp: true } : {}),
         }),
-        panel.chosen.exitId,
+        exitId,
       );
     }
     case "enable-filters": {
@@ -146,7 +161,7 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
       return start(actions.call(CONNECTION, "connection.connect", { profileId: local.profileId, exitId: null }));
     }
     case "apply-profile": {
-      if (!panel.profile) return { ok: false, error: null };
+      if (!panel.profile || !whole) return { ok: false, error: null };
       const profileId = panel.profile.profileId;
       keep(LAST_PROFILE, profileId);
       return start(
@@ -157,12 +172,14 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
       );
     }
     case "switch":
-      if (!panel.chosen) return { ok: false, error: null };
+      if (!panel.chosen || !whole) return { ok: false, error: null };
       return start(actions.call(CONNECTION, "connection.switch", { exitId: panel.chosen.exitId }), panel.chosen.exitId);
     case "retry": {
       const profileId = snapshot?.requestedProfileId ?? snapshot?.activeProfileId ?? panel.profile?.profileId;
       if (!profileId) return { ok: false, error: null };
-      return start(actions.call(CONNECTION, "connection.connect", { profileId, exitId: snapshot?.requestedExitId ?? snapshot?.activeExitId ?? panel.chosen?.exitId ?? null }));
+      const profile = agent.store.get().profiles.data?.find((p) => p.profileId === profileId);
+      const exitId = profile && !takesExit(profile) ? null : (snapshot?.requestedExitId ?? snapshot?.activeExitId ?? panel.chosen?.exitId ?? null);
+      return start(actions.call(CONNECTION, "connection.connect", { profileId, exitId }));
     }
     case "cancel":
       if (!panel.operation) return { ok: false, error: null };
@@ -184,6 +201,13 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
       return done;
     case "choose-exit":
       ui.set({ view: "map", tab: "available", query: "", places: true });
+      return done;
+    case "open-devices":
+      go(app, "devices");
+      return done;
+    case "open-profile":
+      ui.set({ profileId: panel.profile?.profileId ?? null });
+      go(app, "profiles");
       return done;
     case "recovery":
       go(app, "recovery");

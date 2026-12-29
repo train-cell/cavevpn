@@ -1,8 +1,9 @@
-import type { City, Country, GeoIndex, Place } from "@cavevpn/atlas";
-import type { Exit } from "@cavevpn/contracts";
+import { normalizeName, type City, type Country, type GeoIndex, type Place } from "@cavevpn/atlas";
+import type { Exit, GatewayBinding } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import { recommended } from "../state/connection";
 import type { PlaceTab } from "../state/ui";
+import { exitKind } from "./exitText";
 
 export type SectionId = "recommended" | "home" | "favorites" | "recent" | "available" | "unplaced" | "countries" | "results";
 
@@ -10,7 +11,8 @@ export type Row =
   | { key: string; kind: "exit"; exit: Exit; place: Place | null; depth: 0 | 1 }
   | { key: string; kind: "country"; place: Country; exits: number; open: boolean; expandable: boolean; depth: 0 }
   | { key: string; kind: "city"; place: City; depth: 0 | 1 }
-  | { key: string; kind: "region"; place: Place; depth: 0 };
+  | { key: string; kind: "region"; place: Place; depth: 0 }
+  | { key: string; kind: "gateway"; binding: GatewayBinding; depth: 0 };
 
 export interface Section {
   id: SectionId;
@@ -28,6 +30,8 @@ export interface SectionInput {
   /** Countries that the person opened or closed. The rest follow the default. */
   opened: ReadonlyMap<string, boolean>;
   homeLocationId: string | null;
+  /** The gateway at home. It is no exit: the service has it apart, and it never names one behind it. */
+  gateway: GatewayBinding | null;
   recents: readonly string[];
   now: number;
 }
@@ -49,6 +53,10 @@ export function buildSections(input: SectionInput): Section[] {
     .sort((a, b) => collator.compare(a.label, b.label) || (a.exitId < b.exitId ? -1 : 1));
   const row = (section: SectionId, exit: Exit, depth: 0 | 1 = 0): Row => ({ key: `${section}:${exit.exitId}`, kind: "exit", exit, place: index.place(exit.locationId) ?? index.countryOf(exit.locationId), depth });
 
+  // What cannot be used now is not under "available", as with the exits. A star is only for exits.
+  const binding = tab === "all" || (tab === "available" && input.gateway?.status === "active") ? input.gateway : null;
+  const gateway = (section: SectionId): Row[] => (binding ? [{ key: `${section}:${binding.gatewayId}`, kind: "gateway", binding, depth: 0 }] : []);
+
   if (query.trim()) {
     const byId = new Map(exits.map((exit) => [exit.exitId, exit]));
     const { hits, total } = index.search(query, lang, 300);
@@ -63,9 +71,13 @@ export function buildSections(input: SectionInput): Section[] {
       else if (hit.kind === "country") rows.push(country("results", hit.place, index.exitsIn(hit.place.id).length));
       else rows.push({ key: `results:${hit.id}`, kind: "city", place: hit.place, depth: 0 });
     }
-    // Outside of "all" only exits count, and every one of them is in the list.
+    const wanted = normalizeName(query);
+    const names = [input.gateway?.label ?? "", ...(["el", "en"] as const).map((l) => exitKind({ kind: "home-gateway" }, l))];
+    const home = wanted && names.some((name) => normalizeName(name).includes(wanted)) ? gateway("results") : [];
+    rows.push(...home);
+    // Outside of "all" only what can be used counts, and every one of them is in the list.
     if (rows.length === 0) return [];
-    return [{ id: "results", count: tab === "all" ? total - hidden : rows.length, rows }];
+    return [{ id: "results", count: tab === "all" ? total + home.length - hidden : rows.length, rows }];
   }
 
   function country(section: SectionId, place: Country, count: number, open = false, expandable = false): Extract<Row, { kind: "country" }> {
@@ -85,7 +97,7 @@ export function buildSections(input: SectionInput): Section[] {
   const best = recommended(exits);
   if (best) push("recommended", [row("recommended", best)]);
 
-  const home: Row[] = exits.filter((exit) => exit.kind === "home-gateway").map((exit) => row("home", exit));
+  const home = gateway("home");
   const region = tab === "all" ? index.place(input.homeLocationId) : null;
   if (region) home.push({ key: `home:${region.id}`, kind: "region", place: region, depth: 0 });
   push("home", home);
@@ -103,10 +115,8 @@ export function buildSections(input: SectionInput): Section[] {
   const unplaced: Exit[] = [];
   for (const exit of exits) {
     const place = index.countryOf(exit.locationId);
-    // The gateway at home stands under "home", with or without a place.
-    if (!place) {
-      if (exit.kind !== "home-gateway") unplaced.push(exit);
-    } else inCountry.set(place.id, [...(inCountry.get(place.id) ?? []), exit]);
+    if (!place) unplaced.push(exit);
+    else inCountry.set(place.id, [...(inCountry.get(place.id) ?? []), exit]);
   }
   const available: Row[] = [];
   const openAll = exits.length <= OPEN_BY_DEFAULT;
@@ -132,5 +142,5 @@ export function buildSections(input: SectionInput): Section[] {
   return sections;
 }
 
-/** The place or the exit that a row stands for. */
-export const rowTarget = (row: Row): string => (row.kind === "exit" ? row.exit.exitId : row.place.id);
+/** The place, the exit or the gateway that a row stands for. */
+export const rowTarget = (row: Row): string => (row.kind === "exit" ? row.exit.exitId : row.kind === "gateway" ? row.binding.gatewayId : row.place.id);

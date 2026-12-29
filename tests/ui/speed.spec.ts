@@ -383,8 +383,8 @@ test.describe("the results beside each other", () => {
     await button(cave, "Start the comparison").click();
     await passUntil(cave, comparison(cave).getByText("The comparison is complete"));
     await expect(cave.page.getByTestId("speed-says")).toContainText("Without a VPN");
-    // Without its name it is still the gateway and not an exit that is gone.
-    await cave.open({ ...READY, scene: "HOME_ACTIVE", speedpast: "gateway" }, "metrics");
+    // While its name cannot be read it is still the gateway and not an exit that is gone.
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway", fail: "gateway.inspect:INTERNAL" }, "metrics");
     await expect(home.getByRole("heading")).toHaveText("Home gateway");
   });
 

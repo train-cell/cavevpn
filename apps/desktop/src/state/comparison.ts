@@ -1,4 +1,4 @@
-import type { ApiError, Exit, Operation, Profile } from "@cavevpn/contracts";
+import type { ApiError, Operation } from "@cavevpn/contracts";
 import { CONNECTION, type App } from "../app";
 import { clock } from "../lib/clock";
 import { cannotPause } from "./abilities";
@@ -162,11 +162,7 @@ export async function resumeNow(app: App): Promise<Outcome> {
 /** The same profile and the same exit as before, asked for as the main button would ask. For a VPN that is off or blocked, where there is no pause to end. */
 export async function connectAgain(app: App, { exitId, profileId }: Way): Promise<Outcome> {
   if (profileId === null) return failed("NOT_FOUND");
-  const { profiles, exits } = app.agent.store.get();
-  const profile: Profile | undefined = profiles.data?.find((p) => p.profileId === profileId);
-  const exit: Exit | undefined = exits.data?.find((e) => e.exitId === exitId);
-  const unverified = profile?.blockWithoutExitIp === true && exit?.exitIpStatus === "not-configured";
-  const answer = await app.actions.call(CONNECTION, "connection.connect", { profileId, exitId, ...(unverified ? { allowUnverifiedExitIp: true } : {}) });
+  const answer = await app.actions.call(CONNECTION, "connection.connect", { profileId, exitId });
   if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
   return finished(app, answer.value.operation, CHANGE_MS);
 }

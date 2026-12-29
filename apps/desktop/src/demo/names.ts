@@ -3,7 +3,6 @@ const ENGLISH: Readonly<Record<string, string>> = {
   "Φρανκφούρτη 1": "Frankfurt 1",
   Άμστερνταμ: "Amsterdam",
   Στοκχόλμη: "Stockholm",
-  "Πύλη σπιτιού": "Home server",
   "5 € / μήνα": "5 € / month",
   "Εξωτερική έξοδος": "External exit",
   "Συνδυασμένη προστασία": "Combined protection",
