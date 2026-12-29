@@ -248,13 +248,22 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 
 	e.stage(op, "VERIFYING")
 	e.show(phaseChecking, l)
+	began := e.mono()
+	before, counted := e.received(ctx)
 	found := e.check(ctx, l, held, true)
 	if ctx.Err() != nil {
 		return failedWith(ctx, context.Cause(ctx))
 	}
+	bad := found.judge()
+	if unanswered(bad) && l.mode() != ModeFilters {
+		// The handshake from before the tunnel fell silent still counts here.
+		if e.quiet(ctx, began, before, counted) >= deadLimit {
+			bad = e.noHandshake(found)
+		}
+	}
 	e.learned(l, found)
-	if f := found.judge(); f != nil {
-		return f
+	if bad != nil {
+		return bad
 	}
 	if f := addressFailure(l, found.ip); f != nil {
 		return f
@@ -767,7 +776,7 @@ func (e *Engine) release(why *failure) bool {
 		e.forget()
 	}
 	e.settle()
-	c.cur, c.back, c.last, c.guard, c.theirs = nil, nil, nil, nil, false
+	c.cur, c.back, c.last, c.guard, c.theirs, c.quietSince = nil, nil, nil, nil, false, 0
 	e.stopResolver()
 	e.idle(why)
 	return true

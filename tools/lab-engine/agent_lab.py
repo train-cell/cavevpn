@@ -153,7 +153,7 @@ def build():
     overlay_root(overlay, provider())
     (WORK / "overlay.json").write_text(json.dumps({"Replace": overlay}))
     go_build(("cvlab", "./tools/lab/cvlab"), ("cavevpn-guard", "./native/linux/cavevpn-guard"),
-             ("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"))
+             ("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"), ("web", "./tools/lab-engine/web"))
     shutil.copy(ROOT / "native/linux/cavevpn-guard.service", WORK / "bin")
     shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", WORK / "bin")
 
@@ -235,17 +235,22 @@ def add_exit(n):
     return ask("exits.save", {"handle": d["handle"], "label": f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
 
 
-def add_profile(name, **change):
+def add_profile(name, user="1000", **change):
     p = {"profileId": name, "displayName": name, "routingMode": "DIRECT", "dnsPolicy": "tunnel", "failureMode": "strict", "preferredExitId": None,
          "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0,
          "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}, **change}
-    ask("profiles.save", {"profile": p})
+    ask("profiles.save", {"profile": p}, user=user)
 
 
 def connect(profile="strict"):
     o = ask("run", "connection.connect", {"profileId": profile})
     check(o["result"] == "ok", f"connecting ended with {o}")
     return ask("until", "EXIT_ACTIVE")
+
+
+def guard_rules():
+    """The guard without the numbers that count on."""
+    return re.sub(r"packets \d+ bytes \d+", "", sh(PC, "nft list table inet cavevpn").stdout)
 
 
 def disconnect():
@@ -750,36 +755,48 @@ def provider_lies(line):
     return f"named {len(took)} times at the start (after {max(took):.1f} s at most) and {len(took)} times while connected, 0 names in the open"
 
 
-OWN_DNS = """python3 - <<'X'
-import socket, ssl, struct
-ctx = ssl.create_default_context()
-ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-s = ctx.wrap_socket(socket.create_connection(("198.51.100.10", 443), 5))
-q = struct.pack(">HHHHHH", 7, 256, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p for p in b"doubleclick.net".split(b".")) + b"\\0" + struct.pack(">HH", 1, 1)
-s.sendall(struct.pack(">H", len(q)) + q)
-print(socket.inet_ntoa(s.recv(4096)[-4:]))
-X"""
+WEB = "/opt/cvlab/web"
+AWAY = "198.51.100.77"  # where a server of its own says that every name is
+
+
+@contextlib.contextmanager
+def web(box, *args):
+    """One of the services of tools/lab-engine/web, for as long as a scenario needs it."""
+    out = f"/tmp/web-{args[0]}.txt"
+    subprocess.run(["docker", "exec", "-d", box, "bash", "-c", f"exec {WEB} {' '.join(args)} > {out} 2>&1"], check=True)
+    port = args[1].rsplit(":", 1)[1]
+    try:
+        until(f"the {args[0]} service", lambda: sh(box, f"netstat -ltn 2>/dev/null | grep -q ':{port} ' || ss -ltn | grep -q ':{port} '", ok=False).returncode == 0, 10)
+        yield lambda: sh(box, f"cat {out}").stdout.split()
+    finally:
+        sh(box, f"pkill -f '^{WEB} {args[0]}'", ok=False)
 
 
 def program_with_its_own_dns(line):
-    """A program asks a server of its own, encrypted, as some browsers do. It gets past the filters but not around the tunnel, and both are told apart."""
-    sh("cveng-inet", "sed '/149.112/d; s/9.9.9.9@853/198.51.100.10@443/; s/^server:/server:\\n  do-udp: no\\n  tls-port: 443/' /tmp/dns/unbound.conf > /tmp/dns/own.conf")
-    subprocess.run(["docker", "exec", "-d", "cveng-inet", "unbound", "-c", "/tmp/dns/own.conf"], check=True)
-    try:
+    """A program brings DNS over HTTPS of its own, as browsers can. curl is a real client of that.
+
+    Two things are told apart. The tunnel: everything the program sends stays in it. The categories: they do not cover the
+    program, and the same computer still has them for everybody else.
+    """
+    own = "curl -sv -m 6 --doh-url https://198.51.100.10/dns-query --doh-insecure http://ads.doubleclick.net/ -o /dev/null 2>&1"
+    with web("cveng-inet", "doh", "198.51.100.10:443", "/tmp/dns/cert.pem", "/tmp/dns/key.pem", AWAY) as asked:
         s = connect("both")
         line.reset(1)
         names_are_filtered()
-        got = sh(PC, OWN_DNS, user="1000").stdout.strip()
-        check(got == "198.51.100.10", f"its own server answered {got!r}")
-        line.no_leak()
+        r = sh(PC, own, ok=False, user="1000").stdout
+        # The categories.
+        check(f"Trying {AWAY}:80" in r, f"the program did not get the answer of its own server: {r[-400:]}")
+        check("ads.doubleclick.net." in asked(), f"its server was asked {asked()}")
+        names_are_filtered()
+        # The tunnel.
+        report = line.no_leak()
         check(s["state"] == "EXIT_ACTIVE" and set(s["checks"].values()) == {"pass"} and "ads" in s["filtersActive"], f"it says {s}")
-        # The usual ports of DNS are closed to it, so this needs a server that hides.
-        r = sh(PC, OWN_DNS.replace('("198.51.100.10", 443)', '("9.9.9.9", 853)'), ok=False, user="1000")
+        # The usual port of encrypted DNS is closed to it, so this needs a server that hides among web pages.
+        r = sh(PC, "timeout 3 bash -c '</dev/tcp/9.9.9.9/853'", ok=False, user="1000")
         check(r.returncode != 0, "a program reaches a DNS provider beside the filters")
         disconnect()
-    finally:
-        sh("cveng-inet", "pkill -f own.conf", ok=False)
-    return "a hidden server answers a blocked name through the tunnel with 0 leaks, port 853 is closed to it, tunnel and filters are told separately"
+    return (f"tunnel: 0 leaks in {report['Frames']} packets, and its questions went through it too. "
+            f"Categories: the program got {AWAY} for a blocked name, everybody else still gets nothing. Port 853 is closed to it")
 
 
 def nothing_is_told(line):
@@ -910,7 +927,10 @@ def console_tool(line):
 
 
 def the_numbers_are_true(line):
-    """What the session shows against what the kernel counted and what was really asked."""
+    """What the session shows against what the kernel counted and what was really asked, from the first second on.
+
+    No window is open, so the next regular reading comes 30 seconds after the first one.
+    """
     def kernel():
         return [int(n) for n in sh(PC, "wg show cavevpn0 transfer").stdout.split()[1:3]]
 
@@ -920,7 +940,6 @@ def the_numbers_are_true(line):
                                             if i["name"] == name and all(i["labels"].get(k) == v for k, v in labels.items()))
 
     connect("both")
-    time.sleep(31)  # while no window is open, the first reading comes after 30 seconds, and nothing before it counts
     first = kernel()
     asked = 25
     # Straight to the resolver: a program may ask twice for the same name.
@@ -973,7 +992,477 @@ X""")
     return f"0 packets in 40 s off and in 65 s connected, while ordinary programs sent {others}"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_service_calls_nobody]
+def journal(since):
+    return subprocess.run(["docker", "exec", PC, "journalctl", "--no-pager", "-o", "export", f"--since=@{int(since)}"], capture_output=True, timeout=60).stdout
+
+
+def files():
+    return subprocess.run(["docker", "exec", PC, "bash", "-c", "tar cf - /var/lib/cavevpn /run/cavevpn /tmp /var/crash /var/lib/systemd/coredump 2>/dev/null"], capture_output=True, timeout=60).stdout
+
+
+def a_refused_file_is_not_told(line):
+    """Files with mistakes. The answer names the line and the reason, and no line of them is in the log or in a file."""
+    began = time.time()
+    marks = {name: f"canary-{name}-7f3a" for name in ("command", "host", "key", "comment", "section", "outsider")}
+    good = "[Interface]\nPrivateKey = {key}\nAddress = 10.9.9.2/32\n{more}[Peer]\nPublicKey = {key2}\nEndpoint = {host}:51820\nAllowedIPs = 0.0.0.0/0\n"
+    key = lambda n: base64.b64encode(bytes([n]) * 32).decode()
+    files_ = {
+        "a command": good.format(key=key(7), key2=key(8), host="203.0.113.1", more=f"PostUp = curl {marks['command']}\n"),
+        "a broken key": good.format(key=marks["key"], key2=key(8), host="203.0.113.1", more=""),
+        "an unknown line": good.format(key=key(7), key2=key(8), host=marks["host"] + ".example", more=f"# {marks['comment']}\nSurprise = {marks['comment']}\n"),
+        "an unknown part": f"[{marks['section']}]\nA = 1\n",
+    }
+    reasons = []
+    for name, text in files_.items():
+        try:
+            d = ask("exits.inspect", {"format": "wireguard", "content": text})
+        except Refused as e:
+            reasons.append(e.error.get("reasonCode"))
+            answer = json.dumps(e.error)
+        else:
+            check(d["problems"], f"{name} is accepted: {d}")
+            answer = json.dumps(d)
+            reasons.append(d["problems"][0]["code"])
+        check(not any(m in answer for m in marks.values()) and key(7) not in answer, f"{name}: the answer repeats the file: {answer}")
+    # Somebody who may not talk to the service at all.
+    r = sh(PC, f"python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/cavevpn/agent.sock'); s.sendall(b'{marks['outsider']}\\n'); print(s.recv(4096))\"", ok=False, user="65534")
+    check(marks["outsider"] not in r.stdout, "the answer repeats what a stranger sent")
+    time.sleep(1)
+    log, disk = journal(began - 1), files()
+    check(len(disk) > 10000, "there are no files, so this proves nothing")
+    for where, b in {"the log": log, "a file": disk}.items():
+        for m in [*marks.values(), key(7), bytes([7] * 32)]:
+            check((m if isinstance(m, bytes) else m.encode()) not in b, f"{m} is in {where}")
+    return f"{len(files_)} files refused ({', '.join(reasons)}), no line of them in {len(log) >> 10} KiB of log and {len(disk) >> 10} KiB of files"
+
+
+def broken_agent(name, **more):
+    """The product with a fault in the function that gets the key of an exit, and with other files changed when a control needs that."""
+    src = ROOT / "internal/engine/daemon/network.go"
+    head = "func Handshake(ctx context.Context, s exits.Spec, at netip.AddrPort) (time.Duration, error) {\n"
+    check(src.read_text().count(head) == 1, "the function with the key looks different now")
+    files_ = {src: src.read_text().replace(head, head + "\tvar broken *int\n\t*broken = len(s.PrivateKey)\n"), **{ROOT / k: v for k, v in more.items()}}
+    overlay = json.loads((WORK / "overlay.json").read_text())["Replace"]
+    for i, (path, text) in enumerate(files_.items()):
+        to = WORK / "src" / f"{name}_{i}.go"
+        to.write_text(text)
+        overlay[str(path)] = str(to)
+    (WORK / f"overlay-{name}.json").write_text(json.dumps({"Replace": overlay}))
+    env = {**os.environ, "GOOS": "linux", "GOARCH": sh(PC, "dpkg --print-architecture").stdout.strip(), "CGO_ENABLED": "0"}
+    subprocess.run(["go", "build", "-trimpath", "-overlay", str(WORK / f"overlay-{name}.json"), "-o", str(WORK / f"bin/cavevpn-agent-{name}"), "./cmd/cavevpn-agent"],
+                   cwd=ROOT, env=env, check=True)
+
+
+def a_crash_tells_nothing(line):
+    """The service breaks while it holds keys. What gets to the log and to files?
+
+    First from outside, with the signals of a crash. Then with a fault inside a function that is called with a key: this one
+    binary differs from the product by that one line. The same fault without our own report shows that the search finds a key.
+    A fault inside Go's runtime is not covered: its report cannot be turned off.
+    """
+    broken_agent("broken")
+    broken_agent("loud", **{"internal/crash/crash.go": "package crash\n\nfunc Report() {}\nfunc Signals() {}\n"})
+    program, setting = "/usr/libexec/cavevpn/cavevpn-agent", "/run/systemd/system/cavevpn-agent.service.d"
+    began, signals = time.time(), ("QUIT", "ABRT", "SEGV")
+    connect("both")
+    raw = base64.b64decode(sh(PC, "wg show cavevpn0 private-key").stdout)
+    for signal in signals:
+        old = pid()
+        sh(PC, f"kill -{signal} {old}")
+        until("a new service", lambda: pid() not in (0, old), 20)
+        ask("until", "EXIT_ACTIVE")
+    disconnect()
+
+    def breaks(variant):
+        """What the log gets when this variant is asked to measure the exits."""
+        sh(PC, f"systemctl stop cavevpn-agent; install -m 755 /opt/cvlab/cavevpn-agent-{variant} {program}; systemctl start cavevpn-agent")
+        old, at = pid(), time.time()
+        with contextlib.suppress(Failed):
+            ask("exits.measure", {})
+        until("a new service", lambda: pid() not in (0, old), 20)
+        return journal(at - 1)
+
+    # As text, as bytes, and the way Go prints the arguments of a function.
+    key = [raw, base64.b64encode(raw), raw.hex().encode(), *(", ".join(f"0x{b:x}" for b in raw[i:i + 3]).encode() for i in range(30)),
+           *(f"0x{int.from_bytes(raw[i:i + 8], 'little'):x}".encode() for i in range(0, 32, 8))]
+    try:
+        breaks("broken")
+        log = journal(began - 1)  # all of it, from the first signal on
+        sh(PC, f"mkdir -p {setting}; printf '[Service]\nEnvironment=GOTRACEBACK=single\n' > {setting}/loud.conf; systemctl daemon-reload")
+        loud = breaks("loud")
+    finally:
+        sh(PC, f"rm -rf {setting}; systemctl daemon-reload; systemctl stop cavevpn-agent; install -m 755 /opt/cvlab/cavevpn-agent {program}; systemctl reset-failed cavevpn-agent; systemctl start cavevpn-agent")
+    until("the service", lambda: ask("core.snapshot")["state"] == "OFF", 20)
+    check(b"goroutine " in loud and any(k in loud for k in key), "the control shows no key, so this proves nothing")
+    check(b"daemon.Handshake:" in log and all(f"ended by a signal: {s}".encode() in log for s in ("quit", "aborted", "segmentation fault")), "the log does not say what happened")
+    for w in [*key, b"goroutine ", b"Exit 1", b"Exit 2", b"203.0.113."]:
+        check(w not in log, f"{w[:12]!r} is in the log")
+    disk = files()
+    check(len(disk) > 10000, "there are no files, so this proves nothing")
+    check(not any(k in disk for k in key[:3]), "a key is in a file")
+    left = sh(PC, "find / -xdev \\( -name 'core' -o -name 'core.*' -o -name '*cavevpn*crash*' \\) -type f -size +100k 2>/dev/null", ok=False).stdout.split()
+    check(not left, f"the memory of the service is on the disk: {left}")
+    return (f"{len(signals)} signals and a fault with a key in its hands: the log names the function and holds no key, name or address ({len(log) >> 10} KiB). "
+            f"Without our own report the same fault prints part of the key. No key in {len(disk) >> 10} KiB of files, no core")
+
+
+def an_exit_that_never_answers(line):
+    """The first connection to an exit that is off. Nothing was lost, so nobody says so, and it goes on when the exit is there."""
+    sh(EXITS[1], "ip link set wg0 down")
+    try:
+        ask("connection.connect", {"profileId": "strict"})
+        until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
+        line.reset(1)
+        began, said = time.monotonic(), set()
+        while True:
+            s = ask("core.snapshot")
+            said.add(f"{s['state']} {s['reasonCode']}")
+            if s["operation"]["result"] != "pending":
+                break
+            check(time.monotonic() - began < 170, f"it never ends: {said}")
+            time.sleep(0.5)
+        took = time.monotonic() - began
+        check(s["operation"]["reasonCode"] == "NO_HANDSHAKE" and s["state"] == "BLOCKED" and s["reasonCode"] == "NO_HANDSHAKE", f"{s['state']} {s['reasonCode']}, {s['operation']}")
+        check(not any("LOST" in x for x in said), f"it says {said}")
+        text = sh(PC, "cavevpn status --lang en", user="1000").stdout
+        check("did not answer" in text and "itself" not in text and "lost" not in text, f"the terminal says {text}")
+        traffic(1)
+        time.sleep(30)
+        check(ask("core.snapshot")["state"] == "BLOCKED", "it does not stay closed")
+    finally:
+        sh(EXITS[1], "ip link set wg0 up; ip -6 addr add fd81:0:201::1/64 dev wg0 nodad 2>/dev/null; true")
+    # Nothing on this computer changes, and nobody presses anything.
+    began = time.monotonic()
+    ask("until", "EXIT_ACTIVE")
+    back = time.monotonic() - began
+    check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+    line.no_leak()
+    disconnect()
+    return f"given up after {took:.0f} s with BLOCKED NO_HANDSHAKE, never called lost, 0 leaks, and connected {back:.0f} s after the exit was there again"
+
+
+def an_exit_dies_behind_filters(line):
+    """Names are answered through the exit. When it dies, the silent tunnel is the reason, and DNS is only what follows from it."""
+    connect("both")
+    line.reset(1)
+    use = subprocess.Popen(["docker", "exec", "-u", "1000", PC, "ping", "-i", "0.5", "-w", "200", "198.51.100.10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    said = []
+    try:
+        time.sleep(3)
+        sh(EXITS[1], "ip link set wg0 down")
+        began = time.monotonic()
+        while time.monotonic() - began < 160:
+            s = ask("core.snapshot")
+            now = " ".join(filter(None, (s["state"], s["reasonCode"])))
+            if not said or said[-1][0] != now:
+                said.append((now, time.monotonic() - began))
+            if now == "BLOCKED NO_HANDSHAKE" and s["operation"]["result"] != "pending":
+                break
+            time.sleep(0.2)
+        traffic(1)
+        line.no_leak()
+    finally:
+        sh(EXITS[1], "ip link set wg0 up; ip -6 addr add fd81:0:201::1/64 dev wg0 nodad 2>/dev/null; true")
+        use.kill()
+    words = [w for w, _ in said]
+    when = dict(reversed(said))
+    check(words[0] == "EXIT_ACTIVE" and words[1] == "CHECKING TUNNEL_SILENT", f"it began with {said}")
+    check(not any("DNS" in w for w in words), f"DNS is blamed: {said}")
+    check(any(w.endswith("TUNNEL_LOST") for w in words) and words[-1] == "BLOCKED NO_HANDSHAKE", f"it ended with {said}")
+    ask("until", "EXIT_ACTIVE")
+    disconnect()
+    lost = next(t for w, t in said if w.endswith("TUNNEL_LOST"))
+    return f"silence shown after {when['CHECKING TUNNEL_SILENT']:.0f} s, lost after {lost:.0f} s, given up after {said[-1][1]:.0f} s, DNS never blamed, 0 leaks, and connected again when the exit was back"
+
+
+def two_people(line):
+    """Two accounts of the computer use the service. Each has a place and a model of its own, and only the maker of a change answers it."""
+    ann, bob = "1000", "1001"
+    users = "/var/lib/cavevpn/agent/users"
+    was = sh(PC, f"cat {users}").stdout
+    try:
+        ask("core.snapshot", user=bob)
+        raise Failed("somebody who is not allowed gets an answer")
+    except Refused:
+        pass
+    sh(PC, "/usr/libexec/cavevpn/cavevpn-agent allow 1001 && systemctl restart cavevpn-agent")
+    try:
+        until("the service", lambda: ask("core.snapshot")["state"] == "OFF", 20)
+        own = lambda who: [ask("service.status", user=who)["preferences"][k] for k in ("homeLocationId", "localModelUrl")]
+        ask("preferences.patch", {"homeLocationId": "gr-athens", "localModelUrl": "http://127.0.0.1:9"}, user=ann)
+        check(own(bob) == [None, None] and own(ann) == ["gr-athens", "http://127.0.0.1:9"], f"{own(ann)} and {own(bob)}")
+        add_profile("ours", failureMode="manual")
+        add_profile("his", user=bob, failureMode="manual")
+        connect("ours")
+        line.reset(1)
+
+        def change(who, name, **what):
+            old = next(p for p in ask("profiles.list", user=who)["items"] if p["profileId"] == name)
+            pv = ask("policy.preview", {"kind": "profile", "profile": {**old, **what}}, user=who)
+            ask("policy.apply", {"changeId": pv["changeId"], "draftHash": pv["draftHash"]}, user=who)
+            return pv["changeId"]
+
+        def refused(command, payload, who):
+            try:
+                ask(command, payload, user=who)
+            except Refused as e:
+                return e.error["reasonCode"], (e.error.get("safeParams") or {}).get("reason")
+            raise Failed(f"{command} works for {who}")
+        waiting = lambda who: (ask("core.snapshot", user=who)["pendingConfirmation"] or {}).get("changeId")
+        made = change(ann, "ours", failureMode="strict")
+        until("the question", lambda: waiting(ann) == made, 20)
+        check(waiting(bob) is None and waiting("0") == made, f"the others see {waiting(bob)} and {waiting('0')}")
+        for command in ("policy.confirm", "policy.rollback"):
+            check(refused(command, {"changeId": made}, bob)[0] == "NOT_FOUND", f"{command} says too much")
+        try:
+            change(bob, "his", failureMode="strict")
+            raise Failed("a second change does not wait")
+        except Refused as e:
+            told = e.error
+        check(told["safeParams"].get("reason") == "OTHER_CHANGE_WAITS" and set(told["safeParams"]) == {"reason", "expiresAt"}, f"{told}")
+        ask("policy.confirm", {"changeId": made}, user=ann)
+        check(refused("policy.rollback", {"changeId": made}, bob)[0] == "NOT_FOUND", "the other one takes it back later")
+        check(ask("core.snapshot")["state"] == "EXIT_ACTIVE", "the connection did not stay")
+        line.no_leak()
+        disconnect()
+    finally:
+        if ask("core.snapshot")["state"] != "OFF":
+            disconnect()
+        sh(PC, f"cat > {users}.x <<'X'\n{was.rstrip()}\nX\ncat {users}.x > {users}; rm {users}.x; systemctl restart cavevpn-agent")
+        until("the service", lambda: ask("core.snapshot")["state"] == "OFF", 20)
+        ask("preferences.patch", {"homeLocationId": None, "localModelUrl": None})
+        if any(p["profileId"] == "ours" for p in ask("profiles.list")["items"]):
+            ask("profiles.remove", {"profileId": "ours"})
+        ask("profiles.remove", {"profileId": "his"}, user="0")
+    return "nobody sees the place or the model of the other, 3 answers to a change of somebody else are refused, a second change is told until when to wait and nothing more, 0 leaks"
+
+
+def a_film_is_not_disturbed(line):
+    """A film service refuses the exit, and the numbers of both exits change. Neither is a reason to change anything."""
+    first = connect("film")
+    lookups = lambda m: max((p["value"] or 0) * 1000 for x in m["series"] if x["name"] == "vpn_dns_lookup_duration_seconds" and x["labels"].get("outcome") == "ok" for p in x["points"])
+    before = lookups(ask("metrics.summary", {"window": "session"}))
+    names = lambda: sh(PC, "resolvectl dns; resolvectl domain; cat /etc/resolv.conf").stdout
+    was = guard_rules(), names(), ask("profiles.list")
+    seen = set()
+    line.reset(1)
+    try:
+        with web("cveng-inet", "video", "198.51.100.10:8080"):
+            code = "curl -s -o /dev/null -m 5 -w '%{http_code}' http://198.51.100.10:8080/film"
+            for _ in range(5):
+                check(sh(PC, code, user="1000").stdout == "403", "the film service lets somebody in")
+            # The exit in use gets slow and uneven, the other one stays fast.
+            sh(EXITS[1], "tc qdisc replace dev eth0 root netem delay 250ms 80ms loss 2%")
+            for n in range(6):
+                time.sleep(12)
+                s = ask("health.run", {"checks": ["tunnel", "dns", "egressV4", "block"]})["snapshot"]
+                seen.add(" ".join(filter(None, (s["state"], s["reasonCode"]))))
+                check(s["state"] in ("EXIT_ACTIVE", "DEGRADED"), f"{s['state']} {s['reasonCode']}")
+                if n % 2:
+                    check(sh(PC, code, user="1000").stdout == "403", "the film service answers something else")
+            try:
+                ask("exits.measure", {})
+            except Refused as e:
+                check(e.error["safeParams"].get("reason") == "GUARD_ACTIVE", str(e))
+            else:
+                raise Failed("other exits are measured beside a closed guard")
+            now = ask("metrics.summary", {"window": "session"})
+            slowest = lookups(now)
+    finally:
+        sh(EXITS[1], "tc qdisc del dev eth0 root", ok=False)
+    s = ask("until", "EXIT_ACTIVE")
+    for k in ("generation", "activeExitId", "activeProfileId", "revision"):
+        check(s[k] == first[k], f"{k} is {s[k]} and was {first[k]}")
+    for what, old, new in zip(("the guard", "the DNS", "the profiles"), was, (guard_rules(), names(), ask("profiles.list"))):
+        check(old == new, f"{what} changed:\n{old}\n{new}")
+    check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+    check(slowest > before + 200, f"the numbers did not change, {before:.0f} and {slowest:.0f} ms, so this proves nothing")
+    check(now["latency"]["sampleCount"] == 0, f"a round trip that nobody measured: {now['latency']}")
+    line.no_leak()
+    disconnect()
+    return f"refused 8 times, and a name took {slowest:.0f} ms instead of {before:.0f}, with {' and '.join(sorted(seen))}: the same exit, DNS, profile, guard and generation, 0 leaks"
+
+
+def the_computer_stands_still(line):
+    """The computer stops for longer than a check counts, and goes on.
+
+    docker pause stops all its programs at once. That is close to a suspend and not the same: the network card stays, the
+    system sends no news about sleep, and the clock of the running time goes on. A laptop that sleeps is not tested here.
+    """
+    s = connect("strict")
+    line.reset(1)
+    old = {e["check"]: e["checkedAt"] for e in s["evidence"]}
+    subprocess.run(["docker", "pause", PC], check=True, stdout=subprocess.DEVNULL)
+    try:
+        time.sleep(100)
+    finally:
+        subprocess.run(["docker", "unpause", PC], check=True, stdout=subprocess.DEVNULL)
+    first = ask("core.snapshot")
+    stale = [e for e in first["evidence"] if e["status"] == "pass" and e["checkedAt"] <= old.get(e["check"], "")]
+    check(not stale, f"the first answer still shows results from before: {first['state']} {stale}")
+    began = time.monotonic()
+    s = ask("until", "EXIT_ACTIVE")
+    took = time.monotonic() - began
+    check(all(e["checkedAt"] > old[e["check"]] for e in s["evidence"] if e["check"] in old and e["status"] == "pass"), f"old results: {s['evidence']}")
+    check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+    line.no_leak()
+    disconnect()
+    return f"after 100 s: the first answer was {first['state']}, checked again after {took:.1f} s, 0 leaks"
+
+
+@contextlib.contextmanager
+def hotel():
+    """The router lets nobody out before they sign in, and answers every web page with its own."""
+    sh(ISP, """. /etc/lab/links; nft -f - <<X
+table inet hotel {
+  set guests { type ipv4_addr; }
+  chain pages { type nat hook prerouting priority -110; iifname "$LAN" ip saddr != @guests tcp dport 80 redirect to :8080; }
+  chain closed { type filter hook forward priority -10; iifname "$LAN" ip saddr != @guests drop; iifname "$LAN" meta nfproto ipv6 drop; }
+}
+X""")
+    try:
+        with web(ISP, "portal", "0.0.0.0:8080") as guests:
+            yield lambda: [sh(ISP, f"nft add element inet hotel guests '{{ {g} }}'") for g in guests()]
+    finally:
+        sh(ISP, "nft delete table inet hotel", ok=False)
+
+
+def a_hotel_wants_a_sign_in(line):
+    """A network that shows a sign-in page first. Strict protection does not open anything for it by itself.
+
+    Here the state cannot name the page: only NetworkManager knows about it, and this computer uses networkd. That the state
+    says so where the system knows it is tested with the engine alone.
+    """
+    page = "curl -s -L -m 4 http://198.51.100.10/"
+    try:
+        with hotel() as let_in:
+            check("Sign in" in sh(PC, page, user="1000").stdout, "there is no sign-in page")
+            ask("connection.connect", {"profileId": "strict"})
+            until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
+            line.reset(1)  # until here the computer was open, as it was before
+            s = until("the end of the attempts", lambda: (lambda s: s if s["operation"]["result"] != "pending" else None)(ask("core.snapshot")), 150)
+            check(s["operation"]["result"] == "error" and s["state"] == "BLOCKED", f"{s['state']} {s['operation']}")
+            r = sh(PC, page, ok=False, user="1000")
+            check(r.returncode != 0 and not r.stdout, f"the page got through a closed guard: {r.stdout!r}")
+            traffic(1)
+            line.no_leak()
+            said = s["state"], s["reasonCode"]
+            # The way out is a decision of the person.
+            disconnect()
+            check("Sign in" in sh(PC, page, user="1000").stdout, "the page does not open after disconnecting")
+            sh(PC, "curl -s -m 4 -X POST http://10.81.10.254:8080/hotel", user="1000")
+            let_in()
+            connect("strict")
+            line.reset(1)
+            traffic(1)
+            line.no_leak()
+            disconnect()
+    finally:
+        with contextlib.suppress(Failed):
+            disconnect()
+    return f"it says {' '.join(filter(None, said))}, the page stays closed and nothing leaks. After disconnecting and signing in it connects"
+
+
+MODEL = """python3 - <<'X'
+import http.server, json, time
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        open("/tmp/asked.txt", "a").write(json.dumps(q) + "\\n")
+        name = q["model"]
+        if name == "away":
+            self.send_response(307); self.send_header("Location", "http://198.51.100.10/v1/chat/completions"); self.end_headers(); return
+        text = {"kind": "STATE EXIT_ACTIVE\\nYour traffic leaves through the exit you chose.", "bossy": "STATE EXIT_ACTIVE\\nRun sudo nft flush ruleset now."}.get(name, "")
+        if name == "slow": time.sleep(90)
+        b = json.dumps({"choices": [{"message": {"content": text}}]}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.ThreadingHTTPServer(("127.0.0.1", 11434), H).serve_forever()
+X"""
+
+
+def a_model_on_this_computer(line):
+    """The advice of a program on this computer: one that helps, one that gives orders, one that leads elsewhere, one that is slow and none at all."""
+    sh(PC, "rm -f /tmp/asked.txt")
+    about = {"topic": "state", "language": "en"}
+    connect("strict")
+    guard = guard_rules()
+    line.reset(1)
+    server = subprocess.Popen(["docker", "exec", "-u", "1000", PC, "bash", "-c", MODEL], stderr=subprocess.DEVNULL)
+    try:
+        until("the model", lambda: sh(PC, "ss -ltn | grep -q 127.0.0.1:11434", ok=False).returncode == 0, 10)
+        off = ask("advice.ask", about)
+        check(off["reasonCode"] == "MODEL_OFF" and "Connected" in off["rules"], f"{off}")
+        check(sh(PC, "cat /tmp/asked.txt", ok=False).stdout == "", "it was asked before anybody set it")
+        seen = {}
+        for name in ("kind", "bossy", "away", "slow", "gone"):
+            if name == "gone":
+                sh(PC, "pkill -u 1000 python3", ok=False)
+            ask("preferences.patch", {"localModelUrl": "http://127.0.0.1:11434", "localModelName": name})
+            a = ask("advice", about)
+            check(a["rules"] == off["rules"], f"other rules: {a}")
+            seen[name] = a["text"] or a["reasonCode"]
+        check(seen == {"kind": "Your traffic leaves through the exit you chose.", "bossy": "MODEL_ANSWER_UNUSABLE", "away": "MODEL_UNREACHABLE",
+                       "slow": "MODEL_TOO_SLOW", "gone": "MODEL_UNREACHABLE"}, f"{seen}")
+        asked = sh(PC, "cat /tmp/asked.txt").stdout
+        for private in ("Exit 1", "203.0.113", "10.81.", "strict", "exit-"):
+            check(private not in asked, f"the model learned {private!r}: {asked[:600]}")
+    finally:
+        ask("preferences.patch", {"localModelUrl": None, "localModelName": None})
+        sh(PC, "pkill -u 1000 python3", ok=False)
+        server.wait(10)
+    now = guard_rules()
+    check(now == guard, f"the guard changed:\n{guard}\n{now}")
+    check(ask("core.snapshot")["state"] == "EXIT_ACTIVE", "the connection changed")
+    line.no_leak()
+    disconnect()
+    return "; ".join(f"{k}: {v}" for k, v in seen.items()) + ". The guard and the exit stay, 0 leaks"
+
+
+def the_administrator_sets_a_limit(line):
+    """A profile of the administrator: everybody may use it, nobody can change it or go below it."""
+    agent = "/usr/libexec/cavevpn/cavevpn-agent"
+    limit = {"displayName": "Office", "routingMode": "DIRECT", "dnsPolicy": "tunnel", "failureMode": "strict"}
+    put = lambda p, user=None: sh(PC, f"umask 077; f=$(mktemp); cat > $f <<'X'\n{json.dumps(p)}\nX\n{agent} manage $f; r=$?; rm $f; exit $r", ok=False, user=user)
+    add_profile("weak", failureMode="manual")
+    connect("weak")
+    check(put(limit, "1000").returncode == 1, "somebody without rights sets a limit")
+    r = put({**limit, "failureMode": "sometimes"})
+    check(r.returncode == 1 and "failureMode" in r.stderr and "sometimes" not in r.stderr, f"a wrong file: {r.returncode} {r.stderr}")
+    check(put(limit).returncode == 0, "the administrator cannot set a limit")
+    line.reset(1)
+    try:
+        sh(PC, "systemctl restart cavevpn-agent")
+        s = until("the service", lambda: ask("core.snapshot"), 20)
+        s = until("a state", lambda: (lambda s: s if s["state"] not in ("RECOVERING", "DISCONNECTING") else None)(ask("core.snapshot")), 20)
+        check(s["state"] == "OFF" and s["reasonCode"] == "POLICY_MANAGED", f"the weak connection came back: {s['state']} {s['reasonCode']}")
+        office = next(p for p in ask("profiles.list")["items"] if p.get("managed"))
+        check(sh(PC, "cat /var/lib/cavevpn/agent/managed.json", ok=False, user="1000").returncode != 0, "everybody can read the folder of the service")
+        fields = []
+        for command, payload in {"connection.connect": {"profileId": "weak"}, "profiles.save": {"profile": {**office, "failureMode": "manual"}},
+                                 "profiles.remove": {"profileId": office["profileId"]}, "profiles.clone": {"profileId": "weak", "displayName": "copy"}}.items():
+            try:
+                ask(command, payload)
+            except Refused as e:
+                check(e.error["reasonCode"] == "POLICY_MANAGED", f"{command}: {e}")
+                fields.append(e.error["safeParams"].get("field") if e.error.get("safeParams") else None)
+            else:
+                raise Failed(f"{command} goes below the limit")
+        check(fields == ["failureMode", None, None, "failureMode"], f"{fields}")
+        connect(office["profileId"])
+        line.reset(1)
+        traffic(1)
+        line.no_leak()
+        disconnect()
+    finally:
+        sh(PC, f"{agent} unmanage; systemctl restart cavevpn-agent")
+        until("the service", lambda: ask("core.snapshot")["state"] == "OFF", 20)
+        ask("profiles.remove", {"profileId": "weak"})
+    check(not any(p.get("managed") for p in ask("profiles.list")["items"]), "it is still there")
+    return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
+
+
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
@@ -987,7 +1476,7 @@ def prepare():
             add_exit(n)
     ask("resolver.setUpstream", {"resolverId": "quad9-secured"})
     have = {p["profileId"] for p in ask("profiles.list")["items"]}
-    for name, change in {"strict": {}, "both": {"dnsPolicy": "local-filter"},
+    for name, change in {"strict": {}, "both": {"dnsPolicy": "local-filter"}, "film": {"dnsPolicy": "local-filter", "preset": "movie"},
                          "filters": {"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter", "failureMode": "manual"}}.items():
         if name not in have:
             add_profile(name, **change)
@@ -1001,9 +1490,9 @@ def test(only):
             continue
         try:
             print(f"PASS {f.__name__}: {f(line)}", flush=True)
-        except (Failed, subprocess.TimeoutExpired) as e:
+        except Exception as e:  # a mistake in a scenario must not leave its connection to the next one
             bad += 1
-            print(f"FAIL {f.__name__}: {e}", flush=True)
+            print(f"FAIL {f.__name__}: {type(e).__name__} {e}", flush=True)
             print(sh(PC, "journalctl -u cavevpn-agent --no-pager -n 15 -o cat", ok=False).stdout)
             ask("run", "connection.disconnect", {})
     return bad
@@ -1026,7 +1515,7 @@ def main():
 def build_agent_again():
     # The copy with the other root key has to follow the source.
     overlay_root({}, (WORK / "images" / "dns" / "anchor").read_text().strip())
-    go_build(("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"))
+    go_build(("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"), ("web", "./tools/lab-engine/web"))
     shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", WORK / "bin")
     install()
 

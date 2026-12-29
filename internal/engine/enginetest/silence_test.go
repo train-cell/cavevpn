@@ -96,16 +96,47 @@ func TestSilenceIsTheTunnelAndNotTheDNS(t *testing.T) {
 	})
 }
 
+// The handshake from before still counts in the attempts that follow, so they
+// find everything in order but the names. The reason is the silence all the same.
+func TestAttemptsKeepTheSilenceAsTheReason(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtered()
+		n := len(a.states())
+		w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrUnreachable })
+		w.send(12*time.Second, 120, 0)
+		a.cutFor("TUNNEL_LOST", n, 30*time.Second)
+		n = len(a.states())
+		time.Sleep(50 * time.Second)
+		if got := a.states()[n:]; slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "DNS") }) {
+			t.Errorf("states %v", got)
+		}
+		if got := a.check("tunnel"); got != "fail NO_HANDSHAKE" {
+			t.Errorf("the check of the tunnel says %q", got)
+		}
+		// Now the exit answers, and the provider still does not.
+		over := make(chan struct{})
+		go func() { w.send(2*time.Minute, 120, 90); close(over) }()
+		a.within(2*time.Minute, "BLOCKED DNS_UNAVAILABLE")
+		w.dns.set(func(d *fakeDNS) { d.checkErr = nil })
+		a.within(2*time.Minute, "EXIT_ACTIVE")
+		<-over
+	})
+}
+
 // cutFor waits for the first state after n that is not the connection any more.
-// Before it only the silence may have been named.
+// Before it the silence was named, and earlier than that only what was known: no
+// name was answered. A check takes no time here, so that comes first at times.
 func (a *app) cutFor(reason string, n int, d time.Duration) {
 	a.w.t.Helper()
 	for end := time.Now().Add(d); ; time.Sleep(50 * time.Millisecond) {
+		silent := false
 		for _, s := range a.states()[n:] {
-			switch s {
-			case "BLOCKED " + reason:
+			switch {
+			case s == "BLOCKED "+reason && silent:
 				return
-			case "CHECKING TUNNEL_SILENT":
+			case s == "CHECKING TUNNEL_SILENT":
+				silent = true
+			case strings.HasPrefix(s, "DEGRADED DNS_") && !silent:
 			default:
 				a.w.t.Fatalf("it said %s in %v", s, a.states()[n:])
 			}
@@ -131,12 +162,12 @@ func (a *app) check(name string) string {
 func TestMissingNamesDoNotCutALivingTunnel(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err  error
-		back uint64 // what comes through the tunnel each second
+		back uint64 // what comes through the tunnel every 6 seconds
 		want string
 	}{
-		"slow line in use":   {resolver.ErrNoAnswer, 9000, "DNS_NO_ANSWER"},
-		"only a handshake":   {resolver.ErrUnreachable, 5, "DNS_PROVIDER_UNREACHABLE"},
-		"provider is silent": {resolver.ErrUnreachable, 9000, "DNS_PROVIDER_UNREACHABLE"},
+		"slow line in use":      {resolver.ErrNoAnswer, 9000, "DNS_NO_ANSWER"},
+		"now and then a little": {resolver.ErrUnreachable, 30, "DNS_PROVIDER_UNREACHABLE"},
+		"provider is silent":    {resolver.ErrUnreachable, 9000, "DNS_PROVIDER_UNREACHABLE"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in(t, func(w *world) {
@@ -151,7 +182,8 @@ func TestMissingNamesDoNotCutALivingTunnel(t *testing.T) {
 						case <-stop:
 							return
 						default:
-							w.send(time.Second, 900, tc.back)
+							w.send(6*time.Second, 900, 0)
+							w.os.set(func(o *fakeOS) { o.rx += tc.back })
 						}
 					}
 				}()
