@@ -10,7 +10,7 @@ const test = plain.extend({ baseURL: async ({ baseURL }, use) => use(baseURL!.re
 test("the release holds nothing of the demo", () => {
   expect(files.length).toBeGreaterThan(10);
   expect(files).not.toContain("gallery.html");
-  for (const word of ["caveDemo", "demo-banner", "exit-fra", "Προσομοίωση", "adm-1", "prof-combined"]) {
+  for (const word of ["caveDemo", "demo-banner", "exit-fra", "Προσομοίωση", "adm-1", "prof-combined", "speed-demo"]) {
     expect(files.filter((name) => read(name).includes(word)), word).toEqual([]);
   }
 });
