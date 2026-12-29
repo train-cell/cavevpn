@@ -670,6 +670,63 @@ test.describe("adding an exit", () => {
   });
 });
 
+test.describe("when nothing can be saved", () => {
+  const full = "There is not enough space for a safe change";
+
+  test("every page says so before somebody fills it in, with what helps", async ({ cave }) => {
+    for (const view of ["", "profiles", "filters", "firewall", "devices", "measurements", "settings"]) {
+      await cave.open({ lang: "en", storage: "full" }, view);
+      const notice = cave.page.locator("main .notice");
+      await expect(notice, view || "map").toHaveCount(1);
+      await expect(notice).toContainText(full);
+      await expect(notice).toContainText("Free some disk space");
+    }
+    await cave.open({ lang: "en" }, "settings");
+    await expect(cave.page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(cave.page.locator("main .notice")).toHaveCount(0);
+  });
+
+  test("a disk that gets full is known on every page after the first refusal, and one with room again after the first success", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const notice = cave.page.locator("main .notice");
+    const theme = (name: string): Promise<void> => cave.page.getByRole("radio", { name, exact: true }).click({ force: true });
+    await cave.page.evaluate(() => window.caveDemo!.agent.setStorage("full"));
+    await theme("Light");
+    await expect(notice).toContainText(full);
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(notice).toContainText(full);
+    await cave.page.evaluate(() => (window.location.hash = "#/settings"));
+    await cave.page.evaluate(() => window.caveDemo!.agent.setStorage("ok"));
+    await theme("Light");
+    await expect(notice).toHaveCount(0);
+  });
+
+  test("storage that can only be read leads to recovery", async ({ cave }) => {
+    await cave.open({ lang: "en", storage: "read-only" }, "filters");
+    const notice = cave.page.locator("main .notice");
+    await expect(notice).toContainText("Settings cannot be saved");
+    await notice.getByRole("button", { name: "Open recovery" }).click();
+    await expect(cave.page).toHaveURL(/#\/recovery$/);
+    await expect(notice).toHaveCount(1);
+    await expect(notice.getByRole("button")).toHaveCount(0);
+  });
+
+  test("a full disk does not lock the way to the first profile", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, storage: "full" });
+    await expect(cave.page.locator("main .cv-alert").filter({ hasText: full })).toBeVisible();
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await button(cave, "New profile").click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("Mine");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toContainText(full);
+    await cave.page.evaluate(() => window.caveDemo!.agent.setStorage("ok"));
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(cave.page.locator("main .notice")).toHaveCount(0);
+  });
+});
+
 test.describe("recovery", () => {
   test("restores only what was selected and leaves the settings of others alone", async ({ cave }) => {
     await cave.open({ lang: "en", recovery: true }, "recovery");

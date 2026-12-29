@@ -349,7 +349,7 @@ for (const [zoom, width, height] of [["200%", 720, 466], ["400%", 360, 233]] as 
     test.setTimeout(60_000);
     await cave.page.setViewportSize({ width, height });
     for (const view of ["", ...PAGES]) {
-      await cave.open({ scene: "EXIT_ACTIVE", lang: "el", gateway: "active", recovery: true, history: true }, view);
+      await cave.open({ scene: "EXIT_ACTIVE", lang: "el", gateway: "active", recovery: true, history: true, storage: "read-only" }, view);
       if (view) await expect(cave.page.locator("main .page > *").first()).toBeVisible();
       const cut = await cave.page.evaluate(() => {
         const wide = document.documentElement.scrollWidth - innerWidth;

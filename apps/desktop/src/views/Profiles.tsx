@@ -139,7 +139,7 @@ function Editor({ profiles }: { profiles: Profile[] }): ReactElement {
   const [making, setMaking] = useState<"new" | "copy" | null>(null);
   const beginning = usePending(FIRST_PROFILES);
   const failed = useFailure(FIRST_PROFILES);
-  const stored = useAgent((s) => s.service.data?.service.storage ?? "ok") === "ok";
+  const stored = useAgent((s) => s.service.data?.service.storage ?? "ok") !== "read-only";
   const dialog = making ? <NewDialog source={making === "copy" ? (profile ?? null) : null} onClose={() => setMaking(null)} onCreated={setId} /> : null;
   if (!profile) {
     if (beginning) return <Skeleton label={t("creating")} />;

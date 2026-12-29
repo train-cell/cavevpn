@@ -5,6 +5,7 @@ import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, lackT
 import { chosenProfile, go, openDialog, perform, setQuery, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, CONNECTION } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
+import { NothingIsSaved } from "../shell/PendingChange";
 import { useStatus, StatusIcon } from "../shell/StatusStrip";
 import { abilityName, canFilter } from "../state/abilities";
 import { usesTunnel } from "../state/connection";
@@ -110,6 +111,7 @@ export default function Welcome(): ReactElement {
             </h1>
           </div>
           <AccessNeeded />
+          <NothingIsSaved />
           {step === 1 ? (
             <>
               <p>{t("helloText")}</p>

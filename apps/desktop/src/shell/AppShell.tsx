@@ -12,7 +12,7 @@ import { AccessNeeded } from "../views/parts";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { useDocumentLook, useWidth } from "./look";
 import { MapView } from "./MapView";
-import { PendingChange, RecoveryNeeded } from "./PendingChange";
+import { NothingIsSaved, PendingChange, RecoveryNeeded } from "./PendingChange";
 import { Rail } from "./Rail";
 import { StatusStrip } from "./StatusStrip";
 import { useTray } from "./tray";
@@ -194,6 +194,7 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
       <main id="main" className="stage" tabIndex={-1}>
         <PendingChange />
         <RecoveryNeeded />
+        <NothingIsSaved className="notice" />
         {map ? (
           <>
             <MapView />

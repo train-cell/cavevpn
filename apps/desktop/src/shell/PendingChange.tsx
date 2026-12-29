@@ -1,5 +1,5 @@
 import { useEffect, type ReactElement } from "react";
-import { Button, Alert, errorText, useToast } from "@cavevpn/ui";
+import { Button, Alert, errorText, reasonText, useToast } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePending, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatDuration } from "../lib/format";
@@ -18,6 +18,7 @@ const T = texts({
   recovery: ["Μια αλλαγή δικτύου δεν ολοκληρώθηκε", "A network change did not finish"],
   recoveryText: ["Δες τι άλλαξε και επανάφερέ το με ασφάλεια.", "See what changed and restore it safely."],
   open: ["Άνοιγμα ανάκτησης", "Open recovery"],
+  goesAway: ["Αυτή η ένδειξη φεύγει με την επόμενη αλλαγή που θα αποθηκευτεί.", "This notice goes away with the next change that is saved."],
 });
 
 /**
@@ -76,6 +77,24 @@ export function RecoveryNeeded(): ReactElement | null {
   return (
     <Alert className="notice" tone="wait" title={t("recovery")} actions={<Button onClick={() => go(app, "recovery")}>{t("open")}</Button>}>
       {t("recoveryText")}
+    </Alert>
+  );
+}
+
+/** Nothing can be saved. It is said before somebody fills in a page and learns it at the end. */
+export function NothingIsSaved({ className }: { className?: string }): ReactElement | null {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const storage = useAgent((s) => (s.link === "ready" ? s.service.data?.service.storage : undefined) ?? "ok");
+  const view = useUi((s) => s.view);
+  if (storage === "ok") return null;
+  const { title, next } = reasonText(storage === "full" ? "STORAGE_FULL" : "STORAGE_READ_ONLY", lang);
+  // A database that is damaged can only be read as well, and recovery is the way out of that.
+  const open = storage === "read-only" && view !== "recovery" && view !== "welcome";
+  return (
+    <Alert className={className} tone="wait" title={title} actions={open ? <Button onClick={() => go(app, "recovery")}>{t("open")}</Button> : undefined}>
+      {next} {t("goesAway")}
     </Alert>
   );
 }

@@ -1,4 +1,4 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type ServiceStatus, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, MOVING_STATES, isBroken, mismatches, needsIp } from "../state/connection";
@@ -38,6 +38,8 @@ export interface DemoOptions {
   platform: Capabilities["platform"];
   /** Who brought Unbound, or that it is missing. */
   resolver: ResolverMode;
+  /** Whether the service can save anything. */
+  storage: ServiceStatus["storage"];
   /** The computer left the network that its rules were given for. */
   moved: boolean;
   /** Milliseconds between two measurements of a running connection. */
@@ -67,6 +69,9 @@ type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Pr
 
 /** What the service answers without asking which version of the settings the window has seen. */
 const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
+
+/** What works without room on the disk: nothing of it is written down, and the way back to the network does not wait for that. */
+const UNWRITTEN: ReadonlySet<Command> = new Set(["connection.disconnect", "exits.inspect", "exits.deviceKey", "health.run", "advice.ask", "diagnostics.save", "speed.cancel", "updates.check", "updates.verify", "gatewayAdmin.open", "gatewayAdmin.close", "gatewayAdmin.request"]);
 
 const { gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE } = demoBinding("active");
 
@@ -163,6 +168,7 @@ export class DemoAgent implements Bridge {
     const handler = this.handlers[command] as ((payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>>) | undefined;
     if (!handler) throw new AgentError(apiError("NOT_IMPLEMENTED", false));
     if (this.unheard && !READS.has(command)) throw new AgentError(apiError("STALE_REVISION"));
+    if (this.options.storage !== "ok" && !READS.has(command) && !UNWRITTEN.has(command)) throw this.options.storage === "full" ? refusal("STORAGE_FULL") : refusal("INTERNAL", { reason: "STORAGE_READ_ONLY" });
     return this.named(structuredClone(await handler(payload)));
   }
   private named<T>(answer: T): T {
@@ -248,6 +254,10 @@ export class DemoAgent implements Bridge {
   setFailure(command: string, code: ApiError["reasonCode"] | null): void {
     if (code) this.options.fail[command] = code;
     else delete this.options.fail[command];
+  }
+  /** The disk gets full, or has room again. Nobody tells the window. */
+  setStorage(storage: DemoOptions["storage"]): void {
+    this.options.storage = storage;
   }
   setExits(change: (exits: Exit[]) => Exit[]): void {
     this.elsewhere({ exits: change });
@@ -874,6 +884,6 @@ export class DemoAgent implements Bridge {
       this.options.recovery = false;
       return this.done("recovery-restore");
     },
-    "service.status": () => ({ service: demoService(this.options.resolver), preferences: this.preferences, updates: this.updates, rules: this.rules }),
+    "service.status": () => ({ service: { ...demoService(this.options.resolver), storage: this.options.storage }, preferences: this.preferences, updates: this.updates, rules: this.rules }),
   };
 }

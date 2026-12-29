@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { apiError } from "../../src/bridge/errors";
 import { readLink } from "../../src/bridge/tauri";
 import type { DemoClock } from "../../src/demo/clock";
-import { SCENES, demoExits, demoSnapshot } from "../../src/demo/data";
+import { SCENES, demoExits, demoPreferences, demoService, demoSnapshot } from "../../src/demo/data";
 import { newestTest } from "../../src/state/speed";
 import { resultOf } from "../../src/demo/speed";
 import { Actions } from "../../src/state/actions";
@@ -297,5 +297,27 @@ describe("actions", () => {
     await actions.call("prefs", "preferences.patch", { theme: "dark" });
     expect(actions.store.get().failures["prefs"]).toBeUndefined();
     expect(actions.store.get().pending["prefs"]).toBeUndefined();
+  });
+
+  it("asks how the storage is when something was not saved, and again until something is", async () => {
+    const agent = createAgent(bridge);
+    const actions = new Actions(agent);
+    let storage: "ok" | "full" = "full";
+    bridge.answers["service.status"] = () => ({ service: { ...demoService(), storage }, preferences: demoPreferences(), updates: [], rules: [] });
+    const save = (): Promise<unknown> => actions.call("prefs", "preferences.patch", { theme: "dark" });
+    bridge.answers["preferences.patch"] = () => {
+      throw new AgentError(apiError("STORAGE_FULL"));
+    };
+    await save();
+    await settle();
+    expect(agent.store.get().service.data?.service.storage).toBe("full");
+    storage = "ok";
+    bridge.answers["preferences.patch"] = () => ({}) as never;
+    await save();
+    await settle();
+    expect(agent.store.get().service.data?.service.storage).toBe("ok");
+    await save();
+    await settle();
+    expect(bridge.count("service.status")).toBe(2);
   });
 });

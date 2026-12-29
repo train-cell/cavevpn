@@ -26,7 +26,10 @@ export class Actions {
     if (this.store.get().pending[name]) return { ok: false, error: null };
     this.store.set((s) => ({ pending: { ...s.pending, [name]: true }, failures: without(s.failures, name) }));
     try {
-      return { ok: true, value: await work() };
+      const value = await work();
+      // The service knows that it can save again from the first thing that it saved.
+      if ((this.agent.store.get().service.data?.service.storage ?? "ok") !== "ok") void this.agent.load("service");
+      return { ok: true, value };
     } catch (cause) {
       const error = toApiError(cause);
       this.store.set((s) => ({ failures: { ...s.failures, [name]: error } }));
@@ -35,6 +38,8 @@ export class Actions {
         void this.agent.resync();
         void this.agent.load("exits", "profiles", "service");
       }
+      // It says so in its status only, and every page has to know, not only the one that asked.
+      if (error.reasonCode === "STORAGE_FULL" || error.safeParams?.reason === "STORAGE_READ_ONLY") void this.agent.load("service");
       if (error.reasonCode === "AGENT_UNREACHABLE" || error.reasonCode === "TIMEOUT") void this.agent.resync();
       return { ok: false, error };
     } finally {

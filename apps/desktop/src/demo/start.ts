@@ -48,6 +48,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     updates: (query.get("updates") as DemoOptions["updates"] | null) ?? "off",
     platform: (query.get("platform") as DemoOptions["platform"] | null) ?? "lab",
     resolver: (query.get("resolver") as DemoOptions["resolver"] | null) ?? "bundled",
+    storage: (query.get("storage") as DemoOptions["storage"] | null) ?? "ok",
     moved: query.has("moved"),
     pace: Math.max(20, Number(query.get("pace") ?? 5000)),
     managed: query.has("managed"),
