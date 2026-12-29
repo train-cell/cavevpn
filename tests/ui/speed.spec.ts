@@ -164,7 +164,7 @@ test.describe("a speed test", () => {
   const ENDS = {
     busy: "takes no more requests for now",
     failed: "did not answer as it should",
-    limit: "used all the data it may use",
+    limit: "data limit of the test was reached",
     changed: "changed during the test",
   } as const;
   for (const [end, text] of Object.entries(ENDS)) {
@@ -218,8 +218,8 @@ test.describe("a speed test", () => {
 
   test("is not offered while nothing can be measured, with the reason", async ({ cave }) => {
     const cases = {
-      BLOCKED: "only while the VPN is connected or switched off",
-      ERROR: "only while the VPN is connected or switched off",
+      BLOCKED: "not measured while the connection has a problem or traffic is stopped",
+      ERROR: "not measured while the connection has a problem or traffic is stopped",
       CONNECTING: /in progress|busy|finish/i,
     };
     for (const [scene, reason] of Object.entries(cases)) {
