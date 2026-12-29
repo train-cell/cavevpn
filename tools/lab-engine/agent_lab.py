@@ -1813,9 +1813,7 @@ def somebody_changes_the_tunnel(line):
 
     The guard stops everything to that exit. An attempt that brings the chosen one back must not open the guard for it either.
     """
-    o = ask("run", "connection.connect", {"profileId": "strict", "exitId": exit_id(1)})
-    check(o["result"] == "ok", f"connecting ended with {o}")
-    ask("until", "EXIT_ACTIVE")
+    connect("strict", 1)
     chosen = sh(PC, "wg show cavevpn0 peers").stdout.strip()
     known = sh(PC, "umask 077; wg genkey | tee /run/other.key | wg pubkey").stdout.strip()
     other = sh(EXITS[2], "cat /tmp/pub").stdout.strip()
@@ -1831,8 +1829,15 @@ def somebody_changes_the_tunnel(line):
         r = line.report()
         return sum(n for places in (r["Refused"], r["Carried"]) for place, n in places.items() if "203.0.113.2" in place)
 
-    programs = threading.Thread(target=busy)
+    said = set()
+
+    def listen():  # the reason stands there only until the attempt checks again
+        while not over.is_set():
+            said.update(e["reasonCode"] for e in ask("core.snapshot")["evidence"])
+
+    programs, listener = threading.Thread(target=busy), threading.Thread(target=listen)
     programs.start()
+    listener.start()
     try:
         began = time.monotonic()
         sh(PC, f"wg set cavevpn0 private-key /run/other.key peer {chosen} remove peer {other} endpoint 203.0.113.2:51820 allowed-ips 0.0.0.0/0,::/0")
@@ -1848,11 +1853,13 @@ def somebody_changes_the_tunnel(line):
     finally:
         over.set()
         programs.join()
+        listener.join()
         sh(EXITS[2], f"wg set wg0 peer {known} remove")
         sh(PC, "rm -f /run/other.key")
     r = line.report()
     check((before, during, after) == (0, 0, 0), f"to the other exit went {before} frames before the attempt, {during} during it and {after} after it: {line.told(r)}")
     line.no_leak()
+    check("TUNNEL_CHANGED" in said, f"it never says what happened: {said}")
     check(r["Transport"] > 0 and seen_as() == "203.0.113.1", f"seen as {seen_as()}: {line.told(r)}")
     disconnect()
     return f"the attempt began after {noticed:.0f} s, the chosen exit was back after {took:.0f} s, and before, during and after it 0 of {r['Frames']} frames went to the other one"
