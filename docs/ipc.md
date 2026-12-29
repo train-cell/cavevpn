@@ -87,11 +87,11 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 
 `advice.ask` explains the state, or compares the exits that a profile accepts. `rules` holds the text of fixed rules. It is always there.
 
-A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then.
+A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then. These two belong to the account that sets them. No other account sees them, uses them or can change them. The other preferences are the same for everybody on the computer.
 
 - The address is `http://` with a loopback address, not a name, and an optional port. Everything else is refused.
-- With a model, `waiting` is `true`, and `advice.answered` brings its text or a reason code within a minute. This event comes once for every question.
-- Without one, `waiting` is `false` and `reasonCode` says why: `MODEL_OFF`, `NO_SAFE_EXIT` when there is nothing to compare, or `BUSY` while the model works on another question.
+- With a model, `waiting` is `true`, and `advice.answered` brings its text or a reason code within a minute. This event comes once for every question, and only to the account that asked.
+- Without one, `waiting` is `false` and `reasonCode` says why: `MODEL_OFF`, `NO_SAFE_EXIT` when there is nothing to compare, or `BUSY` while the model works on another question of the same account.
 - The agent sends the question to `/v1/chat/completions` without a proxy and follows no redirect. It holds codes, statuses, totals of the session and numbers in place of exits.
 - An answer is thrown away when it names another state, a number that is not in the facts, an address, a link or a command, or claims protection that nobody confirmed. This cannot find every mistake.
 - Nothing of a question or an answer is stored or logged.
