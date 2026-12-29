@@ -76,12 +76,12 @@ func (w *wishes) check(c *cli) error {
 }
 
 // plan looks at the machine and works out what would change.
-func (c *cli) plan(w *wishes) (hostsetup.Plan, hostsetup.Facts, *netstate.Host, error) {
-	var before *netstate.Host
-	h, err := gatewayhost.LoadHost(gatewayhost.HostFile)
-	if err == nil {
-		before = &h
-	} else if !errors.Is(err, gatewayhost.ErrNotSetUp) {
+func (c *cli) plan(ctx context.Context, w *wishes) (hostsetup.Plan, hostsetup.Facts, *netstate.Host, error) {
+	if err := hostsetup.Settled(ctx); err != nil {
+		return hostsetup.Plan{}, hostsetup.Facts{}, nil, err
+	}
+	before, err := hostsetup.Current()
+	if err != nil {
 		return hostsetup.Plan{}, hostsetup.Facts{}, nil, err
 	}
 	f, err := hostsetup.Look()
@@ -195,7 +195,7 @@ func (c *cli) setupGateway(ctx context.Context, args []string) error {
 	if err := errors.Join(err, w.check(c), c.noWords(words)); err != nil {
 		return err
 	}
-	p, facts, before, err := c.plan(&w)
+	p, facts, before, err := c.plan(ctx, &w)
 	if err != nil {
 		return err
 	}
@@ -335,7 +335,7 @@ func (c *cli) previewSetup(ctx context.Context, args []string) error {
 	h, err := gatewayhost.LoadHost(gatewayhost.HostFile)
 	if err == nil && h.Role == netstate.RoleExit {
 		w := wishes{Options: hostsetup.Options{Role: netstate.RoleExit}}
-		p, _, _, err := c.plan(&w)
+		p, _, _, err := c.plan(ctx, &w)
 		if err != nil {
 			return err
 		}
@@ -366,7 +366,7 @@ func (c *cli) exitInit(ctx context.Context, args []string) error {
 			return exitrole.ErrBadKey
 		}
 	}
-	p, facts, before, err := c.plan(&w)
+	p, facts, before, err := c.plan(ctx, &w)
 	if err != nil {
 		return err
 	}
