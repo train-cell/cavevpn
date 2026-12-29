@@ -2,6 +2,10 @@
 // computer and of what the person asked for. It is a separate file, so a
 // damaged database never hides how to undo a network change.
 //
+// It also keeps which answers were wrong the last time somebody gave one. That
+// has to be on disk before anything else happens, and the database cannot
+// promise it: a request that is being stored may wait for the coordinator.
+//
 // The file is an append-only log. A line is written and flushed to disk before
 // the change it describes. Notes about finished work are written without a
 // flush: if a power cut loses them, the resource is simply inspected again.
@@ -16,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -71,6 +76,8 @@ type line struct {
 	All     []platform.Resource `json:"all,omitempty"`
 	OK      bool                `json:"ok,omitempty"`
 	Desired *Desired            `json:"want,omitempty"`
+	// Asked names questions by a digest that says nothing to a reader.
+	Asked []string `json:"asked,omitempty"`
 }
 
 const (
@@ -80,8 +87,13 @@ const (
 	lineObserved = "observed"
 	lineReleased = "released"
 	lineDesired  = "desired"
+	lineWrong    = "wrong"
+	lineRight    = "right"
 
 	compactAt = 128 << 10
+	// maxWrong is far more than a person has exits. The oldest one goes first,
+	// so that nobody can fill the record with answers.
+	maxWrong = 256
 )
 
 // Options tune a journal. The zero value is right for the product.
@@ -100,6 +112,7 @@ type Journal struct {
 	owned   map[string]Owned
 	order   []string // resource IDs in the order they were created
 	desired Desired
+	wrong   []string // questions whose last answer was wrong, the oldest first
 	reading bool
 }
 
@@ -251,6 +264,15 @@ func (j *Journal) apply(l line) {
 		if l.Desired != nil {
 			j.desired = *l.Desired
 		}
+	case lineWrong:
+		for _, q := range l.Asked {
+			if !slices.Contains(j.wrong, q) {
+				j.wrong = append(j.wrong, q)
+			}
+		}
+		j.wrong = j.wrong[max(0, len(j.wrong)-maxWrong):]
+	case lineRight:
+		j.wrong = slices.DeleteFunc(j.wrong, func(q string) bool { return slices.Contains(l.Asked, q) })
 	}
 }
 
@@ -324,6 +346,11 @@ func (j *Journal) compact() error {
 	if err := add(line{T: lineDesired, Desired: &j.desired}); err != nil {
 		return err
 	}
+	if len(j.wrong) > 0 {
+		if err := add(line{T: lineWrong, Asked: j.wrong}); err != nil {
+			return err
+		}
+	}
 	for _, o := range j.ops {
 		if err := add(line{T: lineBegin, Op: &o}); err != nil {
 			return err
@@ -377,6 +404,38 @@ func (j *Journal) Desired() Desired {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.desired
+}
+
+// SetWrong records that a question got a wrong answer. It is remembered also
+// when it cannot be written: then it lasts for as long as this process.
+func (j *Journal) SetWrong(question string) error {
+	if j.Wrong(question) {
+		return nil
+	}
+	l := line{T: lineWrong, Asked: []string{question}}
+	err := j.write(l, true)
+	if err != nil {
+		j.mu.Lock()
+		j.apply(l)
+		j.mu.Unlock()
+	}
+	return err
+}
+
+// SetRight records that a question got the right answer. If a power cut loses
+// that, the question is only asked once more.
+func (j *Journal) SetRight(question string) {
+	if j.Wrong(question) {
+		_ = j.write(line{T: lineRight, Asked: []string{question}}, false)
+	}
+}
+
+// Wrong reports whether the last answer to a question was wrong. No answer
+// changes nothing about that.
+func (j *Journal) Wrong(question string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return slices.Contains(j.wrong, question)
 }
 
 // Pending lists transitions that started and never finished.
