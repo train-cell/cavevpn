@@ -139,6 +139,15 @@ export class CameraController {
     this.changed();
   }
 
+  /** The first picture turns the last bit of the way to its place, once. */
+  arrive(now: number): void {
+    if (this.still || this.moving) return;
+    const [to, zoom] = [this.centre, this.zoom];
+    this.set([to[0] - 40, to[1] * 0.6], zoom);
+    this.moveTo(to, zoom, now);
+    if (this.move) this.move.ms = MOTION.cameraMax;
+  }
+
   /** Moves the animation on. False when nothing is left to do. */
   tick(now: number): boolean {
     if (this.move) {
@@ -249,6 +258,19 @@ export class CameraController {
       y: height / 2 - r * (m[3]! * v[0] + m[4]! * v[1] + m[5]! * v[2]),
       facing: m[6]! * v[0] + m[7]! * v[1] + m[8]! * v[2],
     };
+  }
+
+  /**
+   * The same for a point above the ground, `lift` in radii of the Earth. It can
+   * be seen beyond the edge, until the Earth itself is in the way.
+   */
+  projectAbove(point: LonLat, lift: number): { x: number; y: number; seen: boolean } {
+    const at = this.project(point);
+    if (this.projection === "flat") return { x: at.x, y: at.y, seen: true };
+    const { width, height } = this.frame;
+    const x = (at.x - width / 2) * (1 + lift);
+    const y = (at.y - height / 2) * (1 + lift);
+    return { x: width / 2 + x, y: height / 2 + y, seen: at.facing >= 0 || Math.hypot(x, y) >= this.radius };
   }
 
   /** The place under a pixel, or null beside the Earth. */

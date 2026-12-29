@@ -13,6 +13,12 @@ python3 tools/task.py demo
 
 This opens the finished app with made-up data. It says so on every page, and nothing on your computer changes.
 
+If you also have Rust, this makes a program of it, **Cave VPN Demo**, that you open with a double click:
+
+```bash
+python3 tools/task.py demo-app
+```
+
 ## Install
 
 | System | How |

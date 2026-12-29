@@ -1,5 +1,5 @@
 //! Keeps the tray and the notifications in step with the agent.
-use crate::{hub::Hub, notify::Notifier, tray, App};
+use crate::{hub::Hub, notify::Notifier, tray, window, App};
 use cavevpn_core::{
     autostart,
     contracts::Preferences,
@@ -45,7 +45,11 @@ pub fn start(app: &AppHandle, mut tray: Option<tray::Tray>) {
         let mut notices = Notices::default();
         let mut notifier = Notifier::new(&app);
         let mut words_until: Option<Instant> = None;
+        let mut theme = hub.theme();
         loop {
+            if std::mem::replace(&mut theme, hub.theme()) != theme {
+                window::dress(&app);
+            }
             let (mark, text, may_improve) = tray::wanted(&hub);
             let now = Instant::now();
             if !may_improve {

@@ -30,8 +30,13 @@ import { LAND } from "./land";
 const HEAD = /* glsl */ `precision highp float; precision highp int;
 uniform mat3 uTurn; uniform vec2 uScale; uniform float uLight;`;
 
-/** Light from the upper left, fixed to the view, with enough ambient on the far side. */
-const LIGHT = /* glsl */ `float light(vec3 n) { return mix(1.0, 0.74 + 0.34 * max(dot(n, normalize(vec3(-0.5, 0.62, 0.6))), 0.0), uLight); }`;
+/**
+ * Light from the upper left, fixed to the view, with enough ambient on the far
+ * side to read every coast. The air scatters some of it back along the rim.
+ */
+const LIGHT = /* glsl */ `const vec3 SUN = vec3(-0.5012, 0.6215, 0.6014);
+float light(vec3 n) { float d = max(dot(n, SUN), 0.0); return mix(1.0, 0.6 + 0.52 * smoothstep(-0.05, 1.0, d), uLight); }
+float air(vec3 n) { float rim = 1.0 - n.z; return rim * rim * rim * (0.3 + 0.7 * max(dot(n, SUN), 0.0)) * 0.6 * uLight; }`;
 
 const oceanVertex = /* glsl */ `${HEAD}
 in vec3 position; out vec2 vAt;
@@ -54,7 +59,10 @@ void main() {
   float grid = line(lat, 15.0);
   if (abs(lat) < 75.5) { float seam = fwidth(lon); if (seam < 20.0) grid = max(grid, line(lon, 15.0)); }
   vec3 sea = mix(uSeaEdge, uSea, smoothstep(0.0, 0.85, n.z)) * light(n);
+  // The sun lies on the water as one soft patch.
+  sea += uHalo * pow(max(dot(n, normalize(SUN + vec3(0.0, 0.0, 1.0))), 0.0), 36.0) * 0.16 * uLight;
   sea = mix(sea, uGrid, grid * 0.5 * smoothstep(0.05, 0.4, n.z));
+  sea = mix(sea, uHalo, air(n));
   float a = max(edge, halo * step(1.0, r));
   colour = vec4(mix(uHalo, sea, edge) * a, a);
 }`;
@@ -70,7 +78,7 @@ void main() {
 }`;
 
 const landFragment = /* glsl */ `${HEAD}
-uniform sampler2D uStates, uRelief; uniform float uReliefOn; uniform vec3 uLand[4]; uniform vec3 uSea, uSeaEdge;
+uniform sampler2D uStates, uRelief; uniform float uReliefOn; uniform vec3 uLand[4]; uniform vec3 uSea, uSeaEdge, uHalo;
 in vec3 vView; in vec2 vMap; flat in int vSlot; out vec4 colour;
 ${LIGHT}
 void main() {
@@ -84,7 +92,7 @@ void main() {
     float shade = texture(uRelief, vMap).r - 0.5;
     base *= 1.0 + shade * 0.85 * uReliefOn;
   }
-  colour = vec4(base * light(n), 1.0);
+  colour = vec4(mix(base * light(n), uHalo, air(n)), 1.0);
 }`;
 
 const lineVertex = /* glsl */ `${HEAD}
@@ -194,8 +202,8 @@ export class GlobeRenderer {
     u.uCoast.value.copy(paint(palette.coast));
     u.uBorder.value.copy(paint(palette.border));
     [palette.land, palette.landWithExit, palette.landHover, palette.landSelected].forEach((hex, i) => u.uLand.value[i]!.copy(paint(hex)));
-    // Flat areas for people who asked for more contrast.
-    u.uLight.value = palette.sea === "#000000" ? 0 : 1;
+    // Flat areas for people who asked for more contrast. Pale colours turn grey in a deep shade.
+    u.uLight.value = palette.sea === "#000000" ? 0 : u.uSea.value.g > 0.5 ? 0.6 : 1;
   }
 
   /** Shows new geometry and frees the one before it. */

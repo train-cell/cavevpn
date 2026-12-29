@@ -172,3 +172,22 @@ test("below 1000 pixels the list opens in a drawer and Escape closes it", async 
   await expect(cave.search).toBeHidden();
   await expect(button).toBeFocused();
 });
+
+test("a country without an exit leads to the two ways of adding one", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.page.getByLabel("Search", { exact: true }).fill("Portugal");
+  await cave.page.locator('.places [data-row]').filter({ hasText: "Portugal" }).first().click();
+  const card = cave.page.locator(".card-place");
+  await expect(card).toContainText("You have no exit here");
+  await card.getByRole("button", { name: "How do I add an exit" }).click();
+  const topic = cave.page.locator("details").filter({ hasText: "How do I add an exit" });
+  await expect(topic).toHaveAttribute("open", "");
+  await expect(topic).toContainText("A server of your own");
+  await expect(topic).toContainText("A WireGuard connection you already have");
+  await expect(topic.locator("summary")).toBeFocused();
+  expect(await cave.commands()).toEqual([]);
+  // The next visit starts with everything closed.
+  await cave.page.evaluate(() => (window.location.hash = "#/map"));
+  await cave.page.evaluate(() => (window.location.hash = "#/help"));
+  await expect(cave.page.locator("details[open]")).toHaveCount(0);
+});

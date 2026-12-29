@@ -11,7 +11,7 @@
   border: 1px solid transparent;
   font: 600 0.875rem/1.25rem var(--cv-font);
   text-align: center;
-  transition: background-color var(--cv-time-hover) linear, border-color var(--cv-time-hover) linear;
+  transition: background-color var(--cv-time-hover) linear, border-color var(--cv-time-hover) linear, color var(--cv-time-hover) linear;
 }
 
 .cv-button--l {
