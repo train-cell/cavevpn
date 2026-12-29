@@ -299,7 +299,9 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	o.mu.Lock()
 	o.plans[step] = p
-	if p.Strict && !o.caps["strict-killswitch"].Supported || p.Hold && !o.caps["hold-until-verified"].Supported {
+	strict := o.caps["strict-killswitch"]
+	unsure := strict.ReasonCode != nil && *strict.ReasonCode == "SYSTEM_SILENT"
+	if p.Strict && !strict.Supported && !unsure || p.Hold && !o.caps["hold-until-verified"].Supported {
 		o.mu.Unlock()
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED"}
 	}
@@ -318,6 +320,10 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	if p.Strict && !o.has("boot") {
 		return o.put(ctx, step, "boot", rec, func() { o.c.Boot = true })
+	}
+	if !p.Strict && o.has("boot") { // the promise ends with the first plan that does not ask for it
+		o.set(func(o *fakeOS) { o.c.Boot = false })
+		return rec.Released("boot")
 	}
 	return nil
 }

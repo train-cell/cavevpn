@@ -143,3 +143,56 @@ func TestNobodyWaitsForASystemWithoutAWord(t *testing.T) {
 		}
 	})
 }
+
+// A computer that hangs gets restarted, so the next start has to stay closed
+// whatever the service does meanwhile. Nothing gets out before that either, also
+// when somebody has emptied the firewall.
+func TestTheNextStartStaysClosed(t *testing.T) {
+	for how, again := range map[string]func(w *world){
+		"the service is restarted": func(w *world) { w.restart() },
+		"the service was killed":   func(w *world) { w.crash() },
+		"the computer is started":  func(w *world) { w.reboot() },
+		"the guard is gone": func(w *world) {
+			w.stop()
+			w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+			w.start()
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict"})
+				a.wantOp(a.connect("p1"), "ok", "")
+				w.quiet(true)
+				w.os.hook(func(ctx context.Context, step string) error {
+					if step == "Capabilities" || step == "Prepare" {
+						<-ctx.Done()
+					}
+					return ctx.Err()
+				})
+				again(w)
+				kept := func(when string) {
+					t.Helper()
+					if !w.os.has("boot") || w.os.now() == "open" {
+						t.Errorf("%s: the next start is closed: %v, and applications reach %q", when, w.os.has("boot"), w.os.now())
+					}
+				}
+				time.Sleep(15 * time.Second)
+				kept("nobody answers")
+				w.quiet(false)
+				w.refuse(noWay, "Prepare")
+				time.Sleep(2 * time.Hour)
+				kept("there is no way to the exit")
+				w.os.hook(nil)
+				w.os.move(w.os.net)
+				a = w.app(ann)
+				a.watch(true)
+				a.within(20*time.Minute, "EXIT_ACTIVE")
+				kept("connected again")
+				a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+				if w.os.has("boot") || w.os.now() != "open" {
+					t.Errorf("after disconnecting the next start is closed: %v, and applications reach %q", w.os.has("boot"), w.os.now())
+				}
+			})
+		})
+	}
+}

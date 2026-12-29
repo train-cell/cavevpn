@@ -331,16 +331,14 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// Everything is open while this waits. Only a strict guard needs an answer from
-	// the services of the system, and the rest is read from the machine itself.
-	patience := time.Second
-	if p.Strict {
-		patience = 5 * time.Second
-	}
-	fctx, cancel := context.WithTimeout(ctx, patience)
+	// Everything may be open while this waits, so it does not wait long for the
+	// services of the system. Whether the next start can be closed is their answer,
+	// and without it the guard is set all the same. Prepare insists on it before a
+	// connection begins.
+	fctx, cancel := context.WithTimeout(ctx, time.Second)
 	f, c := a.factsNow(fctx, false)
 	cancel()
-	if p.Strict && len(c.MissingStrict) > 0 {
+	if p.Strict && len(c.certain(c.MissingStrict)) > 0 {
 		return c.lacks(c.MissingStrict)
 	}
 	if err := checkAccount(p, c); err != nil {

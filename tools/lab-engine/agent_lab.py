@@ -2006,6 +2006,7 @@ def the_system_says_nothing(line):
         traffic(15)
         r, said = line.report(), says()
         check(r["Leaks"] == 0 and closed(), f"it says {said}, closed {closed()}, {line.told(r)}")
+        check(armed(), "whoever restarts the computer now is open until the service runs")
         state = sh(PC, f"ps -o state= -p {bus}").stdout.strip()
         check(state == "T", f"the bus did not stand still, {state}")
     finally:

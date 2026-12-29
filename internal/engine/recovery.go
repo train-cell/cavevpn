@@ -221,12 +221,12 @@ func (e *Engine) close(t target, was *link) {
 // closeAll sets a guard that needs to know nothing about the exit. Even the
 // tunnel is closed until an attempt has got further. Only a strict profile asks
 // to stay closed over a start of the computer, and not every system can do that.
-// One that has not said yet whether it can holds everything meanwhile. The attempt
-// asks again, and does not go on without the answer.
+// The promise is never taken back here, whatever the system says about it: a
+// strict profile that asks for less would open the next start.
 func (e *Engine) closeAll(t target) *failure {
 	c := &e.co
 	ctx, cancel := context.WithTimeout(e.ctx, secureLimit)
-	hold := !(t.strict() && e.can(ctx, "strict-killswitch")) && e.can(ctx, "hold-until-verified")
+	hold := !t.strict() && e.can(ctx, "hold-until-verified")
 	cancel()
 	c.last = &link{target: t, plan: platform.Plan{Strict: !hold, Hold: hold, LAN: e.lan(t)}}
 	return e.fasten(c.last.plan)
