@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 const (
@@ -128,6 +130,10 @@ func (h *handler) Execute(_ []string, in <-chan svc.ChangeRequest, out chan<- sv
 // Install registers the agent as a service that starts with Windows. Running it
 // again updates the entry.
 func Install(program string) error {
+	// Take the folder now, before another account can make one with its name.
+	if err := local.PrivateDir(defaultStateDir()); err != nil {
+		return err
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
