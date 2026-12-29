@@ -132,7 +132,7 @@ func (e *Engine) localModel(uid string) (url, name string) {
 // prefsOf are the preferences as one account sees them.
 func (m *model) prefsOf(uid string) contracts.Preferences {
 	p, own := m.prefs, m.own[uid]
-	p.LocalModelURL, p.LocalModelName, p.HomeLocationID = own.ModelURL, own.ModelName, own.Home
+	p.LocalModelURL, p.LocalModelName, p.HomeLocationID, p.SpeedServer = own.ModelURL, own.ModelName, own.Home, own.Speed
 	return p
 }
 

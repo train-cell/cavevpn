@@ -1,0 +1,139 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/speed-result.schema.json",
+  "title": "SpeedResult",
+  "type": "object",
+  "required": [
+    "resultId",
+    "at",
+    "way",
+    "mode",
+    "exitId",
+    "profileId",
+    "serverKind",
+    "serverHost",
+    "networkId",
+    "downMbps",
+    "upMbps",
+    "idleMs",
+    "jitterMs",
+    "downLoadedMs",
+    "upLoadedMs",
+    "bytesUsed",
+    "reasonCode"
+  ],
+  "properties": {
+    "resultId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "way": {
+      "enum": [
+        "direct",
+        "tunnel"
+      ],
+      "description": "The way that every program went during the whole test."
+    },
+    "mode": {
+      "enum": [
+        "DIRECT",
+        "HOME_GATEWAY",
+        "GATEWAY_EXIT",
+        null
+      ],
+      "description": "How the tunnel went. null without one."
+    },
+    "exitId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "profileId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "serverKind": {
+      "enum": [
+        "cloudflare",
+        "librespeed"
+      ]
+    },
+    "serverHost": {
+      "type": "string",
+      "minLength": 1
+    },
+    "networkId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "downMbps": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "1 Mbps is 1,000,000 bits in a second. null when it could not be measured."
+    },
+    "upMbps": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "The same for the other direction."
+    },
+    "idleMs": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "The median round trip while nothing else was going on."
+    },
+    "jitterMs": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "The mean difference between one round trip and the next."
+    },
+    "downLoadedMs": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "The median round trip during the download."
+    },
+    "upLoadedMs": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "The median round trip during the upload."
+    },
+    "bytesUsed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reasonCode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Why a number is missing."
+    }
+  },
+  "additionalProperties": false
+}

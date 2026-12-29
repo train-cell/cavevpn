@@ -10,6 +10,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/speed"
 )
 
 // Options are the parts of the agent that telemetry reads. Every one of them
@@ -19,6 +20,9 @@ type Options struct {
 	// ClearAudit empties the list of administrative changes, which the engine
 	// owns.
 	ClearAudit func(context.Context) error
+	// ForgetSpeed removes the results of speed tests from the memory of the
+	// engine. The ones in the file are removed with the file.
+	ForgetSpeed func()
 	// Began is the reading that the engine took when the present tunnel came
 	// into use, with the time of Host.Mono. It is false when there is none.
 	Began func() (agentapi.Counters, bool)
@@ -487,6 +491,49 @@ func (m *Module) stored(ctx context.Context, window string, on bool, now moment)
 	return c
 }
 
+// KeepSpeed stores results of speed tests while history is on. The engine
+// encrypts them: they name a server, and nothing in this file names anything.
+// rows is asked while the file is locked, so what was deleted a moment ago is
+// not written again.
+func (m *Module) KeepSpeed(ctx context.Context, rows func() []speed.Kept) (err error) {
+	err = errNoHistory
+	m.safely(func() {
+		m.disk.Lock()
+		defer m.disk.Unlock()
+		if !m.host.Preferences().HistoryEnabled {
+			return
+		}
+		if m.store == nil {
+			if m.store, err = openStore(m.host.DataDir(), m.limit); err != nil {
+				m.trouble = true
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		err = m.store.writeSpeed(ctx, rows())
+	})
+	return err
+}
+
+// Speed reads the results that have not expired. It creates no file.
+func (m *Module) Speed(ctx context.Context) (rows []speed.Kept, err error) {
+	err = errNoHistory
+	m.safely(func() {
+		m.disk.Lock()
+		defer m.disk.Unlock()
+		if m.store == nil {
+			if m.store, err = existing(m.host.DataDir(), m.limit); err != nil || m.store == nil {
+				return
+			}
+		}
+		rows, err = m.store.readSpeed(ctx, m.host.Now())
+	})
+	return rows, err
+}
+
+var errNoHistory = errors.New("there is no history")
+
 // clear deletes and nothing else. A history that is on goes on afterwards.
 func (m *Module) clear(ctx context.Context, scope string) (any, *agentapi.Error) {
 	out := contracts.HistoryClearResponse{Cleared: []string{}}
@@ -498,6 +545,9 @@ func (m *Module) clear(ctx context.Context, scope string) (any, *agentapi.Error)
 		m.disk.Lock()
 		now := m.now()
 		m.locked(func() { m.recorder.startOver(now) })
+		if m.options.ForgetSpeed != nil {
+			m.options.ForgetSpeed()
+		}
 		err := m.erase()
 		m.trouble = err != nil
 		m.disk.Unlock()

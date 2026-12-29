@@ -64,7 +64,7 @@ const T = texts({
   ipv6: ["IPv6", "IPv6"],
   dns: ["DNS", "DNS"],
   dnsYes: ["Μέσα στη σήραγγα", "Inside the tunnel"],
-  dnsNo: ["Δεν δίνει, θα χρησιμοποιηθούν τα τοπικά φίλτρα", "None, the local filters will be used"],
+  dnsNo: ["Δεν δίνει. Χρειάζεται προφίλ όπου απαντούν τα τοπικά φίλτρα", "None. It needs a profile where the local filters answer"],
   modes: ["Ταιριάζει με", "Fits"],
   modesNone: ["Κανέναν τύπο προφίλ", "No type of profile"],
   psk: ["Επιπλέον κοινό κλειδί", "Extra shared key"],
@@ -111,7 +111,7 @@ const T = texts({
   // Warnings of the import
   IPV4_BLOCKED: ["Η έξοδος δεν δίνει IPv4. Το IPv4 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv4. IPv4 stays off while you are connected."],
   IPV6_BLOCKED: ["Η έξοδος δεν δίνει IPv6. Το IPv6 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv6. IPv6 stays off while you are connected."],
-  NO_DNS: ["Το αρχείο δεν ορίζει DNS. Θα χρησιμοποιηθούν τα τοπικά φίλτρα.", "The file sets no DNS. The local filters will be used."],
+  NO_DNS: ["Το αρχείο δεν ορίζει DNS. Δουλεύει μόνο με προφίλ όπου στα ερωτήματα DNS απαντούν τα τοπικά φίλτρα.", "The file sets no DNS. It works only with a profile where the local filters answer DNS queries."],
   ENDPOINT_BY_NAME: ["Ο server έχει όνομα και όχι διεύθυνση IP. Για να τον βρει, ο υπολογιστής ρωτά το DNS πριν ανοίξει η σήραγγα.", "The server has a name and not an IP address. To find it, this computer asks DNS before the tunnel opens."],
   SEARCH_DOMAIN_IGNORED: ["Το αρχείο ορίζει domain αναζήτησης. Δεν χρησιμοποιείται.", "The file sets a search domain. It is not used."],
   LISTEN_PORT_IGNORED: ["Το αρχείο ορίζει τοπική θύρα. Δεν χρησιμοποιείται.", "The file sets a local port. It is not used."],

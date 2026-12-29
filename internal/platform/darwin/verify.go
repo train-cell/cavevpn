@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -35,7 +36,7 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); got = a.askAll(ctx, p.DNS.Servers) }()
-	v.Tunnel = waitHandshake(ctx, w)
+	v.Tunnel = waitHandshake(ctx, w, p.Tunnel)
 	wg.Wait()
 	v.Route = a.checkRoute(ctx, p)
 	v.DNS = a.checkDNS(ctx, p, got.any)
@@ -99,12 +100,15 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 	return finding("pass", "")
 }
 
-func waitHandshake(ctx context.Context, w wire) platform.Finding {
+func waitHandshake(ctx context.Context, w wire, t *platform.Tunnel) platform.Finding {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	const fresh = 3 * time.Minute // older keys are no longer accepted
 	for {
 		s, err := w.stats()
+		if err == nil && !local.SameTunnel(t, s.own, s.peers...) {
+			return finding("fail", reasonLinkChanged)
+		}
 		if err == nil && !s.handshake.IsZero() && time.Since(s.handshake) < fresh {
 			return finding("pass", "")
 		}

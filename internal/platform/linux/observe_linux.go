@@ -83,7 +83,18 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	if perr == nil {
 		go pump(power, uevents, func(b []byte) bool { return bytes.Contains(b, []byte("SUBSYSTEM=power_supply")) })
 	}
-	signals, stopSignals := a.watchBus(ctx)
+	// The bus may be silent or away, now or later. The rest does not wait for it.
+	type subscription struct {
+		signals <-chan *dbus.Signal
+		stop    func()
+	}
+	var signals <-chan *dbus.Signal
+	stopSignals, subscribed := func() {}, make(chan subscription, 1) // never more than one is on its way
+	subscribe := func() {
+		s, stop := a.watchBus(ctx)
+		subscribed <- subscription{s, stop}
+	}
+	go subscribe()
 
 	if l, err := ownLink(tunnelLink); err == nil && l != nil {
 		o.tunnelUp = l.Attrs().Flags&unix.IFF_UP != 0
@@ -106,6 +117,8 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 		later := time.NewTimer(time.Hour)
 		later.Stop()
 		moved := false
+		bus := time.NewTimer(busAgain)
+		bus.Stop()
 		quiet := time.NewTimer(quietCheck)
 		if !o.tunnelUp {
 			quiet.Stop()
@@ -140,11 +153,19 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 					quiet.Reset(quietCheck)
 				}
 			case s, ok := <-signals:
-				if !ok {
-					signals = nil // the bus went away; the kernel sources go on
+				if !ok { // the bus went away; the kernel sources go on
+					stopSignals()
+					signals, stopSignals = nil, func() {}
+					bus.Reset(busAgain)
 					continue
 				}
 				o.busSignal(s, later)
+			case <-bus.C:
+				go subscribe()
+			case s := <-subscribed:
+				if signals, stopSignals = s.signals, s.stop; signals == nil {
+					bus.Reset(busAgain)
+				}
 			}
 		}
 	}()
@@ -377,7 +398,7 @@ func readPower() *bool {
 func (a *Adapter) captivePortal() *bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil || !hasOwner(ctx, c, nmName) {
 		return nil
 	}
@@ -421,14 +442,19 @@ func (o *observer) busSignal(s *dbus.Signal, later *time.Timer) {
 	}
 }
 
+// busAgain is how long a computer without a bus is left alone.
+const busAgain = 30 * time.Second
+
 // watchBus subscribes to signals and filters them by their real sender, so no
 // other program on the bus can pretend that the computer woke up.
 func (a *Adapter) watchBus(ctx context.Context) (<-chan *dbus.Signal, func()) {
 	none := func() {}
-	c, err := dbus.ConnectSystemBus()
+	c, err := connectBus(ctx)
 	if err != nil {
 		return nil, none
 	}
+	ctx, cancel := context.WithTimeout(ctx, busLimit)
+	defer cancel()
 	for _, m := range [][]dbus.MatchOption{
 		{dbus.WithMatchSender(logindName), dbus.WithMatchInterface(logindName + ".Manager"), dbus.WithMatchMember("PrepareForSleep")},
 		{dbus.WithMatchSender(logindName), dbus.WithMatchInterface("org.freedesktop.DBus.Properties"), dbus.WithMatchPathNamespace(logindPath + "/seat")},

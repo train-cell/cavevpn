@@ -1025,6 +1025,8 @@ pub enum OperationType {
     RecoveryRestore,
     #[serde(rename = "exit-measure")]
     ExitMeasure,
+    #[serde(rename = "speed-test")]
+    SpeedTest,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1059,6 +1061,8 @@ pub struct Preferences {
     pub onboarding_done: bool,
     #[serde(rename = "notifications")]
     pub notifications: bool,
+    #[serde(rename = "speedServer")]
+    pub speed_server: Option<SpeedServer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1610,6 +1614,112 @@ pub enum SnapshotState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedProgress {
+    #[serde(rename = "operationId")]
+    pub operation_id: String,
+    #[serde(rename = "phase")]
+    pub phase: SpeedProgressPhase,
+    #[serde(rename = "percent")]
+    pub percent: u64,
+    #[serde(rename = "mbps")]
+    pub mbps: Option<f64>,
+    #[serde(rename = "latencyMs")]
+    pub latency_ms: Option<f64>,
+    #[serde(rename = "bytesUsed")]
+    pub bytes_used: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpeedProgressPhase {
+    #[serde(rename = "latency")]
+    Latency,
+    #[serde(rename = "download")]
+    Download,
+    #[serde(rename = "upload")]
+    Upload,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedResult {
+    #[serde(rename = "resultId")]
+    pub result_id: String,
+    #[serde(rename = "at")]
+    pub at: String,
+    #[serde(rename = "way")]
+    pub way: SpeedResultWay,
+    #[serde(rename = "mode")]
+    pub mode: Option<SpeedResultMode>,
+    #[serde(rename = "exitId")]
+    pub exit_id: Option<String>,
+    #[serde(rename = "profileId")]
+    pub profile_id: Option<String>,
+    #[serde(rename = "serverKind")]
+    pub server_kind: SpeedResultServerKind,
+    #[serde(rename = "serverHost")]
+    pub server_host: String,
+    #[serde(rename = "networkId")]
+    pub network_id: Option<String>,
+    #[serde(rename = "downMbps")]
+    pub down_mbps: Option<f64>,
+    #[serde(rename = "upMbps")]
+    pub up_mbps: Option<f64>,
+    #[serde(rename = "idleMs")]
+    pub idle_ms: Option<f64>,
+    #[serde(rename = "jitterMs")]
+    pub jitter_ms: Option<f64>,
+    #[serde(rename = "downLoadedMs")]
+    pub down_loaded_ms: Option<f64>,
+    #[serde(rename = "upLoadedMs")]
+    pub up_loaded_ms: Option<f64>,
+    #[serde(rename = "bytesUsed")]
+    pub bytes_used: u64,
+    #[serde(rename = "reasonCode")]
+    pub reason_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpeedResultMode {
+    #[serde(rename = "DIRECT")]
+    Direct,
+    #[serde(rename = "HOME_GATEWAY")]
+    HomeGateway,
+    #[serde(rename = "GATEWAY_EXIT")]
+    GatewayExit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpeedResultServerKind {
+    #[serde(rename = "cloudflare")]
+    Cloudflare,
+    #[serde(rename = "librespeed")]
+    Librespeed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpeedResultWay {
+    #[serde(rename = "direct")]
+    Direct,
+    #[serde(rename = "tunnel")]
+    Tunnel,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedServer {
+    #[serde(rename = "kind")]
+    pub kind: SpeedServerKind,
+    #[serde(rename = "url")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpeedServerKind {
+    #[serde(rename = "cloudflare")]
+    Cloudflare,
+    #[serde(rename = "librespeed")]
+    Librespeed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateStatus {
     #[serde(rename = "channel")]
     pub channel: UpdateStatusChannel,
@@ -1690,6 +1800,9 @@ mod tests {
         crate::fixtures::roundtrip::<RecoveryReport>("recovery-report");
         crate::fixtures::roundtrip::<ServiceStatus>("service-status");
         crate::fixtures::roundtrip::<Snapshot>("snapshot");
+        crate::fixtures::roundtrip::<SpeedProgress>("speed-progress");
+        crate::fixtures::roundtrip::<SpeedResult>("speed-result");
+        crate::fixtures::roundtrip::<SpeedServer>("speed-server");
         crate::fixtures::roundtrip::<UpdateStatus>("update-status");
     }
 }

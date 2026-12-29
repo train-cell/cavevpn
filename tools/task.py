@@ -217,6 +217,7 @@ def cmd_test(_args):
         ("workflows", [sys.executable, "tools/ci_check.py"]),
         ("workflow rules", [sys.executable, "tests/ci_check_test.py"]),
         ("release rules", [sys.executable, "tests/release_check_test.py"]),
+        ("secret rules", [sys.executable, "tests/secret_scan_test.py"]),
         ("tests of real systems", [sys.executable, "tests/real_systems_test.py"]),
         ("this tool", [sys.executable, "tests/task_test.py"]),
         ("the check before the lab", [sys.executable, "tests/lab/test_host_guard.py"]),
@@ -312,7 +313,7 @@ def cmd_verify(_args):
     if OWN:
         checks += [*OWN.CHECKS, *OWN.LAST]
     if (ROOT / "tools" / "secret_scan.py").exists():
-        checks.append(("secret-scan", [sys.executable, "tools/secret_scan.py"], "0 secrets, 0 personal paths"))
+        checks.append(("secret-scan", [sys.executable, "tools/secret_scan.py"], "no secret, home folder or address of a person"))
     if (ROOT / "tools" / "gen_sbom.py").exists():
         checks.append(("sbom-check", [sys.executable, "tools/gen_sbom.py", "--check"], "CycloneDX SBOM + notices match lockfiles"))
     if (ROOT / "apps" / "desktop" / "package.json").exists():

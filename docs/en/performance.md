@@ -2,7 +2,7 @@
 
 Ελληνικά: [docs/el/performance.md](../el/performance.md)
 
-**Every number here comes from a lab on one computer.** Real packets, real WireGuard and the real packages, but no real line, no Wi-Fi and no server in another country. On your line, the distance to the exit server and its own connection decide most of it.
+**Every number here comes from a lab on one computer.** Real packets, real WireGuard and the real packages, but no real line, no Wi-Fi and no server in another country. On your line, the distance to the exit server and its own connection decide most of it. To measure your own line, use the [speed test](../telemetry.md#the-speed-test) in the app.
 
 Where we are slower than before or below a target, it says so.
 

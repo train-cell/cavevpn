@@ -1,5 +1,5 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
-import { asksStrict, strictLacks } from "./abilities";
+import { asksStrict, cannotPause, strictLacks } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
 import { ACTIVE_STATES, allows, carryingExit, defaultExit, exitInPlace, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
 import { waitsForPermission } from "./status";
@@ -105,7 +105,7 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
     // Before the service has said what it can do, it refuses by itself.
     lacks: asksStrict(profile) ? (strictLacks(agent.capabilities.data) ?? []) : [],
     strict: asksStrict(snapshot ? byId(agent.profiles.data, "profileId", snapshot.requestedProfileId ?? snapshot.activeProfileId) : null),
-    canPause: snapshot !== null && ACTIVE_STATES.includes(snapshot.state) && activeProfile?.failureMode === "manual" && activeProfile.preset !== "combined",
+    canPause: snapshot !== null && ACTIVE_STATES.includes(snapshot.state) && activeProfile !== null && !cannotPause(activeProfile),
   };
 
   const fits = base.mismatches.length === 0 && base.lacks.length === 0;
@@ -164,7 +164,11 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
   const others: ActionId[] = filtersOn ? ["disable-filters"] : [];
   // An unread list is not an empty one.
   if (agent.exits.data === null) return { ...base, main: { action: "connect", enabled: false }, others };
-  if (exits.length === 0) return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : ["enable-filters"] };
+  if (exits.length === 0) {
+    // Where filters cannot run there is no profile for them, and the button would lead nowhere.
+    const canFilter = agent.profiles.data?.some((p) => !usesTunnel(p)) ?? false;
+    return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : canFilter ? ["enable-filters"] : [] };
+  }
   if (!profile || !chosen) return { ...base, kind: "choose", main: { action: "choose-exit", enabled: true }, others };
   const unverified = profile.blockWithoutExitIp === true && chosen.exitIpStatus === "not-configured";
   return { ...base, main: { action: unverified ? "connect-unverified" : "connect", enabled: fits }, others };

@@ -69,4 +69,6 @@ export const formatRate = (bytesPerSecond: number, lang: Lang): string => {
   const mbps = (bytesPerSecond * 8) / 1_000_000;
   return `${formatNumber(mbps, lang, mbps < 1 ? 2 : mbps < 100 ? 1 : 0)} Mbps`;
 };
+/** A measured speed. One place behind the comma up to a gigabit, so that the number is the one that was measured. */
+export const formatMbps = (mbps: number, lang: Lang): string => formatNumber(mbps, lang, mbps < 1 ? 2 : mbps < 1000 ? 1 : 0);
 export const formatMs = (ms: number, lang: Lang): string => `${formatNumber(ms, lang, ms < 10 ? 1 : 0)} ms`;

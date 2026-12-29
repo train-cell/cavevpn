@@ -52,17 +52,19 @@ The app asks at its first start. You can change your mind later, and you can lea
 You need nothing else, and your address does not change. This works on Linux only for now: the packages for macOS and Windows do not contain the program that answers the names.
 
 1. Choose **Local filters** in the guide, or open **Filters** later.
-2. Choose who answers your DNS questions. Nothing changes before you do.
-3. Turn on ads and trackers. For phishing and malware, download a list first: the files that come with the app are only placeholders.
+2. Choose who answers the DNS queries that are not blocked. The filters cannot run before you do.
+3. Press **Turn filters on** in the last step of the guide. Later you find the same button on the map, with the profile **Local filters**.
+
+Ads and trackers are on from the start. For phishing and malware, download a list first on the **Filters** page: the files that come with the app are only placeholders.
 
 The window says that filters are on and the VPN is off. When a page does not open, **Why is it blocked?** names the list. More: [DNS and local filters](dns.md).
 
 ### I have a WireGuard file
 
-1. Press **Add exit** and open the `.conf` file, or paste its text.
+1. Press **Add exit** and choose the `.conf` file. The guide has the same button in its last step.
 2. Read what the app found. A file that wants to run commands is refused.
 3. Give it a name and a place, and save. Saving does not connect.
-4. Press **Connect**.
+4. Press **Connect**. It is one press, because the app has already made the profile **VPN**: straight to your exit, with the DNS of the exit, and nothing that starts by itself.
 
 Websites now see the address of that server. A country you gave the exit is your own note. It proves nothing about where the server stands.
 
@@ -99,7 +101,7 @@ A printer or another device at home stays reachable if you add a rule for it in 
 
 ## When something is wrong
 
-`cavevpn status` says in a terminal what the service does right now, without administrator rights.
+`cavevpn status` says in a terminal what the service does right now, and `cavevpn speed` measures your line. Neither needs administrator rights.
 
 If the app does not open, or the Internet stays cut, these work without the app, without the service and without the Internet:
 

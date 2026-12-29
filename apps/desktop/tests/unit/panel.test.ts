@@ -98,6 +98,10 @@ describe("the connection panel", () => {
   it("offers to add an exit, and the filters apart from it, when there is no exit", () => {
     const p = panel(SCENES.OFF(), { exits: [] });
     expect([p.kind, p.main.action, p.others]).toEqual(["empty", "add-exit", ["enable-filters"]]);
+    // Without a profile for them the button would lead nowhere.
+    const vpn = profile("prof-exit");
+    const agent = stateWith(SCENES.OFF(), { exits: loaded([]), profiles: loaded([vpn]) });
+    expect(panelOf({ agent, profile: vpn, exitId: null, now: DEMO_START }).others).toEqual([]);
   });
   it("names the filters and never says connect for them", () => {
     expect(panel(SCENES.OFF(), { profileId: "prof-local" }).main.action).toBe("enable-filters");
@@ -212,6 +216,9 @@ describe("the connection panel", () => {
   it("offers a pause only for a profile that allows traffic without the VPN", () => {
     expect(panel(SCENES.EXIT_ACTIVE()).canPause).toBe(true);
     for (const id of ["prof-movie", "prof-combined"]) expect(panel({ ...SCENES.EXIT_ACTIVE(), activeProfileId: id }, { profileId: id }).canPause).toBe(false);
+    // Nothing may leave without an address that was confirmed, and in a pause there is none.
+    const careful = demoProfiles().map((p) => ({ ...p, blockWithoutExitIp: true }));
+    expect(panelOf({ agent: stateWith(SCENES.EXIT_ACTIVE(), { profiles: loaded(careful) }), profile: careful[0]!, exitId: null, now: DEMO_START }).canPause).toBe(false);
   });
   it("has no active exit while paused", () => {
     expect(panel(SCENES.PAUSED()).active).toBeNull();

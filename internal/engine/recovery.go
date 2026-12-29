@@ -49,9 +49,9 @@ func (e *Engine) recover() {
 	states, err := e.inspect(ictx)
 	cancel()
 	done()
-	foreign, gone, theirs, tunnel := false, true, false, false
+	foreign, gone, theirs, linked := false, true, false, false
 	for _, s := range states {
-		tunnel = tunnel || s.Resource.Kind == "interface" && s.State != "missing"
+		linked = linked || s.Resource.Kind == "interface" && s.State != "missing"
 		guard := s.Resource.Kind == "firewall"
 		foreign = foreign || s.State == "changed-by-other"
 		theirs = theirs || guard && s.State == "changed-by-other"
@@ -61,7 +61,7 @@ func (e *Engine) recover() {
 	if !want.Strict {
 		// A manual connection that may still run is not interrupted. After a pause
 		// there is none, and nothing gets out until it is back.
-		gone = err == nil && (gone || !tunnel)
+		gone = err == nil && (gone || !linked)
 	}
 	t, lost := e.targetOf(want)
 	if lost != "" && e.db == nil {
@@ -231,13 +231,22 @@ func (e *Engine) close(t target, was *link) {
 // closeAll sets a guard that needs to know nothing about the exit. Even the
 // tunnel is closed until an attempt has got further. Only a strict profile asks
 // to stay closed over a start of the computer, and not every system can do that.
+// While it is not known whether this one can, the promise is not taken back: a
+// strict profile that asks for less would open the next start. Only when it is
+// certain that nothing would keep the promise is there none to lose. Then
+// everything is closed for now, and the attempt says what is missing.
 func (e *Engine) closeAll(t target) *failure {
 	c := &e.co
 	ctx, cancel := context.WithTimeout(e.ctx, secureLimit)
 	hold := !t.strict() && e.can(ctx, "hold-until-verified")
 	cancel()
 	c.last = &link{target: t, plan: platform.Plan{Strict: !hold, Hold: hold, LAN: e.lan(t)}}
-	return e.fasten(c.last.plan)
+	f := e.fasten(c.last.plan)
+	if t.strict() && f != nil && f.reason == "PROFILE_UNSUPPORTED" {
+		c.last = &link{target: t, plan: platform.Plan{Hold: true, LAN: e.lan(t)}}
+		f = e.fasten(c.last.plan)
+	}
+	return f
 }
 
 // fasten sets the guard whatever else is going on. A newer request or another
@@ -334,7 +343,7 @@ func (e *Engine) report(ctx context.Context) (contracts.RecoveryReport, *agentap
 	e.mu.Lock()
 	phase, frozen := e.m.f.phase, e.m.frozen
 	for _, id := range e.m.opOrder {
-		if o := e.m.ops[id]; o.Result == "pending" {
+		if o := e.m.ops[id]; o.Result == "pending" && e.m.private[id] == "" { // a measurement changes nothing
 			r.PendingOperations = append(r.PendingOperations, o)
 		}
 	}

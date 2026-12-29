@@ -4,6 +4,7 @@ package enginetest
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,11 +15,11 @@ import (
 // late is the way telemetry reads on a computer that is busy.
 type late struct {
 	w  *world
-	by time.Duration
+	by atomic.Int64 // a time.Duration
 }
 
-func (l late) ReadCounters(ctx context.Context) (agentapi.Counters, error) {
-	time.Sleep(l.by)
+func (l *late) ReadCounters(ctx context.Context) (agentapi.Counters, error) {
+	time.Sleep(time.Duration(l.by.Load()))
 	return l.w.eng.Counters().ReadCounters(ctx)
 }
 
@@ -46,13 +47,14 @@ func TestNumbersBeginWithTheConnection(t *testing.T) {
 	for _, by := range []time.Duration{0, 1900 * time.Millisecond, 3 * time.Second} {
 		t.Run(by.String(), func(t *testing.T) {
 			in(t, func(w *world) {
-				source := &late{w, by}
+				source := &late{w: w}
+				source.by.Store(int64(by))
 				w.modules = []agentapi.Module{telemetry.New(telemetry.Options{Counters: source, Began: func() (agentapi.Counters, bool) { return w.eng.Began() }})}
 				a, _ := w.ready(nil)
 				w.os.set(func(o *fakeOS) { o.rx = 5_000_000 }) // the handshake and the checks
 				a.wantOp(a.connect("p1"), "ok", "")
 				w.send(10*time.Second, 900, 9000)
-				source.by = 0
+				source.by.Store(0)
 				w.send(40*time.Second, 900, 9000)
 				w.os.mu.Lock()
 				want := float64(w.os.rx - 5_000_000)

@@ -20,6 +20,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/speed"
 )
 
 // lab is a host with its own clock. Inside a synctest bubble time only moves
@@ -829,6 +830,45 @@ func TestHistorySurvivesARestartAndExpires(t *testing.T) {
 			t.Fatalf("%d rows are older than a week (%v)", left, err)
 		}
 		m.Stop()
+	})
+}
+
+// Results of speed tests lie in the same file. They leave it after a week by
+// themselves, also when nobody measures or looks any more, and while history is
+// off. Without consent nothing gets in.
+func TestSpeedResultsExpireWithTheHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		m := l.start(t, Options{})
+		defer m.Stop()
+		keep := func() error {
+			return m.KeepSpeed(t.Context(), func() []speed.Kept { return []speed.Kept{{At: l.Now(), Data: []byte("sealed")}} })
+		}
+		if keep() == nil {
+			t.Error("it was stored without consent")
+		}
+		if size, names := onlyHistory(t, l.folder); size != 0 {
+			t.Errorf("there are files without consent: %v", names)
+		}
+		l.prefer(m, true)
+		if err := keep(); err != nil {
+			t.Fatal(err)
+		}
+		l.prefer(m, false)
+		if keep() == nil {
+			t.Error("it was stored after history had been turned off")
+		}
+		time.Sleep(6 * 24 * time.Hour)
+		if rows, err := m.Speed(t.Context()); err != nil || len(rows) != 1 || string(rows[0].Data) != "sealed" {
+			t.Fatalf("after six days: %v %v", rows, err)
+		}
+		time.Sleep(26 * time.Hour)
+		m.disk.Lock()
+		defer m.disk.Unlock()
+		left := -1
+		if err := m.store.db.QueryRow("SELECT count(*) FROM speed").Scan(&left); err != nil || left != 0 {
+			t.Errorf("%d results are older than a week (%v)", left, err)
+		}
 	})
 }
 

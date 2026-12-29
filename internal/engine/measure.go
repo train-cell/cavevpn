@@ -62,7 +62,7 @@ func (e *Engine) exitsMeasure(c *call) (*change, *agentapi.Error) {
 	slices.Sort(ids)
 	e.jobs.generation++
 	op := contracts.Operation{OperationID: randomID("op"), Type: "exit-measure", Stage: "VERIFYING", Generation: int64(e.jobs.generation), StartedAt: stamp(e.now()), Result: "pending"}
-	return &change{op: &op, apply: func(m *model) { m.measuredAt = mono },
+	return &change{op: &op, private: true, apply: func(m *model) { m.measuredAt = mono },
 		after: func() {
 			e.background(op.OperationID, func(ctx context.Context) string { return e.measure(ctx, ids) })
 		}}, nil

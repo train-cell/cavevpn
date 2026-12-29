@@ -5,6 +5,7 @@ import { go, openDialog, useAgent, useApp, useReady, useText, useUi } from "../a
 import { texts } from "../lib/text";
 import { CompareButton, LocationExplorer, MeasureButton } from "../places/LocationExplorer";
 import { PlaceCard } from "../places/PlaceCard";
+import { watchFirstProfiles } from "../state/firstProfiles";
 import { viewFromHash, type View } from "../state/ui";
 import { watchLaterInstall } from "../state/updates";
 import { AccessNeeded } from "../views/parts";
@@ -88,6 +89,7 @@ export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
   useDocumentLook();
   useTray();
   useEffect(() => watchLaterInstall(app), [app]);
+  useEffect(() => watchFirstProfiles(app), [app]);
   useShortcuts();
   useOtherPages();
 

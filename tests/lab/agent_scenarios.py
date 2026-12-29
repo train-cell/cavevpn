@@ -78,7 +78,7 @@ def the_agent_is_killed(line):
     old = lab.pid()
     kill_agent()
     lab.traffic(3)
-    lab.until("a new agent", lambda: lab.pid() not in (0, old))
+    lab.until("a new agent", lambda: lab.started_again(old))
     lab.until("the connection", lambda: state() == "EXIT_ACTIVE")
     lab.traffic()
     frames = line.no_leak()["Frames"]
