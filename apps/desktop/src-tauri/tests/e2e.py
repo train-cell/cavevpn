@@ -32,6 +32,23 @@ def key(*keys):
     subprocess.run(["xdotool", "key", "--clearmodifiers", *keys], check=True)
 
 
+def explanation():
+    """The window that says once what closing does."""
+    found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Closing the window"], capture_output=True, text=True)
+    return found.stdout.split()
+
+
+def close_for_the_first_time(s):
+    # A slow computer can lose the keys while the window comes up.
+    for _ in range(3):
+        key("alt+F4")
+        if s.until(explanation, 5):
+            break
+    assert explanation(), "the explanation appeared"
+    key("Return")
+    assert s.until(lambda: not s.window()), "the window is hidden"
+
+
 # --- both systems -----------------------------------------------------------
 
 
@@ -313,10 +330,7 @@ def closing_hides_the_window_and_says_so_once():
         assert s.until(s.window)
         assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
-        dialog = lambda: subprocess.run(  # noqa: E731
-            ["xdotool", "search", "--onlyvisible", "--name", "Closing the window"], capture_output=True, text=True
-        ).stdout.split()
-        assert s.until(dialog), "the explanation appeared"
+        assert s.until(explanation), "the explanation appeared"
         since = s.mark
         key("Return")
         assert s.until(lambda: not s.window()), "the window is hidden"
@@ -328,7 +342,7 @@ def closing_hides_the_window_and_says_so_once():
         time.sleep(0.5)
         assert s.until(s.in_front), "the window has the focus"
         key("alt+F4")
-        assert s.until(lambda: not s.window()) and not dialog(), "no second explanation"
+        assert s.until(lambda: not s.window()) and not explanation(), "no second explanation"
 
 
 def without_a_tray_closing_ends_only_the_app():
@@ -377,10 +391,7 @@ def a_window_whose_screen_is_gone_opens_in_sight():
             s.up()
             assert s.until(s.window)
             assert s.until(s.in_front), "the window has the focus"
-            key("alt+F4")
-            time.sleep(0.7)
-            key("Return")
-            assert s.until(lambda: not s.window()), "the window is hidden"
+            close_for_the_first_time(s)
         saved = next(Path(home).rglob("app-state.json"))
         text = json.loads(saved.read_text())
         text["window"].update(x=5000, y=300, width=1000.0, height=700.0)
@@ -420,9 +431,7 @@ def a_page_hidden_for_long_gives_its_memory_back():
         web = lambda: subprocess.run(["pgrep", "-c", "WebKitWebProces"], capture_output=True, text=True).stdout.strip()  # noqa: E731
         assert web() != "0"
         assert s.until(s.in_front), "the window has the focus"
-        key("alt+F4")
-        time.sleep(0.7)
-        key("Return")
+        close_for_the_first_time(s)
         assert s.until(lambda: web() == "0", 10), web()
         assert s.app.poll() is None
         since = s.mark
