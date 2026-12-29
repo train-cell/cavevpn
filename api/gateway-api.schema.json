@@ -73,12 +73,22 @@
     "Session": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["role", "expiresAt", "passwordUntil"],
+      "properties": {
+        "role": {"type": "string"},
+        "expiresAt": {"type": "string", "format": "date-time"},
+        "passwordUntil": {"description": "Until then critical actions need no new password.", "type": "string", "format": "date-time"}
+      }
+    },
+    "SignedIn": {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["role", "expiresAt", "passwordUntil", "csrfToken"],
       "properties": {
         "role": {"type": "string"},
         "expiresAt": {"type": "string", "format": "date-time"},
         "passwordUntil": {"description": "Until then critical actions need no new password.", "type": "string", "format": "date-time"},
-        "csrfToken": {"type": "string"}
+        "csrfToken": {"description": "The second secret of the session, told only here. Every request has to bring it.", "type": "string"}
       }
     },
     "Finding": {

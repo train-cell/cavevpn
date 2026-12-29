@@ -44,6 +44,14 @@ export type Session = {
   expiresAt: string;
   /** Until then critical actions need no new password. */
   passwordUntil: string;
+};
+
+export type SignedIn = {
+  role: string;
+  expiresAt: string;
+  /** Until then critical actions need no new password. */
+  passwordUntil: string;
+  /** The second secret of the session, told only here. Every request has to bring it. */
   csrfToken: string;
 };
 

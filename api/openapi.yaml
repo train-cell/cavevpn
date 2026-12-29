@@ -25,7 +25,7 @@ components:
     session: {type: apiKey, in: cookie, name: cavevpn-session}
   parameters:
     id: {name: id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,63}$"}}
-    csrf: {name: X-CSRF-Token, in: header, required: true, description: "From the answer that started the session", schema: {type: string}}
+    csrf: {name: X-CSRF-Token, in: header, required: true, description: "The second secret of the session, from the answer to a password or a one-time code. A browser sends the cookie to every port of localhost, so the cookie alone is refused", schema: {type: string}}
     idempotency: {name: Idempotency-Key, in: header, required: true, schema: {type: string, pattern: "^[A-Za-z0-9_-]{8,64}$"}}
     revision: {name: If-Match, in: header, required: true, description: "The policy revision the reader saw", schema: {type: integer, minimum: 0}}
     background: {name: background, in: query, required: false, schema: {type: string, enum: ["1"]}}
@@ -100,7 +100,7 @@ paths:
           description: Done
           content:
             application/json:
-              schema: {$ref: "gateway-api.schema.json#/$defs/Session"}
+              schema: {$ref: "gateway-api.schema.json#/$defs/SignedIn"}
               example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z", "csrfToken": "example"}
         "403": {$ref: "#/components/responses/403"}
         "409": {$ref: "#/components/responses/409"}
@@ -118,7 +118,7 @@ paths:
           description: Done
           content:
             application/json:
-              schema: {$ref: "gateway-api.schema.json#/$defs/Session"}
+              schema: {$ref: "gateway-api.schema.json#/$defs/SignedIn"}
               example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z", "csrfToken": "example"}
         "403": {$ref: "#/components/responses/403"}
         "422": {$ref: "#/components/responses/422"}
@@ -135,7 +135,7 @@ paths:
           description: Done
           content:
             application/json:
-              schema: {$ref: "gateway-api.schema.json#/$defs/Session"}
+              schema: {$ref: "gateway-api.schema.json#/$defs/SignedIn"}
               example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z", "csrfToken": "example"}
         "403": {$ref: "#/components/responses/403"}
         "422": {$ref: "#/components/responses/422"}
@@ -143,6 +143,7 @@ paths:
     get:
       summary: The session in use
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -150,7 +151,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Session"}
-              example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z", "csrfToken": "example"}
+              example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z"}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "429": {$ref: "#/components/responses/429"}
@@ -183,7 +184,7 @@ paths:
           description: Done
           content:
             application/json:
-              schema: {$ref: "gateway-api.schema.json#/$defs/Session"}
+              schema: {$ref: "gateway-api.schema.json#/$defs/SignedIn"}
               example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z", "csrfToken": "example"}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
@@ -202,7 +203,7 @@ paths:
           description: Done
           content:
             application/json:
-              schema: {$ref: "gateway-api.schema.json#/$defs/Session"}
+              schema: {$ref: "gateway-api.schema.json#/$defs/SignedIn"}
               example: {"role": "admin", "expiresAt": "2026-12-29T10:00:00Z", "passwordUntil": "2026-12-29T10:00:00Z", "csrfToken": "example"}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
@@ -213,6 +214,7 @@ paths:
     get:
       summary: What is in force right now, read back from the system
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -229,6 +231,7 @@ paths:
     get:
       summary: What each kind of profile can do
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -245,6 +248,7 @@ paths:
     get:
       summary: Event stream. Continues after Last-Event-ID, or sends reset
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {name: Last-Event-ID, in: header, required: false, schema: {type: string}}
       responses:
         "200":
@@ -258,6 +262,7 @@ paths:
     get:
       summary: The same for clients that ask and wait
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {name: after, in: query, required: false, schema: {type: string}}
       responses:
         "200":
@@ -276,6 +281,7 @@ paths:
     get:
       summary: Devices with their state in the kernel
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -403,6 +409,7 @@ paths:
     get:
       summary: An open invitation
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/id"}
         - {$ref: "#/components/parameters/background"}
       responses:
@@ -465,6 +472,7 @@ paths:
     get:
       summary: Groups of devices and the profile they follow
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -526,6 +534,7 @@ paths:
     get:
       summary: Profiles with what was observed
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -560,6 +569,7 @@ paths:
     get:
       summary: Exits, their families and what websites saw
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -576,6 +586,7 @@ paths:
     get:
       summary: Rules, exceptions and resolver with their revision
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -592,6 +603,7 @@ paths:
     get:
       summary: Filter lists in force
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -628,6 +640,7 @@ paths:
     get:
       summary: Encrypted name services to choose from
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -666,6 +679,7 @@ paths:
     get:
       summary: The change being applied, or the last one
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":
@@ -682,6 +696,7 @@ paths:
     get:
       summary: One change
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/id"}
         - {$ref: "#/components/parameters/background"}
       responses:
@@ -763,6 +778,7 @@ paths:
     get:
       summary: Sums for the whole gateway
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
         - {name: window, in: query, required: false, schema: {type: string, enum: [session, 24h, 7d]}}
       responses:
@@ -798,6 +814,7 @@ paths:
     get:
       summary: Administration of the last seven days
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
         - {name: before, in: query, required: false, description: "next of the page before", schema: {type: string}}
       responses:
@@ -830,6 +847,7 @@ paths:
     get:
       summary: Settings that do not touch the network
       parameters:
+        - {$ref: "#/components/parameters/csrf"}
         - {$ref: "#/components/parameters/background"}
       responses:
         "200":

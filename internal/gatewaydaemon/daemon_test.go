@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -232,12 +233,12 @@ func (s *screen) do(method, path string, body any, head ...string) answer {
 	if err != nil {
 		s.g.t.Fatal(err)
 	}
+	q.Header.Set("X-CSRF-Token", s.csrf)
 	if method != http.MethodGet {
 		if s.base == s.g.base {
 			q.Header.Set("Origin", s.base)
 		}
 		q.Header.Set("Content-Type", "application/json")
-		q.Header.Set("X-CSRF-Token", s.csrf)
 		s.n++
 		q.Header.Set("Idempotency-Key", fmt.Sprintf("test-%p-%d", s, s.n))
 	}
@@ -381,6 +382,52 @@ func TestEverythingNeedsASession(t *testing.T) {
 			t.Errorf("%s answers %d without a session", r, a.status)
 		}
 	}
+}
+
+// A browser sends a cookie to every port of localhost, so another program on
+// the computer of the owner can get hold of it. It has to be worth nothing
+// without the request token, which only the answer to a password carries.
+func TestTheCookieAloneIsWorthNothing(t *testing.T) {
+	g := start(t)
+	s := g.owner()
+	stolen := ""
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { stolen = r.Header.Get("Cookie") }))
+	defer other.Close()
+	q, _ := http.NewRequest("GET", strings.Replace(other.URL, "127.0.0.1", "localhost", 1)+"/v1/x", nil)
+	if res, err := s.c.Do(q); err != nil { // the owner's browser opens a page of another port
+		t.Fatal(err)
+	} else {
+		res.Body.Close()
+	}
+	if !strings.Contains(stolen, "cavevpn-session=") {
+		t.Fatalf("the other port got %q, so this test shows nothing", stolen)
+	}
+
+	specOnce.Do(loadSpec)
+	open := []string{"/v1/identity", "/v1/setup", "/v1/recovery"}
+	thief, tried := g.screen(), 0
+	for _, op := range spec {
+		if slices.Contains(open, op.path) || op.method+op.path == "POST/v1/session" || strings.HasPrefix(op.path, "/v1/self") || strings.HasPrefix(op.path, "/v1/console") {
+			continue
+		}
+		tried++
+		for _, token := range []string{"", stolen, strings.TrimPrefix(stolen, "cavevpn-session=")} {
+			thief.do(op.method, strings.ReplaceAll(op.path, "{id}", "x-1"), nil, "Cookie", stolen, "X-CSRF-Token", token).is(403, "request-token")
+		}
+	}
+	if tried < 30 {
+		t.Errorf("only %d routes were tried", tried)
+	}
+	// Not even the owner's own page is told the second secret again.
+	if a := s.do("GET", "/v1/session", nil).is(200, ""); bytes.Contains(a.body, []byte("csrfToken")) || bytes.Contains(a.body, []byte(s.csrf)) {
+		t.Errorf("%s", a.body)
+	}
+	// What was refused keeps nobody signed in.
+	for range 4 {
+		g.clock.skip(4 * time.Minute)
+		thief.do("GET", "/v1/status", nil, "Cookie", stolen)
+	}
+	s.do("GET", "/v1/status", nil).is(401, "sign-in")
 }
 
 func TestOtherWebsitesAndNamesAreRefused(t *testing.T) {
@@ -663,7 +710,9 @@ func TestExplainFollowsTheOrderOfTheResolver(t *testing.T) {
 func TestStreamBelongsToTheSignIn(t *testing.T) {
 	g := start(t)
 	s := g.owner()
-	res, err := s.c.Get(g.base + "/v1/events")
+	q, _ := http.NewRequest("GET", g.base+"/v1/events", nil)
+	q.Header.Set("X-CSRF-Token", s.csrf)
+	res, err := s.c.Do(q)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,6 +763,7 @@ func TestEventsContinueWhereTheyStopped(t *testing.T) {
 	s := g.owner()
 	open := func(last string) (*bufio.Reader, func()) {
 		q, _ := http.NewRequest("GET", g.base+"/v1/events", nil)
+		q.Header.Set("X-CSRF-Token", s.csrf)
 		if last != "" {
 			q.Header.Set("Last-Event-ID", last)
 		}

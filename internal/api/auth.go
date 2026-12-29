@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -155,25 +154,18 @@ func secret() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// csrfOf derives the request token from the session token. Only a page of this
-// origin can read the answer that carries it, and it does not lead back to the
-// session.
-func csrfOf(token string) string {
-	h := sha256.Sum256([]byte("cavevpn-request-token\x00" + token))
-	return base64.RawURLEncoding.EncodeToString(h[:])
-}
-
 // SessionView is what a signed-in screen knows about its session.
 type SessionView struct {
 	Role      string    `json:"role"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	// PasswordUntil is until when critical actions need no new password.
 	PasswordUntil time.Time `json:"passwordUntil"`
-	CSRFToken     string    `json:"csrfToken"`
+	// RequestToken is only in the answer to a password or a one-time code.
+	RequestToken string `json:"csrfToken,omitempty"`
 }
 
-func view(s gatewaystore.Session, token string) SessionView {
-	return SessionView{Role: s.Role, ExpiresAt: s.ExpiresAt, PasswordUntil: s.ConfirmedAt.Add(gatewaystore.ReauthWindow), CSRFToken: csrfOf(token)}
+func view(s gatewaystore.Session) SessionView {
+	return SessionView{Role: s.Role, ExpiresAt: s.ExpiresAt, PasswordUntil: s.ConfirmedAt.Add(gatewaystore.ReauthWindow)}
 }
 
 func (s *Server) cookie(w http.ResponseWriter, token string, life time.Duration) {
@@ -184,11 +176,16 @@ func (s *Server) cookie(w http.ResponseWriter, token string, life time.Duration)
 	http.SetCookie(w, c)
 }
 
-// begin starts a session. What has to happen with it, such as a new password
+// begin starts a session. It has two secrets, because a browser sends the
+// cookie to every port of localhost, and another program may listen there. The
+// second one is in the answer, which only a page of this port can read, and
+// each request has to bring both. Nothing else ever tells it.
+//
+// What has to happen with it, such as a new password
 // that ends all others, goes into the same transaction: no reader may find the
 // owner signed out in between.
 func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error) (SessionView, error) {
-	token := secret()
+	token, request := secret(), secret()
 	var ss gatewaystore.Session
 	defer s.Events.Wake()
 	err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) (err error) {
@@ -202,7 +199,7 @@ func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error
 				return err
 			}
 		}
-		if ss, err = t.StartSession(token, csrfOf(token), rolesAdmin, login); err != nil {
+		if ss, err = t.StartSession(token, request, rolesAdmin, login); err != nil {
 			return err
 		}
 		return t.Audit(gatewaystore.Event{Type: "session.started", Role: rolesAdmin, Result: "ok"})
@@ -211,7 +208,9 @@ func (s *Server) begin(c *call, login string, first func(*gatewaystore.Tx) error
 		return SessionView{}, err
 	}
 	s.cookie(c.w, token, gatewaystore.SessionMax)
-	return view(ss, token), nil
+	v := view(ss)
+	v.RequestToken = request
+	return v, nil
 }
 
 // password checks the administrator's password and counts failures.
@@ -260,7 +259,7 @@ func (s *Server) readSession(c *call) (any, error) {
 	if c.session == nil {
 		return SessionView{Role: c.role}, nil
 	}
-	return view(*c.session, c.token), nil
+	return view(*c.session), nil
 }
 
 func (s *Server) signOut(c *call) (any, error) {
