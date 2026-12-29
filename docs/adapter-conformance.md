@@ -1,88 +1,90 @@
-# Τι κάνει κάθε adapter και τι έχει αποδειχθεί
+# What each adapter does, and what has been proven
 
-Ο adapter είναι το κομμάτι που αλλάζει το λειτουργικό: φτιάχνει τη σήραγγα, ορίζει διαδρομές και DNS, βάζει τη φραγή και τα παίρνει όλα πίσω. Η σύμβαση είναι στο `internal/platform/platform.go`.
+Ελληνικά: [docs/el/adapter-conformance.md](el/adapter-conformance.md)
 
-Ένα λειτουργικό θεωρείται επαληθευμένο μόνο όταν ο ίδιος κώδικας έτρεξε εκεί. Ένα build ή ένα test με ψεύτικο υπολογιστή δεν αρκεί.
+The adapter is the part that changes the operating system. It makes the tunnel, sets routes and DNS, puts the guard in place, and takes all of it back. The contract is in `internal/platform/platform.go`.
 
-| Λειτουργικό | Κώδικας | Κατάσταση | Τι λείπει |
+An operating system counts as verified only when the same code has run there. A build, or a test with a fake computer, is not enough.
+
+| System | Code | State | What is missing |
 |---|---|---|---|
-| Linux arm64 | `internal/platform/linux`, `native/linux` | **Επαληθευμένο στο εργαστήριο** με Ubuntu 24.04 και Fedora 44 | Πραγματικός υπολογιστής με Wi-Fi, αναστολή, μπαταρία |
-| Linux x86_64 | ο ίδιος | Υλοποιημένο, όχι δοκιμασμένο | Υπολογιστής x86_64 |
-| macOS | `internal/platform/darwin` | Υλοποιημένο, όχι δοκιμασμένο | Mac για δοκιμές |
-| Windows | `internal/platform/windows`, `native/windows` | Υλοποιημένο, όχι δοκιμασμένο | Windows 11 x64 και το υπογεγραμμένο `wireguard.dll` |
+| Linux arm64 | `internal/platform/linux`, `native/linux` | **Verified in the lab** with Ubuntu 24.04 and Fedora 44 | A real computer with Wi-Fi, sleep and a battery |
+| Linux x86_64 | the same | Built, not tested | A computer with x86_64 |
+| macOS | `internal/platform/darwin` | Built, not tested | A Mac for tests |
+| Windows | `internal/platform/windows`, `native/windows` | Built, not tested | Windows 11 x64 and the signed `wireguard.dll` |
 
-## Δυνατότητες
+## Capabilities
 
-Για το Linux ο πίνακας λέει τι έχει δείξει το εργαστήριο. Για το macOS και τα Windows λέει τι κάνει ο κώδικας, που δεν έχει τρέξει ακόμη εκεί.
+For Linux the table says what the lab has shown. For macOS and Windows it says what the code does. That code has not run there yet.
 
-| Δυνατότητα | Linux | macOS | Windows |
+| Capability | Linux | macOS | Windows |
 |---|---|---|---|
-| Σήραγγα | Πυρήνας | `wireguard-go` μέσα στην υπηρεσία | `wireguard-nt` |
-| Φραγή | nftables, δικός μας πίνακας | PF, δικό μας anchor | WFP, δικό μας sublayer |
-| Μένει μετά από κατάρρευση | Ναι | Ναι | Ναι |
-| Μένει μετά από επανεκκίνηση | Ναι | Όχι, το αρνείται | Ναι |
-| Κράτηση μέχρι τον έλεγχο | Λογαριασμός | Λογαριασμός | Πρόγραμμα και λογαριασμός |
-| DNS | systemd-resolved ή NetworkManager | SystemConfiguration | Name Resolution Policy |
-| Τοπικός resolver | Κάθε διεύθυνση loopback | Κάθε διεύθυνση loopback | Κάθε διεύθυνση loopback |
-| Μετρητής αποκλεισμένων | Ναι | Ναι | Άγνωστο |
-| Όνομα Wi-Fi | Ναι | Όχι | Αν επιτρέπεται η τοποθεσία |
+| Tunnel | The kernel | `wireguard-go` inside the service | `wireguard-nt` |
+| Guard | nftables, a table of our own | PF, an anchor of our own | WFP, a sublayer of our own |
+| Stays after a crash | Yes | Yes | Yes |
+| Stays after a restart | Yes | No, it refuses to promise that | Yes |
+| Hold until verified | By account | By account | By program and account |
+| DNS | systemd-resolved or NetworkManager | SystemConfiguration | Name Resolution Policy |
+| Local resolver | Any loopback address | Any loopback address | Any loopback address |
+| Counter of blocked packets | Yes | Yes | Unknown |
+| Name of the Wi-Fi network | Yes | No | If access to the location is allowed |
 
-## Κοινή πολιτική
+## Shared policy
 
-Το τι περνά αποφασίζεται σε ένα σημείο, στο `internal/policy`. Κάθε adapter μεταφράζει την ίδια λίστα στο δικό του firewall. Ένα test συγκρίνει τη μετάφραση με την πολιτική σε χιλιάδες τυχαία πακέτα για macOS και Windows. Στο Linux τη συγκρίνει ο πραγματικός πυρήνας στο εργαστήριο.
+What may pass is decided in one place, `internal/policy`. Each adapter translates the same list into its own firewall. For macOS and Windows, a test compares the translation with the policy on thousands of random packets. On Linux, the real kernel compares them in the lab.
 
-Με σήραγγα ή με αυστηρή λειτουργία περνούν έξω από αυτήν μόνο:
+With a tunnel, or in strict mode, only these pass outside the tunnel:
 
-- κρυπτογραφημένα πακέτα προς τον επιλεγμένο server εξόδου, και μόνο από το ίδιο το WireGuard
-- DHCP, εύρεση γειτόνων και εγγραφή σε multicast. Το υπόλοιπο ICMP κόβεται.
-- οι τοπικές εξαιρέσεις που διάλεξε ο χρήστης, μόνο προς ιδιωτικές διευθύνσεις και μέχρι να λήξουν
-- οι διευθύνσεις που χρειάζονται για να ξεκινήσει η σύνδεση, μόνο από την υπηρεσία και τον resolver.
+- encrypted packets to the chosen exit server, and only from WireGuard itself
+- DHCP, neighbor discovery and multicast membership. All other ICMP is blocked.
+- the local exceptions that the person chose, only to private addresses and until they end
+- the addresses that are needed to start the connection, only from the service and the resolver.
 
-Το DNS προς τον router κόβεται ακόμη και με τοπική εξαίρεση.
+DNS to the router is blocked even with a local exception.
 
-Από τη σήραγγα μπαίνουν μόνο απαντήσεις σε συνδέσεις που ξεκίνησαν από εδώ, και μηνύματα σφάλματος για αυτές, όπως χρειάζεται το path MTU. Ο server εξόδου δεν μπορεί να ανοίξει σύνδεση προς πρόγραμμα του υπολογιστή, προς container ή εικονική μηχανή, ούτε προς το τοπικό δίκτυο μέσα από τον υπολογιστή. Αυτό δεν εξαρτάται από το προφίλ ή από την αυστηρή λειτουργία.
+From the tunnel, only answers to connections that began here come in, and error messages about those connections, as path MTU discovery needs. The exit server cannot open a connection to a program on the computer, to a container or a virtual machine, or to the local network through the computer. This does not depend on the profile or on strict mode.
 
-Στο Linux τα containers και οι εικονικές μηχανές βγαίνουν στο Internet μέσα από τη σήραγγα. Ο υπολογιστής τα φτάνει χωρίς εξαίρεση, επειδή αυτή η κίνηση δεν φεύγει ποτέ από αυτόν.
+On Linux, containers and virtual machines reach the Internet through the tunnel. The computer reaches them without an exception, because that traffic never leaves it.
 
-- Ένα δίκτυο μετρά ως εσωτερικό μόνο από το τι το αποτελεί: γέφυρα ή ζεύγος εικονικών καρτών, χωρίς πραγματική κάρτα, χωρίς καλώδιο προς άλλο δίκτυο, χωρίς διαδρομή που συνεχίζει παραπέρα και χωρίς διεύθυνση από DHCP. Το όνομα και οι διευθύνσεις του δεν μετρούν.
-- Αν καλύπτει τη διεύθυνση του server εξόδου, του DNS του ή του τοπικού δικτύου, δεν παίρνει διαδρομή.
-- Οι ερωτήσεις DNS των containers πηγαίνουν στον resolver του server εξόδου.
-- Στο macOS και στα Windows δεν αναγνωρίζονται ακόμη τέτοια δίκτυα. Τι σημαίνει αυτό γράφουν το [ADR-0002](adr/0002-macos-path.md) και το [ADR-0004](adr/0004-windows-wfp.md).
+- A network counts as internal only by what it is made of: a bridge or a pair of virtual cards, without a real card, without a cable to another network, without a route that leads further, and without an address from DHCP. Its name and its addresses do not count.
+- If it covers the address of the exit server, of the exit's DNS or of the local network, it gets no route.
+- DNS questions of containers go to the resolver of the exit server.
+- On macOS and Windows such networks are not recognized yet. What that means is in [ADR-0002](adr/0002-macos-path.md) and [ADR-0004](adr/0004-windows-wfp.md).
 
-## Σενάρια του Linux
+## Scenarios on Linux
 
-Το εργαστήριο περιγράφεται στο [lab-topology.md](lab-topology.md). Κάθε σενάριο τρέχει με συνεχή κίνηση και μετρά πακέτα από την πλευρά του παρόχου.
+The lab is described in [lab-topology.md](lab-topology.md). Every scenario runs with constant traffic and counts packets from the side of the provider.
 
-Τελευταίο πλήρες τρέξιμο: 2026-12-29, commit `39d329f`, πυρήνας 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. Πέρασαν 127 από τις 127 δοκιμές. Κάθε σενάριο τρέχει στα `ubuntu`, `ubuntu-nm` και `fedora`, εκτός από το `bare_computer`.
+Last full run: 2026-12-29, commit `39d329f`, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 127 of 127 tests passed. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
 
 ```sh
 python3 tools/lab/run_lab_tests.py
 ```
 
-| Περίπτωση | Σενάρια | Πέρασαν |
+| Case | Scenarios | Passed |
 |---|---|---|
-| Το τεστ βρίσκει διαρροή όταν υπάρχει | `leak_test_can_fail` | 3 από 3 |
-| Σύνδεση, έλεγχος, και η ίδια ρύθμιση δεύτερη φορά | `connect_and_verify`, `same_plan_twice` | 6 από 6 |
-| Χάνεται ο server εξόδου ή η σύνδεση | `exit_disappears`, `link_removed`, `tunnel_lost_then_filters` | 9 από 9 |
-| Σταματά η υπηρεσία, και ξανά στη διόρθωση | `agent_killed`, `crash_at_every_step`, `hold_survives_a_crash` | 9 από 9 |
-| Επανεκκίνηση | `restart_computer`, `manual_does_not_survive_restart` | 6 από 6 |
-| Εχθρικό δίκτυο | `hostile_dhcp`, `public_addresses_as_lan`, `overlapping_network` | 9 από 9 |
-| IPv6 | `ipv6_only_network`, `exit_without_ipv6` | 6 από 6 |
-| Containers: Internet μέσα από τη σήραγγα, ονόματα, θύρες, κράτηση | `containers`, `containers_wait` | 6 από 6 |
-| Containers: δίκτυα που έρχονται, φεύγουν ή αποκτούν πραγματική κάρτα, και εχθρικό δίκτυο | `containers_come_and_go`, `containers_beside_real_networks` | 6 από 6 |
-| Αλλαγή δικτύου, MTU ή server εξόδου | `change_network`, `smaller_mtu`, `smaller_path_behind_exit`, `switch_exit`, `distant_exit` | 15 από 15 |
-| Ο server εξόδου ανοίγει σύνδεση προς τον υπολογιστή ή μέσα από αυτόν | `exit_starts_a_connection`, `exit_reaches_through` | 6 από 6 |
-| Κράτηση μέχρι τον έλεγχο | `held_until_checked`, `held_on_a_running_tunnel`, `held_packets_queued_earlier`, `held_local_resolver`, `hold_needs_the_account` | 15 από 15 |
-| Πακέτα που περιμένουν στην ουρά | `packets_waiting_for_the_router` | 3 από 3 |
-| Τοπική εξαίρεση που λήγει | `lan_exception` | 3 από 3 |
-| Τοπικά φίλτρα χωρίς σήραγγα | `local_filters_only` | 3 από 3 |
-| Άλλο firewall στον ίδιο υπολογιστή | `foreign_firewall`, `strict_reverse_path` | 6 από 6 |
-| Επαναφορά χωρίς δίκτυο και χωρίς ημερολόγιο | `recover_without_a_journal`, `recover_after_a_restart`, `recover_beside_foreign_changes` | 9 από 9 |
-| Συμβάντα του συστήματος | `observe_events` | 3 από 3 |
-| Πλήρης αφαίρεση | `remove_everything` | 3 από 3 |
-| Υπολογιστής χωρίς διαχειριστή DNS | `bare_computer` | 1 από 1 |
+| The test finds a leak when there is one | `leak_test_can_fail` | 3 of 3 |
+| Connect, verify, and the same settings a second time | `connect_and_verify`, `same_plan_twice` | 6 of 6 |
+| The exit server or the link disappears | `exit_disappears`, `link_removed`, `tunnel_lost_then_filters` | 9 of 9 |
+| The service stops, and stops again during the repair | `agent_killed`, `crash_at_every_step`, `hold_survives_a_crash` | 9 of 9 |
+| Restart | `restart_computer`, `manual_does_not_survive_restart` | 6 of 6 |
+| Hostile network | `hostile_dhcp`, `public_addresses_as_lan`, `overlapping_network` | 9 of 9 |
+| IPv6 | `ipv6_only_network`, `exit_without_ipv6` | 6 of 6 |
+| Containers: Internet through the tunnel, names, ports, hold | `containers`, `containers_wait` | 6 of 6 |
+| Containers: networks that come, go or get a real card, and a hostile network | `containers_come_and_go`, `containers_beside_real_networks` | 6 of 6 |
+| Change of network, MTU or exit server | `change_network`, `smaller_mtu`, `smaller_path_behind_exit`, `switch_exit`, `distant_exit` | 15 of 15 |
+| The exit server opens a connection to the computer or through it | `exit_starts_a_connection`, `exit_reaches_through` | 6 of 6 |
+| Hold until verified | `held_until_checked`, `held_on_a_running_tunnel`, `held_packets_queued_earlier`, `held_local_resolver`, `hold_needs_the_account` | 15 of 15 |
+| Packets that wait in a queue | `packets_waiting_for_the_router` | 3 of 3 |
+| A local exception that ends | `lan_exception` | 3 of 3 |
+| Local filters without a tunnel | `local_filters_only` | 3 of 3 |
+| Another firewall on the same computer | `foreign_firewall`, `strict_reverse_path` | 6 of 6 |
+| Recovery without a network and without the journal | `recover_without_a_journal`, `recover_after_a_restart`, `recover_beside_foreign_changes` | 9 of 9 |
+| Events of the system | `observe_events` | 3 of 3 |
+| Complete removal | `remove_everything` | 3 of 3 |
+| A computer without a DNS manager | `bare_computer` | 1 of 1 |
 
-Τι τύπωσε στο `ubuntu`:
+What it printed on `ubuntu`:
 
 ```text
 PASS leak_test_can_fail (3.4s): without VPN: 2118 leaks {'dns': 936, 'icmp': 190, 'icmpv6': 35, 'ipv4': 926, 'ipv6': 31}; tunnel without guard: 304 leaks {'dns': 285, 'icmpv6': 7, 'ipv6': 12}
@@ -129,51 +131,51 @@ PASS observe_events (8.2s): first event after 0 ms, change within 26 ms, tunnel 
 PASS remove_everything (1.6s): 57 lines of system state identical before and after
 ```
 
-## Γνωστά όρια
+## Known limits
 
-- Στο Linux και στο macOS κάθε πρόγραμμα που τρέχει ως διαχειριστής περνά κατά την κράτηση μέχρι τον έλεγχο.
-- Ό,τι έχει ήδη παραδοθεί στην κάρτα δικτύου όταν μπαίνει η φραγή δεν ανακαλείται.
-- Οι τοπικές εξαιρέσεις ισχύουν και κατά την κράτηση, γιατί δεν χρησιμοποιούν τη σήραγγα.
-- Αν το δίκτυο δώσει πιο ειδική διαδρομή σε macOS ή Windows, εκείνοι οι προορισμοί κόβονται αντί να περάσουν από τη σήραγγα. Στο Linux περνούν κανονικά.
-- Όταν μια πραγματική κάρτα μπει σε γέφυρα με containers, η φραγή κλείνει μόλις φτάσει το μήνυμα του πυρήνα. Μέχρι τότε μπορεί να φύγουν πακέτα που πήγαιναν στο δίκτυο των containers, ποτέ κίνηση προς το Internet. Στο εργαστήριο έφυγαν 1 από 645, 1 από 643, 2 από 623 πακέτα στα τρία συστήματα, με περίπου ένα πακέτο κάθε δύο χιλιοστά του δευτερολέπτου. Τα περισσότερα που είδαμε σε άλλο τρέξιμο ήταν 5 από 560.
-- Ένα container με δική του διεύθυνση πάνω στην πραγματική κάρτα (Docker `macvlan` ή `ipvlan`) δεν περνά από τον υπολογιστή. Ούτε η σήραγγα ούτε η φραγή το αφορούν. Στο εργαστήριο βγήκε με τη δική του διεύθυνση, ενώ ο υπολογιστής βρισκόταν πίσω από τον server εξόδου.
-- Με τοπικά φίλτρα, τα containers του προεπιλεγμένου δικτύου του Docker δεν βρίσκουν ονόματα. Τι βοηθά γράφει η σελίδα [DNS](el/dns.md).
-- Γέφυρες του Open vSwitch και δίκτυα που απλώνονται σε περισσότερους υπολογιστές δεν μετρούν ως εσωτερικά.
+- On Linux and macOS, every program that runs as administrator gets through during the hold.
+- What the network card already has when the guard goes up cannot be called back.
+- Local exceptions also count during the hold, because they do not use the tunnel.
+- If the network announces a more specific route on macOS or Windows, those destinations are blocked instead of going through the tunnel. On Linux they go through it as usual.
+- When a real card joins a bridge with containers, the guard closes as soon as the message of the kernel arrives. Until then, packets that were on their way to the network of the containers may leave, but never traffic to the Internet. In the lab 1 of 645, 1 of 643 and 2 of 623 packets left on the three systems, with about one packet every two milliseconds. The most we have seen in another run was 5 of 560.
+- A container with an address of its own on the real card (Docker `macvlan` or `ipvlan`) does not pass through the computer. Neither the tunnel nor the guard affects it. In the lab it went out with its own address while the computer was behind the exit server.
+- With local filters, containers on the default network of Docker cannot look up names. The [DNS](en/dns.md) page says what helps.
+- Bridges of Open vSwitch, and networks that span several computers, do not count as internal.
 
-## Χρόνοι στο Linux
+## Timing on Linux
 
-Μετρήθηκαν στο ίδιο εργαστήριο, με όλα τα βήματα ασφαλείας και με το ημερολόγιο της υπηρεσίας στον δίσκο. Ο υπολογιστής έτρεχε ταυτόχρονα και άλλες εργασίες, με φόρτο 10,58 στην αρχή και 20,89 στο τέλος. Όλα τρέχουν στον ίδιο πυρήνα, άρα οι αριθμοί συγκρίνουν τρόπους μεταξύ τους και δεν λένε τίποτα για μια πραγματική γραμμή.
+Measured in the same lab, with all safety steps and with the journal of the service on the disk. The computer did other work at the same time, with a load of 10.58 at the start and 20.89 at the end. Everything runs in the same kernel. So the numbers compare ways with each other and say nothing about a real line.
 
 ```sh
 python3 tools/lab/run_lab_tests.py --bench
 ```
 
-Διάμεσος, και σε παρένθεση το 95ο εκατοστημόριο:
+Median, and the 95th percentile in parentheses:
 
-| Σε χιλιοστά του δευτερολέπτου | ubuntu | ubuntu-nm | fedora |
+| In milliseconds | ubuntu | ubuntu-nm | fedora |
 |---|---|---|---|
-| Σύνδεση, μέχρι να ισχύει η φραγή | 25,1 (44,1) | 35,1 (174) | 13,2 (23,9) |
-| Σύνδεση, μέχρι να ελεγχθεί η σήραγγα | 31,4 (49,8) | 57,2 (296) | 38,4 (49,8) |
-| Σύνδεση, μέχρι να περνούν οι εφαρμογές | 36,4 (55,0) | 63,5 (306) | 44,7 (57,9) |
-| Αλλαγή server εξόδου, μέχρι να ελεγχθεί | 26,7 (39,7) | 27,8 (45,7) | 36,0 (58,2) |
-| Αλλαγή server εξόδου, μέχρι να περνούν οι εφαρμογές | 33,8 (48,6) | 34,3 (51,8) | 42,8 (66,3) |
-| Μεγαλύτερη παύση στην κίνηση όταν αλλάζει ο server | 7,1 (9,5) | 14,3 (23,8) | 17,9 (27,6) |
+| Connect, until the guard is in place | 25.1 (44.1) | 35.1 (174) | 13.2 (23.9) |
+| Connect, until the tunnel is verified | 31.4 (49.8) | 57.2 (296) | 38.4 (49.8) |
+| Connect, until applications get through | 36.4 (55.0) | 63.5 (306) | 44.7 (57.9) |
+| Change of the exit server, until it is verified | 26.7 (39.7) | 27.8 (45.7) | 36.0 (58.2) |
+| Change of the exit server, until applications get through | 33.8 (48.6) | 34.3 (51.8) | 42.8 (66.3) |
+| Longest pause in the traffic when the server changes | 7.1 (9.5) | 14.3 (23.8) | 17.9 (27.6) |
 
-Μια διακοπή ρεύματος δεν πρέπει να βρει αλλαγή που δεν έχει καταγραφεί. Γι' αυτό μια σύνδεση περιμένει τον δίσκο 5 φορές και μια αλλαγή server 4. Όσες αλλαγές είναι γνωστές από πριν γράφονται μαζί, σε μία εγγραφή που μετά από διακοπή υπάρχει ολόκληρη ή καθόλου. Με μία εγγραφή για κάθε αλλαγή ήταν 10 και 7. Στο `ubuntu`, εναλλάξ στον ίδιο υπολογιστή, η διάμεσος μέχρι να ελεγχθεί η σήραγγα έπεσε από 44,1 σε 35,7 ms, με 80 μετρήσεις για το καθένα. Με τρία προγράμματα που έγραφαν συνεχώς στον δίσκο έπεσε από 196 σε 114 ms, με 40 μετρήσεις. Οι πιο αργές συνδέσεις δεν άλλαξαν καθαρά.
+A power cut must not find a change that was not written down. So a connection waits for the disk 5 times, and a change of the server 4 times. Changes that are known in advance are written together, in one record that is there completely or not at all after a power cut. With one record for each change it was 10 and 7. On `ubuntu`, taking turns on the same computer, the median until the tunnel is verified fell from 44.1 to 35.7 ms, with 80 measurements each. With three programs that wrote to the disk all the time it fell from 196 to 114 ms, with 40 measurements. The slowest connections did not clearly change.
 
-Διάμεσος, μικρότερη και μεγαλύτερη τιμή από 5 μετρήσεις:
+Median, lowest and highest value of 5 measurements:
 
-| Gigabit ανά δευτερόλεπτο, μία σύνδεση TCP | ubuntu | ubuntu-nm | fedora |
+| Gigabits per second, one TCP connection | ubuntu | ubuntu-nm | fedora |
 |---|---|---|---|
-| Χωρίς σήραγγα, αποστολή | 74,29 (57,60 έως 87,31) | 69,91 (52,62 έως 80,51) | 50,76 (44,20 έως 74,68) |
-| Χωρίς σήραγγα, λήψη | 66,88 (62,03 έως 84,95) | 75,25 (55,09 έως 86,44) | 53,40 (43,22 έως 71,65) |
-| Απλό WireGuard, αποστολή | 1,60 (1,56 έως 1,89) | 1,90 (1,79 έως 1,94) | 1,82 (1,74 έως 1,90) |
-| Απλό WireGuard, λήψη | 2,02 (1,73 έως 2,26) | 2,14 (1,86 έως 2,26) | 2,22 (2,08 έως 2,34) |
-| Cave VPN, αποστολή | 1,81 (1,65 έως 1,84) | 1,88 (1,68 έως 1,88) | 1,77 (1,68 έως 1,94) |
-| Cave VPN, λήψη | 1,98 (1,73 έως 2,07) | 2,09 (1,87 έως 2,12) | 2,18 (2,00 έως 2,40) |
+| Without a tunnel, sending | 74.29 (57.60 to 87.31) | 69.91 (52.62 to 80.51) | 50.76 (44.20 to 74.68) |
+| Without a tunnel, receiving | 66.88 (62.03 to 84.95) | 75.25 (55.09 to 86.44) | 53.40 (43.22 to 71.65) |
+| Plain WireGuard, sending | 1.60 (1.56 to 1.89) | 1.90 (1.79 to 1.94) | 1.82 (1.74 to 1.90) |
+| Plain WireGuard, receiving | 2.02 (1.73 to 2.26) | 2.14 (1.86 to 2.26) | 2.22 (2.08 to 2.34) |
+| Cave VPN, sending | 1.81 (1.65 to 1.84) | 1.88 (1.68 to 1.88) | 1.77 (1.68 to 1.94) |
+| Cave VPN, receiving | 1.98 (1.73 to 2.07) | 2.09 (1.87 to 2.12) | 2.18 (2.00 to 2.40) |
 
-| Συνδεδεμένο χωρίς κίνηση, 30 δευτερόλεπτα | ubuntu | ubuntu-nm | fedora |
+| Connected without traffic, 30 seconds | ubuntu | ubuntu-nm | fedora |
 |---|---|---|---|
-| Χρόνος επεξεργαστή | 14,0 ms | 35,0 ms | 37,9 ms |
-| Αφυπνίσεις | 497 | 950 | 674 |
-| Μνήμη | 13,8 MB | 15,8 MB | 14,6 MB |
+| Processor time | 14.0 ms | 35.0 ms | 37.9 ms |
+| Wake-ups | 497 | 950 | 674 |
+| Memory | 13.8 MB | 15.8 MB | 14.6 MB |

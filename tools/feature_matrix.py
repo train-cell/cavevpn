@@ -23,6 +23,7 @@ FIELDS = ("id", "source", "url", "checkedAt", "what", "limit", "privacy", "needs
 WORDS = {
     "en": {
         "title": "Feature matrix",
+        "other": "Ελληνικά: [docs/el/feature-matrix.md](el/feature-matrix.md)",
         "intro": "What Cave VPN offers next to the 31 services and 10 self-hosted tools that were studied on {date}. "
                  "The trade names only say where an example came from. Nothing here is a claim about those products today.",
         "how": "This page is written by `python3 tools/feature_matrix.py` from `features.json`. "
@@ -37,6 +38,7 @@ WORDS = {
     },
     "el": {
         "title": "Πίνακας λειτουργιών",
+        "other": "English: [docs/feature-matrix.md](../feature-matrix.md)",
         "intro": "Τι προσφέρει το Cave VPN δίπλα στις 31 υπηρεσίες και τα 10 εργαλεία που μελετήθηκαν στις {date}. "
                  "Οι εμπορικές ονομασίες λένε μόνο από πού προήλθε το κάθε παράδειγμα. Δεν περιγράφουν τα προϊόντα αυτά όπως είναι σήμερα.",
         "how": "Τη σελίδα τη γράφει το `python3 tools/feature_matrix.py` από το `features.json`. "
@@ -101,7 +103,7 @@ def status(row: dict, words: dict) -> str:
 def page(data: dict, lang: str) -> str:
     words = WORDS[lang]
     cell = lambda text: text.replace("|", "\\|")
-    out = [f"# {words['title']}", "", words["intro"].format(date=data["checkedAt"]), "", words["how"], ""]
+    out = [f"# {words['title']}", "", words["other"], "", words["intro"].format(date=data["checkedAt"]), "", words["how"], ""]
     for key in ("services", "tools"):
         out += [f"## {words[key]}", "", "| " + " | ".join(words["head"]) + " |", "|" + "---|" * len(words["head"])]
         for row in data[key]:

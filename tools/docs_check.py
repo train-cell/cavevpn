@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Checks that the documents point at things that exist.
 
-Links to files and headings, paths in the text, the actions of tools/task.py, and that
-every guide exists in Greek and English.
+Links to files and headings, paths in the text, the actions of tools/task.py, that every
+guide exists in Greek and English, and that the two versions of a decision link to each
+other.
 """
 from __future__ import annotations
 
@@ -51,6 +52,12 @@ def main() -> int:
             twin = ROOT / "docs" / other / file.name
             if not twin.is_file() and not (ROOT / "docs" / file.name).is_file():
                 wrong.append(f"docs/{lang}/{file.name} is missing in docs/{other}")
+    for here, there, link in (("docs/adr", "docs/el/adr", "../el/adr"), ("docs/el/adr", "docs/adr", "../../adr")):
+        for file in sorted((ROOT / here).glob("*.md")):
+            if not (ROOT / there / file.name).is_file():
+                wrong.append(f"{here}/{file.name} is missing in {there}")
+            elif f"]({link}/{file.name})" not in file.read_text(encoding="utf-8"):
+                wrong.append(f"{here}/{file.name} does not link to {there}/{file.name}")
     for line in wrong:
         print(line, file=sys.stderr)
     print(f"documents: {len(files)}, problems: {len(wrong)}")
