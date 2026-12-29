@@ -16,6 +16,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
 	"github.com/train-cell/cavevpn/internal/journal"
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 // full makes the disk refuse every write that needs more room than the journal
@@ -123,6 +124,23 @@ func TestAnswerThatCouldNotBeWritten(t *testing.T) {
 				t.Errorf("the last answer was right, and it says %s", s)
 			}
 		})
+	})
+}
+
+// The disk is full when a strict profile connects by itself. Not even its guard
+// can be recorded, so nothing is changed and it says so. It goes on by itself as
+// soon as there is room.
+func TestFullDiskWhenItConnectsByItself(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict", "autoConnect": alone(false, true)})
+		free := w.full()
+		w.os.move(platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"})
+		time.Sleep(10 * time.Minute)
+		if s := say(a.snap()); s != "ERROR STORAGE_FULL" {
+			t.Errorf("it says %s, and applications reach %q", s, w.os.now())
+		}
+		free()
+		a.within(3*time.Minute, "EXIT_ACTIVE")
 	})
 }
 

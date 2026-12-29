@@ -61,6 +61,7 @@ type coordinator struct {
 	addressFail int
 	owed        bool          // the address is to be asked for, and no check has got that far
 	names       names         // what was wrong about them, until the right answer comes
+	made        bool          // the last attempt made its tunnel, so it can be looked at
 	rule        string        // the strict profile that is to connect by itself, and could not even begin
 	asked       bool          // a person asked for this attempt
 	nextSpent   time.Duration // when to note again how much of the exceptions is used up
@@ -263,6 +264,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	e.stage(op, "TUNNELING")
 	actx, part, partDone := withLimit(ctx, whole, tunnelLimit)
 	err := e.system(e.withPrompt(actx, op, part), func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, held, e.recorder(op)) })
+	e.co.made = err == nil
 	if err != nil {
 		f := failedWith(actx, err)
 		partDone()
@@ -652,7 +654,7 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 			c.back = c.cur
 		}
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
-		c.asked, c.owed, c.names, c.rule = asked, false, names{}, ""
+		c.asked, c.owed, c.names, c.rule, c.made = asked, false, names{}, "", false
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
 		if !asked && t.strict() {
 			e.byItself(op, t)
