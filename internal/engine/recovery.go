@@ -313,7 +313,7 @@ func (e *Engine) inspect(ctx context.Context) ([]platform.ResourceState, error) 
 // another program changed is theirs now, except for a guard: as long as one is
 // there, traffic may be stopped, and nobody may be told that all is off.
 func (e *Engine) leftovers(ctx context.Context) []platform.ResourceState {
-	states, _ := e.o.Adapter.Inspect(ctx, nil)
+	states, _ := adapterCalls{e}.Inspect(ctx, nil)
 	return slices.DeleteFunc(states, func(s platform.ResourceState) bool {
 		return s.State == "missing" || s.State != "owned" && s.Resource.Kind != "firewall"
 	})
@@ -420,7 +420,13 @@ func (a adapterCalls) RemoveOwned(ctx context.Context) error {
 }
 
 func (e *Engine) undo(ctx context.Context, op string, ids []string, override bool) *failure {
-	if len(ids) == 0 || e.jn() == nil {
+	unrecorded := e.jn() == nil || len(e.jn().Resources()) == 0
+	if unrecorded && len(ids) > 0 && slices.ContainsFunc(e.leftovers(ctx), func(s platform.ResourceState) bool { return !slices.Contains(ids, s.Resource.ID) }) {
+		// Without a record there is only all or nothing, and a person who chose
+		// something else did not ask to open the network.
+		return &failure{reason: ReasonNoRecord}
+	}
+	if len(ids) == 0 || unrecorded {
 		if _, err := rescue.Undo(ctx, adapterCalls{e}, e.jn(), override, op); err != nil {
 			switch {
 			case errors.Is(err, rescue.ErrStillThere):

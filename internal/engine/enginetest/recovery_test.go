@@ -172,21 +172,69 @@ func TestDamagedJournal(t *testing.T) {
 }
 
 func TestMissingJournalWithAGuard(t *testing.T) {
+	disconnect := func(a *app) contracts.Operation { return a.op(a.ask("connection.disconnect", set{})) }
+	restore := func(ids ...string) func(a *app) contracts.Operation {
+		return func(a *app) contracts.Operation {
+			return a.op(a.ask("recovery.restore", set{"resourceIds": append([]string{}, ids...), "overrideConflicts": false}))
+		}
+	}
+	for name, c := range map[string]struct {
+		out func(a *app) contracts.Operation
+		ok  bool
+	}{
+		"disconnect":         {disconnect, true},
+		"restore":            {restore(), true},
+		"restore all of it":  {restore("boot", "dns", "guard", "route", "tunnel"), true},
+		"restore only names": {restore("dns"), false},
+	} {
+		for _, mode := range []string{"manual", "strict"} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": mode})
+					a.connect("p1")
+					w.stop()
+					if err := os.Remove(w.file(engine.JournalFile)); err != nil {
+						t.Fatal(err)
+					}
+					w.start()
+					a = w.app(ann)
+					a.until("ERROR RECOVERY_RECORD_MISSING")
+					if !w.os.has("guard") {
+						t.Error("the guard was taken away without asking")
+					}
+					if !c.ok {
+						a.wantOp(c.out(a), "error", "RECOVERY_RECORD_MISSING")
+						if a.until("ERROR RECOVERY_RECORD_MISSING"); !w.os.has("guard") {
+							t.Error("the guard was taken away, and nobody asked for that")
+						}
+						return
+					}
+					a.wantOp(c.out(a), "ok", "")
+					if a.until("OFF"); w.os.now() != "open" || w.os.has("tunnel") || w.os.has("boot") {
+						t.Errorf("it says OFF, applications reach %q, and this is left: %+v", w.os.now(), w.os.c)
+					}
+				})
+			})
+		}
+	}
+}
+
+// The same, and what stands in the place of the guard is not ours.
+func TestMissingJournalAndAGuardOfOthers(t *testing.T) {
 	in(t, func(w *world) {
-		a, _ := w.ready(set{"failureMode": "strict"})
+		a, _ := w.ready(nil)
 		a.connect("p1")
 		w.stop()
 		if err := os.Remove(w.file(engine.JournalFile)); err != nil {
 			t.Fatal(err)
 		}
+		w.os.set(func(o *fakeOS) { o.c.Foreign["guard"] = true })
 		w.start()
 		a = w.app(ann)
-		a.until("ERROR RECOVERY_RECORD_MISSING")
-		if !w.os.has("guard") {
-			t.Error("the guard was taken away without asking")
+		a.wantOp(a.op(a.ask("connection.disconnect", set{})), "error", "RESTORE_CONFLICT")
+		if a.until("ERROR RESTORE_CONFLICT"); !w.os.has("guard") || w.os.has("tunnel") {
+			t.Errorf("this is left: %+v", w.os.c)
 		}
-		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "ok", "")
-		a.until("OFF")
 	})
 }
 

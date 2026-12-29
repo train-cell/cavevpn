@@ -907,14 +907,21 @@ func (e *Engine) stopResolver() {
 	e.co.dnsOwner = ""
 }
 
-// teardown restores what the journal lists. It succeeds when nothing is left.
+// teardown restores what the journal lists, and without a record what carries
+// our mark. It succeeds when nothing of ours is left.
 func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 	var states []platform.ResourceState
 	var err error
 	for range 2 {
 		rs := e.jn().Resources()
 		if len(rs) == 0 {
-			return nil
+			if len(e.leftovers(ctx)) == 0 {
+				return nil
+			}
+			if f := e.undo(ctx, e.co.op, nil, override); f != nil || len(e.leftovers(ctx)) == 0 {
+				return f
+			}
+			return &failure{reason: ReasonConflict} // the guard of somebody else
 		}
 		op := e.co.op
 		states, err = ask(ctx, e, func(ctx context.Context) ([]platform.ResourceState, error) {
