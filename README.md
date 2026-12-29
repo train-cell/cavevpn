@@ -49,7 +49,7 @@ Cave VPN is for the place between. You bring the exit: a small server that you r
 
 ## Look at it in two minutes
 
-You need [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) and Python 3.9 or later. This opens the finished app in your browser, with made-up data, and nothing on your computer changes:
+You need git, [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) (`npm install -g pnpm@12`) and Python 3.9 or later. This opens the finished app in your browser, with made-up data, and nothing on your computer changes:
 
 ```bash
 git clone https://github.com/train-cell/cavevpn.git
@@ -64,7 +64,7 @@ With [Rust](https://rustup.rs) you can also make a program with an icon of it, i
 python3 tools/task.py demo-app
 ```
 
-To install the real one, read the quick start in [English](docs/en/quickstart.md) or [Greek](docs/el/quickstart.md).
+To install the real one, follow the [quick start](docs/en/quickstart.md). For an address in another country you also need a server there. The guide for [an exit of your own](docs/en/exit.md) sets it up step by step.
 
 ## Is it for you?
 

@@ -64,7 +64,7 @@ scripts/package.sh windows-x64
 Βγαίνει το `dist/cavevpn-windows_<έκδοση>_x64-service-unsigned.tar.gz`. Έχει μέσα την υπηρεσία και τις εντολές της, όχι το παράθυρο.
 
 1. Άνοιξέ το στον υπολογιστή με Windows: `tar -xzf` και το όνομα του αρχείου.
-2. Για να ανοίξει σήραγγα, βάλε δίπλα στο `cavevpn-setup.exe` τον οδηγό του έργου WireGuard. Είναι το `wireguard.dll` από τον φάκελο `amd64` του `wireguard-nt-1.1.zip`, στο <https://download.wireguard.com/wireguard-nt/>. Το άθροισμα ελέγχου που περιμένουμε για αυτό το αρχείο είναι στο `.github/workflows/real-systems.yml`, και το `Get-FileHash` δείχνει αυτό που έχεις εσύ. Χωρίς τον οδηγό η υπηρεσία αρνείται να συνδεθεί και δεν αλλάζει τίποτα.
+2. Για να ανοίξει σήραγγα, βάλε δίπλα στο `cavevpn-setup.exe` τον οδηγό του έργου WireGuard. Είναι το `wireguard.dll` από τον φάκελο `amd64` του `wireguard-nt-1.1.zip`, στο <https://download.wireguard.com/wireguard-nt/>. Πριν ανοίξεις το zip, σύγκρινε το άθροισμα ελέγχου του: το `Get-FileHash` δείχνει αυτό που έχεις εσύ και το `.github/workflows/real-systems.yml` γράφει αυτό που περιμένουμε. Χωρίς τον οδηγό η υπηρεσία αρνείται να συνδεθεί και δεν αλλάζει τίποτα.
 3. Άνοιξε το PowerShell ως διαχειριστής, πήγαινε στον φάκελο που άνοιξες και εκτέλεσε `.\cavevpn-setup.exe install`.
 
 Το παράθυρο πρέπει να χτιστεί πάνω στον ίδιο τον υπολογιστή με Windows, μέσα από το Git Bash, με `scripts/desktop/bundle.sh dist`. Χρειάζονται και τα εργαλεία C++ της Microsoft. Αυτό το βήμα δεν το έχουμε δοκιμάσει.

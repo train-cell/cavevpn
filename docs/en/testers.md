@@ -64,7 +64,7 @@ scripts/package.sh windows-x64
 This makes `dist/cavevpn-windows_<version>_x64-service-unsigned.tar.gz`. It holds the service and its commands, not the window.
 
 1. Unpack it on the Windows computer: `tar -xzf` and the name of the file.
-2. For a tunnel, put the driver of the WireGuard project beside `cavevpn-setup.exe`. It is `wireguard.dll` from the folder `amd64` of `wireguard-nt-1.1.zip`, at <https://download.wireguard.com/wireguard-nt/>. The checksum we expect for that file is in `.github/workflows/real-systems.yml`, and `Get-FileHash` shows the one you have. Without the driver the service refuses to connect and changes nothing.
+2. For a tunnel, put the driver of the WireGuard project beside `cavevpn-setup.exe`. It is `wireguard.dll` from the folder `amd64` of `wireguard-nt-1.1.zip`, at <https://download.wireguard.com/wireguard-nt/>. Before you unpack the zip, compare its checksum: `Get-FileHash` shows the one you have, and `.github/workflows/real-systems.yml` holds the one we expect. Without the driver the service refuses to connect and changes nothing.
 3. Open PowerShell as administrator, go to the unpacked folder and run `.\cavevpn-setup.exe install`.
 
 The window has to be built on the Windows computer itself, in Git Bash, with `scripts/desktop/bundle.sh dist`. That also needs the C++ build tools of Microsoft. We have not tried this step.

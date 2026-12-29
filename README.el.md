@@ -49,7 +49,7 @@
 
 ## Δες το σε δύο λεπτά
 
-Χρειάζεσαι [Node.js](https://nodejs.org) 22 ή νεότερο, [pnpm](https://pnpm.io) και Python 3.9 ή νεότερη. Ανοίγει στον browser σου η έτοιμη εφαρμογή με φανταστικά δεδομένα και δεν αλλάζει τίποτα στον υπολογιστή σου:
+Χρειάζεσαι git, [Node.js](https://nodejs.org) 22 ή νεότερο, [pnpm](https://pnpm.io) (`npm install -g pnpm@12`) και Python 3.9 ή νεότερη. Ανοίγει στον browser σου η έτοιμη εφαρμογή με φανταστικά δεδομένα και δεν αλλάζει τίποτα στον υπολογιστή σου:
 
 ```bash
 git clone https://github.com/train-cell/cavevpn.git
@@ -64,7 +64,7 @@ python3 tools/task.py demo
 python3 tools/task.py demo-app
 ```
 
-Για να εγκαταστήσεις την πραγματική, διάβασε το [γρήγορο ξεκίνημα](docs/el/quickstart.md).
+Για να εγκαταστήσεις την πραγματική, ακολούθησε το [γρήγορο ξεκίνημα](docs/el/quickstart.md). Για να φαίνεσαι σε άλλη χώρα χρειάζεσαι και έναν server εκεί. Ο οδηγός για [τη δική σου έξοδο](docs/el/exit.md) σε πάει βήμα βήμα.
 
 ## Είναι για σένα;
 

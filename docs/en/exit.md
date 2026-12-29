@@ -64,7 +64,7 @@ The setup wrote `cavevpn-exit.json`. It holds no private key. Copy it to your co
 scp you@server:cavevpn-exit.json .
 ```
 
-The app compares the address websites see with the one the file declares.
+Give the exit a name and a place, save it, and press **Connect**. The app compares the address websites see with the one the file declares.
 
 ## More computers
 
