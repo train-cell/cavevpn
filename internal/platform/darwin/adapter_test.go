@@ -123,7 +123,16 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 	case strings.Contains(cmd, "pfctl -E"):
 		m.tokens++
 		return "pf enabled\nToken : 4242\n", nil
-	case cmd == "pfctl -X 4242":
+	case cmd == "pfctl -s References":
+		out := "TOKENS:\nPID      Process Name                 TOKEN                    TIMESTAMP\n"
+		for range m.tokens {
+			out += "8178     pfctl                        4242                     0 days 00:00:01\n"
+		}
+		return out, nil
+	case strings.HasPrefix(cmd, "pfctl -X "):
+		if args[1] != "4242" || m.tokens == 0 {
+			return "", errors.New("a system tool failed") // "pf: token invalid"
+		}
 		m.tokens--
 	case cmd == "pfctl -s info":
 		return "Status: Enabled for 0 days\n", nil
@@ -522,6 +531,35 @@ func TestRefusals(t *testing.T) {
 		}
 		if err := a.Guard(ctx, p, nil); code(err) != c.want || m.anchor != "" || m.tokens != 0 {
 			t.Errorf("%s: refused with %v, but something changed", name, err)
+		}
+	}
+}
+
+// A restart of the computer ends every reference, and the file still names one.
+func TestAReferenceFromBeforeTheRestart(t *testing.T) {
+	ctx := context.Background()
+	restarted := func() (*mac, *Adapter, journal) {
+		m, j, dir := newMac(), journal{}, t.TempDir()
+		connect(t, newAdapter(Options{StateDir: dir}, m), testPlan(), j)
+		m.anchor, m.dns, m.link, m.routes, m.tokens = "", "", nil, map[string]bool{}, 0
+		return m, newAdapter(Options{StateDir: dir}, m), j
+	}
+	_, a, _ := restarted()
+	if err := a.RemoveOwned(ctx); err != nil {
+		t.Errorf("removal: %v", err)
+	}
+	_, a, j := restarted()
+	if _, err := a.Restore(ctx, j.list(), false, j); err != nil || a.read(tokenFile) != "" {
+		t.Errorf("the next start: %v, and the file says %q", err, a.read(tokenFile))
+	}
+	// Somebody else has PF on, and may turn it off at any time.
+	m, a, j := restarted()
+	if err := a.Guard(ctx, testPlan(), j); err != nil || m.tokens != 1 {
+		t.Errorf("the guard has %d references of its own: %v", m.tokens, err)
+	}
+	for range 2 {
+		if err := a.Guard(ctx, testPlan(), j); err != nil || m.tokens != 1 {
+			t.Errorf("setting it again: %d references, %v", m.tokens, err)
 		}
 	}
 }

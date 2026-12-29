@@ -506,7 +506,7 @@ func (a *Adapter) note() string {
 // enable turns PF on and keeps the reference, so that removal does not turn it
 // off for somebody else.
 func (a *Adapter) enable(ctx context.Context) error {
-	if a.read(tokenFile) != "" {
+	if a.held(ctx) {
 		if out, err := a.sys.run(ctx, "", pfctl, "-s", "info"); err == nil && strings.Contains(out, "Status: Enabled") {
 			return nil
 		}
@@ -521,6 +521,19 @@ func (a *Adapter) enable(ctx context.Context) error {
 		return errors.New("PF gave no reference")
 	}
 	return a.write(tokenFile, token)
+}
+
+// held reports whether the reference in the file is still one. A restart of the
+// computer ends it, and so does somebody who turns PF off. Then PF depends on
+// others, and refuses to take the reference back. When PF does not say, the file
+// is believed.
+func (a *Adapter) held(ctx context.Context) bool {
+	token := a.read(tokenFile)
+	if token == "" {
+		return false
+	}
+	out, err := a.sys.run(ctx, "", pfctl, "-s", "References")
+	return err != nil || slices.Contains(strings.Fields(out), token)
 }
 
 func (a *Adapter) listing(ctx context.Context) string {
@@ -561,8 +574,8 @@ func (a *Adapter) clearGuard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if token := a.read(tokenFile); isNumber(token) {
-		if _, err := a.sys.run(ctx, "", pfctl, "-X", token); err != nil {
+	if a.held(ctx) {
+		if _, err := a.sys.run(ctx, "", pfctl, "-X", a.read(tokenFile)); err != nil {
 			return err
 		}
 	}
@@ -898,7 +911,8 @@ func (a *Adapter) Restore(ctx context.Context, rs []platform.Resource, override 
 			out = append(out, platform.ResourceState{Resource: rs[i], State: s})
 			continue
 		}
-		if s != gone {
+		// A restart of the computer takes the rules away, and leaves the files.
+		if s != gone || id == resGuard && a.read(tokenFile) != "" {
 			if err := a.undo(ctx, id); errors.Is(err, errForeignRules) {
 				out = append(out, platform.ResourceState{Resource: rs[i], State: changed})
 				continue
