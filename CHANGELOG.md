@@ -110,6 +110,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The guides now lead from the source code to an installed app and to a working exit server. They name the commands, the tools and the folder of the packages, and a page for testers covers macOS and Windows. They no longer say that a home gateway can be reached from outside, that filters without a VPN work on macOS and Windows, or that every key is stored encrypted.
 - In Greek, the help opens the Greek guides for a gateway and an exit.
 - `scripts/package.sh` without a target shows its usage. Before, it emptied `dist` and built every package.
+- When a pause ends and there is no way to the exit, for example because a laptop wakes up without Wi-Fi, everything is closed until the connection is back, and it comes back by itself. Before, a profile that is not strict left everything open, gave up after a few minutes and stayed off. The same goes for pressing connect during a pause. Disconnecting opens everything again.
 - Windows: when the network closes, the guard also stops single packets of connections that were already open. Before, one of them could still send after the guard was complete.
 - When another program changes the tunnel, the guard stays closed for the exit that it put there. Before, the attempt that brought the chosen exit back let packets go to the other one until the tunnel was right again, also with strict protection. Only a program with administrator rights on the same computer could cause it, nobody on the network. On Linux this was measured. macOS and Windows had the same lines and are changed too, but it was not tried there.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.
@@ -143,6 +144,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - While a connection opens, the panel names the exit it goes to and the map marks it with a dashed line. Before, neither said where it was going.
 - No text of the state or of the connection panel is cut any more, also in the smallest window. The advice for the first exit ended in dots.
 - The app and the panel of a gateway say that a gateway serves devices only inside the home network. Two texts promised it for somebody who is away, where its firewall lets nobody in.
+- A profile where you decide yourself says what it does: it blocks when the tunnel drops, and it is open during a pause, after a restart of the computer and when the first connection fails. It said that traffic may go on.
+- The guide for an exit server of your own says that you build the package yourself and where the command is. It named a download that does not exist.
 - The gateway at home stands once in the list, under "Home", and no longer again under the exits without a location.
 - When somebody sets the clock of the computer back, the window no longer shows more time for an exception, a rule or a pause than the service gives it. The service always ended them in time.
 - Times in the app and in the gateway panel follow the computer to another time zone while the window is open. They kept the zone of the start.

@@ -155,7 +155,7 @@ func BootGuard() Guard { return Guard{Rules: Essentials(), Block: true, AnswersO
 // endpoints that stay reachable for the tunnel socket during a switch, so the
 // old tunnel works until the new one takes over.
 func BuildGuard(p platform.Plan, now time.Time, alsoTransport ...netip.AddrPort) Guard {
-	full := p.Tunnel != nil || p.Strict
+	full := p.Tunnel != nil || p.Strict || p.Hold
 	if !full && !p.DNS.Manage {
 		return Guard{}
 	}
