@@ -4,6 +4,7 @@ import type { HelpTopic } from "@cavevpn/contracts";
 import { Button, EmptyState, TextField } from "@cavevpn/ui";
 import { normalizeName } from "@cavevpn/atlas";
 import { useApp, useLang, useText } from "../app";
+import { EXIT_SERVER } from "../lib/commands";
 import { texts, type Texts } from "../lib/text";
 import { FailureOf, Group } from "./parts";
 import { RecoveryCommands } from "./RecoveryCommands";
@@ -50,6 +51,12 @@ const TOPICS: Texts[] = [
     title: ["Πώς αποκτώ άλλη IP", "How to get another IP"],
     a: ["Χρειάζεσαι έναν υπολογιστή σε άλλο δίκτυο: έναν server που νοικιάζεις, το σπίτι ενός φίλου ή μια σύνδεση WireGuard που ήδη έχεις. Ο χάρτης δείχνει όλες τις χώρες, αλλά έξοδος υπάρχει μόνο όπου έχεις προσθέσει εσύ.", "You need a computer on another network: a server you rent, a friend's home or a WireGuard connection you already have. The map shows every country, but there is an exit only where you have added one."],
     b: ["Στον server τρέχει το cavectl. Ο οδηγός προσθήκης εξόδου σου δίνει την ακριβή εντολή.", "The server runs cavectl. The add exit guide gives you the exact command."],
+  },
+  {
+    title: ["Ο δικός μου server δεν απαντά", "My own server does not answer"],
+    a: [`Αν δεν έχει απαντήσει ποτέ, έλεγξε πρώτα την επιβεβαίωση. Μετά την πρώτη εντολή πρέπει να τρέξεις «${EXIT_SERVER.confirm}» από δεύτερη σύνδεση SSH. Χωρίς αυτήν ο server γυρίζει μόνος του στην προηγούμενη κατάσταση και το αρχείο δεν ισχύει.`, `If it has never answered, check the confirmation first. After the first command you must run “${EXIT_SERVER.confirm}” from a second SSH connection. Without it the server goes back to its earlier state by itself and the file is not valid.`],
+    b: ["Μπορείς να τρέξεις ξανά την πρώτη εντολή με το ίδιο κλειδί. Ο υπολογιστής σου κρατά τη θέση του.", "You can run the first command again with the same key. Your computer keeps its place."],
+    c: ["Αν δούλευε και σταμάτησε, έλεγξε ότι ο server είναι ανοιχτός και ότι ο πάροχός του αφήνει ανοιχτή τη θύρα UDP που γράφει η πρώτη εντολή.", "If it worked and stopped, check that the server is on and that its provider keeps the UDP port open that the first command names."],
   },
   {
     title: ["Δεν έχω Internet", "I have no Internet"],
