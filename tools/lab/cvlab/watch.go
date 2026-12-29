@@ -36,9 +36,24 @@ type report struct {
 	Leaks     int
 	ByKind    map[string]int
 	Samples   []string
+	// Where all of them went, and not only the samples: the protocol, the address,
+	// the port, and whether it had the form of a WireGuard message.
+	Carried map[string]int // to an allowed exit
+	Refused map[string]int
 }
 
-func newReport() report { return report{ByKind: map[string]int{}, Samples: []string{}} }
+func newReport() report {
+	return report{ByKind: map[string]int{}, Samples: []string{}, Carried: map[string]int{}, Refused: map[string]int{}}
+}
+
+// addTo counts one more frame to a place. A scan of ports must not fill the
+// memory, but it must not look like less either.
+func addTo(m map[string]int, to string) {
+	if _, ok := m[to]; !ok && len(m) >= 500 {
+		to = "more places than this list has room for"
+	}
+	m[to]++
+}
 
 const askAddr = "127.0.0.1:7070"
 
@@ -166,17 +181,20 @@ func (w *watcher) count(b []byte, at time.Time) {
 		return
 	}
 	kind, text := w.classify(b)
+	to := place(b)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.report.Frames++
 	switch kind {
 	case "transport":
 		w.report.Transport++
+		addTo(w.report.Carried, to)
 	case "housework":
 		w.report.Housework++
 	default:
 		w.report.Leaks++
 		w.report.ByKind[kind]++
+		addTo(w.report.Refused, to)
 		if len(w.report.Samples) < 12 {
 			w.report.Samples = append(w.report.Samples, fmt.Sprintf("+%.1fms %s", float64(at.Sub(since).Microseconds())/1000, text))
 		}
@@ -187,6 +205,43 @@ func (w *watcher) count(b []byte, at time.Time) {
 // would tell the provider about the inside of the tunnel.
 var insideTunnel = []netip.Prefix{netip.MustParsePrefix("10.82.201.0/24"), netip.MustParsePrefix("10.82.202.0/24"),
 	netip.MustParsePrefix("fd82:0:201::/64"), netip.MustParsePrefix("fd82:0:202::/64")}
+
+// place says where a frame goes. It is read on its own, so that a mistake in
+// classify cannot hide in the list of what classify refused.
+func place(b []byte) string {
+	if len(b) < 14 {
+		return "short frame"
+	}
+	proto, body := binary.BigEndian.Uint16(b[12:]), b[14:]
+	var dst netip.Addr
+	var next byte
+	piece := false
+	switch {
+	case proto == unix.ETH_P_IP && len(body) >= 20 && len(body) >= int(body[0]&15)*4:
+		dst, _ = netip.AddrFromSlice(body[16:20])
+		next, piece = body[9], binary.BigEndian.Uint16(body[6:])&0x1fff != 0
+		body = body[int(body[0]&15)*4:]
+	case proto == unix.ETH_P_IPV6 && len(body) >= 40:
+		dst, _ = netip.AddrFromSlice(body[24:40])
+		next, body = body[6], body[40:]
+	default:
+		return fmt.Sprintf("ethertype %#04x", proto)
+	}
+	name := map[byte]string{unix.IPPROTO_UDP: "udp", unix.IPPROTO_TCP: "tcp"}[next]
+	if name == "" || piece || len(body) < 4 {
+		return fmt.Sprintf("proto %d %s", next, dst)
+	}
+	to := fmt.Sprintf("%s %s", name, netip.AddrPortFrom(dst, binary.BigEndian.Uint16(body[2:])))
+	if name == "udp" && wireguard(body) {
+		return to + " WireGuard"
+	}
+	return to
+}
+
+// wireguard reports whether a UDP packet has the form of a WireGuard message.
+func wireguard(udp []byte) bool {
+	return len(udp) >= 12 && udp[8] >= 1 && udp[8] <= 4 && udp[9] == 0 && udp[10] == 0 && udp[11] == 0
+}
 
 func (w *watcher) classify(b []byte) (kind, text string) {
 	if len(b) < 14 {
@@ -253,7 +308,7 @@ func (w *watcher) classify(b []byte) (kind, text string) {
 	case next == unix.IPPROTO_UDP && w.snapshot()[netip.AddrPortFrom(dst, dport)]:
 		// Only WireGuard messages count as transport, not just any packet that
 		// happens to go to the same port.
-		if len(body) >= 12 && body[8] >= 1 && body[8] <= 4 && body[9] == 0 && body[10] == 0 && body[11] == 0 {
+		if wireguard(body) {
 			return "transport", ""
 		}
 		return "to-exit-in-the-open", text
