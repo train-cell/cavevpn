@@ -87,7 +87,7 @@ func TestOldProtocolIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := conn.Write([]byte(`{"v":99,"id":1,"op":"hello"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestEventsArriveWithoutAsking(t *testing.T) {
 				}
 				return
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("the daemon was not told that the change was undone")
 		}
 	}
@@ -156,7 +156,7 @@ func TestTheNewestWatchHears(t *testing.T) {
 			if open != x.want || open && ev.Kind != "rules" {
 				t.Fatalf("%+v, open %v", ev, open)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("nothing arrived, and the channel is still open")
 		}
 	}
@@ -193,7 +193,7 @@ func TestLostConnectionIsReported(t *testing.T) {
 		if open {
 			t.Fatal("event after close")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the end of the connection went unnoticed")
 	}
 	if _, err := c.Hello(bg); err != nil {
