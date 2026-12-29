@@ -23,6 +23,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/dns/relay"
+	"github.com/train-cell/cavevpn/internal/engine/rescue"
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/ipc"
@@ -143,10 +144,8 @@ func Open(o Options) (*Engine, error) {
 		return nil, errors.Join(err, e.closeFiles())
 	}
 	e.register()
-	for _, m := range o.Modules {
-		if err := e.addModule(m); err != nil {
-			return nil, errors.Join(err, e.closeFiles())
-		}
+	if err := e.Add(o.Modules...); err != nil {
+		return nil, errors.Join(err, e.closeFiles())
 	}
 	e.mu.Lock()
 	e.m.f.phase = phaseRecovering
@@ -157,7 +156,7 @@ func Open(o Options) (*Engine, error) {
 
 // Files in Options.Dir.
 const (
-	JournalFile  = "journal"
+	JournalFile  = rescue.JournalFile
 	DatabaseFile = "agent.db"
 	BackupFile   = "agent.db.backup"
 )
