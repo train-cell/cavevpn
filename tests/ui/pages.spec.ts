@@ -229,6 +229,21 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
   });
 
+  test("a profile says what it stops when the protection is lost, and what stays open", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    const main = cave.page.locator("main");
+    const texts = {
+      "Εξωτερική έξοδος": "If the tunnel drops, the Internet is cut until it is back or you disconnect. Traffic leaves without the VPN during a pause, after a restart of the computer and when the first connection fails.",
+      Ταινία: "Strict protection: the Internet is cut until protection is back.",
+      "Τοπικά φίλτρα": "This profile opens no tunnel. Traffic leaves without the VPN, and a pause is allowed.",
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      await main.locator("nav button").filter({ hasText: name }).click();
+      // Beside the choice, and once more in the summary.
+      await expect(main.getByText(text)).toHaveCount(2);
+    }
+  });
+
   test("a trusted network is chosen by its identity and not by its name", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     const automatic = cave.page.getByRole("region", { name: "Automatic connection" }).first();
