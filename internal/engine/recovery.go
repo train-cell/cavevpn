@@ -72,6 +72,7 @@ func (e *Engine) recover() {
 		c.want, c.was = &t, true
 		e.replaceOp(e.startOp("connect").OperationID)
 		e.request(t)
+		e.lookAtGuard(t)
 		e.try()
 	default:
 		// The computer was started again. A manual connection ends with that.
@@ -84,31 +85,41 @@ func (e *Engine) recover() {
 func (e *Engine) stay(t target, known bool, reason string) {
 	c := &e.co
 	c.was = true
+	if known {
+		c.want = &t
+		e.request(t)
+		e.lookAtGuard(t)
+	}
 	e.update(func(m *model) {
-		m.f = facts{phase: phaseBlocked, reason: reason, mode: ModeDirect, exitIP: ipNotConfigured}
+		m.f = facts{phase: phaseBlocked, reason: reason, mode: ModeDirect, exitIP: ipNotConfigured, proofs: m.f.proofs}
 		m.desired = e.jn().Desired().Mode
 	})
-	if !known {
-		return
+	if known {
+		e.planChecks()
 	}
-	c.want = &t
-	e.request(t)
+}
+
+// lookAtGuard finds out whether the guard of the last run is still there. Until
+// then nobody can say whether traffic is stopped, and the state is "recovering".
+func (e *Engine) lookAtGuard(t target) {
+	c := &e.co
 	ctx, done := e.begin(true)
 	defer done()
-	if ls, f := e.links(ctx, t); f == nil {
-		// Nobody knows whether applications were let through before the agent
-		// ended, so either form of the guard counts.
-		c.last = ls[0]
-		for _, hold := range []bool{false, ls[0].hold} {
-			plan := ls[0].plan
-			plan.Hold = hold
-			c.guard = &plan
-			if e.proveBlock(ctx, ls[0], plan) == nil {
-				break
-			}
+	ls, f := e.links(ctx, t)
+	if f != nil || t.mode() == ModeFilters {
+		return
+	}
+	// Nobody knows whether applications were let through before the agent ended,
+	// so either form of the guard counts.
+	c.last = ls[0]
+	for _, hold := range []bool{false, ls[0].hold} {
+		plan := ls[0].plan
+		plan.Hold = hold
+		c.guard = &plan
+		if e.proveBlock(ctx, ls[0], plan) == nil {
+			break
 		}
 	}
-	e.planChecks()
 }
 
 func (e *Engine) request(t target) {
