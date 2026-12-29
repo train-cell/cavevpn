@@ -26,6 +26,24 @@ for (const state of STATES) {
   });
 }
 
+test("the demo says that nothing is real, most of all right after connecting", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  const banner = cave.page.getByTestId("demo-banner");
+  await expect(banner).toContainText("Your IP does not change");
+  await cave.main.click();
+  await cave.advance(10_000);
+  await expect(cave.status).toContainText("External exit active");
+  await expect(banner).toContainText("You are not really connected. Websites still see your own IP.");
+  const sent = (await cave.commands()).length;
+  await banner.getByRole("button", { name: "How to connect for real" }).click();
+  const dialog = cave.page.getByRole("dialog", { name: "A real connection" });
+  await expect(dialog).toContainText("the exit has to be in Tokyo");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await expect(dialog).toBeHidden();
+  await expect(banner.getByRole("button")).toBeFocused();
+  expect(await cave.commands()).toHaveLength(sent);
+});
+
 test("the main button says what it will do", async ({ cave }) => {
   for (const [state, label] of Object.entries(MAIN)) {
     await cave.open({ scene: state, lang: "el" });

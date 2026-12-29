@@ -556,6 +556,9 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 			m.f.set(CheckExitIP, p)
 		}
 	}
+	e.mu.Lock()
+	wrong := e.m.f.exitIP == ipMismatch
+	e.mu.Unlock()
 	after := ch.after
 	ch.after = func() {
 		after()
@@ -564,6 +567,13 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 				if l != nil && l.exit == n.ExitID {
 					l.expect = addresses{v4: s.ExpectedV4, v6: s.ExpectedV6}
 				}
+			}
+			// Another address is right now, so it is worth asking at once.
+			switch c := &e.co; {
+			case c.cur != nil && c.cur.exit == n.ExitID && wrong:
+				c.nextAddress = e.mono() + 1
+			case c.cur == nil && c.want != nil && c.want.exit == n.ExitID:
+				c.nextCheck = e.mono() + 1
 			}
 		})
 	}

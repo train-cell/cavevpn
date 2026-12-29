@@ -59,6 +59,8 @@ type fakeOS struct {
 	newest uint64
 	rx, tx uint64 // bytes through the tunnel
 	deaf   bool   // finishes what it began, even when it was asked to stop
+	told   func(question string, v verdict)
+	opens  func() // runs at the moment applications get a way out
 
 	// before runs ahead of a step. It may wait, fail or end the process.
 	before func(ctx context.Context, step string) error
@@ -100,6 +102,9 @@ func (o *fakeOS) changed() {
 	news := o.flow[len(o.flow)-1] != now
 	if news {
 		o.flow = append(o.flow, now)
+		if o.opens != nil && now != "closed" {
+			o.opens()
+		}
 	}
 	if o.path == "" {
 		return
@@ -344,7 +349,19 @@ func (o *fakeOS) Activate(ctx context.Context, p platform.Plan, rec platform.Rec
 }
 
 func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verification, error) {
+	until, limited := ctx.Deadline()
+	brief := limited && time.Until(until) < time.Second // only the guard is looked at
 	err := o.step(ctx, "Verify")
+	v := o.verify(p)
+	for name, f := range map[string]platform.Finding{"block": v.Block, "tunnel": v.Tunnel, "route": v.Route, "system": v.DNS, "egressV4": v.EgressV4} {
+		if o.told != nil && (!brief || name == "block") {
+			o.told(name, aboutFinding(f))
+		}
+	}
+	return v, err
+}
+
+func (o *fakeOS) verify(p platform.Plan) platform.Verification {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := time.Now()
@@ -371,7 +388,7 @@ func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verifica
 			*into = b
 		}
 	}
-	return v, err
+	return v
 }
 
 func (o *fakeOS) Observe(ctx context.Context) (<-chan platform.Event, error) {

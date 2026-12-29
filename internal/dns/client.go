@@ -27,6 +27,14 @@ type Reply struct {
 // ErrReply means something answered, but not the question.
 var ErrReply = errors.New("unusable DNS reply")
 
+// A lost packet looks like a server that says nothing, so over UDP the question
+// is sent again. The socket stays the same: an answer to the first packet counts
+// as well, however long the line takes.
+const (
+	firstWait = time.Second
+	nextWait  = 2 * time.Second
+)
+
 // Exchange asks one question over "udp" or "tcp". It never falls back to the
 // resolver of the system.
 func Exchange(ctx context.Context, network string, server netip.AddrPort, name string, typ dnsmessage.Type) (Reply, error) {
@@ -59,6 +67,7 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 		_ = c.SetDeadline(t)
 	}
 	defer context.AfterFunc(ctx, func() { c.Close() })()
+	wait := firstWait
 	if network == "tcp" {
 		msg = append(binary.BigEndian.AppendUint16(nil, uint16(len(msg))), msg...)
 	}
@@ -76,7 +85,14 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 				_, err = io.ReadFull(c, in[:n])
 			}
 		} else {
+			_ = c.SetReadDeadline(time.Now().Add(wait))
 			n, err = c.Read(in)
+			if late := net.Error(nil); errors.As(err, &late) && late.Timeout() && ctx.Err() == nil {
+				if _, err = c.Write(msg); err == nil {
+					wait = nextWait
+					continue
+				}
+			}
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -110,5 +126,20 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 			}
 		}
 		return r, nil
+	}
+}
+
+// Answers reports whether a server says anything at all within the time of ctx.
+// A server that is just starting refuses at once, so that is asked again.
+func Answers(ctx context.Context, server netip.AddrPort) bool {
+	for {
+		if _, err := Exchange(ctx, "udp", server, "", dnsmessage.TypeNS); err == nil {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }

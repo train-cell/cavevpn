@@ -111,18 +111,25 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	if reason != "" {
 		e.update(func(m *model) { m.f.proofs, m.f.reason = nil, reason })
 		if f := e.renewGuard(ctx, l, true); f != nil && !f.interrupted {
-			e.lost(f)
+			e.lost(l, f, nil)
 			return findings{}
 		}
 		address = address || e.asksAddress(l)
 	}
-	silence := c.silence
+	// Many things can end this before the address was asked for. Then the next
+	// check does it.
+	c.owed = c.owed || address
+	silence, known := c.silence, c.names.wrong() != ""
 	c.silence = false
 	began := e.mono()
 	before, counted := e.received(ctx)
-	f := e.check(ctx, l, l.plan, address)
+	f := e.look(ctx, l)
+	if c.cur == nil {
+		return f
+	}
 	bad := f.judge()
-	if bad != nil && !interrupted(ctx) {
+	// What was wrong before and still is needs no second look.
+	if still := known && c.names.wrong() != ""; bad != nil && !still && !interrupted(ctx) {
 		if f.proofs[CheckRoute].status == failed {
 			// Something took the routes away. Setting them again is quicker than a
 			// new connection, and the second look tells whether it helped.
@@ -135,12 +142,20 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		select {
 		case <-ctx.Done():
 		case <-time.After(secondLook):
-			f = e.check(ctx, l, l.plan, address)
+			ip := f.ip
+			f = e.look(ctx, l)
+			if f.ip.status == "" {
+				f.ip = ip
+			}
+			if c.cur == nil {
+				return f
+			}
 			bad = f.judge()
 		}
 	}
 	late := false
 	if unanswered(bad) && l.mode() != ModeFilters && !interrupted(ctx) {
+		others, rest := f.withoutNames(bad)
 		if silence {
 			began -= silenceLimit // that long the counters had stood still already
 		}
@@ -148,11 +163,13 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		case interrupted(ctx):
 		case quiet >= deadLimit:
 			bad = e.noHandshake(f)
+		case rest != nil:
+			bad = rest // silence excuses the names and nothing else
 		case quiet >= silenceLimit:
 			e.waitForTunnel()
 			return f
 		default:
-			late, bad = true, f.withoutNames(bad)
+			late, bad, f = true, nil, others
 		}
 	}
 	switch {
@@ -160,12 +177,11 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		c.nextCheck = e.mono() + 1 // still to be done
 		return findings{}
 	case bad != nil:
-		e.learned(l, f)
-		e.lost(bad)
+		e.lost(l, bad, &f)
 		return f
 	}
-	if address {
-		c.nextAddress = 0
+	if c.owed {
+		c.owed = false
 		f.ip = e.weigh(ctx, l, f.ip)
 		if c.cur == nil {
 			return f
@@ -185,18 +201,31 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	return f
 }
 
+// look is one round of checks of the connection that is up. A wrong address is
+// dealt with at once, whatever else was found or got no answer.
+func (e *Engine) look(ctx context.Context, l *link) findings {
+	f := e.check(ctx, l, l.plan, e.co.owed)
+	if f.ip.status == ipMismatch {
+		e.co.owed = false
+		f.ip = e.weigh(ctx, l, f.ip)
+	}
+	return f
+}
+
 func (e *Engine) recheckAddress() {
-	l := e.co.cur
+	c := &e.co
+	l := c.cur
 	ctx, done := e.begin(true)
 	defer done()
-	e.co.nextAddress = 0
+	c.nextAddress, c.owed = 0, true
 	a := e.askAddress(ctx, l)
-	if interrupted(ctx) {
-		e.co.nextAddress = e.mono() + time.Second
+	if interrupted(ctx) && a.status != ipMismatch {
+		c.nextAddress = e.mono() + time.Second
 		return
 	}
+	c.owed = false
 	a = e.weigh(ctx, l, a)
-	if e.co.cur == nil {
+	if c.cur == nil {
 		return
 	}
 	e.update(func(m *model) {
@@ -219,25 +248,19 @@ func (f *facts) kept(without string) map[string]proof {
 // weigh decides what an answer of the address service means for the
 // connection. A service that does not answer never stops traffic, unless the
 // profile asks for that and the last confirmation has run out. A wrong address
-// is asked for twice and then taken seriously.
+// is asked for once more, and only the right answer to that lets a strict
+// connection go on: neither silence nor somebody who interrupts it does.
 func (e *Engine) weigh(ctx context.Context, l *link, a addresses) addresses {
-	c := &e.co
+	if a.status == ipMismatch && !a.old {
+		a = e.askAddress(ctx, l)
+	}
+	e.askNext(l, a)
 	switch a.status {
 	case ipMismatch:
-		if a = e.askAddress(ctx, l); a.status != ipMismatch || interrupted(ctx) {
-			return a
-		}
 		if l.strict() || l.needsIP() {
-			e.holdBack(ctx, l, ReasonMismatch, a)
+			e.holdBack(l, ReasonMismatch, a)
 		}
-		return a
 	case ipUnreachable:
-		c.addressFail++
-		wait, ok := backoff.Delay(c.addressFail, jitter())
-		if !ok {
-			wait = e.addressEvery(l)
-		}
-		c.nextAddress = e.mono() + wait
 		if !l.needsIP() || l.skipIP {
 			return a
 		}
@@ -247,38 +270,61 @@ func (e *Engine) weigh(ctx context.Context, l *link, a addresses) addresses {
 		if confirmed {
 			return addresses{} // the last confirmation still counts
 		}
-		e.holdBack(ctx, l, ReasonVerifier, a)
-		return a
+		e.holdBack(l, ReasonVerifier, a)
 	}
-	c.addressFail = 0
 	return a
+}
+
+// askNext decides when the address is asked for after an answer, or after none.
+func (e *Engine) askNext(l *link, a addresses) {
+	c := &e.co
+	switch {
+	case a.status == ipMismatch && !a.old:
+		// Nobody should read "wrong address" for longer than it is true.
+		c.addressFail, c.nextAddress = 0, e.mono()+quietGap
+	case a.status == ipUnreachable || a.old:
+		// Nobody said anything, so it is not long until the next question.
+		c.addressFail++
+		wait, ok := backoff.Delay(c.addressFail, jitter())
+		if !ok {
+			wait = e.addressEvery(l)
+		}
+		c.nextAddress = e.mono() + wait
+	default:
+		c.addressFail, c.nextAddress = 0, 0 // with the regular checks
+	}
 }
 
 // holdBack stops traffic although the tunnel works, because it does not lead
 // where it should. It stays that way until a check says otherwise.
-func (e *Engine) holdBack(ctx context.Context, l *link, reason string, a addresses) {
+func (e *Engine) holdBack(l *link, reason string, a addresses) {
 	c := &e.co
-	plan := l.plan
-	if l.hold {
-		plan.Hold = true
-	} else {
-		// This system cannot stop only the applications, so everything stops.
-		plan.Tunnel, plan.DNS = nil, platform.DNS{}
-	}
-	c.cur, c.was, c.retryAt, c.tries = nil, true, 0, 0
-	err := e.protect(ctx, c.op, plan)
+	c.cur, c.was, c.asked, c.retryAt, c.tries = nil, true, false, 0, 0
+	guard := e.stop(l)
 	e.update(func(m *model) {
+		guard(m)
 		m.f.phase, m.f.reason, m.f.exitIP = phaseBlocked, reason, a.status
+		m.saw(l.exit, a)
 		if x := m.exits[l.exit]; x != nil {
 			x.ip = orElse(map[string]string{ipMismatch: ipMismatch}[a.status], x.ip)
 		}
-		if err != nil {
-			m.f.proofs = m.f.kept(CheckBlock)
-		}
 	})
-	e.planChecks()
-	if err != nil {
-		e.lost(&failure{reason: reason})
+	e.askSoon(a)
+}
+
+// askSoon brings the next look at a closed connection forward when it is only
+// closed because nobody answers, first after a second and then less and less
+// often. One wrong answer may have been a mistake of the service.
+func (e *Engine) askSoon(a addresses) {
+	c := &e.co
+	if a.status != ipUnreachable && !a.old {
+		c.addressFail = 0
+		return
+	}
+	c.addressFail = max(c.addressFail, 1)
+	if wait, ok := backoff.Delay(c.addressFail, jitter()); ok {
+		c.nextCheck = min(c.nextCheck, e.mono()+wait)
+		c.addressFail++
 	}
 }
 
@@ -293,22 +339,22 @@ func (e *Engine) peek() {
 	}
 	ctx, done := e.begin(true)
 	defer done()
+	e.mend(ctx, l)
 	plan := *c.guard
-	e.mu.Lock()
-	wrong := e.m.f.reason == ReasonMismatch || e.m.f.reason == ReasonVerifier
-	e.mu.Unlock()
 	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
 		// Not even our own questions get out. What can be told without them is
 		// whether an attempt would get as far as its own guard.
 		_ = e.proveBlock(ctx, l, plan)
 		e.mend(ctx, l)
 		e.planChecks()
-		if c.want != nil && !c.refused && !wrong && !e.frozen() && e.couldTry(ctx, *c.want) {
+		if c.want != nil && !c.refused && e.barred(l) == nil && !e.frozen() && e.couldTry(ctx, *c.want) {
 			e.again()
 		}
 		return
 	}
-	f := e.check(ctx, l, plan, wrong)
+	// An attempt would ask for the address as well. Asking here first keeps one
+	// from starting that can only end the same way.
+	f := e.check(ctx, l, plan, l.needsIP() || l.strict() && e.seenWrong(l))
 	if interrupted(ctx) {
 		c.nextCheck = e.mono() + 1
 		return
@@ -318,7 +364,18 @@ func (e *Engine) peek() {
 		e.mend(ctx, l)
 	}
 	e.planChecks()
-	if !e.frozen() && f.judge() == nil && addressFailure(l, f.ip) == nil {
+	if f.judge() != nil {
+		return
+	}
+	if why := addressFailure(l, f.ip); why != nil {
+		// Whatever closed it first is over, and this is what is left.
+		e.update(func(m *model) {
+			if m.f.phase == phaseBlocked && !m.frozen {
+				m.f.reason = why.reason
+			}
+		})
+		e.askSoon(f.ip)
+	} else if !e.frozen() {
 		e.again()
 	}
 }
@@ -336,14 +393,14 @@ func (e *Engine) watchBlock() {
 	e.planChecks()
 }
 
-// mend sets the guard again when a check has found that it stops nothing. The
-// adapter does that by itself when it sees a change, but it may miss one, or
-// the guard could not be set the first time.
+// mend sets the guard again when a check has found that it stops nothing, or
+// when it was to close and did not. The adapter does that by itself when it sees
+// a change, but it may miss one, or the guard could not be set the first time.
 func (e *Engine) mend(ctx context.Context, l *link) {
 	e.mu.Lock()
-	holds := e.m.f.proofs[CheckBlock].status != failed
+	holds := e.m.f.proofs[CheckBlock].status != failed && e.co.shut == closes(*e.co.guard)
 	e.mu.Unlock()
-	if holds || interrupted(ctx) || e.co.theirs {
+	if holds || interrupted(ctx) || e.co.theirs || l.mode() == ModeFilters {
 		return
 	}
 	if e.fasten(*e.co.guard) == nil {
@@ -377,7 +434,7 @@ func (e *Engine) again() {
 	if c.op == "" {
 		e.replaceOp(e.startOp("connect").OperationID)
 	}
-	c.tries, c.retryAt, c.refused = 0, e.mono()+1, false
+	c.tries, c.retryAt, c.refused, c.asked = 0, e.mono()+1, false, false
 }
 
 // renewGuard adapts the exceptions for the local network to the network the
@@ -499,16 +556,19 @@ func (e *Engine) resolverChanged() {
 		c.nextCheck = e.mono() + 1
 		return
 	}
+	// Its supervisor starts it again and reports back. Until then names do not
+	// resolve, and nobody else is asked instead.
+	f := e.heard(platform.Finding{Status: unknown}, err)
+	if err == nil && f.Status == unknown {
+		f.Status = pass // where this computer asks has not changed
+	}
 	e.update(func(m *model) {
-		p := proof{status: pass, wall: e.now(), at: e.mono(), ttl: localTTL}
-		if err != nil {
-			// Its supervisor starts it again and reports back. Until then names do
-			// not resolve, and nobody else is asked instead.
-			p.status, p.detail = failed, dnsDetail(err)
-		}
-		m.f.set(CheckDNS, p)
+		m.f.set(CheckDNS, proof{status: f.Status, detail: f.ReasonCode, wall: e.now(), at: e.mono(), ttl: localTTL})
 	})
-	if err != nil {
+	switch {
+	case c.names.wrong() != "":
+		c.nextCheck = e.mono() + 1
+	case err != nil:
 		c.nextCheck = min(c.nextCheck, e.mono()+5*time.Second)
 	}
 }
@@ -622,7 +682,7 @@ func (e *Engine) lanChanged() *failure {
 	f := e.renewGuard(ctx, l, false)
 	done()
 	if f != nil && !f.interrupted {
-		e.lost(f)
+		e.lost(l, f, nil)
 	}
 	return f
 }

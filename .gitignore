@@ -1,3 +1,6 @@
+# What belongs to the person at this computer (see tools/task.py)
+/.project/
+
 # Build outputs & dependencies
 /target/
 /node_modules/

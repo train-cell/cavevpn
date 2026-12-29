@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -125,11 +126,12 @@ func (e *Engine) received(ctx context.Context) (n uint64, ok bool) {
 	return *r.RxBytes, true
 }
 
-// unanswered reports whether a check failed only because no name was answered.
-// A wrong answer is something else.
-func unanswered(f *failure) bool {
-	return f != nil && f.reason == ReasonDNS && (f.detail == "DNS_NO_ANSWER" || f.detail == "DNS_PROVIDER_UNREACHABLE")
-}
+// silences are the findings about names that no answer leads to.
+var silences = []string{"DNS_NO_ANSWER", "DNS_PROVIDER_UNREACHABLE"}
+
+// unanswered reports whether a check failed only because nobody said anything
+// about names. A wrong answer is something else.
+func unanswered(f *failure) bool { return f != nil && f.silent }
 
 // quiet is how long the tunnel has brought nothing, when before was the counter
 // at began. The last handshake counts for minutes and does not tell a dead exit
@@ -166,10 +168,13 @@ func (e *Engine) waitForTunnel() {
 // wrong. A connection that works is not cut because answers are late: that would
 // not make them faster, and would end everything else as well. Nothing gets out
 // beside the tunnel in the meantime, and names stay without an answer.
-func (f *findings) withoutNames(bad *failure) *failure {
+func (f findings) withoutNames(bad *failure) (findings, *failure) {
 	p := f.proofs[CheckDNS]
-	p.reason = bad.detail // shown as what it is, and not as DNS that failed
+	if p.reason = bad.detail; !slices.Contains(silences, p.reason) {
+		p.reason = bad.reason // nobody could tell what this computer asks
+	}
+	f.proofs = maps.Clone(f.proofs)
 	f.proofs[CheckDNS] = p
 	f.required = slices.DeleteFunc(slices.Clone(f.required), func(c string) bool { return c == CheckDNS })
-	return f.judge()
+	return f, f.judge()
 }

@@ -32,11 +32,11 @@ Cave VPN is for the place between. You bring the exit: a small server that you r
 | | |
 |---|---|
 | **One button** | Connect, disconnect or pause. The map and the list offer the same places, in English and Greek. |
-| **A block that holds** | In strict mode nothing leaves before the tunnel is up, when it drops, after a crash or while the computer starts. |
+| **A block that holds** | On Linux, strict mode lets nothing out before the tunnel is up, when it drops, after a crash or while the computer starts. It is offered only [where a system can hold it](docs/adapter-conformance.md), which leaves out macOS. |
 | **Proof instead of promises** | Tunnel, DNS, IPv6, address and block are checked one by one. A check that runs out stops being green by itself. |
-| **Filters on your computer** | Ads, trackers, phishing and malware are stopped by name, also without a VPN. "Why blocked?" names the list and the rule. |
+| **Filters on your computer** | Ads and trackers are stopped by name, also without a VPN. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
 | **A gateway at home, if you want one** | Groups for family, guests and TV, each with its own rules. A device joins with a key that never leaves it. |
-| **A way back** | Every change of protection shows its effect first and is undone if you do not confirm it. `cavevpn recover` works without the app and without the Internet. |
+| **A way back** | A change to a running connection shows its effect first and is undone if you do not confirm it. `cavevpn recover` works without the app and without the Internet. |
 | **Nothing is sent to us** | There is no address it could go to. Measurements stay on your computer, and the history is off until you turn it on. |
 
 <table>
@@ -56,7 +56,7 @@ pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-With [Rust](https://rustup.rs) you can also make a program with an icon of it:
+With [Rust](https://rustup.rs) you can also make a program with an icon of it. The first time takes some minutes, because it builds its own tool:
 
 ```bash
 python3 tools/task.py demo-app
@@ -96,7 +96,7 @@ The [feature matrix](docs/feature-matrix.md) names, for each feature, the test t
 flowchart LR
   subgraph computer [Your computer]
     window["Window<br/>no network rights"] -->|local socket| service["Service<br/>tunnel, DNS, firewall"]
-    service --> filters["Filters<br/>Unbound"]
+    service --> filters["Names<br/>filters, encrypted DNS"]
   end
   service ==>|WireGuard| exit["Your exit"] --> internet((Internet))
   service -.->|"optional: WireGuard"| gateway["Gateway at home"] -.->|WireGuard| exit
@@ -126,7 +126,7 @@ You do not have to write code. These help the most right now:
 
 [Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-To build and test everything you also need Go, and Docker for the lab. The lab never touches the network of your computer:
+To build and test everything you also need Go and Rust, and Docker for the lab. The lab changes no DNS, firewall or VPN setting of your computer:
 
 ```bash
 python3 tools/task.py doctor

@@ -15,34 +15,37 @@ Thank you for being here. Every kind of help counts: a test on your computer, a 
 The easiest way into the code is the interface: `python3 tools/task.py demo` needs no Docker, no server and no rights on your computer. For a small fix just open a pull request. Before a large change open an issue first, so that nobody works for nothing.
 
 ## What you need
-Go, Rust, Node with pnpm (through Corepack) and Python 3.9 or newer. Docker is needed only for the lab. On Debian or Ubuntu the desktop window also needs:
+Go, Rust, Node 22 or newer with pnpm 12 (`npm install -g pnpm@12`) and Python 3.9 or newer. Docker is needed only for the lab. On Debian or Ubuntu the desktop window also needs:
 ```bash
 sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 ```
 
-## Development Workflow
-1. Verify your toolchain and host guard (read-only):
+## How to work on it
+1. See what your computer has, then prepare the folder. `bootstrap` writes only inside it:
    ```bash
    python3 tools/task.py doctor
    python3 tools/task.py bootstrap
    ```
-2. Make changes inside the appropriate workspace module (`crates/`, `internal/`, `cmd/`, `packages/`, `apps/`, `deploy/`, `docs/`). To see them in the app:
+2. Make your change and look at it in the app:
    ```bash
    python3 tools/task.py demo   # made-up data, needs no Docker
    python3 tools/task.py dev    # the real service in a lab, pages reload by themselves
    ```
    With `dev` the window shows a computer in a container. Your own computer is neither changed nor protected.
-3. **Never touch host networking during tests**: run all real WireGuard/`nftables`/Unbound tests inside the disposable isolated Docker/OrbStack lab:
+3. **Tests never change the network of a computer that somebody uses.** Everything with a real tunnel, firewall or resolver runs in containers that are thrown away:
    ```bash
    python3 tools/task.py lab-up && python3 tools/task.py lab-test && python3 tools/task.py lab-down
    ```
-4. Run the full verification suite before opening a PR:
+4. Before you open a pull request:
    ```bash
+   python3 tools/task.py lint          # what the CI refuses first: format, vet, clippy, types
    python3 tools/task.py test
-   python3 tools/task.py test-ui
+   python3 tools/task.py test-ui       # the pages in a browser
    python3 tools/secret_scan.py
    python3 tools/gen_sbom.py --check   # after pnpm install; a new dependency must have an allowed licence
    ```
+
+   The browser tests need their browsers once: `pnpm --filter @cavevpn/desktop exec playwright install chromium webkit`. The recorded pictures belong to macOS, so other systems leave those tests out, as the CI does.
 
 ## Commits and pull requests
 - Work on a branch and keep each pull request to one topic.
@@ -54,6 +57,6 @@ How a release is made is in [RELEASING.md](RELEASING.md).
 
 ## Rules that never bend
 - **No fabricated passes**: Never hardcode `Verify() -> true` or mark platform targets verified without running on that platform.
-- **No weakening security defaults**: Keep CSP strict (no `unsafe-eval`, no remote script/style/font CDNs), keep `gatewayd` loopback-only, and keep WireGuard config hook rejection (`PreUp`/`PostUp`) enabled.
+- **No weakening security defaults**: Keep CSP strict (no `unsafe-eval`, no remote script/style/font CDNs), keep the administration of `gatewayd` on the gateway itself, and keep WireGuard config hook rejection (`PreUp`/`PostUp`) enabled.
 - **Nothing leaves the computer**: Measurements stay in the local database and are never sent anywhere. All UI assets (fonts, atlas packs, icons) must be bundled locally.
 - **Every bug or security fix requires a regression test**.
