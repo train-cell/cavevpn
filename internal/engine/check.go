@@ -80,7 +80,9 @@ func (e *Engine) check(ctx context.Context, l *link, plan platform.Plan, address
 	put := func(check string, r platform.Finding, took time.Duration) {
 		p := proof{status: orElse(r.Status, unknown), detail: r.ReasonCode, wall: now, at: mono, ttl: localTTL}
 		f.proofs[check] = p
-		if p.status == pass || p.status == failed {
+		// Where nobody answered, the time is the work of this computer and no round
+		// trip. Such a number would look like a very fast connection.
+		if p.status == pass && p.detail != detailNoAnswer || p.status == failed {
 			e.tellProbe(agentapi.Probe{Check: check, Outcome: outcome(p.status == pass, vErr), Duration: took})
 		}
 	}
