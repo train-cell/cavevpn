@@ -1,8 +1,17 @@
 import { AxeBuilder, BANNER, PAGES, expect, test, type Cave, type Locator, type Page } from "../../apps/desktop/e2e/harness";
 
 const scan = async (cave: Cave, what: string): Promise<void> => {
-  // A colour in the middle of a fade is nobody's colour.
-  await cave.page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)).then(() => undefined));
+  // A colour in the middle of a fade is nobody's colour. A fade begins with the
+  // frame after the change, so there have to be two frames without any.
+  await cave.page.evaluate(async () => {
+    const frame = (): Promise<unknown> => new Promise((done) => requestAnimationFrame(done));
+    for (let still = 0; still < 2; still += 1) {
+      await frame();
+      const fades = document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+      if (fades.length > 0) still = -1;
+      await Promise.allSettled(fades.map((a) => a.finished));
+    }
+  });
   const { violations } = await new AxeBuilder({ page: cave.page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.failureSummary?.split("\n")[1] ?? ""}`).join(" | ")}`), what).toEqual([]);
 };
