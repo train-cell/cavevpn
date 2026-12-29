@@ -305,6 +305,7 @@ export class DemoAgent implements Bridge {
     if (!floor || profile.managed) return;
     const field =
       profile.routingMode === "LOCAL_FILTER" ? "routingMode"
+      : floor.dnsPolicy === "local-filter" && profile.dnsPolicy !== "local-filter" ? "dnsPolicy"
       : floor.failureMode === "strict" && profile.failureMode !== "strict" ? "failureMode"
       : !floor.lanAccess && profile.lanAccess ? "lanAccess"
       : floor.blockWithoutExitIp && !profile.blockWithoutExitIp ? "blockWithoutExitIp"

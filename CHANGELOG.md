@@ -53,9 +53,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: one package for Ubuntu and Debian and one for Fedora, with the app, its service, the guard and the resolver. An update keeps the connection, and a removal gives the network back first, or stops and says why.
 - Linux: a resolver of our own, Unbound 1.26.3 with OpenSSL 3.5.10, built from Debian's sources. The packages do not touch the DNS service of the system. Its security updates come with Cave VPN.
 - The details show the last action with its step and its ID. The command `cavevpn status` shows the same one, so both can be compared.
-- A profile that the administrator of the computer put in place shows who set it and a lock on every part. You can use it and copy it. When another profile protects less, the app names the setting that is in the way and what the administrator asks for.
-- "Explain this" says in plain words what the state of the connection means, and "Compare exits" how the exits of a profile differ. Both texts come from fixed rules on this computer.
-- Optional: a model that you already run on this computer may write its own explanation below that text. It is off at first, it gets only codes and numbers, its text is marked as its own, and nothing in it can be pressed. Cave VPN does not download a model.
+- The profile of the administrator shows who set it and has a lock on every part. When another profile protects less, the app names the setting that is in the way and what is asked for.
+- "Explain this" opens the explanation from where a state shows its reason, and "Compare exits" from the list of places. The words of a model stand below the ones of the rules, with its name and a warning, and nothing in them can be pressed.
 - Measuring, comparing and adding exits is possible in small windows too, from the list of places.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 
@@ -96,6 +95,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- A block because the exit does not answer says that it ends by itself when the exit answers.
 - Turning movement off, in the app or in the system, also ends a flight of the map that is under way. It went on to its end before.
 - A word of a newer service that this app has no text for no longer empties the window. A plain sentence stands in its place.
 - Full protection on a gateway no longer closes because one answer of the encrypted name service was late or lost. It asks again at once. When the name service is down for longer, open connections go on and only new names do not open. The path still closes when the exit itself does not answer.
