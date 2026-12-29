@@ -329,6 +329,8 @@ func (a *Adapter) lets(exit netip.AddrPort) bool {
 
 const noteFile = "guard"
 
+var writeNote = local.WriteFile // a test lets it fail
+
 func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.AddrPort) error {
 	now := time.Now()
 	g := policy.BuildGuard(p, now, old...)
@@ -450,7 +452,7 @@ func (a *Adapter) setNote(digest string) {
 	a.stateMu.Lock()
 	a.noted = digest
 	a.stateMu.Unlock()
-	if local.WriteFile(filepath.Join(a.dir, noteFile), []byte(digest)) != nil {
+	if writeNote(filepath.Join(a.dir, noteFile), []byte(digest)) != nil {
 		_ = local.RemoveFile(filepath.Join(a.dir, noteFile))
 	}
 }
@@ -463,7 +465,7 @@ func (a *Adapter) announce(now, next string) {
 	if now == a.coming() {
 		n = now // the last process ended before it could say so
 	}
-	if local.WriteFile(filepath.Join(a.dir, noteFile), []byte(n+"\n"+next)) != nil {
+	if writeNote(filepath.Join(a.dir, noteFile), []byte(n+"\n"+next)) != nil {
 		_ = local.RemoveFile(filepath.Join(a.dir, noteFile))
 	}
 }
