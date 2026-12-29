@@ -126,6 +126,10 @@ func (e *Engine) stay(t target, known bool, reason string, look func()) {
 // person can do nothing while the state is "recovering", so it ends then.
 const lookLimit = 10 * time.Second
 
+// fastenLimit is long, because nothing else is worth doing before the guard is
+// in place. Giving up earlier would leave a slow computer open.
+const fastenLimit = 20 * time.Second
+
 const secureLimit = 2 * time.Second // to read what a guard needs to know
 
 // secure puts the guard of a connection that was up in place, before anything
@@ -181,7 +185,7 @@ func (e *Engine) secure(t target, gone bool) {
 // network is no reason to leave the computer open.
 func (e *Engine) fasten(plan platform.Plan) *failure {
 	plan.OperationID, plan.Generation = orElse(e.co.op, randomID("op")), e.generation()
-	ctx, cancel := context.WithTimeout(e.ctx, probeLimit)
+	ctx, cancel := context.WithTimeout(e.ctx, fastenLimit)
 	defer cancel()
 	if err := e.protect(ctx, plan.OperationID, plan); err != nil {
 		return failedWith(ctx, err)

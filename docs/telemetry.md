@@ -15,8 +15,8 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 - `history.db` lives in the private folder of the service and only the service can read it. Together with SQLite's journal it never grows beyond 32 MiB. A full history is about a tenth of that.
 - Stopping and deleting are two separate actions. When history is turned off, nothing more is written from that moment. What is already stored stays readable and keeps expiring after 24 hours and 7 days, also when the service was not running in between: expired rows are removed at the next start, before anything can read them.
 - "Delete history" removes the file at once and leaves the switch as it is. SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
-- The first reading is taken as soon as a tunnel is up. What passes between the last reading and the end of a tunnel is not counted: up to 5 seconds with a window, up to 30 without.
-- A reading looks back at the time since the one before it, up to 30 seconds. After you turn history on or delete it, only the part from that moment on is stored.
+- Everything counts from the moment in which a tunnel comes into use. The service reads the counters then, before it says that it is connected. When not even that works within a second, it counts from the first reading that does. What passes between the last reading and the end of a tunnel is not counted: up to 5 seconds with a window, up to 30 without.
+- A reading looks back at the time since the one before it, up to 30 seconds. When readings fail or come late, for example because the computer is very busy, the next one covers their time as well. So the amount stays right, and only its spread over that time is an average. After you turn history on or delete it, only the part from that moment on is stored.
 - When an exit was seen at a wrong address, that address is kept in the recovery journal until the right one is seen or you accept it. Otherwise a restart would open a connection that has to stay closed. It is the address of the exit and not yours. It is encrypted with a key from the database of the service, and only the service can read either file.
 - The list of administrative changes is separate. It belongs to the service and has its own switch.
 - When something goes wrong with a measurement, the value is missing. The connection does not notice.
@@ -69,7 +69,7 @@ What the numbers do not say:
 
 - Points start at UTC times. The app shows local time. A change to summer time leaves no hole and no double hour.
 - The speed of a point is `8 × value / resolutionSeconds / 1 000 000` Mbps.
-- A pause, a failed reading or a restarted counter is a point with the value `null`. It is never zero and never a spike.
+- A pause or a restarted counter is a point with the value `null`. So is a failed reading, until the next one that works covers its time. It is never zero and never a spike.
 - When somebody sets the clock back, points that would lie in the future are removed. Sleep is a pause.
 - `latency` is the round trip of the IPv4 and IPv6 checks, to the DNS server of the exit and back. With local filters nobody there is asked, so there is no latency and no number is shown. The histograms of all points are added before the percentiles are taken, so p95 is a real p95 and off by at most an eighth. `enough` is true from 20 samples.
 - `dns.blockedRatio` goes from 0 to 1. It is missing when one of the two counters is missing or nobody asked anything.

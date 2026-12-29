@@ -19,6 +19,9 @@ type Options struct {
 	// ClearAudit empties the list of administrative changes, which the engine
 	// owns.
 	ClearAudit func(context.Context) error
+	// Began is the reading that the engine took when the present tunnel came
+	// into use, with the time of Host.Mono. It is false when there is none.
+	Began func() (agentapi.Counters, bool)
 	// FilterAge is the age of the oldest filter list in use.
 	FilterAge func() (time.Duration, bool)
 	Status    func() contracts.ServiceStatus
@@ -260,10 +263,17 @@ func (m *Module) sample(ctx context.Context) {
 			age = &d
 		}
 	}
+	var began *agentapi.Counters
+	if m.options.Began != nil {
+		if c, ok := m.options.Began(); ok {
+			began = &c
+		}
+	}
 	use, watched, now := ownUse(), m.watched(), m.now()
 	tick := contracts.MetricsTickEvent{At: stamp(now.wall)}
 	running := false
 	m.locked(func() {
+		m.recorder.began = began
 		m.recorder.sample(counters, use, age, now, watched)
 		if s := m.recorder.session; s != nil && s.class == "vpn" {
 			running = true
