@@ -88,3 +88,67 @@ jobs:
       - name: Install, connect, update and remove on Fedora
         if: ${{ !cancelled() }}
         run: python3 scripts/desktop/linux/lab/lab.py test fedora
+
+  service:
+    name: The service in every situation
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Start the computers
+        run: |
+          sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
+          # As above: the frames of the lab must not pass Docker's own firewall.
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+          python3 tools/lab-engine/agent_lab.py up
+      - name: Use the service as the app does
+        run: python3 tools/lab-engine/agent_lab.py test
+      - name: Break it
+        if: ${{ !cancelled() }}
+        run: python3 tests/lab/agent_scenarios.py
+
+  gateway:
+    name: The home gateway and the exit server
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Build the package, and one with a lower version for the upgrade
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm -r build
+          mkdir -p "$RUNNER_TEMP/gateway"
+          sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
+          # As above: the frames of the lab must not pass Docker's own firewall.
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+          python3 deploy/build_deb.py --version 0.0.9 --arch amd64 --out "$RUNNER_TEMP/old"
+          python3 deploy/build_deb.py --version 0.1.0 --arch amd64 --out "$RUNNER_TEMP/new"
+      - name: Set up, use, break and remove
+        run: python3 tools/lab-gateway/run.py --deb "$RUNNER_TEMP"/new/*.deb --old "$RUNNER_TEMP"/old/*.deb --out "$RUNNER_TEMP/gateway/results.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: gateway
+          path: ${{ runner.temp }}/gateway
+          retention-days: 14
