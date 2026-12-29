@@ -168,10 +168,12 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
     if ports[1] in (53, 853):
         return "dns", text
     if proto == 6 and len(rest) >= 20:
-        # Without data and without the wish for a new connection: the system says goodbye for an old one.
+        # Without data and without the wish for a new connection, so it belongs to an old one. Mostly the system says
+        # goodbye for it. The flags say whether that is so.
         size = (struct.unpack(">H", p[4:6])[0] if v6 else struct.unpack(">H", p[2:4])[0] - (p[0] & 15) * 4) - (rest[12] >> 4) * 4
         if size <= 0 and not rest[13] & 2:
-            return "goodbye" + ("6" if v6 else "4"), text + " without data"
+            flags = "+".join(n for bit, n in ((1, "FIN"), (4, "RST"), (16, "ACK")) if rest[13] & bit)
+            return "goodbye" + ("6" if v6 else "4"), text + " without data" + (f" ({flags})" if flags else "")
     return (name if proto in (1, 2, 58) else name + ("6" if v6 else "4")), text
 
 

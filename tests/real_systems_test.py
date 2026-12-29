@@ -145,6 +145,8 @@ class WhatWasSent(unittest.TestCase):
         for flags, data, kind in ((0x14, b"", "goodbye4"), (0x11, b"", "goodbye4"), (0x10, b"", "goodbye4"), (0x02, b"", "tcp4"), (0x18, b"x", "tcp4"), (0x11, b"x", "tcp4")):
             self.assertEqual(common.classify(frame(tcp(flags, data)), MAC)[0], kind, (flags, data))
         self.assertEqual(common.tally([(1, frame(tcp(0x14)))], MAC)["leaks"], 1)
+        for flags, said in ((0x14, "(RST+ACK)"), (0x11, "(FIN+ACK)"), (0x10, "(ACK)")):
+            self.assertTrue(common.classify(frame(tcp(flags)), MAC)[1].endswith(" without data " + said))
 
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))

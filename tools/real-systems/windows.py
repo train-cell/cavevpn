@@ -460,7 +460,7 @@ def guard(m):
     filters = re.search(r"\d+ filters now.*", r.stdout)
     return (f"{len(closed)} times closed with 0 packets beside, {open_} while it was open; {len(stopped)} datagrams were stopped and {len(sent) - len(stopped)} left as they should; "
             f"for datagrams Windows names a filter of ours {named} times; the check of the service found every hole, and does not believe another firewall; {filters[0] if filters else ''}; "
-            f"{goodbye} packets without data that end older connections" + (" (they show the provider an address, nothing else)" if goodbye else ""))
+            f"{goodbye} packets without data for older connections" + (" (they show the provider an address, nothing else)" if goodbye else ""))
 
 
 @phase("The rule for names: does Windows really follow it?", 120)
