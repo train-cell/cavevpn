@@ -220,6 +220,9 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		switch p := f.proofs[CheckBlock]; {
 		case p.status == pass || l.strict() || l.mode() == ModeFilters:
 			c.unproven = 0
+			if e.mono()-c.renewedAt >= renewRest {
+				c.renewals = 0 // the last time helped
+			}
 		default:
 			// Not seen is not gone. What was proven a moment ago counts until the
 			// next look, which is due in seconds.
@@ -538,19 +541,16 @@ func (e *Engine) again() {
 // without it. Three times that is done at once. After that it is not a mishap:
 // another program takes it away or keeps it from working, and every time can cost
 // the other programs their connections. So the time in between doubles, up to an
-// hour. A guard that stayed for ten minutes longer than that starts anew.
+// hour. A guard that is proven two minutes later has helped, and the next time
+// counts as the first one again.
 func (e *Engine) mayRenew() bool {
 	c := &e.co
 	gap := time.Duration(0)
 	if more := c.renewals - renewTries; more >= 0 {
 		gap = renewGap << min(more, 7)
 	}
-	since := e.mono() - c.renewedAt
-	if c.renewals > 0 && since < gap {
+	if c.renewals > 0 && e.mono()-c.renewedAt < gap {
 		return false
-	}
-	if since > gap+renewRest {
-		c.renewals = 0
 	}
 	c.renewals, c.renewedAt = c.renewals+1, e.mono()
 	return true
@@ -560,7 +560,7 @@ func (e *Engine) mayRenew() bool {
 // computer is on now. After sleep and on another network the system may have
 // changed underneath, so again sets the guard even when it should be the same.
 func (e *Engine) renewGuard(ctx context.Context, l *link, again bool) *failure {
-	lan := e.lan(l.target)
+	lan := e.lan(l.target, l.plan)
 	if !again && slices.EqualFunc(lan, l.plan.LAN, sameAllow) {
 		return nil
 	}
@@ -787,7 +787,7 @@ func (e *Engine) lanChanged() *failure {
 		if c.guard == nil || c.last == nil {
 			return nil
 		}
-		lan := e.lan(c.last.target)
+		lan := e.lan(c.last.target, *c.guard)
 		if slices.EqualFunc(lan, c.guard.LAN, sameAllow) {
 			return nil
 		}

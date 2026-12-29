@@ -99,6 +99,8 @@ macOS cannot keep the strict promise while it starts, so the app does not offer 
 
 A printer or another device at home stays reachable if you add a rule for it in **Firewall**. The rule names one service on one network and can end by itself.
 
+**Access to the local network** in a profile opens the whole network at home, once you have marked it as trusted. One range stays closed: the one that the tunnel of your exit uses itself, most often the addresses that begin with `10.`. If your devices at home have such addresses too, add a rule for each device instead.
+
 ## When something is wrong
 
 `cavevpn status` says in a terminal what the service does right now, and `cavevpn speed` measures your line. Neither needs administrator rights.

@@ -16,6 +16,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/policy"
 	"github.com/train-cell/cavevpn/internal/resolver"
 	"github.com/train-cell/cavevpn/internal/wgconf"
 )
@@ -150,8 +151,10 @@ var privateNets = []netip.Prefix{
 
 // lan lists what stays reachable around the tunnel. General access only counts
 // on a network the person marked as trusted: on any other one, whoever runs it
-// decides what a private address leads to.
-func (e *Engine) lan(t target) []platform.LANAllow {
+// decides what a private address leads to. A private range that the tunnel of the
+// plan uses itself is left out, because no system takes both. The systems do not
+// say which part of it this network uses, so all of it stays closed.
+func (e *Engine) lan(t target, plan platform.Plan) []platform.LANAllow {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if t.combined() || t.mode() == ModeFilters {
@@ -160,7 +163,9 @@ func (e *Engine) lan(t target) []platform.LANAllow {
 	var out []platform.LANAllow
 	if id := e.m.network.ID; t.profile.LanAccess && id != "" && slices.Contains(t.profile.AutoConnect.TrustedNetworkIDs, id) {
 		for _, p := range privateNets {
-			out = append(out, platform.LANAllow{Prefix: p})
+			if !policy.HitsTunnel(p, plan) {
+				out = append(out, platform.LANAllow{Prefix: p})
+			}
 		}
 	}
 	for _, l := range e.m.leases {
@@ -187,7 +192,7 @@ func when(t *time.Time) time.Time {
 // nothing.
 func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 	l := &link{target: t}
-	l.plan = platform.Plan{Strict: t.strict(), DNS: platform.DNS{Manage: true}, LAN: e.lan(t)}
+	l.plan = platform.Plan{Strict: t.strict(), DNS: platform.DNS{Manage: true}}
 	if t.local() {
 		p, ok := resolver.LookupProvider(t.resolver)
 		if !ok {
@@ -246,6 +251,7 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 		if spec.PresharedKey != nil {
 			c.plan.Tunnel.PresharedKey = spec.PresharedKey[:]
 		}
+		c.plan.LAN = e.lan(t, c.plan)
 		out = append(out, &c)
 	}
 	return out, nil

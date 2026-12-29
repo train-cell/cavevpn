@@ -128,6 +128,7 @@ A change that touches the running connection counts for 60 seconds. `policy.conf
 - `policy.pending` goes only to the account that made the change. `pendingConfirmation` in the snapshot and `policy.settled` also reach the administrator. For everybody else `pendingConfirmation` is `null`.
 - A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
 - A change that only takes access to the local network back never waits.
+- `lanAccess` leaves out the private range that contains an address or a DNS server of the tunnel, because no system takes both. The adapters do not say which part of the range the network at home uses, so all of it stays closed. A rule for one device in it works. A rule for a whole range that contains such an address does not, and connecting ends with `CONFLICT` as long as it is there.
 
 ## When names or the tunnel stay silent
 
@@ -200,7 +201,7 @@ A guard that is on record already can be closed without another line in the jour
 
 When a look shows that the guard is missing, the agent sets it again at once and looks a second time after a second, so what another program took away is back within a minute. Only what is still wrong then is said, and the next looks follow after three seconds, six, nine and twelve. When a look does not see the guard at work in a profile that is not strict, the last proof counts until that next look.
 
-In a profile that is not strict the guard is set again three times at once. After that the time in between doubles, from 30 seconds up to about an hour, because another program does not let it stay, and on macOS every time ends the connections of the other programs. The state is `ERROR` meanwhile. With a strict profile there is no such limit.
+In a profile that is not strict the guard is set again three times at once. After that the time in between doubles, from 30 seconds up to about an hour, because another program does not let it stay, and on macOS every time ends the connections of the other programs. The state is `ERROR` meanwhile. A guard that is proven two minutes after it was set again has helped, and gets its full protection back: the next time counts as the first one. Traffic is to be stopped for as long as the system allows it, and that weighs more than connections of other programs that end on a Mac. With a strict profile there is no such limit.
 
 ### When a pause ends
 

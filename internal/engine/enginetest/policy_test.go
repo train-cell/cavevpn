@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -103,7 +104,7 @@ func TestRulesThatAreRefused(t *testing.T) {
 
 // The same rules lead to the same guard, whatever order they were made in.
 func TestSameRulesSameGuard(t *testing.T) {
-	rules := []set{rule("192.168.1.0/24", "ssh", nil), rule("192.168.1.0/28", "ssh", nil), rule("192.168.1.0/24", "printer", nil), rule("192.168.1.20", "ssh", nil), rule("10.0.0.0/8", "ssh", nil)}
+	rules := []set{rule("192.168.1.0/24", "ssh", nil), rule("192.168.1.0/28", "ssh", nil), rule("192.168.1.0/24", "printer", nil), rule("192.168.1.20", "ssh", nil), rule("172.16.0.0/12", "ssh", nil)}
 	guard := func(w *world) string {
 		w.os.mu.Lock()
 		defer w.os.mu.Unlock()
@@ -469,6 +470,46 @@ func TestLessProtectionThatIsInterrupted(t *testing.T) {
 	}
 }
 
+// What is tried needs no exit, so the record of the wish names none. The profile
+// is strict again after the start, and it finds its exit by itself.
+func TestTrialWithoutAnExitThatIsInterrupted(t *testing.T) {
+	for name, tried := range map[string]set{
+		"filters alone":    {"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter", "failureMode": "manual"},
+		"the home gateway": {"routingMode": "HOME_GATEWAY", "dnsPolicy": "gateway", "gatewayId": "g1", "failureMode": "manual", "allowedExitIds": []string{}, "preferredExitId": nil},
+	} {
+		for how, again := range map[string]func(w *world){
+			"the service is restarted": func(w *world) { w.restart() },
+			"the service was killed":   func(w *world) { w.crash() },
+			"the computer is started":  func(w *world) { w.reboot() },
+		} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				in(t, func(w *world) {
+					w.gateway()
+					a := w.app(ann)
+					x := a.addExit("Athens", athens)
+					a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+					a.addProfile("p1", set{"failureMode": "strict", "allowedExitIds": []string{x}, "preferredExitId": x})
+					a.wantOp(a.connect("p1"), "ok", "")
+					change := maps.Clone(tried)
+					change["revision"] = 1
+					pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", change)})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					w.refuse(noWay, "Prepare")
+					time.Sleep(10 * time.Second)
+					again(w)
+					a = w.app(ann)
+					time.Sleep(20 * time.Second)
+					if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" || a.mode("p1") != "strict" {
+						t.Errorf("after the start it says %s, applications reach %q, and the profile is %s", say(s), w.os.now(), a.mode("p1"))
+					}
+					w.refuse(nil)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+				})
+			})
+		}
+	}
+}
+
 // Another provider of names is tried and not confirmed. The one from before
 // comes back or nothing does.
 func TestProviderThatIsNotConfirmed(t *testing.T) {
@@ -676,6 +717,39 @@ func atHome(change set) set {
 		out[k] = v
 	}
 	return out
+}
+
+// The exit uses addresses from a private range, as most of them do. The local
+// network is reachable all the same, apart from that range: there the name server
+// of the exit has to answer and not a device in the house.
+func TestLocalNetworkBesideTheTunnel(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(atHome(set{"failureMode": mode}))
+			look := func(when string, open bool) {
+				t.Helper()
+				time.Sleep(10 * time.Second)
+				if a.within(time.Minute, "EXIT_ACTIVE"); slices.Contains(w.lan(), "192.168.0.0/16") != open || slices.Contains(w.lan(), "10.0.0.0/8") {
+					t.Errorf("%s, %s: the guard lets out %v", mode, when, w.lan())
+				}
+			}
+			a.wantOp(a.connect("p1"), "ok", "")
+			look("connected at home", true)
+			w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+			look("away", false)
+			w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+			look("home again", true)
+			w.restart()
+			a = w.app(ann)
+			look("the service started again", true)
+			// Whoever has a home in that range names the device.
+			pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("10.0.1.5", "any-lan", nil)})
+			a.wantOp(a.op(a.apply(pv)), "ok", "")
+			if look("with a rule", true); !slices.Contains(w.lan(), "10.0.1.5/32") {
+				t.Errorf("%s: the device is not among %v", mode, w.lan())
+			}
+		})
+	}
 }
 
 // What was open at home is closed on another network, also when nothing can be
