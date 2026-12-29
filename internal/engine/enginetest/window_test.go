@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 // request is something that the window sends. The names in it that start with a
@@ -105,9 +106,10 @@ func TestTheWindowConnectsThroughTheGateway(t *testing.T) {
 func TestWhatTheDemoHasToRefuseToo(t *testing.T) {
 	var f struct {
 		Cases []struct {
-			Name    string
-			After   []request
-			Refusal contracts.ApiError
+			Name     string
+			After    []request
+			ExitGone bool
+			Refusal  contracts.ApiError
 			request
 		}
 	}
@@ -115,10 +117,21 @@ func TestWhatTheDemoHasToRefuseToo(t *testing.T) {
 	for _, c := range f.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			in(t, func(w *world) {
+				if c.ExitGone {
+					w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified"}
+				}
 				w.gateway()
 				a, known := w.app(ann), names()
 				a.play(c.After, known)
 				synctest.Wait() // a service that has just started may still be busy with itself
+				if c.ExitGone {
+					w.os.set(func(o *fakeOS) { o.dead["192.0.2.10:51820"] = true })
+					w.os.emit(platform.EventTunnelLost)
+					// The profile is still named as the active one, and nothing can be paused.
+					if s := a.until("DEGRADED TUNNEL_LOST"); s.ActiveProfileID == nil {
+						t.Fatal("no profile is active")
+					}
+				}
 				got := a.try(c.Command, a.filled(c.request, known)).Error
 				if got == nil {
 					t.Fatal("it was accepted")

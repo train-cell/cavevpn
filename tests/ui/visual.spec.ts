@@ -44,6 +44,7 @@ for (const { theme, lang } of LOOKS) {
     const moments = {
       restart: { scene: "restart" },
       tampered: { scene: "tampered" },
+      unproven: { scene: "unproven" },
       quiet: { scene: "quiet" },
       "last-known": { scene: "last-known" },
       unreachable: { scene: "EXIT_ACTIVE", link: "unreachable" },

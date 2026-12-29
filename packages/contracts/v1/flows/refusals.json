@@ -1,5 +1,5 @@
 {
- "about": "What the service refuses, and with which words. Every case begins on a computer that has nothing but a gateway that it joined. The tests of the engine and those of the demo play the same file, so the demo cannot allow what the service does not.",
+ "about": "What the service refuses, and with which words. Every case begins on a computer that has nothing but a gateway that it joined. With exitGone the exit stops answering before the last request, on a system that cannot hold applications back. The tests of the engine and those of the demo play the same file, so the demo cannot allow what the service does not.",
  "cases": [
   {
    "name": "a connection with a profile that does not exist",
@@ -1451,6 +1451,62 @@
     "safeParams": {
      "reason": "ROUTE_HAS_NO_EXIT"
     }
+   }
+  },
+  {
+   "name": "a pause while the exit is gone and the service looks for it",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": "$exit"
+     },
+     "until": "EXIT_ACTIVE"
+    }
+   ],
+   "exitGone": true,
+   "command": "connection.pause",
+   "payload": {
+    "minutes": 5
+   },
+   "refusal": {
+    "reasonCode": "BUSY"
    }
   }
  ]
