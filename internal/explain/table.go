@@ -223,6 +223,7 @@ var table = []Entry{
 	{"SIGNING_KEY_MISSING", Updates, Text{"Αυτή η έκδοση δεν έχει κλειδί για ενημερώσεις, οπότε είναι κλειστές.", ""}, Text{"This build has no key for updates, so they are off.", ""}},
 	{"CONSENT_REQUIRED", Updates, Text{"Η αναζήτηση ενημερώσεων είναι κλειστή.", "Άνοιξέ την στις ρυθμίσεις."}, Text{"Looking for updates is turned off.", "Turn it on in the settings."}},
 	{"NOT_MANAGED_HERE", Updates, Text{"Αυτό το μέρος το ενημερώνει το σύστημα.", "Χρησιμοποίησε τον διαχειριστή πακέτων."}, Text{"The system updates this part.", "Use its package manager."}},
+	{"VERSION_UNKNOWN", Updates, Text{"Αυτή η υπηρεσία δεν ξέρει την έκδοσή της, οπότε δεν δέχεται ενημερώσεις.", "Εγκατάστησε μια κανονική έκδοση."}, Text{"This service does not know its version, so it takes no updates.", "Install a released version."}},
 	{"SOURCE_UNREACHABLE", Updates, Text{"Η πηγή των ενημερώσεων δεν απαντά.", "Δοκίμασε αργότερα."}, Text{"The source of the updates does not answer.", "Try later."}},
 	{"SIGNATURE_INVALID", Updates, Text{"Η ενημέρωση δεν είναι υπογεγραμμένη από το έργο. Δεν έγινε δεκτή.", ""}, Text{"The update is not signed by the project. It was refused.", ""}},
 	{"MANIFEST_INVALID", Updates, Text{"Η περιγραφή της ενημέρωσης δεν διαβάζεται. Δεν έγινε δεκτή.", ""}, Text{"The description of the update cannot be read. It was refused.", ""}},
