@@ -299,7 +299,7 @@ func (a *Adapter) Guard(_ context.Context, p platform.Plan, rec platform.Recorde
 	var old []netip.AddrPort
 	w := a.running()
 	if w != nil && p.Tunnel != nil {
-		if s, err := w.stats(); err == nil && s.endpoint.IsValid() && s.endpoint != p.Tunnel.Endpoint {
+		if s, err := w.stats(); err == nil && s.endpoint != p.Tunnel.Endpoint && a.lets(s.endpoint) {
 			old = append(old, s.endpoint) // the old tunnel works until the new one takes over
 		}
 	}
@@ -310,6 +310,16 @@ func (a *Adapter) Guard(_ context.Context, p platform.Plan, rec platform.Recorde
 		return fail(w.dropStaged())
 	}
 	return nil
+}
+
+// lets reports whether the guard that this process has set lets the tunnel go to
+// an exit. The link alone does not tell whose exit is on it: another program can
+// have put its own there, and the guard must not open for that one. After a start
+// nothing is known yet, and then the answer is no.
+func (a *Adapter) lets(exit netip.AddrPort) bool {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	return a.plan != nil && a.plan.Tunnel != nil && a.plan.Tunnel.Endpoint == exit || slices.Contains(a.old, exit)
 }
 
 const noteFile = "guard"
