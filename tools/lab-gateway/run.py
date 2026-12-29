@@ -1440,8 +1440,11 @@ def television(w: World) -> None:
     until(lambda: tv.address("web.example") == WEB4, "names for the TV", 20)
     check(tv.address("doubleclick.net") == "NXDOMAIN" and tv.sees() == "-", "the TV gets filtered names and no path through the gateway, as the profile says")
     check(other.run(network) == untouched, "routes and name servers of a machine at home that did not join stay as they are")
-    names = other.ok("nc -z -w2 10.83.10.2 53"), "status:" in other.run("dig +time=2 +tries=1 @10.83.10.2 web.example", check=False)
-    check(other.ok("nc -z -w2 10.83.10.2 22") and names == (False, False), f"it reaches the gateway and gets no names from it, over TCP or UDP: {names}")
+    reaches = lambda: other.ok("nc -z -w2 10.83.10.2 22")
+    asks = lambda m, server: (m.ok(f"nc -z -w2 {server} 53"), "status:" in m.run(f"dig +time=2 +tries=1 @{server} web.example", check=False))
+    check(reaches(), "a machine at home that did not join reaches the gateway")
+    joined, stranger = asks(tv.m, tv.invite["dns"][0]), asks(other, "10.83.10.2")
+    check(joined == (True, True) and stranger == (False, False) and reaches(), f"it gets no names from it over TCP or UDP, {stranger}, while the TV does, {joined}")
     w.tv = tv
 
 
