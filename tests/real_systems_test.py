@@ -133,6 +133,7 @@ class WhatWasSent(unittest.TestCase):
     def test_what_windows_says_it_dropped(self):
         names = windows.filter_names(STATE)
         self.assertEqual(names, {"70123": "cavevpn: guard_drops", "66": "Port Scanning Prevention Filter"})
+        self.assertEqual(windows.filter_names(STATE.replace("<description/>", "<description>&#x1;\x01</description>")), names, "signs that XML does not allow")
         self.assertEqual(windows.drops(EVENTS, names), [
             {"at": "2026-12-29T18:54:11.700Z", "protocol": "17", "to": "198.51.100.10:80", "filter": "cavevpn: guard_drops"},
             {"at": "x", "protocol": "6", "to": "2001:db8::1:443", "filter": "unknown filter 9"}])
@@ -268,7 +269,7 @@ class Phases(unittest.TestCase):
         self.assertIn(f'"{windows.DRIVER}"', code)
         self.assertIn(f'nameRules   = `{windows.NAMES.split(chr(92), 1)[1]}`', code)
         self.assertIn("CAFE00000001}", code)
-        for test in ("TestRealGuard", "TestRealNames", "TestRealLeave", "TestRealOpen"):
+        for test in ("TestRealGuard", "TestRealNoList", "TestRealNames", "TestRealLeave", "TestRealOpen"):
             self.assertIn(test, (TOOLS / "windows.py").read_text())
             self.assertIn(f"func {test}(t *testing.T)", code)
         xml = "<name>cavevpn: guard_drops</name><name>cavevpn boot: loopback</name><name>Cave VPN</name><name>Query User for cavevpn: x</name><name>WFP</name>"
@@ -559,7 +560,8 @@ class PretendedPC(windows.Computer):
     def real_guard(self):
         """What the test of the real filters does, in no time: open, closed for two seconds, open."""
         t = time.time()
-        (self.work / "filters-1.xml").write_text(STATE, encoding="utf-16")
+        (self.work / "wfp.xml").write_text(STATE, encoding="utf-16")
+        (self.work / "filters-1.json").write_text('{"70123": "cavevpn: guard_drops"}')
         packet = lambda at, *x: self.packets.append((at, frame(ip4("10.0.0.4", "198.51.100.10", 17, ports(9, 80) + b"\0\0\0\0" + b"".join(x)))))  # noqa: E731
         self.mark("open", t)
         self.packets.append((t + 0.1, frame(tcp(2))))
@@ -612,7 +614,7 @@ class PretendedPC(windows.Computer):
             if cmd[1] == "doctor":
                 return (1, "It is not running. Cave VPN stops traffic") if self.guard else (0, "Cave VPN does not stop any traffic.")
         elif tool == "netsh":
-            (self.work / "events.xml").write_text(EVENTS, encoding="utf-8")
+            (self.work / "events.xml").write_text(EVENTS.replace("70123", "66") if self.trouble == "another firewall stopped it" else EVENTS, encoding="utf-8")
         elif tool == "docker":
             return 0, "172.20.0.7"
         elif tool == "ask.exe":
@@ -667,7 +669,7 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertEqual((code, [*seen]), (0, [p[0] for p in windows.PHASES]))
         self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["connected", "strict_holds"])
         self.assertIn("1 packets without data", seen["guard"]["text"])
-        self.assertIn("1 datagrams were stopped and 1 left as they should; 1 times Windows names a filter of ours", seen["guard"]["text"])
+        self.assertIn("1 datagrams were stopped and 1 left as they should; for datagrams Windows names a filter of ours 1 times", seen["guard"]["text"])
         self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
 
     def test_with_the_driver(self):
@@ -682,7 +684,7 @@ class RehearsalOnWindows(unittest.TestCase):
 
     def test_no_trouble_is_overlooked(self):
         for trouble, where, text in (("Windows says sent, and it is true", "guard", "LEAK, it left"), ("a datagram gets lost", "guard", "it did not leave"),
-                                     ("closed for a moment", "guard", "proves too little"), ("the counter goes blind", "recover", "blind"),
+                                     ("closed for a moment", "guard", "proves too little"), ("another firewall stopped it", "guard", "names a filter of ours only 0 times"), ("the counter goes blind", "recover", "blind"),
                                      ("it never ends to look", "install", "still says RECOVERING")):
             with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
                 code, seen = self.play(trouble=trouble)

@@ -76,9 +76,8 @@ def items(xml):
 
 
 def filter_names(xml):
-    """Number and name of every filter in what "netsh wfp show state" writes."""
-    found = ((i.findtext("filterId"), i.findtext("displayData/name")) for i in items(xml))
-    return {n: name or "" for n, name in found if n}
+    """Number and name of every filter in what "netsh wfp show state" writes. That list can hold signs that no XML may have."""
+    return {n: name for name, n in re.findall(r"<filterKey>[^<]*</filterKey>(?:(?!<filterKey>).)*?<name>([^<]*)</name>(?:(?!<filterKey>).)*?<filterId>(\d+)</filterId>", xml, re.S)}
 
 
 def drops(xml, names):
@@ -287,9 +286,13 @@ class Computer:
     def dropped(self, seconds):
         """What Windows threw away in that time. The names come from the lists that the test kept while its filters were there."""
         file, names = self.work / "events.xml", {}
-        for f in (self.work / "wfp.xml", *sorted(self.work.glob("filters-*.xml"))):
-            if f.exists():
-                names |= filter_names(read_text(f.read_bytes()))
+        if (self.work / "wfp.xml").exists():
+            state = read_text((self.work / "wfp.xml").read_bytes())
+            names = filter_names(state)
+            at = max(state.find("<name>cavevpn"), 0)
+            self.report.keep("state-sample.txt", f"{len(names)} names were found\n" + state[max(at - 500, 0):at + 3000])
+        for f in sorted(self.work.glob("filters-*.json")):
+            names |= json.loads(f.read_text(encoding="utf-8"))
         self.sh("netsh", "wfp", "show", "netevents", f"file={file}", f"timewindow={int(seconds)}", ok=False, timeout=90)
         raw = read_text(file.read_bytes()) if file.exists() else ""
         out = drops(raw, names)
@@ -442,14 +445,21 @@ def guard(m):
     wrong += [f"it did not leave: {d['text']} (Windows said {d['said']})" for d in sent if d["want"] == "sent" and not d["left"]]
     if short or not closed or open_ == 0 or not sent:
         wrong.append(f"this proves too little: {len(closed)} times closed, too short: {short}, {open_} packets while it was open, {len(sent)} datagrams")
+    stopped = [d for d in sent if d["want"] == "blocked"]
+    named = sum(d["protocol"] == "17" and d["filter"].startswith("cavevpn: ") for d in dropped)
+    if named < len(stopped):
+        wrong.append(f"{len(stopped)} datagrams were stopped, and Windows names a filter of ours only {named} times")
     if r.returncode:
         wrong.append("the filters do not do what they should: " + " / ".join(x.strip() for x in re.findall(r"^\s+real_windows_test\.go:\d+: (.*)$", r.stdout, re.M)[-14:]))
+    r2 = m.real("TestRealNoList")  # after the list was read, because it may empty it
+    m.report.keep("no-list.txt", r2.stdout + r2.stderr)
+    if r2.returncode:
+        wrong.append("without a list of drops: " + " / ".join(x.strip() for x in re.findall(r"^\s+real_windows_test\.go:\d+: (.*)$", r2.stdout, re.M)[-6:]))
     check(not wrong, " // ".join(wrong))
     goodbye = sum(t["goodbye"] for _, t in closed)
     filters = re.search(r"\d+ filters now.*", r.stdout)
-    stopped = [d for d in sent if d["want"] == "blocked"]
     return (f"{len(closed)} times closed with 0 packets beside, {open_} while it was open; {len(stopped)} datagrams were stopped and {len(sent) - len(stopped)} left as they should; "
-            f"{sum(d['filter'].startswith('cavevpn') for d in dropped)} times Windows names a filter of ours for a drop; {filters[0] if filters else ''}; "
+            f"for datagrams Windows names a filter of ours {named} times; the check of the service found every hole, and does not believe another firewall; {filters[0] if filters else ''}; "
             f"{goodbye} packets without data that end older connections" + (" (they show the provider an address, nothing else)" if goodbye else ""))
 
 
