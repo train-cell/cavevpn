@@ -240,12 +240,62 @@ func TestSlowLookAtTheGuard(t *testing.T) {
 		})
 		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
 		w.os.emit(platform.EventTunnelLost)
-		time.Sleep(8 * time.Second) // the first check, the second look and the guard
-		for range 600 {
-			if s := a.snap(); s.State != "BLOCKED" {
+		blocked := 0
+		for range 700 {
+			switch s := a.snap(); s.State {
+			case "BLOCKED":
+				blocked++
+			case "EXIT_ACTIVE", "CHECKING":
+				if blocked == 0 {
+					break // the first check and the second look
+				}
+				fallthrough
+			default:
 				t.Fatalf("it says %s, and the block is %s", say(s), s.Checks.Block)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
+		if blocked < 600 {
+			t.Errorf("blocked for %d looks of 700", blocked)
+		}
 	})
+}
+
+// What was in the way is gone, and nothing else happens: no other network and
+// nobody who presses anything. It connects all the same.
+func TestItGoesOnByItself(t *testing.T) {
+	lock := func(w *world, state string) {
+		w.secrets.mu.Lock()
+		w.secrets.state = state
+		w.secrets.mu.Unlock()
+	}
+	for name, c := range map[string]struct{ spoil, mend func(w *world) }{
+		"no way to the exit":       {func(w *world) { w.refuse(noWay, "Prepare") }, func(w *world) { w.refuse(nil) }},
+		"the system refuses":       {func(w *world) { w.refuse(errors.New("some text"), "Prepare") }, func(w *world) { w.refuse(nil) }},
+		"the guard is refused":     {func(w *world) { w.refuse(errors.New("some text"), "Guard", "Hold") }, func(w *world) { w.refuse(nil) }},
+		"the keys are locked":      {func(w *world) { lock(w, "locked") }, func(w *world) { lock(w, "ready") }},
+		"the exit does not answer": {func(w *world) { w.os.set(func(o *fakeOS) { o.dead[athens] = true }) }, func(w *world) { w.os.set(func(o *fakeOS) { clear(o.dead) }) }},
+	} {
+		for how, connected := range map[string]bool{"signing in": false, "it was connected before": true} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				t.Parallel()
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": "strict", "autoConnect": alone(!connected, false)})
+					if connected {
+						a.wantOp(a.connect("p1"), "ok", "")
+					}
+					c.spoil(w)
+					w.reboot()
+					a = w.app(ann)
+					a.watch(true)
+					time.Sleep(20 * time.Minute)
+					if s := a.snap(); s.State == "EXIT_ACTIVE" || s.State == "OFF" {
+						t.Errorf("it says %s", say(s))
+					}
+					c.mend(w)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+				})
+			})
+		}
+	}
 }

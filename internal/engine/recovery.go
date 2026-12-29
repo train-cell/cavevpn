@@ -137,6 +137,7 @@ const secureLimit = 2 * time.Second // to read what a guard needs to know
 // gone says that the guard of the last run is not there, or may not be.
 func (e *Engine) secure(t target, gone bool) {
 	c := &e.co
+	c.made = false // not in this run, as far as anybody knows
 	if t.mode() == ModeFilters {
 		return // names only; nothing else was ever stopped
 	}
@@ -147,17 +148,20 @@ func (e *Engine) secure(t target, gone bool) {
 		c.last = &link{target: t, plan: platform.Plan{Strict: true, LAN: e.lan(t)}}
 		e.fasten(c.last.plan)
 	}
-	if gone && t.strict() {
-		bare()
-	}
 	ctx, done := e.begin(true)
 	defer done()
+	if gone && t.strict() {
+		// No tunnel is left that applications could be kept waiting for.
+		bare()
+		_ = e.proveBlock(ctx, c.last, *c.guard)
+		return
+	}
 	lctx, cancel := context.WithTimeout(ctx, secureLimit)
 	ls, f := e.links(lctx, t)
 	cancel()
 	switch {
-	case f == nil && (e.barred(ls[0]) != nil || gone && t.strict() && !ls[0].canHold):
-		bare() // also where no other guard would keep applications out of a tunnel
+	case f == nil && e.barred(ls[0]) != nil:
+		bare()
 	case f == nil:
 		// The guard an attempt begins with. If the tunnel still runs, a strict
 		// profile waits here until it has been checked again.
