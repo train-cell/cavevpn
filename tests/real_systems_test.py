@@ -700,8 +700,10 @@ class PretendedPC(windows.Computer):
         self.mark("closing", t - 0.01)
         self.mark("complete", t)
         self.mark("closed", t + 0.01)
-        self.packets += [(t + 0.51, way(1001)), (t + 0.54, way(1001, b"", 0x14))]  # the clock of the card is half a second ahead
-        if only_connections and self.trouble != "nothing ever leaves" or not only_connections and self.trouble == "an old connection goes on":
+        self.packets += [(t + 0.51, way(1001))]  # the clock of the card is half a second ahead
+        if only_connections and self.trouble != "nothing ever leaves" or self.trouble == "the filters let a goodbye out":
+            self.packets += [(t + 0.54, way(1001, b"", 0x14))]
+        if only_connections and self.trouble not in ("nothing ever leaves", "only goodbyes leave") or not only_connections and self.trouble == "an old connection goes on":
             self.packets += [(t + 0.53, way(1002)), (t + 0.535, way(1003, b"\0", 0x10))]
 
     def shell(self, text, ok=True, timeout=60):
@@ -819,8 +821,15 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertIn("1 datagrams were stopped and 1 left as they should; for datagrams Windows names a filter of ours 1 times", seen["guard"]["text"])
         self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
         self.assertIn("2 times closed under 80 or more connections to a peer of our own: 0 packets with data later than 20 ms after the filters were complete (0 of them only ask whether the peer is there), "
-                      "2 within them, 2 without data; without the filters for single packets 1 times: 2 later (1 only ask), 1 at once, 1 without data; "
+                      "2 within them, 0 without data; without the filters for single packets 1 times: 2 later (1 only ask), 1 at once, 1 without data; "
                       "while it was open, the counter saw {'vEthernet (nat)': 200}", seen["older"]["text"])
+
+    def test_packets_without_data_are_a_proof(self):
+        """They leave without the filters and not with them. What was not seen is said first."""
+        code, seen = self.play(trouble="only goodbyes leave")
+        self.assertEqual((code, seen["older"]["result"]), (0, "PASS"))
+        self.assertTrue(seen["older"]["text"].startswith("a packet with data was not reproduced, the packets without data are the proof: "))
+        self.assertIn("1 times: 0 later (0 only ask), 1 at once, 1 without data", seen["older"]["text"])
 
     def test_what_the_program_saw(self):
         some = [{"sent": 5, "ended": "ConnectionResetError 10054 at 12.345", "last": 12.0}, {"sent": 2, "ended": None, "last": None}]
@@ -840,6 +849,7 @@ class RehearsalOnWindows(unittest.TestCase):
         for trouble, where, text in (("Windows says sent, and it is true", "guard", "LEAK, it left"), ("a datagram gets lost", "guard", "it did not leave"),
                                      ("closed for a moment", "guard", "proves too little"), ("another firewall stopped it", "guard", "names a filter of ours only 0 times"), ("the counter goes blind", "recover", "blind"),
                                      ("an old connection goes on", "older", "LEAK: 2 times"), ("an old connection goes on", "older", "vEthernet (nat): idle: +0.03"),
+                                     ("the filters let a goodbye out", "older", "LEAK: the filters let packets"),
                                      ("nothing ever leaves", "older", "NOT PROVOKED: nothing left"), ("nobody was sending", "older", "NOT PROVOKED: the counter hardly saw"),
                                      ("too few connections", "older", "NOT PROVOKED: only 12 connections"), ("no containers here", "older", "NOT PROVOKED: there is no peer"),
                                      ("the peer sees nobody", "older", "NOT PROVOKED: while everything was open, the peer saw too little"),

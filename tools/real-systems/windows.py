@@ -737,16 +737,22 @@ def older(m):
     full, without = [r for r in rounds if r["way"] != "without"], [r for r in rounds if r["way"] == "without"]
     count = lambda some, key: sum(len(r[key]) for r in some)  # noqa: E731
     asked = lambda some: sum(common.KEPT in x for r in some for x in r["late"])  # noqa: E731
+    bare = lambda some: sum(r["without data"] for r in some)  # noqa: E731
     text = (f"{len(full)} times closed under {min(r['connections'] for r in rounds)} or more connections to a peer of our own: {count(full, 'late')} packets with data later than {ONTHEWAY * 1000:.0f} ms after the "
-            f"filters were complete ({asked(full)} of them only ask whether the peer is there), {count(full, 'at once')} within them, {sum(r['without data'] for r in full)} without data; "
+            f"filters were complete ({asked(full)} of them only ask whether the peer is there), {count(full, 'at once')} within them, {bare(full)} without data; "
             f"without the filters for single packets {len(without)} times: {count(without, 'late')} later ({asked(without)} only ask), {count(without, 'at once')} at once, "
-            f"{sum(r['without data'] for r in without)} without data; while it was open, the counter saw {open_['packets on the card']}")
+            f"{bare(without)} without data; while it was open, the counter saw {open_['packets on the card']}")
     check(count(full, "late") == 0, f"LEAK: {text}: {[x for r in full for x in r['late']][:8]}")
     weak = [r for r in rounds if r["sending before"] < r["busy"] or sum(r["packets in the second before"].values()) < 100 or not r["clock datagrams"] or re.search(r"[1-9]\d* event", r["lost by the counter"] or "")]
     if weak:
         raise NotProvoked(f"the counter hardly saw the connections before: {[{k: r[k] for k in ('way', 'sending before', 'packets in the second before', 'clock datagrams', 'lost by the counter')} for r in weak]}; {text}")
-    if not count(without, "late"):
+    if not count(without, "late") + bare(without):
         raise NotProvoked(f"nothing left without the filters for single packets either, so nobody knows what they are good for; {text}")
+    # Windows shows the filters every packet, with data or without. So those without data tell as well whether the filters
+    # work, but only when none of them is left. It stays open whether one with data would have come.
+    check(bare(full) == 0, f"LEAK: the filters let packets of older connections through: {text}")
+    if not count(without, "late"):
+        text = "a packet with data was not reproduced, the packets without data are the proof: " + text
     return f"{text}; {m.same_as(before, 40)} lines are the same as before"
 
 
