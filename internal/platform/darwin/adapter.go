@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -45,7 +46,8 @@ const (
 	reasonDNSNotManaged  = "DNS_NOT_MANAGED"
 	reasonDNSUnavailable = "DNS_UNAVAILABLE"
 	reasonGuardMissing   = "GUARD_MISSING"
-	reasonGuardTampered  = "GUARD_TAMPERED"
+	reasonGuardChanged   = "GUARD_CHANGED"
+	reasonGuardIneffect  = "GUARD_INEFFECTIVE"
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
 
@@ -181,7 +183,7 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 	tunnel, account := a.facts(ctx)
 	up := a.running() != nil
 	guarded := a.listing(ctx) != ""
-	return contracts.Capabilities{SchemaVersion: 1, Platform: "macos", Items: []contracts.CapabilitiesItemsItem{
+	return contracts.Capabilities{SchemaVersion: 1, Platform: "macos-" + arch(), Items: []contracts.CapabilitiesItemsItem{
 		a.capability("wireguard", tunnel, up, "tunnel"),
 		a.capability("firewall-guard", tunnel, guarded, "block"),
 		a.capability("hold-until-verified", append(slices.Clone(tunnel), account...), guarded, "block"),
@@ -193,6 +195,13 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 		a.capability("lan-exceptions", tunnel, guarded, ""),
 		a.capability("traffic-counters", tunnel, up, ""),
 	}}
+}
+
+func arch() string {
+	if runtime.GOARCH == "amd64" {
+		return "x64"
+	}
+	return runtime.GOARCH
 }
 
 func (a *Adapter) capability(name string, miss []string, configured bool, check string) contracts.CapabilitiesItemsItem {
