@@ -22,7 +22,7 @@ func (e *Engine) register() {
 	e.readers = map[string]reader{
 		"operations.get": e.operationsGet, "profiles.list": e.profilesList, "exits.list": e.exitsList, "networks.list": e.networksList,
 		"filters.list": e.filtersList, "exceptions.list": e.exceptionsList, "personalRules.list": e.personalRulesList,
-		"policy.preview": e.policyPreview, "dns.explain": e.dnsExplain, "service.status": e.serviceStatus,
+		"policy.preview": e.policyPreview, "dns.explain": e.dnsExplain, "service.status": e.serviceStatus, "speed.results": e.speedResults,
 	}
 	e.mutations = map[string]mutation{
 		"favorites.set": e.favoritesSet, "preferences.patch": e.preferencesPatch,
@@ -35,8 +35,17 @@ func (e *Engine) register() {
 		"connection.connect": e.connectionConnect, "connection.switch": e.connectionSwitch, "connection.cancel": e.connectionCancel,
 		"connection.disconnect": e.connectionDisconnect, "connection.pause": e.connectionPause, "connection.resume": e.connectionResume,
 		"policy.apply": e.policyApply, "policy.confirm": e.policyConfirm, "policy.rollback": e.policyRollback,
+		"speed.run": notYet, "speed.cancel": notYet,
 		"health.run": e.healthRun, "advice.ask": e.adviceAsk, "recovery.restore": e.recoveryRestore,
 	}
+}
+
+// notYet answers commands that the contract has and this version does not.
+func notYet(*call) (*change, *agentapi.Error) { return nil, refuse("NOT_IMPLEMENTED") }
+
+// speedResults is empty, because nothing measures yet.
+func (e *Engine) speedResults(*call) (any, *agentapi.Error) {
+	return contracts.SpeedResultsResponse{Results: []contracts.SpeedResult{}}, nil
 }
 
 // These answers come from the system and may take a moment.

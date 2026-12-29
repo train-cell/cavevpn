@@ -337,6 +337,12 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `MODEL_TOO_SLOW` | Το μοντέλο άργησε πάρα πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο. | The model took too long. Try again, or choose a smaller model. |
 | `MODEL_ANSWER_UNUSABLE` | Η απάντηση του μοντέλου δεν ταιριάζει με όσα ισχύουν, οπότε δεν εμφανίζεται. | The answer of the model does not fit the facts, so it is not shown. |
 | `NOTHING_TO_MEASURE` | Δεν υπάρχει έξοδος για μέτρηση. | There is no exit to measure. |
+| `SPEED_NO_SERVER` | Δεν έχεις διαλέξει server για το τεστ ταχύτητας. Διάλεξε έναν πρώτα. | You have not chosen a server for the speed test. Choose one first. |
+| `SPEED_NOT_NOW` | Η ταχύτητα μετριέται μόνο όταν το VPN είναι συνδεδεμένο ή κλειστό. Συνδέσου ή αποσυνδέσου πρώτα. | Speed is measured only while the VPN is connected or switched off. Connect or disconnect first. |
+| `SPEED_SERVER_FAILED` | Ο server του τεστ ταχύτητας δεν απάντησε όπως πρέπει. Δοκίμασε ξανά ή διάλεξε άλλον server. | The server of the speed test did not answer as it should. Try again, or choose another server. |
+| `SPEED_SERVER_BUSY` | Ο server του τεστ ταχύτητας δεν δέχεται άλλα αιτήματα προς το παρόν. Περίμενε λίγα λεπτά ή διάλεξε άλλον server. | The server of the speed test takes no more requests for now. Wait a few minutes, or choose another server. |
+| `SPEED_WAY_CHANGED` | Η σύνδεση ή το δίκτυο άλλαξε στη διάρκεια του τεστ, οπότε δεν υπάρχει αποτέλεσμα. Ξεκίνα το τεστ ξανά. | The connection or the network changed during the test, so there is no result. Start the test again. |
+| `SPEED_LIMIT` | Το τεστ χρησιμοποίησε όσα δεδομένα επιτρέπεται πριν μετρηθούν αρκετά. Αυτό συμβαίνει σε πολύ γρήγορες γραμμές. | The test used all the data it may use before enough was measured. This happens on very fast lines. |
 | `ALREADY_THERE` | Υπάρχει ήδη. | It is there already. |
 | `TOO_MANY` | Οι κανόνες είναι πάρα πολλοί. Αφαίρεσε κάποιους. | There are too many rules. Remove some. |
 | `STILL_THERE` | Κάτι δικό μας έμεινε στο σύστημα. Δοκίμασε ξανά ή τρέξε την ανάκτηση. | Something of ours is still on the system. Try again, or run recovery. |

@@ -387,6 +387,9 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	if json.Unmarshal(c.raw, &n) != nil {
 		return nil, refuse("INVALID_REQUEST")
 	}
+	if n.SpeedServer != nil {
+		return nil, refuse("NOT_IMPLEMENTED")
+	}
 	if n.ExitIPVerifierURL != nil && !verify.ValidURL(*n.ExitIPVerifierURL) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "exitIpVerifierUrl"})
 	}

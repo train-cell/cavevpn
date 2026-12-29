@@ -30,7 +30,8 @@
         "gateway-enroll",
         "update-install",
         "recovery-restore",
-        "exit-measure"
+        "exit-measure",
+        "speed-test"
       ]
     },
     "stage": {
