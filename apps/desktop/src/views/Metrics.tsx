@@ -8,7 +8,7 @@ import { formatAge, formatClock, formatDateTime, formatMs, formatNumber, formatR
 import { texts } from "../lib/text";
 import { TrafficChart } from "../metrics/TrafficChart";
 import { trafficOf } from "../metrics/series";
-import { FailureOf, Group, Problem } from "./parts";
+import { NO_SERVICE, FailureOf, Group, Problem } from "./parts";
 
 const T = texts({
   window: ["Περίοδος", "Period"],
@@ -159,7 +159,7 @@ export default function Metrics(): ReactElement {
         <Segmented<Window> label={t("window")} name="window" value={span} onChange={setSpan} choices={(["session", "24h", "7d"] as const).map((value) => ({ value, label: t(value) }))} />
         {shown?.lastSampleAt ? <p className="cv-muted cv-num">{t("last", { age: formatAge(shown.lastSampleAt, now, lang) })}</p> : null}
       </div>
-      {!ready ? <Problem code="AGENT_UNREACHABLE" onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem code={failure.reasonCode} onRetry={() => void load()} /> : null}
+      {!ready ? <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
       {shown ? <Shown summary={shown} /> : ready && !failure ? <Skeleton label={t("loading")} /> : null}
       <Storage enabled={history} />
     </>
