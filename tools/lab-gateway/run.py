@@ -26,7 +26,7 @@ import traceback
 from collections.abc import Iterator
 
 import player
-from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
+from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, refusals, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -94,7 +94,9 @@ class Client:
     def connect(self, endpoint: str, server: str, addresses: list[str], dns: list[str], mtu: int = 1420) -> None:
         self.dns = dns
         v4 = any("." in a for a in addresses)
-        self.m.run(f"""ip link del wg0 2>/dev/null; ip link add wg0 mtu {mtu} type wireguard; echo {self.private} > /run/key; wg set wg0 private-key /run/key peer {server} endpoint {endpoint} allowed-ips 0.0.0.0/0,::/0 persistent-keepalive 5; rm /run/key
+        # Nobody would hear a failure of the first line otherwise. The test would
+        # wait for a handshake and blame the gateway.
+        self.m.run(f"""ip link del wg0 2>/dev/null; ip link add wg0 mtu {mtu} type wireguard && echo {self.private} | wg set wg0 private-key /dev/stdin peer {server} endpoint {endpoint} allowed-ips 0.0.0.0/0,::/0 persistent-keepalive 5 || exit 1
 {'; '.join(f'ip addr add {a} dev wg0' + (' nodad' if ':' in a else '') for a in addresses)}; ip link set wg0 up
 {'ip route replace default dev wg0;' if v4 else ''} ip -6 route replace default dev wg0; printf 'nameserver %s\\noptions timeout:2 attempts:1\\n' {dns[0]} > /etc/resolv.conf""")
 
@@ -2145,6 +2147,11 @@ def main() -> int:
             print("   FAIL", str(e)[:3000], flush=True)
             if not isinstance(e, Failed):
                 traceback.print_exc()
+            try:
+                for what in refusals(lab.gw, time.monotonic() - t)[-10:]:
+                    print("   refused by AppArmor:", what[:300], flush=True)
+            except (Failed, ValueError, subprocess.TimeoutExpired) as e2:
+                print(f"   what AppArmor refused is unknown: {e2}", flush=True)
             if o.out:
                 try:
                     keep_logs(pathlib.Path(o.out).with_suffix("").with_name(f"{pathlib.Path(o.out).stem}-{name}"), time.monotonic() - t)

@@ -288,6 +288,27 @@ printf 'Port {port}\\nPasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/lab
 systemctl enable -q ssh.service; systemctl restart ssh.service""")
 
 
+def free_tools(m: Machine) -> None:
+    """The kernel applies the AppArmor rules of the computer that runs the lab to
+    programs in here as well. A tool that is held by them fails somewhere in the
+    middle, or sees nothing where there is something."""
+    held = m.run("""me=$(cat /proc/self/attr/current 2>/dev/null)
+look() { p=$1; shift; "$@" < /run/lab-wait > /dev/null 2>&1 & sleep 0.3; is=$(cat /proc/$!/attr/current 2>/dev/null); [ "$is" = "$me" ] || echo "$p ($is)"; kill $! 2>/dev/null; }
+mkfifo /run/lab-wait; sleep 5 > /run/lab-wait & w=$!
+look wg wg pubkey; look dig dig +time=3 +tries=1 @127.0.0.99 -f -; look nc nc -l -p 9; look tcpdump tcpdump -i lo
+kill $w; rm /run/lab-wait""").split("\n")
+    held = [x for x in held if x]
+    if held:
+        raise Failed(f"this computer applies its own AppArmor rules to the tools of the lab, so nothing they say counts: {', '.join(held)}")
+
+
+def refusals(m: Machine, seconds: float) -> list[str]:
+    """What AppArmor refused in the last seconds, on the whole computer."""
+    up = float(m.run("cut -d' ' -f1 /proc/uptime"))
+    found = re.findall(r"^\[\s*([\d.]+)\] .*?(apparmor=\"DENIED\".*)$", m.run("dmesg 2>/dev/null; true"), re.M)
+    return [what for at, what in found if float(at) > up - seconds]
+
+
 class Lab:
     def __init__(self) -> None:
         for n in MACHINES:
@@ -301,6 +322,7 @@ class Lab:
             docker("network", "create", "--internal", "--ipv6", "--subnet", f"10.83.{n}.0/24", "--gateway", f"10.83.{n}.254", "--subnet", f"fd83:{n}::/64", "--gateway", f"fd83:{n}::fe", PREFIX + net)
         for name, places in MACHINES.items():
             start(name, places, BOOT.get(name, ""))
+        free_tools(self.admin)
         self.internet.write("/lab/internet.py", (HERE / "internet.py").read_text(), "755")
         self.internet.run("systemd-run -q --unit=lab-internet python3 /lab/internet.py")
         for _ in range(100):
