@@ -360,7 +360,7 @@ export class DemoAgent implements Bridge {
   }
 
   private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {
-    this.push({ state: "DISCONNECTING", operation, generation: operation.generation });
+    this.push({ state: "DISCONNECTING", operation, generation: operation.generation, requestedProfileId: null, requestedExitId: null });
     this.play([() => this.push({ ...demoSnapshot(), ...change, operation: this.over(operation), generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
     return { operationId: operation.operationId, operation };
   }

@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
-import type { Operation } from "@cavevpn/contracts";
+import type { Exit, Operation } from "@cavevpn/contracts";
 import { Alert, Button, Menu, errorText, lackText, reasonText, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
@@ -58,6 +58,7 @@ const T = texts({
   recoveringStrict: ["Η αυστηρή προστασία κρατά το Internet κλειστό. Ελέγχω ότι ο αποκλεισμός ισχύει ακόμη, το πολύ για 10 δευτερόλεπτα. Μπορείς να αποσυνδεθείς και τώρα.", "Strict protection keeps the Internet closed. I am checking that the block still holds, for 10 seconds at most. You can also disconnect now."],
   recoveringOpen: ["Ελέγχω τι έμεινε από την προηγούμενη σύνδεση. Μέχρι τότε δεν ξέρω αν υπάρχει προστασία.", "I am checking what is left of the last connection. Until then I do not know whether you are protected."],
   explain: ["Εξήγησέ το", "Explain this"],
+  to: ["Προς: {exit}", "To: {exit}"],
   slow: ["Αργεί περισσότερο από το συνηθισμένο", "This takes longer than usual"],
   slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
   blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
@@ -100,8 +101,8 @@ export function ConnectionPanel(): ReactElement {
   const linking = usePending("link");
   const busy = panel.main.action === "cancel" ? cancelling : panel.main.action === "retry-link" ? linking : pending;
 
-  // One more action fits beside the main one. Two names of exits, a running step or the long word for "continue" leave no room for it.
-  const below = panel.others.length > 1 || (["change", "paused", "moving"].includes(panel.kind) && panel.others.length > 0);
+  // One more action fits beside the main one. Two names of exits, a running step, the long word for "continue" or the advice for the first exit leave no room for it.
+  const below = panel.others.length > 1 || (["change", "paused", "moving", "empty"].includes(panel.kind) && panel.others.length > 0);
   const other = (action: ActionId): ReactElement => (
     <Button key={action} variant="quiet" className="panel__other" disabled={pending} onClick={() => void perform(app, action, panel)}>
       {action === "enable-filters" ? t("localFilters") : actionLabel(action, lang)}
@@ -206,7 +207,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
       <span className="panel__sub">{sub ?? "\u00a0"}</span>
     </div>
   );
-  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} />;
+  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} target={panel.target} />;
   if (panel.kind === "change") {
     return (
       <dl className="panel__change" data-testid="change">
@@ -238,18 +239,19 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
 }
 
 /** The real step and the real time. There is no percentage, because nobody can compute one. */
-function Progress({ operation }: { operation: Operation }): ReactElement {
+function Progress({ operation, target }: { operation: Operation; target: Exit | null }): ReactElement {
+  const t = useText(T);
   const lang = useLang();
   useTicker(true);
   return (
-    <div className="panel__place" role="status">
+    <div className="panel__place" role="status" aria-atomic="false">
       <span className="panel__label cv-num" aria-hidden="true">
         <Clock size={12} aria-hidden="true" /> {formatDuration(clock().now() - Date.parse(operation.startedAt))}
       </span>
       <span className="panel__name" data-testid="stage">
         <span>{stageName(operation.stage, lang)}</span>
       </span>
-      <span className="panel__sub">{"\u00a0"}</span>
+      <span className="panel__sub">{target ? t("to", { exit: target.label }) : "\u00a0"}</span>
     </div>
   );
 }

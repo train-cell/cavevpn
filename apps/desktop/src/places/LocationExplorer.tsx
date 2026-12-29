@@ -17,7 +17,7 @@ import { buildSections, isUsable, rowTarget, type Row, type Section } from "./se
 
 const T = texts({
   search: ["Αναζήτηση", "Search"],
-  placeholder: ["Χώρα, πόλη ή όνομα εξόδου", "Country, city or exit name"],
+  placeholder: ["Χώρα, πόλη ή έξοδος", "Country, city or exit"],
   clear: ["Καθαρισμός αναζήτησης", "Clear the search"],
   filter: ["Φίλτρο λίστας", "List filter"],
   all: ["Όλες", "All"],
