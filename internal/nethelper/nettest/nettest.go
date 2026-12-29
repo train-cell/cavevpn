@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -307,8 +308,14 @@ func Start(dir string, k *Kernel) (*Helper, error) {
 }
 
 // StartFor runs it for one test.
+//
+// It skips the test on Windows. The helper runs only on Linux: it answers on a
+// Unix socket that knows who asks, and it needs folders that can be synced.
 func StartFor(t testing.TB) *Helper {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway and its helper run only on Linux")
+	}
 	h, err := Start(t.TempDir(), NewKernel())
 	if err != nil {
 		t.Fatal(err)
