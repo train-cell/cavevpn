@@ -1,0 +1,90 @@
+{
+  "about": "The same for somebody who wants filters only and has to choose first who answers what is not blocked.",
+  "requests": [
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "vpn",
+          "displayName": "VPN",
+          "routingMode": "DIRECT",
+          "dnsPolicy": "tunnel",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null
+        }
+      }
+    },
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "local-filters",
+          "displayName": "Local filters",
+          "routingMode": "LOCAL_FILTER",
+          "dnsPolicy": "local-filter",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null
+        }
+      }
+    },
+    {
+      "command": "policy.preview",
+      "payload": {
+        "kind": "resolver",
+        "resolverId": "$provider"
+      }
+    },
+    {
+      "command": "policy.apply",
+      "payload": {
+        "changeId": "$change",
+        "draftHash": "$hash"
+      }
+    },
+    {
+      "command": "connection.connect",
+      "payload": {
+        "profileId": "local-filters",
+        "exitId": null
+      },
+      "until": "LOCAL_FILTERS"
+    },
+    {
+      "command": "preferences.patch",
+      "payload": {
+        "onboardingDone": true
+      }
+    },
+    {
+      "command": "connection.disconnect",
+      "payload": {
+        "keepFilters": false
+      },
+      "until": "OFF"
+    }
+  ]
+}

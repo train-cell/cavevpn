@@ -466,8 +466,8 @@
         "E02"
       ],
       "proof": [
-        "tests/ui/pages.spec.ts::goes through four steps, turns on only what the person presses, and is offered once",
-        "tests/ui/pages.spec.ts::can be left at every step without turning anything on",
+        "tests/ui/first.spec.ts::a WireGuard file connects from the guide, with exactly what the real service accepts",
+        "tests/ui/first.spec.ts::can be left at every step without turning anything on, and is offered once",
         "tests/ui/pages.spec.ts::offers neither strict nor combined protection, and says why"
       ]
     },

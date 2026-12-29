@@ -164,7 +164,11 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
   const others: ActionId[] = filtersOn ? ["disable-filters"] : [];
   // An unread list is not an empty one.
   if (agent.exits.data === null) return { ...base, main: { action: "connect", enabled: false }, others };
-  if (exits.length === 0) return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : ["enable-filters"] };
+  if (exits.length === 0) {
+    // Where filters cannot run there is no profile for them, and the button would lead nowhere.
+    const canFilter = agent.profiles.data?.some((p) => !usesTunnel(p)) ?? false;
+    return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : canFilter ? ["enable-filters"] : [] };
+  }
   if (!profile || !chosen) return { ...base, kind: "choose", main: { action: "choose-exit", enabled: true }, others };
   const unverified = profile.blockWithoutExitIp === true && chosen.exitIpStatus === "not-configured";
   return { ...base, main: { action: unverified ? "connect-unverified" : "connect", enabled: fits }, others };

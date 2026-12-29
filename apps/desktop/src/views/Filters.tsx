@@ -23,6 +23,7 @@ const T = texts({
   noProvider: ["Δεν έχει επιλεγεί", "Not chosen"],
   policy: ["Πολιτική απορρήτου: {url}", "Privacy policy: {url}"],
   change: ["Αλλαγή παρόχου", "Change provider"],
+  use: ["Χρήση αυτού του παρόχου", "Use this provider"],
   categories: ["Κατηγορίες", "Categories"],
   categoriesText: ["Τα φίλτρα δουλεύουν με ονόματα domain. Δεν βλέπουν το περιεχόμενο των σελίδων και δεν μπλοκάρουν διαφημίσεις που έρχονται από το ίδιο domain με το περιεχόμενο.", "Filters work with domain names. They do not see the content of pages, and they cannot block ads that come from the same domain as the content."],
   ads: ["Διαφημίσεις", "Ads"],
@@ -110,7 +111,7 @@ const CATEGORIES = ["ads", "trackers", "phishing", "malware"] as const;
 const hasList = (category: FilterCategory): boolean => category.listState === "bundled" || category.listState === "downloaded";
 
 /** Without the program that answers, every switch on this page would promise something that cannot happen. */
-function NobodyAnswers(): ReactElement | null {
+export function NobodyAnswers(): ReactElement | null {
   const app = useApp();
   const t = useText(T);
   const lang = useLang();
@@ -153,7 +154,8 @@ export default function Filters(): ReactElement {
   );
 }
 
-function Answers({ filters }: { filters: FilterData }): ReactElement {
+/** Who answers the names that no list blocks. Local filters cannot run before the person has chosen. */
+export function Answers({ filters }: { filters: FilterData }): ReactElement {
   const t = useText(T);
   const ready = useReady();
   const change = usePolicyChange("resolver");
@@ -176,7 +178,7 @@ function Answers({ filters }: { filters: FilterData }): ReactElement {
         {chosen !== null && chosen !== filters.resolverId ? (
           <div className="row">
             <Button variant="primary" pending={change.checking ? t("asking") : null} onClick={() => void change.check({ kind: "resolver", resolverId: chosen })}>
-              {t("change")}
+              {t(filters.resolverId === null ? "use" : "change")}
             </Button>
             <Button onClick={() => setChosen(null)}>{t("cancel")}</Button>
           </div>

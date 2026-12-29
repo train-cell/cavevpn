@@ -9,6 +9,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
 - The title bar has the colour of the window, and both follow the chosen look, also when the computer changes between light and dark.
 - A new interface in Greek and English, in dark, light and high contrast colours. The main window says in words and signs what is protected right now, and it shows nothing green that the service has not confirmed. When the service does not answer, it says that it cannot confirm the protection.
+- "New profile" begins from safe values: no automatic connection, and the local network stays closed.
 - Connecting to the last or preferred exit takes one press from the start of the app. Choosing another exit first shows both, the active one and the chosen one.
 - A globe with 250 countries and territories and 5,508 cities that works without the Internet, with a flat map and a list that offer the same. Places are found in Greek and English, with or without accents. It draws only when something changes.
 - Pages come in softly, and the topics of the help open with an arrow of their own. Both stop with reduced motion.
@@ -106,6 +107,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- After a new installation the app can connect. It makes the first profiles itself, "VPN" and, where filters can run, "Local filters". Before, there was none and no way to make one, so nobody without a profile from elsewhere could connect at all.
+- The guide and the map ask who answers DNS queries before they turn filters on. Before, the button ended in a refusal, and the guide had no way to choose.
+- An exit without DNS is described as what it is. The app said that the local filters would answer in its place, which happens only with a profile that asks for them. The notice now leads to the profile.
 - The filter lists that come with the app say what they are: small lists collected for this project, and test entries for phishing and malware that protect from nothing. Before, they named other projects as their source. The entries are the same.
 - The guides now lead from the source code to an installed app and to a working exit server. They name the commands, the tools and the folder of the packages, and a page for testers covers macOS and Windows. They no longer say that a home gateway can be reached from outside, that filters without a VPN work on macOS and Windows, or that every key is stored encrypted.
 - In Greek, the help opens the Greek guides for a gateway and an exit.

@@ -6,7 +6,7 @@ import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
-import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -18,6 +18,8 @@ export interface DemoOptions {
   exits: Exit[] | null;
   gateway: "none" | "pending" | "active";
   onboarding: boolean;
+  /** Just installed: nothing is there that a person has to make first. */
+  fresh: boolean;
   history: boolean;
   /** History from before, while storing is off. */
   stored: boolean;
@@ -42,6 +44,10 @@ export interface DemoOptions {
   model: "off" | "answers" | "slow" | "unusable" | "unreachable";
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
+
+/** A refusal as the service words it: the code and what may be shown about it. */
+const refusal = (reasonCode: ApiError["reasonCode"], safeParams?: NonNullable<ApiError["safeParams"]>, nextAction: ApiError["nextAction"] = null): AgentError =>
+  new AgentError({ ...apiError(reasonCode, false), nextAction, ...(safeParams ? { safeParams } : {}) });
 
 const onOff = (on: boolean): string => (on ? "on" : "off");
 
@@ -101,9 +107,14 @@ export class DemoAgent implements Bridge {
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
     this.updates = demoUpdates(options.updates);
+    if (options.fresh) {
+      this.exits = options.exits ?? [];
+      [this.profiles, this.exceptions, this.personal] = [[], [], []];
+      this.filters = freshFilters();
+    }
     if (options.managed) this.profiles = [...this.profiles, managedProfile()];
-    this.rules = demoRules(options.moved);
-    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
+    this.rules = demoRules(options.moved).filter((rule) => rule.builtin || !options.fresh);
+    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null } : {}) };
     this.stored = options.history || options.stored;
     this.binding =
       options.gateway === "none"
@@ -327,6 +338,8 @@ export class DemoAgent implements Bridge {
     this.checkLimit(profile);
     const missing = profile.routingMode === "LOCAL_FILTER" ? [] : target ? mismatches(target, profile, this.clock.now()) : ["no-exit"];
     if (missing.length) throw new AgentError({ ...apiError("NO_SAFE_EXIT", false), safeParams: { missing } });
+    const local = profile.dnsPolicy === "local-filter";
+    if (local && this.filters.resolverId === null) throw refusal("PROFILE_UNSUPPORTED", { missing: ["dns-provider"] }, "resolver.setUpstream");
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
     if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
@@ -461,10 +474,13 @@ export class DemoAgent implements Bridge {
     },
     "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: false }, { networkId: "net-2", label: null, kind: "wifi", current: true }] }),
     "profiles.save": ({ profile }) => {
-      if (this.profiles.find((p) => p.profileId === profile.profileId)?.managed) throw new AgentError(apiError("POLICY_MANAGED", false));
+      const old = this.profiles.find((p) => p.profileId === profile.profileId);
+      if (old?.managed) throw refusal("POLICY_MANAGED");
       this.checkLimit(profile);
+      if (old && old.revision !== profile.revision) throw refusal("STALE_REVISION", { revision: old.revision });
       const saved = { ...profile, revision: profile.revision + 1 };
-      this.profiles = this.profiles.map((p) => (p.profileId === saved.profileId ? saved : p));
+      this.profiles = old ? this.profiles.map((p) => (p === old ? saved : p)) : [...this.profiles, saved];
+      this.emit("profiles.changed", {});
       return saved;
     },
     "profiles.clone": ({ profileId, displayName }) => {

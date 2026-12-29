@@ -1,7 +1,7 @@
 import { useRef, type ReactElement } from "react";
 import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
-import type { Exit, Operation } from "@cavevpn/contracts";
+import type { ApiError, Exit, Operation } from "@cavevpn/contracts";
 import { Alert, Button, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
@@ -12,6 +12,7 @@ import { confirmHint, mismatchText } from "../places/exitText";
 import { lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
+import { FIRST_PROFILES } from "../state/firstProfiles";
 import type { ActionId, Panel } from "../state/panel";
 import { missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
@@ -75,6 +76,8 @@ const T = texts({
   pausedText: ["Μπορείς να τη συνεχίσεις νωρίτερα.", "You can continue it earlier."],
   elapsed: ["{time}", "{time}"],
   close: ["Κλείσιμο μηνύματος", "Dismiss"],
+  openFilters: ["Άνοιγμα φίλτρων", "Open Filters"],
+  again: ["Δοκιμή ξανά", "Try again"],
 });
 
 /** Reasons that mean "the server did not answer". */
@@ -85,6 +88,12 @@ const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
+
+/** The person has not chosen yet who answers what the filters let through. */
+const lacksProvider = ({ safeParams }: Pick<ApiError, "safeParams">): boolean => {
+  const missing = safeParams?.["missing"];
+  return Array.isArray(missing) && missing.includes("dns-provider");
+};
 
 const waitText = (action: ActionId): "cancelling" | "sending" => (action === "cancel" ? "cancelling" : "sending");
 
@@ -263,6 +272,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const t = useText(T);
   const lang = useLang();
   const failure = useFailure(CONNECTION);
+  const noProfile = useFailure(FIRST_PROFILES);
   const snapshot = useAgent((s) => s.snapshot);
   const denied = useAgent((s) => s.link === "denied");
   const { operation } = panel;
@@ -282,6 +292,16 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
         actions={
           <>
             {limit ? <OpenProfile panel={panel} /> : null}
+            {lacksProvider(failure) ? (
+              <Button
+                onClick={() => {
+                  app.actions.forget(CONNECTION);
+                  go(app, "filters");
+                }}
+              >
+                {t("openFilters")}
+              </Button>
+            ) : null}
             <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
               {t("close")}
             </Button>
@@ -289,6 +309,15 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
         }
       >
         {silent(failure.reasonCode) ?? text.next}
+      </Alert>
+    );
+  }
+  // Nothing connects without a profile, so this comes before what the panel says about exits.
+  if (noProfile) {
+    const text = errorText(noProfile, lang);
+    return (
+      <Alert tone="bad" live="alert" title={text.title} actions={<Button onClick={() => app.actions.forget(FIRST_PROFILES)}>{t("again")}</Button>}>
+        {text.next}
       </Alert>
     );
   }
@@ -375,7 +404,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   }
   if (panel.mismatches[0] && !panel.main.enabled) {
     return (
-      <Alert tone="wait" title={t("cannot")}>
+      <Alert tone="wait" title={t("cannot")} actions={panel.mismatches.includes("no-dns") ? <OpenProfile panel={panel} /> : undefined}>
         {panel.mismatches.map((code) => mismatchText(code, lang)).join(" ")}
       </Alert>
     );
