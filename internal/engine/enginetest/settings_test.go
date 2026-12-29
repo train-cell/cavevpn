@@ -284,7 +284,13 @@ func TestImportLeavesNoSecretsBehind(t *testing.T) {
 func TestDraftsExpire(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
-		d := a.ask("exits.inspect", set{"format": "wireguard", "content": wg(berlin, "")})
+		file, keys := wg(berlin, ""), w.secrets.len()
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": file})
+		// Whoever looks at a file and leaves it at that leaves no trace.
+		if n := len(a.ask("exits.list", set{})["items"].([]any)); n != 1 || w.secrets.len() != keys {
+			t.Errorf("%d exits and %d keys after a look at a file", n, w.secrets.len())
+		}
+		w.nowhere(strings.Fields(strings.SplitAfter(file, "PrivateKey = ")[1])[0], berlin)
 		time.Sleep(11 * time.Minute)
 		a.refused("exits.save", set{"handle": d["handle"], "label": "x", "locationId": nil, "locationKind": "unknown", "costNote": nil}, "NOT_FOUND", "DRAFT_EXPIRED")
 	})
@@ -552,6 +558,66 @@ func TestResolverTroubleIsTold(t *testing.T) {
 
 // The port is taken before anything on the system changes, so a connection that
 // works is not touched when another program has it.
+// While the agent goes on trying, the exact reason stands next to the general one.
+func TestReasonOfTheProviderIsKeptWhileTrying(t *testing.T) {
+	for err, want := range map[error]string{
+		resolver.ErrValidation: "DNSSEC_FAILED", resolver.ErrUnreachable: "DNS_PROVIDER_UNREACHABLE",
+	} {
+		for _, change := range []set{{"routingMode": "LOCAL_FILTER"}, {"failureMode": "strict"}} {
+			in(t, func(w *world) {
+				change["dnsPolicy"] = "local-filter"
+				a, _ := w.ready(change)
+				a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+				w.dns.set(func(d *fakeDNS) { d.checkErr = err })
+				a.ask("connection.connect", set{"profileId": "p1"})
+				a.until("CONNECTING DNS_UNAVAILABLE")
+				got := ""
+				for _, e := range a.snap().Evidence {
+					if e.Check == "dns" && e.ReasonCode != nil {
+						got = e.Status + " " + *e.ReasonCode
+					}
+				}
+				if got != "fail "+want {
+					t.Errorf("%v: %q instead of %s", change, got, want)
+				}
+				w.dns.set(func(d *fakeDNS) { d.checkErr = nil })
+				time.Sleep(10 * time.Second)
+				if s := a.snap(); s.ReasonCode != nil || s.Checks.DNS != "pass" {
+					t.Errorf("%v: afterwards %s, dns %s", change, say(s), s.Checks.DNS)
+				}
+			})
+		}
+	}
+}
+
+// What was found about one exit says nothing about the next one.
+func TestNextExitStartsWithoutOldFindings(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		y := a.addExit("Berlin", berlin)
+		failures := func() (out []string) {
+			for _, e := range a.snap().Evidence {
+				if e.Status == "fail" {
+					out = append(out, e.Check)
+				}
+			}
+			return out
+		}
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		a.ask("connection.connect", set{"profileId": "p1", "exitId": x})
+		a.until("CONNECTING TUNNEL_LOST")
+		if got := failures(); len(got) == 0 {
+			t.Error("nothing is known about the first exit, so this proves nothing")
+		}
+		w.holdAt("Activate")
+		a.ask("connection.connect", set{"profileId": "p1", "exitId": y})
+		time.Sleep(time.Second)
+		if s := a.snap(); s.RequestedExitID == nil || *s.RequestedExitID != y || len(failures()) != 0 {
+			t.Errorf("%s: %v", say(s), failures())
+		}
+	})
+}
+
 func TestDNSPortInUse(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)

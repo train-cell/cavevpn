@@ -55,7 +55,11 @@ type coordinator struct {
 	nameless    bool          // it did not
 	dnsOwner    string        // whose names are in the resolver's memory
 
-	refused   bool // the gateway no longer offers what is wanted
+	refused bool     // the gateway no longer offers what is wanted
+	found   struct { // what the name of an exit led to when it was last looked up
+		name string
+		at   []netip.AddrPort
+	}
 	pathTries int
 
 	known   map[string]string // addresses of exits by name, as they are stored
@@ -349,6 +353,8 @@ func (e *Engine) dnsFailure(ctx context.Context, err error) *failure {
 	detail := dnsDetail(err)
 	e.mu.Lock()
 	e.m.dnsTrouble = map[string]string{"DNS_PORT_IN_USE": "port-in-use", "DNS_PROGRAM_MISSING": "missing"}[detail]
+	// Attempts may go on for minutes with the general reason alone.
+	e.m.f.set(CheckDNS, proof{status: failed, detail: detail, wall: e.now(), at: e.mono(), ttl: localTTL})
 	e.mu.Unlock()
 	return broken(ReasonDNS, detail)
 }
@@ -391,7 +397,15 @@ func (e *Engine) proveBlock(ctx context.Context, l *link, plan platform.Plan) *f
 		return nil // no answer in time; it is checked again before the end
 	}
 	e.update(func(m *model) {
-		m.f.proofs = map[string]proof{CheckBlock: {status: b.Status, detail: b.ReasonCode, wall: e.now(), at: e.mono(), ttl: localTTL}}
+		// What passed was about the last tunnel. What failed is why there is none,
+		// and stays until a new check says something else.
+		kept := map[string]proof{CheckBlock: {status: b.Status, detail: b.ReasonCode, wall: e.now(), at: e.mono(), ttl: localTTL}}
+		for name, p := range m.f.proofs {
+			if name != CheckBlock && p.status == failed {
+				kept[name] = p
+			}
+		}
+		m.f.proofs = kept
 	})
 	if b.Status == failed && l.strict() {
 		return broken(ReasonBlock, b.ReasonCode)
@@ -411,7 +425,7 @@ func (e *Engine) show(p phase, l *link) {
 		if p == phaseChecking {
 			m.f.reason = ""
 			for _, c := range required(l, nil) {
-				if _, ok := m.f.proofs[c]; !ok {
+				if p, ok := m.f.proofs[c]; !ok || c != CheckBlock && p.status == failed {
 					m.f.set(c, proof{status: pending, at: e.mono(), ttl: attemptLimit})
 				}
 			}
@@ -420,6 +434,16 @@ func (e *Engine) show(p phase, l *link) {
 			}
 		}
 	})
+}
+
+func (f *facts) withoutFailures() map[string]proof {
+	n := make(map[string]proof, len(f.proofs))
+	for c, p := range f.proofs {
+		if p.status != failed || c == CheckBlock {
+			n[c] = p
+		}
+	}
+	return n
 }
 
 func (f *facts) set(check string, p proof) {
@@ -543,6 +567,7 @@ func (e *Engine) connect(op string, t target) func() {
 			c.back = c.cur
 		}
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
+		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
 		e.try()
 	}
 }

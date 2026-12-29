@@ -82,6 +82,9 @@ func renderPF(g policy.Guard, accounts map[policy.Account]uint32, now time.Time)
 			}
 		}
 		for _, r := range g.Rules {
+			if r.Link == policy.LinkInside {
+				continue // no link is recognised as one here
+			}
 			if (r.Link == policy.LinkLoopback) != first || !r.Until.IsZero() && !now.Before(r.Until) {
 				continue
 			}
@@ -138,6 +141,8 @@ func renderRule(line func(string, string, ...any), r policy.Rule, accounts map[p
 	case policy.LinkOutside:
 		// The rules of the two other links must not match here by accident.
 		on = " on ! " + tunnelLink
+	default:
+		return errors.New("a rule for a link that has no meaning here") // it would match every one
 	}
 
 	from := r.From

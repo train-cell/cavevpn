@@ -15,6 +15,10 @@ const (
 	LinkOutside  Link = iota // every link that is not one of the two below
 	LinkTunnel               // the link this project created
 	LinkLoopback             // the computer talking to itself
+	// LinkInside leads to containers or virtual machines on this computer and
+	// nowhere else. An adapter that cannot be sure about a link calls it
+	// LinkOutside.
+	LinkInside
 )
 
 // Family limits a rule to IPv4 or IPv6.
@@ -92,6 +96,12 @@ type Guard struct {
 	// It covers what lies behind this computer too: containers, virtual machines
 	// and the local network. It depends on no setting of the profile.
 	AnswersOnly bool
+	// Names is where containers and virtual machines get their answers, whatever
+	// resolver they were given when they started. That is mostly the router, and
+	// a question to it is stopped like that of any program. They have no way to
+	// learn about the change, so an adapter that knows such networks redirects
+	// them.
+	Names []netip.Addr
 }
 
 // Empty is true when there is nothing to install.
@@ -155,7 +165,8 @@ func BuildGuard(p platform.Plan, now time.Time, alsoTransport ...netip.AddrPort)
 	if p.Hold {
 		g.Rules = append(g.Rules, heldResolver(p)...)
 	}
-	g.Rules = append(g.Rules, Essentials()[0])
+	g.Rules = append(g.Rules, Essentials()[0], Rule{Name: "inside",
+		Reason: "Containers and virtual machines of this computer. This traffic never leaves it.", Accept: true, Link: LinkInside})
 	bootstrap := bootstrapRules(p)
 
 	if !full {
@@ -180,6 +191,10 @@ func BuildGuard(p platform.Plan, now time.Time, alsoTransport ...netip.AddrPort)
 		}
 		for _, a := range t.Addresses {
 			g.Protect = append(g.Protect, a.Addr())
+		}
+		// A resolver on this computer answers this computer only.
+		if p.DNS.Manage && !p.DNS.Servers[0].IsLoopback() {
+			g.Names = slices.Clone(p.DNS.Servers)
 		}
 	}
 	g.Rules = append(g.Rules, Essentials()[1:]...)
