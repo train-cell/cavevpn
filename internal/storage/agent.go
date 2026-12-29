@@ -663,12 +663,19 @@ func (t *Tx) DropAnswer(uid, key string) {
 }
 
 // PutPolicy stores a policy revision, or a new version of it, and keeps the last
-// fifty.
+// fifty. Only the newest keeps its content, because only that can be taken back.
+// Of the others it is enough to know that they were there and how they ended.
 func (t *Tx) PutPolicy(p PolicyRevision) {
 	t.exec(`INSERT INTO policy_revisions(id, parent, doc, state, created_at) VALUES (?,NULLIF(?,''),?,?,?)
 		ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, state=excluded.state`,
 		p.ID, p.Parent, string(p.Doc), p.State, ts(p.CreatedAt))
 	t.exec(`DELETE FROM policy_revisions WHERE rowid NOT IN (SELECT rowid FROM policy_revisions ORDER BY rowid DESC LIMIT 50)`)
+	t.KeepPolicy(p.ID)
+}
+
+// KeepPolicy removes the content of every revision but one, or of all of them.
+func (t *Tx) KeepPolicy(id string) {
+	t.exec(`UPDATE policy_revisions SET doc='{}' WHERE id<>? AND doc<>'{}'`, id)
 }
 
 // SetPolicyState changes only the state of a revision.

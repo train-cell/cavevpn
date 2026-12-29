@@ -515,12 +515,19 @@ func (e *Engine) endLeases() {
 	for _, l := range gone {
 		names, rules = names || l.Kind == leaseException, rules || l.Kind == leaseRule
 	}
-	e.amend("filters.changed", func(*model) (any, func(*storage.Tx)) {
+	stored := e.amend("filters.changed", func(*model) (any, func(*storage.Tx)) {
 		return nil, func(tx *storage.Tx) {
 			for _, l := range gone {
 				tx.DeleteLease(l.ID)
 			}
 		}
+	})
+	e.bg(func() {
+		<-stored
+		e.writeMu.Lock()
+		defer e.writeMu.Unlock()
+		e.tidyPolicy()
+		e.erased()
 	})
 	if names && e.o.Resolver.Running() {
 		_ = e.o.Resolver.SetRules(e.ctx, e.activeLists(), e.exceptions())
