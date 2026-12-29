@@ -426,25 +426,31 @@ def recover(m):
     finally:
         p.kill()
         p.wait(10)
+    # The same capture goes on until the network is open again. If it saw nothing then, it was blind before as well.
     with m.counting() as packets:
         began = time.time()
-        m.traffic(2)
+        programs = m.traffic(2)
         check(not m.open_now(), "the network is open after the process was ended by force")
         end = time.time()
-    s = m.tally(packets, began, end)
+        check(m.picture()["our filters"], "the picture of the system does not show the filters, so comparing it proves nothing")
+        d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
+        m.report.keep("doctor-after-crash.txt", d.stdout)
+        check(d.returncode == 1 and "is not running" in d.stdout and "stops traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
+        r = m.sh(CAVEVPN, "recover", "--yes", "--lang", "en", ok=False, timeout=70)
+        m.report.keep("recover.txt", r.stdout + r.stderr)
+        check(r.returncode == 0, f"recover ends with {r.returncode}: {r.stdout}{r.stderr}")
+        until("the network", m.open_now, 15, 1)
+        again = time.time()
+        m.traffic(1)
+    s, after = m.tally(packets, began, end), m.tally(packets, again)
+    m.report.keep("closed.json", {"programs": programs, "closed": s, "open again": after})
     check(s["leaks"] == 0, f"packets left: {s}")
-    check(m.picture()["our filters"], "the picture of the system does not show the filters, so comparing it proves nothing")
-    d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
-    m.report.keep("doctor-after-crash.txt", d.stdout)
-    check(d.returncode == 1 and "is not running" in d.stdout and "stops traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
-    r = m.sh(CAVEVPN, "recover", "--yes", "--lang", "en", ok=False, timeout=70)
-    m.report.keep("recover.txt", r.stdout + r.stderr)
-    check(r.returncode == 0, f"recover ends with {r.returncode}: {r.stdout}{r.stderr}")
-    until("the network", m.open_now, 15, 1)
+    check({"tcp4", "udp4", "dns"} <= {*after["kinds"]}, f"the counter was blind, so its 0 proves nothing: {after}")
     n = m.same_as(before)
     m.shell(f"Start-Service {SERVICE}")
     until("the service", m.answers, 30, 0.5)
-    return f"closed without any process, 0 packets left; doctor names it, recover opened it; {n} lines are the same as before; the next start: {m.settled()}"
+    return (f"closed without any process: 0 packets left, and the same counter saw {after['leaks']} after it was open again; doctor names it, recover opened it; "
+            f"{n} lines are the same as before; the next start: {m.settled()}")
 
 
 @phase("Connected through the real driver.", 200, ("import_exit", "baseline"), driver=True)
