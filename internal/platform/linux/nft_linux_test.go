@@ -90,7 +90,7 @@ func TestGuardInKernel(t *testing.T) {
 	p := testPlan()
 	soon := time.Now().Add(1500 * time.Millisecond)
 	p.LAN = []platform.LANAllow{{Prefix: netip.MustParsePrefix("192.168.77.0/28"), Protocol: "udp", Port: 9999, ExpiresAt: &soon}}
-	first, err := applyGuard(policy.BuildGuard(p, time.Now()), guardOptions{Endpoints: []netip.AddrPort{p.Tunnel.Endpoint}, Forwarding: true}, time.Now())
+	first, err := applyGuard(policy.BuildGuard(p, time.Now()), guardOptions{Endpoints: []netip.AddrPort{p.Tunnel.Endpoint}}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

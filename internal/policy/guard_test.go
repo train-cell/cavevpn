@@ -223,6 +223,73 @@ func TestHold(t *testing.T) {
 
 // Filters without a tunnel can be held as well: programs keep the web, but the
 // new resolver answers only the agent until it was checked.
+// No setting of a profile may let the exit start a connection.
+func TestNothingStartsThroughTheTunnel(t *testing.T) {
+	soon := now.Add(time.Minute)
+	for name, edit := range map[string]func(*platform.Plan){
+		"strict":        func(*platform.Plan) {},
+		"manual":        func(p *platform.Plan) { p.Strict = false },
+		"hold":          func(p *platform.Plan) { p.Hold = true },
+		"without names": func(p *platform.Plan) { p.Strict, p.DNS = false, platform.DNS{} },
+		"local resolver": func(p *platform.Plan) {
+			p.Strict, p.DNS.Servers = false, []netip.Addr{a("127.0.0.1")}
+		},
+		"with exceptions": func(p *platform.Plan) {
+			p.LAN = []platform.LANAllow{{Prefix: netip.MustParsePrefix("192.168.1.0/24"), ExpiresAt: &soon}}
+			p.Bootstrap = []platform.Bootstrap{{Address: netip.MustParseAddrPort("9.9.9.9:853"), Protocol: "tcp"}}
+		},
+		"some networks only": func(p *platform.Plan) {
+			p.Strict, p.DNS = false, platform.DNS{}
+			p.Tunnel.AllowedIPs = []netip.Prefix{netip.MustParsePrefix("10.9.0.0/24")}
+		},
+		"no tunnel any more": func(p *platform.Plan) {
+			p.Strict, p.Tunnel, p.DNS.Servers = false, nil, []netip.Addr{a("127.0.0.1")}
+		},
+		"blocked": func(p *platform.Plan) { p.Tunnel, p.DNS = nil, platform.DNS{} },
+	} {
+		p := fullPlan()
+		edit(&p)
+		g := BuildGuard(p, now)
+		for _, c := range []struct {
+			what   string
+			in     Arrival
+			accept bool
+		}{
+			{"connection to a program here", Arrival{Protocol: "tcp", Local: a("10.9.0.2")}, false},
+			{"the same over IPv6", Arrival{Protocol: "tcp", Local: a("fd09::2")}, false},
+			{"datagram to a program here", Arrival{Protocol: "udp", Local: a("10.9.0.2")}, false},
+			{"connection to a container", Arrival{Protocol: "tcp", Local: a("172.17.0.2")}, false},
+			{"connection to the home network", Arrival{Protocol: "tcp", Local: a("192.168.1.20")}, false},
+			{"ping", Arrival{Protocol: "icmp", ICMPType: 8, Local: a("10.9.0.2")}, false},
+			{"another protocol", Arrival{Protocol: "gre", Local: a("10.9.0.2")}, false},
+			{"answer", Arrival{Protocol: "tcp", Local: a("10.9.0.2"), Answer: true}, true},
+			{"answer to a container", Arrival{Protocol: "udp", Local: a("172.17.0.2"), Answer: true}, true},
+			{"fragmentation needed", Arrival{Protocol: "icmp", ICMPType: 3, Local: a("10.9.0.2"), About: true}, true},
+			{"packet too big", Arrival{Protocol: "icmpv6", ICMPType: 2, Local: a("fd09::2"), About: true}, true},
+			{"packet too big about nothing", Arrival{Protocol: "icmpv6", ICMPType: 2, Local: a("fd09::2")}, false},
+			{"redirect", Arrival{Protocol: "icmp", ICMPType: 5, Local: a("10.9.0.2"), About: true}, false},
+			{"IPv6 redirect", Arrival{Protocol: "icmpv6", ICMPType: 137, Local: a("fd09::2"), About: true}, false},
+			{"router announcement", Arrival{Protocol: "icmpv6", ICMPType: 134, Local: a("fd09::2")}, false},
+		} {
+			c.in.Link = LinkTunnel
+			if ok, rule := g.DecideArrival(c.in); ok != c.accept {
+				t.Errorf("%s: %s: accepted=%v by %q, want %v", name, c.what, ok, rule, c.accept)
+			}
+		}
+		// The local network is the business of the computer's own firewall.
+		if ok, _ := g.DecideArrival(Arrival{Protocol: "tcp", Local: a("192.168.1.5")}); !ok {
+			t.Errorf("%s: refuses a neighbour", name)
+		}
+	}
+	g := BuildGuard(fullPlan(), now)
+	if ok, _ := g.DecideArrival(Arrival{Protocol: "tcp", Local: a("10.9.0.2"), Answer: true}); ok {
+		t.Error("a neighbour can reach the tunnel's address")
+	}
+	if ok, _ := BootGuard().DecideArrival(Arrival{Link: LinkTunnel, Protocol: "tcp"}); ok {
+		t.Error("open while the computer starts")
+	}
+}
+
 func TestHoldWithoutTunnel(t *testing.T) {
 	p := platform.Plan{Hold: true, DNS: platform.DNS{Manage: true, Servers: []netip.Addr{a("127.0.0.1")}}}
 	g := BuildGuard(p, now)

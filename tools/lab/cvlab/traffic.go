@@ -200,6 +200,11 @@ func inet([]string) error {
 			_, _ = io.CopyN(w, zeros{}, 64<<20)
 			return
 		}
+		if r.URL.Path == "/sink" { // says how much of an upload arrived
+			n, _ := io.Copy(io.Discard, r.Body)
+			fmt.Fprint(w, n)
+			return
+		}
 		fmt.Fprint(w, host)
 	})
 	go func() { _ = http.ListenAndServe(":80", seen) }()

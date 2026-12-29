@@ -269,6 +269,25 @@ func TestConnectAndRestore(t *testing.T) {
 	}
 }
 
+// A plan without anything takes the guard away. The tunnel has to go first, or
+// the exit could reach this computer in between.
+func TestNoTunnelWithoutAGuard(t *testing.T) {
+	m, j, ctx := newMac(), journal{}, context.Background()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), j)
+	m.log = nil
+	if err := a.Guard(ctx, platform.Plan{}, j); err != nil {
+		t.Fatal(err)
+	}
+	stop, open := slices.Index(m.log, "close tunnel"), slices.Index(m.log, "pfctl -a "+anchor+" -F rules")
+	if stop < 0 || open < stop || m.anchor != "" {
+		t.Errorf("tunnel closed at %d, guard removed at %d: %v", stop, open, m.log)
+	}
+	if _, left := j[resLink]; left {
+		t.Error("the journal still names the tunnel")
+	}
+}
+
 func TestVerifyLooksAtTraffic(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)
