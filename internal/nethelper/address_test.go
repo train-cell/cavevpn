@@ -70,7 +70,7 @@ func fullProtection(t *testing.T) *full {
 }
 
 func (f *full) alone() {
-	f.Stop()
+	f.quiet()
 	f.sys = busy{f.m, f.c}
 }
 

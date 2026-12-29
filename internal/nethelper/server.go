@@ -209,8 +209,6 @@ func (s *Server) handle(ctx context.Context, q request) (any, error) {
 		return e.Rules(), nil
 	case OpRepair:
 		return done(e.Repair(ctx))
-	case OpRemoveAll:
-		return done(e.RemoveAll(ctx))
 	case OpCheck:
 		return with(q, func(p netstate.Policy) (any, error) { return done(e.Check(ctx, p)) })
 	case OpApply:

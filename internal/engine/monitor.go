@@ -360,7 +360,18 @@ func (e *Engine) peek() {
 	}
 	// An attempt would ask for the address as well. Asking here first keeps one
 	// from starting that can only end the same way.
-	f := e.check(ctx, l, plan, l.needsIP() || l.strict() && e.seenWrong(l))
+	ask := l.needsIP() || l.strict() && e.seenWrong(l)
+	f := e.check(ctx, l, plan, ask)
+	if f.taken() && f.proofs[CheckBlock].status != failed && !c.theirs && !e.frozen() && !interrupted(ctx) {
+		// Nobody can look through a tunnel that is not there, so the exit could
+		// come back unnoticed and everything would stay closed.
+		actx, cancel := context.WithTimeout(ctx, tunnelLimit)
+		err := e.system(actx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, plan, e.recorder(c.op)) })
+		cancel()
+		if err == nil {
+			f = e.check(ctx, l, plan, ask)
+		}
+	}
 	if interrupted(ctx) {
 		c.nextCheck = e.mono() + 1
 		return
@@ -532,7 +543,12 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 		case platform.EventSuspend:
 			asleep = true
 		case platform.EventTunnelLost:
-			reason = orElse(reason, ReasonTunnel)
+			// Without a connection it is the tunnel of an attempt, which finds out
+			// by itself that nobody answers. Counted as news, it would start the
+			// attempts from the beginning, and the person would wait for longer.
+			if c.cur != nil {
+				reason = orElse(reason, ReasonTunnel)
+			}
 		case platform.EventGuardTampered:
 			tampered = true
 		}

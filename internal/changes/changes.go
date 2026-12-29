@@ -85,7 +85,9 @@ type Service struct {
 	Host    netstate.Host
 	Changed func()
 
-	settle sync.Mutex // the event and the answer to a request may arrive together
+	// The event and the answer to a request may arrive together, and what the
+	// helper said a moment ago must not be recorded over what it says now.
+	settle sync.Mutex
 
 	mu     sync.Mutex
 	flying string // the change this process is handing to the helper right now
@@ -121,6 +123,14 @@ func (s *Service) fly(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.flying = id
+}
+
+func (s *Service) landed(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flying == id {
+		s.flying = ""
+	}
 }
 
 func (s *Service) isFlying(id string) bool {
@@ -400,16 +410,17 @@ func (s *Service) Apply(ctx context.Context, by By, id string) (State, error) {
 			}
 			return err
 		}
+		s.fly(id) // in here, so that nobody finds the change without its owner
 		return nil
 	})
 	if err != nil {
+		s.landed(id)
 		return State{}, translate(err)
 	}
+	defer s.landed(id)
 	s.changed()
 	// Whoever asked may leave. The change still has to end properly.
 	ctx = context.WithoutCancel(ctx)
-	s.fly(id)
-	defer s.fly("")
 	wait := time.Duration(0)
 	if p.NeedsConfirmation {
 		wait = ConfirmWithin
@@ -521,6 +532,10 @@ func (s *Service) Rollback(ctx context.Context, id string) (State, error) {
 func (s *Service) Settled(ctx context.Context, e nethelper.Settled, code string) error {
 	s.settle.Lock()
 	defer s.settle.Unlock()
+	return s.settled(ctx, e, code)
+}
+
+func (s *Service) settled(ctx context.Context, e nethelper.Settled, code string) error {
 	defer s.changed()
 	return translate(s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
 		o, err := t.Operation(e.ChangeID)
@@ -613,24 +628,31 @@ func moveMembers(t *gatewaystore.Tx, p netstate.Policy) error {
 // Adopt takes over what the helper has in force. It runs at start and after
 // the helper was away.
 func (s *Service) Adopt(ctx context.Context) error {
-	hello, err := s.Helper.Hello(ctx)
-	if err != nil {
-		return err
-	}
-	st, err := s.Helper.Status(ctx)
-	if err != nil {
-		return err
-	}
+	s.settle.Lock()
+	defer s.settle.Unlock()
+	// The open change comes first. One that begins later is missing in the
+	// answers of the helper, and that would say nothing about it.
 	var open *gatewaystore.Operation
+	flying := false
 	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
 		o, err := t.CurrentOperation()
 		if errors.Is(err, gatewaystore.ErrNotFound) {
 			return nil
 		}
-		open = &o
+		open, flying = &o, s.isFlying(o.ID)
 		return err
 	}); err != nil {
 		return translate(err)
+	}
+	st, err := s.Helper.Status(ctx)
+	if err != nil {
+		return err
+	}
+	// The version in force comes last. It must not be older than the end of a
+	// change that is recorded below.
+	hello, err := s.Helper.Hello(ctx)
+	if err != nil {
+		return err
 	}
 	if open != nil {
 		switch {
@@ -641,9 +663,12 @@ func (s *Service) Adopt(ctx context.Context) error {
 				}
 				return t.Advance(open.ID, []string{gatewaystore.Applying}, gatewaystore.Waiting, "")
 			})
+			if flying && errors.Is(err, gatewaystore.ErrConflict) {
+				err = nil // whoever carries it out was faster
+			}
 		case st.LastSettled != nil && st.LastSettled.ChangeID == open.ID:
-			err = s.Settled(ctx, *st.LastSettled, "")
-		case s.isFlying(open.ID): // on its way
+			err = s.settled(ctx, *st.LastSettled, "")
+		case flying: // on its way
 		default: // the helper never heard of it
 			err = s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
 				return t.Advance(open.ID, []string{gatewaystore.Applying, gatewaystore.Waiting}, gatewaystore.Failed, "AGENT_UNREACHABLE")

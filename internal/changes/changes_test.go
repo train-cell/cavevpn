@@ -90,6 +90,16 @@ func (r *rig) run(q changes.Request) changes.State {
 	return st
 }
 
+// throughTheExit previews a change that has to be confirmed.
+func (r *rig) throughTheExit() changes.Preview {
+	r.t.Helper()
+	p := r.preview(changes.Request{Kind: "profile.update", ProfileID: r.policy().Profiles[0].ID, Mode: netstate.ModeExit, ExitID: "ex-1"})
+	if !p.NeedsConfirmation {
+		r.t.Fatal("this change needs no confirmation")
+	}
+	return p
+}
+
 func code(t *testing.T, err error, want, detail string) {
 	t.Helper()
 	if err == nil || nethelper.Code(err) != want || nethelper.Detail(err) != detail {
@@ -101,6 +111,120 @@ func (r *rig) away() string {
 	r.run(changes.Request{Kind: "profile.create", Name: "Away", Mode: netstate.ModeExit, ExitID: "ex-1", Filters: &[]string{"ads", "malware"}})
 	p := r.policy()
 	return p.Profiles[len(p.Profiles)-1].ID
+}
+
+// late is a helper whose answers arrive after something else has happened.
+type late struct {
+	changes.Helper
+	afterHello, afterStatus, beforeApply func()
+}
+
+func once(f *func()) {
+	if g := *f; g != nil {
+		*f = nil
+		g()
+	}
+}
+
+func (l *late) Hello(ctx context.Context) (nethelper.Hello, error) {
+	h, err := l.Helper.Hello(ctx)
+	once(&l.afterHello)
+	return h, err
+}
+
+func (l *late) Status(ctx context.Context) (nethelper.Status, error) {
+	st, err := l.Helper.Status(ctx)
+	once(&l.afterStatus)
+	return st, err
+}
+
+func (l *late) Apply(ctx context.Context, a nethelper.ApplyArgs) (nethelper.ApplyResult, error) {
+	once(&l.beforeApply)
+	return l.Helper.Apply(ctx, a)
+}
+
+// The version in force is asked for after every event, also while somebody
+// confirms a change. An answer from before that must not bring the old version
+// back: every later change would be refused as outdated, and loading the page
+// again would not help.
+func TestAnOldAnswerDoesNotBringTheOldVersionBack(t *testing.T) {
+	for _, after := range []string{"status", "version"} {
+		t.Run("confirmed after the "+after, func(t *testing.T) {
+			r := setup(t)
+			p := r.throughTheExit()
+			_, err := r.Apply(bg, me, p.ChangeID)
+			r.must(err)
+			confirmed := make(chan error, 1)
+			confirm := func() {
+				go func() {
+					_, err := r.Confirm(bg, p.ChangeID, time.Now().Add(time.Second))
+					confirmed <- err
+				}()
+				select { // it may have to wait for the one who asked
+				case err := <-confirmed:
+					confirmed <- err
+				case <-time.After(time.Second):
+				}
+			}
+			l := &late{Helper: r.h}
+			if after == "status" {
+				l.afterStatus = confirm
+			} else {
+				l.afterHello = confirm
+			}
+			r.Helper = l
+			r.must(r.Adopt(bg))
+			r.must(<-confirmed)
+			h, err := r.h.Hello(bg)
+			r.must(err)
+			if got := r.policy().Revision; got != h.Policy.Revision {
+				t.Fatalf("version %d is in force and %d is recorded", h.Policy.Revision, got)
+			}
+			r.run(changes.Request{Kind: "block.add", Domain: "x.example.com"})
+		})
+	}
+}
+
+// A change that begins while the helper is asked is unknown to its answer. It
+// still goes on.
+func TestAnOldAnswerDoesNotEndANewChange(t *testing.T) {
+	waits := func(r *rig, id string) {
+		r.t.Helper()
+		st, err := r.Get(bg, id)
+		r.must(err)
+		if st.Stage != gatewaystore.Waiting {
+			r.t.Fatalf("%+v", st)
+		}
+		_, err = r.Confirm(bg, id, time.Now().Add(time.Second))
+		r.must(err)
+	}
+	t.Run("begun after the answer", func(t *testing.T) {
+		r := setup(t)
+		p := r.throughTheExit()
+		r.Helper = &late{Helper: r.h, afterStatus: func() {
+			_, err := r.Apply(bg, me, p.ChangeID)
+			r.must(err)
+		}}
+		r.must(r.Adopt(bg))
+		waits(r, p.ChangeID)
+	})
+	t.Run("on its way to the helper", func(t *testing.T) {
+		r := setup(t)
+		p := r.throughTheExit()
+		asked, applied, adopted := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		r.Helper = &late{Helper: r.h,
+			beforeApply: func() {
+				go func() { adopted <- r.Adopt(bg) }()
+				<-asked
+			},
+			afterStatus: func() { close(asked); <-applied },
+		}
+		_, err := r.Apply(bg, me, p.ChangeID)
+		r.must(err)
+		close(applied)
+		r.must(<-adopted)
+		waits(r, p.ChangeID)
+	})
 }
 
 // A device that leaves a group behind an exit shows the house again. That is

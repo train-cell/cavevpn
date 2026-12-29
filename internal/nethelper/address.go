@@ -333,7 +333,9 @@ func (e *Engine) CheckAddress(ctx context.Context, profile string) (Health, erro
 		e.mu.Unlock()
 		// Any profile on the same exit may have to follow, not only this one,
 		// but nothing opens on a machine that is not built.
-		e.change.Lock()
+		if err := e.take(); err != nil {
+			return h, err
+		}
 		err := error(nil)
 		if e.gateWaits() {
 			err = e.openProven(ctx)

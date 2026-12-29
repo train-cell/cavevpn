@@ -380,11 +380,14 @@ func (o *fakeOS) verify(p platform.Plan) platform.Verification {
 		at = p.Tunnel.Endpoint.String()
 	}
 	g := o.c.Guard
-	works := o.c.Tunnel != "" && o.c.Tunnel == at && !o.dead[at]
+	works, silent := o.c.Tunnel != "" && o.c.Tunnel == at && !o.dead[at], "NO_HANDSHAKE"
+	if o.c.Tunnel == "" {
+		silent = "TUNNEL_DOWN"
+	}
 	v := platform.Verification{
 		Block:  f(g != nil && g.Tunnel == at && g.Hold == p.Hold, "GUARD_MISSING"),
-		Tunnel: f(works, "NO_HANDSHAKE"), Route: f(o.c.Route, "ROUTE_OUTSIDE_TUNNEL"),
-		DNS: f(len(o.c.DNS) > 0, "DNS_NOT_MANAGED"), EgressV4: f(works, "NO_HANDSHAKE"),
+		Tunnel: f(works, silent), Route: f(o.c.Route, "ROUTE_OUTSIDE_TUNNEL"),
+		DNS: f(len(o.c.DNS) > 0, "DNS_NOT_MANAGED"), EgressV4: f(works, silent),
 		EgressV6: platform.Finding{Status: "unsupported", ReasonCode: "FAMILY_BLOCKED", CheckedAt: now},
 	}
 	for name, into := range map[string]*platform.Finding{"block": &v.Block, "tunnel": &v.Tunnel, "route": &v.Route, "dns": &v.DNS, "egressV4": &v.EgressV4, "egressV6": &v.EgressV6} {
