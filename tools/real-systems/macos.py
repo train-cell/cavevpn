@@ -718,7 +718,8 @@ def install(m):
     m.end_background()
     left = m.ways()
     ends = ended(looks, [w for w in old if w not in left])
-    m.report.keep("ways.json", {"before": old, "ended": ends, "left": left, "looks": [(t, len(w)) for t, w in looks]})
+    m.report.keep("ways.json", {"before": old, "ended": ends, "left": left, "looks": [(t, len(w)) for t, w in looks],
+                                   "began after the first look": [w for w in left if w not in old]})
     m.report.keep("stacks-installed.txt", m.stacks())
     m.service_log("service-log-installed.txt")
     # Other programs decide for themselves when to end theirs. Then the service has to say it, see below.
@@ -772,7 +773,7 @@ def install(m):
     version = m.sh(CAVEVPN, "version").stdout.strip()
     pf = m.sh("pfctl", "-s", "info", ok=False).stdout
     return (f"version {version}, the channel was there after {took:.1f} s, {who}, PF is {clean_pf_state(pf)[0].lower()}; "
-            f"{len(old)} ways around PF from before, {len(old) - len(left)} ended within 20 s: {ends}{late}; {NAMES} {again}, and names work")
+            f"{len(old)} ways around PF from before, {sum(w not in left for w in old)} ended within 20 s: {ends}{late}; {NAMES} {again}, and names work")
 
 
 @phase("Without a VPN: does the ordinary way work, and does the counter see it?", 90)
