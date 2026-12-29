@@ -1,12 +1,15 @@
 package nethelper
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -534,7 +537,7 @@ func TestWindowsHearWhereTheGateIs(t *testing.T) {
 // The file is damaged. A gateway without an exit does not care, and on one
 // with exits nobody knows which of them were wrong.
 func TestADamagedListOfWrongAddresses(t *testing.T) {
-	damage := []string{"", "{}", "[{", "[{}]", `[{"exitId":"ex-1","publicKey":"x","want4":"nonsense"}]`}
+	damage := []string{"", "null", "{}", "[{", "[{}]", `[{"exitId":"ex-1","publicKey":"x","want4":"nonsense"}]`, `{"exits":[],"sum":""}`}
 	for _, b := range damage {
 		t.Run(b, func(t *testing.T) {
 			f := rightFirst(t)
@@ -566,7 +569,7 @@ func TestADamagedListOfWrongAddresses(t *testing.T) {
 	r := fresh(t)
 	r.Stop()
 	r.must(r.RemoveExit("ex-1"))
-	for _, b := range append(damage, "null", "[]") {
+	for _, b := range append(damage, "[]") {
 		r.must(os.WriteFile(filepath.Join(r.dir, fileWrong), []byte(b), 0o600))
 		m := newMachine()
 		boot(t, r.dir, m, r.c).Stop()
@@ -574,6 +577,93 @@ func TestADamagedListOfWrongAddresses(t *testing.T) {
 			t.Errorf("%q: a gateway without any exit has path %s", b, m.path("d1"))
 		}
 	}
+}
+
+// Damage can leave a file that is still easy to read. An entry must not vanish
+// for it, so whatever changes, the list is the same or counts as damaged.
+func TestDamageThatStaysReadable(t *testing.T) {
+	f := rightFirst(t)
+	f.says(other4, right6["ex-1"])
+	f.later()
+	f.want(shut, "fail")
+	path := filepath.Join(f.dir, fileWrong)
+	whole, err := os.ReadFile(path)
+	f.must(err)
+	want, plain, err := unpackWrong(whole)
+	if err != nil || plain || len(want) != 1 || !want[0].Wrong4 {
+		t.Fatalf("%s: %+v, plain %v, %v", whole, want, plain, err)
+	}
+	for i := range whole {
+		for _, c := range []byte{whole[i] ^ 1, whole[i] ^ 2, whole[i] ^ 0x20, '0', 'A', ' ', '"', '['} {
+			b := slices.Clone(whole)
+			b[i] = c
+			if got, _, err := unpackWrong(b); err == nil && !reflect.DeepEqual(got, want) {
+				t.Fatalf("%q at %d is accepted as %+v", c, i, got)
+			}
+		}
+	}
+	i := bytes.Index(whole, []byte(`"publicKey":"`)) + len(`"publicKey":"`)
+	b := slices.Clone(whole)
+	if b[i]++; !json.Valid(b) {
+		t.Fatalf("%s", b)
+	}
+	f.must(os.WriteFile(path, b, 0o600))
+	f.silent()
+	f.restart()
+	f.want(shut, "fail")
+	if st, err := f.Status(bg); err != nil || len(st.SetAside) != 1 {
+		t.Errorf("set aside: %v, %v", st.SetAside, err)
+	}
+}
+
+// What looks unusual and is no damage: a list from before there was a sum, and
+// an exit that was removed, also when the power was cut in the middle.
+func TestAListThatIsNotDamaged(t *testing.T) {
+	quiet := func(f *full) {
+		t.Helper()
+		if st, err := f.Status(bg); err != nil || len(st.SetAside) != 0 {
+			t.Errorf("set aside: %v, %v", st.SetAside, err)
+		}
+	}
+	t.Run("without a sum", func(t *testing.T) {
+		f := rightFirst(t)
+		f.says(other4, right6["ex-1"])
+		f.later()
+		path := filepath.Join(f.dir, fileWrong)
+		whole, err := os.ReadFile(path)
+		f.must(err)
+		var file wrongList
+		f.must(json.Unmarshal(whole, &file))
+		f.must(os.WriteFile(path, file.Exits, 0o600))
+		f.silent()
+		f.restart()
+		f.want(shut, "fail")
+		quiet(f)
+		if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, whole) {
+			t.Errorf("the list has no sum after the start: %s, %v", now, err)
+		}
+		f.use("ex-2")
+		f.want(open, "unknown") // nobody said anything about this one
+	})
+	t.Run("an exit was removed", func(t *testing.T) {
+		f := rightFirst(t)
+		f.says(other4, right6["ex-1"])
+		f.later()
+		path := filepath.Join(f.dir, fileWrong)
+		before, err := os.ReadFile(path)
+		f.must(err)
+		f.silent()
+		f.use("ex-2")
+		f.must(f.RemoveExit("ex-1"))
+		for _, cut := range []bool{false, true} {
+			if cut { // the exit is gone, and its entry is still there
+				f.must(os.WriteFile(path, before, 0o600))
+			}
+			f.restart()
+			f.want(open, "unknown")
+			quiet(f)
+		}
+	})
 }
 
 // Everything the owner and the machine can do, in many orders. The model knows

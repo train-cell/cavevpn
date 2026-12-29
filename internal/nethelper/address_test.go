@@ -275,8 +275,8 @@ func TestWrongAddressOnDiskNamesNoService(t *testing.T) {
 	f.later()
 	b, err := os.ReadFile(filepath.Join(f.dir, fileWrong))
 	f.must(err)
-	var list []map[string]any
-	if err := json.Unmarshal(b, &list); err != nil || len(list) != 1 || list[0]["wrong4"] != true || list[0]["wrong6"] != nil || strings.Contains(string(b), "address.example") {
+	var file struct{ Exits []map[string]any }
+	if err := json.Unmarshal(b, &file); err != nil || len(file.Exits) != 1 || file.Exits[0]["wrong4"] != true || file.Exits[0]["wrong6"] != nil || strings.Contains(string(b), "address.example") {
 		t.Fatalf("%s %v", b, err)
 	}
 }

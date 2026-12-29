@@ -1,7 +1,10 @@
 package nethelper
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -185,6 +188,46 @@ type wrongAddress struct {
 	Seen   ExitIP `json:"seen"`
 }
 
+// wrongList is the file about them. Damage can leave it readable, for example
+// with one other character in a key, and that entry would be gone without a
+// word. The sum notices it.
+type wrongList struct {
+	Exits json.RawMessage `json:"exits"`
+	Sum   string          `json:"sum"`
+}
+
+func sumOf(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+func packWrong(list []wrongAddress) (wrongList, error) {
+	b, err := json.Marshal(list)
+	return wrongList{Exits: b, Sum: sumOf(b)}, err
+}
+
+// unpackWrong reads the file. A plain list comes from a version that did not
+// write the sum yet.
+func unpackWrong(raw []byte) (list []wrongAddress, plain bool, err error) {
+	if plain = bytes.HasPrefix(raw, []byte("[")); !plain {
+		var f wrongList
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return nil, false, err
+		}
+		if f.Sum != sumOf(f.Exits) {
+			return nil, false, errors.New("the sum does not fit the list")
+		}
+		raw = f.Exits
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, plain, err
+	}
+	if slices.ContainsFunc(list, func(w wrongAddress) bool { return w.ExitID == "" }) {
+		return nil, plain, errors.New("an entry without an exit")
+	}
+	return list, plain, nil
+}
+
 // saveWrong writes down which exits have a wrong address, when that changed. A
 // disk that is full now may have room later, so every check tries again.
 func (e *Engine) saveWrong() {
@@ -203,7 +246,10 @@ func (e *Engine) saveWrong() {
 	}
 	e.mu.RUnlock()
 	slices.SortFunc(list, func(a, b wrongAddress) int { return strings.Compare(a.ExitID, b.ExitID) })
-	err := e.files.write(fileWrong, list)
+	file, err := packWrong(list)
+	if err == nil {
+		err = e.files.write(fileWrong, file)
+	}
 	if err != nil {
 		e.unsaved.Store(true)
 		if !e.full {
@@ -223,16 +269,20 @@ func (e *Engine) loadWrong() {
 		return
 	}
 	var list []wrongAddress
+	plain := false
 	if err == nil {
-		err = json.Unmarshal(raw, &list)
-	}
-	if err == nil && slices.ContainsFunc(list, func(w wrongAddress) bool { return w.ExitID == "" }) {
-		err = errors.New("an entry without an exit")
+		list, plain, err = unpackWrong(raw)
 	}
 	if err == nil {
+		// An exit that is gone may still be named here, when the power was cut
+		// while it was removed. That is no damage, and it says nothing any more.
 		for _, w := range list {
 			e.verdicts[w.ExitID] = verdict{question: w.question, wrong4: w.Wrong4, wrong6: w.Wrong6, at: w.Seen.ObservedAt}
 			e.seen[w.ExitID] = w.Seen
+		}
+		if plain {
+			e.unsaved.Store(true)
+			e.saveWrong() // with a sum from now on
 		}
 		return
 	}
