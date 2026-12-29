@@ -251,8 +251,9 @@ def add_profile(name, user="1000", **change):
     ask("profiles.save", {"profile": p}, user=user)
 
 
-def connect(profile="strict"):
-    o = ask("run", "connection.connect", {"profileId": profile})
+def connect(profile="strict", exit=None):
+    """Without a number the service chooses one of the exits."""
+    o = ask("run", "connection.connect", {"profileId": profile, **({"exitId": exit_id(exit)} if exit else {})})
     check(o["result"] == "ok", f"connecting ended with {o}")
     return ask("until", "EXIT_ACTIVE")
 
@@ -1560,7 +1561,7 @@ def narrow(down, up, delay=10):
 
 
 def the_speed_is_true(line):
-    """A line with known rates, measured without the VPN, through the exit and in a pause.
+    """A line with known rates, measured without the VPN, through each exit and in a pause.
 
     The headers of every packet take their part of the line, so less than its rate is left for data. How much is computed from
     the sizes of the packets, and the result has to be within a tenth of that. It can never be more than the line has. curl
@@ -1593,7 +1594,8 @@ def the_speed_is_true(line):
         exit_ip = (endpoint(active) or "none:").split(":")[0]
         check(r["way"] == way and r["exitId"] == active and (active is not None) == (way == "tunnel") and r["reasonCode"] is None, f"{where}: {r}")
         for name, got, rate, seen in ("download", r["downMbps"], rates[0], other[0]), ("upload", r["upMbps"], rates[1], other[1]):
-            check(abs(seen - rate * part) < rate * part / 10, f"{where}: the line is wrong, curl gets {seen:.1f} Mbps for the {name}, and the test says {got}")
+            # curl counts its own start, which is almost a second of six on the narrow line.
+            check(rate * part * 0.85 < seen <= rate, f"{where}: the line is wrong, curl gets {seen:.1f} Mbps for the {name}, and the test says {got}")
             check(got <= rate and abs(got - rate * part) < rate * part / 10, f"{where}: {name} {got} Mbps on a line of {rate} Mbit/s, where {rate * part:.1f} is left for data")
         # Both directions have a delay of 10 ms.
         check(20 <= r["idleMs"] < 26, f"{where}: a response of {r['idleMs']} ms on a way of 20 ms")
@@ -1612,14 +1614,17 @@ def the_speed_is_true(line):
             for rates in (80, 20), (12, 3):
                 with narrow(*rates):
                     measure("without the VPN", rates, plain, "direct")
-            connect("strict")
-            inside = share(mtu("cavevpn0"), 60)
-            line.reset()
-            for rates in (80, 20), (12, 3):
-                with narrow(*rates):
-                    measure("through the exit", rates, inside, "tunnel", by_hand=rates == (12, 3))
-            line.no_leak()
-            disconnect()
+            for n in EXITS:
+                connect("strict", n)
+                inside = share(mtu("cavevpn0"), 60)
+                line.reset(n)
+                for rates in (80, 20), (12, 3):
+                    with narrow(*rates):
+                        measure(f"through Exit {n}", rates, inside, "tunnel", by_hand=rates == (12, 3))
+                line.no_leak()
+                disconnect()
+            kept = {(r["way"], r["exitId"]) for r in ask("speed.results")["results"]}
+            check({("direct", None), *(("tunnel", exit_id(n)) for n in EXITS)} <= kept, f"the results to compare are not all there: {kept}")
             connect("byhand")
             o = ask("run", "connection.pause", {"minutes": 5})
             check(o["result"] == "ok", f"the pause ended with {o}")
@@ -1638,7 +1643,7 @@ def the_speed_is_true(line):
         ask("profiles.remove", {"profileId": "byhand"})
     log = journal(0)
     check(b"198.51.100.10" not in log and b"librespeed" not in log, "the server is in the log")
-    return "; ".join(said) + "; 0 leaks through the exit, and no number when the pause ended during the test"
+    return "; ".join(said) + "; 0 leaks through the exits, and no number when the pause ended during the test"
 
 
 def the_computer_stands_still(line):
