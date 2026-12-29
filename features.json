@@ -324,8 +324,8 @@
         "el": "Δύο τρόποι αποκλεισμού: με το χέρι, ή αυστηρός, που κρατά και μετά από κατάρρευση ή επανεκκίνηση."
       },
       "limit": {
-        "en": "No ports are opened towards you.",
-        "el": "Δεν ανοίγουν θύρες προς εσένα."
+        "en": "Strict is not offered on macOS. If the power fails just after connecting, the next start can be open for a moment. No ports are opened towards you.",
+        "el": "Ο αυστηρός δεν προσφέρεται στο macOS. Αν κοπεί το ρεύμα αμέσως μετά τη σύνδεση, η επόμενη εκκίνηση μπορεί να είναι για λίγο ανοιχτή. Δεν ανοίγουν θύρες προς εσένα."
       },
       "privacy": {
         "en": "Nothing leaves outside the tunnel in strict mode.",

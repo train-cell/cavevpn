@@ -10,7 +10,7 @@ There is no release yet, so there is no version that receives fixes separately.
 
 ## What every change must keep
 
-1. **Closed when in doubt.** In strict mode nothing leaves outside the tunnel: not before it is up, not when it drops, not after a crash, and not because the local network announces other routes. That holds for IPv4, IPv6 and DNS. Strict mode is offered only where the system can hold it: not on macOS, and on Windows it is still open for WSL 2 and Hyper-V.
+1. **Closed when in doubt.** In strict mode nothing leaves outside the tunnel: not before it is up, not when it drops, not after a crash, and not because the local network announces other routes. That holds for IPv4, IPv6 and DNS. Strict mode is offered only where the system can hold it: not on macOS, and on Windows it is still open for WSL 2 and Hyper-V. Two gaps are known on Linux: a power failure in the moment after connecting, before the block is on the disk, and containers with an address of their own on the real network card (`macvlan`, `ipvlan`).
 2. **Nothing is called protected without a proof.** A state comes from checks that have an end, never from the fact that a command returned.
 3. **Few programs with rights.** The window has none. On the gateway the server has none either, and a small helper accepts a fixed list of commands from it alone. No text from a person becomes part of a command line.
 4. **Administration stays at home.** The panel of the gateway answers on the gateway only. The app reaches it through a pinned key or the person's own SSH, and refuses a changed identity.
