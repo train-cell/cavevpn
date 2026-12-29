@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -304,6 +305,9 @@ func seed() ([]FilterArgs, error) {
 // boot starts an engine on the files of dir, like the machine coming up.
 func boot(t *testing.T, dir string, m *machine, c *clock) *rig {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper runs only on Linux, and its files need folders that can be synced")
+	}
 	e, err := New(Options{Host: host(), Dir: dir, System: m, Clock: c, DaemonUID: 901, ResolverUID: 902, Seed: seed})
 	if err != nil {
 		t.Fatal(err)
