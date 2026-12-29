@@ -114,7 +114,13 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		} // like the real tool, it does not always say that it failed
 	case strings.HasPrefix(cmd, "route -n get"):
 		return m.lookup(args[3]), nil
-	case strings.HasPrefix(cmd, "netstat"), strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
+	case strings.HasPrefix(cmd, "netstat"):
+		out := "default 192.168.1.1 UGScg en0\n"
+		for r, l := range m.other {
+			out += r + " " + l + " USc " + l + "\n"
+		}
+		return out, nil
+	case strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
 		strings.HasPrefix(cmd, "ipconfig"):
 		return "", nil
 	case strings.HasPrefix(cmd, "arp"), strings.HasPrefix(cmd, "ndp"):
@@ -173,7 +179,17 @@ func (m *mac) wakeTime() int64                                       { return m.
 func (m *mac) consoleUser() uint32                                   { return m.user }
 func (m *mac) powerChanges(context.Context) <-chan struct{}          { return nil }
 func (m *mac) routeChanges(context.Context) (<-chan struct{}, error) { return m.routeCh, nil }
-func (m *mac) probe(int, bool) error {
+
+// probe finds its way like a socket that is tied to a card: over the default route,
+// which the kernel looks up by asking for the address 0.0.0.0 or ::.
+func (m *mac) probe(_ int, v6 bool) error {
+	none := "0.0.0.0"
+	if v6 {
+		none = "::"
+	}
+	if strings.Contains(m.lookup(none), tunnelLink) {
+		return errors.New("network is unreachable")
+	}
 	if !m.leaky && strings.Contains(m.anchor, "block drop out quick all") {
 		m.drops++
 		return errors.New("no route to host")
@@ -395,6 +411,26 @@ func TestAnotherVPNKeepsItsRoutes(t *testing.T) {
 	}
 	if m.other["0.0.0.0/1"] != "utun3" {
 		t.Error("the other VPN lost its route")
+	}
+	if len(m.routes) > 0 {
+		t.Errorf("and got %v on top of it", m.routes)
+	}
+}
+
+// With 0.0.0.0/1 on a real macOS the check could send nothing after connecting, and
+// the tunnel's own socket would have reached nothing on a Mac with one card.
+func TestSocketsTiedToTheCardKeepTheirWay(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	if v := connect(t, a, testPlan(), journal{}); v.Block.Status != "pass" {
+		t.Errorf("%+v", v.Block)
+	}
+	before := m.drops
+	for _, v6 := range []bool{false, true} {
+		_ = m.probe(4, v6)
+	}
+	if m.drops != before+2 {
+		t.Errorf("the guard saw %d of 2 packets", m.drops-before)
 	}
 }
 

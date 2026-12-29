@@ -301,9 +301,8 @@ func addressArgs(addrs []netip.Prefix, mtu int) [][]string {
 	return append(out, []string{tunnelLink, "up"})
 }
 
-// tunnelRoutes splits a default route in two halves. Both are more specific than
-// the default route of the network, which stays untouched and comes back by
-// itself when the tunnel link disappears.
+// tunnelRoutes are the ways into the tunnel. The default route of the network
+// stays untouched and comes back by itself when the tunnel link disappears.
 //
 // macOS routes by prefix only, so a resolver whose address also fits the network
 // around the computer needs a route of its own.
@@ -315,29 +314,46 @@ func tunnelRoutes(plan platform.Plan) []netip.Prefix {
 		}
 	}
 	for _, p := range plan.Tunnel.AllowedIPs {
-		p = p.Masked()
-		if p.Bits() != 0 {
-			out = append(out, p)
-			continue
-		}
-		if p.Addr().Is4() {
-			out = append(out, netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1"))
-		} else {
-			out = append(out, netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1"))
-		}
+		out = append(out, pieces(p.Masked())...)
 	}
 	return out
 }
 
-// sample is an ordinary address inside a route. The first ones of a half have a
-// special meaning to "route".
-func sample(p netip.Prefix) netip.Addr {
-	switch p.String() {
-	case "0.0.0.0/1":
-		return netip.MustParseAddr("1.0.0.1")
-	case "::/1":
-		return netip.MustParseAddr("2001:db8::1")
+// translated holds the IPv4 addresses that a network writes as IPv6 ones.
+var translated = netip.MustParsePrefix("64:ff9b::/32")
+
+// pieces splits a route that holds 0.0.0.0 or ::, so that none of the parts does.
+//
+// For a socket that is tied to a card macOS wants the default route of that card, and
+// it looks for it by asking where 0.0.0.0 goes. With 0.0.0.0/1 in the table the answer
+// is the tunnel. That is not the card, so the socket reaches nothing. The tunnel's own
+// socket is tied to a card, and the check of the guard sends from another one.
+//
+// What is left out, 0.0.0.0/8 and most of ::/8, is no address of the Internet. The
+// guard stops it like everything else outside the tunnel.
+func pieces(p netip.Prefix) []netip.Prefix {
+	none := netip.IPv4Unspecified()
+	if p.Addr().Is6() {
+		none = netip.IPv6Unspecified()
 	}
+	if !p.Contains(none) {
+		return []netip.Prefix{p}
+	}
+	var out []netip.Prefix
+	for bits := 8; bits > p.Bits(); bits-- { // 1.0.0.0/8, 2.0.0.0/7 and so on to 128.0.0.0/1
+		b := none.AsSlice()
+		b[0] = 1 << (8 - bits)
+		a, _ := netip.AddrFromSlice(b)
+		out = append(out, netip.PrefixFrom(a, bits))
+	}
+	if p.Contains(translated.Addr()) && p.Bits() < translated.Bits() {
+		out = append(out, translated)
+	}
+	return out
+}
+
+// sample is an ordinary address inside a route.
+func sample(p netip.Prefix) netip.Addr {
 	if p.IsSingleIP() {
 		return p.Addr()
 	}
@@ -352,25 +368,49 @@ func routeArgs(verb string, p netip.Prefix) []string {
 	return []string{"-n", verb, fam, p.String(), "-interface", tunnelLink}
 }
 
-// bypassRoutes reads "netstat -rn" and finds public destinations that go
-// somewhere more specific than the tunnel. The guard blocks them.
-func bypassRoutes(out string, exit netip.Addr) []netip.Prefix {
-	var found []netip.Prefix
+// otherRoute is one that leads neither into the tunnel nor to this computer.
+type otherRoute struct {
+	to    netip.Prefix
+	flags string
+}
+
+// otherRoutes reads "netstat -rn", without the default routes.
+func otherRoutes(out string) (list []otherRoute) {
 	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(l)
 		if len(f) < 4 || f[0] == "default" || f[3] == tunnelLink || strings.HasPrefix(f[3], "lo") {
 			continue
 		}
-		p, ok := parseDestination(f[0])
-		if !ok || p.Bits() <= 1 || !isPublic(p.Addr()) || p.Addr() == exit {
+		if p, ok := parseDestination(f[0]); ok {
+			list = append(list, otherRoute{p, f[2]})
+		}
+	}
+	return list
+}
+
+// bypassRoutes finds public destinations that go somewhere more specific than the
+// tunnel. The guard blocks them.
+func bypassRoutes(out string, exit netip.Addr) []netip.Prefix {
+	var found []netip.Prefix
+	for _, r := range otherRoutes(out) {
+		if r.to.Bits() <= 1 || !isPublic(r.to.Addr()) || r.to.Addr() == exit {
 			continue
 		}
-		if p.IsSingleIP() && strings.Contains(f[2], "W") {
+		if r.to.IsSingleIP() && strings.Contains(r.flags, "W") {
 			continue // the kernel's own note about one host, not a route somebody set
 		}
-		found = append(found, p)
+		found = append(found, r.to)
 	}
 	return found
+}
+
+// halfTaken reports whether somebody else already carries half of the addresses
+// that the tunnel wants, as another VPN does. Our routes are more specific and would
+// take the traffic away from it.
+func halfTaken(out string, want []netip.Prefix) bool {
+	return slices.ContainsFunc(otherRoutes(out), func(r otherRoute) bool {
+		return r.to.Bits() == 1 && slices.ContainsFunc(want, func(p netip.Prefix) bool { return !p.IsSingleIP() && r.to.Overlaps(p) })
+	})
 }
 
 // parseDestination understands the short forms of netstat, such as 10.8/16.

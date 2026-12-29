@@ -673,12 +673,18 @@ func (a *Adapter) activate(ctx context.Context, p platform.Plan, rec platform.Re
 			return err
 		}
 	}
-	for _, r := range tunnelRoutes(p) {
+	routes := tunnelRoutes(p)
+	if out, err := a.sys.run(ctx, "", netstat, "-rn"); err != nil {
+		return err
+	} else if halfTaken(out, routes) {
+		return errForeignRoute
+	}
+	for _, r := range routes {
 		// The exit code says little: "add" also fails when the route is already
 		// ours. What counts is where the packets would go.
 		_, _ = a.sys.run(ctx, "", routeCmd, routeArgs("add", r)...)
 		if a.linkFor(ctx, sample(r)) != tunnelLink {
-			return errForeignRoute // another VPN uses the same halves
+			return errForeignRoute // another VPN uses the same route
 		}
 	}
 	// Last, so that the first answer of the exit finds everything in place.

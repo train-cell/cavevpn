@@ -120,12 +120,31 @@ func TestRoutesAndLinks(t *testing.T) {
 	plan := testPlan()
 	plan.Tunnel.AllowedIPs = append(plan.Tunnel.AllowedIPs, netip.MustParsePrefix("10.1.2.3/16"))
 	got := tunnelRoutes(plan)
-	if len(got) != 6 || got[0] != netip.MustParsePrefix("10.9.0.1/32") || got[5] != netip.MustParsePrefix("10.1.0.0/16") {
+	if got[0] != netip.MustParsePrefix("10.9.0.1/32") || got[len(got)-1] != netip.MustParsePrefix("10.1.0.0/16") {
 		t.Errorf("%v", got)
 	}
-	for _, p := range got {
-		if p.Bits() == 0 {
-			t.Error("the default route of the network would be replaced")
+	in := func(a string) (n int) {
+		for _, p := range got[1 : len(got)-1] {
+			if p.Contains(addr(a)) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, a := range []string{"0.0.0.0", "::", "::1"} {
+		if in(a) != 0 {
+			t.Errorf("a socket that is tied to a card would lose its default route: %s is in %v", a, got)
+		}
+	}
+	for _, a := range []string{"1.0.0.0", "1.1.1.1", "2.0.0.1", "9.9.9.9", "100.64.0.1", "127.255.255.255", "128.0.0.0", "203.0.113.9", "255.255.255.254",
+		"64:ff9b::808:808", "64:ff9b:1::1", "100::1", "2001:db8::1", "3fff::1", "fd00::1", "ffff::1"} {
+		if in(a) != 1 {
+			t.Errorf("%d routes of %v hold %s", in(a), got, a)
+		}
+	}
+	for p, want := range map[string]int{"0.0.0.0/0": 8, "0.0.0.0/1": 7, "128.0.0.0/1": 1, "::/0": 9, "::/1": 8, "8000::/1": 1, "2000::/3": 1, "10.0.0.0/8": 1} {
+		if n := len(pieces(netip.MustParsePrefix(p))); n != want {
+			t.Errorf("%s in %d pieces, not %d", p, n, want)
 		}
 	}
 	table := "Internet:\nDestination Gateway Flags Netif Expire\ndefault 192.168.1.1 UGScg en0\n0/1 utun4300 USc utun4300\n127 127.0.0.1 UCS lo0\n" +
@@ -133,6 +152,12 @@ func TestRoutesAndLinks(t *testing.T) {
 	want := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/25"), netip.MustParsePrefix("198.51.100.200/32"), netip.MustParsePrefix("2001:db8::/32")}
 	if got := bypassRoutes(table, addr("203.0.113.7")); !slices.Equal(got, want) {
 		t.Errorf("%v", got)
+	}
+	for line, want := range map[string]bool{"0/1 utun3 UScg utun3": true, "128.0/1 10.8.0.1 UGSc utun3": true, "0/1 utun4300 USc utun4300": false,
+		"default 192.168.1.1 UGScg en0": false, "10.8/16 utun3 USc utun3": false, "8000::/1 utun3 USc utun3": false} {
+		if halfTaken(line+"\n", tunnelRoutes(testPlan())[:9]) != want {
+			t.Errorf("%s: another VPN %v", line, !want)
+		}
 	}
 	if parseNeighbor("? (192.168.1.1) at 4:d4:c4:0:1f:2 on en0 ifscope [ethernet]") != "04d4c4001f02" {
 		t.Error("macOS leaves out leading zeros")
