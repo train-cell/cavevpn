@@ -901,7 +901,7 @@ def tunnel_changed(pc, line):
     for name, change in {
         "beside it": f"{other} 10.82.99.0/24",
         "in its place": f"wg set cavevpn0 peer {second['PublicKey']} remove && {other} 0.0.0.0/0,::/0",
-        "the key": f"wg set cavevpn0 private-key /var/lib/cvlab/client{KEYS[1]}.key",
+        "the key": f"cat /var/lib/cvlab/client{KEYS[1]}.key | wg set cavevpn0 private-key /dev/stdin",
         "the address": f"wg set cavevpn0 peer {second['PublicKey']} endpoint {first['Endpoint']}",
         "what it may carry": f"wg set cavevpn0 peer {second['PublicKey']} allowed-ips 10.82.99.0/24",
     }.items():

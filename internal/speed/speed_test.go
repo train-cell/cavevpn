@@ -529,14 +529,19 @@ func TestWhatWaitsDoesNotCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer there.Close()
+	// Every system decides by itself how much it takes. With these sizes most of it
+	// has to wait on this side, so "nothing waits" cannot be right anywhere.
+	if err := errors.Join(raw.(*net.TCPConn).SetWriteBuffer(1<<20), there.(*net.TCPConn).SetReadBuffer(64<<10)); err != nil {
+		t.Fatal(err)
+	}
 	f := &flow{lines: &lines{sending: true}}
 	c := f.add(raw)
 	_ = c.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 	n, _ := io.Copy(c, &noise{left: 1 << 30}) // until nothing more fits; nobody reads
 	f.moved.Store(n)
 	waits := f.waiting()
-	if waits <= 0 || waits > n {
-		t.Fatalf("%d of %d bytes are waiting", waits, n)
+	if waits <= n/2 || waits > n {
+		t.Fatalf("%d of %d bytes are waiting, and the system says %s here and %s there", waits, n, whatTheSystemSays(raw), whatTheSystemSays(there))
 	}
 	got, err := io.CopyN(io.Discard, there, f.delivered()) // so much must be there without another byte
 	if err != nil || got != n-waits {

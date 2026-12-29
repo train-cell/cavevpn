@@ -227,6 +227,12 @@ func (l *lab) ask(m *Module, command string, payload any) (contracts.UpdateStatu
 		return contracts.UpdateStatus{}, fail
 	}
 	s, _ := out.(contracts.UpdateStatus)
+	// The answer comes after a second at the latest, also when the work goes on.
+	// How long that takes is a matter of the computer and not of this test.
+	for end := time.Now().Add(2 * time.Minute); (s.State == "checking" || s.State == "verifying") && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+		s = m.status(s.Channel)
+	}
 	return s, nil
 }
 

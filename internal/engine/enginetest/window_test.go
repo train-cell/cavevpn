@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/platform"
@@ -122,6 +123,7 @@ func TestWhatTheDemoHasToRefuseToo(t *testing.T) {
 				w.gateway()
 				a, known := w.app(ann), names()
 				a.play(c.After, known)
+				synctest.Wait() // a service that has just started may still be busy with itself
 				if c.ExitGone {
 					w.os.set(func(o *fakeOS) { o.dead["192.0.2.10:51820"] = true })
 					w.os.emit(platform.EventTunnelLost)

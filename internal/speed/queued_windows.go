@@ -31,13 +31,17 @@ type tcpInfo struct {
 
 const sioTCPInfo = 0xD8000027
 
+func infoOf(fd uintptr) (i tcpInfo, err error) {
+	var version, size uint32
+	err = windows.WSAIoctl(windows.Handle(fd), sioTCPInfo, (*byte)(unsafe.Pointer(&version)), uint32(unsafe.Sizeof(version)),
+		(*byte)(unsafe.Pointer(&i)), uint32(unsafe.Sizeof(i)), &size, nil, 0)
+	return i, err
+}
+
 // queued is what the other side has not confirmed yet. Windows does not say how
 // much is waiting, but how much it has sent, so the rest is what waits.
 func queued(fd uintptr, written int64) int64 {
-	var version, size uint32
-	var i tcpInfo
-	err := windows.WSAIoctl(windows.Handle(fd), sioTCPInfo, (*byte)(unsafe.Pointer(&version)), uint32(unsafe.Sizeof(version)),
-		(*byte)(unsafe.Pointer(&i)), uint32(unsafe.Sizeof(i)), &size, nil, 0)
+	i, err := infoOf(fd)
 	if err != nil {
 		return 0
 	}

@@ -120,6 +120,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: an exit that does not answer always counts as down for the next choice between your exits. Before, chance could decide whether the same exit was tried again.
 - Linux: when the services of a busy computer do not answer in time, the app no longer says that something is missing. The connection is tried again, and if that does not help, the app says that nobody could tell.
 - After a new installation the app can connect. It makes the first profiles itself, "VPN" and, where filters can run, "Local filters". Before, there was none and no way to make one, so nobody without a profile from elsewhere could connect at all.
+- The search for places keeps every letter that comes without a key press. With the browser engine that the app uses on macOS and Linux, one could disappear while the app was busy.
 - The guide and the map ask who answers DNS queries before they turn filters on. Before, the button ended in a refusal, and the guide had no way to choose.
 - An exit without DNS is described as what it is. The app said that the local filters would answer in its place, which happens only with a profile that asks for them. The notice now leads to the profile.
 - The filter lists that come with the app say what they are: small lists collected for this project, and test entries for phishing and malware that protect from nothing. Before, they named other projects as their source. The entries are the same.
