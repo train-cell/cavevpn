@@ -16,10 +16,17 @@ import sys
 LAB_V4_NETS = [ipaddress.ip_network("10.82.0.0/16")]
 LAB_V6_NETS = [ipaddress.ip_network("fd82::/32")]
 LAB_LABEL = "io.github.train-cell.cavevpn=true"
+LINUX = sys.platform == "linux"
+
+
+def says(*cmd, check=False):
+    return subprocess.run(cmd, capture_output=True, text=True, check=check).stdout
 
 
 def host_addrs():
-    out = subprocess.run(["ifconfig"], capture_output=True, text=True).stdout
+    if LINUX:
+        return ip_addresses(says("ip", "-json", "address", "show", check=True))
+    out = says("ifconfig")
     v4 = [ipaddress.IPv4Address(m) for m in re.findall(r"\binet (\d+\.\d+\.\d+\.\d+)\b", out)]
     v6 = []
     for m in re.findall(r"\binet6 ([0-9a-fA-F:]+)(?:%\S+)?\b", out):
@@ -31,9 +38,22 @@ def host_addrs():
 
 
 def host_routes():
-    r4 = subprocess.run(["netstat", "-rn", "-f", "inet"], capture_output=True, text=True).stdout
-    r6 = subprocess.run(["netstat", "-rn", "-f", "inet6"], capture_output=True, text=True).stdout
-    return r4, r6
+    if LINUX:
+        # Every table, because a VPN keeps its routes in one of its own.
+        return tuple(ip_routes(says("ip", "-json", family, "route", "show", "table", "all", check=True)) for family in ("-4", "-6"))
+    return says("netstat", "-rn", "-f", "inet"), says("netstat", "-rn", "-f", "inet6")
+
+
+def ip_addresses(text):
+    """What `ip -json address` says. A fresh Linux has no ifconfig."""
+    found = [ipaddress.ip_address(a["local"]) for card in json.loads(text or "[]")
+             for a in card.get("addr_info", []) if "local" in a]
+    return [a for a in found if a.version == 4], [a for a in found if a.version == 6]
+
+
+def ip_routes(text):
+    """What `ip -json route` says, with one destination in a line, as netstat has it."""
+    return "\n".join(r["dst"] for r in json.loads(text or "[]") if "dst" in r)
 
 
 def route_network(text, version):
@@ -82,8 +102,13 @@ def check_guard(v4_addrs, v6_addrs, routes_v4, routes_v6, own=()):
 
 
 def main():
-    v4, v6 = host_addrs()
-    r4, r6 = host_routes()
+    try:
+        v4, v6 = host_addrs()
+        r4, r6 = host_routes()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        # Not looking is not the same as finding nothing.
+        print(f"HOST GUARD FAIL\n - the networks of this computer cannot be read: {e}")
+        return 1
     bad = check_guard(v4, v6, r4, r6, running_lab())
     if bad:
         print("HOST GUARD FAIL")

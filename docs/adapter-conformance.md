@@ -9,13 +9,13 @@ An operating system counts as verified only when the same code has run there. A 
 | System | Code | State | What is missing |
 |---|---|---|---|
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Verified in the lab** with Ubuntu 24.04 and Fedora 44 | A real computer with Wi-Fi, sleep and a battery |
-| Linux x86_64 | the same | Built, not tested | A computer with x86_64 |
-| macOS | `internal/platform/darwin` | Built, not tested | A Mac for tests |
-| Windows | `internal/platform/windows`, `native/windows` | Built, not tested | Windows 11 x64 and the signed `wireguard.dll` |
+| Linux x86_64 | the same | **Verified in the lab** on a hosted computer, the same scenarios | A real computer, as above |
+| macOS | `internal/platform/darwin` | Has run on a hosted virtual Mac with macOS 26, with open faults | A Mac for tests |
+| Windows | `internal/platform/windows`, `native/windows` | The guard has run on a hosted Windows Server 2025, the tunnel never | Windows 11 x64 and the signed `wireguard.dll` |
 
 ## Capabilities
 
-For Linux the table says what the lab has shown. For macOS and Windows it says what the code does. That code has not run there yet.
+For Linux the table says what the lab has shown. For macOS and Windows it says what the code does. Only a part of that has been seen on a real system, and [what these checks do not show](en/verify.md#what-these-checks-do-not-show) names the gaps.
 
 | Capability | Linux | macOS | Windows |
 |---|---|---|---|
@@ -55,7 +55,7 @@ On Linux, containers and virtual machines reach the Internet through the tunnel.
 
 The lab is described in [lab-topology.md](lab-topology.md). Every scenario runs with constant traffic and counts packets from the side of the provider.
 
-Last full run: 2026-12-29, commit `56eb38d`, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 126 of 127 tests passed. In `recover_after_a_restart` on `ubuntu-nm` the computer had no address yet when the time limit of the lab ran out. The scenario then passed 20 times out of 20, and the limit is longer now. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
+Last full run: 2026-12-29, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 126 of 127 tests passed. In `recover_after_a_restart` on `ubuntu-nm` the computer had no address yet when the time limit of the lab ran out. The scenario then passed 20 times out of 20, and the limit is longer now. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
 
 ```sh
 python3 tools/lab/run_lab_tests.py

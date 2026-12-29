@@ -38,7 +38,7 @@ const text = {
   names: ["{n} {n|ερώτηση|ερωτήσεις} ονομάτων, {b} {b|κομμένη|κομμένες}", "{n} name {n|lookup|lookups}, {b} blocked"],
   kind: ["Από πού βγαίνει", "Where it goes out"],
   home: ["Από το σπίτι", "Through the house"],
-  homeWhy: ["Οι ιστότοποι βλέπουν τη διεύθυνση του σπιτιού σου. Χρήσιμο όταν λείπεις, σε ξένο Wi-Fi.", "Websites see the address of your home. Useful when you are away, on somebody else's Wi-Fi."],
+  homeWhy: ["Οι ιστότοποι βλέπουν τη διεύθυνση του σπιτιού σου. Η πύλη δουλεύει μόνο μέσα στο δίκτυο του σπιτιού, όχι όταν λείπεις.", "Websites see the address of your home. The gateway works only inside your home network, not while you are away."],
   exit: ["Από μια έξοδο αλλού", "Through an exit elsewhere"],
   exitWhy: ["Οι ιστότοποι βλέπουν την έξοδο. Αν χαθεί, η ομάδα μένει χωρίς Internet. Δεν γυρίζει ποτέ στο σπίτι.", "Websites see the exit. When it is lost the group is offline. It never falls back to the house."],
   exitNone: ["Πρώτα πρόσθεσε μια έξοδο από την κονσόλα της πύλης.", "First add an exit on the gateway's console."],

@@ -41,4 +41,4 @@ On macOS `route`, `ifconfig`, `pfctl` and `scutil` are the supported way. The se
 
 Read on 2026-12-29: <https://www.wireguard.com/embedding/>, <https://git.zx2c4.com/wireguard-go/about/>, <https://git.zx2c4.com/wireguard-nt/about/>
 
-On Linux this choice has run in the lab. Whether it works on a real computer with macOS or Windows is still open.
+On Linux this choice has run in the lab, and on macOS on a hosted virtual Mac. Whether it works on a real Windows is still open.

@@ -13,7 +13,7 @@ __pycache__/
 *.pyo
 .DS_Store
 
-# Secrets, WireGuard profiles, keys, QR codes, signing material (Section 11)
+# Secrets, WireGuard profiles, keys, QR codes, signing material
 *.key
 *.pem
 *.p12

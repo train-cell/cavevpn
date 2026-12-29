@@ -1,0 +1,90 @@
+# The labs of the Linux adapter and of the Linux packages, on a computer with an
+# Intel or AMD processor. The networks of the labs are internal, so the tests
+# reach nobody. docs/lab-topology.md says what they show.
+name: linux-lab
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  network:
+    name: Network lab (${{ matrix.computer }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [ubuntu, ubuntu-nm, fedora, ubuntu-bare]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: What this computer is
+        run: |
+          uname -a
+          docker version --format 'Docker {{.Server.Version}} on {{.Server.Arch}}'
+          docker compose version
+          sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
+          # The computers in the lab need this module for published ports. Here it would send
+          # the frames between them through Docker's own firewall, and none of them gets an address.
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+      - name: Connect, break and measure leaks
+        run: python3 tools/lab/run_lab_tests.py ${{ matrix.computer }} --json "$RUNNER_TEMP/network-${{ matrix.computer }}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: network-${{ matrix.computer }}
+          path: ${{ runner.temp }}/network-${{ matrix.computer }}.json
+          retention-days: 14
+
+  packages:
+    name: The packages on plain computers
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Build the packages
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+          pnpm install --frozen-lockfile
+          sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
+          # The computers in the lab need this module for published ports. Here it would send
+          # the frames between them through Docker's own firewall, and none of them gets an address.
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+          scripts/desktop/linux/build.sh "$RUNNER_TEMP/packages"
+          python3 tools/secret_scan.py --packages "$RUNNER_TEMP/packages"
+          ls -l "$RUNNER_TEMP/packages"
+      - name: Start the computers
+        run: python3 scripts/desktop/linux/lab/lab.py up "$RUNNER_TEMP/packages"
+      - name: Install, connect, update and remove on Ubuntu
+        if: ${{ !cancelled() }}
+        run: python3 scripts/desktop/linux/lab/lab.py test ubuntu
+      - name: Install, connect, update and remove on Fedora
+        if: ${{ !cancelled() }}
+        run: python3 scripts/desktop/linux/lab/lab.py test fedora

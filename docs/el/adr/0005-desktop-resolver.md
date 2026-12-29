@@ -102,7 +102,7 @@ tools/lab-engine/run.sh go test -v -run 'PolicyZones|ServiceRecords' ./internal/
 | Σύστημα | Τι έχει τρέξει | Τι δεν έχει τρέξει |
 |---|---|---|
 | Linux arm64 | Το πακέτο με το δικό του Unbound σε Ubuntu και Fedora, με θύρα 53, τα φίλτρα του relay, DNSSEC και DNS over TLS | |
-| Linux x86_64 | Ο κώδικας χτίζεται | Το πακέτο |
+| Linux x86_64 | Το πακέτο με το δικό του Unbound σε Ubuntu και Fedora, σε μηχάνημα του GitHub | |
 | macOS | Το relay στα τεστ του κώδικα | Με πραγματικό Unbound. Το πακέτο δεν το περιέχει ακόμη, οπότε τα τοπικά φίλτρα εμφανίζονται μη διαθέσιμα. |
 | Windows | Ο κώδικας χτίζεται | Όλα: η θύρα 53, η επανεκκίνηση του relay και το `unbound.exe`, που το πακέτο δεν περιέχει |
 

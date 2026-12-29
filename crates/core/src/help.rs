@@ -9,8 +9,8 @@ pub fn address(topic: &str, lang: Lang) -> Option<String> {
     let guide = lang.say("docs/en/quickstart.md", "docs/el/quickstart.md");
     let page = match topic {
         "getting-started" | "recovery" => guide.to_owned(),
-        "gateway" => "deploy/linux/README.md".into(),
-        "exit-server" => "deploy/exit/README.md".into(),
+        "gateway" => lang.say("docs/en/gateway.md", "docs/el/gateway.md").into(),
+        "exit-server" => lang.say("docs/en/exit.md", "docs/el/exit.md").into(),
         "privacy" => lang.say("docs/telemetry.md", "docs/el/telemetry.md").into(),
         "wireguard-apps" => return Some("https://www.wireguard.com/install/".into()),
         _ => return None,
@@ -49,6 +49,14 @@ mod tests {
                     assert!(root.join(page).exists(), "{page}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn our_own_pages_open_in_the_language_of_the_person() {
+        for topic in topics() {
+            let url = address(&topic, Lang::El).unwrap();
+            assert!(!url.starts_with(DOCS) || url.contains("/docs/el/"), "{url}");
         }
     }
 

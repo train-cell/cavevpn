@@ -4,42 +4,42 @@
     {
       "category": "ads",
       "file": "ads.txt",
-      "source": "curated-permissive-ads-baseline",
+      "source": "cave-vpn-starter-ads",
       "license": "CC0-1.0",
       "version": "2026.12.28",
       "updatedAt": "2026-12-28T00:00:00Z",
       "ruleCount": 123,
-      "sha256": "41ea6d9b6caa4090db28d6af400d9c1f8902bfe560860e812c919a80583190a6"
+      "sha256": "f10840ea927476a9bfb67a2e84510007e041f7b7756d674f80da0049c64e97d2"
     },
     {
       "category": "trackers",
       "file": "trackers.txt",
-      "source": "curated-permissive-trackers-baseline",
+      "source": "cave-vpn-starter-trackers",
       "license": "CC0-1.0",
       "version": "2026.12.28",
       "updatedAt": "2026-12-28T00:00:00Z",
       "ruleCount": 124,
-      "sha256": "075a8fa2466dc93b2d713b235bf8c7a8116493213e75658323100a513c18cb54"
+      "sha256": "8afc44beaef02b13c221253384adf467a4c3002bf9c9bb74f33ad202b83ecaa6"
     },
     {
       "category": "phishing",
       "file": "phishing.txt",
-      "source": "curated-phishing-cc0-snapshot",
+      "source": "cave-vpn-test-entries",
       "license": "CC0-1.0",
       "version": "2026.12.28",
       "updatedAt": "2026-12-28T00:00:00Z",
       "ruleCount": 62,
-      "sha256": "dd6482cc1313ed27a59d79b32c054f360ae436112793e394308a1d9b463eaf7a"
+      "sha256": "74f20fa22d0a2881a45e4fc4a350696e098e158ab5956a157a9e1ec68eb63bf1"
     },
     {
       "category": "malware",
       "file": "malware.txt",
-      "source": "urlhaus-cc0-curated-snapshot",
+      "source": "cave-vpn-test-entries",
       "license": "CC0-1.0",
       "version": "2026.12.28",
       "updatedAt": "2026-12-28T00:00:00Z",
       "ruleCount": 60,
-      "sha256": "1fee6aa77abe69689870951cd60b804ae7f50512b81bfea76ce6c19ba766e97e"
+      "sha256": "2a689525962db0b53848bbbdbd9551dea76157b1fcd80078401a3d296099b28f"
     }
   ]
 }

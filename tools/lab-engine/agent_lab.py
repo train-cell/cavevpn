@@ -120,7 +120,9 @@ auth-zone:
     subprocess.run(["docker", "run", "--rm", "--network", "none", "--name", "cveng-keys", "-v", f"{d}:/w", "-w", "/w", "cveng-go:dev", "sh", "-ec",
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.signed root $k; mv $k.ds anchor; "
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.forged root $k; "
-                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test") + "chmod 644 *.pem"], check=True)
+                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test")
+                    # Docker on Linux leaves them to root, and then nobody else can copy or delete them.
+                    + f"chmod 644 *.pem; chown -R {os.getuid()}:{os.getgid()} ."], check=True)
     return (d / "anchor").read_text().strip()
 
 

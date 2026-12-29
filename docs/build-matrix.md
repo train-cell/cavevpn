@@ -12,11 +12,11 @@ The table is about the desktop app and its service. What a gateway or an exit se
 
 | Target | Versions | Built from here | Has run | What is still needed |
 |---|---|---|---|---|
-| Linux x86_64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything, under emulation | Installation, opening the window and removal, under emulation. No connection. | A computer with x86_64 |
+| Linux x86_64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything, under emulation. A hosted computer builds and tries it as well | The network lab, and the packages on Ubuntu 24.04 and Fedora 44: installation, connection, update, way back, removal | A computer with a real screen, Wi-Fi and sleep |
 | Linux arm64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything | The packages on Ubuntu 24.04 and Fedora 44, in the lab: installation, connection from the window, update, way back, removal | A computer with a real screen, Wi-Fi and sleep |
-| macOS arm64 | 14 and later | Everything, without a signature | The app. The service has not. | A test Mac, an Apple Developer account for the signature |
+| macOS arm64 | 14 and later | Everything, without a signature | The installer, the service and its tunnel, on a hosted virtual Mac with macOS 26. [What is open there](en/verify.md#what-these-checks-do-not-show) | A test Mac, an Apple Developer account for the signature |
 | macOS x86_64 | 14 and later | No | No | A Mac with Intel |
-| Windows x64 | 11 | The Go programs. The app needs Windows. | No | Windows 11 x64, a signing certificate, `wireguard.dll` |
+| Windows x64 | 11 | The Go programs. The app needs Windows. | The setup and the guard, on a hosted Windows Server 2025. A tunnel never, and nothing on Windows 11 | Windows 11 x64, a signing certificate, `wireguard.dll` |
 
 A virtual machine with Windows ARM64 helps with development, but it proves nothing about x64. Android and iOS are not part of the first version.
 
@@ -48,7 +48,7 @@ The exact versions and hashes are in `go.sum`, `Cargo.lock` and `pnpm-lock.yaml`
 | Go | 1.27.2 | BSD-3-Clause |
 | Rust | 1.100.1 | MIT or Apache-2.0 |
 | Node.js, pnpm | 26.14 (22 in CI), 12.14 | MIT |
-| TypeScript, React, Vite, Three.js | 5.8, 19.0, 6.1, 0.172 | Apache-2.0 for TypeScript, MIT for the others |
+| TypeScript, React, Vite, Three.js | 5.8, 19.3, 6.4, 0.172 | Apache-2.0 for TypeScript, MIT for the others |
 
 Libraries of the adapters:
 

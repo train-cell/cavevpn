@@ -441,6 +441,21 @@ test.describe("joining a gateway", () => {
     await expect(cave.page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   });
 
+  // Its firewall takes devices from private addresses only. Who leaves the house trusting it would be without it.
+  for (const [lang, inside, pick] of [["en", /only (inside your home network|while you are on the home network)/, "First to the home gateway"], ["el", /μόνο (μέσα στο δίκτυο του σπιτιού|όσο είσαι στο δίκτυ)/, "Πρώτα στην πύλη"]] as const) {
+    test(`every place that offers a gateway says that it serves the house only, ${lang}`, async ({ cave }) => {
+      await cave.open({ lang }, "devices");
+      await expect(cave.page.locator("main")).toContainText(inside);
+      await cave.open({ lang, onboarding: true });
+      await button(cave, lang === "el" ? "Συνέχεια" : "Continue").click();
+      await expect(cave.page.locator(".welcome")).toContainText(inside);
+      await cave.open({ lang }, "profiles");
+      const routes = cave.page.locator("label").filter({ hasText: pick }).or(cave.page.locator("label").filter({ hasText: inside }));
+      await expect(routes).toHaveCount(2);
+      for (const route of await routes.all()) await expect(route).toContainText(inside);
+    });
+  }
+
   test("a gateway that waits shows both steps, and its silence is a step and not an error", async ({ cave }) => {
     await cave.open({ lang: "en", gateway: "pending" }, "devices");
     const main = cave.page.locator("main");

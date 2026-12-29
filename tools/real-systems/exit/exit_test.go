@@ -55,7 +55,7 @@ func TestTheSinkCountsAndIsSilent(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- serveSink(ctx, at, w); w.Close() }()
 	lines := json.NewDecoder(r)
-	var got taken
+	got := taken{Connections: -1} // nothing was read yet, so the first wait is one
 	until := func(want taken) {
 		t.Helper()
 		for got != want {

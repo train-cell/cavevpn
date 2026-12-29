@@ -12,7 +12,7 @@ Thank you for being here. Every kind of help counts: a test on your computer, a 
 | Report a security problem | [SECURITY.md](SECURITY.md), never an issue |
 | Understand the code | The [map of all documents](docs/README.md) |
 
-The easiest way into the code is the interface: `python3 tools/task.py demo` needs no Docker, no server and no rights on your computer. For a small fix just open a pull request. Before a large change open an issue first, so that nobody works for nothing.
+The easiest way into the code is the interface: after `pnpm install --frozen-lockfile`, `python3 tools/task.py demo` needs no Docker, no server and no rights on your computer. For a small fix just open a pull request. Before a large change open an issue first, so that nobody works for nothing.
 
 ## What you need
 Go, Rust, Node 22 or newer with pnpm 12 (`npm install -g pnpm@12`) and Python 3.9 or newer. Docker is needed only for the lab. On Debian or Ubuntu the desktop window also needs:
@@ -21,9 +21,10 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 ```
 
 ## How to work on it
-1. See what your computer has, then prepare the folder. `bootstrap` writes only inside it:
+1. See what your computer has, get the locked libraries, then prepare the folder. `bootstrap` writes only inside it:
    ```bash
    python3 tools/task.py doctor
+   pnpm install --frozen-lockfile
    python3 tools/task.py bootstrap
    ```
 2. Make your change and look at it in the app:
@@ -32,7 +33,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
    python3 tools/task.py dev    # the real service in a lab, pages reload by themselves
    ```
    With `dev` the window shows a computer in a container. Your own computer is neither changed nor protected.
-3. **Tests never change the network of a computer that somebody uses.** Everything with a real tunnel, firewall or resolver runs in containers that are thrown away:
+3. **Tests never change the network of a computer that somebody uses.** Everything with a real tunnel, firewall or resolver runs in containers that are thrown away. On Linux the lab needs [two commands first](docs/en/verify.md#on-a-linux-computer):
    ```bash
    python3 tools/task.py lab-up && python3 tools/task.py lab-test && python3 tools/task.py lab-down
    ```
