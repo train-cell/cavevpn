@@ -101,7 +101,10 @@ var outcomes = func() []outcome {
 		{name: "address silent, names forged", names: resolver.ErrValidation, local: true},
 		{name: "nothing comes back", names: resolver.ErrNoAnswer, still: true},
 		{name: "nobody can tell where names go", names: resolver.ErrNoAnswer, address: ofExit, findings: map[string]platform.Finding{"dns": finding("unknown", "DNS_NOT_MANAGED")}},
+		{name: "names late, route lost", names: resolver.ErrNoAnswer, address: ofExit, findings: map[string]platform.Finding{"route": finding("fail", "ROUTE_OUTSIDE_TUNNEL")}},
+		{name: "names late, guard gone", names: resolver.ErrNoAnswer, address: ofExit, findings: map[string]platform.Finding{"block": finding("fail", "GUARD_MISSING")}},
 	}
+	named := len(out)
 	for check, fs := range map[string][]platform.Finding{
 		"tunnel":   {finding("fail", "NO_HANDSHAKE"), finding("unknown", "NO_HANDSHAKE")},
 		"route":    {finding("fail", "ROUTE_OUTSIDE_TUNNEL"), finding("unknown", "BYPASS_ROUTE")},
@@ -113,7 +116,7 @@ var outcomes = func() []outcome {
 			out = append(out, outcome{name: check + " " + f.Status, address: ofExit, findings: map[string]platform.Finding{check: f}})
 		}
 	}
-	slices.SortStableFunc(out[18:], func(a, b outcome) int { return strings.Compare(a.name, b.name) })
+	slices.SortStableFunc(out[named:], func(a, b outcome) int { return strings.Compare(a.name, b.name) })
 	for i, o := range out {
 		switch {
 		case o.address6 == "-":

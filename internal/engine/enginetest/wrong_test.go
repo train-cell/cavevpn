@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +36,16 @@ func (w *world) busy() (stop func()) {
 		}
 	}()
 	return func() { close(quit); <-over }
+}
+
+// wait ends the test when something does not happen in time.
+func (w *world) wait(d time.Duration, what string, happened func() bool) {
+	w.t.Helper()
+	for end := time.Now().Add(d); !happened(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			w.t.Fatalf("after %v: not %s", d, what)
+		}
+	}
 }
 
 // passed is how long applications could get out during d.
@@ -234,9 +246,7 @@ func TestLostConnectionIsHeldBack(t *testing.T) {
 				defer w.busy()()
 				spoil(w)
 				w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrFilter })
-				for w.os.now() != "closed" {
-					time.Sleep(50 * time.Millisecond)
-				}
+				w.wait(time.Minute, "held back", func() bool { return w.os.now() == "closed" })
 				if open := w.passed(10 * time.Minute); open > 0 {
 					t.Errorf("applications passed for %v of 10 minutes", open)
 				}
@@ -249,38 +259,42 @@ func TestLostConnectionIsHeldBack(t *testing.T) {
 }
 
 // The guard cannot be closed for a while. Nobody says that it is, and it is
-// closed as soon as that works.
+// closed as soon as that works. Some systems can only compare the guard with the
+// one that was set last, and then say that all is well.
 func TestGuardThatCannotBeClosed(t *testing.T) {
-	in(t, func(w *world) {
-		a := w.filtered()
-		defer w.busy()()
-		w.os.hook(func(_ context.Context, step string) error {
-			if step == "Hold" || step == "Prepare" { // an attempt would try the same again
-				return errors.New("some text of the system")
-			}
-			return nil
+	for name, blind := range map[string]bool{"the system sees that it is open": false, "the system sees nothing wrong": true} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a := w.filtered()
+				defer w.busy()()
+				refuse := func(steps ...string) {
+					w.os.hook(func(_ context.Context, step string) error {
+						if slices.Contains(steps, step) {
+							return errors.New("some text of the system")
+						}
+						return nil
+					})
+				}
+				refuse("Hold", "Prepare") // an attempt would try the same again
+				if blind {
+					w.os.set(func(o *fakeOS) { o.broken["block"] = finding("pass", "") })
+				}
+				w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrFilter })
+				w.wait(time.Minute, "noticed", func() bool { return a.snap().State != "EXIT_ACTIVE" })
+				for range 600 {
+					if s := say(a.snap()); strings.HasPrefix(s, "BLOCKED") {
+						t.Fatalf("it says %s, and applications reach %q", s, w.os.now())
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				refuse("Prepare")
+				time.Sleep(3 * time.Second)
+				if s := say(a.snap()); w.os.now() != "closed" || !strings.HasPrefix(s, "BLOCKED") {
+					t.Errorf("three seconds after it could be closed: %s, applications reach %q", s, w.os.now())
+				}
+			})
 		})
-		w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrFilter })
-		for a.snap().State == "EXIT_ACTIVE" {
-			time.Sleep(50 * time.Millisecond)
-		}
-		for range 600 {
-			if s := say(a.snap()); strings.HasPrefix(s, "BLOCKED") {
-				t.Fatalf("it says %s, and applications reach %q", s, w.os.now())
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		w.os.hook(func(_ context.Context, step string) error {
-			if step == "Prepare" {
-				return errors.New("some text of the system")
-			}
-			return nil
-		})
-		time.Sleep(3 * time.Second)
-		if s := say(a.snap()); w.os.now() != "closed" || !strings.HasPrefix(s, "BLOCKED") {
-			t.Errorf("three seconds after it could be closed: %s, applications reach %q", s, w.os.now())
-		}
-	})
+	}
 }
 
 // This system cannot hold back only the applications, so a question about the
@@ -330,9 +344,10 @@ func TestAddressStaysOwed(t *testing.T) {
 				stop := w.busy()
 				time.Sleep(20 * time.Second)
 				stop()
-				slow := true
+				var slow atomic.Bool
+				slow.Store(true)
 				w.os.hook(func(ctx context.Context, step string) error {
-					if step == "Verify" && slow {
+					if step == "Verify" && slow.Load() {
 						select {
 						case <-ctx.Done():
 						case <-time.After(4900 * time.Millisecond):
@@ -347,7 +362,7 @@ func TestAddressStaysOwed(t *testing.T) {
 				if s := say(a.snap()); s != "CHECKING TUNNEL_SILENT" {
 					t.Fatalf("the tunnel is not silent: %s", s)
 				}
-				w.os.set(func(*fakeOS) { slow = false })
+				slow.Store(false)
 				w.dns.set(func(d *fakeDNS) { d.checkErr = nil })
 				w.says("198.51.100.99", nil)
 				defer w.busy()()
@@ -375,9 +390,7 @@ func TestInterruptedSecondQuestion(t *testing.T) {
 		out := a.ask("policy.preview", set{"kind": "firewall-rule", "removeRuleId": rule})
 		w.says("198.51.100.99", nil)
 		n := w.questions()
-		for w.questions() < n+2 { // the second question has begun
-			time.Sleep(time.Millisecond)
-		}
+		w.wait(6*time.Minute, "asked a second time", func() bool { return w.questions() >= n+2 })
 		a.apply(out)
 		time.Sleep(time.Second)
 		if s := say(a.snap()); s != "BLOCKED EXIT_MISMATCH" || w.os.now() != "closed" {
@@ -440,6 +453,9 @@ func TestManualModeSaysWhatIsTrue(t *testing.T) {
 			t.Errorf("applications passed for %v of 5 minutes", open)
 		}
 		a.until("DEGRADED DNS_UNAVAILABLE")
+		if a.snap().ActiveExitID == nil {
+			t.Error("without the exit, a window would say that websites see the address of this home")
+		}
 		w.dns.set(func(d *fakeDNS) { d.checkErr = nil })
 		a.within(2*time.Minute, "EXIT_ACTIVE")
 
@@ -526,5 +542,80 @@ func TestReplacedExitIsAnotherQuestion(t *testing.T) {
 		}
 		a.wantOp(a.connect("p1"), "ok", "")
 		a.until("DEGRADED VERIFIER_UNREACHABLE")
+	})
+}
+
+// A computer that moves between access points interrupts every check before it
+// has got its answer about names. The wrong address was heard all the same.
+func TestWrongAddressOnARestlessNetwork(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		defer w.busy()()
+		w.mu.Lock()
+		w.probeErr = context.DeadlineExceeded
+		w.mu.Unlock()
+		w.os.hook(func(ctx context.Context, step string) error {
+			if step == "Verify" {
+				select {
+				case <-ctx.Done():
+				case <-time.After(4 * time.Second):
+				}
+			}
+			return nil
+		})
+		w.says("198.51.100.99", nil)
+		for i := range 10 {
+			w.os.move(platform.NetworkInfo{ID: "net-" + string(rune('a'+i)), Kind: "wifi"})
+			time.Sleep(2 * time.Second)
+			if i > 5 && w.os.now() != "closed" {
+				t.Fatalf("%d seconds after the wrong address, applications reach %q", 2*i+2, w.os.now())
+			}
+		}
+	})
+}
+
+// The service said nothing useful while the connection was made. The answer
+// does not wait for the regular question, which comes after five minutes.
+func TestAddressIsAskedSoonAfterConnecting(t *testing.T) {
+	for name, c := range map[string]struct {
+		mode, says, state string
+	}{
+		"no answer":                  {"strict", "", "DEGRADED VERIFIER_UNREACHABLE"},
+		"no answer, manual":          {"manual", "", "DEGRADED VERIFIER_UNREACHABLE"},
+		"a wrong address and manual": {"manual", "198.51.100.99", "ERROR EXIT_MISMATCH"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, x := w.ready(set{"failureMode": "strict"})
+				a.known(x)
+				a.addProfile("p2", set{"failureMode": c.mode})
+				a.op(a.ask("connection.disconnect", set{}))
+				if w.says(c.says, nil); c.says == "" {
+					w.says("", errSilent)
+				}
+				a.wantOp(a.connect("p2"), "ok", "")
+				a.until(c.state)
+				time.Sleep(10 * time.Second)
+				w.says("198.51.100.7", nil)
+				a.within(90*time.Second, "EXIT_ACTIVE")
+			})
+		})
+	}
+}
+
+// What was seen belongs to the exit it was seen at. Accepting it for another
+// one would make a wrong address right.
+func TestAddressOfAnotherExitCannotBeAccepted(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		y := a.addExit("Berlin", berlin)
+		w.says("198.51.100.99", nil)
+		a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+		if f := a.try("exits.confirmIp", set{"exitId": y}); f.Error == nil {
+			t.Error("the address of the first exit was accepted for the second one")
+		}
+		a.ask("exits.confirmIp", set{"exitId": x}) // control
 	})
 }
