@@ -330,7 +330,7 @@ class Lab:
                 break
             time.sleep(0.2)
         else:
-            raise Failed(self.internet.run("journalctl -u lab-internet --no-pager | tail -20"))
+            raise Failed("the simulated Internet does not start\n" + self.internet.run("systemctl status lab-internet --no-pager -l", check=False))
         self.admin.run("mkdir -p /root/.ssh && ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519")
         key = self.admin.run("cat /root/.ssh/id_ed25519.pub").strip()
         for m in (self.gw, self.exit):

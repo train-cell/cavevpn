@@ -1647,7 +1647,7 @@ one["publicKey"], two["publicKey"] = two["publicKey"], one["publicKey"]""")
     until(lambda: w.c2.sees() == HOME4, "the devices of the house are online", 60)
 
 
-LEFT = """find / -xdev \( -path /proc -o -path /sys -o -path /lab -o -path /tmp -o -path /var/lib/dpkg \) -prune -o -iname '*cavevpn*' -print -o -name cavectl -print
+LEFT = r"""find / -xdev \( -path /proc -o -path /sys -o -path /lab -o -path /tmp -o -path /var/lib/dpkg \) -prune -o -iname '*cavevpn*' -print -o -name cavectl -print
 find /run -iname '*cavevpn*'; getent passwd | grep cavevpn; getent group | grep cavevpn; ip -br link | grep cavevpn; ip netns; nft list tables | grep cavevpn; ip rule | grep 177; systemctl list-units --all --no-legend 'cavevpn*'; true"""
 
 

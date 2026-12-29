@@ -6,6 +6,7 @@ import http.server
 import os
 import pathlib
 import socket
+import socketserver
 import ssl
 import subprocess
 import threading
@@ -145,6 +146,12 @@ class Web(http.server.BaseHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     tls = False
+
+    def server_bind(self) -> None:
+        # The library also asks a name server what its own address is called. Here
+        # nobody answers, and six servers wait ten seconds each.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class Server6(Server):
