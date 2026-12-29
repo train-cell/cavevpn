@@ -558,7 +558,10 @@ def another_server(pc, line):
         o = lab.ask("run", f"connection.{command}", {**more, "exitId": ids[f"Exit {n}"]})
         took.append(time.monotonic() - began)
         check(o["result"] == "ok", f"{command} to Exit {n} ended with {o}")
-        line.no_leak()
+        # Programs of the person send all the time. Until the first connection
+        # they do that without the VPN, and from then on never again.
+        if command == "switch":
+            line.no_leak()
         line.reset(n)
         lab.traffic()
         seen.append(lab.seen_as())
