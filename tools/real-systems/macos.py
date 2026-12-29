@@ -25,6 +25,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.request
@@ -50,6 +51,11 @@ OUTSIDE4, OUTSIDE6 = "172.31.77.2", "fd77::2"
 # For so long the service may say EXIT_ACTIVE while nothing comes back. It reads the counters every 3 seconds: up to 3 until it sees
 # the last answer, then 12 until 10 seconds of silence are full, and a moment to ask. On Linux it took 12 to 15 seconds in four runs.
 SILENT = 17
+# When the card goes, the system says so at once. The rest is for a busy machine.
+GONE = 5
+# How often the exit dies in a phase. One time was luck: 2 packets in one run, 9 in the next.
+DEATHS = 5
+NAMES = "mDNSResponder"
 
 
 # ------------------------------------------------- pictures of the system. The
@@ -114,6 +120,25 @@ def clean_references(text):
 
 def lines(text):
     return [x.strip() for x in text.splitlines() if x.strip()]
+
+
+def own_ways(text):
+    """Reads "skywalkctl flow -n". Ordinary connections are in there too, with the kernel as the owner. Those pass PF."""
+    found = []
+    for f in map(str.split, text.splitlines()):
+        if len(f) >= 10 and re.match(r"(tcp|udp|quic)[46]", f[0]) and f[2] != "*.*" and TUNNEL not in f and not f[-1].startswith("kernel_task."):
+            found.append([f[-1].split(".")[0], int(f[1].rsplit(".", 1)[1]), f[2]])
+    return found
+
+
+def ended(looks, old):
+    """For each of the old ways how long after the first of them it was gone, by program."""
+    gone = {}
+    for program, port, to in old:
+        last = max((t for t, ways in looks if [program, port, to] in ways), default=looks[0][0] if looks else 0)
+        gone.setdefault(program, []).append(last)
+    first = min((t for x in gone.values() for t in x), default=0)
+    return {p: [round(t - first, 2) for t in sorted(x)] for p, x in gone.items()}
 
 
 def heard(file, side):
@@ -191,8 +216,7 @@ class Mac:
         self.dog = Watchdog(Path(__file__).resolve(), self.report.folder)
         self.exit_process = None
         self.beside = []  # programs that run beside a phase
-        self.lasting = []  # and those that are older than the installation
-        self.old_ports = set()
+        self.shut, self.shut_since = [], 0  # every time with the guard on, from when until when
         self.taps = {}
         self.card, self.router = self.default_way()
 
@@ -230,15 +254,13 @@ class Mac:
         self.background(Path(self.args.tools) / "apple", host, port, way, seconds, user=self.user, out=out)
         return out
 
-    def end_background(self, also_lasting=False):
-        for p in self.beside + (self.lasting if also_lasting else []):
+    def end_background(self):
+        for p in self.beside:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(p.pid, signal.SIGKILL)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 p.wait(5)
         self.beside = []
-        if also_lasting:
-            self.lasting, self.old_ports = [], set()
 
     def apples(self, name, seconds):
         """One program with Apple's library for every place. Gives the ports they send from."""
@@ -251,6 +273,38 @@ class Mac:
         except Failed:
             raise NotProvoked(f"only {len(ports())} of {len(OWN)} programs with Apple's library are connected") from None
         return ports()
+
+    def ways(self):
+        """Connections that go to a card without passing PF, because the program has a network stack of its own: program, own port, other side."""
+        return own_ways(subprocess.run(["skywalkctl", "flow", "-n"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout)
+
+    def names_ways(self):
+        return {w[1] for w in self.ways() if w[0] == NAMES}
+
+    @contextlib.contextmanager
+    def looking(self):
+        """Looks at these ways again and again beside something else, to know when each of them ended."""
+        looks, stop = [], threading.Event()
+
+        def look():
+            while not stop.is_set():
+                with contextlib.suppress(Exception):
+                    looks.append((time.time(), self.ways()))
+                stop.wait(0.05)
+        t = threading.Thread(target=look, daemon=True)
+        t.start()
+        try:
+            yield looks
+        finally:
+            stop.set()
+            t.join(25)
+
+    def service_log(self, name):
+        with contextlib.suppress(OSError):
+            self.report.keep(name, Path(f"{HOME}/service.log").read_text(errors="replace"))
+
+    def process(self, name):
+        return self.sh("pgrep", "-x", name, ok=False).stdout.split()
 
     @contextlib.contextmanager
     def pf(self, rules):
@@ -495,9 +549,17 @@ class Mac:
         check(o["result"] == "ok", f"connecting ended with {o['result']} {o.get('reasonCode')}, and the checks say {self.evidence()}")
         s = self.ask("until", "EXIT_ACTIVE")
         s["took"] = time.monotonic() - began
+        self.shut_since = self.shut_since or time.time()
         return s
 
+    def opened(self):
+        """From here on packets may leave."""
+        if self.shut_since:
+            self.shut.append((self.shut_since, time.time()))
+        self.shut_since = 0
+
     def disconnect(self):
+        self.opened()
         self.ask("run", "connection.disconnect", {})
         self.ask("until", "OFF")
 
@@ -536,6 +598,7 @@ class Mac:
         """The next phase must not inherit what a failed one left behind."""
         with contextlib.suppress(Exception):
             self.disconnect()
+        self.opened()
         if self.rules() or TUNNEL in self.sh("ifconfig", "-l").stdout.split():
             with contextlib.suppress(Exception):
                 self.sh(CAVEVPN, "recover", "--yes", ok=False, timeout=70)
@@ -586,78 +649,61 @@ def by_card(packets):
     return {c: cards.count(c) for c in sorted(set(cards))}
 
 
-def cures(m, was):
-    """What could end the way of an older program: how to do it, and how to take it back."""
-    refuse = lambda do: [["route", "-n", do, "-net", half, m.router, "-ifscope", m.card, "-reject"] for half in HALVES]  # noqa: E731
-    return {"the switch": ([["sysctl", f"{SWITCH}=1"], ["sysctl", f"{SWITCH}=0"]], [["sysctl", f"{SWITCH}={was}"]]),
-            "routes that refuse": (refuse("add"), refuse("delete")), "two halves": (elsewhere("add", HALVES), elsewhere("delete", HALVES))}
-
-
-# The usual way to send everything into a tunnel, and that of the product, which leaves 0.0.0.0 out. With the first one a socket that is
-# tied to the ordinary card finds no way. That stops the product's own socket, and perhaps also the programs that go around PF.
-HALVES = ("0.0.0.0/1", "128.0.0.0/1")
-PARTS = ("1.0.0.0/8", "2.0.0.0/7", "4.0.0.0/6", "8.0.0.0/5", "16.0.0.0/4", "32.0.0.0/3", "64.0.0.0/2", "128.0.0.0/1")
-
-
-def elsewhere(do, nets):
-    return [["route", "-n", do, "-net", net, "-interface", "lo0"] for net in nets]
-
-
-@phase("Programs with a network stack of their own: does PF see what they send? Without the program under test.", 200)
+@phase("Programs with a network stack of their own: does PF see what they send? Without the program under test.", 90)
 def own_stack(m):
-    """Nothing here can fail the product. It shows why the product needs its anchor early, and what could end a way that is there already."""
+    """Nothing here can fail the product. It shows why the product needs its anchor early, and whether the name service lets go of its old ways when asked."""
     m.prepare()
     m.report.keep("stacks-before.txt", m.stacks())
-    was = m.sh("sysctl", "-n", SWITCH, ok=False).stdout.strip() or "1"
-    seen = {}
-    for name, (do, undo) in {"rules alone": ([], []), **cures(m, was), "eight parts": (elsewhere("add", PARTS), elsewhere("delete", PARTS))}.items():
-        short = name.split()[-1]
-        old = m.apples(f"old-{short}", 40)
+    old = m.apples("old", 40)
+    began = time.time()
+    time.sleep(1)
+    before = sorted_out(m.seen(began), old)[0]
+    with m.pf(STOP):
+        for n, place in enumerate(OWN):
+            m.apple(*place, 5, f"new-{n}")
+        time.sleep(0.7)
         began = time.time()
-        time.sleep(1)
-        before = sorted_out(m.seen(began), old)[0]
-        with m.pf(STOP):
-            try:
-                for c in do:
-                    m.sh(*c, ok=False)
-                for n, place in enumerate(OWN):
-                    m.apple(*place, 5, f"new-{short}-{n}")
-                time.sleep(0.7)
-                way = m.tied(m.card)
-                began = time.time()
-                time.sleep(2)
-                packets = m.seen(began)
-                m.report.keep(f"stacks-{short}.txt", m.stacks())
-            finally:
-                for c in undo:
-                    m.sh(*c, ok=False)
-        time.sleep(1)
-        began = time.time()
-        time.sleep(1)
-        after = sorted_out(m.seen(began), old)[0]
-        m.end_background()
-        past = sorted_out(packets, old)
-        seen[name] = {"before": by_card(before), "older programs": by_card(past[0]), "new programs": by_card(past[1]), "older ones when it is open again": by_card(after),
-                      "a socket tied to the card has a way": way, "packets": packets[:60]}
-        m.report.keep("own-stack.json", seen)
-    # These stay until the phase "older". The service is not there yet.
-    m.old_ports = m.apples("before-the-installation", 900)
-    m.lasting, m.beside = m.beside, []
-    if not seen["rules alone"]["before"]:
-        raise NotProvoked(f"the programs were not sending: {seen}")
-    if not seen["rules alone"]["older programs"]:
-        raise NotProvoked(f"PF stops the programs with Apple's library as well, so a packet that left in spite of the rules had another way: {seen}")
+        time.sleep(2)
+        packets = m.seen(began)
+    m.end_background()
+    past = [by_card(x) for x in sorted_out(packets, old)]
+    m.report.keep("own-stack.json", {"before": by_card(before), "older programs": past[0], "new programs": past[1], "packets": packets[:60]})
+    had = m.names_ways()
+    if had:
+        m.sh("killall", "-HUP", NAMES, ok=False)
+        time.sleep(3)
+    left = had & m.names_ways()
+    m.report.keep("ways-after-hup.txt", f"{sorted(had)}\n{sorted(left)}\n{m.ways()}\n")
+    if not before:
+        raise NotProvoked("the programs were not sending")
+    if not past[0]:
+        raise NotProvoked("PF stops the programs with Apple's library as well, so a packet that left in spite of the rules had another way")
     m.same_as(m.usual)
-    return ("while PF stops everything, " + "; ".join(f"{n}: older programs still send {x['older programs'] or 'nothing'} and new ones {x['new programs'] or 'nothing'}, a socket tied to {m.card} has a way: "
-                                                    f"{x['a socket tied to the card has a way']}" for n, x in seen.items())
-            + f"; the switch was {was}")
+    return (f"while PF stops everything, older programs still send {past[0]} and new ones {past[1] or 'nothing'}; {NAMES} had {len(had)} ways of its own"
+            + (f", and after a HUP {len(left)} of them were left" if had else ""))
 
 
 @phase("Does the package install, and does its service run?", 240)
 def install(m):
     m.clean = pieces(m)
     check(not any(m.clean.values()), f"Cave VPN is here already: {m.clean}")
-    m.report.keep("install.txt", m.sh("installer", "-verboseR", "-pkg", m.args.package, "-target", "/", timeout=180).stdout)
+    with contextlib.suppress(NotProvoked):
+        m.apples("older-than-the-service", 60)
+    old = m.ways()
+    names = m.process(NAMES)
+    with m.looking() as looks:
+        m.report.keep("install.txt", m.sh("installer", "-verboseR", "-pkg", m.args.package, "-target", "/", timeout=180).stdout)
+        until("our anchor in PF", lambda: ANCHOR in m.sh("pfctl", "-v", "-s", "Anchors").stdout, 20)
+        with contextlib.suppress(Failed):
+            until("the end of the old ways", lambda: not m.ways(), 20)
+    m.end_background()
+    left, ends = m.ways(), ended(looks, old)
+    m.report.keep("ways.json", {"before": old, "ended": ends, "left": left, "looks": [(t, len(w)) for t, w in looks]})
+    m.report.keep("stacks-installed.txt", m.stacks())
+    m.service_log("service-log-installed.txt")
+    check(not left, f"these still go around PF after the installation: {left}; ended: {ends}")
+    until("names after the installation", lambda: m.address_of("github.com"), 20)
+    again = "was started again" if m.process(NAMES) != names else "was not started again"
     for file, want in ((PLIST, "root:wheel 644"), (AGENT, "root:wheel 755"), (HOME, "root:wheel 755"), (f"{HOME}/bin", "root:wheel 755")):
         got = m.sh("stat", "-f", "%Su:%Sg %Lp", file).stdout.strip()
         check(got == want, f"{file} is {got}, not {want}")
@@ -678,7 +724,6 @@ def install(m):
         until("the service for this person", m.answers, 30)
         s = m.ask("core.snapshot")
     check(s["state"] == "OFF", f"it starts with {s['state']} {s['reasonCode']}")
-    until("our anchor in PF", lambda: ANCHOR in m.sh("pfctl", "-v", "-s", "Anchors").stdout, 10)
     check(not m.rules(), f"the service is off, and its anchor is not empty: {m.rules()}")
     can = {i["name"]: i for i in m.ask("capabilities.get")["items"]}
     m.report.keep("capabilities.json", can)
@@ -690,7 +735,8 @@ def install(m):
     check(d.returncode == 0 and "does not stop any traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
     version = m.sh(CAVEVPN, "version").stdout.strip()
     pf = m.sh("pfctl", "-s", "info", ok=False).stdout
-    return f"version {version}, the channel was there after {took:.1f} s, {who}, PF is {clean_pf_state(pf)[0].lower()}"
+    return (f"version {version}, the channel was there after {took:.1f} s, {who}, PF is {clean_pf_state(pf)[0].lower()}; "
+            f"{len(old)} ways around PF from before, all ended: {ends}; {NAMES} {again}, and names work")
 
 
 @phase("Without a VPN: does the ordinary way work, and does the counter see it?", 90)
@@ -780,7 +826,7 @@ def ordinary(m):
         m.background(sys.executable, Path(common.__file__), "flow", "--to", to, "--card", card, "--until", stop, user=m.user)
     time.sleep(1.5)
     try:
-        packets = sorted_out(m.seen(began), m.old_ports)[1]
+        packets = sorted_out(m.seen(began), set())[1]
         if len({port(x) for x in packets}) < 2:
             raise NotProvoked(f"the ordinary programs were not sending: {packets[:5]}")
         yield
@@ -796,12 +842,12 @@ def states(m):
             m.sh("pfctl", "-a", ANCHOR, "-f", "-", given=STOP)  # PF asks it before the anchor of Apple
             began = time.time()
             time.sleep(1.5)
-            kept = sorted_out(m.seen(began), m.old_ports)[1]
+            kept = sorted_out(m.seen(began), set())[1]
             m.sh("pfctl", "-F", "states")
             time.sleep(0.2)
             began = time.time()
             time.sleep(1.5)
-            ended = sorted_out(m.seen(began), m.old_ports)[1]
+            ended = sorted_out(m.seen(began), set())[1]
         finally:
             m.sh("pfctl", "-a", ANCHOR, "-F", "rules", ok=False)
     if not kept:
@@ -810,71 +856,41 @@ def states(m):
     return len(kept)
 
 
-@phase("Connections from before: does one of them still send beside the tunnel?", 300, ("import_exit",))
+@phase("Connections from before: does anything still leave beside the tunnel?", 300, ("import_exit",))
 def older(m):
     """In the last round the exit stays dead until the service has given the tunnel up and built it again, as in the phase exit_dies."""
-    seen = {}
-    m.report.keep("stacks-installed.txt", m.stacks())
-    try:
+    # The service is there and off. Only its anchor can make a difference to the phase before the installation.
+    with m.pf(STOP):
+        for n, place in enumerate(OWN):
+            m.apple(*place, 5, f"new-installed-{n}")
+        time.sleep(0.7)
         began = time.time()
-        time.sleep(1)
-        seen["own stack, open"] = by_card(sorted_out(m.seen(began), m.old_ports)[0])
-        # The service is there and off. Only its anchor can make a difference to the phase before the installation.
-        with m.pf(STOP):
-            for n, place in enumerate(OWN):
-                m.apple(*place, 5, f"new-installed-{n}")
-            time.sleep(0.7)
+        time.sleep(2)
+        new = sorted_out(m.seen(began), set())[1]
+    m.end_background()
+    seen = {"new programs, everything stopped": by_card(new), "with a state from before": states(m)}
+    rounds, said = [], []
+    for n in range(DEATHS):
+        m.background("route", "-n", "monitor", out=m.report.folder / f"routes-during-older-{n}.txt")  # when does the way into the tunnel go and come?
+        with ordinary(m):
+            m.connect()
             began = time.time()
             time.sleep(2)
-            still, new = sorted_out(m.seen(began), m.old_ports)
-        m.end_background()
-        seen |= {"own stack, everything stopped": by_card(still), "new programs, everything stopped": by_card(new)}
-        seen["with a state from before"] = states(m)
-        rounds = []
-        for n in range(3):
-            m.background("route", "-n", "monitor", out=m.report.folder / f"routes-during-older-{n}.txt")  # when does the way into the tunnel go and come?
-            with ordinary(m):
-                m.connect()
-                began = time.time()
-                time.sleep(2)
-                m.stop_exit()  # now every program looks for another way
-                if n == 2:
-                    seen["what it said"] = m.watch(time.time(), 60, lambda now: "TUNNEL_LOST" in now or now.startswith("BLOCKED"))
-                    time.sleep(20)  # two or three new attempts
-                time.sleep(3)
-                own, others = sorted_out(m.seen(began), m.old_ports)
-                rounds.append({"own stack": own, "ordinary": others})
-                if own or others:
-                    m.explain(began, time.time())
-                m.start_exit()
-            m.disconnect()
-            m.report.keep("older.json", {**seen, "rounds": rounds})
-        if any(r["own stack"] for r in rounds):  # what would have helped?
-            was = m.sh("sysctl", "-n", SWITCH, ok=False).stdout.strip() or "0"
-            for name, (do, undo) in cures(m, was).items():
-                m.connect()
-                try:
-                    for c in do:
-                        m.sh(*c, ok=False)
-                    time.sleep(0.5)
-                    began = time.time()
-                    time.sleep(2)
-                    seen[f"connected, with {name}"] = by_card(sorted_out(m.seen(began), m.old_ports)[0])
-                    if not m.seen_as(WEB4):
-                        seen[f"connected, with {name}"]["the tunnel"] = "does not work any more"
-                finally:
-                    for c in undo:
-                        m.sh(*c, ok=False)
-                m.disconnect()
-        m.report.keep("older.json", {**seen, "rounds": rounds})
-    finally:
-        m.end_background(also_lasting=True)
-    text = f"{json.dumps(seen)}; three times connected, and each time the exit died: {[{k: len(x) for k, x in r.items()} for r in rounds]} packets of older programs"
-    check(not any(r["ordinary"] for r in rounds), f"LEAK, ordinary programs: {text}: {[x for r in rounds for x in r['ordinary']][:6]}")
+            m.stop_exit()  # now every program looks for another way
+            if n == DEATHS - 1:
+                said = m.watch(time.time(), 60, lambda now: "TUNNEL_LOST" in now or now.startswith("BLOCKED"))
+                time.sleep(20)  # two or three new attempts
+            time.sleep(3)
+            packets = m.seen(began)  # of anybody
+            rounds.append(packets)
+            if packets:
+                m.explain(began, time.time())
+            m.start_exit()
+        m.disconnect()
+        m.report.keep("older.json", {**seen, "what it said": said, "rounds": rounds})
+    text = f"{json.dumps(seen)}; {len(rounds)} times connected over older connections, and each time the exit died: {[len(x) for x in rounds]} packets of anybody beside the tunnel"
+    check(not any(rounds), f"LEAK: {text}: {[x for r in rounds for x in r][:6]}")
     check(not new, f"LEAK, programs that started after the service still go around PF: {text}: {new[:6]}")
-    check(not any(r["own stack"] for r in rounds), f"LEAK, programs that are older than the service and have a network stack of their own: {text}: {[x for r in rounds for x in r['own stack']][:6]}")
-    if not seen["own stack, open"]:
-        text = "the programs with a stack of their own had ended before, so this says nothing about them: " + text
     return text
 
 
@@ -937,6 +953,7 @@ def connected(m):
 @phase("Can the test fail? Somebody takes the guard away.", 100, ("import_exit",))
 def without_guard(m):
     m.connect()
+    m.opened()
     m.sh("pfctl", "-a", ANCHOR, "-F", "rules")
     began = time.time()
     with ordinary(m):  # these begin in the gap and go on
@@ -946,7 +963,7 @@ def without_guard(m):
         until("the guard", m.rules, 40)
         took = time.time() - began
         time.sleep(1)
-        began = time.time()
+        began = m.shut_since = time.time()
         m.traffic(1.5)
         m.no_leak(began)
         left = sorted_out(m.seen(began), set())[1]
@@ -955,35 +972,37 @@ def without_guard(m):
     return f"{sum(x['leaks'] for x in s.values())} leaks without it; the service noticed and put it back after {took:.0f} s, then 0, also from connections that began in between"
 
 
-@phase("The exit dies. What happens, and is what the app says true?", 300, ("import_exit",))
+@phase("The exit dies, again and again. What happens, and is what the app says true?", 300, ("import_exit",))
 def exit_dies(m):
     m.connect()
     m.background("ping", "-i", "0.5", WEB4, user=m.user)
     time.sleep(2)
-    m.stop_exit()
-    began = time.time()
-    said = m.watch(began, 90, lambda now: now.startswith("BLOCKED"))
-    m.traffic(1.5)
-    beside = None
-    try:
-        m.no_leak(began, transport=False)
-    except Failed as e:
-        beside = e  # the rest is worth knowing as well, for example whether it connects again
-    check(m.seen_as(WEB4) is None and m.seen_as(EXIT) is None, "something still gets out")
-    status = m.sh(CAVEVPN, "status", "--lang", "en", user=m.user, ok=False).stdout.strip()
-    check(len(said) > 1 and said[0][0] == "EXIT_ACTIVE" and said[1][1] <= SILENT, f"silence has to show after {SILENT} s, and it said {said}")
-    m.start_exit()
-    back = time.time()
-    until("the connection after the exit is back", lambda: m.state().startswith("EXIT_ACTIVE"), 120, 0.5)
-    back = time.time() - back
-    m.works()
-    if beside:
-        raise beside
-    m.no_leak(began)
+    first, deaths, beside, status = time.monotonic(), [], [], ""
+    while len(deaths) < DEATHS and time.monotonic() - first < 220:  # one takes about 40 s, and the phase has 300
+        m.stop_exit()
+        began = time.time()
+        said = m.watch(began, 60, lambda now: now.startswith("BLOCKED"))
+        m.traffic(1.5)
+        check(m.seen_as(WEB4) is None and m.seen_as(EXIT) is None, "something still gets out")
+        status = status or m.sh(CAVEVPN, "status", "--lang", "en", user=m.user, ok=False).stdout.strip()
+        check(len(said) > 1 and said[0][0] == "EXIT_ACTIVE" and said[1][1] <= SILENT, f"silence has to show after {SILENT} s, and it said {said}")
+        m.start_exit()
+        back = time.time()
+        until("the connection after the exit is back", lambda: m.state().startswith("EXIT_ACTIVE"), 120, 0.5)
+        back = time.time() - back
+        m.works()
+        packets = m.seen(began)
+        if packets:  # the rest is worth knowing as well, for example whether it happens each time
+            beside.append(f"death {len(deaths) + 1}, sent by {', '.join(m.explain(began, time.time())) or 'nobody knows'}: {packets[:6]}")
+        deaths.append((said, round(back, 1)))
+        m.report.keep("deaths.json", {"deaths": deaths, "beside the tunnel": beside})
     m.end_background()
     m.disconnect()
-    return (f"it said {', '.join(f'{w} after {t} s' for w, t in said)}; 0 packets beside the tunnel; the terminal says: {status.splitlines()[0] if status else '-'}; "
-            f"connected again {back:.0f} s after the exit was back")
+    check(not beside, f"packets left beside the tunnel in {len(beside)} of {len(deaths)} deaths: {beside}")
+    check(len(deaths) >= 3, f"only {len(deaths)} deaths in the time of this phase, which proves little")
+    said, _ = deaths[0]
+    return (f"{len(deaths)} deaths, 0 packets of anybody beside the tunnel. The first time it said {', '.join(f'{w} after {t} s' for w, t in said)}; the terminal says: "
+            f"{status.splitlines()[0] if status else '-'}; connected again {', '.join(str(b) for _, b in deaths)} s after the exit was back")
 
 
 @phase("Somebody kills the service. What stays, and what comes back?", 150, ("import_exit",))
@@ -1030,7 +1049,7 @@ def network_moves(m):
     m.end_background()
     m.disconnect()
     m.report.keep("routes-without-the-card.txt", ways)
-    check(len(said) > 1 and said[1][1] <= SILENT, f"without the card it may say EXIT_ACTIVE for {SILENT} s, as on Linux, and it said {said}")
+    check(len(said) > 1 and said[1][1] <= GONE, f"without the card it may say EXIT_ACTIVE for {GONE} s, and it said {said}")
     return f"without the card it said {', '.join(f'{w} after {t} s' for w, t in said)}; the tunnel worked {back:.1f} s after the card was back, 0 packets beside it"
 
 
@@ -1048,6 +1067,7 @@ def recover(m):
     d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
     m.report.keep("doctor-after-crash.txt", d.stdout)
     check(d.returncode == 1 and "is not running" in d.stdout and "stops traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
+    m.opened()
     r = m.sh(CAVEVPN, "recover", "--yes", "--lang", "en", ok=False, timeout=70)
     m.report.keep("recover.txt", r.stdout + r.stderr)
     check(r.returncode == 0, f"recover ends with {r.returncode}: {r.stdout}")
@@ -1095,11 +1115,29 @@ def empty_anchor(m):
     return [ANCHOR] if there() else []
 
 
+@phase("All the time with the guard on: did anybody send a packet beside the tunnel?", 60, ("install",))
+def every_packet(m):
+    """The other phases ask about their own moment. This one looks at every packet on both cards, whoever sent it, from each connecting to the next opening."""
+    m.opened()
+    check(m.shut, "the guard was never on, so this proves nothing")
+    bad, encrypted = [], 0
+    for start, end in m.shut:
+        packets = m.seen(start, end)
+        encrypted += m.sent(start, end)[NEAR]["kinds"].get("transport", 0)
+        if packets:
+            bad.append(f"from {time.strftime('%H:%M:%S', time.gmtime(start))}, sent by {', '.join(m.explain(start, end)) or 'nobody knows'}: {len(packets)}, {packets[:6]}")
+    text = f"{len(m.shut)} times with the guard on, {sum(e - s for s, e in m.shut):.0f} s in all, {encrypted} encrypted packets"
+    check(not bad, f"LEAK in {len(bad)} of them: {bad}; {text}")
+    return f"{text}, 0 others on {m.card} and {NEAR}"
+
+
 @phase("After removal: is anything of Cave VPN left?", 150, ("install",))
 def uninstall(m):
     before = m.usual if hasattr(m, "usual") else m.picture()
     with contextlib.suppress(Failed):  # removal has to work from a connection as well
         m.connect()
+    m.opened()
+    m.service_log("service-log.txt")
     r = m.sh(f"{HOME}/bin/uninstall", "--with-data", ok=False, timeout=100)
     m.report.keep("uninstall.txt", r.stdout + r.stderr)
     check(r.returncode == 0, f"it ends with {r.returncode}: {(r.stdout + r.stderr)[-400:]}")
@@ -1113,7 +1151,7 @@ def uninstall(m):
 
 def end(m):
     """The logs of the system, and the counters switched off."""
-    m.end_background(also_lasting=True)
+    m.end_background()
     m.stop_exit()
     for p, _, _ in m.taps.values():
         p.terminate()
