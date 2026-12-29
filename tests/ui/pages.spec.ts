@@ -66,6 +66,19 @@ test.describe("filters", () => {
     await expect(row).not.toContainText("Ends");
   });
 
+  test("setting the clock back makes no exception longer, here or in the time that is left", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const row = cave.page.getByRole("row").filter({ hasText: "cdn.example.org" });
+    await expect(row).toContainText("Ends 12:50, in 50:00");
+    await cave.advance(1_200_000);
+    await cave.page.evaluate(() => window.caveDemo!.clock.turn(-3_600_000));
+    await cave.advance(10_000);
+    // The service counts the running time, so 29:50 are left and not an hour more.
+    await expect(row).toContainText("Ends 11:50, in 29:50");
+    await cave.advance(1_790_000);
+    await expect(row).toContainText("Ended");
+  });
+
   test("names what was wrong with a domain and asks nobody", async ({ cave }) => {
     await cave.open({ lang: "en" }, "filters");
     const section = cave.page.getByRole("region", { name: "Why is it blocked?" });

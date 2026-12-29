@@ -5,7 +5,7 @@ import type { Operation } from "@cavevpn/contracts";
 import { Alert, Button, Menu, errorText, lackText, reasonText, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
-import { clock, useTicker } from "../lib/clock";
+import { clock, endOf, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
 import { confirmHint, mismatchText } from "../places/exitText";
@@ -337,7 +337,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   }
   if (panel.kind === "paused" && snapshot?.pausedUntil) {
     return (
-      <Alert tone="wait" title={<span className="cv-num">{t("paused", { left: formatDuration(Date.parse(snapshot.pausedUntil) - clock().now()) })}</span>}>
+      <Alert tone="wait" title={<span className="cv-num">{t("paused", { left: formatDuration(endOf(snapshot.pausedUntil) - clock().now()) })}</span>}>
         {t("pausedText")}
       </Alert>
     );
