@@ -76,8 +76,41 @@ type line struct {
 	All     []platform.Resource `json:"all,omitempty"`
 	OK      bool                `json:"ok,omitempty"`
 	Desired *Desired            `json:"want,omitempty"`
-	// Asked names questions by a digest that says nothing to a reader.
+	// Asked names questions by a digest that says nothing to a reader. Notes has
+	// what was answered, one for each, in a form only the agent can read.
 	Asked []string `json:"asked,omitempty"`
+	Notes []string `json:"notes,omitempty"`
+}
+
+// answer is what somebody said to a question, when that was wrong.
+type answer struct{ question, note string }
+
+// answers brings a list of wrong answers up to date, the oldest first.
+func (l line) answers(old []answer) []answer {
+	list := slices.DeleteFunc(slices.Clone(old), func(a answer) bool {
+		i := slices.Index(l.Asked, a.question)
+		return i >= 0 && (l.T == lineRight || i < len(l.Notes) && l.Notes[i] != a.note)
+	})
+	if l.T == lineWrong {
+		for i, q := range l.Asked {
+			if !slices.ContainsFunc(list, func(a answer) bool { return a.question == q }) {
+				a := answer{question: q}
+				if i < len(l.Notes) {
+					a.note = l.Notes[i]
+				}
+				list = append(list, a)
+			}
+		}
+	}
+	return list[max(0, len(list)-maxWrong):]
+}
+
+func wrongLine(list []answer) line {
+	l := line{T: lineWrong}
+	for _, a := range list {
+		l.Asked, l.Notes = append(l.Asked, a.question), append(l.Notes, a.note)
+	}
+	return l
 }
 
 const (
@@ -112,7 +145,8 @@ type Journal struct {
 	owned   map[string]Owned
 	order   []string // resource IDs in the order they were created
 	desired Desired
-	wrong   []string // questions whose last answer was wrong, the oldest first
+	wrong   []answer // questions whose last answer was wrong, the oldest first
+	saved   []answer // the same as the file has it
 	reading bool
 }
 
@@ -199,6 +233,7 @@ func (j *Journal) replay() error {
 			break
 		}
 		j.apply(l)
+		j.saved = j.wrong
 		good += int64(len(b))
 	}
 	j.size = good
@@ -264,15 +299,8 @@ func (j *Journal) apply(l line) {
 		if l.Desired != nil {
 			j.desired = *l.Desired
 		}
-	case lineWrong:
-		for _, q := range l.Asked {
-			if !slices.Contains(j.wrong, q) {
-				j.wrong = append(j.wrong, q)
-			}
-		}
-		j.wrong = j.wrong[max(0, len(j.wrong)-maxWrong):]
-	case lineRight:
-		j.wrong = slices.DeleteFunc(j.wrong, func(q string) bool { return slices.Contains(l.Asked, q) })
+	case lineWrong, lineRight:
+		j.wrong = l.answers(j.wrong)
 	}
 }
 
@@ -288,9 +316,17 @@ func (j *Journal) intend(r platform.Resource, l line) {
 	j.owned[r.ID] = o
 }
 
+// note writes down something that is already true, so a full disk cannot stop
+// an undo.
+func (j *Journal) note(l line) error {
+	if err := j.write(l, false); !errors.Is(err, ErrFull) {
+		return err
+	}
+	return nil
+}
+
 // write appends one line. With flush the line is on disk before it returns, and
-// a failure means the change must not happen. Without flush the line only notes
-// something that is already true, so a full disk cannot stop an undo.
+// it counts only then. Without flush it counts in any case.
 func (j *Journal) write(l line, flush bool) error {
 	b, err := render(l)
 	if err != nil {
@@ -304,14 +340,18 @@ func (j *Journal) write(l line, flush bool) error {
 	if j.reading {
 		return ErrReadOnly
 	}
-	if !flush {
+	about := l.T == lineWrong || l.T == lineRight // answers count from the moment they are heard
+	if !flush && !about {
 		j.apply(l)
 	}
 	n := int64(len(b))
 	if j.size+n > min(compactAt, j.max) {
-		if err := j.compact(); !flush {
+		// Tidying up needs room for a second file. Without it there may still be
+		// some for one more line.
+		if err := j.compact(); err == nil && !flush {
 			return nil // the compacted log already contains the note
-		} else if err != nil || j.size+n > j.max {
+		}
+		if j.size+n > j.max {
 			return ErrFull
 		}
 	}
@@ -323,44 +363,46 @@ func (j *Journal) write(l line, flush bool) error {
 		// Leave no half line behind that a later write would bury.
 		_ = j.f.Truncate(j.size)
 		_, _ = j.f.Seek(j.size, io.SeekStart)
-		if flush {
-			return ErrFull
-		}
-		return nil
+		return ErrFull
 	}
 	j.size += n
-	if flush {
+	switch {
+	case about:
+		j.saved = l.answers(j.saved)
+	case flush:
 		j.apply(l)
 	}
 	return nil
 }
 
-// compact rewrites the log so it holds only what still matters.
-func (j *Journal) compact() error {
-	var out []byte
-	add := func(l line) error {
-		b, err := render(l)
-		out = append(out, b...)
-		return err
-	}
-	if err := add(line{T: lineDesired, Desired: &j.desired}); err != nil {
-		return err
-	}
+// content is the shortest log that says what still matters.
+func (j *Journal) content() (out []byte, err error) {
+	lines := []line{{T: lineDesired, Desired: &j.desired}}
 	if len(j.wrong) > 0 {
-		if err := add(line{T: lineWrong, Asked: j.wrong}); err != nil {
-			return err
-		}
+		lines = append(lines, wrongLine(j.wrong))
 	}
 	for _, o := range j.ops {
-		if err := add(line{T: lineBegin, Op: &o}); err != nil {
-			return err
-		}
+		lines = append(lines, line{T: lineBegin, Op: &o})
 	}
 	for _, id := range j.order {
 		o := j.owned[id]
-		if err := add(line{T: lineIntend, ID: o.OpID, Res: &o.Resource, OK: o.Observed}); err != nil {
-			return err
+		lines = append(lines, line{T: lineIntend, ID: o.OpID, Res: &o.Resource, OK: o.Observed})
+	}
+	for _, l := range lines {
+		b, err := render(l)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, b...)
+	}
+	return out, nil
+}
+
+// compact rewrites the log so it holds only what still matters.
+func (j *Journal) compact() error {
+	out, err := j.content()
+	if err != nil {
+		return err
 	}
 	tmp := j.path + ".new"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
@@ -380,7 +422,45 @@ func (j *Journal) compact() error {
 	}
 	syncDir(filepath.Dir(j.path))
 	j.f.Close()
-	j.f, j.size = f, int64(len(out))
+	j.f, j.size, j.saved = f, int64(len(out)), j.wrong
+	return nil
+}
+
+// startOver records on a full disk that nothing is wanted any more. Making a
+// file shorter needs no room, and an empty log says just that. Then there is
+// room again for what is still worth keeping.
+func (j *Journal) startOver(d Desired) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.f == nil || j.reading || len(j.owned) > 0 {
+		return ErrFull // the way back is on record, and it is needed
+	}
+	empty := func() error {
+		if err := j.f.Truncate(0); err != nil {
+			return ErrFull
+		}
+		j.size, j.saved = 0, nil
+		_, err := j.f.Seek(0, io.SeekStart)
+		if errors.Join(err, flushFile(j.f)) != nil {
+			return ErrFull
+		}
+		return nil
+	}
+	if err := empty(); err != nil {
+		return err
+	}
+	j.desired = d
+	out, err := j.content()
+	if err != nil {
+		return nil
+	}
+	if _, err = j.f.Write(out); err == nil {
+		err = flushFile(j.f)
+	}
+	if err != nil {
+		return empty()
+	}
+	j.size, j.saved = int64(len(out)), j.wrong
 	return nil
 }
 
@@ -389,14 +469,20 @@ func (j *Journal) compact() error {
 func (j *Journal) Begin(op Op) error { return j.write(line{T: lineBegin, Op: &op}, true) }
 
 // End records that a transition finished or was undone completely.
-func (j *Journal) End(opID string) error { return j.write(line{T: lineEnd, ID: opID}, false) }
+func (j *Journal) End(opID string) error { return j.note(line{T: lineEnd, ID: opID}) }
 
-// SetDesired records what the person asked for.
+// SetDesired records what the person asked for. That nothing is wanted can be
+// recorded also when the disk is full, as soon as nothing is left to undo. An
+// earlier wish would close the network again at the next start.
 func (j *Journal) SetDesired(d Desired) error {
 	if j.Desired() == d {
 		return nil
 	}
-	return j.write(line{T: lineDesired, Desired: &d}, true)
+	err := j.write(line{T: lineDesired, Desired: &d}, true)
+	if errors.Is(err, ErrFull) && d.Mode == "OFF" {
+		return j.startOver(d)
+	}
+	return err
 }
 
 // Desired returns what the person asked for last.
@@ -406,37 +492,63 @@ func (j *Journal) Desired() Desired {
 	return j.desired
 }
 
-// SetWrong records that a question got a wrong answer. It is remembered also
-// when it cannot be written: then it lasts for as long as this process.
-func (j *Journal) SetWrong(question string) error {
-	if j.Wrong(question) {
-		return nil
+// SetWrong records that a question got a wrong answer, with a note about it. It
+// is remembered also when it cannot be written. The next answer to any question
+// tries that again.
+func (j *Journal) SetWrong(question, note string) error {
+	return j.answered(wrongLine([]answer{{question, note}}))
+}
+
+// SetRight records that a question got the right answer.
+func (j *Journal) SetRight(question string) error {
+	return j.answered(line{T: lineRight, Asked: []string{question}})
+}
+
+func (j *Journal) answered(l line) error {
+	j.mu.Lock()
+	j.apply(l)
+	j.mu.Unlock()
+	return j.SaveAnswers()
+}
+
+// SaveAnswers writes what the file does not have yet about answers. It costs
+// nothing when there is nothing.
+func (j *Journal) SaveAnswers() error {
+	j.mu.Lock()
+	over := slices.DeleteFunc(slices.Clone(j.saved), func(a answer) bool {
+		return slices.ContainsFunc(j.wrong, func(b answer) bool { return a.question == b.question })
+	})
+	fresh := slices.DeleteFunc(slices.Clone(j.wrong), func(a answer) bool { return slices.Contains(j.saved, a) })
+	j.mu.Unlock()
+	var err error
+	if len(fresh) > 0 {
+		err = j.write(wrongLine(fresh), true)
 	}
-	l := line{T: lineWrong, Asked: []string{question}}
-	err := j.write(l, true)
-	if err != nil {
-		j.mu.Lock()
-		j.apply(l)
-		j.mu.Unlock()
+	if len(over) > 0 {
+		// If a power cut loses this, the question is only asked once more.
+		l := line{T: lineRight}
+		for _, a := range over {
+			l.Asked = append(l.Asked, a.question)
+		}
+		err = errors.Join(err, j.write(l, false))
 	}
 	return err
 }
 
-// SetRight records that a question got the right answer. If a power cut loses
-// that, the question is only asked once more.
-func (j *Journal) SetRight(question string) {
-	if j.Wrong(question) {
-		_ = j.write(line{T: lineRight, Asked: []string{question}}, false)
-	}
-}
-
-// Wrong reports whether the last answer to a question was wrong. No answer
-// changes nothing about that.
-func (j *Journal) Wrong(question string) bool {
+// Wrong reports whether the last answer to a question was wrong, and the note
+// about it. No answer changes nothing about that.
+func (j *Journal) Wrong(question string) (note string, wrong bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return slices.Contains(j.wrong, question)
+	i := slices.IndexFunc(j.wrong, func(a answer) bool { return a.question == question })
+	if i < 0 {
+		return "", false
+	}
+	return j.wrong[i].note, true
 }
+
+// HasRoom tries whether the record of a change could be written now.
+func (j *Journal) HasRoom() bool { return j.write(line{T: lineEnd}, true) == nil }
 
 // Pending lists transitions that started and never finished.
 func (j *Journal) Pending() []Op {
@@ -493,10 +605,7 @@ type recorder struct {
 }
 
 func (r recorder) Intend(res platform.Resource) error {
-	if res.ID == "" || res.Kind == "" {
-		return errors.New("resource without identity")
-	}
-	return r.j.write(line{T: lineIntend, ID: r.op, Res: &res}, true)
+	return r.intend(line{T: lineIntend, ID: r.op, Res: &res}, res)
 }
 
 // IntendAll records several planned changes at the cost of one flush. All of
@@ -505,16 +614,36 @@ func (r recorder) IntendAll(all []platform.Resource) error {
 	if len(all) == 0 {
 		return nil
 	}
+	return r.intend(line{T: lineIntend, ID: r.op, All: all}, all...)
+}
+
+func (r recorder) intend(l line, all ...platform.Resource) error {
 	for _, res := range all {
 		if res.ID == "" || res.Kind == "" {
 			return errors.New("resource without identity")
 		}
 	}
-	return r.j.write(line{T: lineIntend, ID: r.op, All: all}, true)
+	err := r.j.write(l, true)
+	if !errors.Is(err, ErrFull) || !r.j.owns(all) {
+		return err
+	}
+	// The way back is on the disk since the first change. Changing the same
+	// things once more needs nothing new, and a guard has to close also when the
+	// disk is full.
+	r.j.mu.Lock()
+	defer r.j.mu.Unlock()
+	r.j.apply(l)
+	return nil
+}
+
+func (j *Journal) owns(all []platform.Resource) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return !slices.ContainsFunc(all, func(r platform.Resource) bool { _, ok := j.owned[r.ID]; return !ok })
 }
 
 func (r recorder) Observed(res platform.Resource) error {
-	return r.j.write(line{T: lineObserved, ID: r.op, Res: &res}, false)
+	return r.j.note(line{T: lineObserved, ID: r.op, Res: &res})
 }
 
-func (r recorder) Released(id string) error { return r.j.write(line{T: lineReleased, ID: id}, false) }
+func (r recorder) Released(id string) error { return r.j.note(line{T: lineReleased, ID: id}) }

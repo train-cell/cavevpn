@@ -347,7 +347,7 @@ func (e *Engine) peek() {
 		_ = e.proveBlock(ctx, l, plan)
 		e.mend(ctx, l)
 		e.planChecks()
-		if c.want != nil && !c.refused && e.barred(l) == nil && !e.frozen() && e.couldTry(ctx, *c.want) {
+		if c.want != nil && !c.refused && !e.frozen() && e.couldTry(ctx, *c.want) {
 			e.again()
 		}
 		return
@@ -411,11 +411,11 @@ func (e *Engine) mend(ctx context.Context, l *link) {
 // couldTry reports whether what stopped the last attempt before it began is
 // over: no way to the exit, or keys that could not be read.
 func (e *Engine) couldTry(ctx context.Context, t target) bool {
-	if e.reason() == "STORAGE_FULL" {
-		return false // only an attempt can find out
+	if e.reason() == "STORAGE_FULL" && !e.jn().HasRoom() {
+		return false
 	}
 	links, f := e.links(ctx, t)
-	if f != nil {
+	if f != nil || e.barred(links[0]) != nil {
 		return false
 	}
 	for _, l := range links {

@@ -375,6 +375,9 @@ func (e *Engine) undo(ctx context.Context, op string, ids []string, override boo
 	if len(e.jn().Owned()) > 0 {
 		return &failure{reason: ReasonConflict}
 	}
+	if !e.forget() { // with nothing left to undo this needs no room
+		return &failure{reason: "STORAGE_FULL"}
+	}
 	e.settle()
 	return nil
 }

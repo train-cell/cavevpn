@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -202,7 +203,7 @@ func TestAcceptedAddressOpensAgain(t *testing.T) {
 				}
 				w.says("198.51.100.99", nil)
 				a.ask("exits.confirmIp", set{"exitId": x})
-				a.within(5*time.Second, "EXIT_ACTIVE")
+				a.within(time.Second, "EXIT_ACTIVE")
 				if s := a.snap(); s.ExitIP.Status != "verified" {
 					t.Errorf("address %s", s.ExitIP.Status)
 				}
@@ -220,7 +221,7 @@ func TestAcceptedAddressOpensAgain(t *testing.T) {
 			a.until("ERROR EXIT_MISMATCH") // it is still the last thing anybody said
 			w.says("198.51.100.99", nil)
 			a.ask("exits.confirmIp", set{"exitId": x})
-			a.within(5*time.Second, "EXIT_ACTIVE")
+			a.within(time.Second, "EXIT_ACTIVE")
 		})
 	})
 }
@@ -622,4 +623,92 @@ func TestAddressOfAnotherExitCannotBeAccepted(t *testing.T) {
 		}
 		a.ask("exits.confirmIp", set{"exitId": x}) // control
 	})
+}
+
+// The two ways out of a wrong address are the right one and a person who accepts
+// what was seen. Accepting also works after the agent was started again and with
+// the address service switched off or silent, when nobody can be asked.
+func TestAcceptingAWrongAddressLater(t *testing.T) {
+	off := func(_ *world, a *app) { a.ask("preferences.patch", set{"exitIpVerifierUrl": nil}) }
+	quiet := func(w *world, _ *app) { w.says("", errSilent) }
+	for name, c := range map[string]struct {
+		then  func(w *world, a *app)
+		again func(w *world)
+		want  string
+	}{
+		"at once":                      {want: "EXIT_ACTIVE"},
+		"service off":                  {off, nil, "EXIT_ACTIVE"},
+		"service silent":               {quiet, nil, "DEGRADED VERIFIER_UNREACHABLE"},
+		"service off, a new agent":     {off, (*world).restart, "EXIT_ACTIVE"},
+		"service silent, a new agent":  {quiet, (*world).restart, "DEGRADED VERIFIER_UNREACHABLE"},
+		"service off, a new start":     {off, (*world).reboot, "EXIT_ACTIVE"},
+		"service silent, after a kill": {quiet, (*world).crash, "DEGRADED VERIFIER_UNREACHABLE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in(t, func(w *world) {
+				a, x := w.ready(set{"failureMode": "strict"})
+				a.known(x)
+				w.says(ofSomebody, nil)
+				a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+				if c.then != nil {
+					c.then(w, a)
+				}
+				if c.again != nil {
+					c.again(w)
+					a = w.app(ann)
+				}
+				time.Sleep(10 * time.Minute)
+				a.until("BLOCKED EXIT_MISMATCH")
+				// Whoever is to accept it can see it first.
+				r := a.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": true})
+				if r["exitIpV4"] != any(ofSomebody) {
+					t.Errorf("it shows %v", r["exitIpV4"])
+				}
+				if r := a.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": false}); r["exitIpV4"] != nil {
+					t.Errorf("it shows %v without being asked for it", r["exitIpV4"])
+				}
+				a.ask("exits.confirmIp", set{"exitId": x})
+				a.within(10*time.Minute, c.want)
+				if w.os.now() == "closed" {
+					t.Error("it is active and closed")
+				}
+			})
+		})
+	}
+}
+
+// IPv6 was wrong once, and then the exit has none any more. The right answer to
+// that question never comes, so a person has to be able to end it.
+func TestWrongAddressOfAFamilyThatIsGone(t *testing.T) {
+	for name, again := range map[string]bool{"the same agent": false, "a new agent": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in(t, func(w *world) {
+				w.address[false] = addr(ofExit6)
+				w.start()
+				a := w.app(ann)
+				a.watch(true)
+				x := a.addExitWith("Athens", twoFamilies(wg(athens, "")))
+				a.addProfile("p1", set{"failureMode": "strict"})
+				a.known(x)
+				w.mu.Lock()
+				w.address = map[bool]netip.Addr{true: addr(ofExit), false: addr(ofSomebody6)}
+				w.mu.Unlock()
+				a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+				w.mu.Lock()
+				w.address = map[bool]netip.Addr{true: addr(ofExit)}
+				w.mu.Unlock()
+				time.Sleep(24 * time.Hour)
+				if again {
+					w.restart()
+					a = w.app(ann)
+					time.Sleep(time.Hour)
+				}
+				a.until("BLOCKED EXIT_MISMATCH")
+				a.ask("exits.confirmIp", set{"exitId": x})
+				a.within(10*time.Minute, "EXIT_ACTIVE")
+			})
+		})
+	}
 }
