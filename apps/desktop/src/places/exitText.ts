@@ -1,6 +1,7 @@
 import type { Exit } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import type { Mismatch } from "../state/connection";
+import { EXIT_SERVER } from "../lib/commands";
 import { say, texts } from "../lib/text";
 
 const T = texts({
@@ -14,6 +15,7 @@ const T = texts({
   up: ["Απαντά", "Answers"],
   down: ["Δεν απαντά", "Does not answer"],
   healthUnknown: ["Δεν έχει ελεγχθεί", "Not checked"],
+  confirmHint: ["Αυτός ο server δεν έχει απαντήσει ποτέ. Πρώτα έλεγξε αν έτρεξες σε αυτόν «{command}» από δεύτερη σύνδεση SSH. Χωρίς επιβεβαίωση γύρισε μόνος του στην προηγούμενη κατάσταση. Μπορείς να τρέξεις ξανά την πρώτη εντολή με το ίδιο κλειδί χωρίς κίνδυνο.", "This server has never answered. First check that you ran “{command}” on it from a second SSH connection. Without that it went back to its earlier state by itself. You can safely run the first command again with the same key."],
   // Reasons that stop a pair of profile and exit.
   disabled: ["Η έξοδος είναι απενεργοποιημένη.", "The exit is turned off."],
   expired: ["Η έξοδος έχει λήξει.", "The exit has expired."],
@@ -23,18 +25,17 @@ const T = texts({
   "no-dns": ["Η έξοδος δεν δίνει DNS μέσα στη σήραγγα, όπως ζητά το προφίλ.", "The exit has no DNS inside the tunnel, which the profile asks for."],
   // Why the agent put an exit first.
   PREFERRED: ["Προτιμώμενη του προφίλ", "Preferred by the profile"],
-  FAVORITE: ["Από τα αγαπημένα σου", "One of your favorites"],
-  FASTEST: ["Η πιο γρήγορη στην τελευταία μέτρηση", "Fastest in the last measurement"],
-  measured_median_rtt: ["Η πιο γρήγορη στην τελευταία μέτρηση", "Fastest in the last measurement"],
-  no_measurement: ["Ταιριάζει στο προφίλ, χωρίς μέτρηση", "Fits the profile, not measured yet"],
-  movie_locked_active_exit: ["Μένει σταθερή στο προφίλ Ταινία", "Kept fixed by the Movie profile"],
-  ONLY_ONE: ["Η μόνη που ταιριάζει στο προφίλ", "The only one that fits the profile"],
+  MEASURED: ["Η πιο γρήγορη στη μέτρηση", "Fastest when measured"],
+  NOT_MEASURED: ["Ταιριάζει στο προφίλ, χωρίς μέτρηση", "Fits the profile, not measured yet"],
+  IN_USE: ["Σε χρήση τώρα", "In use now"],
   rankOther: ["Πρώτη από όσες ταιριάζουν στο προφίλ", "First of those that fit the profile"],
 });
 
 export const exitKind = (exit: Pick<Exit, "kind">, lang: Lang): string => say(T, lang)(exit.kind);
 export const mismatchText = (code: Mismatch, lang: Lang): string => say(T, lang)(code);
 export const healthText = (exit: Pick<Exit, "health">, lang: Lang): string => say(T, lang)(exit.health === "unknown" ? "healthUnknown" : exit.health);
+/** The first thing to check on a new server of one's own. */
+export const confirmHint = (lang: Lang): string => say(T, lang)("confirmHint", { command: EXIT_SERVER.confirm });
 export const noPlace = (lang: Lang): string => say(T, lang)("noPlace");
 export const placeKind = (kind: Exit["locationKind"], lang: Lang): string => say(T, lang)(kind === "unknown" ? "unknownPlace" : kind);
 

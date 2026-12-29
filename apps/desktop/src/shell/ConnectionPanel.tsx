@@ -8,8 +8,8 @@ import { geoIndex } from "../atlas/assets";
 import { clock, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
-import { mismatchText } from "../places/exitText";
-import { lastProof } from "../state/connection";
+import { confirmHint, mismatchText } from "../places/exitText";
+import { lastProof, neverAnswered } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
@@ -57,6 +57,9 @@ const T = texts({
   elapsed: ["{time}", "{time}"],
   close: ["Κλείσιμο μηνύματος", "Dismiss"],
 });
+
+/** Reasons that mean "the server did not answer". */
+const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
@@ -230,6 +233,8 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const failure = useFailure(CONNECTION);
   const snapshot = useAgent((s) => s.snapshot);
   const { operation } = panel;
+  // Only when the exit itself is silent. A refused permission has another reason.
+  const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
   useTicker(moving || panel.kind === "paused");
   if (failure) {
@@ -245,7 +250,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
           </Button>
         }
       >
-        {text.next}
+        {silent(failure.reasonCode) ?? text.next}
       </Alert>
     );
   }
@@ -259,7 +264,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   if (operation && moving && clock().now() - Date.parse(operation.startedAt) > SLOW_MS) {
     return (
       <Alert tone="wait" live="status" title={t("slow")}>
-        {t("slowText")}
+        {silent("TIMEOUT") ?? t("slowText")}
       </Alert>
     );
   }
@@ -267,7 +272,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     const proof = lastProof(snapshot);
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
-        {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null}
+        {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)}
       </Alert>
     );
   }
@@ -279,7 +284,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     if (reason || names) {
       return (
         <Alert tone={panel.kind === "unsure" ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
-          {reason?.next} {reason ? names : null}
+          {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null}
         </Alert>
       );
     }
@@ -311,7 +316,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     const text = reasonText(last.reasonCode, lang);
     return (
       <Alert tone="bad" title={text.title}>
-        {text.next}
+        {silent(last.reasonCode) ?? text.next}
       </Alert>
     );
   }

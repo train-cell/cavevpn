@@ -28,13 +28,14 @@ const exit = (id: string, label: string, locationId: string | null, more: Partia
 });
 
 export const demoExits = (): Exit[] => [
-  exit("exit-fra", "Φρανκφούρτη 1", "city-de-frankfurt", { rttMs: 41, favorite: true, rank: 1, rankReason: "PREFERRED", usedByProfileIds: ["prof-exit", "prof-combined"], costNote: "5 € / μήνα" }),
+  exit("exit-fra", "Φρανκφούρτη 1", "city-de-frankfurt", { rttMs: 41, favorite: true, rank: 1, rankReason: "MEASURED", usedByProfileIds: ["prof-exit", "prof-combined"], costNote: "5 € / μήνα" }),
   exit("exit-ams", "Άμστερνταμ", "city-nl-amsterdam", { rttMs: 46, rank: 2, favorite: true }),
   exit("exit-sto", "Στοκχόλμη", "city-se-stockholm", { rttMs: 63, rank: 3, families: ["ipv4"] }),
   exit("exit-nyc", "New York", "city-us-new-york", { kind: "wireguard-profile", rttMs: 118, exitIpStatus: "observed" }),
   exit("exit-nyc-2", "New York 2", "city-us-new-york", { kind: "wireguard-profile", rttMs: 121, exitIpStatus: "not-configured", providesDns: false }),
   exit("exit-tyo", "Tokyo", "city-jp-tokyo", { kind: "wireguard-profile", rttMs: null, lastCheckedAt: null, health: "unknown", exitIpStatus: "not-configured" }),
   exit("exit-syd", "Sydney", "city-au-sydney", { kind: "wireguard-profile", enabled: false, health: "down", rttMs: null }),
+  exit("exit-new", "Reykjavík", "city-is-reykjavik", { rttMs: null, health: "down", exitIpStatus: "not-configured" }),
   exit("exit-home", "Πύλη σπιτιού", null, { kind: "home-gateway", rttMs: 12, exitIpStatus: "not-configured" }),
 ];
 
@@ -54,7 +55,7 @@ export function manyExits(count: number, places: readonly { id: string }[]): Exi
       providesDns: random() > 0.2,
       families: random() > 0.4 ? ["ipv4", "ipv6"] : ["ipv4"],
       rank: i === 0 ? 1 : null,
-      rankReason: i === 0 ? "FASTEST" : null,
+      rankReason: i === 0 ? "MEASURED" : null,
     });
   });
 }
@@ -196,6 +197,7 @@ export const SCENES = {
   BLOCKED: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), reasonCode: "NO_SAFE_EXIT" }),
   ERROR: () => demoSnapshot({ ...running, state: "ERROR", activeExitId: null, checks: { ...none, dns: "fail", block: "unknown" }, evidence: proof({ ...none, dns: "fail" }), reasonCode: "DNS_UNAVAILABLE" }),
   permission: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", operation: { ...connecting("TUNNELING", "PERMISSION_PENDING")!, stage: "PREFLIGHT" } }),
+  silent: () => demoSnapshot({ requestedExitId: "exit-new", operation: { operationId: "op-demo-4", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "NO_HANDSHAKE" } }),
   denied: () => demoSnapshot({ operation: { operationId: "op-demo-3", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "PERMISSION_DENIED" } }),
   pending: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good), exitIp: { status: "verified", checkedAt: at(-8) }, pendingConfirmation: { changeId: "chg-demo", expiresAt: at(45), remainingSeconds: 45 } }),
   "last-known": () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", streamId: "last-known", sequence: 0, checks: none, evidence: [], exitIp: { status: "verified", checkedAt: at(-600) } }),
