@@ -1,34 +1,42 @@
 package combined
 
-import "testing"
+import (
+	"slices"
+	"testing"
 
-func TestCombinedProtectionPreconditionsAndNoSilentDowngrade(t *testing.T) {
-	// Missing external exit -> NOT eligible, app traffic NOT opened, offers local filters separately
-	vLocal := Evaluate(Input{
-		HasExternalExit:  false,
-		FiltersActive:    true,
-		DNSTunnelActive:  false,
-		IPv4Covered:      true,
-		IPv6Covered:      true,
-		StrictBlockReady: true,
-	})
-	if vLocal.Eligible || vLocal.OpenAppTraffic || !vLocal.OfferLocalOnlySep || len(vLocal.Gaps) == 0 {
-		t.Fatalf("expected ineligible + separate local offer, got %+v", vLocal)
+	"github.com/train-cell/cavevpn/internal/nethelper"
+	"github.com/train-cell/cavevpn/internal/netstate"
+)
+
+func TestEveryPromiseCounts(t *testing.T) {
+	p := netstate.Profile{ID: "all", Mode: netstate.ModeExit, ExitID: "x", Combined: true, Filters: netstate.Categories}
+	ok, bad := nethelper.Finding{Status: "pass"}, nethelper.Finding{Status: "fail"}
+	good := nethelper.Health{Resolver: ok, Filters: ok, Upstream: ok, Tunnel: ok, Route: ok, IPv4: ok, IPv6: nethelper.Finding{Status: "unsupported"}, Address: nethelper.Finding{Status: "unknown", Code: "VERIFIER_UNREACHABLE"}}
+	if v := Evaluate(p, good); !v.Complete {
+		t.Fatalf("%+v", v)
 	}
+	for name, change := range map[string]func(*nethelper.Health, *netstate.Profile){
+		"tunnel":   func(h *nethelper.Health, _ *netstate.Profile) { h.Tunnel = bad },
+		"route":    func(h *nethelper.Health, _ *netstate.Profile) { h.Route = bad },
+		"resolver": func(h *nethelper.Health, _ *netstate.Profile) { h.Resolver = nethelper.Finding{} },
+		"filters":  func(h *nethelper.Health, p *netstate.Profile) { p.Filters = []string{"ads"} },
+		"ipv4":     func(h *nethelper.Health, _ *netstate.Profile) { h.IPv4 = bad },
+		"address": func(h *nethelper.Health, _ *netstate.Profile) {
+			h.Address = nethelper.Finding{Status: "fail", Code: "EXIT_MISMATCH"}
+		},
+	} {
+		h, q := good, p
+		change(&h, &q)
+		if v := Evaluate(q, h); v.Complete || !slices.Equal(v.Missing, []string{name}) {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+}
 
-	// All criteria satisfied -> eligible & safe to open app traffic
-	vOK := Evaluate(Input{
-		HasExternalExit:  true,
-		ExitVerified:     true,
-		FiltersActive:    true,
-		DNSTunnelActive:  true,
-		IPv4Covered:      true,
-		IPv6Covered:      true,
-		StrictBlockReady: true,
-		PublicWiFiMode:   true,
-		LanBlocked:       true,
-	})
-	if !vOK.Eligible || !vOK.OpenAppTraffic || len(vOK.Gaps) != 0 {
-		t.Fatalf("expected full eligibility, got %+v", vOK)
+func TestHomeProfileDoesNotPromiseAnExit(t *testing.T) {
+	ok := nethelper.Finding{Status: "pass"}
+	v := Evaluate(netstate.Profile{ID: "home", Mode: netstate.ModeHome}, nethelper.Health{Resolver: ok, Route: ok, IPv4: ok, IPv6: nethelper.Finding{Status: "unsupported"}})
+	if !v.Complete || slices.ContainsFunc(v.Checks, func(c Check) bool { return c.Name == "tunnel" || c.Name == "address" }) {
+		t.Fatalf("%+v", v)
 	}
 }

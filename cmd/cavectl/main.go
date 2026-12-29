@@ -1,168 +1,130 @@
-// cavectl is the local admin & recovery CLI (P08-02, P08-07, section 3).
-// Works even when the tunnel or admin UI is completely down. Supports:
-//
-//	setup | doctor | enroll | confirm | revoke | exit-init | recover | uninstall
+// Command cavectl sets up, checks and repairs a home gateway or an exit server
+// on the machine itself. It keeps working when the tunnel, the admin panel or
+// the whole network is down. Secrets are read from files or typed in, and are
+// never accepted as arguments.
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
-	"time"
+	"os/signal"
+	"strings"
+	"syscall"
 
-	"github.com/train-cell/cavevpn/internal/enrollment"
-	"github.com/train-cell/cavevpn/internal/exitrole"
-	"github.com/train-cell/cavevpn/internal/storage"
+	"github.com/train-cell/cavevpn/internal/gatewayhost"
 )
 
-func stateDir() string {
-	if d := os.Getenv("CAVEVPN_STATE_DIR"); d != "" {
-		return d
-	}
-	return "/var/lib/cavevpn"
+type command struct {
+	name string
+	args string
+	en   string
+	el   string
+	run  func(*cli, context.Context, []string) error
+}
+
+var gatewayCommands = []command{
+	{"setup", "[--dry-run]", "Make this machine a home gateway", "Κάνε αυτό το μηχάνημα πύλη του σπιτιού", (*cli).setupGateway},
+	{"confirm", "", "Keep a setup that was made over SSH", "Κράτησε μια ρύθμιση που έγινε μέσω SSH", (*cli).confirmSetup},
+	{"devices", "", "List the devices of this gateway", "Δείξε τις συσκευές αυτής της πύλης", (*cli).devices},
+	{"revoke", "<name, code or id>", "End a device for good", "Απόκλεισε οριστικά μια συσκευή", (*cli).revoke},
+	{"recover", "", "Get a one-time code for a new password", "Πάρε κωδικό μίας χρήσης για νέο κωδικό πρόσβασης", (*cli).recover},
+	{"rollback", "", "Undo the change that waits for confirmation", "Αναίρεσε την αλλαγή που περιμένει επιβεβαίωση", (*cli).rollback},
+	{"reopen", "<group>", "Let a held group use the network again", "Άφησε μια ομάδα σε αναμονή να συνδεθεί ξανά", (*cli).reopen},
+	{"backup", "[--out <path>]", "Write a backup without private keys", "Γράψε αντίγραφο χωρίς ιδιωτικά κλειδιά", (*cli).backup},
+	{"restore", "<file>", "Put a backup back", "Επανάφερε ένα αντίγραφο", (*cli).restore},
+	{"exits", "list | prepare | import | remove", "Exits this gateway can use", "Έξοδοι που μπορεί να χρησιμοποιεί η πύλη", (*cli).exits},
+	{"filters", "list | import", "Filter lists of this gateway", "Λίστες φίλτρων αυτής της πύλης", (*cli).filters},
+}
+
+var exitCommands = []command{
+	{"init", "--device-key <key>", "Make this server your exit and add the first computer", "Κάνε αυτόν τον server έξοδό σου και πρόσθεσε τον πρώτο υπολογιστή", (*cli).exitInit},
+	{"confirm", "", "Keep the setup. Run it from a new SSH connection", "Κράτησε τη ρύθμιση. Εκτέλεσέ το από νέα σύνδεση SSH", (*cli).confirmSetup},
+	{"add", "--device-key <key> [--label <name>]", "Add another computer", "Πρόσθεσε άλλον υπολογιστή", (*cli).exitAdd},
+	{"list", "", "List the computers", "Δείξε τους υπολογιστές", (*cli).exitList},
+	{"remove", "--device <fingerprint>", "Remove a computer for good", "Αφαίρεσε οριστικά έναν υπολογιστή", (*cli).exitRemove},
+}
+
+var commonCommands = []command{
+	{"doctor", "[--json]", "Check everything and say what to do", "Έλεγξε τα πάντα και πες τι χρειάζεται", (*cli).doctor},
+	{"preview", "", "Show what a setup would change here", "Δείξε τι θα άλλαζε εδώ μια ρύθμιση", (*cli).previewSetup},
+	{"rules", "", "Print the firewall rules in force", "Τύπωσε τους κανόνες firewall που ισχύουν", (*cli).rules},
+	{"repair", "", "Build the network of this project again", "Ξαναφτιάξε το δίκτυο αυτού του έργου", (*cli).repair},
+	{"undo", "", "Go back to the setup before an unconfirmed one", "Γύρισε στη ρύθμιση πριν από μια ανεπιβεβαίωτη", (*cli).undoSetup},
+	{"uninstall", "[--keep-data]", "Remove everything of this project", "Αφαίρεσε ό,τι ανήκει σε αυτό το έργο", (*cli).uninstall},
+	{"version", "", "Print the version", "Τύπωσε την έκδοση", (*cli).version},
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
-	sub := os.Args[1]
-	args := os.Args[2:]
-	dir := stateDir()
-
-	switch sub {
-	case "setup":
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			fatal(err)
-		}
-		db, err := storage.Open(filepath.Join(dir, "state.db"))
-		if err != nil {
-			fatal(err)
-		}
-		db.Close()
-		var otp [16]byte
-		_, _ = rand.Read(otp[:])
-		tok := hex.EncodeToString(otp[:])
-		exp := time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
-		_ = os.WriteFile(filepath.Join(dir, "setup.otp"), []byte(tok+"\n"+exp+"\n"), 0o600)
-		fmt.Printf("initialized state=%s\none-time-code=%s\nexpires-utc=%s\n", dir, tok, exp)
-
-	case "doctor":
-		_, dbErr := os.Stat(filepath.Join(dir, "state.db"))
-		_, enrollErr := os.Stat(filepath.Join(dir, "enrollments.json"))
-		out, _ := json.MarshalIndent(map[string]any{
-			"stateDir":        dir,
-			"stateDbPresent":  dbErr == nil,
-			"enrollStore":     enrollErr == nil,
-			"adminBindPolicy": "loopback-only (127.0.0.1 / ::1)",
-		}, "", "  ")
-		fmt.Println(string(out))
-
-	case "enroll":
-		fs := flag.NewFlagSet("enroll", flag.ExitOnError)
-		id := fs.String("id", "", "device id")
-		name := fs.String("name", "", "friendly device name")
-		pub := fs.String("pubkey", "", "client-generated WireGuard public key")
-		grp := fs.String("group", "home", "device group")
-		_ = fs.Parse(args)
-		hub, err := enrollment.OpenHub(filepath.Join(dir, "enrollments.json"), 5*time.Minute)
-		if err != nil {
-			fatal(err)
-		}
-		dev, err := hub.Enroll(*id, *name, *pub, *grp)
-		if err != nil {
-			fatal(err)
-		}
-		out, _ := json.MarshalIndent(dev, "", "  ")
-		fmt.Println(string(out))
-
-	case "confirm":
-		fs := flag.NewFlagSet("confirm", flag.ExitOnError)
-		id := fs.String("id", "", "device id")
-		fp := fs.String("fingerprint", "", "expected sha256 fingerprint")
-		_ = fs.Parse(args)
-		hub, err := enrollment.OpenHub(filepath.Join(dir, "enrollments.json"), 5*time.Minute)
-		if err != nil {
-			fatal(err)
-		}
-		dev, err := hub.Confirm(*id, *fp)
-		if err != nil {
-			fatal(err)
-		}
-		out, _ := json.MarshalIndent(dev, "", "  ")
-		fmt.Println(string(out))
-
-	case "revoke":
-		fs := flag.NewFlagSet("revoke", flag.ExitOnError)
-		id := fs.String("id", "", "device id to revoke permanently")
-		_ = fs.Parse(args)
-		hub, err := enrollment.OpenHub(filepath.Join(dir, "enrollments.json"), 5*time.Minute)
-		if err != nil {
-			fatal(err)
-		}
-		if err := hub.Revoke(*id); err != nil {
-			fatal(err)
-		}
-		fmt.Printf("revoked device=%s (persists across restart and rollback)\n", *id)
-
-	case "exit-init":
-		fs := flag.NewFlagSet("exit-init", flag.ExitOnError)
-		wanIface := fs.String("wan-iface", "eth0", "WAN interface")
-		wgPort := fs.Int("wg-port", 51820, "WireGuard UDP port")
-		sshPort := fs.Int("ssh-port", 22, "existing SSH port to preserve")
-		pubIPv4 := fs.String("egress-v4", "", "server public IPv4")
-		pubIPv6 := fs.String("egress-v6", "", "server public IPv6")
-		exitPub := fs.String("exit-pubkey", "", "exit server WireGuard public key")
-		dryRun := fs.Bool("dry-run", true, "preview nftables and desktop import without modifying system")
-		_ = fs.Parse(args)
-
-		plan, err := exitrole.BuildPlan(exitrole.Spec{
-			WANIface:   *wanIface,
-			WGPort:     *wgPort,
-			SSHPort:    *sshPort,
-			PublicIPv4: *pubIPv4,
-			PublicIPv6: *pubIPv6,
-			ExitPubKey: *exitPub,
-			DryRun:     *dryRun,
-		})
-		if err != nil {
-			fatal(err)
-		}
-		out, _ := json.MarshalIndent(plan, "", "  ")
-		fmt.Println(string(out))
-
-	case "recover":
-		db, err := storage.Open(filepath.Join(dir, "state.db"))
-		if err != nil {
-			fatal(err)
-		}
-		_, _ = db.Exec(`DELETE FROM admin_sessions`)
-		db.Close()
-		fmt.Println("recovery ok: all admin sessions revoked; policies preserved")
-
-	case "uninstall":
-		// Remove ONLY Cave VPN files inside dir (never touches unrelated OS files)
-		for _, f := range []string{"state.db", "state.db-wal", "state.db-shm", "enrollments.json", "setup.otp", "gateway.crt", "gateway.key"} {
-			_ = os.Remove(filepath.Join(dir, f))
-		}
-		fmt.Printf("uninstall ok: removed project-owned state in %s (unrelated system configs untouched)\n", dir)
-
-	default:
-		usage()
-		os.Exit(2)
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	code := newCLI().main(ctx, os.Args[1:])
+	stop()
+	os.Exit(code)
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: cavectl <setup|doctor|enroll|confirm|revoke|exit-init|recover|uninstall> [flags]")
+func (c *cli) main(ctx context.Context, args []string) int {
+	err := c.dispatch(ctx, args)
+	var usage usageError
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.As(err, &usage):
+		fmt.Fprintln(c.err, usage.text)
+		return 2
+	case errors.Is(err, errDeclined):
+		c.say("Nothing was changed.", "Δεν άλλαξε τίποτα.")
+		return 3
+	case errors.Is(err, errFound):
+		return 1 // the report is on the screen already
+	}
+	fmt.Fprintln(c.err, c.explain(err))
+	return 1
 }
 
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "ERR:", err)
-	os.Exit(1)
+func (c *cli) dispatch(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		c.help()
+		return nil
+	}
+	list, name, rest := append(append([]command{}, gatewayCommands...), commonCommands...), args[0], args[1:]
+	switch name {
+	case "exit":
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			c.help()
+			return nil
+		}
+		list, name, rest = exitCommands, rest[0], rest[1:]
+	case "setup-undo": // started by a timer and at boot, not by people
+		return c.automaticUndo(ctx, rest)
+	}
+	for _, x := range list {
+		if x.name == name {
+			if c.uid != 0 && name != "version" {
+				return usageError{c.tr("This needs root. Run it again with sudo.", "Χρειάζεται δικαιώματα root. Εκτέλεσέ το ξανά με sudo.")}
+			}
+			return x.run(c, ctx, rest)
+		}
+	}
+	return usageError{c.tr("There is no such command. Run cavectl help to see the list.", "Δεν υπάρχει τέτοια εντολή. Η cavectl help δείχνει τη λίστα.")}
+}
+
+func (c *cli) help() {
+	show := func(title, before string, list []command) {
+		fmt.Fprintf(c.out, "\n%s\n", title)
+		for _, x := range list {
+			fmt.Fprintf(c.out, "  %-46s %s\n", strings.TrimSpace("cavectl "+before+x.name+" "+x.args), c.tr(x.en, x.el))
+		}
+	}
+	c.say("cavectl manages this gateway or exit server, also without a network.", "Το cavectl διαχειρίζεται αυτή την πύλη ή τον server εξόδου, και χωρίς δίκτυο.")
+	show(c.tr("Home gateway", "Πύλη σπιτιού"), "", gatewayCommands)
+	show(c.tr("Exit server", "Server εξόδου"), "exit ", exitCommands)
+	show(c.tr("Both", "Και τα δύο"), "", commonCommands)
+	fmt.Fprintf(c.out, "\n%s\n", c.tr("Add --help to a command to see its options. Set LANG=el_GR.UTF-8 for Greek.", "Με --help σε μια εντολή βλέπεις τις επιλογές της. Με LANG=en_US.UTF-8 η γλώσσα γίνεται αγγλική."))
+}
+
+func (c *cli) version(context.Context, []string) error {
+	fmt.Fprintln(c.out, "cavectl", gatewayhost.Version)
+	return nil
 }

@@ -1,0 +1,106 @@
+package engine
+
+import (
+	"cmp"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/storage"
+)
+
+// arrived notes that somebody opened the app. The first time after the computer
+// was started counts as signing in.
+func (e *Engine) arrived(uid string) {
+	e.later(func() { e.signedIn(uid) })
+}
+
+func (e *Engine) signedIn(uid string) {
+	e.mu.Lock()
+	first := e.m.logins[uid] != e.o.Boot
+	if first {
+		e.m.logins[uid] = e.o.Boot
+	}
+	b, _ := json.Marshal(e.m.logins)
+	e.mu.Unlock()
+	if !first {
+		return
+	}
+	e.bg(func() {
+		_ = e.store(func(tx *storage.Tx) error { tx.PutSetting("logins", json.RawMessage(b)); return nil })
+	})
+	e.startRule(func(p *storage.Profile) bool { return p.Owner == uid && p.AutoConnect.OnLogin })
+}
+
+// automate connects by itself where a person asked for that beforehand.
+func (e *Engine) automate(evs []platform.Event, moved bool) {
+	if moved {
+		// Another network is a new situation, so an earlier "disconnect" does not
+		// speak for it.
+		e.mu.Lock()
+		e.jobs.quiet = false
+		e.mu.Unlock()
+	}
+	for _, ev := range evs {
+		switch ev.Kind {
+		case platform.EventNetworkChanged, platform.EventPowerChanged, platform.EventResume:
+			e.startRule(untrusted(e.network()))
+			return
+		}
+	}
+}
+
+func (e *Engine) network() platform.NetworkInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.m.network
+}
+
+// untrusted matches profiles that protect on a Wi-Fi network the person did
+// not mark as trusted. The mark belongs to the network's ID, which covers more
+// than its name: anybody can call a network the same.
+func untrusted(n platform.NetworkInfo) func(*storage.Profile) bool {
+	return func(p *storage.Profile) bool {
+		return p.AutoConnect.OnUntrustedWifi && n.Kind == "wifi" && n.ID != "" && !slices.Contains(p.AutoConnect.TrustedNetworkIDs, n.ID)
+	}
+}
+
+// startRule connects the first profile that matches, unless something is up or
+// on its way, or the person just disconnected.
+func (e *Engine) startRule(match func(*storage.Profile) bool) {
+	c := &e.co
+	e.mu.Lock()
+	idle := c.want == nil && c.op == "" && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && (e.m.f.phase == phaseIdle || e.m.f.phase == phaseFailed) && e.jn() != nil
+	n := e.m.network
+	var found []*storage.Profile
+	for _, p := range e.m.profiles {
+		if match(p) && !(p.AutoConnect.OnlyOnAcPower && n.OnBattery != nil && *n.OnBattery) {
+			found = append(found, p)
+		}
+	}
+	e.mu.Unlock()
+	if !idle || len(found) == 0 {
+		return
+	}
+	slices.SortFunc(found, func(a, b *storage.Profile) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ProfileID, b.ProfileID))
+	})
+	p := found[0]
+	t, err := e.aim(p, "", false)
+	if err != nil {
+		e.idle(&failure{reason: err.Code})
+		return
+	}
+	if e.portal() && !t.strict() {
+		// The sign-in page of the network has to open first. In strict mode the
+		// person chose to stay blocked instead.
+		e.idle(&failure{reason: ReasonPortal})
+		return
+	}
+	op := e.startOp("connect")
+	e.request(t)
+	e.connect(op.OperationID, t)()
+}
+
+const confirmTime = 60 * time.Second

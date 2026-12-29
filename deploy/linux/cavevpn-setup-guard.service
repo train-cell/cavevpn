@@ -1,0 +1,19 @@
+[Unit]
+Description=Cave VPN puts the earlier setup back after a restart that nobody confirmed
+Documentation=file:///usr/share/doc/cavevpn-gateway/README.md
+ConditionPathExists=/var/lib/cavevpn-setup/pending.json
+Before=cavevpn-net-helper.service cavevpn-gatewayd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/cavectl setup-undo --after-boot
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+ReadWritePaths=-/etc/cavevpn -/var/lib/cavevpn-setup
+
+[Install]
+WantedBy=multi-user.target

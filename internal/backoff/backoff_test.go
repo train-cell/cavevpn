@@ -5,29 +5,33 @@ import (
 	"time"
 )
 
-func TestBE04BackoffScheduleJitterCapAndNonRetryable(t *testing.T) {
-	for i := 0; i < MaxRetries; i++ {
-		d0, ok := Delay(i, 0.0)
-		d1, ok1 := Delay(i, 1.0)
-		if !ok || !ok1 {
-			t.Fatalf("attempt %d should be retryable", i)
+func TestDelay(t *testing.T) {
+	want := []time.Duration{1, 2, 4, 8, 16, 30}
+	for i, w := range want {
+		w *= time.Second
+		if d, ok := Delay(i+1, 0); !ok || d != w {
+			t.Errorf("after %d failures: %v %v", i+1, d, ok)
 		}
-		if d0 != Schedule[i] {
-			t.Fatalf("base delay mismatch at %d: %v", i, d0)
-		}
-		if d1 > time.Duration(float64(Schedule[i])*1.20)+time.Millisecond {
-			t.Fatalf("jitter exceeded 20%% at %d: %v", i, d1)
+		if d, _ := Delay(i+1, 7); d != w+w/5 {
+			t.Errorf("after %d failures with full jitter: %v", i+1, d)
 		}
 	}
-	if _, ok := Delay(MaxRetries, 0.5); ok {
-		t.Fatal("attempt 6 must stop retrying and wait for user/network event")
-	}
-	for _, nonRet := range []string{"PERMISSION_DENIED", "PROFILE_UNSUPPORTED", "EXIT_MISMATCH"} {
-		if ShouldRetry(nonRet) {
-			t.Fatalf("%s must not auto-retry", nonRet)
+	for _, n := range []int{-1, 0, 7} {
+		if _, ok := Delay(n, 0); ok {
+			t.Errorf("%d failures got another attempt", n)
 		}
 	}
-	if !ShouldRetry("AGENT_UNREACHABLE") {
-		t.Fatal("transient error should retry")
+}
+
+func TestShouldRetry(t *testing.T) {
+	for _, r := range []string{"PERMISSION_DENIED", "PROFILE_UNSUPPORTED", "EXIT_MISMATCH", "DNS_PORT_IN_USE"} {
+		if ShouldRetry(r) {
+			t.Errorf("%s is tried again", r)
+		}
+	}
+	for _, r := range []string{"NO_HANDSHAKE", "TIMEOUT", "NO_NETWORK", "DNS_PROVIDER_UNREACHABLE", "BUSY"} {
+		if !ShouldRetry(r) {
+			t.Errorf("%s is given up", r)
+		}
 	}
 }

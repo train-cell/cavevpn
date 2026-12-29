@@ -1,10 +1,6 @@
-// Package verify implements real opt-in HTTPS egress IP verification (P09-04,
-// E09-09, E12-06): strictly separates local tunnel/route/DNS evidence from
-// external IP verification, supports custom CA bundles (lab) and system roots,
-// forbids HTTP redirects, enforces short timeouts, cancels in-flight probes
-// immediately on consent withdrawal (E12-06), degrades to DEGRADED on
-// unreachable verifier while keeping Internet up, and blocks strict mode on
-// confirmed EXIT_MISMATCH.
+// Package verify asks a service the person chose which public address it sees.
+// It is one request without any state: whether it may be asked, and what the
+// answer means, is decided by the engine.
 package verify
 
 import (
@@ -13,243 +9,96 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"sync"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 )
 
-var (
-	ErrNoConsent           = errors.New("VERIFIER_UNREACHABLE: external IP verification consent not granted")
-	ErrVerifierUnreachable = errors.New("VERIFIER_UNREACHABLE: endpoint did not respond in time")
-	ErrExitMismatch        = errors.New("EXIT_MISMATCH: observed egress IP differs from expected exit IP")
-)
+// ErrUnreachable means there was no usable answer. It says nothing about the
+// address.
+var ErrUnreachable = errors.New("the address service did not answer")
 
-type ProbeResponse struct {
-	IP     string `json:"ip"`
-	Family string `json:"family"`
-	TLS    bool   `json:"tls"`
+const maxAnswer = 1024
+
+// Client asks for the address. The zero value trusts the certificates of the
+// system.
+type Client struct {
+	Roots *x509.CertPool
+	// Resolver finds the address of the service. nil uses the system, which
+	// asks through the tunnel once it is set up.
+	Resolver *net.Resolver
 }
 
-type Evidence struct {
-	LocalOK      bool
-	ObservedV4   string
-	ObservedV6   string
-	VerifiedAt   time.Time
-	LastMismatch bool
-	ExternalErr  string
+// ValidURL accepts what a person may enter: HTTPS, a host, and nothing that
+// carries a name or a password.
+func ValidURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && len(s) <= 500 && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
 }
 
-type Verifier struct {
-	mu           sync.Mutex
-	consent      bool
-	strict       bool
-	blockOnNoIP  bool // default FALSE per section 7 ("Διακοπή χωρίς επιβεβαίωση IP" κλειστή εξ ορισμού)
-	deadline     time.Duration
-	staleAfter   time.Duration
-	expectV4     string
-	expectV6     string
-	caBundlePath string
-	cancelActive context.CancelFunc
-	ev           Evidence
-}
-
-func New(deadline time.Duration) *Verifier {
-	if deadline <= 0 {
-		deadline = 5 * time.Second
+// Address asks over one IP family. An answer over IPv4 proves nothing about
+// IPv6, so each family needs its own question.
+func (c Client) Address(ctx context.Context, address string, v4 bool) (netip.Addr, error) {
+	if !ValidURL(address) {
+		return netip.Addr{}, ErrUnreachable
 	}
-	return &Verifier{
-		deadline:   deadline,
-		staleAfter: 90 * time.Second,
+	network := "tcp6"
+	if v4 {
+		network = "tcp4"
 	}
-}
-
-func (v *Verifier) SetCABundle(path string) {
-	v.mu.Lock()
-	v.caBundlePath = path
-	v.mu.Unlock()
-}
-
-func (v *Verifier) SetStrict(strict, blockOnNoIP bool) {
-	v.mu.Lock()
-	v.strict = strict
-	v.blockOnNoIP = blockOnNoIP
-	v.mu.Unlock()
-}
-
-// SetConsent toggles opt-in external probing; revoking consent cancels any
-// in-flight probe immediately and clears cached external IP (E12-06).
-func (v *Verifier) SetConsent(on bool) {
-	v.mu.Lock()
-	v.consent = on
-	if !on {
-		if v.cancelActive != nil {
-			v.cancelActive()
-			v.cancelActive = nil
-		}
-		v.ev.ObservedV4 = ""
-		v.ev.ObservedV6 = ""
-		v.ev.VerifiedAt = time.Time{}
+	d := net.Dialer{Resolver: c.Resolver}
+	t := &http.Transport{
+		// No proxy: the question must take the same way as other traffic.
+		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return d.DialContext(ctx, network, addr) },
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: c.Roots},
+		TLSHandshakeTimeout: 5 * time.Second,
+		DisableKeepAlives:   true, // an old connection could still use the old way out
+		DisableCompression:  true,
+		ForceAttemptHTTP2:   true,
 	}
-	v.mu.Unlock()
-}
-
-func (v *Verifier) SetExpected(ipV4, ipV6 string) {
-	v.mu.Lock()
-	v.expectV4 = ipV4
-	v.expectV6 = ipV6
-	v.mu.Unlock()
-}
-
-func (v *Verifier) MarkLocal(ok bool) {
-	v.mu.Lock()
-	v.ev.LocalOK = ok
-	v.mu.Unlock()
-}
-
-// ProbeHTTPS executes a real TLS-validated HTTPS GET (no redirects, strict JSON
-// schema) for a single IP family ("v4" or "v6").
-func (v *Verifier) ProbeHTTPS(ctx context.Context, url string, family string) (ProbeResponse, error) {
-	v.mu.Lock()
-	if !v.consent {
-		v.mu.Unlock()
-		return ProbeResponse{}, ErrNoConsent
-	}
-	caPath := v.caBundlePath
-	timeout := v.deadline
-	pctx, cancel := context.WithTimeout(ctx, timeout)
-	v.cancelActive = cancel
-	v.mu.Unlock()
-	defer func() {
-		cancel()
-		v.mu.Lock()
-		v.cancelActive = nil
-		v.mu.Unlock()
-	}()
-
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if caPath != "" {
-		pemBytes, err := os.ReadFile(caPath)
-		if err != nil {
-			return ProbeResponse{}, fmt.Errorf("%w: %v", ErrVerifierUnreachable, err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			return ProbeResponse{}, fmt.Errorf("%w: invalid CA bundle", ErrVerifierUnreachable)
-		}
-		tlsCfg.RootCAs = pool
-	}
-
-	dialer := &net.Dialer{Timeout: timeout}
-	network := "tcp4"
-	if family == "v6" {
-		network = "tcp6"
-	}
-	tr := &http.Transport{
-		TLSClientConfig: tlsCfg,
-		DialContext: func(c context.Context, _, addr string) (net.Conn, error) {
-			return dialer.DialContext(c, network, addr)
-		},
-	}
-	client := &http.Client{
-		Transport: tr,
-		Timeout:   timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("redirects forbidden on IP verifier")
-		},
-	}
-	req, err := http.NewRequestWithContext(pctx, http.MethodGet, url, nil)
+	defer t.CloseIdleConnections()
+	h := http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrUnreachable }}
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return ProbeResponse{}, err
+		return netip.Addr{}, ErrUnreachable
 	}
-	resp, err := client.Do(req)
+	r.Header.Set("User-Agent", "address-check")
+	r.Header.Set("Accept", "application/json, text/plain")
+	resp, err := h.Do(r)
 	if err != nil {
-		v.mu.Lock()
-		v.ev.ExternalErr = "VERIFIER_UNREACHABLE"
-		v.mu.Unlock()
-		return ProbeResponse{}, fmt.Errorf("%w: %v", ErrVerifierUnreachable, err)
+		if ctx.Err() != nil {
+			return netip.Addr{}, ctx.Err()
+		}
+		return netip.Addr{}, ErrUnreachable
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ProbeResponse{}, fmt.Errorf("%w: status %d", ErrVerifierUnreachable, resp.StatusCode)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	if err != nil || resp.StatusCode != http.StatusOK || len(b) > maxAnswer {
+		return netip.Addr{}, ErrUnreachable
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		return ProbeResponse{}, fmt.Errorf("%w: %v", ErrVerifierUnreachable, err)
-	}
-	var pr ProbeResponse
-	if err := json.Unmarshal(body, &pr); err != nil || net.ParseIP(pr.IP) == nil {
-		return ProbeResponse{}, fmt.Errorf("%w: invalid verifier schema", ErrVerifierUnreachable)
-	}
-
-	// Re-check consent in case it was withdrawn while request was in flight (E12-06)
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.consent {
-		return ProbeResponse{}, ErrNoConsent
-	}
-	return v.recordLocked(pr.IP, family)
+	return parse(b, v4)
 }
 
-// RecordObserved applies an observed IP from a test or HTTPS probe.
-func (v *Verifier) RecordObserved(ip, family string) (ProbeResponse, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.consent {
-		return ProbeResponse{}, ErrNoConsent
+// parse reads {"ip": "…"} or a bare address. The family must be the one that
+// was asked for: anything else means a proxy answered.
+func parse(b []byte, v4 bool) (netip.Addr, error) {
+	text := strings.TrimSpace(string(b))
+	var o struct {
+		IP string `json:"ip"`
 	}
-	return v.recordLocked(ip, family)
-}
-
-func (v *Verifier) recordLocked(ip, family string) (ProbeResponse, error) {
-	pr := ProbeResponse{IP: ip, Family: family, TLS: true}
-	v.ev.VerifiedAt = time.Now().UTC()
-	v.ev.ExternalErr = ""
-	if family == "v6" {
-		v.ev.ObservedV6 = ip
-		if v.expectV6 != "" && ip != v.expectV6 {
-			v.ev.LastMismatch = true
-			return pr, ErrExitMismatch
+	if strings.HasPrefix(text, "{") {
+		if json.Unmarshal(b, &o) != nil {
+			return netip.Addr{}, ErrUnreachable
 		}
-	} else {
-		v.ev.ObservedV4 = ip
-		if v.expectV4 != "" && ip != v.expectV4 {
-			v.ev.LastMismatch = true
-			return pr, ErrExitMismatch
-		}
+		text = o.IP
 	}
-	v.ev.LastMismatch = false
-	return pr, nil
-}
-
-// State evaluates protection state strictly per section 7 & E09-09:
-//   - Missing local proofs -> BLOCKED
-//   - Confirmed EXIT_MISMATCH -> BLOCKED (strict) / ERROR (manual)
-//   - Missing/expired/unreachable external verifier while local proofs hold ->
-//     DEGRADED (keeps Internet up unless user explicitly enabled blockOnNoIP!)
-func (v *Verifier) State(now time.Time) string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.ev.LocalOK {
-		return "BLOCKED"
+	a, err := netip.ParseAddr(text)
+	if err != nil || a.Zone() != "" || a.Unmap().Is4() != v4 {
+		return netip.Addr{}, ErrUnreachable
 	}
-	if v.ev.LastMismatch {
-		if v.strict {
-			return "BLOCKED"
-		}
-		return "ERROR"
-	}
-	if !v.consent {
-		return "EXIT_ACTIVE" // local proofs valid; external verification unconsented (reported separately)
-	}
-	if v.ev.ExternalErr != "" || v.ev.VerifiedAt.IsZero() || now.After(v.ev.VerifiedAt.Add(v.staleAfter)) {
-		if v.strict && v.blockOnNoIP {
-			return "BLOCKED"
-		}
-		return "DEGRADED"
-	}
-	return "EXIT_ACTIVE"
+	return a.Unmap(), nil
 }
