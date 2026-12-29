@@ -682,6 +682,39 @@ def foreign_routes(w: World) -> None:
         gw.run(f"ip -6 route del {WEB6}/128 dev wan0", check=False)
 
 
+@test("E09-01 E09-08")
+def quick_return(w: World) -> None:
+    """A group leaves an exit and is back within a minute, while connections of
+    the name service are still open because nobody answers. The tunnel of before
+    must be gone, or two tunnels with one key fight for the session."""
+    lab, p, c, gw = w.lab, w.panel, w.c1, w.lab.gw
+    ports = lambda: set(re.findall(r"0\.0\.0\.0:(\d+)", gw.run("ss -Huanp | grep -v users:")))
+    begun = "udp dst port 51820 and dst host %s and udp[8] = 1" % EXIT4  # who asks for a new session
+    before = len(ports())
+    w.fresh()
+    c.ask(f"n{time.monotonic_ns()}.example")
+    lab.internet.run("kill -STOP $(cat /lab/dns.pid)")
+    try:
+        p.change({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
+        away = len(ports())
+        check(away == before - 1, f"the tunnel to the exit is gone as soon as nobody uses it: {before} kernel tunnels before, {away} after")
+        cap = Capture(lab.isp, "wan0", begun)
+        # The provider stays silent until the exit is in use again.
+        change = threading.Timer(1.5, lambda: lab.internet.run("kill -CONT $(cat /lab/dns.pid)"))
+        change.start()
+        p.change({"kind": "group.profile", "groupId": w.group, "profileId": w.away})
+        change.join()
+        until(lambda: c.sees() == EXIT4, "through the exit again", 30)
+        said = c.m.run(f"ping -D -i 0.1 -w 40 {WEB4}", check=False)
+        at = [float(x) for x in re.findall(r"^\[([\d.]+)\].* ttl=", said, re.M)]
+        gap = max((b - a for a, b in zip(at, at[1:])), default=99)
+        check(len(at) > 300 and gap < 1, f"for 40 s after the return every ping is answered, longest pause {gap:.1f} s")
+        sources = set(re.findall(r"IP \S+\.(\d+) > ", "\n".join(cap.stop())))
+        check(len(sources) == 1 and len(ports()) == before, f"only one tunnel speaks with the exit, from port {', '.join(sources)}")
+    finally:
+        lab.internet.run("kill -CONT $(cat /lab/dns.pid)", check=False)
+
+
 @test("E09-09")
 def address_check(w: World) -> None:
     lab, p, c = w.lab, w.panel, w.c1
@@ -1899,7 +1932,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
