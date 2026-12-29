@@ -58,4 +58,18 @@ test.describe("the budget notices", () => {
     const found = broken(await run(browser, { only: new Set(["memory"]), spoil: leak })).join("\n");
     for (const name of ["script memory", "living objects", "page elements", "event listeners", "files loaded again"]) expect(found).toContain(name);
   });
+
+  test("graphics contexts and listeners that stay behind while measurements arrive", async ({ browser }) => {
+    const leak = (): void => {
+      const kept: unknown[] = [];
+      let clicks = 0;
+      document.addEventListener("click", () => {
+        // After the first look, and only a few: after sixteen the browser takes the oldest one away, and that is the Earth.
+        if (++clicks > 14 && kept.length < 5) kept.push(document.createElement("canvas").getContext("webgl2"));
+        window.addEventListener("resize", () => kept.length);
+      });
+    };
+    const found = broken(await run(browser, { only: new Set(["refresh"]), spoil: leak })).join("\n");
+    for (const name of ["contexts alive at once", "contexts gained", "listeners gained with measurements"]) expect(found).toContain(name);
+  });
 });
