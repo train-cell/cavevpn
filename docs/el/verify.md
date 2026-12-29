@@ -2,7 +2,7 @@
 
 [English](../en/verify.md)
 
-Η σελίδα είναι για κάποιον που δεν ξέρει το έργο και θέλει να δει μόνος του. Τίποτα εδώ δεν αλλάζει το δίκτυο του υπολογιστή σου: κάθε πραγματική σήραγγα, κάθε αλλαγή firewall και DNS γίνεται μέσα σε προσωρινά containers.
+Η σελίδα είναι για κάποιον που δεν ξέρει το έργο και θέλει να δει μόνος του. Τα τεστ δεν αλλάζουν καμία ρύθμιση DNS, firewall ή VPN του υπολογιστή σου: κάθε πραγματική σήραγγα, κάθε αλλαγή firewall και DNS γίνεται μέσα σε προσωρινά containers. Μόνο σε Linux τα εργαστήρια χρειάζονται [πρώτα δύο εντολές](#σε-υπολογιστή-linux), και η μία αλλάζει μια ρύθμιση μέχρι την επόμενη εκκίνηση.
 
 ## Πριν ξεκινήσεις
 
@@ -12,6 +12,29 @@
 python3 tools/task.py doctor
 pnpm install --frozen-lockfile
 ```
+
+Τα τεστ των σελίδων χρειάζονται μία φορά τους browsers τους:
+
+```bash
+pnpm --filter @cavevpn/desktop exec playwright install chromium webkit
+```
+
+Σε Debian και Ubuntu το παράθυρο χρειάζεται και αυτές τις βιβλιοθήκες:
+
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+```
+
+### Σε υπολογιστή Linux
+
+Τα εργαστήρια χρησιμοποιούν modules του πυρήνα σου. Φόρτωσέ τα πρώτα. Με το τελευταίο, ο υπολογιστής σου θα περνούσε την κίνηση ανάμεσα στα containers από το firewall του Docker και κανένα container δεν θα έπαιρνε διεύθυνση, γι' αυτό η δεύτερη γραμμή το κλείνει:
+
+```bash
+sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
+sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+```
+
+Και τα δύο ισχύουν μέχρι την επόμενη εκκίνηση. Ως τότε το Docker δεν φιλτράρει ούτε ανάμεσα σε containers της ίδιας γέφυρας, οπότε διάλεξε υπολογιστή για δοκιμές. Σε macOS με OrbStack, όπου τρέχουμε εμείς τα εργαστήρια, δεν χρειάζεσαι καμία από τις δύο.
 
 ## 1. Όσα δεν χρειάζονται εργαστήριο
 
@@ -45,6 +68,8 @@ python3 tools/lab-engine/agent_lab.py down
 
 ## 4. Η πύλη και ο server εξόδου
 
+Οι εντολές είναι για ARM. Σε υπολογιστή Intel ή AMD γράψε `linux-x64` και `_amd64.deb`.
+
 ```bash
 scripts/package.sh linux-arm64
 python3 tools/lab-gateway/run.py --deb dist/cavevpn-gateway_*_arm64.deb
@@ -61,6 +86,8 @@ python3 tools/lab-gateway/run.py --deb dist/cavevpn-gateway_*_arm64.deb video
 Η αναφορά είναι στο `reports/video.md`: διακοπές με την αιτία τους, ταχύτητα, καθυστέρηση, χρόνος επεξεργαστή και μνήμη. Οι αριθμοί περιγράφουν ένα εργαστήριο σε έναν υπολογιστή και δεν λένε τίποτα για τη δική σου γραμμή.
 
 ## 5. Τι έχει μέσα ένα πακέτο
+
+Σε υπολογιστή Intel ή AMD γράψε `linux-desktop-x64`.
 
 ```bash
 scripts/package.sh linux-desktop-arm64

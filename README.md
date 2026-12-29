@@ -128,7 +128,7 @@ You do not have to write code. These help the most right now:
 
 [Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-To build and test everything you also need Go and Rust, and Docker for the lab. The lab changes no DNS, firewall or VPN setting of your computer:
+To build and test everything you also need Go and Rust, and Docker for the lab. The lab changes no DNS, firewall or VPN setting of your computer. On Linux it needs [two commands first](docs/en/verify.md#on-a-linux-computer):
 
 ```bash
 python3 tools/task.py doctor
