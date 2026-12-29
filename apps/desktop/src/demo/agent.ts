@@ -2,9 +2,10 @@ import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilit
 import { apiError } from "../bridge/errors";
 import { asksStrict, strictLacks } from "../state/abilities";
 import { mismatches } from "../state/connection";
+import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
-import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -30,6 +31,10 @@ export interface DemoOptions {
   resolver: ResolverMode;
   /** The computer left the network that its rules were given for. */
   moved: boolean;
+  /** The administrator has put a profile in place. */
+  managed: boolean;
+  /** What a model on this computer does with a question. */
+  model: "off" | "answers" | "slow" | "unusable" | "unreachable";
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
@@ -74,6 +79,7 @@ export class DemoAgent implements Bridge {
   private stored: boolean;
   private script: (() => void)[] = [];
   private nextEnd: (() => void) | null = null;
+  private thinking: (() => void) | null = null;
   readonly gateway: DemoGateway;
   private approved = false;
   private bytes = { rx: 4_200_000, tx: 610_000 };
@@ -88,8 +94,9 @@ export class DemoAgent implements Bridge {
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
     this.updates = demoUpdates(options.updates);
+    if (options.managed) this.profiles = [...this.profiles, managedProfile()];
     this.rules = demoRules(options.moved);
-    this.preferences = { ...demoPreferences(), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
+    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
     this.stored = options.history || options.stored;
     this.binding =
       options.gateway === "none"
@@ -226,6 +233,20 @@ export class DemoAgent implements Bridge {
     if (this.exceptions.length + this.rules.length < before && this.link === "ready") this.emit("filters.changed", {});
   }
 
+  /** A model that a person runs. It answers once, or says once why it does not. */
+  private think(adviceId: string, model: string, { topic, language }: RequestOf<"advice.ask">): void {
+    const how = this.options.model;
+    const text = {
+      state: { el: "Η εφαρμογή λέει ό,τι έχει ελέγξει η υπηρεσία. Αν κάτι δεν σου ταιριάζει, άνοιξε τις Λεπτομέρειες και δες ποιος έλεγχος λείπει.", en: "The app says what the service has checked. If something looks wrong, open Details and see which check is missing." },
+      exits: { el: "Η έξοδος 1 απαντά πιο γρήγορα. Η έξοδος 2 είναι κοντά της και κάνει για εφεδρική.", en: "Exit 1 answers fastest. Exit 2 is close to it and would do as a spare." },
+    }[topic][language];
+    const [after, reasonCode] = how === "slow" ? [60_000, "MODEL_TOO_SLOW"] : how === "unusable" ? [1500, "MODEL_ANSWER_UNUSABLE"] : how === "unreachable" ? [300, "MODEL_UNREACHABLE"] : [1500, null];
+    this.thinking = this.clock.after(after, () => {
+      this.thinking = null;
+      if (this.link === "ready") this.emit("advice.answered", { adviceId, text: reasonCode ? null : text, model, reasonCode });
+    });
+  }
+
   private tick(): void {
     if (this.link !== "ready" || this.snapshot.state !== "EXIT_ACTIVE") return;
     const wave = Math.sin(this.clock.mono() / 9000) + 1.4;
@@ -250,11 +271,25 @@ export class DemoAgent implements Bridge {
     this.script = steps.map((step, i) => this.clock.after(350 * (i + 1), step));
   }
 
+  /** While the administrator has a profile here, one that protects less is refused, with the field that is in the way. */
+  private checkLimit(profile: Profile): void {
+    const floor = this.profiles.find((p) => p.managed);
+    if (!floor || profile.managed) return;
+    const field =
+      profile.routingMode === "LOCAL_FILTER" ? "routingMode"
+      : floor.failureMode === "strict" && profile.failureMode !== "strict" ? "failureMode"
+      : !floor.lanAccess && profile.lanAccess ? "lanAccess"
+      : floor.blockWithoutExitIp && !profile.blockWithoutExitIp ? "blockWithoutExitIp"
+      : null;
+    if (field) throw new AgentError({ ...apiError("POLICY_MANAGED", false), safeParams: { field } });
+  }
+
   private connect(profileId: string, exitId: string | null, type: "connect" | "switch"): { operationId: string; operation: Operation } {
     const profile = this.profiles.find((p) => p.profileId === profileId);
     const wanted = exitId ?? profile?.preferredExitId ?? null;
     const target = this.exits.find((e) => e.exitId === wanted);
     if (!profile || (wanted !== null && !target)) throw new AgentError(apiError("NOT_FOUND", false));
+    this.checkLimit(profile);
     const missing = profile.routingMode === "LOCAL_FILTER" ? [] : target ? mismatches(target, profile, this.clock.now()) : ["no-exit"];
     if (missing.length) throw new AgentError({ ...apiError("NO_SAFE_EXIT", false), safeParams: { missing } });
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
@@ -370,15 +405,33 @@ export class DemoAgent implements Bridge {
       this.exits = this.exits.map((e) => (e.exitId === exitId ? { ...e, favorite } : e));
       return { revision: 20 };
     },
-    "preferences.patch": (patch) => (this.preferences = { ...this.preferences, ...patch }),
+    "preferences.patch": (patch) => {
+      const refuse = (field: string): AgentError => new AgentError({ ...apiError("INVALID_REQUEST", false), safeParams: { field } });
+      if (patch.localModelUrl && !/^http:\/\/(127(\.\d{1,3}){3}|\[::1\])(:[1-9]\d{0,4})?\/?$/.test(patch.localModelUrl)) throw refuse("localModelUrl");
+      if (patch.localModelName && !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(patch.localModelName)) throw refuse("localModelName");
+      return (this.preferences = { ...this.preferences, ...patch });
+    },
+    "advice.ask": (request) => {
+      const profile = request.profileId ? this.profiles.find((p) => p.profileId === request.profileId) : null;
+      if (profile === undefined) throw new AgentError(apiError("NOT_FOUND", false));
+      if (this.thinking) throw new AgentError(apiError("BUSY"));
+      const { rules, exitIds } = rulesOf(request, this.snapshot, this.exits, profile, this.clock.now());
+      const adviceId = `advice-${++this.count}`;
+      const model = this.preferences.localModelUrl && this.preferences.localModelName;
+      const waiting = Boolean(model) && !(request.topic === "exits" && !exitIds.length);
+      if (waiting) this.think(adviceId, model!, request);
+      return { adviceId, rules, exitIds, waiting, reasonCode: waiting ? null : model ? "NO_SAFE_EXIT" : "MODEL_OFF" };
+    },
     "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: false }, { networkId: "net-2", label: null, kind: "wifi", current: true }] }),
     "profiles.save": ({ profile }) => {
+      if (this.profiles.find((p) => p.profileId === profile.profileId)?.managed) throw new AgentError(apiError("POLICY_MANAGED", false));
+      this.checkLimit(profile);
       const saved = { ...profile, revision: profile.revision + 1 };
       this.profiles = this.profiles.map((p) => (p.profileId === saved.profileId ? saved : p));
       return saved;
     },
     "profiles.clone": ({ profileId, displayName }) => {
-      const copy = { ...this.profiles.find((p) => p.profileId === profileId)!, profileId: `prof-${++this.count}`, displayName, revision: 1 };
+      const copy = { ...this.profiles.find((p) => p.profileId === profileId)!, profileId: `prof-${++this.count}`, displayName, revision: 1, managed: false };
       this.profiles = [...this.profiles, copy];
       return copy;
     },
@@ -499,6 +552,7 @@ export class DemoAgent implements Bridge {
       const lines: ResponseOf<"policy.preview">["lines"] = [];
       const warnings: string[] = [];
       if (profile) {
+        this.checkLimit(profile);
         const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
         const label = (id: string | null): string => this.exits.find((e) => e.exitId === id)?.label ?? "";
         const say = (p: typeof profile): [string, string][] => [
