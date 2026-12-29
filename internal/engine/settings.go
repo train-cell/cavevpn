@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
@@ -364,6 +365,12 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	}
 	if n.ExitIPVerifierURL != nil && !verify.ValidURL(*n.ExitIPVerifierURL) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "exitIpVerifierUrl"})
+	}
+	if n.LocalModelURL != nil && !advice.ValidURL(*n.LocalModelURL) {
+		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelUrl"})
+	}
+	if n.LocalModelName != nil && !advice.ValidName(*n.LocalModelName) {
+		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelName"})
 	}
 	if n.ResolverID != nil {
 		if _, ok := resolver.LookupProvider(*n.ResolverID); !ok {
