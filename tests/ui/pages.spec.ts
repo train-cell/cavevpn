@@ -64,13 +64,48 @@ test.describe("changes with a preview", () => {
     await cave.open({ scene: "EXIT_ACTIVE", lang: "en", moved: true }, "firewall");
     const rules = cave.page.getByRole("region", { name: "Rules", exact: true }).first();
     const [office, television] = [rules.getByRole("row").filter({ hasText: "192.168.1.40" }), rules.getByRole("row").filter({ hasText: "192.168.1.60" })];
-    await expect(office).toContainText("The rule was given for another network and opens nothing here");
-    await expect(television).toContainText("Remove it and add it again on the network where you need it.");
+    // The reason stands below its rule and belongs to it for a screen reader too.
+    await expect(office).toHaveAccessibleDescription(/The rule was given for another network and opens nothing here/);
+    await expect(television).toHaveAccessibleDescription(/Remove it and add it again on the network where you need it\./);
     for (const row of [office, television]) {
       await expect(row).toContainText("Not in force now");
       await expect(row).not.toContainText("Allow");
       await expect(row.getByRole("button", { name: /Remove/ })).toBeEnabled();
     }
+    // The identity of a network means nothing to a person.
+    await expect(cave.page.locator("main")).not.toContainText("net-");
+  });
+
+  test("a rule without a network is added again on this one, through the same preview", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", moved: true }, "firewall");
+    const again = cave.page.getByRole("button", { name: /Add again here/ });
+    await expect(again).toHaveCount(1);
+    await again.click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("The old rule stays in the list");
+    await expect(dialog).toContainText("Wi-Fi and cable in the same home are two different networks.");
+    await expect(dialog.getByLabel("To", { exact: true })).toHaveValue("192.168.1.60");
+    await expect(dialog.getByLabel("Service")).toHaveValue("cast");
+    expect(await cave.commands()).toEqual([]);
+    await dialog.getByRole("button", { name: "Check" }).click();
+    await expect(dialog).toContainText("192.168.1.60, Casting to a TV");
+    await expect(dialog).toContainText("The rule applies only on the network you are on now");
+    await expect(dialog).toContainText("The rule does not end by itself");
+    await dialog.getByRole("button", { name: /Apply/ }).click();
+    const rows = cave.page.getByRole("row").filter({ hasText: "192.168.1.60" });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "Allow" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Not in force now" })).toHaveCount(1);
+    expect(await cave.commands()).toEqual(["policy.preview", "policy.apply"]);
+  });
+
+  test("a change during a pause says when it begins to count", async ({ cave }) => {
+    await cave.open({ scene: "PAUSED", lang: "en" }, "profiles");
+    await cave.page.getByLabel("Name").fill("Travel");
+    await button(cave, "Check").click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("It applies as soon as the pause is over");
+    await expect(dialog).toContainText("Travel");
   });
 
   test("a rule stops reading as open when the computer moves to another network", async ({ cave }) => {
@@ -89,7 +124,8 @@ test.describe("changes with a preview", () => {
   test("the basic guarantees are visible and have no switch", async ({ cave }) => {
     await cave.open({ lang: "en" }, "firewall");
     const basic = cave.page.getByRole("region", { name: "Basic guarantees" }).first();
-    await expect(basic).toContainText("Nothing leaves outside the tunnel.");
+    await expect(basic).toContainText("Traffic to the Internet goes through the VPN only");
+    await expect(basic).toContainText("Address from the network (DHCP)");
     await expect(basic.getByRole("button")).toHaveCount(0);
     await expect(basic.getByRole("switch")).toHaveCount(0);
   });

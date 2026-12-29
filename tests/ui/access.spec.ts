@@ -55,6 +55,10 @@ test("axe finds nothing in the states, the drawer and the dialogs", async ({ cav
       await scan(cave, `${scene} ${theme}`);
     }
   }
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en", moved: true }, "firewall");
+  await cave.page.getByRole("button", { name: /Add again here/ }).click();
+  await expect(cave.page.getByRole("dialog")).toBeVisible();
+  await scan(cave, "rule of another network");
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
   await cave.page.getByRole("button", { name: "Details" }).click();
   await scan(cave, "details");

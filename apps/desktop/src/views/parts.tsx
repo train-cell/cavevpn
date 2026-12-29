@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowRight, Copy } from "lucide-react";
 import type { ApiError, ChangePreview, RequestOf } from "@cavevpn/contracts";
-import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, useToast, type Lang } from "@cavevpn/ui";
+import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, useToast, type Lang, reasonText } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatTime } from "../lib/format";
 import { say, texts } from "../lib/text";
 import type { ListName, Lists } from "../state/agent";
+import { ruleText } from "../state/lanRules";
 
 const T = texts({
   loading: ["Φόρτωση", "Loading"],
@@ -141,7 +142,7 @@ const P = texts({
   personal: ["Δικοί σου κανόνες", "Your own rules"],
   resolverId: ["Πάροχος DNS", "DNS provider"],
   resolver: ["Πάροχος DNS", "DNS provider"],
-  rule: ["Κανόνας", "Rule"],
+  rules: ["Κανόνας", "Rule"],
   source: ["Από", "From"],
   destination: ["Προς", "To"],
   service: ["Υπηρεσία", "Service"],
@@ -149,11 +150,9 @@ const P = texts({
   minutes: ["Διάρκεια σε λεπτά", "Duration in minutes"],
   reason: ["Αιτιολογία", "Reason"],
   label: ["Όνομα", "Name"],
-  true: ["Ναι", "Yes"],
-  false: ["Όχι", "No"],
+  on: ["Ενεργό", "On"],
+  off: ["Ανενεργό", "Off"],
   none: ["Κανένα", "None"],
-  enabled: ["Ενεργό", "On"],
-  disabled: ["Ανενεργό", "Off"],
   LOCAL_FILTER: ["Μόνο φίλτρα", "Filters only"],
   DIRECT: ["Απευθείας στην έξοδο", "Straight to the exit"],
   HOME_GATEWAY: ["Μέσω της πύλης", "Through the gateway"],
@@ -167,31 +166,26 @@ const P = texts({
   combined: ["Συνδυασμένη προστασία", "Combined protection"],
   allow: ["Επιτρέπεται", "Allow"],
   block: ["Αποκλείεται", "Block"],
-  // Warnings of a preview
-  LAN_ACCESS_OPENED: ["Οι συσκευές του τοπικού δικτύου θα έχουν πρόσβαση σε αυτόν τον υπολογιστή.", "Devices on the local network will reach this computer."],
-  TRAFFIC_INTERRUPTED: ["Η σύνδεση θα διακοπεί για λίγα δευτερόλεπτα.", "The connection will stop for a few seconds."],
-  PROTECTION_REDUCED: ["Η αλλαγή μειώνει την προστασία που ισχύει τώρα.", "The change lowers the protection that is on now."],
-  warning: ["Η υπηρεσία σημείωσε: {code}", "The service noted: {code}"],
 });
 
-/** Turns a value of a preview into words. IDs of exits become their names. */
-function valueText(value: string | null, names: ReadonlyMap<string, string>, lang: Lang): string {
+/** Names that a person gave. A profile called "movie" keeps its name. */
+const NAMES = ["displayName", "preferredExitId", "allowedExitIds", "resolver"];
+/** Turns a value of a preview into words. */
+function valueText(path: string, value: string | null, lang: Lang): string {
   const t = say(P, lang);
-  if (value === null || value === "" || value === "[]") return t("none");
-  const parts = value.replace(/^\[|\]$/g, "").split(",").map((part) => part.trim().replace(/^"|"$/g, ""));
-  return parts.map((part) => names.get(part) ?? (Object.hasOwn(P, part) ? t(part as keyof typeof P) : part)).join(", ");
+  if (value === null || value === "") return t("none");
+  if (path === "rules") return ruleText(value, lang);
+  return !NAMES.includes(path) && Object.hasOwn(P, value) ? t(value as keyof typeof P) : value;
 }
-function pathText(path: string, lang: Lang): string {
-  const last = path.split(/[./]/).filter((p) => p !== "enabled").at(-1) ?? path;
+export function pathText(path: string, lang: Lang): string {
+  const last = path.split(".").at(-1)!;
   return Object.hasOwn(P, last) ? say(P, lang)(last as keyof typeof P) : path;
 }
 
 export function Diff({ preview }: { preview: ChangePreview }): ReactElement {
   const t = useText(T);
-  const p = useText(P);
   const lang = useLang();
-  const exits = useAgent((s) => s.exits.data);
-  const names = new Map((exits ?? []).map((exit) => [exit.exitId, exit.label]));
+  const notes = preview.warnings.map((code) => ({ code, ...reasonText(code, lang) }));
   return (
     <div className="stack stack--tight">
       {preview.lines.length === 0 ? <p>{t("same")}</p> : null}
@@ -205,20 +199,22 @@ export function Diff({ preview }: { preview: ChangePreview }): ReactElement {
             <div className="diff__pair">
               <p>
                 <small>{t("before")}</small>
-                {valueText(line.before, names, lang)}
+                {valueText(line.path, line.before, lang)}
               </p>
               <p>
                 <small>
                   <ArrowRight size={12} aria-hidden="true" /> {t("after")}
                 </small>
-                {valueText(line.after, names, lang)}
+                {valueText(line.path, line.after, lang)}
               </p>
             </div>
           </li>
         ))}
       </ul>
-      {preview.warnings.map((code) => (
-        <Alert key={code} tone="wait" title={Object.hasOwn(P, code) ? p(code as keyof typeof P) : p("warning", { code })} />
+      {notes.map(({ code, title, next }) => (
+        <Alert key={code} tone="wait" title={title}>
+          {next || null}
+        </Alert>
       ))}
       <p className="cv-muted">
         {preview.affectedDevices === null ? t("devicesUnknown") : t("devices", { n: preview.affectedDevices })} {preview.needsConfirmation ? t("confirms") : ""}
