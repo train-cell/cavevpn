@@ -1,0 +1,208 @@
+package engine
+
+import (
+	"slices"
+	"time"
+)
+
+// States a person can see.
+const (
+	StateOff           = "OFF"
+	StateLocalFilters  = "LOCAL_FILTERS"
+	StatePaused        = "PAUSED"
+	StateRecovering    = "RECOVERING"
+	StateDisconnecting = "DISCONNECTING"
+	StateConnecting    = "CONNECTING"
+	StateChecking      = "CHECKING"
+	StateHome          = "HOME_ACTIVE"
+	StateExit          = "EXIT_ACTIVE"
+	StateDegraded      = "DEGRADED"
+	StateBlocked       = "BLOCKED"
+	StateError         = "ERROR"
+)
+
+// What a person can ask for.
+const (
+	ModeOff      = "OFF"
+	ModeFilters  = "LOCAL_FILTERS"
+	ModeDirect   = "DIRECT"
+	ModeHome     = "HOME_GATEWAY"
+	ModeHomeExit = "GATEWAY_EXIT"
+
+	profileFilters = "LOCAL_FILTER" // how a profile spells ModeFilters
+)
+
+// Checks behind the state.
+const (
+	CheckTunnel = "tunnel"
+	CheckRoute  = "route"
+	CheckBlock  = "block"
+	CheckDNS    = "dns"
+	CheckV4     = "egressV4"
+	CheckV6     = "egressV6"
+	CheckExitIP = "exitIp"
+)
+
+// checkOrder is the order in which failures are reported.
+var checkOrder = []string{CheckTunnel, CheckRoute, CheckBlock, CheckDNS, CheckV4, CheckV6}
+
+const (
+	pass        = "pass"
+	failed      = "fail"
+	pending     = "pending"
+	unknown     = "unknown"
+	unsupported = "unsupported"
+)
+
+// Status of the public address.
+const (
+	ipNotConfigured = "not-configured"
+	ipPending       = "pending"
+	ipVerified      = "verified"
+	ipObserved      = "observed"
+	ipStale         = "stale"
+	ipMismatch      = "mismatch"
+	ipUnreachable   = "unreachable"
+)
+
+// Reason codes of a snapshot that are not error codes as well. docs/ipc.md
+// lists all of them.
+const (
+	ReasonTunnel      = "TUNNEL_LOST"
+	ReasonRoute       = "ROUTE_LOST"
+	ReasonBlock       = "BLOCK_NOT_CONFIRMED"
+	ReasonDNS         = "DNS_UNAVAILABLE"
+	ReasonEgress      = "EGRESS_FAILED"
+	ReasonMismatch    = "EXIT_MISMATCH"
+	ReasonVerifier    = "VERIFIER_UNREACHABLE"
+	ReasonUnconfirmed = "EXIT_IP_UNCONFIRMED"
+	ReasonNetwork     = "NETWORK_CHANGED"
+	ReasonPortal      = "CAPTIVE_PORTAL"
+	ReasonExitGone    = "EXIT_REMOVED"
+	ReasonConflict    = "RESTORE_CONFLICT"
+	ReasonJournal     = "RECOVERY_RECORD_DAMAGED"
+	ReasonDatabase    = "DATABASE_DAMAGED"
+	ReasonInterrupted = "INTERRUPTED"
+)
+
+var checkReason = map[string]string{CheckTunnel: ReasonTunnel, CheckRoute: ReasonRoute, CheckBlock: ReasonBlock, CheckDNS: ReasonDNS, CheckV4: ReasonEgress, CheckV6: ReasonEgress}
+
+// phase is what the coordinator is doing. Which state it leads to depends on
+// the evidence.
+type phase int
+
+const (
+	phaseIdle phase = iota
+	phaseRecovering
+	phaseConnecting // before the tunnel is up
+	phaseChecking   // the tunnel is up and not proven yet
+	phaseActive
+	phasePaused
+	phaseDisconnecting
+	phaseBlocked // traffic must stay blocked and nothing works at the moment
+	phaseFailed
+)
+
+// proof is one check with an end date.
+type proof struct {
+	status string
+	reason string
+	wall   time.Time
+	at     time.Duration // running time, which also counts standby
+	ttl    time.Duration
+}
+
+func (p proof) fresh(now time.Duration) bool { return p.status != "" && now-p.at < p.ttl }
+
+// now is the status that still counts: a proof that is too old proves nothing.
+func (p proof) now(t time.Duration) string {
+	if !p.fresh(t) {
+		return unknown
+	}
+	return p.status
+}
+
+// facts is everything the visible state depends on.
+type facts struct {
+	phase    phase
+	reason   string // why, for phases that need one
+	mode     string // of the active connection
+	strict   bool
+	required []string
+	proofs   map[string]proof
+
+	exitIP        string // status of the public address
+	exitIPNeeded  bool   // block when it cannot be confirmed
+	exitIPSkipped bool   // a person went on without it
+}
+
+// derive names the state. It never looks at anything but its arguments, so the
+// same facts always look the same to a person.
+func derive(f facts, now time.Duration) (state, reason string) {
+	guarded := f.proofs[CheckBlock].now(now) == pass
+	// Blocking is only claimed when it was proven a moment ago.
+	stopped := func(reason string) (string, string) {
+		if f.strict && guarded {
+			return StateBlocked, reason
+		}
+		return StateError, reason
+	}
+	switch f.phase {
+	case phaseRecovering:
+		return StateRecovering, f.reason
+	case phaseConnecting:
+		return StateConnecting, f.reason
+	case phaseChecking:
+		return StateChecking, f.reason
+	case phasePaused:
+		return StatePaused, ""
+	case phaseDisconnecting:
+		return StateDisconnecting, f.reason
+	case phaseBlocked:
+		return stopped(f.reason)
+	case phaseFailed:
+		return StateError, f.reason
+	case phaseIdle:
+		return StateOff, ""
+	}
+
+	if f.exitIP == ipMismatch {
+		return stopped(ReasonMismatch)
+	}
+	waiting := false
+	for _, c := range checkOrder {
+		if !slices.Contains(f.required, c) {
+			continue
+		}
+		switch p := f.proofs[c]; p.now(now) {
+		case pass:
+		case failed:
+			if p.reason != "" {
+				return stopped(p.reason)
+			}
+			return stopped(checkReason[c])
+		default:
+			waiting = true
+		}
+	}
+	if waiting {
+		return StateChecking, f.reason
+	}
+	confirmed := f.exitIP == ipVerified
+	if f.exitIPNeeded && !confirmed && !f.exitIPSkipped {
+		return stopped(ReasonVerifier)
+	}
+	switch {
+	case f.exitIPSkipped && !confirmed:
+		return StateDegraded, ReasonUnconfirmed
+	case f.exitIP == ipUnreachable || f.exitIP == ipStale:
+		return StateDegraded, ReasonVerifier
+	}
+	switch f.mode {
+	case ModeFilters:
+		return StateLocalFilters, ""
+	case ModeHome:
+		return StateHome, ""
+	}
+	return StateExit, ""
+}
