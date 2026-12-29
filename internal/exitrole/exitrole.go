@@ -1,141 +1,190 @@
-// Package exitrole implements the self-hosted Linux `exit` server role (P08-07,
-// T19, E08-07): generates verified nftables rules opening ONLY the WireGuard
-// UDP port + preserving existing SSH, blocks admin/API/DNS on WAN (IPv4 &
-// IPv6), configures dual-stack NAT + tunnel-only Unbound resolver, and outputs
-// a desktop import pack WITHOUT any client private key plus expected egress IP.
+// Package exitrole keeps the list of computers that may leave through an exit
+// server, and writes the file each of them imports.
+//
+// An exit server has no management interface and no database. Its owner
+// manages it over SSH, and this list is a small file only root can read.
 package exitrole
 
 import (
-	"fmt"
-	"net"
-	"strings"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/netip"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/gatewaystore"
+	"github.com/train-cell/cavevpn/internal/nethelper"
+	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
-type Spec struct {
-	WANIface   string
-	WGPort     int
-	SSHPort    int
-	PublicIPv4 string
-	PublicIPv6 string
-	ExitPubKey string
-	DryRun     bool
+// Group is the one group of an exit server.
+const Group = "devices"
+
+// Device is a computer that may use this server.
+type Device struct {
+	ID        string    `json:"id"`
+	Label     string    `json:"label"`
+	PublicKey string    `json:"publicKey"`
+	Index     int       `json:"index"` // names its addresses
+	CreatedAt time.Time `json:"createdAt"`
 }
 
-type DesktopImport struct {
-	SchemaVersion    int      `json:"schemaVersion"`
-	Role             string   `json:"role"`
-	Endpoint         string   `json:"endpoint"`
-	ExitPublicKey    string   `json:"exitPublicKey"`
-	TunnelDNS        []string `json:"tunnelDns"`
-	AllowedIPs       []string `json:"allowedIps"`
-	ExpectedEgressV4 string   `json:"expectedEgressV4,omitempty"`
-	ExpectedEgressV6 string   `json:"expectedEgressV6,omitempty"`
-	ContainsPrivKey  bool     `json:"containsPrivateKey"`
-	TrustNotice      string   `json:"trustNotice"`
+// Code is what people compare.
+func (d Device) Code() string { return netstate.KeyCode(d.PublicKey) }
+
+// Roster is the list.
+type Roster struct {
+	SchemaVersion int      `json:"schemaVersion"`
+	Devices       []Device `json:"devices"`
 }
 
-type Plan struct {
-	DryRun          bool          `json:"dryRun"`
-	OpenWANPorts    []string      `json:"openWanPorts"`
-	SSHPreserved    int           `json:"sshPortPreserved"`
-	RollbackSeconds int           `json:"autoRollbackSeconds"`
-	NftablesScript  string        `json:"nftablesScript"`
-	UnboundConfig   string        `json:"unboundConfig"`
-	DesktopImport   DesktopImport `json:"desktopImport"`
+// Reasons a device cannot be added.
+var (
+	ErrBadKey = errors.New("not a WireGuard public key")
+	ErrOwnKey = errors.New("this is the key of the server itself")
+	ErrFull   = errors.New("no address is left")
+)
+
+// Load reads the list. A missing file is an empty list.
+func Load(path string) (Roster, error) {
+	r := Roster{SchemaVersion: 1}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return r, nil
+	}
+	if err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return r, err
+	}
+	if r.SchemaVersion != 1 {
+		return r, errors.New("the list of devices belongs to a newer version")
+	}
+	return r, nil
 }
 
-func BuildPlan(s Spec) (Plan, error) {
-	if s.WANIface == "" || strings.ContainsAny(s.WANIface, " \t\n;\"'") {
-		return Plan{}, fmt.Errorf("invalid WAN interface %q", s.WANIface)
+// Save writes the list.
+func (r Roster) Save(path string) error {
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
 	}
-	if s.WGPort < 1 || s.WGPort > 65535 {
-		return Plan{}, fmt.Errorf("invalid WireGuard port %d", s.WGPort)
-	}
-	if s.SSHPort < 1 || s.SSHPort > 65535 {
-		s.SSHPort = 22
-	}
-	if s.PublicIPv4 != "" && net.ParseIP(s.PublicIPv4) == nil {
-		return Plan{}, fmt.Errorf("invalid PublicIPv4 %q", s.PublicIPv4)
-	}
-	if s.PublicIPv6 != "" && net.ParseIP(s.PublicIPv6) == nil {
-		return Plan{}, fmt.Errorf("invalid PublicIPv6 %q", s.PublicIPv6)
-	}
-
-	nft := fmt.Sprintf(`table inet cavevpn_exit
-flush table inet cavevpn_exit
-table inet cavevpn_exit {
-  counter wan_drops {}
-  counter p2p_drops {}
-
-  chain input {
-    type filter hook input priority 0; policy drop;
-    iifname "lo" accept
-    ct state established,related accept
-    ct state invalid drop
-    ip protocol icmp accept
-    ip6 nexthdr icmpv6 accept
-    tcp dport %d accept
-    udp dport %d accept
-    iifname "wg0" udp dport 53 accept
-    iifname "wg0" tcp dport 53 accept
-    counter name wan_drops drop
-  }
-
-  chain forward {
-    type filter hook forward priority 0; policy drop;
-    ct state established,related accept
-    ct state invalid drop
-    iifname "wg0" oifname "wg0" counter name p2p_drops drop
-    iifname "wg0" oifname "%s" ip saddr 10.77.200.0/24 accept
-    iifname "wg0" oifname "%s" ip6 saddr fd77:200::/64 accept
-  }
-
-  chain postrouting {
-    type nat hook postrouting priority srcnat; policy accept;
-    oifname "%s" ip saddr 10.77.200.0/24 masquerade
-    oifname "%s" ip6 saddr fd77:200::/64 masquerade
-  }
+	return nethelper.WriteFile(path, append(b, '\n'), 0o600)
 }
-`, s.SSHPort, s.WGPort, s.WANIface, s.WANIface, s.WANIface, s.WANIface)
 
-	unbound := `server:
-  interface: 10.77.200.1
-  interface: fd77:200::1
-  port: 53
-  do-ip4: yes
-  do-ip6: yes
-  access-control: 10.77.200.0/24 allow
-  access-control: fd77:200::/64 allow
-  access-control: 0.0.0.0/0 refuse
-  access-control: ::/0 refuse
-  log-queries: no
-  log-replies: no
-  module-config: "respip validator iterator"
-  val-permissive-mode: no
-`
-
-	endpoint := fmt.Sprintf("%s:%d", s.PublicIPv4, s.WGPort)
-	if s.PublicIPv4 == "" && s.PublicIPv6 != "" {
-		endpoint = fmt.Sprintf("[%s]:%d", s.PublicIPv6, s.WGPort)
+// Add enrolls a key. The same key keeps its place, so running a command again
+// gives the same result.
+func (r *Roster) Add(h netstate.Host, serverKey, key, label string, now time.Time) (Device, error) {
+	if _, err := netstate.ParseKey(key); err != nil {
+		return Device{}, ErrBadKey
 	}
-	return Plan{
-		DryRun:          s.DryRun,
-		OpenWANPorts:    []string{fmt.Sprintf("udp/%d (WireGuard)", s.WGPort), fmt.Sprintf("tcp/%d (existing SSH preserved)", s.SSHPort)},
-		SSHPreserved:    s.SSHPort,
-		RollbackSeconds: 60,
-		NftablesScript:  nft,
-		UnboundConfig:   unbound,
-		DesktopImport: DesktopImport{
-			SchemaVersion:    1,
-			Role:             "exit",
-			Endpoint:         endpoint,
-			ExitPublicKey:    s.ExitPubKey,
-			TunnelDNS:        []string{"10.77.200.1", "fd77:200::1"},
-			AllowedIPs:       []string{"0.0.0.0/0", "::/0"},
-			ExpectedEgressV4: s.PublicIPv4,
-			ExpectedEgressV6: s.PublicIPv6,
-			ContainsPrivKey:  false,
-			TrustNotice:      "Ο πάροχος του server εξόδου βλέπει την κίνηση που βγαίνει από αυτόν και η IP του συνδέεται με τον λογαριασμό σου.",
-		},
-	}, nil
+	if key == serverKey {
+		return Device{}, ErrOwnKey
+	}
+	for i := range r.Devices {
+		if r.Devices[i].PublicKey == key {
+			if label != "" {
+				r.Devices[i].Label = label
+			}
+			return r.Devices[i], nil
+		}
+	}
+	d := Device{ID: gatewaystore.NewID("dev"), Label: label, PublicKey: key, CreatedAt: now.UTC().Truncate(time.Second)}
+	for slices.ContainsFunc(r.Devices, func(x Device) bool { return x.Index == d.Index }) {
+		d.Index++
+	}
+	if d.Index >= h.DeviceSlots() {
+		return Device{}, ErrFull
+	}
+	r.Devices = append(r.Devices, d)
+	return d, nil
+}
+
+// Find returns the device with a code. Spaces, dashes and case do not matter.
+func (r Roster) Find(code string) (Device, bool) {
+	for _, d := range r.Devices {
+		if netstate.SameCode(d.Code(), code) {
+			return d, true
+		}
+	}
+	return Device{}, false
+}
+
+// Remove takes a device off the list.
+func (r *Roster) Remove(id string) {
+	r.Devices = slices.DeleteFunc(r.Devices, func(d Device) bool { return d.ID == id })
+}
+
+// Peer is the device the way the helper wants it.
+func (d Device) Peer(h netstate.Host) netstate.Peer {
+	v4, v6, _ := h.Device(d.Index)
+	return netstate.Peer{ID: d.ID, PublicKey: d.PublicKey, Address4: v4.Addr(), Address6: v6.Addr(), GroupID: Group, State: netstate.PeerActive}
+}
+
+// File is what the computer imports, in the shape of the shared contract. It
+// holds public data only.
+type File struct {
+	SchemaVersion   int            `json:"schemaVersion"`
+	Role            string         `json:"role"`
+	Label           string         `json:"label,omitempty"`
+	Endpoint        string         `json:"endpoint"`
+	ExitPublicKey   string         `json:"exitPublicKey"`
+	DevicePublicKey string         `json:"devicePublicKey"`
+	DeviceAddresses []netip.Prefix `json:"deviceAddresses"`
+	AllowedIPs      []netip.Prefix `json:"allowedIps"`
+	TunnelDNS       []netip.Addr   `json:"tunnelDns"`
+	ExpectedV4      netip.Addr     `json:"expectedEgressV4,omitzero"`
+	ExpectedV6      netip.Addr     `json:"expectedEgressV6,omitzero"`
+	MTU             int            `json:"mtu,omitempty"`
+	Keepalive       int            `json:"keepalive,omitempty"`
+}
+
+// keepalive holds the way back open through a home router.
+const keepalive = 25
+
+// File writes down how a device reaches this server. A family the server does
+// not have is left out, and the app then blocks it instead of guessing.
+func (d Device) File(h netstate.Host, serverKey string, v4, v6 bool) File {
+	a4, a6, _ := h.Device(d.Index)
+	f := File{
+		SchemaVersion: 1, Role: "exit", Label: h.Name, Endpoint: netip.AddrPortFrom(h.Endpoints[0], h.ListenPort).String(), ExitPublicKey: serverKey,
+		DevicePublicKey: d.PublicKey, MTU: h.MTU, Keepalive: keepalive,
+	}
+	if f.MTU == 0 {
+		f.MTU = 1420
+	}
+	if v4 {
+		f.DeviceAddresses = append(f.DeviceAddresses, a4)
+		f.AllowedIPs = append(f.AllowedIPs, netip.MustParsePrefix("0.0.0.0/0"))
+		f.TunnelDNS = append(f.TunnelDNS, h.Resolver4(1))
+		f.ExpectedV4 = h.Public4
+	}
+	if v6 {
+		f.DeviceAddresses = append(f.DeviceAddresses, a6)
+		f.AllowedIPs = append(f.AllowedIPs, netip.MustParsePrefix("::/0"))
+		f.TunnelDNS = append(f.TunnelDNS, h.Resolver6(1))
+		f.ExpectedV6 = h.Public6
+	}
+	return f
+}
+
+// Encode writes the file.
+func (f File) Encode() ([]byte, error) {
+	b, err := json.MarshalIndent(f, "", "  ")
+	return append(b, '\n'), err
+}
+
+// Parse reads such a file, for a gateway that uses this server as its exit.
+func Parse(b []byte) (File, error) {
+	var f File
+	if err := gatewaystore.Strict(b, &f); err != nil {
+		return f, err
+	}
+	if f.SchemaVersion != 1 || f.Role != "exit" || len(f.DeviceAddresses) == 0 {
+		return f, errors.New("not an exit file")
+	}
+	return f, nil
 }

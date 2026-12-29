@@ -1,57 +1,84 @@
-// Package combined implements «Συνδυασμένη προστασία» (P09-06, Section 1 criteria 1-6):
-// evaluates preconditions 1-5 for the current network, reports exact gaps,
-// forbids silent downgrade (offers local filters separately only if external
-// exit is missing), and never opens app traffic before required checks pass.
+// Package combined answers one question about a profile: does it protect the
+// way it promises right now, and if not, what is missing.
+//
+// Combined protection means an exit in another network, names answered inside
+// that tunnel, every filter in force, both address families covered and no
+// other way out. One missing part closes the profile. It is never replaced by
+// something weaker without the owner's decision.
 package combined
 
-type Input struct {
-	HasExternalExit  bool
-	ExitVerified     bool
-	FiltersActive    bool
-	DNSTunnelActive  bool
-	IPv4Covered      bool
-	IPv6Covered      bool
-	StrictBlockReady bool
-	PublicWiFiMode   bool
-	LanBlocked       bool
-}
+import (
+	"slices"
 
+	"github.com/train-cell/cavevpn/internal/nethelper"
+	"github.com/train-cell/cavevpn/internal/netstate"
+)
+
+// Check is one promise with what was observed.
 type Check struct {
-	Criterion int    `json:"criterion"`
-	Name      string `json:"name"`
-	OK        bool   `json:"ok"`
-	Detail    string `json:"detail"`
+	Name   string            `json:"name"`
+	Result nethelper.Finding `json:"result"`
+	// Required checks close a combined profile when they fail.
+	Required bool `json:"required"`
 }
 
+// Verdict is the state of one profile.
 type Verdict struct {
-	Eligible          bool     `json:"eligible"`
-	OpenAppTraffic    bool     `json:"openAppTraffic"`
-	OfferLocalOnlySep bool     `json:"offerLocalOnlySeparately"`
-	Checks            []Check  `json:"checks"`
-	Gaps              []string `json:"gaps"`
+	// Complete means that every required promise was seen to hold.
+	Complete bool     `json:"complete"`
+	Missing  []string `json:"missing"`
+	Checks   []Check  `json:"checks"`
 }
 
-func Evaluate(in Input) Verdict {
-	cs := []Check{
-		{1, "public-ip", in.HasExternalExit && in.ExitVerified, "Εξωτερική έξοδος & επαλήθευση δημόσιας IP"},
-		{2, "isp-visibility", in.HasExternalExit && in.DNSTunnelActive, "Κίνηση και DNS μέσω εξωτερικής σήραγγας"},
-		{3, "lan-isolation", !in.PublicWiFiMode || in.LanBlocked, "Περιορισμός LAN σε δημόσιο Wi-Fi"},
-		{4, "dual-stack", in.IPv4Covered && in.IPv6Covered, "Κάλυψη IPv4 και IPv6 χωρίς διαρροή"},
-		{5, "filters", in.FiltersActive, "Ενεργά φίλτρα διαφημίσεων/trackers/phishing/malware"},
-		{6, "strict-block", in.StrictBlockReady, "Επιβεβαιωμένος αυστηρός αποκλεισμός"},
-	}
-	var gaps []string
-	for _, c := range cs {
-		if !c.OK {
-			gaps = append(gaps, c.Name)
+// Evaluate lists the promises of a profile in the order a person should read
+// them.
+func Evaluate(p netstate.Profile, h nethelper.Health) Verdict {
+	exit := p.Mode == netstate.ModeExit
+	v := Verdict{Missing: []string{}}
+	add := func(name string, f nethelper.Finding, required bool) {
+		if f.Status == "" {
+			f.Status = "unknown"
+		}
+		v.Checks = append(v.Checks, Check{name, f, required})
+		if required && f.Status != "pass" {
+			v.Missing = append(v.Missing, name)
 		}
 	}
-	eligible := len(gaps) == 0
-	return Verdict{
-		Eligible:          eligible,
-		OpenAppTraffic:    eligible,
-		OfferLocalOnlySep: !in.HasExternalExit && in.FiltersActive,
-		Checks:            cs,
-		Gaps:              gaps,
+	if exit {
+		add("tunnel", h.Tunnel, true)
 	}
+	add("route", h.Route, p.Mode != netstate.ModeDNSOnly)
+	add("resolver", h.Resolver, true)
+	add("filters", everyFilter(p, h.Filters), p.Combined)
+	add("upstream", h.Upstream, false)
+	add("ipv4", covered(h.IPv4, exit), p.Combined)
+	add("ipv6", covered(h.IPv6, exit), p.Combined)
+	if exit {
+		// Without an answer from outside the local proof still counts. Only a
+		// different address speaks against it.
+		add("address", h.Address, h.Address.Status == "fail")
+	}
+	v.Complete = len(v.Missing) == 0
+	return v
+}
+
+// covered turns "this exit does not carry the family" into good news, because
+// the family is then refused instead of sent another way.
+func covered(f nethelper.Finding, exit bool) nethelper.Finding {
+	if exit && f.Status == "unsupported" {
+		f.Status, f.Code = "pass", "refused"
+	}
+	return f
+}
+
+func everyFilter(p netstate.Profile, f nethelper.Finding) nethelper.Finding {
+	if !p.Combined || f.Status != "pass" {
+		return f
+	}
+	for _, c := range netstate.Categories {
+		if !slices.Contains(p.Filters, c) {
+			return nethelper.Finding{Status: "fail", At: f.At}
+		}
+	}
+	return f
 }

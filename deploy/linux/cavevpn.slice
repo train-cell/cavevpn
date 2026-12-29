@@ -1,0 +1,6 @@
+[Unit]
+Description=Cave VPN gateway programs
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes

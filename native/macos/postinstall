@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs as administrator after the files are in place. Running it again is safe.
+set -eu
+LABEL=io.github.train-cell.cavevpn.agent
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+BIN="/Library/Application Support/Cave VPN/bin"
+NAME=_cavevpndns
+
+if [ "$(id -u)" != 0 ]; then
+	echo "PERMISSION_DENIED: administrator rights are needed. Nothing was changed." >&2
+	exit 5
+fi
+
+# The local resolver runs as this account. It has no password, no shell and no
+# home folder, and the firewall recognises the resolver by it.
+if ! dscl . -read "/Users/$NAME" UniqueID >/dev/null 2>&1; then
+	used=$( { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{print $2}')
+	id=
+	for n in $(seq 399 -1 300); do
+		if ! printf '%s\n' "$used" | grep -qx "$n"; then id=$n; break; fi
+	done
+	if [ -z "$id" ]; then
+		echo "CONFLICT: there is no free number for the account $NAME" >&2
+		exit 1
+	fi
+	dscl . -create "/Groups/$NAME"
+	dscl . -create "/Groups/$NAME" PrimaryGroupID "$id"
+	dscl . -create "/Groups/$NAME" Password '*'
+	dscl . -create "/Users/$NAME"
+	dscl . -create "/Users/$NAME" UniqueID "$id"
+	dscl . -create "/Users/$NAME" PrimaryGroupID "$id"
+	dscl . -create "/Users/$NAME" RealName "Cave VPN resolver"
+	dscl . -create "/Users/$NAME" NFSHomeDirectory /var/empty
+	dscl . -create "/Users/$NAME" UserShell /usr/bin/false
+	dscl . -create "/Users/$NAME" Password '*'
+	dscl . -create "/Users/$NAME" IsHidden 1
+fi
+
+chown -R root:wheel "$BIN" "$PLIST"
+chmod -R go-w "$BIN"
+chmod 644 "$PLIST"
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+launchctl bootstrap system "$PLIST"

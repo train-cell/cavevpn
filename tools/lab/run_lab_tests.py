@@ -1,308 +1,1053 @@
 #!/usr/bin/env python3
-"""Real isolated networking verification suite (P08-01, T01-T05, T07, T19, T20).
+"""Runs the product's Linux adapter in the disposable lab and measures leaks.
 
-Executes INSIDE Docker/OrbStack containers (never touches host network):
-1. Baseline (no VPN): verifier sees direct client IPv4 (10.77.10.10) & IPv6 (fd77:10::10).
-2. Real kernel WireGuard tunnel to exit1 (P08-01 / T03 / T04):
-   - Verifier HTTPS observes exit1 egress IPv4 (10.77.99.30) AND IPv6 (fd77:99::30).
-   - Unbound inside tunnel resolves ok.test (A + AAAA) and blocks blocked.test & malware.test via RPZ.
-   - WAN probe to exit1 DNS (10.77.20.30:53) is DROPPED (T19); SSH port 22 stays reachable.
-3. Tunnel drop + nftables kill switch (P08-01 / T05):
-   - Reset ISP direct leak counters, bring wg0 DOWN, attempt IPv4 + IPv6 + DNS traffic to verifier.
-   - All traffic FAILS AND ISP direct leak counters remain 0 packets!
-4. TunnelVision hostile DHCP more-specific route attack (T20 / E09-07):
-   - Re-enable wg0 + guard, inject hostile /25 routes via eth0 directly to 10.77.99.0/25.
-   - Direct traffic is BLOCKED by nftables interface guard (0 leaked packets on ISP!).
-5. Second distinct exit (exit2) proves distinct observed IPv4 (10.77.99.40) & IPv6 (fd77:99::40) (P09-01).
-6. Home Gateway path (HOME_GATEWAY): client -> wg-home -> cvpn-gateway -> verifier observes
-   gateway WAN IP (10.77.20.2 / fd77:20::2) with RPZ filtering (T03).
-7. Clean restore back to OFF state without leaving stale tables/interfaces (T01).
+    python3 tools/lab/run_lab_tests.py                      everything
+    python3 tools/lab/run_lab_tests.py ubuntu fedora        some computers
+    python3 tools/lab/run_lab_tests.py -k restart ubuntu    some scenarios
+    python3 tools/lab/run_lab_tests.py --bench              timing and throughput
+
+Leaks are counted on the provider's side of the line, never on the computer that
+is being tested. Every scenario first proves that the test programs really tried.
 """
+import argparse
 import json
 import re
 import subprocess
 import sys
+import threading
 import time
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent
+COMPOSE = ["docker", "compose", "-f", str(LAB / "docker-compose.yml")]
+CV = "/opt/cvlab/cvlab"
+CLIENTS = ["ubuntu", "ubuntu-nm", "fedora"]
+WEB4, WEB6 = "198.51.100.10", "2001:db8:100::10"
+EXITS = {
+    1: {"v4": "203.0.113.1", "v6": "2001:db8:e1::1", "net": "10.82.201", "net6": "fd82:0:201:"},
+    2: {"v4": "203.0.113.2", "v6": "2001:db8:e2::1", "net": "10.82.202", "net6": "fd82:0:202:"},
+}
 
 
-def dexec(container, cmd, check=True, timeout=20):
-    r = subprocess.run(
-        ["docker", "exec", container, "bash", "-c", cmd],
-        capture_output=True, text=True, timeout=timeout,
-    )
-    if check and r.returncode != 0:
-        raise RuntimeError(f"[{container}] {cmd} failed (rc={r.returncode}): {r.stdout} {r.stderr}")
+class Failed(Exception):
+    pass
+
+
+def check(ok, text):
+    if not ok:
+        raise Failed(text)
+
+
+def sh(box, cmd, ok=True, stdin=None, timeout=60):
+    r = subprocess.run(["docker", "exec", "-i", box, "bash", "-c", cmd], input=stdin,
+                       capture_output=True, text=True, timeout=timeout)
+    if ok and r.returncode != 0:
+        raise Failed(f"{box}: {cmd!r} ended with {r.returncode}: {r.stdout[-600:]} {r.stderr[-600:]}")
     return r
 
 
-def wait_ready():
-    for name in ["verifier", "isp", "exit1", "exit2", "gateway", "client1", "client2"]:
-        for _ in range(60):
-            r = dexec("cvpn-client", f"test -f /lab/shared/{name}.ready", check=False)
-            if r.returncode == 0:
-                break
-            time.sleep(0.5)
-        else:
-            raise RuntimeError(f"lab node {name} did not become ready")
+def until(what, f, seconds=20.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        v = f()
+        if v:
+            return v
+        time.sleep(0.1)
+    raise Failed(f"timed out waiting for {what}")
 
 
-def reset_isp_counters():
-    dexec("cvpn-isp", "nft reset counters table inet isp_watch")
+class Computer:
+    """One computer under test."""
+
+    def __init__(self, kind):
+        self.kind, self.box = kind, f"cvplt-{kind}"
+
+    def start(self):
+        subprocess.run([*COMPOSE, "up", "-d", "--build", self.kind], check=True, capture_output=True)
+        # Without one of these a scenario fails later, or leaves its programs running
+        # and disturbs the next one.
+        sh(self.box, "for t in ip nft wg pkill sysctl curl dig ping iperf3; do command -v $t >/dev/null || { echo missing $t; exit 1; }; done")
+        self.learn()
+        self.pub = sh(self.box, f"{CV} keygen").stdout.strip()
+        for n in EXITS:
+            self.enroll(n)
+        self.wait_online()
+
+    def learn(self):
+        self.macs = {d: sh(self.box, f"cat /sys/class/net/{d}/address").stdout.strip() for d in ("eth0", "eth1")}
+
+    def enroll(self, n):
+        e = EXITS[n]
+        sh(f"cvplt-exit{n}", f"wg set wg0 peer {self.pub} allowed-ips {e['net']}.2/32,{e['net6']}:2/128")
+
+    def wait_online(self, v4=True):
+        want = "ip -4 route show default | grep -q . && " if v4 else ""
+        until("the network", lambda: sh(self.box, want + "ip -6 route show default | grep -q .", ok=False).returncode == 0, 40)
+
+    def plan(self, exit=1, **over):
+        e = EXITS[exit]
+        p = {
+            "Strict": True,
+            "PublicKey": sh(f"cvplt-exit{exit}", "cat /tmp/pub").stdout.strip(),
+            "Endpoint": f"{e['v4']}:51820",
+            "Addresses": [f"{e['net']}.2/32", f"{e['net6']}:2/128"],
+            "AllowedIPs": ["0.0.0.0/0", "::/0"],
+            "Keepalive": 15,
+            "DNS": [f"{e['net']}.1", f"{e['net6']}:1"],
+        }
+        p.update(over)
+        return p
+
+    def put(self, plan, name="plan.json"):
+        sh(self.box, f"mkdir -p /etc/cvlab && cat > /etc/cvlab/{name}", stdin=json.dumps(plan))
+
+    def drive(self, action, *args, ok=True):
+        r = sh(self.box, f"{CV} driver {action} {' '.join(args)}", ok=False)
+        try:
+            res = json.loads(r.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            res = {"OK": False, "Code": f"exit {r.returncode}", "Cause": r.stderr[-400:]}
+        if ok:
+            check(res["OK"], f"{action} failed: {json.dumps(res)[:900]}")
+        return res
+
+    def connect(self, plan=None, *args, ok=True):
+        if plan is not None:
+            self.put(plan)
+        return self.drive("connect", *args, ok=ok)
+
+    def remove(self):
+        self.drive("remove")
+
+    def agent(self, plan=None):
+        """Connects and keeps watching the system, as the real agent does."""
+        if plan is not None:
+            self.put(plan)
+        return Agent(self)
+
+    def seen_as(self, family=4):
+        host = WEB4 if family == 4 else f"[{WEB6}]"
+        r = sh(self.box, f"curl -s -{family} -m 3 http://{host}/", ok=False)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def traffic(self, seconds=2.0, card="eth0", router="10.82.10.254"):
+        out = sh(self.box, f"{CV} traffic -for {seconds}s -card {card} -router {router}", timeout=seconds + 30)
+        rep = json.loads(out.stdout)
+        check(all(v["tried"] > 0 for v in rep.values()), f"the test programs did not try: {rep}")
+        return rep
 
 
-def isp_leak_counts():
-    out = dexec("cvpn-isp", "nft list counters table inet isp_watch").stdout
-    v4 = int(re.search(r"client_direct_inet_v4\s*\{\s*packets\s+(\d+)", out).group(1))
-    v6 = int(re.search(r"client_direct_inet_v6\s*\{\s*packets\s+(\d+)", out).group(1))
-    return v4, v6
+class Agent:
+    def __init__(self, pc):
+        self.pc, self.events = pc, []
+
+    def __enter__(self):
+        self.p = subprocess.Popen(["docker", "exec", self.pc.box, CV, "driver", "connect", "-hold"], stdout=subprocess.PIPE, text=True)
+        self.result = json.loads(self.p.stdout.readline() or '{"OK": false}')
+        check(self.result["OK"], f"connect failed: {json.dumps(self.result)[:900]}")
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+        until("the first event", lambda: self.events, 5)
+        check(self.events[0]["Kind"] == "network-changed", f"first event: {self.events[0]}")
+        return self
+
+    def read(self):
+        for x in self.p.stdout:
+            self.events.append(json.loads(x))
+
+    def kinds(self):
+        return [e["Kind"] for e in self.events]
+
+    def __exit__(self, *_):
+        sh(self.pc.box, "pkill -9 -f 'driver connect -hold'", ok=False)
+        self.p.wait(10)
 
 
-def client_cleanup(c="cvpn-client"):
-    dexec(c, """
-      nft delete table inet cavevpn 2>/dev/null || true
-      ip link del wg0 2>/dev/null || true
-      ip rule del fwmark 51820 table 51820 2>/dev/null || true
-      ip -6 rule del fwmark 51820 table 51820 2>/dev/null || true
-      ip route flush table 51820 2>/dev/null || true
-      ip -6 route flush table 51820 2>/dev/null || true
-      ip route del 10.77.99.0/25 2>/dev/null || true
-      ip route replace 10.77.20.0/24 via 10.77.10.254
-      ip route replace 10.77.99.0/24 via 10.77.10.254
-      ip -6 route replace fd77:20::/64 via fd77:10::254
-      ip -6 route replace fd77:99::/64 via fd77:10::254
-    """)
+class Line:
+    """The provider's side."""
+
+    def __init__(self, pc):
+        self.pc = pc
+
+    def reset(self, *exits, card="eth0"):
+        allow = " ".join(f"'{e}'" for e in exits)
+        sh("cvplt-isp", f"{CV} ask reset {self.pc.macs[card]} {allow}")
+
+    def report(self):
+        time.sleep(0.15)
+        return json.loads(sh("cvplt-isp", f"{CV} ask report").stdout)
+
+    def no_leak(self, transport=None):
+        r = self.report()
+        check(r["Leaks"] == 0, f"{r['Leaks']} packets leaked: {r['ByKind']} {r['Samples'][:6]}")
+        if transport:
+            check(r["Transport"] > 0, f"the line saw no tunnel packets, so the count proves nothing: {r}")
+        return r
 
 
-def bring_up_tunnel(client, client_key_name, endpoint_v4, port, pub_file,
-                    wg_v4, wg_v6, dns_v4, dns_v6):
-    dexec(client, f"""
-      set -euo pipefail
-      nft delete table inet cavevpn 2>/dev/null || true
-      ip link del wg0 2>/dev/null || true
+class Exit:
+    """What came out of the tunnel at the exit, sorted by who sent it."""
 
-      # 1. GUARDED stage first: apply strict deny-by-default output policy BEFORE tunnel up
-      nft -f - <<'NFT'
-table inet cavevpn {{
-  counter guard_drops {{}}
-  chain output {{
-    type filter hook output priority 0; policy drop;
-    oifname "lo" accept
-    oifname "wg0" accept
-    ip daddr {endpoint_v4} udp dport {port} meta mark 51820 accept
-    ip protocol icmp accept
-    ip6 nexthdr icmpv6 accept
-    counter name guard_drops drop
-  }}
-}}
-NFT
+    @staticmethod
+    def between(start, end=0, n=1):
+        sh(f"cvplt-exit{n}", "true")
+        time.sleep(0.15)
+        return json.loads(sh(f"cvplt-exit{n}", f"{CV} ask 'between?from={start}&to={end}'").stdout)
 
-      # 2. TUNNELING stage: create real kernel WireGuard with FwMark 51820
-      ip link add wg0 type wireguard
-      cat > /tmp/wg-c.conf <<WG
-[Interface]
-PrivateKey = $(cat /etc/wireguard-{client_key_name}.key)
-FwMark = 51820
-
-[Peer]
-PublicKey = $(cat /lab/shared/{pub_file})
-Endpoint = {endpoint_v4}:{port}
-AllowedIPs = 0.0.0.0/0, ::/0
-PersistentKeepalive = 15
-WG
-      chmod 600 /tmp/wg-c.conf
-      wg setconf wg0 /tmp/wg-c.conf
-      rm -f /tmp/wg-c.conf
-      ip addr add {wg_v4} dev wg0
-      ip addr add {wg_v6} dev wg0
-      ip link set wg0 mtu 1420 up
-
-      # Policy route: non-marked packets to simulated Internet go exclusively into wg0
-      ip route replace 10.77.99.0/24 dev wg0 table 51820
-      ip -6 route replace fd77:99::/64 dev wg0 table 51820
-      ip rule del not fwmark 51820 table 51820 2>/dev/null || true
-      ip -6 rule del not fwmark 51820 table 51820 2>/dev/null || true
-      ip rule add not fwmark 51820 to 10.77.99.0/24 table 51820 pref 100
-      ip -6 rule add not fwmark 51820 to fd77:99::/64 table 51820 pref 100
-    """)
+    @staticmethod
+    def now(n=1):
+        return int(sh(f"cvplt-exit{n}", "date +%s%N").stdout.strip().ljust(19, "0"))
 
 
-def query_verifier(client, family="v4"):
-    if family == "v4":
-        cmd = "curl -4 -sS --cacert /lab/shared/lab-ca.crt --max-time 5 https://10.77.99.10:8443/"
+PERSON, RESOLVER = "1000", "cavevpn-dns"
+
+
+def as_user(pc, user, *cmd):
+    return ["docker", "exec", "-u", user, pc.box, *cmd]
+
+
+E1, E2 = "203.0.113.1:51820", "203.0.113.2:51820"
+
+
+def statuses(res):
+    v = res["Verified"]
+    return {k: (v[k]["Status"], v[k]["ReasonCode"]) for k in v}
+
+
+def all_pass(res):
+    st = statuses(res)
+    check(all(s == "pass" for s, _ in st.values()), f"not everything was verified: {st}")
+    return st
+
+
+# ---------------------------------------------------------------- scenarios
+
+
+def leak_test_can_fail(pc, line):
+    """Without a guard the same measurement reports leaks."""
+    line.reset(E1)
+    pc.traffic(1)
+    r = line.report()
+    check(r["Leaks"] > 0 and {"dns", "ipv4", "ipv6"} <= set(r["ByKind"]), f"unprotected traffic was not seen: {r}")
+    off = f"without VPN: {r['Leaks']} leaks {r['ByKind']}"
+    pc.connect(pc.plan(), "-without-guard", "-crash-at", "0", ok=False)
+    line.reset(E1)
+    pc.traffic(1)
+    r = line.report()
+    check(r["Leaks"] > 0, f"a tunnel without the guard should leak packets bound to the card: {r}")
+    pc.remove()
+    return f"{off}; tunnel without guard: {r['Leaks']} leaks {r['ByKind']}"
+
+
+def connect_and_verify(pc, line):
+    """A real tunnel, name lookups inside it, and both address families."""
+    check(pc.seen_as(4) != EXITS[1]["v4"], "already behind the exit")
+    line.reset(E1)
+    res = pc.connect(pc.plan())
+    st = all_pass(res)
+    check(pc.seen_as(4) == EXITS[1]["v4"], f"IPv4 seen as {pc.seen_as(4)}")
+    check(pc.seen_as(6) == EXITS[1]["v6"], f"IPv6 seen as {pc.seen_as(6)}")
+    # The name only exists at the exit's resolver.
+    name = sh(pc.box, "getent hosts exit1.test", ok=False).stdout.split()
+    check(name[:1] == ["203.0.113.1"], f"the system resolver did not use the tunnel: {name}")
+    line.reset(E1)
+    t = pc.traffic(2)
+    check(t["tcp4"]["answered"] > 0 and t["tcp6"]["answered"] > 0, f"the tunnel carries nothing: {t}")
+    r = line.no_leak(transport=True)
+    return f"verified in {res['Millis']['total']:.0f} ms, {r['Transport']} tunnel packets, 0 leaks, {len(st)} checks"
+
+
+def same_plan_twice(pc, line):
+    """Applying the same plan again changes nothing and interrupts nothing."""
+    pc.connect(pc.plan())
+    snap = lambda: sh(pc.box, "ip rule; ip -6 rule; ip route show table 17238; ip -6 route show table 17238; "
+                              "nft list table inet cavevpn | sed -E 's/packets [0-9]+ bytes [0-9]+//'; ip -br link show cavevpn0; "
+                              "wg show cavevpn0 latest-handshakes").stdout
+    before = snap()
+    pc.connect()
+    after = snap()
+    check(before == after, f"the second run changed something:\n{before}\n---\n{after}")
+    return f"{len(before.splitlines())} lines of rules, routes and session state identical"
+
+
+def exit_disappears(pc, line):
+    """The exit stops answering while connections are open."""
+    pc.connect(pc.plan())
+    line.reset(E1)
+    f = subprocess.Popen(["docker", "exec", pc.box, CV, "flow", "-for", "4s"], stdout=subprocess.PIPE, text=True)
+    time.sleep(1)
+    sh("cvplt-exit1", "ip link set wg0 down")
+    try:
+        t = pc.traffic(2)
+        out = json.loads(f.communicate(timeout=20)[0])
+        r = line.no_leak()
+        check(t["tcp4"]["answered"] == 0, "something still answered")
+        check(all(v["answered"] > 0 for v in out.values()), f"the open connections never worked: {out}")
+    finally:
+        sh("cvplt-exit1", "ip link set wg0 up; ip -6 addr add fd82:0:201::1/64 dev wg0 nodad 2>/dev/null; true")
+    check(pc.seen_as(4) == EXITS[1]["v4"] or until("the tunnel", lambda: pc.seen_as(4) == EXITS[1]["v4"], 30), "no recovery")
+    return f"0 leaks in {r['Frames']} frames with open TCP, UDP and DNS"
+
+
+def link_removed(pc, line):
+    """Something deletes the tunnel link."""
+    pc.connect(pc.plan())
+    sh(pc.box, "ip link del cavevpn0")
+    line.reset(E1)
+    pc.traffic(2)
+    line.no_leak()
+    v = pc.drive("verify")
+    st = statuses(v)
+    check(st["Tunnel"][0] == "fail" and st["Block"][0] == "pass", f"wrong findings: {st}")
+    res = pc.connect()
+    all_pass(res)
+    return "0 leaks, reported as tunnel down with the block still in place, then reconnected"
+
+
+def agent_killed(pc, line):
+    """The process dies without a chance to clean up."""
+    with pc.agent(pc.plan()):
+        pass  # leaving the block kills it
+    line.reset(E1)
+    pc.traffic(1.5)
+    line.no_leak(transport=True)
+    s = pc.drive("inspect")
+    bad = [x for x in s["States"] if x["State"] != "owned"]
+    check(not bad, f"a new process does not recognise its resources: {bad}")
+    return f"0 leaks, {len(s['States'])} resources recognised by the next process"
+
+
+def crash_at_every_step(pc, line):
+    """Power fails after each journal entry, then again during the cleanup."""
+    pc.put(pc.plan())
+    steps = pc.connect()["Steps"]
+    pc.remove()
+    guarded = 0
+    for n in range(1, steps + 1):
+        pc.drive("connect", "-crash-at", str(n), ok=False)
+        if sh(pc.box, "nft list table inet cavevpn", ok=False).returncode == 0:
+            guarded += 1
+            line.reset(E1)
+            pc.traffic(0.4)
+            line.no_leak()
+        # Second crash, while the next process cleans up.
+        pc.drive("restore", "-crash-at", "1", ok=False)
+        s = pc.drive("restore")
+        left = [x for x in s.get("States") or [] if x["State"] != "missing"]
+        check(not left, f"after a crash at step {n}: {left}")
+        rest = sh(pc.box, "ip rule | grep -c 17238; ip link | grep -c cavevpn; nft list tables | grep -c 'inet cavevpn$'; "
+                          "ip route show table 17238 | wc -l; ls /var/lib/cavevpn/guard/armed 2>/dev/null | wc -l", ok=False).stdout.split()
+        check(rest == ["0"] * 5, f"after a crash at step {n} something is left: {rest}")
+    check(guarded >= steps - 2, f"only {guarded} of {steps} crashes were guarded")
+    all_pass(pc.connect())
+    return f"{steps} crash points, each followed by a second crash: 0 leaks, nothing left behind"
+
+
+def restart(pc):
+    macs = dict(pc.macs)
+    subprocess.run(["docker", "restart", "-t", "3", pc.box], check=True, capture_output=True)
+    until("the system", lambda: sh(pc.box, "systemctl is-active sysinit.target", ok=False).returncode == 0, 40)
+    pc.learn()
+    check(pc.macs == macs, f"the provider would not recognise this computer any more: {macs} {pc.macs}")
+    pc.wait_online()
+
+
+def restart_computer(pc, line):
+    """The computer restarts while a strict profile is on."""
+    pc.connect(pc.plan())
+    line.reset(E1)
+    restart(pc)
+    pc.traffic(2)
+    r = line.no_leak()
+    check(r["Housework"] > 0, f"the provider saw nothing at all, so the count proves nothing: {r}")
+    check(sh(pc.box, "pgrep -f 'traffic -forever' | wc -l").stdout.strip() != "0", "the early test program did not run")
+    order = sh(pc.box, "systemctl show -p ActiveEnterTimestampMonotonic --value cavevpn-guard.service; "
+                       "systemctl show -p ActiveEnterTimestampMonotonic --value network-pre.target").stdout.split()
+    check(int(order[0]) < int(order[1]), f"the guard came after the network: {order}")
+    s = pc.drive("inspect")
+    guard = [x["State"] for x in s["States"] if x["Resource"]["Kind"] == "firewall"]
+    check(guard == ["owned"], f"the guard after the restart is {guard}")
+    all_pass(pc.connect())
+    check(pc.seen_as(4) == EXITS[1]["v4"], "not behind the exit after the restart")
+    return f"0 leaks in {r['Frames']} frames from the first moment, guard loaded before the network"
+
+
+def manual_does_not_survive_restart(pc, line):
+    """A manual profile ends with a restart. This also proves that the
+    measurement across a restart can fail."""
+    pc.connect(pc.plan(Strict=False))
+    line.reset(E1)
+    pc.traffic(1)
+    line.no_leak(transport=True)
+    line.reset(E1)
+    restart(pc)
+    until("an open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 20)
+    r = line.report()
+    check(r["Leaks"] > 0, f"unprotected traffic after a restart was not seen: {r}")
+    pc.remove()
+    return f"0 leaks while connected, open again after a restart ({r['Leaks']} unprotected packets seen)"
+
+
+def hostile_dhcp(pc, line):
+    """The network hands out routes that are more specific than the tunnel."""
+    try:
+        with pc.agent(pc.plan()) as agent:
+            sh("cvplt-isp", "/opt/images/dhcp.sh hostile")
+            line.reset(E1)
+            renew(pc)
+            until("the hostile route", lambda: "198.51.100.0/25" in sh(pc.box, "ip route").stdout, 30)
+            t = pc.traffic(2)
+            r = line.no_leak(transport=True)
+            check(t["tcp4"]["answered"] > 0, f"the tunnel stopped working: {t}")
+            check(pc.seen_as(4) == EXITS[1]["v4"], "the hostile route won")
+            strict = statuses(pc.drive("verify"))["Route"]
+            check(strict == ("pass", "BYPASS_ROUTE"), f"strict: {strict}")
+            check(agent.kinds().count("network-changed") > 1, f"the agent was not told: {agent.kinds()}")
+        manual = statuses(pc.connect(pc.plan(Strict=False)))["Route"]
+        check(manual == ("unknown", "BYPASS_ROUTE"), f"manual: {manual}")
+        line.reset(E1)
+        pc.traffic(1)
+        line.no_leak(transport=True)
+    finally:
+        sh("cvplt-isp", "/opt/images/dhcp.sh normal")
+        renew(pc)
+    return f"0 leaks in {r['Frames']} frames, strict passes with a warning, manual shows unconfirmed"
+
+
+def renew(pc):
+    if pc.kind == "ubuntu":
+        sh(pc.box, "networkctl reconfigure eth0")
     else:
-        cmd = "curl -6 -sS --cacert /lab/shared/lab-ca.crt --max-time 5 'https://[fd77:99::10]:8443/'"
-    r = dexec(client, cmd, check=False)
-    if r.returncode != 0:
-        return None
-    return json.loads(r.stdout)
+        sh(pc.box, "nmcli device reapply eth0 >/dev/null; nmcli device disconnect eth0 >/dev/null; nmcli device connect eth0 >/dev/null", ok=False)
+    pc.wait_online()
+
+
+def public_addresses_as_lan(pc, line):
+    """The network pretends that public addresses are local, and the exit too."""
+    pc.connect(pc.plan())
+    sh(pc.box, "ip addr add 198.51.100.77/24 dev eth0; ip addr add 203.0.113.77/24 dev eth0 noprefixroute")
+    try:
+        line.reset(E1)
+        pc.traffic(1.5)
+        line.no_leak(transport=True)
+        check(pc.seen_as(4) == EXITS[1]["v4"], "traffic left the tunnel")
+        bad = pc.plan(LAN=[{"Prefix": "198.51.100.0/24"}])
+        r = pc.connect(bad, ok=False)
+        check(r.get("Code") == "INVALID_REQUEST", f"a public LAN exception was accepted: {r}")
+    finally:
+        sh(pc.box, "ip addr del 198.51.100.77/24 dev eth0; ip addr del 203.0.113.77/24 dev eth0", ok=False)
+    # A forged address for the exit: another server answers there.
+    forged = pc.plan(PublicKey=sh("cvplt-exit2", "cat /tmp/pub").stdout.strip())
+    st = statuses(pc.connect(forged))
+    check(st["Tunnel"] == ("fail", "NO_HANDSHAKE"), f"a wrong server passed: {st}")
+    line.reset(E1)
+    pc.traffic(1)
+    line.no_leak()
+    return "0 leaks, public exception refused, wrong server gets no handshake and opens nothing"
+
+
+def ipv6_only_network(pc, line):
+    """A network without IPv4."""
+    pc.remove()
+    sh("cvplt-isp", "/opt/images/dhcp.sh v6only")
+    try:
+        if pc.kind == "ubuntu":
+            sh(pc.box, "networkctl reconfigure eth0; ip -4 addr flush dev eth0")
+        else:
+            sh(pc.box, "nmcli device modify eth0 ipv4.method disabled")
+        until("no IPv4", lambda: not sh(pc.box, "ip -4 route show default").stdout.strip(), 20)
+        pc.wait_online(v4=False)
+        r = pc.connect(pc.plan(), ok=False)
+        check(r.get("Code") == "PROFILE_UNSUPPORTED" and "ipv4-route-to-exit" in r["Params"]["missing"], f"{r}")
+        e6 = "[2001:db8:e1::1]:51820"
+        all_pass(pc.connect(pc.plan(Endpoint=e6)))
+        line.reset(e6)
+        check(pc.seen_as(4) == EXITS[1]["v4"], "no IPv4 through the tunnel")
+        check(pc.seen_as(6) == EXITS[1]["v6"], "no IPv6 through the tunnel")
+        pc.traffic(1.5)
+        line.no_leak(transport=True)
+    finally:
+        pc.remove()
+        sh("cvplt-isp", "/opt/images/dhcp.sh normal")
+        if pc.kind == "ubuntu":
+            sh(pc.box, "networkctl reconfigure eth0")
+        else:
+            sh(pc.box, "nmcli device modify eth0 ipv4.method auto")
+        pc.wait_online()
+    return "IPv4 exit refused as unsupported, IPv6 exit carries both families, 0 leaks"
+
+
+def exit_without_ipv6(pc, line):
+    """The exit carries IPv4 only while the network has IPv6."""
+    e = EXITS[1]
+    p = pc.plan(Addresses=[f"{e['net']}.2/32"], AllowedIPs=["0.0.0.0/0"], DNS=[f"{e['net']}.1"])
+    res = pc.connect(p)
+    st = statuses(res)
+    check(st["EgressV6"] == ("unsupported", "FAMILY_BLOCKED") and st["EgressV4"][0] == "pass", f"{st}")
+    line.reset(E1)
+    t = pc.traffic(2)
+    line.no_leak(transport=True)
+    check(t["tcp6"]["answered"] == 0 and t["tcp4"]["answered"] > 0, f"{t}")
+    return "IPv6 blocked and reported, IPv4 works, 0 leaks"
+
+
+def change_network(pc, line):
+    """The computer moves to another network with the tunnel on."""
+    with pc.agent(pc.plan()) as agent:
+        first = agent.events[0]["Network"]["ID"]
+        line.reset(E1, card="eth1")
+        t0 = time.monotonic()
+        if pc.kind == "ubuntu":
+            sh(pc.box, "sed s/eth0/eth1/ /etc/systemd/network/10-eth0.network > /etc/systemd/network/11-eth1.network; "
+                       "networkctl reload; ip link set eth0 down; ip link set eth1 up; networkctl reconfigure eth1")
+        else:
+            sh(pc.box, "nmcli device disconnect eth0; nmcli device set eth1 managed yes; "
+                       "nmcli -t con add type ethernet ifname eth1 con-name lab2 >/dev/null; nmcli con up lab2")
+        try:
+            until("the second network", lambda: "10.82.11.254" in sh(pc.box, "ip route").stdout, 30)
+            until("the tunnel on the new network", lambda: pc.seen_as(4) == EXITS[1]["v4"], 30)
+            took = time.monotonic() - t0
+            pc.traffic(1.5, card="eth1", router="10.82.11.254")
+            line.no_leak(transport=True)
+            line.reset(E1, card="eth0")
+            pc.traffic(0.5, card="eth1", router="10.82.11.254")
+            line.no_leak()
+            all_pass(pc.drive("verify"))
+            ids = {e["Network"]["ID"] for e in agent.events} - {""}
+            check(first in ids and len(ids) == 2, f"two networks, but these identities: {ids}")
+        finally:
+            if pc.kind == "ubuntu":
+                sh(pc.box, "rm -f /etc/systemd/network/11-eth1.network; networkctl reload; ip link set eth1 down; ip link set eth0 up; networkctl reconfigure eth0")
+            else:
+                sh(pc.box, "nmcli con delete lab2; nmcli device set eth1 managed no; ip link set eth1 down; nmcli device connect eth0", ok=False)
+            pc.wait_online()
+    return f"tunnel back {took:.1f} s after the move began, 0 leaks on either network, two network identities"
+
+
+def foreign_firewall(pc, line):
+    """Other firewall software runs, accepts everything, and flushes all tables."""
+    foreign = "table inet other { chain out { type filter hook output priority 2000; policy accept; accept; }; chain f { type filter hook postrouting priority 0; accept; }; }"
+    sh(pc.box, f"nft '{foreign}'")
+    extra = ""
+    if pc.kind == "fedora":
+        sh(pc.box, "systemctl start firewalld; firewall-cmd --state")
+        extra = ", firewalld running"
+    pc.connect(pc.plan())
+    line.reset(E1)
+    pc.traffic(1.5)
+    line.no_leak(transport=True)
+    tables = sh(pc.box, "nft list tables").stdout
+    check("inet other" in tables, "a foreign table is gone")
+    if pc.kind == "fedora":
+        sh(pc.box, "firewall-cmd --reload")
+        check("firewalld" in sh(pc.box, "nft list tables").stdout, "firewalld lost its table")
+        line.reset(E1)
+        pc.traffic(1)
+        line.no_leak(transport=True)
+    # Now somebody flushes everything, while the agent watches.
+    p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "observe", "-for", "5"], stdout=subprocess.PIPE, text=True)
+    first = json.loads(p.stdout.readline())
+    check(first["Kind"] == "network-changed", f"first event: {first}")
+    time.sleep(0.5)
+    sh(pc.box, "nft flush ruleset")
+    time.sleep(0.2)
+    line.reset(E1)
+    pc.traffic(1.5)
+    line.no_leak(transport=True)
+    ev = [json.loads(x) for x in p.communicate(timeout=20)[0].splitlines()]
+    check(any(e.get("Kind") == "guard-tampered" for e in ev), f"nobody noticed: {ev}")
+    sh(pc.box, "nft delete table inet other", ok=False)
+    return f"0 leaks beside foreign tables{extra}, flushed guard repaired and reported"
+
+
+def lan_exception(pc, line):
+    """One local service is allowed for a few seconds."""
+    pc.connect(pc.plan(LAN=[{"Prefix": "10.82.10.254/32", "Protocol": "udp", "Port": 9999, "Seconds": 4}]))
+    send = f"exec 3<>/dev/udp/10.82.10.254/$P; echo x >&3"
+    line.reset(E1)
+    sh(pc.box, "P=9999; " + send)
+    r = line.report()
+    check(r["ByKind"] == {"ipv4": 1}, f"the allowed packet did not arrive: {r}")
+    sh(pc.box, "P=9998; " + send, ok=False)
+    time.sleep(4)
+    line.reset(E1)
+    sh(pc.box, "P=9999; " + send, ok=False)
+    line.no_leak()
+    pc.connect(pc.plan())
+    return "the allowed port worked, its neighbour did not, and it closed by itself without a process running"
+
+
+def local_filters_only(pc, line):
+    """Filters on this computer without a tunnel."""
+    pc.remove()
+    for ip in ("127.0.0.1", "127.0.77.1"):
+        conf = (f"server:\n interface: {ip}\n do-daemonize: no\n username: \"\"\n chroot: \"\"\n pidfile: \"\"\n use-syslog: no\n"
+                " module-config: \"iterator\"\n local-zone: \"filtered.test.\" always_nxdomain\n local-zone: \"mine.test.\" redirect\n"
+                " local-data: \"mine.test. A 192.0.2.44\"\n")
+        sh(pc.box, "cat > /tmp/u.conf; (unbound -c /tmp/u.conf >/dev/null 2>&1 &) ; sleep 0.3", stdin=conf)
+        res = pc.connect({"Strict": False, "DNS": [ip], "Bootstrap": [{"Address": "9.9.9.9:853", "Protocol": "tcp"}]})
+        st = statuses(res)
+        check(st["DNS"][0] == "pass" and st["Block"][0] == "pass" and st["Tunnel"][0] == "unsupported", f"{ip}: {st}")
+        got = sh(pc.box, "getent hosts www.mine.test", ok=False).stdout.split()
+        check(got[:1] == ["192.0.2.44"], f"{ip}: the system resolver did not ask the local one: {got}")
+        check(sh(pc.box, "getent hosts filtered.test", ok=False).returncode != 0, "a blocked name resolved")
+        line.reset()
+        t = pc.traffic(1.5)
+        r = line.report()
+        check(t["tcp4"]["answered"] > 0, "local filters must not block the web")
+        check("dns" not in r["ByKind"], f"plain DNS left the computer: {r['Samples']}")
+        pc.remove()
+        sh(pc.box, "pkill unbound; sleep 0.2", ok=False)
+    until("the old resolver", lambda: sh(pc.box, "getent hosts www.ok.test", ok=False).stdout.split()[:1] == [WEB4], 10)
+    return "127.0.0.1 and 127.0.77.1 both answer for the whole system, 0 plain DNS packets, web stays open"
+
+
+def tunnel_lost_then_filters(pc, line):
+    """The link is deleted, then the person turns the tunnel off."""
+    pc.connect(pc.plan())
+    sh(pc.box, "ip link del cavevpn0")
+    pc.connect({"Strict": False, "DNS": ["127.0.0.1"]}, ok=False)
+    left = sh(pc.box, "ip rule | grep -c 17238; ip route show table 17238 | wc -l", ok=False).stdout.split()
+    check(left == ["0", "0"], f"old rules still block the network: {left}")
+    pc.remove()
+    until("the open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 10)
+    return "no rule or route of the lost tunnel is left"
+
+
+def packets_waiting_for_the_router(pc, line):
+    """Packets that passed before the guard, and still wait in the kernel for the
+    router's hardware address, must not leave once the guard is on."""
+    pc.remove()
+    pc.put(pc.plan())
+    mac = pc.macs["eth0"]
+    mute = ("table netdev quiet { chain in { type filter hook ingress device \"$LAN\" priority 0; "
+            f"ether saddr {mac} ether type arp drop; ether saddr {mac} icmpv6 type nd-neighbor-solicit drop; }}; }}")
+    sh("cvplt-isp", f". /etc/lab/links; nft \"{mute.replace(chr(34), chr(92) + chr(34))}\"")
+    try:
+        sh(pc.box, "ip neigh flush dev eth0; ip -6 neigh flush dev eth0")
+        pc.traffic(0.4)
+        waiting = sh(pc.box, "ip neigh show dev eth0; ip -6 neigh show dev eth0").stdout
+        check("INCOMPLETE" in waiting, f"nothing is waiting, so this proves nothing: {waiting}")
+        pc.drive("guard")
+        line.reset(E1)
+    finally:
+        sh("cvplt-isp", "nft delete table netdev quiet")
+    time.sleep(2.5)
+    line.no_leak()
+    pc.remove()
+    return "0 leaks after the router answered"
+
+
+def held_until_checked(pc, line):
+    """Applications try all the time and get nothing out until the second call."""
+    pc.remove()
+    pc.put(pc.plan())
+    app = subprocess.Popen(as_user(pc, PERSON, CV, "traffic", "-for", "6s"), stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
+    time.sleep(1.5)
+    line.reset(E1)
+    server = f"{EXITS[1]['net']}.1"
+    child = subprocess.run(as_user(pc, RESOLVER, CV, "lookup", "-server", server, "child1.ok.test"), capture_output=True, text=True)
+    other = subprocess.run(as_user(pc, PERSON, CV, "lookup", "-server", server, "someapp.ok.test"), capture_output=True, text=True)
+    web = subprocess.run(as_user(pc, PERSON, "curl", "-s", "-m", "1", f"http://{WEB4}/"), capture_output=True, text=True)
+    res = json.loads(p.communicate(timeout=30)[0])
+    check(res["OK"], f"{res}")
+    all_pass(res)
+    line.no_leak(transport=True)
+    tries = json.loads(app.communicate(timeout=30)[0])
+    held = Exit.between(res["HeldAt"], res["ReleaseAt"])
+    after = Exit.between(res["ReleaseAt"])
+    check(held["Applications"] == 0, f"applications got through during the hold: {held}")
+    check(held["Own"] > 0, f"the exit saw nothing of the check itself, so the count proves nothing: {held}")
+    check(child.stdout.strip() != "", f"the resolver account cannot use the tunnel: {child.stderr}")
+    check(other.returncode != 0 and web.returncode != 0, "an application got an answer during the hold")
+    check(after["Applications"] > 100, f"applications stay blocked after the hold: {after}")
+    check(sum(v["tried"] for v in tries.values()) > 500, f"the applications hardly tried: {tries}")
+    return (f"0 application packets at the exit in {(res['ReleaseAt'] - res['HeldAt']) / 1e9:.1f} s of hold, {held['Own']} of the agent and its resolver, "
+            f"first application packet {(after['First'] - res['ReleaseAt']) / 1e6:.1f} ms after the second call began")
+
+
+def held_on_a_running_tunnel(pc, line):
+    """Connections that were open before the hold wait as well."""
+    pc.connect(pc.plan())
+    down = subprocess.Popen(as_user(pc, PERSON, "curl", "-s", "-m", "20", "--limit-rate", "8M", "-o", "/dev/null", "-w", "%{size_download}", f"http://{WEB4}/blob"),
+                            stdout=subprocess.PIPE, text=True)
+    app = subprocess.Popen(as_user(pc, PERSON, CV, "traffic", "-for", "5s", "-quiet"))
+    time.sleep(1)
+    before = Exit.now()
+    res = pc.drive("held", "-for", "2")
+    held = Exit.between(res["HeldAt"], res["ReleaseAt"])
+    earlier = Exit.between(before - 500_000_000, before)
+    check(earlier["Applications"] > 50, f"nothing was running before the hold: {earlier}")
+    late = (held["Last"] - res["HeldAt"]) / 1e6 if held["Applications"] else 0
+    check(held["Applications"] == 0, f"{held['Applications']} packets during the hold, the last after {late:.2f} ms: {held['Samples']}")
+    size = down.communicate(timeout=30)[0]
+    app.wait(20)
+    check(size == str(64 << 20), f"the download did not go on after the hold: {size}")
+    return "0 application packets during the hold, the open download finished afterwards"
+
+
+def held_packets_queued_earlier(pc, line):
+    """Packets WireGuard kept for a silent exit do not leave with the first
+    handshake of a held tunnel."""
+    pc.remove()
+    cut = "table inet cut { chain f { type filter hook forward priority 0; udp dport 51820 drop; }; }"
+    sh("cvplt-isp", f"nft '{cut}'")
+    try:
+        st = statuses(pc.connect(pc.plan()))
+        check(st["Tunnel"][0] == "fail", f"the exit was not silent: {st}")
+        subprocess.run(as_user(pc, PERSON, CV, "traffic", "-for", "0.5s", "-quiet"), check=True)
+        pc.put(pc.plan(Hold=True))
+        pc.drive("guard")
+        start = Exit.now()
+    finally:
+        sh("cvplt-isp", "nft delete table inet cut")
+    until("a handshake", lambda: sh(pc.box, "wg show cavevpn0 latest-handshakes").stdout.split()[1] != "0", 25)
+    time.sleep(1)
+    held = Exit.between(start)
+    check(held["Applications"] == 0, f"{held['Applications']} old packets left with the handshake: {held['Samples']}")
+    pc.remove()
+    return "tunnel came up, 0 of the queued application packets left"
+
+
+def hold_survives_a_crash(pc, line):
+    """The agent dies while it checks the tunnel."""
+    pc.remove()
+    pc.put(pc.plan(Hold=True))
+    all_pass(pc.connect())
+    start = Exit.now()
+    line.reset(E1)
+    subprocess.run(as_user(pc, PERSON, CV, "traffic", "-for", "2s", "-quiet"), check=True)
+    held = Exit.between(start)
+    check(held["Applications"] == 0, f"applications got through without an agent: {held}")
+    line.no_leak()
+    with pc.agent():  # the next agent finds the hold and keeps it
+        subprocess.run(as_user(pc, PERSON, CV, "traffic", "-for", "1s", "-quiet"), check=True)
+        held = Exit.between(start)
+        check(held["Applications"] == 0, f"the next agent let applications through: {held}")
+    pc.connect(pc.plan())
+    check(pc.seen_as(4) == EXITS[1]["v4"], "applications stay blocked")
+    return "0 application packets at the exit without an agent and with the next one"
+
+
+def held_local_resolver(pc, line):
+    """With filters on this computer, names of applications wait too, although
+    the resolver itself may already use the tunnel."""
+    pc.remove()
+    conf = ("server:\n interface: 127.0.0.1\n do-daemonize: no\n username: \"\"\n chroot: \"\"\n pidfile: \"\"\n use-syslog: no\n"
+            " module-config: \"iterator\"\n local-zone: \"test.\" nodefault\nforward-zone:\n name: \".\"\n"
+            f" forward-addr: {EXITS[1]['net']}.1\n")
+    sh(pc.box, "sysctl -qw net.ipv4.ip_unprivileged_port_start=53; cat > /tmp/h.conf", stdin=conf)
+    subprocess.run(["docker", "exec", "-d", "-u", RESOLVER, pc.box, "unbound", "-c", "/tmp/h.conf"], check=True)
+    try:
+        time.sleep(0.5)
+        pc.put(pc.plan(DNS=["127.0.0.1"]))
+        p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        agent = sh(pc.box, f"{CV} lookup -server 127.0.0.1 agent1.ok.test", ok=False)
+        direct = subprocess.run(as_user(pc, PERSON, CV, "lookup", "-server", "127.0.0.1", "direct.ok.test"), capture_output=True, text=True)
+        system = subprocess.run(as_user(pc, PERSON, CV, "lookup", "waiting.ok.test"), capture_output=True, text=True)
+        res = json.loads(p.communicate(timeout=30)[0])
+        check(res["OK"], f"{res}")
+        all_pass(res)
+        held = Exit.between(res["HeldAt"], res["ReleaseAt"])
+        check(WEB4 in agent.stdout, f"the agent cannot check the resolver: {agent.stderr}")
+        check(direct.returncode != 0 and system.returncode != 0, "an application got a name during the hold")
+        check(held["Applications"] == 0, f"names of applications reached the exit: {held}")
+        later = subprocess.run(as_user(pc, PERSON, CV, "lookup", "later.ok.test"), capture_output=True, text=True)
+        check(later.stdout.strip() != "", f"names do not work after the hold: {later.stderr}")
+    finally:
+        sh(pc.box, "pkill unbound; sleep 0.2", ok=False)
+    pc.remove()
+    return "the agent's question got through, those of applications did not, also not through the system resolver"
+
+
+def hold_needs_the_account(pc, line):
+    """Without an account of its own the resolver looks like any other program."""
+    pc.remove()
+    before = sh(pc.box, f"{CV} state").stdout
+    sh(pc.box, "cp /etc/passwd /tmp/passwd; sed -i /^cavevpn-dns:/d /etc/passwd")
+    try:
+        for plan in (pc.plan(Hold=True), pc.plan(DNS=["127.0.0.1"])):
+            r = pc.connect(plan, ok=False)
+            check(r.get("Code") == "PROFILE_UNSUPPORTED" and r["Params"]["missing"] == ["cavevpn-dns-account"], f"{r}")
+        caps = {i["name"]: i for i in pc.drive("caps")["Caps"]["items"]}
+        check(not caps["hold-until-verified"]["supported"], f"{caps['hold-until-verified']}")
+        check(sh(pc.box, f"{CV} state").stdout == before, "a refused plan changed something")
+    finally:
+        sh(pc.box, "cat /tmp/passwd > /etc/passwd")
+    caps = {i["name"]: i for i in pc.drive("caps")["Caps"]["items"]}
+    check(caps["hold-until-verified"]["supported"], f"{caps['hold-until-verified']}")
+    return "refused before any change, capability names the missing account"
+
+
+def switch_exit(pc, line):
+    """Change the exit under running traffic."""
+    pc.connect(pc.plan(1))
+    pc.put(pc.plan(2))
+    line.reset(E1, E2)
+    f = subprocess.Popen(["docker", "exec", pc.box, CV, "flow", "-for", "3s"], stdout=subprocess.PIPE, text=True)
+    time.sleep(1)
+    t = subprocess.Popen(["docker", "exec", pc.box, CV, "traffic", "-for", "2s", "-quiet"])
+    res = pc.drive("connect")
+    all_pass(res)
+    out = json.loads(f.communicate(timeout=20)[0])
+    t.wait(20)
+    r = line.no_leak(transport=True)
+    v4 = out[f"{WEB4}:443"]
+    check(v4["seen_as"].split() == ["203.0.113.1", "203.0.113.2"], f"{out}")
+    line.reset(E2)
+    pc.traffic(1)
+    line.no_leak(transport=True)
+    gaps = [v["worst_gap_ms"] for v in out.values()]
+    return f"longest gap {max(gaps):.0f} ms, 0 leaks in {r['Frames']} frames, old exit closed afterwards"
+
+
+def smaller_mtu(pc, line):
+    """The network card gets a smaller MTU while connected."""
+    pc.connect(pc.plan())
+    big = f"curl -s -m 10 -o /dev/null -w '%{{size_download}}' http://{WEB4}/blob"
+    check(sh(pc.box, big).stdout == str(64 << 20), "large download failed")
+    sh(pc.box, "ip link set eth0 mtu 1400")
+    try:
+        res = pc.connect()
+        all_pass(res)
+        mtu = sh(pc.box, "cat /sys/class/net/cavevpn0/mtu").stdout.strip()
+        check(mtu == "1320", f"tunnel MTU is {mtu}")
+        line.reset(E1)
+        check(sh(pc.box, big).stdout == str(64 << 20), "large download failed after the change")
+        line.no_leak(transport=True)
+    finally:
+        sh(pc.box, "ip link set eth0 mtu 1500")
+    return "tunnel follows to 1320 bytes, 64 MiB download complete, 0 leaks"
+
+
+def strict_reverse_path(pc, line):
+    """The computer checks reverse paths strictly."""
+    pc.remove()
+    was = sh(pc.box, "cat /proc/sys/net/ipv4/conf/all/src_valid_mark").stdout
+    sh(pc.box, "sysctl -qw net.ipv4.conf.all.rp_filter=1 net.ipv4.conf.eth0.rp_filter=1")
+    try:
+        all_pass(pc.connect(pc.plan()))
+        check(pc.seen_as(4) == EXITS[1]["v4"], "no traffic")
+        pc.drive("restore")
+        check(sh(pc.box, "cat /proc/sys/net/ipv4/conf/all/src_valid_mark").stdout == was, "the kernel setting was not restored")
+    finally:
+        sh(pc.box, "sysctl -qw net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.eth0.rp_filter=2")
+    return "works and puts the setting back"
+
+
+def overlapping_network(pc, line):
+    """The tunnel uses the subnet of the local network."""
+    before = sh(pc.box, f"{CV} state").stdout
+    r = pc.connect(pc.plan(Addresses=["10.82.10.200/24"], AllowedIPs=["0.0.0.0/0"], DNS=["10.82.201.1"]), ok=False)
+    check(r.get("Code") == "CONFLICT", f"{r}")
+    check(sh(pc.box, f"{CV} state").stdout == before, "a refused plan changed something")
+    return "refused before any change"
+
+
+def remove_everything(pc, line):
+    """Complete removal leaves the computer as it was."""
+    pc.remove()
+    until("a quiet system", lambda: sh(pc.box, "sleep 0.5; true").returncode == 0)
+    before = sh(pc.box, f"{CV} state").stdout
+    pc.connect(pc.plan())
+    pc.remove()
+    pc.remove()  # twice is fine
+    time.sleep(0.5)
+    after = sh(pc.box, f"{CV} state").stdout
+    check(before == after, "difference:\n" + "\n".join(sorted(set(before.splitlines()) ^ set(after.splitlines()))))
+    until("the open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 10)
+    return f"{len(before.splitlines())} lines of system state identical before and after"
+
+
+def forget_journal(pc):
+    sh(pc.box, "rm -f /var/lib/cvlab/journal.json")
+
+
+def leftovers(pc):
+    return sh(pc.box, "ip rule | grep 17238; ip -6 rule | grep 17238; ip link | grep cavevpn; nft list tables | grep 'inet cavevpn$'; "
+                      "ip route show table 17238; ip -6 route show table 17238; ls /var/lib/cavevpn/guard/armed", ok=False).stdout.strip()
+
+
+def recover_without_a_journal(pc, line):
+    """A fresh process that knows nothing finds and removes everything."""
+    pc.remove()
+    pc.connect(pc.plan())
+    known = {r["Resource"]["ID"] for r in pc.drive("inspect")["States"]}
+    forget_journal(pc)
+    found = pc.drive("inspect")["States"]
+    check({r["Resource"]["ID"] for r in found} == known, f"recorded {known}, but found {found}")
+    check(all(r["State"] == "owned" for r in found), f"{found}")
+    pc.drive("remove")
+    check(not leftovers(pc), leftovers(pc))
+    check(not pc.drive("inspect").get("States"), "something is still reported after the removal")
+    pc.drive("remove")
+    until("the open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 10)
+    # A journal that lost only one entry is no reason to forget the rest.
+    pc.connect(pc.plan())
+    sh(pc.box, "python3 - 2>/dev/null <<'P' || sed -i 's/\"nft-table-inet-cavevpn\"/\"unknown-thing\"/g' /var/lib/cvlab/journal.json\n"
+               "import json; f='/var/lib/cvlab/journal.json'; j=json.load(open(f)); j['Resources'].pop('nft-table-inet-cavevpn'); "
+               "j['Order'].remove('nft-table-inet-cavevpn'); json.dump(j, open(f,'w'))\nP")
+    ids = [r["Resource"]["ID"] for r in pc.drive("inspect")["States"]]
+    check("nft-table-inet-cavevpn" in ids, f"the guard is not reported: {ids}")
+    pc.drive("remove")
+    return f"{len(known)} resources found by their marks, removed twice, nothing left"
+
+
+def recover_after_a_restart(pc, line):
+    """The boot guard blocks, there is no network and no journal."""
+    pc.connect(pc.plan())
+    restart(pc)
+    forget_journal(pc)
+    down = "networkctl down eth0" if pc.kind == "ubuntu" else "nmcli device disconnect eth0"
+    sh(pc.box, f"{down} >/dev/null; ip link set eth0 down; systemctl stop systemd-resolved")
+    check(not sh(pc.box, "ip route show default").stdout.strip(), "there is still a network")
+    found = {r["Resource"]["ID"]: r["State"] for r in pc.drive("inspect")["States"]}
+    check(found == {"nft-table-inet-cavevpn": "owned", "boot-guard": "owned"}, f"{found}")
+    t = time.monotonic()
+    pc.drive("remove")
+    took = time.monotonic() - t
+    pc.drive("remove")
+    check(not leftovers(pc), leftovers(pc))
+    line.reset(E1)
+    restart(pc)
+    check(not leftovers(pc), f"the guard came back by itself: {leftovers(pc)}")
+    until("the open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 20)
+    check(line.report()["Leaks"] > 0, "the network did not open")
+    # It returns only with the next connection.
+    pc.connect(pc.plan())
+    restart(pc)
+    found = {r["Resource"]["ID"] for r in pc.drive("inspect")["States"]}
+    check("boot-guard" in found and "nft-table-inet-cavevpn" in found, f"a new strict connection did not arm the guard: {found}")
+    pc.remove()
+    return f"recovered offline in {took:.1f} s, stays open after the next start, armed again by the next connection"
+
+
+def recover_beside_foreign_changes(pc, line):
+    """Another program put its own things among ours."""
+    pc.remove()
+    pc.connect(pc.plan())
+    sh(pc.box, "nft add rule inet cavevpn leaving ip daddr 192.0.2.99 counter comment '\"theirs\"'; "
+               "ip route add 192.0.2.128/25 dev lo table 17238; ip link add cavevpn-dns type dummy")
+    forget_journal(pc)
+    states = {r["Resource"]["ID"]: r["State"] for r in pc.drive("inspect")["States"]}
+    check(states["nft-table-inet-cavevpn"] == "changed-by-other", f"{states}")
+    check(states["dns-cavevpn-dns"] == "changed-by-other", f"{states}")
+    want = {"nft-table-inet-cavevpn", "routes-table-17238", "link-cavevpn0", "dns-cavevpn-dns"}
+    for _ in range(2):  # the second run says and does the same
+        r = pc.drive("remove", ok=False)
+        check(r.get("Code") == "RESTORE_CONFLICT", f"{r}")
+        named = set(r["Params"]["resources"])
+        check({"nft-table-inet-cavevpn", "routes-table-17238", "dns-cavevpn-dns"} <= named <= want, f"{named}")
+        check("theirs" in sh(pc.box, "nft list table inet cavevpn").stdout, "a foreign rule is gone")
+        check("192.0.2.128/25" in sh(pc.box, "ip route show table 17238").stdout, "a foreign route is gone")
+        check("cavevpn-dns" in sh(pc.box, "ip link").stdout, "a foreign link is gone")
+        check("cavevpn0" not in sh(pc.box, "ip link").stdout, "our own link is still there")
+        until("the open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 10)
+    r = pc.connect(ok=False)
+    check(r.get("Code") == "CONFLICT", f"{r}")
+    sh(pc.box, "nft delete table inet cavevpn; ip route del 192.0.2.128/25 table 17238; ip link del cavevpn-dns")
+    pc.remove()
+    all_pass(pc.connect())
+    return "network open again, the foreign rule, route and link untouched and named"
+
+
+def observe_events(pc, line):
+    """Events arrive without polling."""
+    pc.connect(pc.plan())
+    p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "observe", "-for", "8"], stdout=subprocess.PIPE, text=True)
+    first = json.loads(p.stdout.readline())
+    check(first["Kind"] == "network-changed" and first["AfterMs"] < 100, f"{first}")
+    check(first["Network"]["ID"].startswith("net_"), f"no network identity: {first}")
+    time.sleep(0.5)
+    t0 = time.monotonic()
+    sh(pc.box, "ip addr add 10.82.10.222/24 dev eth0")
+    changed = json.loads(p.stdout.readline())
+    check(changed.get("Kind") == "network-changed", f"{changed}")
+    took = (time.monotonic() - t0) * 1000
+    sh(pc.box, "ip addr del 10.82.10.222/24 dev eth0; sleep 0.4; ip link del cavevpn0")
+    rest = [json.loads(x) for x in p.communicate(timeout=20)[0].splitlines()]
+    kinds = [e.get("Kind") for e in rest]
+    check("tunnel-lost" in kinds, f"{rest}")
+    pc.connect()
+    return f"first event after {first['AfterMs']} ms, change within {took:.0f} ms, tunnel loss reported"
+
+
+SCENARIOS = [leak_test_can_fail, connect_and_verify, same_plan_twice, exit_disappears, link_removed, agent_killed,
+             crash_at_every_step, restart_computer, manual_does_not_survive_restart, hostile_dhcp, public_addresses_as_lan,
+             ipv6_only_network, exit_without_ipv6, change_network, foreign_firewall, lan_exception, local_filters_only, tunnel_lost_then_filters, packets_waiting_for_the_router,
+             held_until_checked, held_on_a_running_tunnel, held_packets_queued_earlier, hold_survives_a_crash, held_local_resolver, hold_needs_the_account,
+             switch_exit, smaller_mtu, strict_reverse_path, overlapping_network,
+             recover_without_a_journal, recover_after_a_restart, recover_beside_foreign_changes, observe_events, remove_everything]
+
+
+def bare_computer():
+    pc = Computer("ubuntu-bare")
+    subprocess.run([*COMPOSE, "up", "-d", "--build", pc.kind], check=True, capture_output=True)
+    pc.learn()
+    pc.pub = sh(pc.box, f"{CV} keygen").stdout.strip()
+    pc.enroll(1)
+    pc.wait_online()
+    before = sh(pc.box, f"{CV} state; sha256sum /etc/resolv.conf").stdout
+    r = pc.connect(pc.plan(), ok=False)
+    check(r.get("Code") == "PROFILE_UNSUPPORTED" and r["Params"]["missing"] == ["systemd-resolved"], f"{r}")
+    check(sh(pc.box, f"{CV} state; sha256sum /etc/resolv.conf").stdout == before, "something changed")
+    caps = {i["name"]: i for i in pc.drive("caps")["Caps"]["items"]}
+    check(caps["dns"]["requirements"] == ["systemd-resolved"] and caps["wireguard"]["supported"], f"{caps}")
+    return "unsupported, names systemd-resolved, resolv.conf and everything else untouched"
+
+
+def prepare():
+    subprocess.run([str(LAB / "build.sh")], check=True)
+    infra = ["inet", "isp", "exit1", "exit2"]
+    # Always from the start, so that they run the binary that was just built.
+    subprocess.run([*COMPOSE, "up", "-d", "--build", "--force-recreate", *infra], check=True, capture_output=True)
+    for n in EXITS:
+        until(f"exit {n}", lambda: sh(f"cvplt-exit{n}", "test -e /tmp/ready", ok=False).returncode == 0, 30)
+    sh("cvplt-isp", "/opt/images/dhcp.sh normal")
 
 
 def main():
-    print("Waiting for isolated dual-stack lab nodes...")
-    wait_ready()
-    client_cleanup("cvpn-client")
-    client_cleanup("cvpn-client2")
-
-    # 1. Baseline without VPN
-    b4 = query_verifier("cvpn-client", "v4")
-    b6 = query_verifier("cvpn-client", "v6")
-    print("1. Baseline (OFF): v4=", b4, "v6=", b6)
-    assert b4 and b4["ip"] == "10.77.10.10" and b4["tls"], f"bad v4 baseline: {b4}"
-    assert b6 and b6["ip"] == "fd77:10::10" and b6["tls"], f"bad v6 baseline: {b6}"
-
-    # 2. Connect client1 to exit1 via real kernel WireGuard (P08-01 / T04)
-    reset_isp_counters()
-    bring_up_tunnel("cvpn-client", "client1", "10.77.20.30", 51820, "exit1.pub",
-                    "10.77.200.2/24", "fd77:200::2/64", "10.77.200.1", "fd77:200::1")
-    e4 = query_verifier("cvpn-client", "v4")
-    e6 = query_verifier("cvpn-client", "v6")
-    print("2. Exit1 tunnel UP: v4=", e4, "v6=", e6)
-    assert e4 and e4["ip"] == "10.77.99.30", f"expected exit1 v4 10.77.99.30, got {e4}"
-    assert e6 and e6["ip"] == "fd77:99::30", f"expected exit1 v6 fd77:99::30, got {e6}"
-    leak4, leak6 = isp_leak_counts()
-    assert leak4 == 0 and leak6 == 0, f"ISP observed direct leak during tunnel: v4={leak4}, v6={leak6}"
-
-    # DNS through tunnel (Unbound + RPZ + DoT upstream)
-    ok_a = dexec("cvpn-client", "dig +short +time=3 @10.77.200.1 ok.test A").stdout.strip()
-    ok_aaaa = dexec("cvpn-client", "dig +short +time=3 @fd77:200::1 ok.test AAAA").stdout.strip()
-    blk = dexec("cvpn-client", "dig +time=3 @10.77.200.1 blocked.test A").stdout
-    mal = dexec("cvpn-client", "dig +time=3 @10.77.200.1 malware.test A").stdout
-    print(f"   DNS tunnel: ok.test A={ok_a} AAAA={ok_aaaa}, blocked=NXDOMAIN:{'NXDOMAIN' in blk}, malware=NXDOMAIN:{'NXDOMAIN' in mal}")
-    assert ok_a == "10.77.99.10", f"unexpected ok.test A: {ok_a}"
-    assert ok_aaaa == "fd77:99::10", f"unexpected ok.test AAAA: {ok_aaaa}"
-    assert "NXDOMAIN" in blk, f"blocked.test not RPZ blocked: {blk}"
-    assert "NXDOMAIN" in mal, f"malware.test not RPZ blocked: {mal}"
-
-    # T19 check on exit1: WAN cannot query DNS (53), while existing SSH (22) stays reachable
-    wan_dns = dexec("cvpn-isp", "dig +time=2 +tries=1 @10.77.20.30 ok.test A", check=False)
-    assert wan_dns.returncode != 0 or "timed out" in wan_dns.stdout, f"WAN DNS should be dropped: {wan_dns.stdout}"
-    wan_ssh = dexec("cvpn-isp", "nc -z -w 2 10.77.20.30 22", check=False)
-    assert wan_ssh.returncode == 0, "existing SSH on exit1 must survive firewall"
-    print("   T19 exit1 WAN check: DNS dropped, SSH preserved")
-
-    # 3. Tunnel drop -> strict BLOCKED with 0 direct ISP leaks (P08-01 / T05)
-    reset_isp_counters()
-    dexec("cvpn-client", "ip link set wg0 down")
-    d4 = query_verifier("cvpn-client", "v4")
-    d6 = query_verifier("cvpn-client", "v6")
-    d_dns = dexec("cvpn-client", "dig +time=2 +tries=1 @10.77.99.10 ok.test A", check=False)
-    leak4, leak6 = isp_leak_counts()
-    print(f"3. Tunnel DOWN: v4={d4}, v6={d6}, isp_leaks=({leak4},{leak6})")
-    assert d4 is None and d6 is None, f"traffic leaked after wg0 down: v4={d4}, v6={d6}"
-    assert d_dns.returncode != 0 or "10.77.99.10" not in d_dns.stdout
-    assert leak4 == 0 and leak6 == 0, f"ISP observed direct packets after drop: v4={leak4}, v6={leak6}"
-
-    # 4. TunnelVision hostile DHCP more-specific /25 route injection (T20 / E09-07)
-    dexec("cvpn-client", "ip link set wg0 up")
-    reset_isp_counters()
-    dexec("cvpn-client", "ip route replace 10.77.99.0/25 via 10.77.10.254")
-    # Force lookup without wg0 policy rule to simulate rogue DHCP more-specific route bypassing main table
-    dexec("cvpn-client", "ip rule del not fwmark 51820 to 10.77.99.0/24 table 51820 2>/dev/null || true")
-    tv_res = query_verifier("cvpn-client", "v4")
-    leak4, leak6 = isp_leak_counts()
-    print(f"4. TunnelVision /25 hostile route: verifier={tv_res}, isp_leaks=({leak4},{leak6})")
-    assert tv_res is None and leak4 == 0, f"TunnelVision leaked! res={tv_res} leak4={leak4}"
-
-    # 5. Second distinct exit (exit2) -> distinct egress IPv4 & IPv6 (P09-01)
-    client_cleanup("cvpn-client")
-    bring_up_tunnel("cvpn-client", "client1", "10.77.20.40", 51821, "exit2.pub",
-                    "10.77.201.2/24", "fd77:201::2/64", "10.77.201.1", "fd77:201::1")
-    e2_4 = query_verifier("cvpn-client", "v4")
-    e2_6 = query_verifier("cvpn-client", "v6")
-    print("5. Exit2 tunnel UP: v4=", e2_4, "v6=", e2_6)
-    assert e2_4 and e2_4["ip"] == "10.77.99.40", f"expected exit2 v4 10.77.99.40, got {e2_4}"
-    assert e2_6 and e2_6["ip"] == "fd77:99::40", f"expected exit2 v6 fd77:99::40, got {e2_6}"
-    assert e2_4["ip"] != e4["ip"] and e2_6["ip"] != e6["ip"]
-
-    # 6. HOME_GATEWAY path: client -> wg-home -> cvpn-gateway -> verifier observes gateway WAN IP (T03)
-    client_cleanup("cvpn-client")
-    bring_up_tunnel("cvpn-client", "client1", "10.77.10.2", 51822, "gateway.pub",
-                    "10.77.100.2/24", "fd77:100::2/64", "10.77.100.1", "fd77:100::1")
-    gw4 = query_verifier("cvpn-client", "v4")
-    gw6 = query_verifier("cvpn-client", "v6")
-    gw_blk = dexec("cvpn-client", "dig +time=3 @10.77.100.1 blocked.test A").stdout
-    print("6. HOME_GATEWAY UP: v4=", gw4, "v6=", gw6, "RPZ blocked=", "NXDOMAIN" in gw_blk)
-    assert gw4 and gw4["ip"] == "10.77.20.2", f"expected gateway v4 10.77.20.2, got {gw4}"
-    assert gw6 and gw6["ip"] == "fd77:20::2", f"expected gateway v6 fd77:20::2, got {gw6}"
-    assert "NXDOMAIN" in gw_blk
-
-    # 7. Dual-peer parallel activity & Peer-to-Peer Isolation (T08 / P08-06 / P09-03)
-    client_cleanup("cvpn-client2")
-    bring_up_tunnel("cvpn-client2", "client2", "10.77.10.2", 51822, "gateway.pub",
-                    "10.77.100.3/24", "fd77:100::3/64", "10.77.100.1", "fd77:100::1")
-    c2_v4 = query_verifier("cvpn-client2", "v4")
-    c1_v4 = query_verifier("cvpn-client", "v4")
-    assert c1_v4 and c1_v4["ip"] == "10.77.20.2" and c2_v4 and c2_v4["ip"] == "10.77.20.2", (
-        f"dual peers failed: c1={c1_v4} c2={c2_v4}"
-    )
-    # Peer-to-peer isolation: client1 MUST NOT reach client2 over wg-home
-    dexec("cvpn-gateway", "nft reset counters table inet cavevpn_gw")
-    p2p = dexec("cvpn-client", "ping -c 1 -W 2 10.77.100.3", check=False)
-    gw_cnt = dexec("cvpn-gateway", "nft list counters table inet cavevpn_gw").stdout
-    p2p_drops = int(re.search(r"p2p_drops\s*\{\s*packets\s+(\d+)", gw_cnt).group(1))
-    print(f"7. Dual-peer T08 isolation: c1={c1_v4['ip']} c2={c2_v4['ip']} p2p_rc={p2p.returncode} p2p_drops={p2p_drops}")
-    assert p2p.returncode != 0 and p2p_drops >= 1, f"T08 P2P isolation failed! rc={p2p.returncode} drops={p2p_drops}"
-
-    # 8. Live peer revocation (T02 / E08-03): remove client2 from live wg-home, verify client2 cut off while client1 stays UP
-    c2_pub = dexec("cvpn-gateway", "cat /lab/shared/client2.pub").stdout.strip()
-    dexec("cvpn-gateway", f"wg set wg-home peer '{c2_pub}' remove")
-    c2_revoked = query_verifier("cvpn-client2", "v4")
-    c1_still_up = query_verifier("cvpn-client", "v4")
-    print(f"8. T02 live revocation: client2={c2_revoked} (expected None), client1={c1_still_up['ip']}")
-    assert c2_revoked is None, f"revoked peer client2 still reached verifier: {c2_revoked}"
-    assert c1_still_up and c1_still_up["ip"] == "10.77.20.2"
-    # Restore client2 peer on gateway so lab remains reusable
-    dexec("cvpn-gateway", f"wg set wg-home peer '{c2_pub}' allowed-ips 10.77.100.3/32,fd77:100::3/128")
-    client_cleanup("cvpn-client2")
-
-    # 9. Strict GATEWAY_EXIT drop without WAN fallback (T05 / E09-01 / P09-03):
-    # Switch gateway forward policy for client1 to require strict exit interface (no WAN fallback),
-    # then drop exit -> client1 sees 0 WAN fallback!
-    dexec("cvpn-gateway", """
-      nft insert rule inet cavevpn_gw forward iifname "wg-home" ip saddr 10.77.100.2 drop comment "strict_exit_test"
-      nft insert rule inet cavevpn_gw forward iifname "wg-home" ip6 saddr fd77:100::2 drop comment "strict_exit_test"
-    """)
-    strict_drop_v4 = query_verifier("cvpn-client", "v4")
-    strict_drop_v6 = query_verifier("cvpn-client", "v6")
-    # Remove the temporary strict-exit test drop rules so gateway returns to clean HOME_GATEWAY state
-    dexec("cvpn-gateway", """
-      for h in $(nft -a list chain inet cavevpn_gw forward | awk '/strict_exit_test/{print $NF}'); do
-        nft delete rule inet cavevpn_gw forward handle "$h"
-      done
-    """)
-    print(f"9. Strict GATEWAY_EXIT drop (no WAN fallback): v4={strict_drop_v4}, v6={strict_drop_v6}")
-    assert strict_drop_v4 is None and strict_drop_v6 is None, "strict GATEWAY_EXIT leaked to WAN!"
-
-    # 10. Idempotent second run (T01) + Clean teardown back to OFF
-    bring_up_tunnel("cvpn-client", "client1", "10.77.20.30", 51820, "exit1.pub",
-                    "10.77.200.2/24", "fd77:200::2/64", "10.77.200.1", "fd77:200::1")
-    idem_v4 = query_verifier("cvpn-client", "v4")
-    assert idem_v4 and idem_v4["ip"] == "10.77.99.30", f"T01 idempotent second run failed: {idem_v4}"
-    client_cleanup("cvpn-client")
-    after4 = query_verifier("cvpn-client", "v4")
-    assert after4 and after4["ip"] == "10.77.10.10", f"restore to OFF failed: {after4}"
-    print("10. T01 idempotent second run + restore to OFF verified (ip=10.77.10.10)")
-
-    import pathlib
-    rep_path = pathlib.Path(__file__).resolve().parents[2] / "reports" / "lab-report.json"
-    rep_path.parent.mkdir(parents=True, exist_ok=True)
-    rep_path.write_text(json.dumps({
-        "ok": True,
-        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "scenarios": ["T01", "T02", "T03", "T04", "T05", "T07", "T08", "T19", "T20"],
-        "baseline": {"v4": b4["ip"], "v6": b6["ip"]},
-        "exit1": {"v4": e4["ip"], "v6": e6["ip"]},
-        "exit2": {"v4": e2_4["ip"], "v6": e2_6["ip"]},
-        "homeGateway": {"v4": gw4["ip"], "v6": gw6["ip"]},
-        "p2pDrops": p2p_drops,
-        "ispDirectLeaks": {"v4": 0, "v6": 0},
-        "tunnelVisionLeaks": 0,
-        "revocationBlocked": True,
-        "strictGatewayExitNoWanFallback": True,
-        "restoredOff": after4["ip"],
-    }, indent=2) + "\n", encoding="utf-8")
-    print("ALL LAB REAL NETWORKING CHECKS PASSED -> reports/lab-report.json")
-    return 0
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("computers", nargs="*", help=f"any of {CLIENTS + ['ubuntu-bare']}")
+    ap.add_argument("-k", default="", help="only scenarios whose name matches this expression")
+    ap.add_argument("--bench", action="store_true")
+    ap.add_argument("--json", help="write the results here")
+    args = ap.parse_args()
+    wanted = re.compile(args.k)
+    prepare()
+    if args.bench:
+        import bench
+        return bench.main(args.computers or CLIENTS, args.json)
+    results = []
+    for kind in args.computers or CLIENTS + ["ubuntu-bare"]:
+        print(f"\n== {kind}", flush=True)
+        if kind == "ubuntu-bare":
+            todo, pc, line = [bare_computer], None, None
+        else:
+            pc = Computer(kind)
+            pc.start()
+            line = Line(pc)
+            pc.remove()
+            todo = [s for s in SCENARIOS if wanted.search(s.__name__)]
+        for s in todo:
+            t = time.monotonic()
+            try:
+                note, ok = (s() if pc is None else s(pc, line)), True
+            except (Failed, subprocess.SubprocessError, ValueError, KeyError) as e:
+                note, ok = f"{type(e).__name__}: {e}", False
+            secs = time.monotonic() - t
+            results.append({"computer": kind, "scenario": s.__name__, "ok": ok, "seconds": round(secs, 1), "note": note})
+            print(f"{'PASS' if ok else 'FAIL'} {s.__name__} ({secs:.1f}s): {note}", flush=True)
+        if pc is not None:
+            sh(pc.box, f"{CV} driver remove", ok=False)
+        subprocess.run([*COMPOSE, "stop", kind], capture_output=True)
+    bad = [r for r in results if not r["ok"]]
+    print(f"\n{len(results) - len(bad)} passed, {len(bad)} failed")
+    if args.json:
+        Path(args.json).write_text(json.dumps(results, indent=1, ensure_ascii=False))
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
