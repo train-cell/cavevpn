@@ -208,7 +208,9 @@ def the_tray_follows_the_agent_without_waiting_for_the_page():
         begin = time.time()
         s.page("late-text")
         time.sleep(1)
-        assert not s.tray_history(begin), "late words replaced those of the current state"
+        # Something may still be drawn for the current state, but nothing else.
+        after = {t["tray"][0] for _, t in s.tray_history(begin)} | {s.tray()["tray"][0]}
+        assert after == {"Internet is cut for protection"}, f"late words replaced those of the current state: {after}"
         s.agent.stop()
         assert s.until(lambda: s.tray()["tray"][0] == "I cannot confirm the current protection"), s.tray()
 
