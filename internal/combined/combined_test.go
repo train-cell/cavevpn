@@ -40,3 +40,16 @@ func TestHomeProfileDoesNotPromiseAnExit(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 }
+
+func TestSilentProviderBreaksNoPromise(t *testing.T) {
+	p := netstate.Profile{ID: "all", Mode: netstate.ModeExit, ExitID: "x", Combined: true, Filters: netstate.Categories}
+	ok := nethelper.Finding{Status: "pass"}
+	h := nethelper.Health{Resolver: ok, Filters: ok, Upstream: ok, Tunnel: ok, Route: ok, IPv4: ok, IPv6: ok}
+	if v := Evaluate(p, h); !v.Complete || v.Silent() {
+		t.Fatalf("%+v", v)
+	}
+	h.Upstream = nethelper.Finding{Status: "fail", Code: "DNS_UNAVAILABLE"}
+	if v := Evaluate(p, h); !v.Complete || !v.Silent() {
+		t.Fatalf("%+v", v)
+	}
+}

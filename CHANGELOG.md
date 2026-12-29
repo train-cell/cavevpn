@@ -81,6 +81,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Full protection on a gateway no longer closes because one answer of the encrypted name service was late or lost. It asks again at once. When the name service is down for longer, open connections go on and only new names do not open. The path still closes when the exit itself does not answer.
+- The overview of a gateway says when the encrypted name service does not answer. Before, it said that everything is in order.
 - Linux: a change of the exit no longer stops for five seconds. The service threw away the handshake it had just begun with the new exit, and WireGuard asks again only after that time. In the lab, with an exit 40 ms away, it happened at the first or second change. Now every change took less than a quarter of a second there.
 - The tray no longer shows words that were written for the state before. A window that froze at that moment could have left "External exit active" next to the sign for a block.
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.

@@ -63,6 +63,8 @@ type Linux struct {
 	listing  string          // the ruleset as the kernel showed it after loading
 	children map[int]bool    // our own nft processes, to tell foreign edits apart
 	dropped  map[string]uint64
+
+	signs signs // of exits whose name service is silent
 }
 
 // savedSystem remembers settings of the machine before the gateway came.
