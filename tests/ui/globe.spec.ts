@@ -170,6 +170,8 @@ const ring = (cave: Cave, point: Point, radius: number): Promise<number> =>
 
 for (const from of ["the app", "the system"] as const) {
   test(`a new theme and reduced motion from ${from} arrive while the camera is on its way`, async ({ cave }) => {
+    // A machine without a graphics card draws each step of the flight by itself.
+    test.setTimeout(2 * test.info().project.timeout);
     const system = from === "the system";
     const flight = (): Promise<{ moving: boolean; lat: number; frames: number }> =>
       cave.page.evaluate(() => {
@@ -239,21 +241,21 @@ for (const from of ["the app", "the system"] as const) {
   });
 }
 
-test("a ring marks the chosen exit in every theme, alone and inside a group", async ({ cave }) => {
-  for (const theme of ["dark", "light", "high-contrast"] as const) {
+for (const theme of ["dark", "light", "high-contrast"] as const) {
+  test(`a ring marks the chosen exit, alone and inside a group (${theme})`, async ({ cave }) => {
     // From far away Frankfurt shares its sign with Amsterdam. The connection goes there.
     await cave.open({ scene: "CONNECTING", theme });
     await cave.mapReady();
-    expect(await ring(cave, FRANKFURT, 11), theme).toBeGreaterThan(3);
-    expect(await ring(cave, REYKJAVIK, 8), theme).toBe(0);
+    expect(await ring(cave, FRANKFURT, 11)).toBeGreaterThan(3);
+    expect(await ring(cave, REYKJAVIK, 8)).toBe(0);
     await cave.open({ theme });
     await cave.mapReady();
-    expect(await ring(cave, FRANKFURT, 11), `${theme}, nothing chosen`).toBeLessThan(1.5);
+    expect(await ring(cave, FRANKFURT, 11), "nothing chosen").toBeLessThan(1.5);
     await cave.pick("Στοκχόλμη");
     await cave.mapReady();
-    expect(await ring(cave, STOCKHOLM, 8), theme).toBeGreaterThan(3);
-  }
-});
+    expect(await ring(cave, STOCKHOLM, 8)).toBeGreaterThan(3);
+  });
+}
 
 test("the system setting for reduced motion counts too", async ({ cave }) => {
   await cave.page.emulateMedia({ reducedMotion: "reduce" });
