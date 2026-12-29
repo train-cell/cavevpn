@@ -1,280 +1,309 @@
-// Package wgconf parses WireGuard profiles with a strictly restricted grammar
-// (P04-02, E04-01, E04-02): allowlisted keys only, zero executable hooks
-// (PreUp/PostUp/PreDown/PostDown rejected), strict Base64 32-byte key format,
-// CIDR and endpoint validation, 1 MiB size cap, and sanitized metadata preview
-// that NEVER exposes raw config or private keys to DOM/logs.
+// Package wgconf reads WireGuard configuration files the way a stranger's file
+// has to be read: only known settings, no commands, and every problem reported
+// with its line but never with what the line says.
 package wgconf
 
 import (
+	"bytes"
 	"encoding/base64"
-	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
-const MaxImportBytes = 1024 * 1024 // 1 MiB (BE-03)
+// MaxBytes is the largest file that is read.
+const MaxBytes = 1 << 20
 
-type Peer struct {
-	PublicKey           string   `json:"publicKey"`
-	PresharedKey        string   `json:"-"` // never serialized into UI preview
-	HasPresharedKey     bool     `json:"hasPresharedKey"`
-	Endpoint            string   `json:"endpoint"`
-	AllowedIPs          []string `json:"allowedIps"`
-	PersistentKeepalive int      `json:"persistentKeepalive,omitempty"`
+const maxProblems = 50
+
+// Problem codes.
+const (
+	Empty       = "EMPTY"
+	TooLarge    = "TOO_LARGE"
+	NotText     = "NOT_TEXT"
+	Forbidden   = "FORBIDDEN_DIRECTIVE" // runs commands or changes routing by itself
+	Unknown     = "UNKNOWN_DIRECTIVE"
+	Section     = "UNKNOWN_SECTION"
+	Malformed   = "MALFORMED_LINE"
+	Duplicate   = "DUPLICATE"
+	Missing     = "MISSING"
+	BadKey      = "INVALID_KEY"
+	BadAddress  = "INVALID_ADDRESS"
+	BadEndpoint = "INVALID_ENDPOINT"
+	BadNumber   = "INVALID_NUMBER"
+	Peers       = "MULTIPLE_PEERS"
+)
+
+// Problem is one reason why a file cannot be used.
+type Problem struct {
+	Field string
+	Code  string
+	Line  int // 0 when it concerns the whole file
 }
 
-type Profile struct {
-	PrivateKey string   `json:"-"` // NEVER serialized to preview/JSON
-	Addresses  []string `json:"addresses"`
-	DNS        []string `json:"dns,omitempty"`
-	MTU        int      `json:"mtu,omitempty"`
-	ListenPort int      `json:"listenPort,omitempty"`
-	Peers      []Peer   `json:"peers"`
+// Key is a WireGuard key. It prints as nothing, so it cannot end up in a log.
+type Key [32]byte
+
+func (Key) String() string   { return "(key)" }
+func (Key) GoString() string { return "(key)" }
+
+// Config is a file that can be used.
+type Config struct {
+	PrivateKey   Key
+	Addresses    []netip.Prefix
+	DNS          []netip.Addr
+	MTU          int
+	PublicKey    Key
+	PresharedKey *Key
+	Endpoint     string
+	AllowedIPs   []netip.Prefix
+	Keepalive    int
+	// Ignored lists settings that are harmless and have no effect here.
+	Ignored []string
 }
 
-// Preview is the safe metadata projection sent to the UI wizard (UI-07).
-type Preview struct {
-	HasIPv4       bool     `json:"hasIpv4"`
-	HasIPv6       bool     `json:"hasIpv6"`
-	DNSConfigured bool     `json:"dnsConfigured"`
-	PeerCount     int      `json:"peerCount"`
-	HasPreshared  bool     `json:"hasPresharedKey"`
-	FullTunnelV4  bool     `json:"fullTunnelV4"`
-	FullTunnelV6  bool     `json:"fullTunnelV6"`
-	MTU           int      `json:"mtu,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
+var forbidden = map[string]bool{"preup": true, "postup": true, "predown": true, "postdown": true, "table": true, "saveconfig": true, "fwmark": true}
+
+// names are how settings are written in a problem report. A name that is not in
+// here is never repeated.
+var names = map[string]string{
+	"privatekey": "PrivateKey", "address": "Address", "listenport": "ListenPort", "dns": "DNS", "mtu": "MTU",
+	"publickey": "PublicKey", "presharedkey": "PresharedKey", "endpoint": "Endpoint", "allowedips": "AllowedIPs", "persistentkeepalive": "PersistentKeepalive",
+	"preup": "PreUp", "postup": "PostUp", "predown": "PreDown", "postdown": "PostDown", "table": "Table", "saveconfig": "SaveConfig", "fwmark": "FwMark",
 }
 
-var allowedInterfaceKeys = map[string]bool{
-	"privatekey": true,
-	"address":    true,
-	"listenport": true,
-	"dns":        true,
-	"mtu":        true,
+var inSection = map[string]string{
+	"privatekey": "interface", "address": "interface", "listenport": "interface", "dns": "interface", "mtu": "interface",
+	"publickey": "peer", "presharedkey": "peer", "endpoint": "peer", "allowedips": "peer", "persistentkeepalive": "peer",
 }
 
-var allowedPeerKeys = map[string]bool{
-	"publickey":           true,
-	"presharedkey":        true,
-	"endpoint":            true,
-	"allowedips":          true,
-	"persistentkeepalive": true,
-}
-
-var forbiddenHooks = map[string]bool{
-	"preup": true, "postup": true, "predown": true, "postdown": true,
-	"table": true, "saveconfig": true,
-}
-
-func validateWGKey(val string) error {
-	b, err := base64.StdEncoding.DecodeString(val)
-	if err != nil || len(b) != 32 {
-		return fmt.Errorf("invalid WireGuard 32-byte base64 key")
+// ParseKey reads a key in its usual form.
+func ParseKey(s string) (Key, bool) {
+	var k Key
+	b, err := base64.StdEncoding.Strict().DecodeString(s)
+	if err != nil || len(b) != len(k) {
+		return k, false
 	}
-	return nil
+	copy(k[:], b)
+	clear(b)
+	return k, k != Key{}
 }
 
-// Parse strictly validates a WireGuard config text. Error messages never echo
-// raw config lines or private key bytes (E04-01).
-func Parse(text string) (Profile, error) {
-	var p Profile
-	if len(text) == 0 {
-		return p, fmt.Errorf("empty profile")
+// Parse reads a file. With any problem the configuration is empty.
+func Parse(b []byte) (Config, []Problem) {
+	switch {
+	case len(b) > MaxBytes:
+		return Config{}, []Problem{{"file", TooLarge, 0}}
+	case len(bytes.TrimSpace(b)) == 0:
+		return Config{}, []Problem{{"file", Empty, 0}}
+	case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
+		return Config{}, []Problem{{"file", NotText, 0}}
 	}
-	if len(text) > MaxImportBytes {
-		return p, fmt.Errorf("profile exceeds %d byte limit", MaxImportBytes)
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	p := parser{seen: map[string]bool{}}
+	n := 0
+	for line := range strings.Lines(string(b)) {
+		n++
+		p.line(strings.TrimSpace(line), n)
 	}
+	p.finish()
+	if len(p.problems) > 0 {
+		return Config{}, p.problems
+	}
+	return p.c, nil
+}
 
-	section := ""
-	seenInterface := false
-	seenPrivKey := false
-	lineNo := 0
+type parser struct {
+	c        Config
+	section  string
+	peers    int
+	ifaces   int
+	seen     map[string]bool
+	problems []Problem
+}
 
-	for _, raw := range strings.Split(text, "\n") {
-		lineNo++
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			sec := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
-			switch sec {
-			case "interface":
-				if seenInterface {
-					return Profile{}, fmt.Errorf("line %d: duplicate [Interface] section", lineNo)
-				}
-				seenInterface = true
-				section = "interface"
-			case "peer":
-				section = "peer"
-				p.Peers = append(p.Peers, Peer{})
-			default:
-				return Profile{}, fmt.Errorf("line %d: unsupported section", lineNo)
+func (p *parser) bad(field, code string, line int) {
+	if len(p.problems) < maxProblems {
+		p.problems = append(p.problems, Problem{field, code, line})
+	}
+}
+
+func (p *parser) line(s string, n int) {
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	if s == "" || s[0] == ';' {
+		return
+	}
+	if s[0] == '[' {
+		switch strings.ToLower(s) {
+		case "[interface]":
+			p.section = "interface"
+			if p.ifaces++; p.ifaces > 1 {
+				p.bad("Interface", Duplicate, n)
 			}
-			continue
-		}
-
-		kv := strings.SplitN(line, "=", 2)
-		if len(kv) != 2 {
-			return Profile{}, fmt.Errorf("line %d: malformed directive", lineNo)
-		}
-		k := strings.ToLower(strings.TrimSpace(kv[0]))
-		v := strings.TrimSpace(kv[1])
-
-		if forbiddenHooks[k] {
-			return Profile{}, fmt.Errorf("line %d: forbidden executable/system directive %q rejected", lineNo, k)
-		}
-
-		switch section {
-		case "interface":
-			if !allowedInterfaceKeys[k] {
-				return Profile{}, fmt.Errorf("line %d: unsupported [Interface] key %q", lineNo, k)
-			}
-			switch k {
-			case "privatekey":
-				if seenPrivKey {
-					return Profile{}, fmt.Errorf("line %d: duplicate PrivateKey", lineNo)
-				}
-				if err := validateWGKey(v); err != nil {
-					return Profile{}, fmt.Errorf("line %d: %w", lineNo, err)
-				}
-				p.PrivateKey = v
-				seenPrivKey = true
-			case "address":
-				for _, part := range strings.Split(v, ",") {
-					part = strings.TrimSpace(part)
-					if _, _, err := net.ParseCIDR(part); err != nil {
-						return Profile{}, fmt.Errorf("line %d: invalid Interface Address CIDR", lineNo)
-					}
-					p.Addresses = append(p.Addresses, part)
-				}
-			case "dns":
-				for _, part := range strings.Split(v, ",") {
-					part = strings.TrimSpace(part)
-					if net.ParseIP(part) == nil {
-						return Profile{}, fmt.Errorf("line %d: invalid DNS IP", lineNo)
-					}
-					p.DNS = append(p.DNS, part)
-				}
-			case "mtu":
-				mtu, err := strconv.Atoi(v)
-				if err != nil || mtu < 1280 || mtu > 1500 {
-					return Profile{}, fmt.Errorf("line %d: MTU out of safe range (1280..1500)", lineNo)
-				}
-				p.MTU = mtu
-			case "listenport":
-				port, err := strconv.Atoi(v)
-				if err != nil || port < 1 || port > 65535 {
-					return Profile{}, fmt.Errorf("line %d: invalid ListenPort", lineNo)
-				}
-				p.ListenPort = port
-			}
-		case "peer":
-			if !allowedPeerKeys[k] {
-				return Profile{}, fmt.Errorf("line %d: unsupported [Peer] key %q", lineNo, k)
-			}
-			cur := &p.Peers[len(p.Peers)-1]
-			switch k {
-			case "publickey":
-				if cur.PublicKey != "" {
-					return Profile{}, fmt.Errorf("line %d: duplicate Peer PublicKey", lineNo)
-				}
-				if err := validateWGKey(v); err != nil {
-					return Profile{}, fmt.Errorf("line %d: %w", lineNo, err)
-				}
-				cur.PublicKey = v
-			case "presharedkey":
-				if err := validateWGKey(v); err != nil {
-					return Profile{}, fmt.Errorf("line %d: invalid PresharedKey", lineNo)
-				}
-				cur.PresharedKey = v
-				cur.HasPresharedKey = true
-			case "endpoint":
-				host, portStr, err := net.SplitHostPort(v)
-				if err != nil || host == "" {
-					return Profile{}, fmt.Errorf("line %d: invalid Endpoint host:port", lineNo)
-				}
-				port, perr := strconv.Atoi(portStr)
-				if perr != nil || port < 1 || port > 65535 {
-					return Profile{}, fmt.Errorf("line %d: invalid Endpoint port", lineNo)
-				}
-				cur.Endpoint = v
-			case "allowedips":
-				for _, part := range strings.Split(v, ",") {
-					part = strings.TrimSpace(part)
-					if _, _, err := net.ParseCIDR(part); err != nil {
-						return Profile{}, fmt.Errorf("line %d: invalid AllowedIPs CIDR", lineNo)
-					}
-					cur.AllowedIPs = append(cur.AllowedIPs, part)
-				}
-			case "persistentkeepalive":
-				ka, err := strconv.Atoi(v)
-				if err != nil || ka < 0 || ka > 3600 {
-					return Profile{}, fmt.Errorf("line %d: invalid PersistentKeepalive", lineNo)
-				}
-				cur.PersistentKeepalive = ka
+		case "[peer]":
+			p.section = "peer"
+			if p.peers++; p.peers == 2 {
+				p.bad("Peer", Peers, n)
 			}
 		default:
-			return Profile{}, fmt.Errorf("line %d: directive outside section", lineNo)
+			p.section = "unknown"
+			p.bad("section", Section, n)
 		}
+		return
 	}
-
-	if !seenPrivKey {
-		return Profile{}, fmt.Errorf("missing required PrivateKey in [Interface]")
+	if p.section == "unknown" || p.peers > 1 && p.section == "peer" {
+		return // the section is already a problem
 	}
-	if len(p.Peers) == 0 {
-		return Profile{}, fmt.Errorf("at least one [Peer] section is required")
+	k, v, ok := strings.Cut(s, "=")
+	k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
+	name := names[k]
+	switch {
+	case !ok:
+		p.bad("line", Malformed, n)
+		return
+	case forbidden[k]:
+		p.bad(name, Forbidden, n)
+		return
+	case name == "":
+		p.bad("directive", Unknown, n)
+		return
+	case inSection[k] != p.section:
+		p.bad(name, Malformed, n)
+		return
+	case v == "":
+		p.bad(name, Missing, n)
+		return
 	}
-	for i, peer := range p.Peers {
-		if peer.PublicKey == "" {
-			return Profile{}, fmt.Errorf("peer %d missing PublicKey", i)
+	if p.seen[k] && k != "address" && k != "allowedips" && k != "dns" {
+		p.bad(name, Duplicate, n)
+		return
+	}
+	p.seen[k] = true
+	switch k {
+	case "privatekey", "publickey", "presharedkey":
+		key, ok := ParseKey(v)
+		if !ok {
+			p.bad(name, BadKey, n)
+			return
 		}
-		if len(peer.AllowedIPs) == 0 {
-			return Profile{}, fmt.Errorf("peer %d missing AllowedIPs", i)
+		switch k {
+		case "privatekey":
+			p.c.PrivateKey = key
+		case "publickey":
+			p.c.PublicKey = key
+		default:
+			p.c.PresharedKey = &key
 		}
+	case "address", "allowedips":
+		for _, part := range strings.Split(v, ",") {
+			a, ok := ParsePrefix(strings.TrimSpace(part))
+			if !ok {
+				p.bad(name, BadAddress, n)
+				return
+			}
+			if k == "address" {
+				p.c.Addresses = append(p.c.Addresses, a)
+			} else {
+				p.c.AllowedIPs = append(p.c.AllowedIPs, a.Masked())
+			}
+		}
+	case "dns":
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			a, err := netip.ParseAddr(part)
+			switch {
+			case err == nil && a.Zone() == "" && !a.IsUnspecified() && !a.IsMulticast():
+				p.c.DNS = append(p.c.DNS, a)
+			case err != nil && part != "" && strings.Trim(strings.ToLower(part), "abcdefghijklmnopqrstuvwxyz0123456789.-") == "" && strings.ContainsAny(strings.ToLower(part), "abcdefghijklmnopqrstuvwxyz"):
+				p.c.Ignored = append(p.c.Ignored, "SEARCH_DOMAIN_IGNORED")
+			default:
+				p.bad(name, BadAddress, n)
+				return
+			}
+		}
+	case "endpoint":
+		if !ValidEndpoint(v) {
+			p.bad(name, BadEndpoint, n)
+			return
+		}
+		p.c.Endpoint = v
+	case "mtu":
+		p.c.MTU = p.number(v, name, 1280, 9000, n)
+	case "listenport":
+		p.number(v, name, 0, 65535, n)
+		p.c.Ignored = append(p.c.Ignored, "LISTEN_PORT_IGNORED")
+	case "persistentkeepalive":
+		if strings.EqualFold(v, "off") {
+			v = "0"
+		}
+		p.c.Keepalive = p.number(v, name, 0, 65535, n)
 	}
-	return p, nil
 }
 
-// BuildPreview extracts ONLY safe non-secret metadata for UI display (UI-07).
-func BuildPreview(p Profile) Preview {
-	pr := Preview{
-		DNSConfigured: len(p.DNS) > 0,
-		PeerCount:     len(p.Peers),
-		MTU:           p.MTU,
+func (p *parser) number(v, name string, low, high, line int) int {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < low || n > high {
+		p.bad(name, BadNumber, line)
+		return 0
 	}
-	for _, a := range p.Addresses {
-		ip, _, err := net.ParseCIDR(a)
-		if err == nil {
-			if ip.To4() != nil {
-				pr.HasIPv4 = true
-			} else {
-				pr.HasIPv6 = true
-			}
+	return n
+}
+
+func (p *parser) finish() {
+	need := func(k string) {
+		if !p.seen[k] {
+			p.bad(names[k], Missing, 0)
 		}
 	}
-	for _, peer := range p.Peers {
-		if peer.HasPresharedKey {
-			pr.HasPreshared = true
-		}
-		for _, cidr := range peer.AllowedIPs {
-			if cidr == "0.0.0.0/0" {
-				pr.FullTunnelV4 = true
-			}
-			if cidr == "::/0" {
-				pr.FullTunnelV6 = true
-			}
-		}
-		if peer.Endpoint != "" {
-			host, _, _ := net.SplitHostPort(peer.Endpoint)
-			if net.ParseIP(host) == nil {
-				pr.Warnings = append(pr.Warnings, "endpoint uses hostname instead of explicit IP (bootstrap DNS required)")
-			}
+	if p.ifaces == 0 {
+		p.bad("Interface", Missing, 0)
+	} else {
+		need("privatekey")
+		need("address")
+	}
+	switch p.peers {
+	case 0:
+		p.bad("Peer", Missing, 0)
+	case 1:
+		need("publickey")
+		need("endpoint")
+		need("allowedips")
+	}
+}
+
+// ParsePrefix reads an address with or without a length.
+func ParsePrefix(s string) (netip.Prefix, bool) {
+	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+		return netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), true
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil || p.Addr().Is4In6() {
+		return netip.Prefix{}, false
+	}
+	return p, true
+}
+
+// ValidEndpoint accepts "host:port" with an address or a name.
+func ValidEndpoint(s string) bool {
+	host, port, err := net.SplitHostPort(s)
+	n, err2 := strconv.Atoi(port)
+	if err != nil || err2 != nil || n < 1 || n > 65535 || len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.Zone() == "" && !a.IsUnspecified() && !a.IsMulticast()
+	}
+	if strings.Trim(strings.ToLower(host), "abcdefghijklmnopqrstuvwxyz0123456789.-") != "" || strings.Trim(host, "0123456789.") == "" {
+		return false
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
 		}
 	}
-	if !pr.HasIPv6 || !pr.FullTunnelV6 {
-		pr.Warnings = append(pr.Warnings, "IPv6 not covered by exit profile; strict mode will block IPv6 to prevent leaks")
-	}
-	return pr
+	return true
 }

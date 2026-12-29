@@ -1,83 +1,269 @@
-package enrollment
+package enrollment_test
 
 import (
+	"context"
 	"errors"
-	"path/filepath"
+	"net/netip"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/train-cell/cavevpn/internal/enrollment"
+	"github.com/train-cell/cavevpn/internal/gatewaystore"
+	"github.com/train-cell/cavevpn/internal/invite"
+	"github.com/train-cell/cavevpn/internal/nethelper"
+	"github.com/train-cell/cavevpn/internal/nethelper/nettest"
+	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
-const (
-	pub1 = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg="
-	pub2 = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
-	pub3 = "2v7x3dY3d2b9z6s4f8g1h2j3k4l5m6n7o8p9q0r1s2U="
-)
+var bg = context.Background()
 
-func TestT02AndE08_01To03EnrollmentLifecycleAndRestartPersistence(t *testing.T) {
-	store := filepath.Join(t.TempDir(), "enroll.json")
-	cur := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+type rig struct {
+	*enrollment.Service
+	h   *nettest.Helper
+	t   *testing.T
+	mu  sync.Mutex
+	now time.Time
+}
 
-	h, err := OpenHub(store, 5*time.Minute)
+func (r *rig) clock() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.now }
+func (r *rig) advance(d time.Duration) {
+	r.mu.Lock()
+	r.now = r.now.Add(d)
+	r.mu.Unlock()
+}
+
+func setup(t *testing.T) *rig {
+	t.Helper()
+	r := &rig{t: t, h: nettest.StartFor(t), now: time.Now()}
+	r.Service = service(t, t.TempDir(), r.h, r.clock)
+	return r
+}
+
+func service(t *testing.T, dir string, h *nettest.Helper, now func() time.Time) *enrollment.Service {
+	t.Helper()
+	s, err := gatewaystore.Open(bg, dir, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.now = func() time.Time { return cur }
-
-	// Enroll dev1 + dev2
-	d1, err := h.Enroll("dev1", "Laptop 1", pub1, "home")
+	t.Cleanup(func() { s.Close() })
+	hello, err := h.Hello(bg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Duplicate public key MUST be rejected (T02)
-	if _, err := h.Enroll("dev-dup", "Dup", pub1, "home"); !errors.Is(err, ErrDuplicateKey) {
-		t.Fatalf("expected ErrDuplicateKey, got %v", err)
-	}
-	// E08-02 wrong fingerprint rejected
-	if _, err := h.Confirm("dev1", "sha256:wrong"); !errors.Is(err, ErrFingerprint) {
-		t.Fatalf("expected ErrFingerprint, got %v", err)
-	}
-	// Correct fingerprint activates dev1
-	if _, err := h.Confirm("dev1", d1.Fingerprint); err != nil {
+	if err := s.Do(bg, func(tx *gatewaystore.Tx) error {
+		return errors.Join(tx.SavePolicy(hello.Policy), tx.PutGroup("home", "Σπίτι"))
+	}); err != nil {
 		t.Fatal(err)
 	}
-	d2, err := h.Enroll("dev2", "Laptop 2", pub2, "home")
+	return &enrollment.Service{Store: s, Helper: h, Host: nettest.Host(), Who: func() enrollment.Identity {
+		return enrollment.Identity{GatewayID: "gw-1", Label: "Σπίτι", GatewayKey: hello.PublicKey, ChannelKey: invite.ChannelKey([]byte("tls"))}
+	}}
+}
+
+func code(t *testing.T, err error, want, detail string) {
+	t.Helper()
+	if err == nil || nethelper.Code(err) != want || nethelper.Detail(err) != detail {
+		t.Fatalf("got %v, want %s %s", err, want, detail)
+	}
+}
+
+// join brings one device in the way a person does.
+func (r *rig) join(name string, key string) (gatewaystore.Device, netip.Addr) {
+	r.t.Helper()
+	d, text, err := r.Invite(bg, name, "home")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	i, err := invite.Parse(text)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err != nil {
+		r.t.Fatal(err)
+	}
+	return d, i.Addresses[0]
+}
+
+func TestJoiningNeedsBothSides(t *testing.T) {
+	r := setup(t)
+	key := nettest.Key(10)
+	d, text, err := r.Invite(bg, "Laptop", "home")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Confirm("dev2", d2.Fingerprint); err != nil {
-		t.Fatal(err)
-	}
-
-	// E08-01 expired pending enrollment fails cleanly
-	d3, err := h.Enroll("dev3", "Expired", pub3, "home")
+	i, err := invite.Parse(text)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cur = cur.Add(6 * time.Minute)
-	if _, err := h.Confirm("dev3", d3.Fingerprint); !errors.Is(err, ErrExpired) {
-		t.Fatalf("expected ErrExpired, got %v", err)
+	if r.h.Kernel.Has(d.ID) {
+		t.Fatal("an invitation alone opened the tunnel")
 	}
-
-	// E08-03 revoke dev1 while dev2 stays active -> persists across restart
-	if err := h.Revoke("dev1"); err != nil {
+	_, err = r.Confirm(bg, d.ID, key, netstate.KeyCode(nettest.Key(11)))
+	code(t, err, "INVALID_REQUEST", "code-differs")
+	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.ActiveByTunnelIP("10.77.100.2"); ok {
-		t.Fatal("revoked dev1 must lose active tunnel mapping immediately")
+	if got := r.h.Kernel.Path(d.ID); !r.h.Kernel.Has(d.ID) || got != "none" {
+		t.Fatalf("before the device answers it uses %s", got)
 	}
-	if _, ok := h.ActiveByTunnelIP("10.77.100.3"); !ok {
-		t.Fatal("dev2 must remain active")
+	_, err = r.Arrived(bg, i.Addresses[0], invite.GatewayCode("gw-other", "x", "y"))
+	code(t, err, "PERMISSION_DENIED", "code-differs")
+	if got := r.h.Kernel.Path(d.ID); got != "none" {
+		t.Fatalf("a device that trusts another gateway uses %s", got)
 	}
+	_, err = r.Arrived(bg, netip.MustParseAddr("10.83.100.99"), i.Code())
+	code(t, err, "NOT_FOUND", "device")
+	if _, err := r.Arrived(bg, i.Addresses[1], i.Code()); err != nil { // its IPv6 address is as good
+		t.Fatal(err)
+	}
+	if got := r.h.Kernel.Path(d.ID); got != "HOME_GATEWAY" {
+		t.Fatalf("after both confirmed it uses %s", got)
+	}
+}
 
-	// Simulate gateway restart by re-opening from disk
-	h2, err := OpenHub(store, 5*time.Minute)
+func TestSecondUseOfAKeyIsRefused(t *testing.T) {
+	r := setup(t)
+	a, _ := r.join("A", nettest.Key(10))
+	b, _, err := r.Invite(bg, "B", "home")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h2.Enroll("dev1", "Rejoin", pub3, "home"); !errors.Is(err, ErrRevokedCannotJoin) {
-		t.Fatalf("revoked device ID must not re-enroll after restart: %v", err)
+	_, err = r.Confirm(bg, b.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
+	code(t, err, "CONFLICT", "key-used")
+	own := nettest.Key(200)
+	_, err = r.Confirm(bg, b.ID, own, netstate.KeyCode(own))
+	code(t, err, "INVALID_REQUEST", "device-key")
+	if r.h.Kernel.Path(a.ID) != "HOME_GATEWAY" {
+		t.Fatal("the first device was disturbed")
 	}
-	if _, err := h2.Enroll("dev-new", "OldKey", pub1, "home"); !errors.Is(err, ErrRevokedCannotJoin) {
-		t.Fatalf("revoked public key must not re-enroll after restart: %v", err)
+}
+
+func TestExpiredInvitationLeavesNothing(t *testing.T) {
+	r := setup(t)
+	key := nettest.Key(10)
+	d, text, _ := r.Invite(bg, "Late", "home")
+	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(enrollment.Life)
+	i, _ := invite.Parse(text)
+	_, err := r.Arrived(bg, i.Addresses[0], i.Code())
+	code(t, err, "CONFLICT", "enrollment-over")
+	if err := r.Expire(bg); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Kernel.Has(d.ID) {
+		t.Fatal("the key is still accepted")
+	}
+	r.join("Again", key) // nothing was burnt
+}
+
+func TestRevocationHitsOneDeviceForEver(t *testing.T) {
+	r := setup(t)
+	lost, addr := r.join("Lost", nettest.Key(10))
+	kept, _ := r.join("Kept", nettest.Key(11))
+	if err := r.Revoke(bg, lost.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Kernel.Has(lost.ID) || r.h.Kernel.Path(kept.ID) != "HOME_GATEWAY" {
+		t.Fatal("wrong device")
+	}
+	if _, err := r.At(bg, addr); err == nil {
+		t.Fatal("the address still belongs to it")
+	}
+	n, _, _ := r.Invite(bg, "Back", "home")
+	_, err := r.Confirm(bg, n.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
+	code(t, err, "CONFLICT", "key-used")
+}
+
+func TestRevocationWhileTheHelperIsAway(t *testing.T) {
+	r := setup(t)
+	d, _ := r.join("Lost", nettest.Key(10))
+	r.h.Kernel.Fail("drop", true)
+	if r.Revoke(bg, d.ID) == nil {
+		t.Fatal("reported as done although the kernel still has it")
+	}
+	r.h.Kernel.Fail("drop", false)
+	for end := time.Now().Add(15 * time.Second); r.h.Kernel.Has(d.ID); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never carried out")
+		}
+	}
+	if err := r.Reconcile(bg, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOldDatabaseCannotReviveADevice(t *testing.T) {
+	r := setup(t)
+	d, _ := r.join("Lost", nettest.Key(10))
+	if err := r.Revoke(bg, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Somebody puts an older database back, in which the device is active.
+	old := service(t, t.TempDir(), r.h, r.clock)
+	if err := old.Store.Do(bg, func(tx *gatewaystore.Tx) error {
+		x, err := tx.Invite("Lost", "home", 100, time.Minute)
+		return errors.Join(err, tx.BindKey(x.ID, nettest.Key(10)), tx.Activate(x.ID))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hello, err := r.h.Hello(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Reconcile(bg, hello.Revoked); err != nil {
+		t.Fatal(err)
+	}
+	peers, _ := r.h.Peers(bg)
+	if len(peers) != 0 {
+		t.Fatalf("%v", peers)
+	}
+	if err := old.Store.Do(bg, func(tx *gatewaystore.Tx) error {
+		list, err := tx.Devices()
+		if list[0].Status != gatewaystore.Revoked {
+			t.Errorf("shown as %s", list[0].Status)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewKeyStartsFromTheBeginning(t *testing.T) {
+	r := setup(t)
+	d, addr := r.join("Laptop", nettest.Key(10))
+	next := nettest.Key(12)
+	if _, err := r.Rotate(bg, d.ID, next, netstate.KeyCode(next)); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.h.Kernel.Path(d.ID); got != "none" {
+		t.Fatalf("unconfirmed key uses %s", got)
+	}
+	if _, err := r.Arrived(bg, addr, r.Who().Code()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.h.Kernel.Path(d.ID); got != "HOME_GATEWAY" {
+		t.Fatal(got)
+	}
+	_, err := r.Rotate(bg, d.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
+	code(t, err, "CONFLICT", "key-used")
+}
+
+func TestConfirmationThatCannotBeAppliedEnds(t *testing.T) {
+	r := setup(t)
+	d, _, _ := r.Invite(bg, "Laptop", "home")
+	r.h.Kernel.Fail("put", true)
+	key := nettest.Key(10)
+	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err == nil {
+		t.Fatal("success without a tunnel")
+	}
+	r.h.Kernel.Fail("put", false)
+	if _, err := r.Text(bg, d.ID); err == nil {
+		t.Fatal("the invitation is still open")
 	}
 }
