@@ -1,7 +1,7 @@
 import { useRef, type ReactElement } from "react";
 import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
-import type { Exit, Operation } from "@cavevpn/contracts";
+import type { ApiError, Exit, Operation } from "@cavevpn/contracts";
 import { Alert, Button, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
@@ -75,6 +75,8 @@ const T = texts({
   pausedText: ["Μπορείς να τη συνεχίσεις νωρίτερα.", "You can continue it earlier."],
   elapsed: ["{time}", "{time}"],
   close: ["Κλείσιμο μηνύματος", "Dismiss"],
+  openFilters: ["Άνοιγμα φίλτρων", "Open Filters"],
+  again: ["Δοκιμή ξανά", "Try again"],
 });
 
 /** Reasons that mean "the server did not answer". */
@@ -85,6 +87,12 @@ const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
+
+/** The person has not chosen yet who answers what the filters let through. */
+const lacksProvider = ({ safeParams }: Pick<ApiError, "safeParams">): boolean => {
+  const missing = safeParams?.["missing"];
+  return Array.isArray(missing) && missing.includes("dns-provider");
+};
 
 const waitText = (action: ActionId): "cancelling" | "sending" => (action === "cancel" ? "cancelling" : "sending");
 
@@ -282,6 +290,16 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
         actions={
           <>
             {limit ? <OpenProfile panel={panel} /> : null}
+            {lacksProvider(failure) ? (
+              <Button
+                onClick={() => {
+                  app.actions.forget(CONNECTION);
+                  go(app, "filters");
+                }}
+              >
+                {t("openFilters")}
+              </Button>
+            ) : null}
             <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
               {t("close")}
             </Button>
