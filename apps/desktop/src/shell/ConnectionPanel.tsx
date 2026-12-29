@@ -78,8 +78,8 @@ export function ConnectionPanel(): ReactElement {
   const linking = usePending("link");
   const busy = panel.main.action === "cancel" ? cancelling : panel.main.action === "retry-link" ? linking : pending;
 
-  // One more action fits beside the main one. Two names of exits leave no room for it.
-  const below = panel.others.length > 1 || (panel.kind === "change" && panel.others.length > 0);
+  // One more action fits beside the main one. Two names of exits or the long word for "continue" leave no room for it.
+  const below = panel.others.length > 1 || ((panel.kind === "change" || panel.kind === "paused") && panel.others.length > 0);
   const other = (action: ActionId): ReactElement => (
     <Button key={action} variant="quiet" className="panel__other" disabled={pending} onClick={() => void perform(app, action, panel)}>
       {action === "enable-filters" ? t("localFilters") : actionLabel(action, lang)}
