@@ -581,7 +581,7 @@ def less_protection_is_not_kept(line):
 
 
 def the_last_network_is_forgotten(line):
-    """Devices at home are allowed. On the way to another network somebody asks for an exit that cannot be reached."""
+    """A device at home is allowed. On the way to another network somebody asks for an exit that cannot be reached."""
     listen = subprocess.Popen(["docker", "exec", ISP, "sh", "-c", f". /etc/lab/links; for l in $LAN $LAN2; do ip addr add {NAS}/32 dev $l; done; "
                                "echo $$ > /tmp/nas; while :; do nc -l -p 8445 </dev/null >/dev/null; done"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sh(EXITS[1], f"ip route add unreachable {NAS}")
@@ -600,11 +600,11 @@ def the_last_network_is_forgotten(line):
     try:
         plug_in("eth0")
         until("the device at home", reaches_nas, 10)
-        home = next(n["networkId"] for n in ask("networks.list")["items"] if n["current"])
-        add_profile("neighbours", lanAccess=True, preferredExitId=exit_id(1), allowedExitIds=[exit_id(1), exit_id(2)],
-                    autoConnect={"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [home], "onlyOnAcPower": False})
-        connect("neighbours")
+        connect(exit=1)
+        allow_nas()
+        home = own_rules()[0]["networkId"]
         until("the way to the device at home", reaches_nas, 15)
+        check(NAS in guard_rules(), "the guard does not name the device, so this proves nothing")
         sh(PC, "ip route add unreachable 203.0.113.2")
         programs.start()
         plug_in("eth1")
@@ -614,33 +614,34 @@ def the_last_network_is_forgotten(line):
         programs.join()
         check(asked, "nobody asked for the other exit, so this proves nothing")
         until("the connection", lambda: says() == "EXIT_ACTIVE", 120)
-        check("192.168.0.0/16" not in guard_rules() and not reaches_nas(), f"the devices of the other network can be reached: {guard_rules()[-600:]}")
+        check(NAS not in guard_rules() and not reaches_nas(), f"the device of the other network can be reached: {guard_rules()[-600:]}")
+        plug_in("eth0")
+        until("the way to the device at home again", reaches_nas, 90)
+        ask("until", "EXIT_ACTIVE")
         line.reset(1)
         traffic()
         line.no_leak()
-        plug_in("eth0")
-        until("the way to the device at home again", reaches_nas, 90)
     finally:
         over.set()
         if programs.ident:
             programs.join()
         sh(PC, "ip route del unreachable 203.0.113.2", ok=False)
+        for r in own_rules():
+            forget_nas(r["ruleId"])
         disconnect()
-        with contextlib.suppress(Refused):
-            ask("profiles.remove", {"profileId": "neighbours"})
         sh(ISP, f"kill $(cat /tmp/nas); killall nc; . /etc/lab/links; ip route del {AT_HOME}/32; for l in $LAN $LAN2; do ip addr del {NAS}/32 dev $l; done", ok=False)
         listen.wait(10)
         sh(EXITS[1], f"ip route del unreachable {NAS}", ok=False)
         sh(PC, "cd /etc/systemd/network; rm -rf 11-eth1.network *.network.d; networkctl reload; ip link set eth1 down; networkctl up eth0", ok=False)
         until("the usual network", lambda: "dev eth0" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
-    return f"asked {len(asked)} times for an exit without a way during the move, the devices of the other network stay out of reach"
+    return f"asked {len(asked)} times for an exit without a way during the move, the same address on the other network stays out of reach"
 
 
 def the_record_is_gone(line):
     """The file with what was changed is missing. Whoever disconnects gets the network back, and not only the word "off"."""
-    add_profile("own choice", failureMode="manual")
+    add_profile("own-choice", failureMode="manual")
     try:
-        for profile in ("strict", "own choice"):
+        for profile in ("strict", "own-choice"):
             connect(profile)
             sh(PC, "systemctl stop cavevpn-agent; test -s /var/lib/cavevpn/agent/journal; rm /var/lib/cavevpn/agent/journal; systemctl start cavevpn-agent")
             until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 20)
@@ -656,7 +657,7 @@ def the_record_is_gone(line):
             connect(profile)  # with a new record
             disconnect()
     finally:
-        ask("profiles.remove", {"profileId": "own choice"})
+        ask("profiles.remove", {"profileId": "own-choice"})
     return "the guard stays until the person decides, disconnecting leaves nothing behind and opens the network, connecting works again"
 
 
