@@ -454,7 +454,7 @@ class PretendedMac(macos.Mac):
 
     def picture(self, keep=None):
         usual = {p: ["as always"] for p in ("routes IPv6", "cards", "names", "network settings")}
-        return {**usual, "PF our anchor": ["rule"] if self.guard else [], "routes IPv4": ["default"] + (["0/1"] if self.on and self.live else [])}
+        return {**usual, "PF anchors": ["com.apple"] + ([macos.ANCHOR] if self.anchor else []), "PF our anchor": ["rule"] if self.guard else [], "routes IPv4": ["default"] + (["0/1"] if self.on and self.live else [])}
 
     def end_background(self, also_lasting=False):
         self.beside = []
@@ -565,6 +565,7 @@ class PretendedMac(macos.Mac):
             return 0, "Blocked"
         elif tool == "uninstall":
             self.installed = self.loaded = self.on = self.guard = False
+            self.guard = self.broken == "rules stay"
         elif tool == "pfctl" and macos.APPLES in cmd:
             if "-s" not in cmd:
                 self.asked = given or ""
@@ -670,6 +671,13 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"]), (1, "FAIL", "FAIL"))
         self.assertIn("silence has to show after 0.3 s, and it said [('EXIT_ACTIVE', 0.0)]", seen["exit_dies"]["text"])
         self.assertIn("without the card it may say EXIT_ACTIVE for 0.3 s", seen["network_moves"]["text"])
+
+    def test_the_empty_anchor_is_the_only_rest(self):
+        text = self.play()[1]["uninstall"]["text"]
+        self.assertTrue(text.endswith("the empty anchor com.apple/000.cavevpn stays in PF until the next start"), text)
+        code, seen = self.play("rules stay")
+        self.assertEqual((code, seen["uninstall"]["result"]), (1, "FAIL"))
+        self.assertIn("our anchor is still there and not empty, rules: block drop out quick all", seen["uninstall"]["text"])
 
     def test_a_failure_does_not_stop_the_rest(self):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""

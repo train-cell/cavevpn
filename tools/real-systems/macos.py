@@ -1076,6 +1076,25 @@ def install_again(m):
     return f"connected again {time.time() - began:.0f} s after the installer began, with the same profiles, 0 packets beside the tunnel; {n} lines are the same afterwards"
 
 
+def empty_anchor(m):
+    """The known rest. PF keeps the name of an anchor until the next start, also when nothing is in it. Gives that name, if it is there and empty."""
+    there = lambda: ANCHOR in m.sh("pfctl", "-v", "-s", "Anchors").stdout.split()  # noqa: E731
+    if not there():
+        return []
+    for part in ("rules", "nat", "dummynet", "Tables"):
+        inside = m.sh("pfctl", "-a", ANCHOR, "-s", part, ok=False).stdout.strip()
+        check(not inside, f"our anchor is still there and not empty, {part}: {inside}")
+    said = []
+    for way in (("-F", "all"), ("-F", "nat"), ("-F", "Tables"), ("-f", "/dev/null")):  # does one of them take the name away as well?
+        r = m.sh("pfctl", "-a", ANCHOR, *way, ok=False)
+        said.append(f"pfctl -a {ANCHOR} {' '.join(way)} [{r.returncode}]: {'still there' if there() else 'gone'}")
+        if said[-1].endswith("gone"):
+            break
+    said.append(f"{SWITCH} is {m.sh('sysctl', '-n', SWITCH, ok=False).stdout.strip()}")
+    m.report.keep("empty-anchor.txt", "\n".join([*said, "", m.stacks()]))
+    return [ANCHOR] if there() else []
+
+
 @phase("After removal: is anything of Cave VPN left?", 150, ("install",))
 def uninstall(m):
     before = m.usual if hasattr(m, "usual") else m.picture()
@@ -1084,10 +1103,12 @@ def uninstall(m):
     r = m.sh(f"{HOME}/bin/uninstall", "--with-data", ok=False, timeout=100)
     m.report.keep("uninstall.txt", r.stdout + r.stderr)
     check(r.returncode == 0, f"it ends with {r.returncode}: {(r.stdout + r.stderr)[-400:]}")
-    n = m.same_as(before)
+    rest = empty_anchor(m)
+    n = m.same_as({**before, "PF anchors": [*before["PF anchors"], *rest]})
     left = {k: v for k, v in pieces(m).items() if v}
     check(not left, f"left behind: {left}")
-    return f"no file, account, service, receipt or key is left, and {n} lines of system state are the same as before the first connection"
+    return (f"no file, account, service, receipt or key is left, and {n - len(rest)} lines of system state are the same as before the first connection"
+            + (f"; the empty anchor {ANCHOR} stays in PF until the next start" if rest else ""))
 
 
 def end(m):
