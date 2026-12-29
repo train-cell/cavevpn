@@ -226,5 +226,4 @@ func (c *Client) PutFilter(ctx context.Context, a FilterArgs) (f Filter, err err
 func (c *Client) Rules(ctx context.Context) (r RulesResult, err error) {
 	return r, c.call(ctx, OpRules, nil, &r)
 }
-func (c *Client) Repair(ctx context.Context) error    { return c.call(ctx, OpRepair, nil, nil) }
-func (c *Client) RemoveAll(ctx context.Context) error { return c.call(ctx, OpRemoveAll, nil, nil) }
+func (c *Client) Repair(ctx context.Context) error { return c.call(ctx, OpRepair, nil, nil) }

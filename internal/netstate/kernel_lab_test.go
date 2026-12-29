@@ -42,7 +42,7 @@ func TestKernelAcceptsRules(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			nft(t, v.Main(), "--check")
 			nft(t, v.Main())
-			nft(t, v.ClosedForAll())
+			nft(t, v.Pause().Main())
 			nft(t, v.Main())
 		})
 	}

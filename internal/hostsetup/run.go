@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
@@ -28,6 +29,34 @@ func Last() *netstate.Host {
 		return nil // the worst is that devices join again
 	}
 	return &h
+}
+
+// Current returns the setup in force, or nil when there is none.
+func Current() (*netstate.Host, error) { return current(gatewayhost.HostFile) }
+
+func current(file string) (*netstate.Host, error) {
+	h, err := gatewayhost.LoadHost(file)
+	if errors.Is(err, gatewayhost.ErrNotSetUp) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// stillCurrent refuses a plan that was made for another setup than the one in
+// force. It would bring back parts of what is gone, such as a wrong SSH port,
+// and the way back would lead there too.
+func stillCurrent(before *netstate.Host, file string) error {
+	now, err := current(file)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(now, before) {
+		return stop("changed-meanwhile", "")
+	}
+	return nil
 }
 
 // Pending is a setup that nobody confirmed yet.

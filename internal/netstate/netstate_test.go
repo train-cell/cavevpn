@@ -177,6 +177,33 @@ func TestMainRulesSeparateProfiles(t *testing.T) {
 	}
 }
 
+// Building the machine takes a moment. A reset would end every connection that
+// is open, so a pause drops without a word, and only a closed path answers.
+func TestAPauseIsSilent(t *testing.T) {
+	v := testView()
+	v.Closed = []int{1}
+	text := v.Pause().Main()
+	i := strings.Index(text, "meta mark @paused counter name drop_closed drop\n")
+	j := strings.Index(text, "meta mark @closed counter name drop_closed goto refuse\n")
+	if i < 0 || j < i {
+		t.Fatalf("the pause has to come first: %d, %d", i, j)
+	}
+	set := func(name string) string {
+		return regexp.MustCompile(`(?s)set ` + name + ` \{.*?\n  \}`).FindString(text)
+	}
+	for _, p := range v.Policy.InUse() {
+		if !strings.Contains(set("paused"), fmt.Sprintf("0x%08x", Mark(p.Slot))) {
+			t.Errorf("slot %d goes on", p.Slot)
+		}
+	}
+	if c := set("closed"); c == "" || strings.Contains(c, "0x") {
+		t.Errorf("somebody is told: %q", c)
+	}
+	if len(v.Closed) != 1 || len(v.Paused) != 0 {
+		t.Error("the view it came from has changed")
+	}
+}
+
 func TestWireGuardPortFacesTheRightWay(t *testing.T) {
 	v := testView()
 	if wg := chain(t, v.Main(), "wireguard"); !strings.Contains(wg, `iifname "lan0"`) || strings.Contains(wg, `"wan0"`) {

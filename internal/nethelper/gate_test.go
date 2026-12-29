@@ -567,7 +567,7 @@ func TestADamagedListOfWrongAddresses(t *testing.T) {
 		})
 	}
 	r := fresh(t)
-	r.Stop()
+	r.quiet()
 	r.must(r.RemoveExit("ex-1"))
 	for _, b := range append(damage, "[]") {
 		r.must(os.WriteFile(filepath.Join(r.dir, fileWrong), []byte(b), 0o600))
