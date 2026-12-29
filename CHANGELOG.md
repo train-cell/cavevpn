@@ -26,6 +26,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
 - A background service that owns the connection. It writes down every change before making it, so after a crash at any step it knows what to undo or go on with. It says "protected" only after it checked the tunnel, the routes, DNS and the guard, and goes back to "checking" when a check gets old.
+- `cavevpn status` says in the terminal what the window and the tray show at that moment.
 - `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
 - Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why blocked?" names the list and the rule without asking anybody.
 - Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
@@ -82,6 +83,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Full protection on a gateway no longer closes because one answer of the encrypted name service was late or lost. It asks again at once. When the name service is down for longer, open connections go on and only new names do not open. The path still closes when the exit itself does not answer.
+- The overview of a gateway says when the encrypted name service does not answer. Before, it said that everything is in order.
 - Linux: a change of the exit no longer stops for five seconds. The service threw away the handshake it had just begun with the new exit, and WireGuard asks again only after that time. In the lab, with an exit 40 ms away, it happened at the first or second change. Now every change took less than a quarter of a second there.
 - The tray no longer shows words that were written for the state before. A window that froze at that moment could have left "External exit active" next to the sign for a block.
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.

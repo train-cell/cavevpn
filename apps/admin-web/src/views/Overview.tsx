@@ -33,6 +33,7 @@ const text = {
   held: ["Σε αναμονή", "On hold"],
   unsure: ["Άγνωστο", "Unknown"],
   missing: ["Λείπει: {what}", "Missing: {what}"],
+  silent: ["Ο πάροχος ονομάτων δεν απαντά. Όσα είναι ανοιχτά συνεχίζουν, νέα ονόματα δεν ανοίγουν.", "The name service does not answer. What is open goes on, new names do not open."],
   noUse: ["Δεν ελέγχεται όσο δεν έχει συσκευές.", "Not checked while it has no devices."],
   heldTitle: ["Η ομάδα «{name}» περιμένει εσένα", "The group “{name}” is waiting for you"],
   heldWhy: [
@@ -102,6 +103,7 @@ function PathLine({ group, profile, on, exits }: { group: Group; profile: Profil
   const exit = exits?.exits.find((e) => e.id === profile?.exitId);
   const ip = exit?.seen?.v4 ?? exit?.seen?.v6;
   const missing = profile?.verdict?.missing ?? [];
+  const silent = gate === "open" && missing.length === 0 && profile?.verdict?.checks.some((c) => c.name === "upstream" && c.result.status === "fail");
   return (
     <li className={`path path--${mouth}`}>
       <div className="path__group">
@@ -125,7 +127,7 @@ function PathLine({ group, profile, on, exits }: { group: Group; profile: Profil
           </>
         )}
         <span className="cv-muted">{names.profile(group.profileId)}</span>
-        {gate === "unused" ? <span className="cv-muted">{say("noUse")}</span> : missing.length > 0 ? <span className="path__missing">{say("missing", { what: missing.map((m) => check(m as keyof typeof CHECKS)).join(", ") })}</span> : null}
+        {gate === "unused" ? <span className="cv-muted">{say("noUse")}</span> : missing.length > 0 ? <span className="path__missing">{say("missing", { what: missing.map((m) => check(m as keyof typeof CHECKS)).join(", ") })}</span> : silent ? <span className="path__missing">{say("silent")}</span> : null}
       </div>
     </li>
   );

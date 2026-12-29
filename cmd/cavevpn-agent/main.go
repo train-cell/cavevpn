@@ -158,12 +158,13 @@ func untilSignal(f func(ctx context.Context, ready func()) error, ready func()) 
 const consoleUsage = `cavevpn shows what Cave VPN did to this computer and undoes it.
 It works without the app and without the Internet.
 
+  cavevpn status     say what the service does right now, in the words of the app
   cavevpn doctor     show what is in place. Changes nothing.
   cavevpn recover    undo it and open the network. Asks first.
   cavevpn version    print the version
 
   --lang el|en       language (otherwise that of the system)
-  --json             doctor: print a report for programs
+  --json             status, doctor: print it for programs
   --yes              recover: do not ask
 `
 
@@ -180,7 +181,7 @@ func console(args []string, in io.Reader, out io.Writer) int {
 			asJSON = true
 		case a == "--yes":
 			yes = true
-		case cmd == "" && (a == "doctor" || a == "recover" || a == "version"):
+		case cmd == "" && (a == "status" || a == "doctor" || a == "recover" || a == "version"):
 			cmd = a
 		default:
 			fmt.Fprint(out, consoleUsage)
@@ -191,7 +192,7 @@ func console(args []string, in io.Reader, out io.Writer) int {
 		fmt.Fprintln(out, version)
 		return rescue.Fine
 	}
-	if cmd == "" || asJSON && cmd != "doctor" || yes && cmd != "recover" {
+	if cmd == "" || asJSON && cmd != "doctor" && cmd != "status" || yes && cmd != "recover" {
 		fmt.Fprint(out, consoleUsage)
 		return rescue.Usage
 	}
@@ -218,7 +219,10 @@ func console(args []string, in io.Reader, out io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if cmd == "doctor" {
+	switch cmd {
+	case "status":
+		return r.Status(ctx)
+	case "doctor":
 		return r.Doctor(ctx)
 	}
 	return r.Recover(ctx)

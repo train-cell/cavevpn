@@ -10,6 +10,8 @@
   "homeLocationId": null,
   "resolverId": null,
   "exitIpVerifierUrl": null,
+  "localModelUrl": null,
+  "localModelName": null,
   "onboardingDone": false,
   "notifications": true
 }

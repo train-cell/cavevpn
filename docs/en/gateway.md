@@ -99,6 +99,8 @@ A **path** says where a group goes out and what is filtered. In the panel you gi
 
 **Full protection** adds every filter without exceptions, and closes the path when any part of it is missing.
 
+A name service that does not answer is not such a part. Nobody else is asked and nothing takes another way, so what you were promised still holds: a film goes on, only new names do not open, and the overview says it. The path closes when nothing comes out of the tunnel to the exit either. While a device uses the path, that takes about half a minute. An exit from a WireGuard file without a name service proves itself more slowly, so there the path may close for some seconds first.
+
 To add your own exit server:
 
 ```bash

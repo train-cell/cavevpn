@@ -57,7 +57,7 @@ var other = regexp.MustCompile(`^(OFF|LOCAL_FILTERS?|PAUSED|RECOVERING|DISCONNEC
 // Every code that a part of the agent can send has a text.
 func TestNoCodeWithoutText(t *testing.T) {
 	code, n := regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)"`), 0
-	for _, dir := range []string{"engine", "engine/rescue", "engine/daemon", "filters", "exits", "wgconf", "resolver", "verify", "secrets", "invite", "netstate",
+	for _, dir := range []string{"advice", "engine", "engine/rescue", "engine/daemon", "filters", "exits", "wgconf", "resolver", "verify", "secrets", "invite", "netstate",
 		"gatewayclient", "telemetry", "updates", "platform", "platform/linux", "platform/darwin", "platform/windows", "../cmd/cavevpn-agent"} {
 		files, _ := filepath.Glob("../" + dir + "/*.go")
 		if len(files) == 0 {
