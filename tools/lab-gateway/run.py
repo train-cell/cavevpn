@@ -780,6 +780,20 @@ def silent_provider(w: World) -> None:
         seen = c.sees()
         check(seen == EXIT4, f"a new connection to an address leaves through the exit: {seen}")
 
+        # An exit of somebody else may run no name service, and nobody may be
+        # downloading. Then only WireGuard itself says that it is there.
+        calm(c.m)
+        lab.exit.run("nft 'add table inet quiet; add chain inet quiet c { type filter hook input priority -300; }; add rule inet quiet c iifname cavevpn0 udp dport 53 drop'")
+        shut = closed_during(45)
+        check(not shut, f"an exit that answers no question itself stays proven by WireGuard alone: closed at {shut}")
+        provider("CONT")
+        until(lambda: upstream() == "pass", "the provider answers again", 40)
+        provider("STOP")
+        shut = closed_during(60)
+        lasted = shut[-1][0] - shut[0][0] if shut else 0
+        check(lasted < 20 and look()["gate"] == "open", f"when the outage begins with such an exit, the path is closed for {lasted:.0f} s and then open again")
+        lab.exit.run("nft delete table inet quiet")
+
         lab.exit.run("ip link set core0 down")
         took = until(lambda: look()["gate"] == "closed", "without the provider and without the exit the path closes", 60)
         check("tunnel" in look()["verdict"]["missing"], f"when the exit goes as well, the path closes after {took:.0f} s and the panel names the tunnel")
@@ -792,7 +806,7 @@ def silent_provider(w: World) -> None:
         until(lambda: upstream() == "pass" and c.address("web.example") == WEB4, "names work again", 60)
     finally:
         lab.internet.run("kill -CONT $(cat /lab/dns.pid)", check=False)
-        lab.exit.run("ip link set core0 up; /lab/net.sh", check=False)
+        lab.exit.run("nft delete table inet quiet; ip link set core0 up; /lab/net.sh", check=False)
         calm(c.m)
 
 
@@ -1830,9 +1844,10 @@ def uninstall(w: World) -> None:
 
 
 def keep_logs(place: pathlib.Path, seconds: float) -> None:
-    """What the machines wrote down while a test failed. The lab is gone soon."""
+    """What the machines wrote down until a test failed. The lab is gone soon.
+    A service that has nothing to say is quiet for minutes, so all of it is kept."""
     for name in docker("ps", "--filter", f"name=^{PREFIX}", "--format", "{{.Names}}").stdout.decode().split():
-        r = docker("exec", name, "sh", "-c", f"journalctl -b --no-pager -o short-iso-precise --since -{int(seconds) + 5}s -u 'cavevpn*' 2>/dev/null | grep -v '^-- No entries'", check=False)
+        r = docker("exec", name, "sh", "-c", f"journalctl -b --no-pager -o short-iso-precise -n 5000 -u 'cavevpn*' 2>/dev/null | grep -v '^-- No entries' && date -d '-{int(seconds)} seconds' '+-- the test that failed began at %Y-%m-%dT%H:%M:%S%:z'", check=False)
         if r.stdout.strip():
             file = place.with_name(f"{place.name}-{name.removeprefix(PREFIX)}.log")
             file.write_bytes(r.stdout)
