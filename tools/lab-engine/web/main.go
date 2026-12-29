@@ -1,6 +1,8 @@
 // Command web plays services on the pretend Internet of the lab.
 //
 //	web doh ADDRESS CERT KEY ANSWER   DNS over HTTPS that gives every name one address
+//	web address ADDRESS CERT KEY FILE tells everybody their address. FILE holds an
+//	                                  IPv4 address to name in its place, or "silent"
 //	web video ADDRESS                 a film service that refuses everybody
 //	web portal ADDRESS                the sign-in page of a hotel. It prints the
 //	                                  address of everybody who signs in.
@@ -15,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -35,6 +38,8 @@ func run(args []string) error {
 			return err
 		}
 		return serve(args[1], doh(to)).ListenAndServeTLS(args[2], args[3])
+	case len(args) == 5 && args[0] == "address":
+		return serve(args[1], address(args[4])).ListenAndServeTLS(args[2], args[3])
 	case len(args) == 2 && args[0] == "video":
 		return serve(args[1], func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "This film is not available through a VPN.", http.StatusForbidden)
@@ -42,11 +47,27 @@ func run(args []string) error {
 	case len(args) == 2 && args[0] == "portal":
 		return serve(args[1], portal).ListenAndServe()
 	}
-	return errors.New("usage: web doh ADDRESS CERT KEY ANSWER | video ADDRESS | portal ADDRESS")
+	return errors.New("usage: web doh ADDRESS CERT KEY ANSWER | address ADDRESS CERT KEY FILE | video ADDRESS | portal ADDRESS")
 }
 
 func serve(address string, h http.HandlerFunc) *http.Server {
 	return &http.Server{Addr: address, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+}
+
+func address(file string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, _ := os.ReadFile(file)
+		from, err := netip.ParseAddrPort(r.RemoteAddr)
+		says := strings.TrimSpace(string(b))
+		switch {
+		case err != nil || says == "silent":
+			http.Error(w, "not now", http.StatusServiceUnavailable)
+		case says != "" && from.Addr().Unmap().Is4():
+			fmt.Fprintln(w, says)
+		default:
+			fmt.Fprintln(w, from.Addr().Unmap())
+		}
+	}
 }
 
 func doh(to netip.Addr) http.HandlerFunc {

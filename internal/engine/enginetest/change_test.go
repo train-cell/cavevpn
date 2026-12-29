@@ -138,8 +138,9 @@ const secondQuestion = 12 * time.Second
 
 // scene is a connection whose answers change.
 type scene struct {
-	w    *world
-	a, b *app // b only looks
+	w *world
+	a *app
+	b atomic.Pointer[app] // only looks, also from the goroutines of the agent
 
 	mu    sync.Mutex
 	since map[string]time.Time // questions whose last answer was wrong
@@ -213,10 +214,11 @@ func (s *scene) become(o outcome) {
 }
 
 func (s *scene) opened() {
-	if s.b == nil {
+	b := s.b.Load()
+	if b == nil {
 		return
 	}
-	if now := say(s.b.snap()); strings.HasPrefix(now, "BLOCKED") {
+	if now := say(b.snap()); strings.HasPrefix(now, "BLOCKED") {
 		s.complain("it says %s at the moment applications get through", now)
 	}
 }
@@ -226,12 +228,13 @@ func (s *scene) opened() {
 // at what an app was told last. Asking every time would take most of the time of
 // this test, so that is done now and then, and has to give the same.
 func (s *scene) watch(d time.Duration, strict bool) {
+	b := s.b.Load()
 	for i, end := 1, time.Now().Add(d); time.Now().Before(end); i++ {
 		time.Sleep(200 * time.Millisecond)
-		told := s.b.told()
+		told := b.told()
 		if i%20 == 0 {
-			now := say(s.b.snap())
-			if synctest.Wait(); now != told && s.b.told() == told {
+			now := say(b.snap())
+			if synctest.Wait(); now != told && b.told() == told {
 				s.complain("an app was told %s, and whoever asks reads %s", told, now)
 			}
 		}
@@ -246,7 +249,7 @@ func (s *scene) watch(d time.Duration, strict bool) {
 			}
 		}
 		s.mu.Unlock()
-		if strings.HasPrefix(told, "BLOCKED") && s.b.told() == told && s.w.os.now() == flow {
+		if strings.HasPrefix(told, "BLOCKED") && b.told() == told && s.w.os.now() == flow {
 			s.complain("it says %s while applications reach %q", told, flow)
 		}
 	}
@@ -274,7 +277,8 @@ func sceneOf(w *world, kind, policy string) *scene {
 	a.wantOp(a.connect("p2"), "ok", "")
 	b := w.app(ann)
 	b.watch(true)
-	s := &scene{w: w, a: a, b: b, since: map[string]time.Time{}, next: map[string]func(){}}
+	s := &scene{w: w, a: a, since: map[string]time.Time{}, next: map[string]func(){}}
+	s.b.Store(b)
 	w.mu.Lock()
 	w.told = s.hears
 	w.mu.Unlock()
@@ -338,11 +342,12 @@ func (s *scene) play(c change) []string {
 		w.os.move(platform.NetworkInfo{ID: fmt.Sprint("net-", s.n), Kind: "wifi"})
 	case "with a new agent":
 		s.watch(7*time.Second, strict)
-		s.b = nil
+		s.b.Store(nil)
 		w.crash()
 		a, b := w.app(ann), w.app(ann)
 		b.watch(true)
-		s.a, s.b = a, b
+		s.a = a
+		s.b.Store(b)
 	case "after a minute":
 		s.watch(time.Minute, strict)
 		s.become(c.second)
@@ -360,7 +365,7 @@ func (s *scene) play(c change) []string {
 	}
 	for end := time.Now().Add(patience); ; {
 		s.watch(time.Second, strict)
-		if now := say(s.b.snap()); now == "EXIT_ACTIVE" && w.os.now() != "closed" {
+		if now := say(s.b.Load().snap()); now == "EXIT_ACTIVE" && w.os.now() != "closed" {
 			break
 		} else if time.Now().After(end) {
 			s.complain("everything is right for %v, and it still says %s", patience, now)
