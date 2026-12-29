@@ -39,6 +39,18 @@ const (
 	DNSAccount = "_cavevpndns"
 
 	labelPrefix = "cavevpn:"
+
+	// joinFragments puts the pieces of a packet together before the rules look at
+	// it. A piece has no port, so a rule could neither recognise an answer nor
+	// refuse the start of a connection. PF takes no label here, so the beginning
+	// is what shows that the line is ours.
+	joinPrefix    = "scrub in on " + tunnelLink + " "
+	joinFragments = joinPrefix + "inet all fragment reassemble"
+
+	// remembers lets the answers of one connection in, and only on this link. An
+	// exit forgets a silent UDP conversation after two or three minutes, so
+	// nothing is gained by remembering it for longer here.
+	remembers = " keep state (if-bound, udp.multiple 180)"
 )
 
 var errAnchor = errors.New("the main ruleset does not evaluate our anchor")
@@ -46,13 +58,20 @@ var errAnchor = errors.New("the main ruleset does not evaluate our anchor")
 // renderPF writes the guard as PF rules.
 //
 // Three properties of PF shape the text. A packet that matches a state passes
-// without looking at any rule, so nothing here creates one. "user" is ignored
-// for every protocol except TCP and UDP, so a rule about a sender always names
-// one of the two. And the first "quick" match decides, like in the policy.
+// without looking at any rule, so nothing creates one except what goes into the
+// tunnel, where the answers could not be told apart otherwise. TCP says itself
+// whether a packet starts a connection. It gets no state, because one made in
+// the middle of a connection, after the rules changed, would lack the window
+// scale and stall it. "user" is ignored for every protocol except TCP and UDP,
+// so a rule about a sender always names one of the two. And the first "quick"
+// match decides, like in the policy.
 func renderPF(g policy.Guard, accounts map[policy.Account]uint32, now time.Time) (string, error) {
 	var b strings.Builder
 	line := func(name, format string, a ...any) {
 		fmt.Fprintf(&b, format+" label \"%s%s\"\n", append(a, labelPrefix, name)...)
+	}
+	if g.AnswersOnly {
+		b.WriteString(joinFragments + "\n") // PF wants these before the filter rules
 	}
 	// Loopback first: "every link except the tunnel" would include it below, and
 	// then the computer could not reach itself at its tunnel address.
@@ -78,9 +97,31 @@ func renderPF(g policy.Guard, accounts map[policy.Account]uint32, now time.Time)
 		line("loopback", "pass in quick on lo0 all no state")
 	}
 	for _, a := range g.Protect {
-		line(policy.CounterGuard, "block drop in quick on ! %s %s from any to %s", tunnelLink, inet(a), a)
+		line(policy.CounterArrival, "block drop in quick on ! %s %s from any to %s", tunnelLink, inet(a), a)
+	}
+	if g.AnswersOnly {
+		renderArrivals(line, g.Protect)
 	}
 	return b.String(), nil
+}
+
+// renderArrivals writes what DecideArrival says about the tunnel. The answers to
+// everything but TCP match a state and never get here. The same goes for virtual
+// machines, because translating their addresses always makes one.
+func renderArrivals(line func(string, string, ...any), own []netip.Addr) {
+	line(policy.CounterArrival, "block drop in quick on %s proto tcp from any to any flags S/SA", tunnelLink)
+	for _, a := range own {
+		line("answers", "pass in quick on %s %s proto tcp from any to %s no state", tunnelLink, inet(a), a)
+	}
+	// Without a state for TCP, PF cannot see whether an error is about an open
+	// connection. The kernel looks at that before it believes one.
+	for _, t := range policy.ErrorsV4 {
+		line("errors", "pass in quick on %s inet proto icmp from any to any icmp-type %d no state", tunnelLink, t)
+	}
+	for _, t := range policy.ErrorsV6 {
+		line("errors", "pass in quick on %s inet6 proto icmp6 from any to any icmp6-type %d no state", tunnelLink, t)
+	}
+	line(policy.CounterArrival, "block drop in quick on %s all", tunnelLink)
 }
 
 func renderRule(line func(string, string, ...any), r policy.Rule, accounts map[policy.Account]uint32) error {
@@ -119,8 +160,12 @@ func renderRule(line func(string, string, ...any), r policy.Rule, accounts map[p
 	}
 
 	protocols := []string{r.Protocol}
-	if r.Protocol == "" && (len(from) > 0 || r.RemotePort != 0 || r.LocalPort != 0) {
+	switch {
+	case r.Protocol != "":
+	case len(from) > 0 || r.RemotePort != 0 || r.LocalPort != 0:
 		protocols = []string{"udp", "tcp"}
+	case r.Accept && r.Link == policy.LinkTunnel:
+		protocols = []string{"tcp", ""} // the second one is for everything else
 	}
 	remotes := []netip.Prefix{{}}
 	if len(r.Remote) > 0 {
@@ -165,7 +210,10 @@ func renderRule(line func(string, string, ...any), r policy.Rule, accounts map[p
 					}
 					continue
 				}
-				if r.Accept {
+				switch {
+				case r.Accept && r.Link == policy.LinkTunnel && p != "tcp":
+					s += remembers
+				case r.Accept:
 					s += " no state"
 				}
 				line(label, "%s", s)
