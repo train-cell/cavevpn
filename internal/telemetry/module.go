@@ -38,6 +38,7 @@ type Module struct {
 	reading atomic.Bool
 	cancel  context.CancelFunc
 	done    chan struct{}
+	fresh   bool // only for run: a tunnel is new, so a reading is due now
 
 	mu       sync.Mutex
 	recorder *recorder
@@ -156,7 +157,14 @@ func (m *Module) Observe(event string, data any) {
 	case "connection.state":
 		if s, ok := asObject[contracts.Snapshot](data); ok {
 			now := m.now()
-			m.later(func() { m.locked(func() { m.recorder.observe(&s, now) }) })
+			m.later(func() {
+				fresh := false
+				m.locked(func() {
+					fresh = newTunnel(m.recorder.snapshot, &s)
+					m.recorder.observe(&s, now)
+				})
+				m.fresh = m.fresh || fresh
+			})
 		}
 	case "operation.progress":
 		if op, ok := asObject[contracts.Operation](data); ok && op.Result != "pending" {
@@ -171,6 +179,17 @@ func (m *Module) Observe(event string, data any) {
 	case "preferences.changed":
 		m.later(m.followHistory)
 	}
+}
+
+// newTunnel reports whether counters start over with this state.
+func newTunnel(old, s *contracts.Snapshot) bool {
+	exit := func(s *contracts.Snapshot) string {
+		if s.ActiveExitID == nil {
+			return ""
+		}
+		return *s.ActiveExitID
+	}
+	return active(s.State) && (old == nil || !active(old.State) || exit(old) != exit(s))
 }
 
 // ObserveProbe implements agentapi.Observer.
@@ -213,6 +232,9 @@ func (m *Module) run(ctx context.Context) {
 			return
 		case f := <-m.events:
 			m.safely(f)
+			if m.fresh {
+				m.fresh, next = false, -1 // what the next readings are compared with
+			}
 		case <-m.wake:
 			next = -1
 		case <-timer.C:

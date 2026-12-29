@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
 	"github.com/train-cell/cavevpn/internal/ipc"
@@ -63,6 +65,9 @@ func Run(ctx context.Context, c Config) error {
 			return err
 		}
 	}
+	if c.Engine.Managed, err = Managed(c.Engine.Dir); err != nil {
+		return err
+	}
 	e, err := engine.Open(c.Engine)
 	if err != nil {
 		return err
@@ -100,6 +105,52 @@ const usersFile = "users"
 // userID is a number on Linux and macOS and a security identifier on Windows.
 var userID = regexp.MustCompile(`^([0-9]{1,10}|S-1-[0-9-]{1,180})$`)
 
+const managedFile = "managed.json"
+
+// ErrManaged means that the profile of the administrator is there and cannot be
+// read. The agent does not start then: without it, people could go below a limit
+// that the administrator believes to be in place.
+var ErrManaged = errors.New("the managed profile cannot be read")
+
+// Managed is the profile of the administrator, or nil.
+func Managed(dir string) (*contracts.Profile, error) {
+	f, err := os.Open(filepath.Join(dir, managedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, ErrManaged
+	}
+	defer f.Close()
+	p, err := engine.ReadManaged(f)
+	if err != nil {
+		return nil, ErrManaged
+	}
+	return p, nil
+}
+
+// Manage puts the profile of the administrator in place. A file that does not
+// fit changes nothing. The agent reads it when it starts.
+func Manage(dir, file string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if _, err := engine.ReadManaged(bytes.NewReader(b)); err != nil {
+		return err
+	}
+	return put(dir, managedFile, b)
+}
+
+// Unmanage takes it away again.
+func Unmanage(dir string) error {
+	err := os.Remove(filepath.Join(dir, managedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // ErrUser means that a text is not the ID of a user.
 var ErrUser = errors.New("not a user ID")
 
@@ -136,14 +187,22 @@ func Allow(dir, id string) error {
 	if err != nil || slices.Contains(have, id) {
 		return err
 	}
-	f, err := os.CreateTemp(dir, usersFile)
+	return put(dir, usersFile, []byte(strings.Join(append(have, id), "\n")+"\n"))
+}
+
+// put writes a file in one step, so nobody ever reads half of it.
+func put(dir, name string, b []byte) error {
+	if err := Prepare(dir); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, name)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, err = f.WriteString(strings.Join(append(have, id), "\n") + "\n")
+	_, err = f.Write(b)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, usersFile))
+	return os.Rename(f.Name(), filepath.Join(dir, name))
 }

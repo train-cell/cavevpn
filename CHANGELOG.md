@@ -34,6 +34,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
 - Rules per network, exceptions for devices next to you that end by themselves, and changes that are taken back when you do not confirm them within 60 seconds.
+- The privacy page lists every call to the outside, with its reason, its time and how to stop it. A test compares the list with the code of the service.
+- An administrator can put a profile in place with `cavevpn-agent manage`. Everybody on the computer may use it, and nobody can save or connect one with less protection.
+- An explanation of the current state and a comparison of the exits that a profile accepts, written by fixed rules. If you run a language model on this computer yourself, it can add its own words beside them. This is off at first, the model gets no names or addresses, and its answer changes nothing.
 - Every reason and every missing requirement has a text in both languages that says what is wrong and what helps.
 - Disposable container lab for WireGuard, nftables and Unbound tests.
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.
@@ -97,6 +100,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - After "Disconnect" and after "Cancel" the window and the tray offer the exit that was used last again. With several exits and a profile that prefers none, the app asked for the exit before every connection. The app remembers it only while it runs, and drops it when the exit is gone or the profile does not allow it.
 - The help on casting advised opening the whole local network first. It now names the rule for one TV, and says that a TV usually fetches the video itself, outside the VPN of this computer. The movie help says what you can do when a service refuses VPN connections.
 - Gateway panel: when the gateway is updated while the panel is open and speaks a version that the panel does not know, the panel stops and says so. A change that was on its way then is no longer sent a second time by itself.
+- When an exit never answers, the app says so. It used to say that the connection was lost and comes back by itself, although there had never been one.
+- Deleting a profile, an exit or a rule also removes its name and addresses from the record of earlier changes and from every copy of the database. The same happens when an exception ends by itself.
+- The first seconds of traffic after connecting are counted when no window is open.
 - Linux: a change of the exit no longer stops for five seconds. The service threw away the handshake it had just begun with the new exit, and WireGuard asks again only after that time. In the lab, with an exit 40 ms away, it happened at the first or second change. Now every change took less than a quarter of a second there.
 - The tray no longer shows words that were written for the state before. A window that froze at that moment could have left "External exit active" next to the sign for a block.
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.

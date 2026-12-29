@@ -120,7 +120,7 @@ func (e *Engine) pick(p *storage.Profile, asked string) (string, *agentapi.Error
 
 // aim turns a request into a target, or says why it cannot work.
 func (e *Engine) aim(p *storage.Profile, asked string, skipIP bool) (target, *agentapi.Error) {
-	t := target{profile: p.Profile, skipIP: skipIP}
+	t, low := target{profile: p.Profile, skipIP: skipIP}, e.below(p.Profile, skipIP)
 	e.mu.Lock()
 	t.resolver = val(e.m.prefs.ResolverID)
 	url, frozen := val(e.m.prefs.ExitIPVerifierURL), e.m.frozen
@@ -130,6 +130,8 @@ func (e *Engine) aim(p *storage.Profile, asked string, skipIP bool) (target, *ag
 		return t, &agentapi.Error{Code: "RESTORE_CONFLICT", NextAction: "recovery.inspect"}
 	case e.jn() == nil:
 		return t, &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonJournal}, NextAction: "recovery.inspect"}
+	case low != "":
+		return t, tooLow(low)
 	case t.local() && t.resolver == "":
 		return t, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"dns-provider"}}, NextAction: "resolver.setUpstream"}
 	case t.needsIP() && url == "":
