@@ -666,8 +666,8 @@
         "el": "Φίλτρα χωρίς VPN, πάντα με τη φράση ότι το VPN είναι κλειστό."
       },
       "limit": {
-        "en": "Your address does not change and other traffic is not encrypted.",
-        "el": "Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται."
+        "en": "The packages for macOS and Windows do not contain the resolver yet. Your address does not change and other traffic is not encrypted.",
+        "el": "Τα πακέτα για macOS και Windows δεν έχουν ακόμη μέσα τον resolver. Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται."
       },
       "privacy": {
         "en": "No server of ours is needed.",

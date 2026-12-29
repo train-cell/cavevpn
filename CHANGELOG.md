@@ -36,7 +36,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A background service that owns the connection. It writes down every change before making it, so after a crash at any step it knows what to undo or go on with. It says "protected" only after it checked the tunnel, the routes, DNS and the guard, and goes back to "checking" when a check gets old.
 - `cavevpn status` says in the terminal what the window and the tray show at that moment.
 - `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
-- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why blocked?" names the list and the rule without asking anybody.
+- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why is it blocked?" names the list and the rule without asking anybody.
 - Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.

@@ -34,7 +34,7 @@ Cave VPN is for the place between. You bring the exit: a small server that you r
 | **One button** | Connect, disconnect or pause. The map and the list offer the same places, in English and Greek. |
 | **A block that holds** | On Linux, strict mode lets nothing out before the tunnel is up, when it drops, after a crash or while the computer starts. It is offered only [where a system can hold it](docs/adapter-conformance.md), which leaves out macOS. Two small gaps are known, and the [quick start](docs/en/quickstart.md#two-ways-to-be-protected) names them. |
 | **Proof instead of promises** | Tunnel, DNS, IPv6, address and block are checked one by one. A check that runs out stops being green by itself. |
-| **Filters on your computer** | Ads and trackers are stopped by name, also without a VPN. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
+| **Filters on your computer** | On Linux, ads and trackers are stopped by name, also without a VPN. The packages for macOS and Windows cannot do that yet. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
 | **A gateway at home, if you want one** | Groups for family, guests and TV, each with its own rules. A device joins with a key that never leaves it. |
 | **A way back** | A change to a running connection shows its effect first and is undone if you do not confirm it. `cavevpn recover` works without the app and without the Internet. |
 | **Nothing is sent to us** | There is no address it could go to. Measurements stay on your computer, and the history is off until you turn it on. |
