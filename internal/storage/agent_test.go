@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -278,6 +279,14 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 	if len(onDisk()) == 0 {
 		t.Fatal("the search does not find what is there")
 	}
+	for _, copy := range []string{path + ".backup", a.CopyBeforeUpdate()} {
+		if err := a.Backup(copy); err != nil {
+			t.Fatal(err)
+		}
+		if f := onDisk(); slices.Contains(f, filepath.Base(copy)) {
+			t.Errorf("the record is in a copy: %v", f)
+		}
+	}
 	if err := a.Update(context.Background(), func(tx *Tx) error { tx.ClearAudit(); return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -286,5 +295,9 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 	}
 	if f := onDisk(); len(f) > 0 {
 		t.Errorf("still in %v after deleting", f)
+	}
+	b := openAgent(t, path+".backup", AgentOptions{}) // the copy is a database of its own
+	if _, err := b.Load(context.Background()); err != nil {
+		t.Errorf("the copy cannot be used: %v", err)
 	}
 }

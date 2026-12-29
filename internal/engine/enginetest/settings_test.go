@@ -1,10 +1,14 @@
 package enginetest
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
+	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/resolver"
 )
@@ -659,4 +664,80 @@ func TestWhichResolverRuns(t *testing.T) {
 			}
 		}
 	})
+}
+
+// What a person removes is in no copy and in no remembered reply either.
+func TestRemovedThingsAreInNoFile(t *testing.T) {
+	const mark = "canary-5c02e7"
+	first := func(a *app, list string) any {
+		return a.ask(list, set{})["items"].([]any)[0].(map[string]any)["id"]
+	}
+	for name, c := range map[string]struct{ add, remove func(a *app) }{
+		"an exit": {
+			func(a *app) { a.addExit(mark, "203.0.113.2:51820") },
+			func(a *app) {
+				for _, x := range a.ask("exits.list", set{})["items"].([]any) {
+					if x := x.(map[string]any); x["label"] == mark {
+						a.ask("exits.remove", set{"exitId": x["exitId"]})
+					}
+				}
+			}},
+		"a name of one's own": {
+			func(a *app) {
+				a.ask("personalRules.add", set{"domain": mark + ".example", "includeSubdomains": true})
+			},
+			func(a *app) { a.ask("personalRules.remove", set{"id": first(a, "personalRules.list")}) }},
+		"an exception": {
+			func(a *app) {
+				a.ask("exceptions.add", set{"domain": mark + ".example", "includeSubdomains": true, "categories": []string{"ads"}, "minutes": 60})
+			},
+			func(a *app) { a.ask("exceptions.remove", set{"id": first(a, "exceptions.list")}) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				found := func() (files []string) {
+					_ = filepath.WalkDir(w.dir, func(path string, d fs.DirEntry, err error) error {
+						if err != nil || d.IsDir() {
+							return nil
+						}
+						if b, _ := os.ReadFile(path); bytes.Contains(b, []byte(mark)) {
+							files = append(files, filepath.Base(path))
+						}
+						return nil
+					})
+					return files
+				}
+				a := w.filtering()
+				c.add(a)
+				w.stop()
+				// The copy of the day and the one from before an update are made while
+				// it is still there.
+				if err := os.Remove(w.file(engine.BackupFile)); err != nil {
+					t.Fatal(err)
+				}
+				b, err := os.ReadFile(w.file(engine.DatabaseFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				before := w.file(engine.DatabaseFile) + ".before-update"
+				if err := os.WriteFile(before, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				w.start()
+				a = w.app(ann)
+				time.Sleep(time.Second) // the copy is made after the connection is back
+				if f := found(); !slices.Contains(f, engine.BackupFile) || !slices.Contains(f, filepath.Base(before)) {
+					t.Fatalf("only in %v, so this proves nothing", f)
+				}
+				c.remove(a)
+				synctest.Wait()
+				if f := found(); len(f) != 0 {
+					t.Errorf("still in %v", f)
+				}
+				if _, err := os.Stat(w.file(engine.BackupFile)); err != nil {
+					t.Error("there is no copy to go back to")
+				}
+			})
+		})
+	}
 }
