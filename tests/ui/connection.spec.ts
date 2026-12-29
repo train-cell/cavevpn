@@ -335,11 +335,20 @@ test("a pause is offered only while there is something to pause", async ({ cave 
 });
 
 test("a tunnel that works without a proven guard says both, and what helps", async ({ cave }) => {
-  await cave.open({ scene: "unproven", lang: "en" });
-  await expect(cave.status).toContainText("The tunnel works. It is not proven that nothing leaves beside it.");
-  await expect(cave.fact("exit")).toContainText("Φρανκφούρτη 1");
-  await expect(cave.panel).toContainText("Some connections of macOS that are older than Cave VPN go around the protection. Restart the computer once.");
-  await expect(cave.panel.getByRole("button", { name: "Disconnect" })).toBeVisible();
+  for (const [lang, title, both, what, helps, off, again] of [
+    ["en", "Limited protection", "The tunnel works. It is not proven that nothing leaves beside it.", "Some connections of macOS that are older than Cave VPN go around the protection.", "Restart the computer once.", "Disconnect", "Try again"],
+    ["el", "Περιορισμένη προστασία", "Η σήραγγα λειτουργεί. Δεν αποδείχθηκε ότι δεν βγαίνει τίποτα δίπλα της.", "Κάποιες συνδέσεις του macOS, παλιότερες από το Cave VPN, περνούν δίπλα από την προστασία.", "Κάνε μία επανεκκίνηση του υπολογιστή.", "Αποσύνδεση", "Δοκιμή ξανά"],
+  ] as const) {
+    await cave.open({ scene: "unproven", lang });
+    await expect(cave.status).toContainText(title);
+    await expect(cave.status).toContainText(both);
+    await expect(cave.fact("exit")).toContainText("Φρανκφούρτη 1");
+    await expect(cave.fact("exit")).toHaveAttribute("data-tone", "warn");
+    await expect(cave.panel).toContainText(`${what} ${helps}`);
+    // The connection is there, so nothing asks to make it again.
+    await expect(cave.main).toHaveText(off);
+    await expect(cave.panel.getByRole("button", { name: again })).toHaveCount(0);
+  }
 });
 
 test("going on without the check of the IP is offered only after the address service was silent", async ({ cave }) => {
