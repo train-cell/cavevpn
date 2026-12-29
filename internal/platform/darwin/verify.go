@@ -99,9 +99,15 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 	return finding("pass", "")
 }
 
+// waitHandshake asks again and again, because the tunnel tells nobody when it is
+// there. An exit that works answers within one trip, so the first questions are
+// close together. After that each pause is a quarter of the time so far. With a dead
+// exit the checks follow each other for more than a minute, and asking every 5
+// milliseconds all that time woke the computer about 600 times a second.
 func waitHandshake(ctx context.Context, w wire) platform.Finding {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	began := time.Now()
 	const fresh = 3 * time.Minute // older keys are no longer accepted
 	for {
 		s, err := w.stats()
@@ -111,7 +117,7 @@ func waitHandshake(ctx context.Context, w wire) platform.Finding {
 		select {
 		case <-ctx.Done():
 			return finding("fail", reasonNoHandshake)
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(min(max(time.Since(began)/4, 5*time.Millisecond), 200*time.Millisecond)):
 		}
 	}
 }

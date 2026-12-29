@@ -221,6 +221,42 @@ func (w *fakeWire) close() error {
 	return nil
 }
 
+// lateWire has no handshake until a moment, and counts who asks.
+type lateWire struct {
+	fakeWire
+	from  time.Time
+	asked int
+}
+
+func (w *lateWire) stats() (wireStats, error) {
+	w.asked++
+	if time.Now().Before(w.from) {
+		return wireStats{}, nil
+	}
+	return wireStats{handshake: w.from}, nil
+}
+
+func TestWaitingForAnExitIsQuiet(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	dead := &lateWire{from: time.Now().Add(time.Hour)}
+	if f := waitHandshake(ctx, dead); f.ReasonCode != reasonNoHandshake {
+		t.Errorf("%+v", f)
+	}
+	if dead.asked > 40 { // every 5 milliseconds would be 400
+		t.Errorf("asked %d times in 2 seconds", dead.asked)
+	}
+	for _, after := range []time.Duration{0, 30 * time.Millisecond, 400 * time.Millisecond} {
+		began := time.Now()
+		if f := waitHandshake(context.Background(), &lateWire{from: began.Add(after)}); f.Status != "pass" {
+			t.Errorf("%v: %+v", after, f)
+		}
+		if late := time.Since(began) - after; late > after/4+150*time.Millisecond { // the rest is for a busy computer
+			t.Errorf("a handshake after %v was seen %v later", after, late)
+		}
+	}
+}
+
 type journal map[string]platform.Resource
 
 func (j journal) Intend(r platform.Resource) error   { j[r.ID] = r; return nil }
