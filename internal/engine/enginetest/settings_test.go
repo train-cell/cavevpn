@@ -1,0 +1,611 @@
+package enginetest
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/dns"
+	"github.com/train-cell/cavevpn/internal/filters"
+	"github.com/train-cell/cavevpn/internal/resolver"
+)
+
+func TestStrangersAreTurnedAway(t *testing.T) {
+	in(t, func(w *world) {
+		w.start()
+		a := w.app("4242")
+		_, err := a.c.Do(context.Background(), contracts.Envelope{Command: "core.snapshot"})
+		if err == nil {
+			t.Error("a stranger got an answer")
+		}
+		if a := w.app("0"); a.snap().State != "OFF" {
+			t.Error("the administrator got no answer")
+		}
+	})
+}
+
+func TestPeopleSeeOnlyWhatIsTheirs(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		b := w.app(bob)
+		for _, l := range []string{"exits.list", "profiles.list"} {
+			if n := len(b.ask(l, set{})["items"].([]any)); n != 0 {
+				t.Errorf("%s shows %d things of somebody else", l, n)
+			}
+		}
+		b.refused("connection.connect", set{"profileId": "p1"}, "NOT_FOUND")
+		b.refused("exits.remove", set{"exitId": x}, "NOT_FOUND")
+		b.refused("exits.save", set{"replaceExitId": x, "label": "mine", "locationId": nil, "locationKind": "unknown", "costNote": nil}, "NOT_FOUND")
+		b.refused("profiles.save", set{"profile": profile("p1", set{"revision": 1})}, "NOT_FOUND")
+		b.refused("profiles.save", set{"profile": profile("p9", set{"allowedExitIds": []string{x}})}, "NOT_FOUND")
+		// A file somebody else opened.
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": wg(berlin, "")})
+		b.refused("exits.save", set{"handle": d["handle"], "label": "x", "locationId": nil, "locationKind": "unknown", "costNote": nil}, "NOT_FOUND")
+	})
+}
+
+func TestSameKeySameAnswer(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		base := a.snap().Revision
+		fav := set{"exitId": x, "favorite": true}
+		one := a.send("favorites.set", fav, "the-same-key-1", &base)
+		two := a.send("favorites.set", fav, "the-same-key-1", &base)
+		if one.Error != nil || string(one.Result) != string(two.Result) || a.snap().Revision != base+1 {
+			t.Errorf("%s and %s, revision %d", one.Result, two.Result, a.snap().Revision)
+		}
+		if f := a.send("favorites.set", set{"exitId": x, "favorite": false}, "the-same-key-1", &base); f.Error == nil || f.Error.ReasonCode != "CONFLICT" {
+			t.Errorf("another request with the same key: %+v", f)
+		}
+		w.restart()
+		a = w.app(ann)
+		if f := a.send("favorites.set", fav, "the-same-key-1", &base); string(f.Result) != string(one.Result) || a.snap().Revision != base+1 {
+			t.Errorf("after a restart: %+v", f)
+		}
+		// Somebody else may use the same key for something else.
+		b := w.app(bob)
+		now := b.snap().Revision
+		if f := b.send("preferences.patch", set{"theme": "dark"}, "the-same-key-1", &now); f.Error != nil {
+			t.Errorf("%+v", f.Error)
+		}
+		if f := a.send("favorites.set", fav, "another-key-12", &base); f.Error == nil || f.Error.ReasonCode != "STALE_REVISION" {
+			t.Errorf("an old picture was accepted: %+v", f)
+		}
+	})
+}
+
+// The answer to a request gets lost. Asking again does not do it twice.
+func TestLostAnswer(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		base := a.snap().Revision
+		ctx, cancel := context.WithCancel(context.Background())
+		b, _ := json.Marshal(set{"profileId": "p1"})
+		w.os.hook(func(context.Context, string) error { cancel(); return nil })
+		_, _ = a.c.Do(ctx, contracts.Envelope{Command: "connection.connect", Payload: b, IdempotencyKey: "lost-answer-1", ExpectedRevision: &base})
+		a.c.Close()
+		a = w.app(ann)
+		f := a.send("connection.connect", set{"profileId": "p1"}, "lost-answer-1", &base)
+		if f.Error != nil {
+			t.Fatalf("%+v", f.Error)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(f.Result, &m)
+		a.wantOp(a.op(m), "ok", "")
+		if n := w.os.count("Prepare"); n != 1 {
+			t.Errorf("%d attempts", n)
+		}
+	})
+}
+
+// A slow answer does not keep the app waiting, and the same key finds it later.
+func TestSlowSystem(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		w.os.hook(func(context.Context, string) error { time.Sleep(3 * time.Second); return nil })
+		begin := time.Now()
+		a.refused("recovery.inspect", set{}, "TIMEOUT")
+		if took := time.Since(begin); took >= 2*time.Second {
+			t.Errorf("it took %v", took)
+		}
+		if s := a.snap(); s.State != "OFF" {
+			t.Errorf("state %s", s.State)
+		}
+	})
+}
+
+func TestFullDisk(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		a = w.limitDisk()
+		a.until("EXIT_ACTIVE")
+		// Fill it with rules until nothing more fits.
+		for i := 0; ; i++ {
+			f := a.try("personalRules.add", set{"domain": strings.Repeat("a", 50) + "." + strings.Repeat("b", 50) + "." + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676)) + ".example", "includeSubdomains": true})
+			if f.Error != nil {
+				if f.Error.ReasonCode != "STORAGE_FULL" {
+					t.Fatalf("%+v", f.Error)
+				}
+				break
+			}
+			if i > 3000 {
+				t.Fatal("the disk does not get full")
+			}
+		}
+		for on := true; a.try("favorites.set", set{"exitId": x, "favorite": on}).Error == nil; on = !on {
+		}
+		rev := a.snap().Revision
+		a.refused("favorites.set", set{"exitId": x, "favorite": true}, "STORAGE_FULL")
+		if s := a.snap(); s.State != "EXIT_ACTIVE" || s.Revision != rev {
+			t.Errorf("%s at revision %d", s.State, s.Revision)
+		}
+		if st := a.ask("service.status", set{})["service"].(map[string]any); st["storage"] != "full" {
+			t.Errorf("status %v", st)
+		}
+		// Getting the network back works all the same.
+		a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+		a.until("OFF")
+		if w.os.now() != "open" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+	})
+}
+
+func TestLockedSecretStore(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": wg(berlin, "")})
+		n := w.secrets.len()
+		w.secrets.mu.Lock()
+		w.secrets.state = "locked"
+		w.secrets.mu.Unlock()
+		save := set{"handle": d["handle"], "label": "Berlin", "locationId": nil, "locationKind": "unknown", "costNote": nil}
+		a.refused("exits.save", save, "PERMISSION_DENIED", "SECRET_STORE_LOCKED")
+		a.refused("exits.deviceKey", set{}, "PERMISSION_DENIED")
+		a.wantOp(a.connect("p1"), "error", "SECRET_STORE_LOCKED")
+		a.until("OFF SECRET_STORE_LOCKED")
+		if w.secrets.len() != n || w.os.count("Prepare") != 0 {
+			t.Error("something happened without the store")
+		}
+		w.secrets.mu.Lock()
+		w.secrets.state = "ready"
+		w.secrets.mu.Unlock()
+		a.ask("exits.save", save) // the file is still there
+		a.wantOp(a.connect("p1"), "ok", "")
+	})
+}
+
+func TestImportLeavesNoSecretsBehind(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		file := wg("vpn.secret-host.example:51820", "")
+		private := strings.Fields(strings.SplitAfter(file, "PrivateKey = ")[1])[0]
+		raw, _ := base64.StdEncoding.DecodeString(private)
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": file})
+		b, _ := json.Marshal(d)
+		for _, s := range []string{private, "secret-host"} {
+			if strings.Contains(string(b), s) {
+				t.Errorf("the draft shows %s", s)
+			}
+		}
+		save := set{"handle": d["handle"], "label": "Two", "locationId": nil, "locationKind": "unknown", "costNote": nil}
+		x := a.ask("exits.save", save)
+		a.refused("exits.save", save, "NOT_FOUND", "DRAFT_EXPIRED") // it works once
+		w.nowhere(private, string(raw), "secret-host", athens)
+
+		// The process ended between storing the key and storing the exit.
+		orphan, err := w.secrets.Put(context.Background(), "exit", append([]byte("CVE1x"), "left over"...))
+		foreign, _ := w.secrets.Put(context.Background(), "gateway", []byte("not ours"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.restart()
+		a = w.app(ann)
+		a.until("OFF")
+		time.Sleep(time.Second)
+		if _, err := w.secrets.Get(context.Background(), orphan); err == nil {
+			t.Error("the orphan is still there")
+		}
+		if _, err := w.secrets.Get(context.Background(), foreign); err != nil {
+			t.Error("a secret of a module was deleted")
+		}
+		n := w.secrets.len()
+		if r := a.ask("exits.remove", set{"exitId": x["exitId"], "dryRun": true}); r["removed"] != false || w.secrets.len() != n {
+			t.Errorf("%v", r)
+		}
+		a.ask("exits.remove", set{"exitId": x["exitId"]})
+		if w.secrets.len() != n-1 {
+			t.Error("the key of a removed exit is still there")
+		}
+	})
+}
+
+func TestDraftsExpire(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": wg(berlin, "")})
+		time.Sleep(11 * time.Minute)
+		a.refused("exits.save", set{"handle": d["handle"], "label": "x", "locationId": nil, "locationKind": "unknown", "costNote": nil}, "NOT_FOUND", "DRAFT_EXPIRED")
+	})
+}
+
+func TestBadFiles(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		n, rev := w.secrets.len(), a.snap().Revision
+		for name, file := range map[string]string{
+			"hook": strings.Replace(wg(berlin, ""), "[Peer]", "PostUp = touch /tmp/x\n[Peer]", 1), "cut": wg(berlin, "")[:60], "empty": "", "words": "hello there",
+		} {
+			d := a.ask("exits.inspect", set{"format": "wireguard", "content": file + " "})
+			if len(d["problems"].([]any)) == 0 {
+				t.Errorf("%s: no problem found", name)
+			}
+			a.refused("exits.save", set{"handle": d["handle"], "label": "x", "locationId": nil, "locationKind": "unknown", "costNote": nil}, "NOT_FOUND")
+		}
+		if w.secrets.len() != n || a.snap().Revision != rev {
+			t.Error("a bad file left something")
+		}
+	})
+}
+
+func TestNamesOfExits(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		y := a.addExit("Athens", berlin)
+		labels := map[string]string{}
+		for _, i := range a.ask("exits.list", set{})["items"].([]any) {
+			m := i.(map[string]any)
+			labels[m["exitId"].(string)] = m["label"].(string)
+		}
+		if labels[x] != "Athens" || labels[y] == "Athens" || !strings.HasPrefix(labels[y], "Athens") {
+			t.Errorf("labels %v", labels)
+		}
+		a.wantOp(a.op(a.ask("connection.connect", set{"profileId": "p1", "exitId": y})), "ok", "")
+		if a.snap(); *a.snap().ActiveExitID != y {
+			t.Error("the wrong one of two with a similar name")
+		}
+		// An exit that somebody deleted in another window.
+		a.op(a.ask("connection.disconnect", set{}))
+		old := a.snap().Revision
+		w.app(ann).ask("exits.remove", set{"exitId": y})
+		a.rev = &old
+		a.refused("connection.connect", set{"profileId": "p1", "exitId": y}, "STALE_REVISION")
+		a.rev = nil
+		a.refused("connection.connect", set{"profileId": "p1", "exitId": y}, "NOT_FOUND")
+	})
+}
+
+func TestNoSilentReplacementOfAnExit(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		d := a.ask("exits.inspect", set{"format": "wireguard", "content": strings.Replace(wg(berlin, ""), "DNS = 10.7.0.1\n", "", 1)})
+		y := a.ask("exits.save", set{"handle": d["handle"], "label": "No names", "locationId": nil, "locationKind": "unknown", "costNote": nil})["exitId"].(string)
+		a.addProfile("p2", set{"preferredExitId": y})
+		a.refused("connection.connect", set{"profileId": "p2"}, "NO_SAFE_EXIT", "no-dns")
+		a.addProfile("p3", set{"allowedExitIds": []string{y}})
+		a.refused("connection.connect", set{"profileId": "p3"}, "NO_SAFE_EXIT", "no-dns")
+	})
+}
+
+func TestProfilesThatContradictThemselves(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		for rule, change := range map[string]set{
+			"STRICT_NEEDS_TUNNEL":        {"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter", "failureMode": "strict"},
+			"DNS_DOES_NOT_FIT_ROUTE":     {"dnsPolicy": "gateway"},
+			"GATEWAY_MISSING":            {"routingMode": "HOME_GATEWAY", "dnsPolicy": "gateway"},
+			"COMBINED_IS_STRICT":         {"preset": "combined", "dnsPolicy": "local-filter"},
+			"COMBINED_HAS_NO_LAN":        {"preset": "combined", "failureMode": "strict", "lanAccess": true, "dnsPolicy": "local-filter"},
+			"GATEWAY_DOES_NOT_FIT_ROUTE": {"gatewayId": "g1"},
+		} {
+			a.refused("profiles.save", set{"profile": profile("bad", change)}, "PROFILE_UNSUPPORTED", rule)
+		}
+		a.refused("profiles.save", set{"profile": profile("p1", nil)}, "STALE_REVISION")
+		a.refused("profiles.save", set{"profile": profile("p7", set{"managed": true})}, "POLICY_MANAGED")
+		a.connect("p1")
+		a.refused("profiles.save", set{"profile": profile("p1", set{"revision": 1, "lanAccess": true})}, "CONFLICT", "PROFILE_IN_USE")
+		a.ask("profiles.save", set{"profile": profile("p1", set{"revision": 1, "displayName": "New name"})})
+		c := a.ask("profiles.clone", set{"profileId": "p1", "displayName": "Copy"})
+		a.ask("profiles.save", set{"profile": profile(c["profileId"].(string), set{"revision": 1, "preferredExitId": x})})
+		if u := a.ask("exits.list", set{})["items"].([]any)[0].(map[string]any)["usedByProfileIds"].([]any); len(u) != 1 {
+			t.Errorf("used by %v", u)
+		}
+		a.ask("profiles.remove", set{"profileId": c["profileId"]})
+	})
+}
+
+func TestPages(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		for i := range 6 {
+			a.addProfile("q"+string(rune('0'+i)), nil)
+		}
+		var got []string
+		var cursor any
+		for range 10 {
+			r := a.ask("profiles.list", set{"cursor": cursor, "limit": 3})
+			for _, p := range r["items"].([]any) {
+				got = append(got, p.(map[string]any)["profileId"].(string))
+			}
+			if cursor = r["nextCursor"]; cursor == nil {
+				break
+			}
+		}
+		if len(got) != 7 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 7 {
+			t.Errorf("pages %v", got)
+		}
+	})
+}
+
+// filtering is a running agent that answers names itself.
+func (w *world) filtering() *app {
+	w.t.Helper()
+	a, _ := w.ready(set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"})
+	a.refused("connection.connect", set{"profileId": "p1"}, "PROFILE_UNSUPPORTED", "dns-provider")
+	a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+	a.wantOp(a.connect("p1"), "ok", "")
+	s := a.until("LOCAL_FILTERS")
+	if !slices.Equal(s.FiltersActive, []string{"trackers", "ads"}) && !slices.Equal(slices.Sorted(slices.Values(s.FiltersActive)), []string{"ads", "trackers"}) {
+		w.t.Errorf("active filters %v", s.FiltersActive)
+	}
+	return a
+}
+
+func TestLocalFilters(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		if !w.dns.blocks("doubleclick.net") || w.dns.blocks("example.org") {
+			t.Error("the lists are not in use")
+		}
+		// Local filters are not a VPN and never claim to stop traffic.
+		if w.os.now() != "open" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		r := a.ask("filters.list", set{})
+		for _, c := range r["categories"].([]any) {
+			m := c.(map[string]any)
+			if on := m["category"] == "ads" || m["category"] == "trackers" || m["category"] == "personal"; m["enabled"] != on {
+				t.Errorf("category %v", m)
+			}
+		}
+		if r["answeredBy"] != "local" || len(r["providers"].([]any)) != 3 {
+			t.Errorf("%v", r)
+		}
+		a.refused("filters.setCategory", set{"category": "malware", "enabled": true}, "CONFLICT", "LIST_NEEDED")
+		if c := a.ask("filters.setCategory", set{"category": "ads", "enabled": false}); c["enabled"] != false || w.dns.blocks("doubleclick.net") {
+			t.Errorf("still on: %v", c)
+		}
+		a.ask("filters.setCategory", set{"category": "ads", "enabled": true})
+		w.dns.set(func(d *fakeDNS) { d.rulesErr = errors.New("no") })
+		a.refused("filters.setCategory", set{"category": "ads", "enabled": false}, "DNS_UNAVAILABLE")
+		w.dns.set(func(d *fakeDNS) { d.rulesErr = nil })
+		if !slices.Contains(a.snap().FiltersActive, "ads") {
+			t.Error("a change that failed is shown")
+		}
+		w.restart()
+		w.app(ann).until("LOCAL_FILTERS")
+	})
+}
+
+func TestResolverTroubleIsTold(t *testing.T) {
+	for err, want := range map[error]string{
+		resolver.ErrPortInUse: "DNS_PORT_IN_USE", resolver.ErrMissing: "DNS_PROGRAM_MISSING", resolver.ErrUntrusted: "DNS_PROVIDER_UNTRUSTED",
+	} {
+		t.Run(want, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"})
+				a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+				w.dns.set(func(d *fakeDNS) { d.startErr = err })
+				a.wantOp(a.connect("p1"), "error", want)
+				a.until("OFF " + want)
+				if w.os.has("dns") || w.os.count("Prepare") != 1 {
+					t.Error("the system points at a resolver that does not run")
+				}
+			})
+		})
+	}
+}
+
+func TestResolverStopsAndComesBack(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrNotRunning })
+		w.dns.changed <- struct{}{}
+		a.until("ERROR DNS_UNAVAILABLE")
+		if len(w.os.c.DNS) == 0 {
+			t.Error("names went to somebody else")
+		}
+		w.dns.set(func(d *fakeDNS) { d.checkErr = nil })
+		w.dns.changed <- struct{}{}
+		a.until("LOCAL_FILTERS")
+	})
+}
+
+func TestAnotherProfileGetsAFreshResolver(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		a.addProfile("p2", set{"dnsPolicy": "local-filter"})
+		n := w.dns.fresh
+		a.wantOp(a.connect("p2"), "ok", "")
+		a.until("EXIT_ACTIVE")
+		if w.dns.fresh != n+1 {
+			t.Error("the answers of the old profile are still there")
+		}
+	})
+}
+
+func TestChangeOfProvider(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		a.ask("resolver.setUpstream", set{"resolverId": "mullvad-dns"})
+		time.Sleep(time.Second)
+		a.until("LOCAL_FILTERS")
+		if w.dns.provider != "mullvad-dns" {
+			t.Errorf("provider %s", w.dns.provider)
+		}
+		// A provider that does not work is not kept.
+		var once bool
+		w.os.hook(func(_ context.Context, step string) error {
+			if step == "Prepare" && !once {
+				once = true
+				w.dns.set(func(d *fakeDNS) { d.startErr = resolver.ErrUntrusted })
+			} else if step == "Prepare" {
+				w.dns.set(func(d *fakeDNS) { d.startErr = nil })
+			}
+			return nil
+		})
+		a.ask("resolver.setUpstream", set{"resolverId": "cloudflare-1111"})
+		time.Sleep(5 * time.Second)
+		a.until("LOCAL_FILTERS")
+		synctest.Wait()
+		if r := a.ask("filters.list", set{}); w.dns.provider != "mullvad-dns" || r["resolverId"] != "mullvad-dns" {
+			t.Errorf("provider %s, setting %v", w.dns.provider, r["resolverId"])
+		}
+	})
+}
+
+func TestExceptionsAndRulesOfOnesOwn(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		x := a.ask("exceptions.add", set{"domain": "https://doubleclick.net/page", "includeSubdomains": false, "categories": []string{"ads"}, "minutes": 5})
+		if x["domain"] != "doubleclick.net" || w.dns.blocks("doubleclick.net") || !w.dns.blocks("www.doubleclick.net") {
+			t.Errorf("exception %v", x)
+		}
+		e := a.ask("dns.explain", set{"name": "doubleclick.net"})
+		if e["decision"] != "allowed" || e["exceptionId"] != x["id"] {
+			t.Errorf("explained as %v", e)
+		}
+		time.Sleep(5*time.Minute + time.Second)
+		if !w.dns.blocks("doubleclick.net") || len(a.ask("exceptions.list", set{})["items"].([]any)) != 0 {
+			t.Error("the exception is not over")
+		}
+		if e := a.ask("dns.explain", set{"name": "DoubleClick.net."}); e["decision"] != "blocked" || e["category"] != "ads" || e["matchedRule"] == nil || e["listSource"] == nil {
+			t.Errorf("explained as %v", e)
+		}
+
+		// Time that a sleeping computer spends counts as well.
+		a.ask("exceptions.add", set{"domain": "doubleclick.net", "includeSubdomains": true, "categories": []string{"ads"}, "minutes": 30})
+		w.sleep(time.Hour)
+		if n := len(a.ask("exceptions.list", set{})["items"].([]any)); n != 0 {
+			t.Error("the exception outlived the sleep")
+		}
+
+		r := a.ask("personalRules.add", set{"domain": "news.example", "includeSubdomains": true})
+		if !w.dns.blocks("www.news.example") {
+			t.Error("the rule does nothing")
+		}
+		a.refused("personalRules.add", set{"domain": "news.example", "includeSubdomains": true}, "CONFLICT", "ALREADY_THERE")
+		a.refused("personalRules.add", set{"domain": "com", "includeSubdomains": true}, "INVALID_REQUEST")
+		a.refused("exceptions.add", set{"domain": "co.uk", "includeSubdomains": true, "categories": []string{"ads"}, "minutes": 5}, "INVALID_REQUEST")
+		w.restart()
+		a = w.app(ann)
+		a.until("LOCAL_FILTERS")
+		if !w.dns.blocks("www.news.example") {
+			t.Error("the rule is gone after a restart")
+		}
+		a.ask("personalRules.remove", set{"id": r["id"]})
+		if w.dns.blocks("www.news.example") {
+			t.Error("the rule is still active")
+		}
+	})
+}
+
+// An exception for ads does not open a name that is blocked as dangerous.
+func TestExceptionDoesNotCoverMalware(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		w.serve("malware", "doubleclick.net\n")
+		a.wantOp(a.op(a.ask("filters.update", set{"category": "malware", "sourceId": "hagezi-tif-medium"})), "ok", "")
+		a.ask("filters.setCategory", set{"category": "malware", "enabled": true})
+		x := a.ask("exceptions.add", set{"domain": "doubleclick.net", "includeSubdomains": true, "categories": []string{"ads"}, "minutes": 5})
+		e := a.ask("dns.explain", set{"name": "doubleclick.net"})
+		if !w.dns.blocks("doubleclick.net") || e["decision"] != "blocked" || e["category"] != "malware" || e["exceptionId"] != x["id"] || !slices.Contains(e["reasonCodes"].([]any), any("EXCEPTION_DOES_NOT_COVER_CATEGORY")) {
+			t.Errorf("explained as %v", e)
+		}
+	})
+}
+
+// serve makes the download of a category work.
+func (w *world) serve(category, text string) {
+	w.download = func(s filters.Source, _ string) (*filters.List, error) {
+		var b dns.Builder
+		n := 0
+		for _, name := range strings.Fields(text) {
+			b.Add(name, true)
+			n++
+		}
+		if s.Category != category || n == 0 {
+			return nil, &filters.Error{Reason: filters.ReasonBroken}
+		}
+		return &filters.List{Index: b.Build(), Entries: s.Approx, Hash: "h" + text, Version: "v1"}, nil
+	}
+}
+
+func TestListUpdates(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		up := set{"category": "ads", "sourceId": "hagezi-light"}
+		a.wantOp(a.op(a.ask("filters.update", up)), "error", "LIST_UNREACHABLE")
+		if !w.dns.blocks("doubleclick.net") {
+			t.Error("the old list is gone")
+		}
+		if n := len(w.dirs("lists")); n != 0 {
+			t.Errorf("%d files of a failed download", n)
+		}
+		w.serve("ads", "fresh-ads.example")
+		a.wantOp(a.op(a.ask("filters.update", up)), "ok", "")
+		if !w.dns.blocks("fresh-ads.example") || w.dns.blocks("doubleclick.net") {
+			t.Error("the new list is not in use")
+		}
+		w.serve("ads", "")
+		a.wantOp(a.op(a.ask("filters.update", up)), "error", "LIST_BROKEN")
+		w.restart()
+		a = w.app(ann)
+		a.until("LOCAL_FILTERS")
+		if !w.dns.blocks("fresh-ads.example") {
+			t.Error("the last good list is not in use after a restart")
+		}
+		a.refused("filters.update", set{"category": "ads", "sourceId": "nobody"}, "NOT_FOUND")
+	})
+}
+
+func TestDisconnectAndKeepTheFilters(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		a.refused("connection.disconnect", set{"keepFilters": true}, "PROFILE_UNSUPPORTED", "dns-provider")
+		a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+		a.wantOp(a.op(a.ask("connection.disconnect", set{"keepFilters": true})), "ok", "")
+		a.until("LOCAL_FILTERS")
+		if w.os.has("tunnel") || w.os.has("route") {
+			t.Error("the tunnel is still there")
+		}
+	})
+}
+
+func TestPreferences(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		p := a.ask("preferences.patch", set{"theme": "dark", "exitIpVerifierUrl": service})
+		if p["theme"] != "dark" || p["language"] != "system" {
+			t.Errorf("%v", p)
+		}
+		p = a.ask("preferences.patch", set{"exitIpVerifierUrl": nil})
+		if p["theme"] != "dark" || p["exitIpVerifierUrl"] != nil {
+			t.Errorf("%v", p)
+		}
+		a.refused("preferences.patch", set{"exitIpVerifierUrl": "http://ip.example.org"}, "INVALID_REQUEST")
+		a.refused("resolver.setUpstream", set{"resolverId": "nobody"}, "NOT_FOUND")
+		if n := len(a.events("preferences.changed")); n != 2 {
+			t.Errorf("%d events", n)
+		}
+	})
+}
