@@ -535,11 +535,12 @@ def table(r: dict) -> str:
         for kind, v in p["videos"].items():
             because = ", ".join(f"{k} {c}" for k, c in v["slow_because"].items())
             rows.append(f"| {name} | {', '.join(a for x in v['seen'].values() for a in x)} | {kind} | {len(v['stalls'])} ({v['stalled_s']} s) | {n(v['lowest_buffer_s'], ' s')} | {n(v['startup_s'], ' s')} | {n(v['segment_s']['p95'], ' s')} | {v['slow_segments']}{f' ({because})' if because else ''} | {n(p['outside_tunnel'])} |")
-    rows += ["", "| Path | Speed on the line | Of the comparison | Speed without the line | Delay added, quiet p50 / p95 | Delay added, during the video p50 / p95 | CPU per Gbit more than the comparison |", "|---|---|---|---|---|---|---|"]
+    rows += ["", "| Path | Speed on the line | Of the comparison | Speed without the line | Delay added, quiet p50 / p95 | Delay added, during the video p50 / p95 | CPU per Gbit more than the comparison, on the line / without it |", "|---|---|---|---|---|---|---|"]
     for name, p in r["paths"].items():
         s, d = p["speed"], p["delay_added"]
-        rows.append(f"| {name} | {n(s['line']['mbit'])} Mbit/s | {n(s['line']['percent'], ' %')} | {n(s['open']['mbit'])} Mbit/s | {n(d['quiet']['p50_ms'])} / {n(d['quiet']['p95_ms'])} ms | {n(d['video']['p50_ms'])} / {n(d['video']['p95_ms'])} ms | {n(s['line']['cpu_s_per_gbit_more'], ' s')} |")
-    rows += ["", "| Machine | Memory early / late | Grows | CPU | Oldest handshake | Packets lost by WireGuard |", "|---|---|---|---|---|---|"]
+        rows.append(f"| {name} | {n(s['line']['mbit'])} Mbit/s | {n(s['line']['percent'], ' %')} | {n(s['open']['mbit'])} Mbit/s | {n(d['quiet']['p50_ms'])} / {n(d['quiet']['p95_ms'])} ms | {n(d['video']['p50_ms'])} / {n(d['video']['p95_ms'])} ms | {n(s['line']['cpu_s_per_gbit_more'])} / {n(s['open']['cpu_s_per_gbit_more'])} s |")
+    rows += ["", "The delay is compared with a machine on the same line and outside every tunnel. The processor time covers the whole computer: the device, the gateway, the exit and the simulated provider together, and what other work made of it at that moment."]
+    rows += ["", "| Machine | Memory early / late | Grows | CPU of the services, without WireGuard in the kernel | Oldest handshake | Packets lost by WireGuard |", "|---|---|---|---|---|---|"]
     for name, m in r["machines"].items():
         rows.append(f"| {name} | {m['memory_mb']['early']} / {m['memory_mb']['late']} MB | {'yes' if m['memory_mb']['grows'] else 'no'} | {m['cpu_percent']} % of one core | {n(m['oldest_handshake_s'], ' s')} | {m['wireguard_lost_packets']} |")
     rows += ["", "What happened on purpose:", ""] + [f"- after {e['at_s']} s: {e['name']}, {e['seconds']} s" for e in r["events"]]
