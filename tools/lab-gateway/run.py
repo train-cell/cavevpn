@@ -1427,7 +1427,9 @@ def combined_protection(w: World) -> None:
 
 @test("P11-03")
 def television(w: World) -> None:
-    p, tv = w.panel, Client(w.lab.tv)
+    p, tv, other = w.panel, Client(w.lab.tv), w.lab.neighbour
+    network = "ip route; ip -6 route; ip rule; cat /etc/resolv.conf"
+    untouched = other.run(network)
     w.lists()
     w.fresh()
     p.change({"kind": "profile.create", "name": "TV", "mode": "DNS_ONLY", "filters": ["ads", "malware"]})
@@ -1437,8 +1439,9 @@ def television(w: World) -> None:
     tv.join(p, "Television", group)
     until(lambda: tv.address("web.example") == WEB4, "names for the TV", 20)
     check(tv.address("doubleclick.net") == "NXDOMAIN" and tv.sees() == "-", "the TV gets filtered names and no path through the gateway, as the profile says")
-    neighbour = w.lab.neighbour.run("ip route; cat /etc/resolv.conf; nc -z -w1 10.83.10.2 53 && echo dns; true", check=False)
-    check("dns" not in neighbour, "machines at home that did not join are not touched and get no service from the gateway")
+    check(other.run(network) == untouched, "routes and name servers of a machine at home that did not join stay as they are")
+    names = other.ok("nc -z -w2 10.83.10.2 53"), "status:" in other.run("dig +time=2 +tries=1 @10.83.10.2 web.example", check=False)
+    check(other.ok("nc -z -w2 10.83.10.2 22") and names == (False, False), f"it reaches the gateway and gets no names from it, over TCP or UDP: {names}")
     w.tv = tv
 
 
