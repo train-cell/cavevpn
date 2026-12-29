@@ -184,7 +184,9 @@ func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, answered bool) 
 func (a *Adapter) checkFamily(ctx context.Context, p platform.Plan, v6 bool, block, tunnel platform.Finding, answered bool) platform.Finding {
 	hasAddr := slices.ContainsFunc(p.Tunnel.Addresses, func(x netip.Prefix) bool { return x.Addr().Is6() == v6 })
 	if !hasAddr || !policy.CoversFamily(p.Tunnel.AllowedIPs, v6) {
-		if block.Status != "pass" {
+		// An older connection of another program goes around PF in both families
+		// alike. For everything new this one is closed.
+		if block.Status != "pass" && block.ReasonCode != reasonOldWays {
 			return finding(block.Status, block.ReasonCode)
 		}
 		return finding("unsupported", reasonFamilyBlocked) // the exit does not carry it, and the guard holds it back

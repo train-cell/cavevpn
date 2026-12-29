@@ -1125,3 +1125,36 @@ func TestGuardThatIsNotAsked(t *testing.T) {
 		})
 	}
 }
+
+// An older connection of another program goes around PF in both families alike,
+// and the check of the guard says so. The family that the exit does not carry is
+// still closed for everything new. Without the guard it is not, and that has to
+// be said.
+func TestAnOlderConnectionDoesNotOpenTheOtherFamily(t *testing.T) {
+	p := testPlan()
+	p.Tunnel.Addresses, p.Tunnel.AllowedIPs = p.Tunnel.Addresses[:1], p.Tunnel.AllowedIPs[:1]
+	m := newMac()
+	m.others = 1 << 30 // another program keeps a connection past PF
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	a.patience = patience{settle: time.Millisecond, closing: 20 * time.Millisecond, names: 20 * time.Millisecond, pause: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := a.Observe(ctx); err != nil { // the start of the service looks for them
+		t.Fatal(err)
+	}
+	cancel()
+	v := connect(t, a, p, journal{})
+	if got := v.Block.Status + " " + v.Block.ReasonCode; got != "unknown "+reasonOldWays {
+		t.Errorf("guard: %s", got)
+	}
+	if got := v.EgressV6.Status + " " + v.EgressV6.ReasonCode; got != "unsupported "+reasonFamilyBlocked {
+		t.Errorf("IPv6, which the exit does not carry: %s", got)
+	}
+	m.anchor = "" // somebody took the guard away
+	v, err := a.Verify(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Block.Status != "fail" || v.EgressV6.Status != "fail" {
+		t.Errorf("without the guard: %+v, IPv6 %+v", v.Block, v.EgressV6)
+	}
+}
