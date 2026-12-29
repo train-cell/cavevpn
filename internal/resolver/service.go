@@ -515,6 +515,8 @@ func (s *Service) tryUnbound(ctx context.Context, p Provider) (*unbound, error) 
 		os.RemoveAll(dir)
 		return nil, ErrNotRunning
 	}
+	// For Sweep, in case this process is killed.
+	_ = os.WriteFile(filepath.Join(dir, pidFile), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 	u := &unbound{addr: at, cmd: cmd, dir: dir, done: make(chan struct{})}
 	go func() { _ = cmd.Wait(); close(u.done) }()
 	// Ready means it answers, not that the process exists.

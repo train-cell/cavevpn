@@ -53,6 +53,23 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 - `TIMEOUT` with `retryable` means the agent did not get to the request in time. Nothing was accepted. Send it again with the same `idempotencyKey`.
 - `CONFLICT` with the reason `OUTCOME_UNKNOWN` means the agent stopped while it worked on that key, so it cannot say what happened. Read the state, and use a new key if the change is still wanted. The agent never repeats such a request by itself.
 
+## When nobody answers
+
+The app may not open, or the agent may not run. The program `cavevpn` works without both and without the Internet:
+
+| Platform | See what is in place | Undo it |
+|---|---|---|
+| Linux, macOS | `sudo cavevpn doctor` | `sudo cavevpn recover` |
+| Windows, in a terminal with administrator rights | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" recover` |
+
+- `doctor` only reads. It ends with 0 when nothing is wrong, 1 when something needs attention, 2 for a wrong command line and 3 when it may not look. `--json` prints the [recovery report](../packages/contracts/v1/recovery-report.schema.json).
+- `recover` lists what it will undo, warns that traffic then leaves without the VPN, and asks. `--yes` skips the question. It may run again without harm.
+- `--lang el` and `--lang en` choose the language. Otherwise it follows the system.
+- A running agent does the work itself. Without one, the program takes the lock the agent holds while it runs, so the two never change the network at the same time.
+- It follows the journal, and finds everything else by the marks Cave VPN leaves on what it creates. It therefore also works after the journal was lost.
+- What another program changed stays as it is, and the program names it.
+- Afterwards nothing is wanted any more, so the next start of the agent leaves the network open until somebody connects.
+
 ## Joining things
 
 - **Your own exit server.** `exits.deviceKey` creates this computer's key and returns only the public part, because the server needs it before it can write the import file. `exits.inspect` with the format `cavevpn-exit` then matches the file to that key.
