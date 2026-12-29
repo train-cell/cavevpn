@@ -140,7 +140,7 @@ On a system without `hold-until-verified` a question about the address would let
 With `autoConnect` nobody may be there who sees that it did not work. A strict profile therefore closes everything before its first attempt, and stays `BLOCKED` with the reason when it cannot connect: no network yet, a wrong address, keys that are locked, a setting that is missing. It tries again when the network changes, and also by itself after a while. Where even the guard cannot be set, the state is `ERROR`.
 
 - When a person asks for the connection and nothing was changed yet, a failure still ends with `OFF` and the reason. The same goes for a profile that is not strict.
-- `connection.disconnect` always opens the network again, and the profile stays off until the computer changes network. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
+- `connection.disconnect` opens the network again, and the profile stays off until the computer changes network. That works without a recovery journal, and also when somebody changed something in the guard. Only rules that another program put in its place stay, with `ERROR` and `RESTORE_CONFLICT`. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
 
 ### A connection that nobody ended
 

@@ -937,13 +937,36 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 	if err != nil {
 		return failedWith(ctx, err)
 	}
+	if slices.ContainsFunc(states, func(s platform.ResourceState) bool {
+		return s.State == "changed-by-other" && s.Resource.Kind == "firewall"
+	}) {
+		states = e.clearMarked(ctx, states)
+	}
 	if len(e.jn().Owned()) == 0 {
 		return nil
+	}
+	if interrupted(ctx) {
+		return &failure{interrupted: true}
 	}
 	if slices.ContainsFunc(states, func(s platform.ResourceState) bool { return s.State == "changed-by-other" }) {
 		return &failure{reason: ReasonConflict}
 	}
 	return broken("INTERNAL", "STILL_THERE")
+}
+
+// clearMarked is for a guard in which somebody changed something. What carries
+// our mark is still ours, and nobody gets out before it is gone. The adapter
+// leaves the rules of others alone, and what they put in place stays in states.
+func (e *Engine) clearMarked(ctx context.Context, states []platform.ResourceState) []platform.ResourceState {
+	calls, rec := adapterCalls{e}, e.recorder(e.co.op)
+	_ = calls.RemoveOwned(ctx) // only the look afterwards tells what is gone
+	now, err := calls.Inspect(ctx, e.jn().Resources())
+	if err != nil {
+		return states
+	}
+	return slices.DeleteFunc(now, func(s platform.ResourceState) bool {
+		return s.State == "missing" && rec.Released(s.Resource.ID) == nil
+	})
 }
 
 // stuck shows that the system could not be put back.

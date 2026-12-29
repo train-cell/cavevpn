@@ -219,6 +219,38 @@ func TestMissingJournalWithAGuard(t *testing.T) {
 	}
 }
 
+// Somebody changed something in the guard. It is ours all the same, and whoever
+// disconnects gets the network back. What is not ours stays, and is said.
+func TestDisconnectWithAGuardSomebodyChanged(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		for name, change := range map[string]func(o *fakeOS){
+			"ours, changed": func(o *fakeOS) { o.c.Edited["guard"], o.c.Edited["boot"] = true, o.c.Boot },
+			"not ours":      func(o *fakeOS) { o.c.Foreign["guard"] = true },
+		} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": mode})
+					a.connect("p1")
+					w.os.set(change)
+					op := a.op(a.ask("connection.disconnect", set{}))
+					if name == "not ours" {
+						a.wantOp(op, "error", "RESTORE_CONFLICT")
+						if a.until("ERROR RESTORE_CONFLICT"); !w.os.has("guard") {
+							t.Error("rules of another program were taken away")
+						}
+						return
+					}
+					a.wantOp(op, "ok", "")
+					if a.until("OFF"); w.os.now() != "open" || w.os.has("guard") || w.os.has("boot") {
+						t.Errorf("applications reach %q, and this is left: %+v", w.os.now(), w.os.c)
+					}
+					a.wantOp(a.connect("p1"), "ok", "")
+				})
+			})
+		}
+	}
+}
+
 // The same, and what stands in the place of the guard is not ours.
 func TestMissingJournalAndAGuardOfOthers(t *testing.T) {
 	in(t, func(w *world) {
