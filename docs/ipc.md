@@ -114,6 +114,8 @@ It is also a lower limit. No profile with less protection can be saved, previewe
 
 What was stored before the limit came stays stored and cannot be used. If such a profile was connected, the agent does not connect it again after a restart. A strict guard stays in place then.
 
+A change that made a profile stronger cannot be taken back when the old profile is below the limit. `policy.rollback` answers `POLICY_MANAGED`. If such a change still waits for its confirmation when the minute ends or the service starts, it stays: the connection goes on with the stronger profile, `policy.settled` says `confirmed`, and an operation that wanted to go back ends with `POLICY_MANAGED`. The agent then forgets the old profile. After another restart `policy.rollback` answers `NOT_FOUND`, also when the limit is gone.
+
 The limit does not cover everything. Disconnecting stays possible, and so does choosing filter categories, exceptions for names and the DNS provider. An administrator of the computer can change all of this.
 
 The administrator writes a file and runs `sudo cavevpn-agent manage FILE`. It counts from the next start of the service. `sudo cavevpn-agent unmanage` takes it away.

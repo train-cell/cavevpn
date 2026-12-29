@@ -618,8 +618,12 @@ func (e *Engine) watch(id string) {
 	})
 }
 
-// revertPolicy takes the stored part of a change back.
+// revertPolicy takes the stored part of a change back. A way back that leads
+// below the limit of the administrator is not taken: the change stays.
 func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-chan struct{}) {
+	if e.belowOnTheWayBack(back) != "" {
+		return e.keepPolicy(rev)
+	}
 	done := make(chan struct{})
 	e.bg(func() {
 		defer close(done)
@@ -656,6 +660,37 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-c
 	return done
 }
 
+// keepPolicy makes a change final and forgets the way back.
+func (e *Engine) keepPolicy(rev storage.PolicyRevision) (stored <-chan struct{}) {
+	done := make(chan struct{})
+	e.bg(func() {
+		defer close(done)
+		e.writeMu.Lock()
+		defer e.writeMu.Unlock()
+		n := e.revision() + 1
+		_ = e.store(func(tx *storage.Tx) error {
+			tx.SetPolicyState(rev.ID, policyConfirmed)
+			tx.PutSetting("revision", n)
+			return nil
+		})
+		e.update(func(m *model) {
+			m.revision = n
+			if m.confirm != nil && m.confirm.id == rev.ID {
+				m.confirm = nil
+			}
+			if m.policy.ID == rev.ID {
+				m.policy.State = policyConfirmed
+			}
+			if rev.State == policyPending {
+				e.publish(nil, "policy.settled", contracts.PolicySettledEvent{ChangeID: rev.ID, Outcome: policyConfirmed})
+			}
+		})
+		e.tidyPolicy()
+		e.erased()
+	})
+	return done
+}
+
 // unconfirmed runs when nobody said in time that the change works.
 func (e *Engine) unconfirmed(id string) {
 	op := e.startOp("policy-rollback")
@@ -671,13 +706,18 @@ func (e *Engine) lastPolicy() (rev storage.PolicyRevision, d stored, ok bool) {
 }
 
 // tidyPolicy removes the content of old changes, and that of the last one when
-// it can never be taken back or names something that is deleted. A name must not
+// it can never be taken back or names something that is deleted. Under a limit
+// of the administrator a way back below it counts as one that is closed. A name must not
 // live on there after a person deleted what it belongs to. The caller holds
 // writeMu.
 func (e *Engine) tidyPolicy() {
 	rev, d, ok := e.lastPolicy()
 	keep := rev.ID
-	if ok && rev.State != policyPending && (rev.State == policyReverted || e.outdated(d)) {
+	low := ""
+	if ok {
+		low = e.belowOnTheWayBack(d.Reverse)
+	}
+	if ok && rev.State != policyPending && (rev.State == policyReverted || low != "" || e.outdated(d)) {
 		keep = ""
 	}
 	if e.store(func(tx *storage.Tx) error { tx.KeepPolicy(keep); return nil }) != nil || keep != "" {
@@ -685,7 +725,7 @@ func (e *Engine) tidyPolicy() {
 	}
 	e.mu.Lock()
 	if e.m.policy.ID == rev.ID {
-		e.m.policy.Doc = nil
+		e.m.policy.Doc, e.m.closed = nil, low
 	}
 	e.mu.Unlock()
 }
@@ -738,6 +778,12 @@ func (e *Engine) rollback(op, id string) func() {
 			return
 		}
 		stored := e.revertPolicy(rev, d.Reverse)
+		if e.belowOnTheWayBack(d.Reverse) != "" {
+			// What is connected is the stronger one, and it works. Cutting it off
+			// would leave the person with a profile that cannot be connected.
+			e.finishAfter(stored, op, "error", ReasonManaged)
+			return
+		}
 		c := &e.co
 		var t target
 		if c.want != nil {
@@ -806,8 +852,17 @@ func (e *Engine) policyRollback(c *call) (*change, *agentapi.Error) {
 	if err := c.read(&req); err != nil {
 		return nil, err
 	}
-	rev, _, ok := e.lastPolicy()
-	if !ok || rev.ID != req.ChangeID || rev.State == policyReverted {
+	rev, d, ok := e.lastPolicy()
+	e.mu.Lock()
+	low := e.m.closed
+	e.mu.Unlock()
+	if ok {
+		low = e.belowOnTheWayBack(d.Reverse)
+	}
+	switch {
+	case rev.ID == req.ChangeID && low != "":
+		return nil, tooLow(low)
+	case !ok || rev.ID != req.ChangeID || rev.State == policyReverted:
 		return nil, refuse("NOT_FOUND")
 	}
 	op := e.newOp("policy-rollback")
@@ -816,10 +871,17 @@ func (e *Engine) policyRollback(c *call) (*change, *agentapi.Error) {
 }
 
 // unfinishedPolicy takes back a change nobody confirmed before the agent ended.
-// It runs before anything connects again.
+// It runs before anything connects again. When the limit of the administrator
+// closes the way back, now or for later, the change is final.
 func (e *Engine) unfinishedPolicy() {
 	rev, d, ok := e.lastPolicy()
-	if !ok || rev.State != policyPending {
+	switch {
+	case !ok:
+		return
+	case e.belowOnTheWayBack(d.Reverse) != "":
+		e.keepPolicy(rev)
+		return
+	case rev.State != policyPending:
 		return
 	}
 	if p := d.Reverse.Profile; p != nil {
