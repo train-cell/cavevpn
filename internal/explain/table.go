@@ -66,6 +66,7 @@ var table = []Entry{
 	{"GUARD_INEFFECTIVE", Checks, Text{"Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση.", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά."}, Text{"The rule is there, but it does not stop traffic.", "Close other firewalls and try again."}},
 	{"GUARD_TAMPERED", Checks, Text{"Κάποιος αφαίρεσε τον κανόνα προστασίας. Μπήκε ξανά.", ""}, Text{"Somebody removed the protection rule. It is back.", ""}},
 	{"FAMILY_BLOCKED", Checks, Text{"Η έξοδος δεν μεταφέρει αυτόν τον τύπο διεύθυνσης, οπότε μένει κλειστός.", ""}, Text{"The exit does not carry this kind of address, so it stays closed.", ""}},
+	{"FAMILY_NOT_ANSWERED", Checks, Text{"Περνά από τη σήραγγα. Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων.", ""}, Text{"It goes through the tunnel. The exit has not answered for this address family yet.", ""}},
 	{"FLOW_NOT_OBSERVED", Checks, Text{"Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος.", ""}, Text{"There was no network to make the check with.", ""}},
 	{"NOT_APPLICABLE", Checks, Text{"Αυτός ο έλεγχος δεν αφορά το προφίλ.", ""}, Text{"This check does not concern the profile.", ""}},
 	{"MISSING_REQUIREMENT", Checks, Text{"Λείπει κάτι από το σύστημα.", "Δες τη λίστα με όσα χρειάζονται."}, Text{"The system lacks something.", "See the list of what is needed."}},
