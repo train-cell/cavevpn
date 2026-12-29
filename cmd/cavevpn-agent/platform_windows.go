@@ -53,7 +53,7 @@ func thisComputer() computer {
 			return windows.Dial(ctx)
 		},
 		resolver: resolver.Options{
-			Unbound: filepath.Join(filepath.Dir(self), "unbound.exe"), Account: account,
+			Unbound: filepath.Join(filepath.Dir(self), "unbound.exe"), Bundled: true, Account: account,
 			Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53,
 		},
 		command: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe"`,

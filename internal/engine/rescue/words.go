@@ -28,6 +28,10 @@ var words = map[string][2]string{
 	"rights":        {"Χρειάζονται δικαιώματα διαχειριστή. Τρέξε: %s", "This needs administrator rights. Run: %s"},
 	"held":          {"Η υπηρεσία κρατά το δίκτυο και δεν απαντά. Σταμάτησέ τη με: %s\nΜετά τρέξε ξανά: %s", "The service holds the network and does not answer. Stop it with: %s\nThen run again: %s"},
 
+	"dns bundled": {"Πρόγραμμα DNS: Unbound %s, αυτό που συνοδεύει το Cave VPN.", "DNS program: Unbound %s, the one that comes with Cave VPN."},
+	"dns system":  {"Πρόγραμμα DNS: Unbound %s, αυτό του συστήματος.", "DNS program: Unbound %s, the one of the system."},
+	"dns running": {"Λειτουργεί τώρα.", "It is running now."},
+
 	"next recover": {"Για να γυρίσει το δίκτυο όπως ήταν, τρέξε: %s", "To get the network back as it was, run: %s"},
 	"next start":   {"Για να ξεκινήσει η υπηρεσία, τρέξε: %s", "To start the service, run: %s"},
 	"next stop":    {"Σταμάτησε την υπηρεσία με: %s\nΜετά ξεκίνησέ τη με: %s", "Stop the service with: %s\nThen start it with: %s"},

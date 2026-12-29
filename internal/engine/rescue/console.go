@@ -53,6 +53,7 @@ type scene struct {
 	state    string
 	reason   string
 	report   contracts.RecoveryReport
+	service  contracts.ServiceStatusResponse
 	starts   bool  // a connection would come up again at the next start
 	damaged  bool  // the journal
 	unlooked error // the system could not be asked
@@ -95,6 +96,8 @@ func (c *Console) look(ctx context.Context) *scene {
 			err = c.ask(ctx, s, "recovery.inspect", struct{}{}, &s.report)
 		}
 		if err == nil {
+			// Good to know, but nothing depends on it.
+			_ = c.ask(ctx, s, "service.status", struct{}{}, &s.service)
 			s.state = snap.State
 			if snap.ReasonCode != nil {
 				s.reason = *snap.ReasonCode
@@ -220,6 +223,13 @@ func (c *Console) Doctor(ctx context.Context) int {
 	}
 	if s.reason != "" {
 		c.why(s.reason)
+	}
+	if p := s.service.Service.ResolverProgram; p != nil {
+		line := fmt.Sprintf(c.text("dns "+p.Origin), p.Version)
+		if s.service.Service.Resolver == "running" {
+			line += " " + c.text("dns running")
+		}
+		fmt.Fprintln(c.Out, line)
 	}
 	if s.unlooked != nil {
 		if errors.Is(s.unlooked, fs.ErrPermission) {

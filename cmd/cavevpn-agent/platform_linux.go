@@ -20,6 +20,8 @@ var target = map[string]string{"amd64": "linux-x64", "arm64": "linux-arm64"}[run
 func thisComputer() computer {
 	socket := ipc.Unix{Path: "/run/cavevpn/agent.sock"}
 	account, _ := relay.FindAccount(linux.DNSAccount) // without it, the adapter names what is missing
+	const bundled = "/usr/libexec/cavevpn/unbound"
+	unbound := ours(bundled, "/usr/sbin/unbound")
 	return computer{
 		state:     "/var/lib/cavevpn",
 		run:       filepath.Dir(socket.Path),
@@ -27,7 +29,7 @@ func thisComputer() computer {
 		transport: socket,
 		dial:      func() (net.Conn, error) { return net.Dial("unix", socket.Path) },
 		resolver: resolver.Options{
-			Unbound: ours("/usr/libexec/cavevpn/unbound", "/usr/sbin/unbound"), Account: account,
+			Unbound: unbound, Bundled: unbound == bundled, Account: account,
 			// An address that no other DNS program uses, and no second one. ::1 can
 			// belong to somebody else as soon as this service stands still, and the
 			// system would send its questions there.

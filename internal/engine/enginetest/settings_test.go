@@ -640,3 +640,15 @@ func TestPreferences(t *testing.T) {
 		}
 	})
 }
+
+func TestWhichResolverRuns(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		for want, p := range map[string]resolver.Program{`{"origin":"bundled","version":"1.26.3"}`: {Bundled: true, Version: "1.26.3"}, `{"origin":"system","version":"1.19.2"}`: {Version: "1.19.2"}, `null`: {}} {
+			w.dns.set(func(d *fakeDNS) { d.program = p })
+			if got, _ := json.Marshal(a.ask("service.status", set{})["service"].(map[string]any)["resolverProgram"]); string(got) != want {
+				t.Errorf("got %s instead of %s", got, want)
+			}
+		}
+	})
+}
