@@ -127,6 +127,52 @@ func TestNobodyChangesTheMachineAfterTheEnd(t *testing.T) {
 	}
 }
 
+// A change takes longer than one round of the watch. The round begins while the
+// new path is being built, so nothing works in it, and ends when the change is
+// done. What it saw is over.
+func TestALookDuringAChangeSaysNothingAboutTheResult(t *testing.T) {
+	f := rightFirst(t)
+	looking, answer, looked := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	first := true
+	f.m.mu.Lock()
+	f.m.onStep = func(name string) {
+		if name != "paths" {
+			return
+		}
+		once.Do(func() {
+			go func() { f.checkAll(bg); close(looked) }()
+			within(t, looking, "nobody looks")
+		})
+	}
+	f.m.health = func(netstate.Profile) Health {
+		f.m.mu.Lock()
+		mine := first
+		first = false
+		f.m.mu.Unlock()
+		if !mine {
+			return good()
+		}
+		close(looking)
+		<-answer
+		return Health{Tunnel: Finding{Status: "fail", Code: "NO_SAFE_EXIT"}, Route: Finding{Status: "fail", Code: "INTERNAL"}}
+	}
+	f.m.mu.Unlock()
+	f.use("ex-2")
+	f.m.forget()
+	close(answer)
+	within(t, looked, "the look does not end")
+	if f.m.path("d1") != open || f.said() != "open" {
+		t.Errorf("path %s, people hear %q", f.m.path("d1"), f.said())
+	}
+	if h := f.health["away"]; h.Tunnel.Status != "pass" {
+		t.Errorf("tunnel %+v", h.Tunnel)
+	}
+	if did := f.m.changed(); len(did) != 0 {
+		t.Errorf("a machine that is complete was mended: %v", did)
+	}
+}
+
 // A start builds everything, also after an update. Nobody may be told that the
 // paths are closed, because that ends every open connection.
 func TestAStartOnlyPausesThePaths(t *testing.T) {

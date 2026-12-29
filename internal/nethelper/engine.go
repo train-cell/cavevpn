@@ -194,6 +194,14 @@ func (e *Engine) takenLocked() error {
 	return nil
 }
 
+// outdate drops what a look at the machine finds that began before now. It saw
+// a machine in the middle of a change, or the one before.
+func (e *Engine) outdate() {
+	e.mu.Lock()
+	e.gen++
+	e.mu.Unlock()
+}
+
 // recover settles what an interruption left behind and prepares first use.
 func (e *Engine) recover(ctx context.Context) error {
 	now := e.now()
@@ -257,6 +265,7 @@ func (e *Engine) build(ctx context.Context) error {
 }
 
 func (e *Engine) buildAll(ctx context.Context) error {
+	defer e.outdate()
 	e.setHealthy(false)
 	m, err := e.sys.Machine()
 	if err != nil {
@@ -512,6 +521,7 @@ func (e *Engine) result(p *pendingChange) ApplyResult {
 // profiles close first, then paths and names change, then the result is
 // tested, and only then anything opens.
 func (e *Engine) move(ctx context.Context, from, to netstate.Policy, prove bool) error {
+	defer e.outdate()
 	d := compare(from, to, e.Peers())
 
 	e.mu.RLock()
