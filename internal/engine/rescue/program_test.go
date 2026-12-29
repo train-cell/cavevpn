@@ -2,6 +2,7 @@ package rescue
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -27,5 +28,23 @@ func TestWhatDoctorSaysAboutUnbound(t *testing.T) {
 		if strings.Contains(out.String(), "%!") || (out.Len() == 0) != (want == "") {
 			t.Errorf("in Greek %q", out.String())
 		}
+	}
+}
+
+func TestStatusUsesTheWordsOfTheWindow(t *testing.T) {
+	window, err := os.ReadFile("../../../packages/ui/src/i18n/state.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for state, l := range labels {
+		for _, text := range l {
+			if !strings.Contains(string(window), state+": \""+text+"\",") {
+				t.Errorf("the window does not say %q for %s", text, state)
+			}
+		}
+	}
+	block, _, _ := strings.Cut(string(window), "export interface")
+	if n := strings.Count(block, "\",\n"); n != 2*len(labels) {
+		t.Errorf("the window has %d texts and the console %d", n, 2*len(labels))
 	}
 }

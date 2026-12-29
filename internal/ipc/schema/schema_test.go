@@ -3,6 +3,7 @@ package schema
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -109,5 +110,15 @@ func TestMeasurementsTakeOnlyKnownWords(t *testing.T) {
 		if s.ValidateJSON([]byte(bad)) == nil {
 			t.Errorf("%s is accepted", name)
 		}
+	}
+
+	// The answer that the window gets has the same closed list.
+	reg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, all := reg.Files["metric.schema.json"].props["labels"], reg.Files["metric-summary.schema.json"].props["series"].items.props["labels"]
+	if !one.closed || !reflect.DeepEqual(one, all) {
+		t.Error("a summary and a single measurement allow different labels")
 	}
 }
