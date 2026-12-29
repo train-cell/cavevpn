@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Search, Server, Star, X } from "lucide-react";
+import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
 import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, errorText, type Lang } from "@cavevpn/ui";
@@ -61,6 +61,7 @@ const T = texts({
   staleText: ["Βλέπεις όσα ήξερα {age}.", "You see what was known {age}."],
   again: ["Δοκιμή ξανά", "Try again"],
   found: ["{n} {n|αποτέλεσμα|αποτελέσματα}", "{n} {n|result|results}"],
+  compare: ["Σύγκριση εξόδων", "Compare exits"],
   measure: ["Μέτρηση εξόδων", "Measure exits"],
   measuring: ["Μέτρηση…", "Measuring…"],
 });
@@ -381,6 +382,15 @@ function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query
       {t("noResultsText")}
     </EmptyState>
   );
+}
+
+/** Opens the exits compared in words. */
+export function CompareButton(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const ready = useReady();
+  const some = useAgent((s) => (s.exits.data?.length ?? 0) > 0);
+  return <IconButton label={t("compare")} icon={<Scale size={20} aria-hidden="true" />} disabled={!ready || !some} onClick={() => openDialog(app, { kind: "exit-compare" })} />;
 }
 
 /** Asks the service to time every exit. Nothing is measured without this press. */

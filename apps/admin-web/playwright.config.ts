@@ -14,6 +14,6 @@ export default defineConfig({
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     // Safari refuses secure cookies on localhost, so it only gets as far as the
     // page that says so.
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: /(gate|session).spec.ts/, grep: /first setup|does not answer|another port/ },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: /(gate|session|version).spec.ts/, grep: /first setup|does not answer|another port|before signing in/ },
   ],
 });

@@ -361,6 +361,49 @@ func TestSmallChangesDoNotReloadRules(t *testing.T) {
 	}
 }
 
+// A provider that does not answer takes away new names, and nothing else. A
+// connection that is open needs none, and it leaves through the exit as before.
+func TestSilentProviderClosesNothing(t *testing.T) {
+	r := fresh(t)
+	p := r.awayPolicy()
+	p.Profiles[1].Combined, p.Profiles[1].Filters = true, netstate.Categories
+	for _, c := range netstate.Categories {
+		_, err := r.PutFilter(bg, FilterArgs{Category: c, Domains: []string{"one.example.com"}})
+		r.must(err)
+	}
+	r.apply("c1", p)
+	_, err := r.Confirm(bg, "c1")
+	r.must(err)
+	set := func(tunnel Finding) {
+		r.m.mu.Lock()
+		defer r.m.mu.Unlock()
+		r.m.steps = nil
+		r.m.health = func(netstate.Profile) Health {
+			h := good()
+			h.Upstream, h.Tunnel = Finding{Status: "fail", Code: "DNS_UNAVAILABLE"}, tunnel
+			return h
+		}
+	}
+	set(Finding{Status: "pass"})
+	for range 5 {
+		if next := r.checkAll(bg); next != checkBroken {
+			t.Fatalf("the next look comes after %s", next)
+		}
+		if got := r.m.path("d1"); got != "GATEWAY_EXIT" {
+			t.Fatalf("a silent provider cut a device off: %s", got)
+		}
+	}
+	if got := joined(r.m.seen()); strings.Contains(got, "gate") {
+		t.Fatalf("the gate moved: %s", got)
+	}
+	// Nothing comes out of the tunnel either, so the exit may be gone.
+	set(Finding{Status: "unknown", Code: "TIMEOUT"})
+	r.checkAll(bg)
+	if got := r.m.path("d1"); got != "closed" {
+		t.Fatalf("path %s", got)
+	}
+}
+
 func TestCombinedProfileClosesWithoutProof(t *testing.T) {
 	r := fresh(t)
 	p := r.awayPolicy()

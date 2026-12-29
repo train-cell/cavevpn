@@ -191,7 +191,15 @@ export interface MetricSummary {
   series: Array<{
     name: string;
     unit: string;
-    labels: Record<string, unknown>;
+    labels: {
+      direction?: "rx" | "tx";
+      leg?: "local" | "exit";
+      family?: "v4" | "v6";
+      outcome?: "ok" | "error" | "timeout";
+      check?: "tunnel" | "dns" | "egress" | "block";
+      cause?: "dns" | "exit" | "other";
+      process?: "agent";
+    };
     points: Array<{
       at: string;
       value: number | null;
@@ -261,6 +269,8 @@ export interface Preferences {
   homeLocationId: string | null;
   resolverId: string | null;
   exitIpVerifierUrl: string | null;
+  localModelUrl: string | null;
+  localModelName: string | null;
   onboardingDone: boolean;
   notifications: boolean;
 }
@@ -446,6 +456,8 @@ export interface CommandMap {
       homeLocationId?: string | null;
       resolverId?: string | null;
       exitIpVerifierUrl?: string | null;
+      localModelUrl?: string | null;
+      localModelName?: string | null;
       onboardingDone?: boolean;
       notifications?: boolean;
     };
@@ -884,6 +896,21 @@ export interface CommandMap {
     };
     response: DnsExplanation;
   };
+  "advice.ask": {
+    kind: "mutate";
+    request: {
+      topic: "state" | "exits";
+      language: "el" | "en";
+      profileId?: string | null;
+    };
+    response: {
+      adviceId: string;
+      rules: string;
+      exitIds: Array<string>;
+      waiting: boolean;
+      reasonCode: string | null;
+    };
+  };
   "metrics.summary": {
     kind: "read";
     request: {
@@ -972,6 +999,12 @@ export interface EventMap {
   "policy.settled": {
     changeId: string;
     outcome: "confirmed" | "rolled-back";
+  };
+  "advice.answered": {
+    adviceId: string;
+    text: string | null;
+    model: string | null;
+    reasonCode: string | null;
   };
   "metrics.tick": {
     at: string;

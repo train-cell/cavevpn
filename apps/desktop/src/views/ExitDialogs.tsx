@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type React
 import { FileUp } from "lucide-react";
 import type { Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
 import { Alert, Button, ChoiceCards, Fingerprint, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
-import { go, openDialog, useAgent, useApp, useFailure, useLang, usePending, useText } from "../app";
+import { go, openDialog, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { EXIT_SERVER } from "../lib/commands";
 import { texts } from "../lib/text";
@@ -11,10 +11,17 @@ import { exitKind } from "../places/exitText";
 import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import type { Dialog } from "../state/ui";
+import { AdviceText, useAdvice } from "../shell/Advice";
 import { CommandLine, FailureOf } from "./parts";
 
 const T = texts({
   add: ["Προσθήκη εξόδου", "Add exit"],
+  compareTitle: ["Σύγκριση εξόδων", "Compare exits"],
+  compareFor: ["Όσες δέχεται το προφίλ «{name}». Το κείμενο δεν επιλέγει έξοδο, αυτό το κάνεις εσύ στη λίστα.", "Those that the profile “{name}” accepts. The text selects no exit, you do that in the list."],
+  compareAll: ["Όλες οι έξοδοι. Το κείμενο δεν επιλέγει έξοδο, αυτό το κάνεις εσύ στη λίστα.", "All exits. The text selects no exit, you do that in the list."],
+  comparing: ["Σύγκριση…", "Comparing…"],
+  compareOld: ["Οι έξοδοι άλλαξαν στο μεταξύ, οπότε το κείμενο δεν ισχύει πια.", "The exits have changed meanwhile, so the text no longer holds."],
+  compareAgain: ["Νέα σύγκριση", "Compare again"],
   edit: ["Επεξεργασία εξόδου", "Edit exit"],
   remove: ["Αφαίρεση εξόδου", "Remove exit"],
   close: ["Κλείσιμο", "Close"],
@@ -85,6 +92,7 @@ const T = texts({
   saving: ["Αποθήκευση…", "Saving…"],
   noConnect: ["Η αποθήκευση δεν ξεκινά σύνδεση.", "Saving does not start a connection."],
   saved: ["Η έξοδος αποθηκεύτηκε.", "The exit was saved."],
+  savedAs: ["Αποθηκεύτηκε ως «{label}», γιατί υπάρχει ήδη έξοδος με το όνομα «{name}»", "Saved as “{label}”, because an exit named “{name}” exists already"],
   secretStore: ["Η ασφαλής αποθήκη κλειδιών είναι κλειδωμένη", "The secure key storage is locked"],
   secretStoreText: ["Ξεκλείδωσέ την από το λειτουργικό και δοκίμασε ξανά. Δεν αποθηκεύτηκε τίποτα.", "Unlock it in the operating system and try again. Nothing was stored."],
   replace: ["Νέο αρχείο ρύθμισης", "New configuration file"],
@@ -92,6 +100,7 @@ const T = texts({
   replaced: ["Νέο αρχείο: {name}", "New file: {name}"],
   inUse: ["Η έξοδος είναι ενεργή. Το νέο αρχείο θα ισχύσει στην επόμενη σύνδεση.", "The exit is in use. The new file applies from the next connection."],
   gone: ["Η έξοδος δεν υπάρχει πια", "The exit no longer exists"],
+  goneText: ["Την αφαίρεσε άλλο παράθυρο ή άλλο πρόγραμμα όσο ήταν ανοιχτή εδώ. Από εδώ δεν αποθηκεύτηκε τίποτα και καμία άλλη έξοδος δεν πήρε τη θέση της.", "Another window or another program removed it while it was open here. Nothing was saved from here, and no other exit took its place."],
   removeText: ["Η έξοδος «{name}» και το κλειδί της θα διαγραφούν από αυτόν τον υπολογιστή. Ο server δεν αλλάζει.", "The exit “{name}” and its key will be deleted from this computer. The server does not change."],
   affected: ["Επηρεάζονται αυτά τα προφίλ", "These profiles are affected"],
   affectedText: ["Θα μείνουν χωρίς αυτή την έξοδο. Δεν θα διαλεχτεί άλλη στη θέση της.", "They will be left without this exit. No other one is chosen in its place."],
@@ -135,6 +144,7 @@ export default function ExitDialogs({ dialog }: { dialog: Dialog }): ReactElemen
   const app = useApp();
   const close = useCallback(() => openDialog(app, null), [app]);
   if (dialog.kind === "exit-add") return <AddDialog dialog={dialog} onClose={close} />;
+  if (dialog.kind === "exit-compare") return <CompareDialog onClose={close} />;
   if (dialog.kind === "exit-edit") return <EditDialog exitId={dialog.exitId} onClose={close} />;
   return <RemoveDialog exitId={dialog.exitId} onClose={close} />;
 }
@@ -201,7 +211,8 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
     app.agent.patch("exits", (all) => [...all.filter((e) => e.exitId !== saved.exitId), saved]);
     void app.agent.load("exits");
     app.ui.set((s) => ({ exitId: saved.exitId, placeId: saved.locationId, focus: saved.locationId ? { id: saved.locationId, seq: (s.focus?.seq ?? 0) + 1 } : s.focus }));
-    toast(t("saved"));
+    const name = details.label.trim();
+    toast(saved.label === name ? t("saved") : t("savedAs", { name, label: saved.label }));
     onClose();
   };
   const twin = draft?.duplicateOfExitId ? exits.find((e) => e.exitId === draft.duplicateOfExitId) : undefined;
@@ -419,6 +430,60 @@ function DetailFields({ value, onChange, tried }: { value: Details; onChange: (n
   );
 }
 
+/** The exits in words. The service lists only those that the profile accepts, best first. */
+function CompareDialog({ onClose }: { onClose: () => void }): ReactElement {
+  const t = useText(T);
+  const { profile } = usePanel();
+  const direct = profile?.routingMode === "DIRECT" ? profile : null;
+  const about = useAgent((s) => (s.exits.data ?? []).map((e) => [e.exitId, e.enabled, e.health, e.rttMs, e.exitIpStatus, e.families.join("+"), e.validUntil, e.exitId === s.snapshot?.activeExitId].join(" ")).join("|"));
+  const { ask, drop, text, old, asking } = useAdvice("exits", `${direct?.profileId ?? ""}|${direct?.revision ?? ""}|${about}`, direct?.profileId ?? null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) void ask();
+    first.current = false;
+  }, [ask]);
+  useEffect(() => drop, [drop]);
+  return (
+    <Modal
+      open
+      title={t("compareTitle")}
+      closeLabel={t("close")}
+      onClose={onClose}
+      footer={
+        <>
+          {old ? (
+            <Button variant="primary" onClick={() => void ask()}>
+              {t("compareAgain")}
+            </Button>
+          ) : null}
+          <Button onClick={onClose}>{t("close")}</Button>
+        </>
+      }
+    >
+      <div className="stack stack--tight">
+        <p className="cv-muted">{direct ? t("compareFor", { name: direct.displayName }) : t("compareAll")}</p>
+        <div role="status" data-testid="advice" className="stack stack--tight">
+          {text ? <AdviceText key={text.adviceId} advice={text} /> : old ? <p>{t("compareOld")}</p> : asking ? <Skeleton rows={3} label={t("comparing")} /> : null}
+        </div>
+        <FailureOf name="advice:exits" />
+      </div>
+    </Modal>
+  );
+}
+
+/** The exit went away while its dialog was open. */
+function Gone({ name, onClose }: { name: string; onClose: () => void }): ReactElement {
+  const t = useText(T);
+  return (
+    <Modal open title={t("gone")} closeLabel={t("close")} onClose={onClose} footer={<Button onClick={onClose}>{t("close")}</Button>}>
+      <div className="stack stack--tight">
+        <FailureOf name={name} />
+        <p>{t("goneText")}</p>
+      </div>
+    </Modal>
+  );
+}
+
 function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }): ReactElement {
   const app = useApp();
   const t = useText(T);
@@ -431,20 +496,15 @@ function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }
   const saving = usePending("exit:save");
   const reading = usePending("exit:file");
   useEffect(() => () => app.actions.forget("exit:file", "exit:save"), [app]);
-  if (!exit || !details) {
-    return (
-      <Modal open title={t("gone")} closeLabel={t("close")} onClose={onClose}>
-        <p>{t("gone")}</p>
-      </Modal>
-    );
-  }
+  if (!exit || !details) return <Gone onClose={onClose} name="exit:save" />;
   const save = async (): Promise<void> => {
     setTried(true);
     if (!details.label.trim()) return;
     const result = await app.actions.call("exit:save", "exits.save", { ...toSave(details), replaceExitId: exitId, ...(draft && draft.problems.length === 0 ? { handle: draft.handle } : {}) });
     if (!result.ok) return;
     app.agent.patch("exits", (all) => all.map((e) => (e.exitId === exitId ? result.value : e)));
-    toast(t("saved"));
+    const name = details.label.trim();
+    toast(result.value.label === name ? t("saved") : t("savedAs", { name, label: result.value.label }));
     onClose();
   };
   return (
@@ -492,6 +552,7 @@ function RemoveDialog({ exitId, onClose }: { exitId: string; onClose: () => void
   const app = useApp();
   const t = useText(T);
   const toast = useToast();
+  const exists = useAgent((s) => s.exits.data === null || s.exits.data.some((e) => e.exitId === exitId));
   const [name] = useState(() => app.agent.store.get().exits.data?.find((e) => e.exitId === exitId)?.label ?? "");
   const profiles = useAgent((s) => s.profiles.data) ?? [];
   const active = useAgent((s) => isConfirmed(s) && s.snapshot.activeExitId === exitId);
@@ -512,6 +573,7 @@ function RemoveDialog({ exitId, onClose }: { exitId: string; onClose: () => void
     toast(t("removed"));
     onClose();
   };
+  if (!exists) return <Gone onClose={onClose} name="exit:remove" />;
   return (
     <Modal
       open

@@ -1,7 +1,7 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
 import { asksStrict, strictLacks } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
-import { ACTIVE_STATES, carryingExit, defaultExit, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
+import { ACTIVE_STATES, allows, carryingExit, defaultExit, exitInPlace, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
 import { waitsForPermission } from "./status";
 
 export type ActionId =
@@ -30,6 +30,10 @@ export interface Panel {
   profile: Profile | null;
   /** The exit that the main action would use. */
   chosen: Exit | null;
+  /** The exit that the person picked does not exist any more. */
+  gone: boolean;
+  /** Only while a place without an exit of its own is picked. The main action then stays inside that place. */
+  place: { id: string; exits: number; missing: Mismatch[] } | null;
   /** The exit that carries traffic now. Only from a confirmed snapshot. */
   active: Exit | null;
   activeProfile: Profile | null;
@@ -44,10 +48,12 @@ export interface Panel {
 }
 
 export interface PanelInput {
-  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities">;
+  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities" | "last">;
   /** What the person picked, by ID. */
   profile: Profile | null;
   exitId: string | null;
+  /** A country or a city, with the exits that are in it. An exit that was picked itself comes first. */
+  place?: { id: string; exitIds: readonly string[] } | null;
   now: number;
 }
 
@@ -60,11 +66,26 @@ function attemptedExit(snapshot: Snapshot | null): string | null {
   return failed ? (snapshot.requestedExitId ?? snapshot.activeExitId) : null;
 }
 
-export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
+export function panelOf({ agent, profile, exitId, place = null, now }: PanelInput): Panel {
   const exits = agent.exits.data ?? [];
   const snapshot: Snapshot | null = isConfirmed(agent) ? agent.snapshot : null;
   const tunnel = usesTunnel(profile);
-  const chosen = tunnel ? (byId(exits, "exitId", exitId) ?? (exitId === null ? (byId(exits, "exitId", attemptedExit(snapshot)) ?? defaultExit(exits, profile, now)) : null)) : null;
+  const here = place && exitId === null && tunnel ? exits.filter((exit) => place.exitIds.includes(exit.exitId)) : null;
+  const usual = (): Exit | null => {
+    if (!profile) return null;
+    const all = here ?? exits;
+    const again = (id: string | null): Exit | null => {
+      const exit = byId(all, "exitId", id);
+      return exit && (here ? mismatches(exit, profile, now).length === 0 : allows(exit, profile, now)) ? exit : null;
+    };
+    // The preferred exit of the profile gives way only to one that the person picked.
+    const goesOn = agent.last?.picked || !byId(all, "exitId", profile.preferredExitId);
+    return again(attemptedExit(snapshot)) ?? (goesOn ? again(agent.last?.exitId ?? null) : null) ?? (here ? exitInPlace(here, profile, now) : defaultExit(exits, profile, now));
+  };
+  const chosen = !tunnel ? null : exitId === null ? usual() : byId(exits, "exitId", exitId);
+  // What stops every exit of the place. When one of them would do, nothing is missing.
+  const reasons = here && profile ? here.map((exit) => mismatches(exit, profile, now)) : [];
+  const missing = reasons.every((found) => found.length > 0) ? [...new Set(reasons.flat())] : [];
   const activeProfile = snapshot ? byId(agent.profiles.data, "profileId", snapshot.activeProfileId) : null;
   const base: Panel = {
     kind: "ready",
@@ -72,6 +93,8 @@ export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
     others: [],
     profile,
     chosen,
+    gone: exitId !== null && agent.exits.data !== null && byId(exits, "exitId", exitId) === null,
+    place: here && place ? { id: place.id, exits: here.length, missing } : null,
     active: byId(exits, "exitId", carryingExit(agent)),
     activeProfile,
     operation: runningOperation(agent),
