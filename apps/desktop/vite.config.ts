@@ -42,7 +42,9 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
       sourcemap: false,
       assetsInlineLimit: 0,
-      modulePreload: { polyfill: false },
+      // The files lie on this computer, so a page gains nothing from hints about what it
+      // will need. WebKit complains about each hint that is used a little later.
+      modulePreload: { polyfill: false, resolveDependencies: (_file, needed, { hostType }) => (hostType === "js" ? [] : needed) },
       chunkSizeWarningLimit: 560,
       rollupOptions: { input: pages },
     },
