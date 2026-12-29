@@ -324,9 +324,9 @@ def local_filters(line):
     took = time.monotonic() - began
     names_are_filtered()
     program = ask("service.status")["service"]["resolverProgram"]
-    check(program == {"origin": "system", "version": sh(PC, "unbound -V | awk 'NR==1 {print $2}'").stdout.strip()}, f"it says {program}")
+    check(program == {"origin": "system", "state": "ready", "version": sh(PC, "unbound -V | awk 'NR==1 {print $2}'").stdout.strip()}, f"it says {program}")
     d = sh(PC, "cavevpn doctor --lang en").stdout
-    check(f"Unbound {program['version']}, the one of the system. It is running now." in d, f"doctor says {d}")
+    check(f"Unbound {program['version']}. The Unbound of the system is used. It is running now." in d, f"doctor says {d}")
     line.reset()
     traffic()
     kinds = line.report()["ByKind"]
@@ -349,7 +349,7 @@ def own_unbound(line):
         runs = sh(PC, "readlink /proc/$(pgrep -o -x -u cavevpn-dns unbound)/exe").stdout.strip()
         check(runs == own, f"{runs} runs")
         d = sh(PC, "cavevpn doctor --lang en").stdout
-        check("the one that comes with Cave VPN. It is running now." in d, f"doctor says {d}")
+        check("The Unbound that comes with Cave VPN is used. It is running now." in d, f"doctor says {d}")
         disconnect()
     finally:
         sh(PC, f"rm {own}; systemctl restart cavevpn-agent")
