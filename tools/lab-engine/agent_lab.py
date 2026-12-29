@@ -1957,7 +1957,7 @@ def the_service_dies_during_a_change(line):
     connect("strict")
     line.reset(1, 2)
     found = []
-    for wait in (0.02, 0.05, 0.08, 0.11, 0.14, 0.17, 0.2, 0.3):
+    for wait in (0, 0.01, 0.02, 0.05, 0.08, 0.11, 0.14, 0.2, 0.3):  # from the first rule for the next exit on
         was = next(n for n in EXITS if endpoint(ask("core.snapshot")["activeExitId"]) == f"203.0.113.{n}:51820")
         busy = threading.Thread(target=traffic, args=(4,))
         busy.start()
@@ -1968,10 +1968,11 @@ def the_service_dies_during_a_change(line):
                 ask("run", "connection.switch", {"exitId": exit_id(3 - was)})
 
         old = pid()
+        killer = threading.Thread(target=sh, args=(PC, f"until nft list table inet cavevpn | grep -q '203.0.113.{3 - was}'; do :; done; sleep {wait}; kill -9 {old}"))
+        killer.start()
         change = threading.Thread(target=change)
         change.start()
-        time.sleep(wait)
-        sh(PC, f"kill -9 {old}")
+        killer.join()
         open_for = {n for n in EXITS if f"203.0.113.{n}" in sh(PC, "nft list table inet cavevpn").stdout}
         on_link = {n for n in EXITS if f"203.0.113.{n}:" in sh(PC, "wg show cavevpn0 endpoints").stdout}
         found.append("both open" if len(open_for) == 2 else "changed" if on_link == {3 - was} else "not begun")
@@ -1987,6 +1988,49 @@ def the_service_dies_during_a_change(line):
     check(found.count("both open") > 0, f"it was never killed in the middle, so this proves nothing: {found}")
     disconnect()
     return f"killed {len(found)} times ({', '.join(f'{found.count(x)} {x}' for x in sorted(set(found)))}), connected again each time, 0 of {r['Frames']} frames went anywhere but to the two exits"
+
+
+def the_service_dies_before_it_has_noted_its_guard(line):
+    """The kernel has the rules for the next exit, and the service is killed before it could write down what they look like.
+
+    That moment lasts a millisecond. So the service stands still for a second before and after every note that it writes.
+    """
+    note = "/run/cavevpn-guard/guard.json"
+    connect("strict")
+    line.reset(1, 2)
+    found = []
+    for noted in (False, True):  # before the kernel gets the rules, and after
+        was = next(n for n in EXITS if endpoint(ask("core.snapshot")["activeExitId"]) == f"203.0.113.{n}:51820")
+        open_for = lambda: {n for n in EXITS if f"203.0.113.{n}" in sh(PC, "nft list table inet cavevpn").stdout}
+        announced = lambda: '"next"' in sh(PC, f"cat {note}").stdout
+        old = pid()
+        sh(PC, f"strace -f -qq -o /dev/null -p {old} -P {note} -e trace=/^rename -e inject=/^rename:delay_enter=1000000:delay_exit=1000000 >/dev/null 2>&1 &")
+        until("strace", lambda: sh(PC, f"grep -q '^TracerPid:[[:space:]]*[1-9]' /proc/{old}/status", ok=False).returncode == 0)
+        check(open_for() == {was} and not announced(), f"before the change it is open for {open_for()}")
+        busy = threading.Thread(target=traffic, args=(5,))
+        busy.start()
+
+        def change():
+            with contextlib.suppress(Failed):  # it loses its connection with the service
+                ask("run", "connection.switch", {"exitId": exit_id(3 - was)})
+
+        change = threading.Thread(target=change)
+        change.start()
+        until("the rules for both exits" if noted else "the note", (lambda: len(open_for()) == 2) if noted else announced, 20)
+        sh(PC, f"kill -9 {old}")
+        found.append((len(open_for()), announced()))
+        change.join()
+        until("the next agent", lambda: started_again(old), 20)
+        ask("until", "EXIT_ACTIVE")
+        busy.join()
+        now = endpoint(ask("core.snapshot")["activeExitId"]).split(":")[0]
+        check(seen_as() == now, f"seen as {seen_as()}, and it says {now}")
+        sh(PC, "systemctl reset-failed cavevpn-agent")
+    r = line.report()
+    check(r["Leaks"] == 0, line.told(r))
+    check(found == [(1, True), (2, True)], f"it was killed at another moment, so this proves nothing: {found}")
+    disconnect()
+    return f"killed before and after the kernel had the rules, connected again by itself both times, 0 of {r['Frames']} frames went anywhere but to the two exits"
 
 
 def the_system_says_nothing(line):
@@ -2066,7 +2110,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, the_system_says_nothing, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, the_system_says_nothing, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_service_dies_before_it_has_noted_its_guard, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
