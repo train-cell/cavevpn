@@ -270,14 +270,26 @@ func TestSpeedInAPauseThatRunsOut(t *testing.T) {
 }
 
 // The state says "connected", and the tunnel carried less than was measured. So
-// the data went somewhere else, whatever the state says.
+// the server is reached beside it, for example at home. Trying again would end in
+// the same way, so the reason is another one, and little data is spent on it.
 func TestSpeedThatTheTunnelDidNotCarry(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
 		w.fast(false)
 		a.connect("p1")
 		a.ask("preferences.patch", set{"speedServer": libre})
-		a.noResult(a.op(a.ask("speed.run", set{})), "SPEED_WAY_CHANGED")
+		began := time.Now()
+		a.noResult(a.op(a.ask("speed.run", set{})), "SPEED_BESIDE_VPN")
+		if d := time.Since(began); d > 5*time.Second {
+			t.Errorf("it took %v to see that", d)
+		}
+
+		// Other programs use the tunnel at the same time, so it shows only at the end.
+		w.os.set(func(o *fakeOS) { o.rx += 1 << 30 })
+		o := a.ask("speed.run", set{})
+		time.Sleep(time.Second)
+		w.os.set(func(o *fakeOS) { o.rx += 100_000_000 })
+		a.noResult(a.op(o), "SPEED_BESIDE_VPN")
 	})
 }
 

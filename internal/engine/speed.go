@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
@@ -18,6 +19,7 @@ const (
 	speedLook   = 100 * time.Millisecond // how often the way is looked at during a test
 	speedKept   = 7 * 24 * time.Hour     // like the hours of the history
 	speedWays   = 32                     // results for one account
+	speedBeside = 2_000_000              // after so many bytes it is looked whether the tunnel carries them
 	counterTime = 2 * time.Second
 )
 
@@ -133,11 +135,14 @@ func (e *Engine) tellSpeed(uid string, running *contracts.SpeedProgress, r *cont
 	}))
 }
 
-var errWayChanged = errors.New("the way out changed")
+var (
+	errWayChanged = errors.New("the way out changed")
+	errBeside     = errors.New("the server is not behind the tunnel")
+)
 
 // measureSpeed runs one test and says why there is no result.
 func (e *Engine) measureSpeed(ctx context.Context, uid, op string, s speed.Server, w way) (*contracts.SpeedResult, string) {
-	const changed = "SPEED_WAY_CHANGED"
+	const changed, beside = "SPEED_WAY_CHANGED", "SPEED_BESIDE_VPN"
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	same := func() bool {
@@ -150,9 +155,11 @@ func (e *Engine) measureSpeed(ctx context.Context, uid, op string, s speed.Serve
 	if !same() || w.tunnel && before == nil {
 		return nil, changed
 	}
+	var arrived atomic.Int64
 	e.bg(func() {
 		t := time.NewTicker(speedLook)
 		defer t.Stop()
+		looked := !w.tunnel
 		for {
 			select {
 			case <-ctx.Done():
@@ -161,6 +168,15 @@ func (e *Engine) measureSpeed(ctx context.Context, uid, op string, s speed.Serve
 				if !same() {
 					cancel(errWayChanged)
 					return
+				}
+				// A server at home or on this computer is reached beside the tunnel,
+				// every time. The rest of the data would be spent for nothing.
+				if n := arrived.Load(); !looked && n >= speedBeside {
+					now := e.tunnelCount(ctx, w)
+					if looked = before.carried(now, speed.Numbers{Received: n}); !looked && before.goesOn(now) {
+						cancel(errBeside)
+						return
+					}
 				}
 			}
 		}
@@ -172,12 +188,17 @@ func (e *Engine) measureSpeed(ctx context.Context, uid, op string, s speed.Serve
 		if ctx.Err() != nil {
 			return // it is over, and this would say that it goes on
 		}
+		if p.Phase == speed.Download {
+			arrived.Store(p.Bytes)
+		}
 		e.speed.running = &contracts.SpeedProgress{OperationID: op, Phase: p.Phase, Percent: int64(p.Percent), Mbps: p.Mbps, LatencyMs: p.Ms, BytesUsed: p.Bytes}
 		e.tellSpeed(uid, e.speed.running, nil)
 	})
 	switch {
 	case errors.Is(context.Cause(ctx), errWayChanged):
 		return nil, changed
+	case errors.Is(context.Cause(ctx), errBeside):
+		return nil, beside
 	case ctx.Err() != nil:
 		return nil, "CANCELLED"
 	case err != nil:
@@ -185,8 +206,11 @@ func (e *Engine) measureSpeed(ctx context.Context, uid, op string, s speed.Serve
 	}
 	// What was measured has to have gone through the tunnel. If it did not, the
 	// number belongs to another way, whatever the state says.
-	if after := e.tunnelCount(ctx, w); !same() || w.tunnel && !before.carried(after, n) {
+	switch after := e.tunnelCount(ctx, w); {
+	case !same() || w.tunnel && !before.goesOn(after):
 		return nil, changed
+	case w.tunnel && !before.carried(after, n):
+		return nil, beside
 	}
 	r := contracts.SpeedResult{
 		ResultID: randomID("speed"), At: stamp(e.now()), Way: "direct", ServerKind: s.Kind, ServerHost: s.Host(), NetworkID: opt(w.network),
@@ -233,10 +257,15 @@ type traffic struct {
 	in, out uint64
 }
 
+// goesOn reports whether both readings are of the same tunnel.
+func (t *traffic) goesOn(now *traffic) bool {
+	return t != nil && now != nil && now.session == t.session
+}
+
 // carried reports whether this tunnel moved at least what was measured since
 // then.
 func (t *traffic) carried(now *traffic, n speed.Numbers) bool {
-	return t != nil && now != nil && now.session == t.session && now.in >= t.in+uint64(n.Received) && now.out >= t.out+uint64(n.Sent)
+	return t.goesOn(now) && now.in >= t.in+uint64(n.Received) && now.out >= t.out+uint64(n.Sent)
 }
 
 func (e *Engine) speedCancel(c *call) (*change, *agentapi.Error) {
