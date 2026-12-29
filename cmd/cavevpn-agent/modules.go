@@ -1,0 +1,39 @@
+package main
+
+import (
+	"path/filepath"
+
+	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/engine"
+	"github.com/train-cell/cavevpn/internal/telemetry"
+	"github.com/train-cell/cavevpn/internal/updates"
+)
+
+// This is the one place where the other parts of the agent join the engine.
+
+// parts are what an update may replace. The files of the service belong to the
+// installer of the system, so it is only compared.
+func parts() map[string]updates.Part {
+	return map[string]updates.Part{"service": {Version: version}}
+}
+
+// undoUpdate brings the version before back when a new one keeps dying at its
+// start. It comes before everything else, because everything else may be what
+// kills it.
+func undoUpdate(dir string) bool {
+	return updates.Guard(filepath.Join(dir, "updates"), "service", parts()["service"])
+}
+
+// join adds the modules. Some of them read from the engine, so they are made
+// when it exists.
+func join(o *engine.Options) func(*engine.Engine) []agentapi.Module {
+	news := updates.New(updates.Options{Parts: parts()})
+	o.Updates = func() []contracts.UpdateStatus { return news.Statuses() }
+	return func(e *engine.Engine) []agentapi.Module {
+		return []agentapi.Module{
+			telemetry.New(telemetry.Options{Counters: e.Counters(), ClearAudit: e.ClearAudit, FilterAge: e.FilterAge, Status: e.Status}),
+			news,
+		}
+	}
+}
