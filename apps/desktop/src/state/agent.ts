@@ -127,7 +127,7 @@ export function createAgent(bridge: Bridge): Agent {
 
   // A late answer to an old question must not replace a newer one.
   const turn: Partial<Record<ListName, number>> = {};
-  const wanted = new Set<ListName>(["exits", "profiles", "service"]);
+  const wanted = new Set<ListName>(["exits", "profiles", "service", "capabilities"]);
 
   async function loadOne<N extends ListName>(name: N): Promise<void> {
     wanted.add(name);
