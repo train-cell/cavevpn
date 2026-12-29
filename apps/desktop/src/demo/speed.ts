@@ -1,13 +1,13 @@
 import { AgentError, type AgentEvent, type Operation, type Preferences, type SpeedProgress, type SpeedResult } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
-import { wayKey, type Way } from "../state/speed";
+import { DIRECT, wayKey, type Way } from "../state/speed";
 import type { DemoClock } from "./clock";
 import { at } from "./data";
 
 /** How the tests of the demo end. */
 export type SpeedEnd = "ok" | "busy" | "failed" | "limit" | "changed" | "offline" | "partial";
 /** What was measured before the window opened. */
-export type SpeedPast = "none" | "direct" | "tunnel" | "both" | "many" | "old" | "elsewhere" | "partial";
+export type SpeedPast = "none" | "direct" | "tunnel" | "both" | "many" | "old" | "elsewhere" | "partial" | "gateway" | "modes";
 export type SpeedChoice = "none" | "cloudflare" | "librespeed";
 
 export const SERVERS: Record<SpeedChoice, Preferences["speedServer"]> = {
@@ -28,9 +28,10 @@ const EXITS: Record<string, Line> = {
   "exit-ams": { down: 168.9, up: 37.2, ms: 47.9 },
   "exit-sto": { down: 151.4, up: 35.5, ms: 65.7 },
   "exit-nyc": { down: 96.8, up: 27.1, ms: 119.4 },
-  "exit-home": { down: 41.7, up: 40.9, ms: 26.3 },
 };
-const lineOf = (way: Way): Line => (way.way === "direct" ? LINE : (EXITS[way.exitId ?? ""] ?? { down: 88.2, up: 24.4, ms: 138.5 }));
+/** At home the traffic goes out where it would have gone out anyway. */
+const HOME: Line = { down: 203.9, up: 42.6, ms: 16.8 };
+const lineOf = (way: Way): Line => (way.way === "direct" ? LINE : way.mode === "HOME_GATEWAY" ? HOME : (EXITS[way.exitId ?? ""] ?? { down: 88.2, up: 24.4, ms: 138.5 }));
 
 const LATENCY_MS = 1600;
 const DIRECTION_MS = 10_000;
@@ -44,7 +45,7 @@ export function resultOf(way: Way, seconds: number, more: Partial<SpeedResult> =
     resultId: `speed-demo-${wayKey(way)}-${seconds}`,
     at: at(seconds),
     way: way.way,
-    mode: way.way === "direct" ? null : way.exitId === "exit-home" ? "HOME_GATEWAY" : "DIRECT",
+    mode: way.mode,
     exitId: way.exitId,
     profileId: way.profileId,
     serverKind: "cloudflare",
@@ -62,8 +63,9 @@ export function resultOf(way: Way, seconds: number, more: Partial<SpeedResult> =
   };
 }
 
-const DIRECT: Way = { way: "direct", exitId: null, profileId: null };
-const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", exitId, profileId });
+const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", mode: "DIRECT", exitId, profileId });
+/** The gateway chooses what comes after it, so its ways have no exit here. */
+const viaGateway = (mode: "HOME_GATEWAY" | "GATEWAY_EXIT"): Way => ({ way: "tunnel", mode, exitId: null, profileId: "prof-home" });
 const PAST: Record<SpeedPast, () => SpeedResult[]> = {
   none: () => [],
   direct: () => [resultOf(DIRECT, -900)],
@@ -72,6 +74,10 @@ const PAST: Record<SpeedPast, () => SpeedResult[]> = {
   many: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -900), resultOf(through("exit-nyc"), -5400), resultOf(through("exit-ams", "prof-movie"), -7200), resultOf(through("exit-removed"), -9000)],
   old: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -26 * 3600)],
   elsewhere: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -900, { networkId: "net-1" })],
+  // At home over the gateway, and without it three days ago at the office.
+  gateway: () => [resultOf(viaGateway("HOME_GATEWAY"), -600), resultOf(DIRECT, -3 * 86_400, { networkId: "net-1" })],
+  // The same profile went through the gateway to an exit before it was changed.
+  modes: () => [resultOf(viaGateway("HOME_GATEWAY"), -600), resultOf(DIRECT, -900), resultOf(viaGateway("GATEWAY_EXIT"), -5400)],
   partial: () => [resultOf(through("exit-fra"), -600, { upMbps: null, upLoadedMs: null, reasonCode: "SPEED_SERVER_FAILED" }), resultOf(DIRECT, -900)],
 };
 
@@ -81,6 +87,7 @@ const refusal = (reason: string): AgentError => new AgentError({ ...apiError("CO
 interface Host {
   clock: DemoClock;
   way: () => Way | null;
+  network: () => string;
   why: () => "BUSY" | "SPEED_NOT_NOW" | "AGENT_UNREACHABLE" | null;
   server: () => Preferences["speedServer"];
   operation: () => Operation;
@@ -97,6 +104,8 @@ export class DemoSpeed {
   private results: SpeedResult[];
   private test: { operation: Operation; way: Way; since: number; progress: SpeedProgress; stop: () => void } | null = null;
   private count = 0;
+  /** A test of another account. The service does one at a time. */
+  private stranger: Operation | null = null;
 
   constructor(
     private readonly host: Host,
@@ -113,11 +122,26 @@ export class DemoSpeed {
     this.results = [];
   }
 
+  /**
+   * Somebody else who uses this computer measures for a while. "told" says so to
+   * everybody, as a service did that sent the news of its work to every account.
+   */
+  someoneElse(ms: number, told = false, result: "ok" | "cancelled" = "ok"): void {
+    const operation = this.host.operation();
+    this.stranger = operation;
+    const tell = (one: Operation): void => void (told && this.host.emit("operation.progress", one, { operationId: one.operationId }));
+    tell(operation);
+    this.host.clock.after(ms, () => {
+      this.stranger = null;
+      tell(this.host.over(operation, result));
+    });
+  }
+
   run(): { operationId: string; operation: Operation } {
     if (!this.host.server()) throw refusal("SPEED_NO_SERVER");
     const why = this.host.why();
     if (why === "SPEED_NOT_NOW") throw refusal(why);
-    if (why || this.test) throw new AgentError(apiError("BUSY"));
+    if (why || this.test || this.stranger) throw new AgentError(apiError("BUSY"));
     if (this.end.how === "offline") throw refusal("NO_NETWORK");
     const operation = this.host.operation();
     const { operationId } = operation;
@@ -174,7 +198,7 @@ export class DemoSpeed {
     const seconds = (this.host.clock.now() - Date.parse(at(0))) / 1000;
     const server = this.host.server()!;
     const again = this.results.some((r) => wayKey(r) === wayKey(way)) ? 0.978 : 1;
-    const first = resultOf(way, seconds);
+    const first = resultOf(way, seconds, { networkId: this.host.network() });
     return {
       ...first,
       resultId: `speed-demo-${++this.count}`,

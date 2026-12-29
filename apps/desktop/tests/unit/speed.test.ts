@@ -3,13 +3,15 @@ import { describe, expect, it } from "vitest";
 import { SCENES, demoSnapshot } from "../../src/demo/data";
 import { resultOf } from "../../src/demo/speed";
 import { arc, pointAt, ringAt, RINGS } from "../../src/metrics/dial";
-import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, follow, readServerUrl, runningTest, shareOf, wayKey, wayNow, whyNotNow, withResult, type SoFar, type Way } from "../../src/state/speed";
+import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, follow, isOld, networkNow, newestTest, placeOf, readServerUrl, runningTest, shareOf, wayKey, wayNow, whyNotNow, withResult, type SoFar, type Way } from "../../src/state/speed";
 import { loaded, stateWith } from "./helpers";
 
 const NOW = Date.parse("2026-12-29T10:00:00Z");
-const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", exitId, profileId });
+const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", mode: "DIRECT", exitId, profileId });
 const FRA = through("exit-fra");
 const NYC = through("exit-nyc");
+const HOME: Way = { way: "tunnel", mode: "HOME_GATEWAY", exitId: null, profileId: "prof-home" };
+const BEYOND: Way = { ...HOME, mode: "GATEWAY_EXIT" };
 
 describe("the way of a test", () => {
   const at = (name: keyof typeof SCENES) => stateWith(SCENES[name]());
@@ -20,6 +22,14 @@ describe("the way of a test", () => {
   });
   it("is the exit and the profile while a VPN is on", () => {
     expect(wayNow(at("EXIT_ACTIVE"))).toEqual(FRA);
+  });
+  it("has no exit through a gateway, and still says where it leads", () => {
+    expect(wayNow(at("HOME_ACTIVE"))).toEqual(HOME);
+    const beyond = { ...SCENES.EXIT_ACTIVE(), activeProfileId: "prof-home", activeExitId: null, desired: "GATEWAY_EXIT" as const };
+    expect(wayNow(stateWith(beyond))).toEqual(BEYOND);
+    // A check that fails does not change the way.
+    expect(wayNow(stateWith({ ...beyond, state: "DEGRADED" }))).toEqual(BEYOND);
+    expect(wayNow(stateWith({ ...SCENES.HOME_ACTIVE(), state: "DEGRADED" }))).toEqual(HOME);
   });
   it("is nothing during a change, a block or an error, with the word of the service", () => {
     expect((["BLOCKED", "ERROR", "CONNECTING"] as const).map((name) => [wayNow(at(name)), whyNotNow(at(name))])).toEqual([[null, "SPEED_NOT_NOW"], [null, "SPEED_NOT_NOW"], [null, "BUSY"]]);
@@ -47,8 +57,31 @@ describe("the results", () => {
     expect(keys([resultOf(NYC, -600)], FRA)).toEqual([["direct", false, false], [wayKey(FRA), false, true], [wayKey(NYC), true, false]]);
     expect(keys([resultOf(NYC, -60), resultOf(FRA, -600), resultOf(DIRECT, -900)], FRA)).toEqual([["direct", true, false], [wayKey(FRA), true, true], [wayKey(NYC), true, false]]);
   });
+  it("keeps the two ways through one gateway apart, and never has two places for one way", () => {
+    const both = [resultOf(HOME, -600), resultOf(DIRECT, -900), resultOf(BEYOND, -5400)];
+    expect(keys(both, HOME)).toEqual([["direct", true, false], [wayKey(HOME), true, true], [wayKey(BEYOND), true, false]]);
+    // A service that counts them as one way sends only the last. The other is then not measured.
+    expect(keys([both[2]!], HOME)).toEqual([["direct", false, false], [wayKey(HOME), false, true], [wayKey(BEYOND), true, false]]);
+    const twice = columnsOf([resultOf(HOME, -600), resultOf(HOME, -60, { resultId: "newer" }), ...both], HOME);
+    expect(new Set(twice.map((c) => c.key)).size).toBe(twice.length);
+    expect(twice.filter((c) => c.now).map((c) => c.result?.resultId)).toEqual(["newer"]);
+    expect(withResult(both, resultOf(HOME, 0)).map((r) => r.mode)).toEqual(["HOME_GATEWAY", null, "GATEWAY_EXIT"]);
+  });
   it("marks no place while the connection changes", () => {
     expect(keys([resultOf(FRA, -600)], null)).toEqual([["direct", false, false], [wayKey(FRA), true, false]]);
+  });
+});
+
+describe("where and when something was measured", () => {
+  const list = (current: string | null) => ({ networks: loaded([{ networkId: "net-1", label: null, kind: "wifi" as const, current: current === "net-1" }]) });
+  it("is this network, another one, or not known", () => {
+    expect([networkNow(list("net-1")), networkNow(list(null)), networkNow({ networks: { ...loaded([]), data: null } })]).toEqual(["net-1", null, null]);
+    const at = (networkId: string | null) => resultOf(DIRECT, -900, { networkId });
+    expect([placeOf(at("net-1"), "net-1"), placeOf(at("net-2"), "net-1"), placeOf(at(null), "net-1"), placeOf(at("net-1"), null), placeOf(at(null), null)]).toEqual(["here", "elsewhere", "unknown", "unknown", "unknown"]);
+  });
+  it("is old after a day, and a time that cannot be read is not new", () => {
+    const now = Date.parse(resultOf(DIRECT, 0).at);
+    expect([isOld(resultOf(DIRECT, -86_399), now), isOld(resultOf(DIRECT, -86_400), now), isOld(resultOf(DIRECT, 0, { at: "?" }), now)]).toEqual([false, true, true]);
   });
 });
 
@@ -101,7 +134,7 @@ describe("a test that runs", () => {
   });
   it("is over when its operation is, whatever a late message says", () => {
     const operation = (result: Operation["result"], reasonCode?: string): Record<string, Operation> => ({ "op-1": { operationId: "op-1", type: "speed-test", stage: "PREFLIGHT", generation: 1, startedAt: "2026-12-29T10:00:00Z", result, ...(reasonCode ? { reasonCode } : {}) } as Operation });
-    const state = (operations: Record<string, Operation>) => ({ ...stateWith(demoSnapshot()), operations, speed: loaded({ running: report({}), results: [] }) });
+    const state = (operations: Record<string, Operation>) => ({ ...stateWith(demoSnapshot()), operations, ownTests: ["op-1"], speed: loaded({ running: report({}), results: [] }) });
     expect(runningTest(state({}))).not.toBeNull();
     expect(runningTest(state(operation("pending")))).not.toBeNull();
     expect(runningTest(state(operation("cancelled")))).toBeNull();
@@ -109,6 +142,9 @@ describe("a test that runs", () => {
     expect(endedBadly(state(operation("error", "SPEED_LIMIT")), null)).toEqual({ reasonCode: "SPEED_LIMIT" });
     expect(endedBadly(state(operation("error")), null)).toEqual({ reasonCode: "INTERNAL" });
     expect(endedBadly(state(operation("cancelled")), null)).toBeNull();
+    // The same work of another account is not news for this one.
+    const foreign = { ...state(operation("error", "SPEED_LIMIT")), ownTests: ["op-2"] };
+    expect([newestTest(foreign), endedBadly(foreign, null)]).toEqual([null, null]);
   });
 });
 

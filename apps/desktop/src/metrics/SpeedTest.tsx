@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, Cloud, Globe, Minus, Route, Server, Timer, X } from "lucide-react";
 import { Alert, Badge, Button, ChoiceCards, EmptyState, IconButton, Modal, Skeleton, TextField, errorText, reasonText } from "@cavevpn/ui";
-import type { SpeedProgress, SpeedResult } from "@cavevpn/contracts";
+import type { Profile, SpeedProgress, SpeedResult } from "@cavevpn/contracts";
 import { CONNECTION, go, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi } from "../app";
 import { clock, endOf } from "../lib/clock";
 import { formatBytes, formatMbps, formatMoment, formatMs, formatNumber, formatTime } from "../lib/format";
@@ -10,7 +10,7 @@ import { SPEED_NUMBERS } from "../lib/topics";
 import { StatusIcon, useStatus } from "../shell/StatusStrip";
 import { isConfirmed } from "../state/agent";
 import { STEPS, STOP_TEST, TEST, compare, comparisonBlock, connectAgain, measure, resumeNow, stopComparison, stopTest, type Comparison, type Outcome, type Step } from "../state/comparison";
-import { CLOUDFLARE, columnsOf, differenceOf, endedBadly, finishedPhases, hostOf, newestTest, readServerUrl, runningTest, wayKey, wayNow, whyNotNow, type AddressProblem, type Column, type Difference, type SpeedServer, type Way } from "../state/speed";
+import { CLOUDFLARE, columnsOf, differenceOf, endedBadly, finishedPhases, hostOf, isOld, networkNow, newestTest, placeOf, readServerUrl, runningTest, wayKey, wayNow, whyNotNow, type AddressProblem, type Column, type Difference, type SpeedServer, type Way } from "../state/speed";
 import { FailureOf, Group, Problem } from "../views/parts";
 import { SpeedDial } from "./SpeedDial";
 
@@ -25,6 +25,10 @@ const T = texts({
   live: ["Μετριέται τώρα", "Measured now"],
   direct: ["Χωρίς VPN", "Without a VPN"],
   through: ["Μέσα από {exit}", "Through {exit}"],
+  gateway: ["Πύλη «{name}»", "Gateway “{name}”"],
+  gatewayAlone: ["Πύλη σπιτιού", "Home gateway"],
+  gatewayExit: ["Πύλη «{name}» και μετά έξοδος", "Gateway “{name}”, then an exit"],
+  gatewayExitAlone: ["Πύλη σπιτιού και μετά έξοδος", "Home gateway, then an exit"],
   pausedWay: ["Το VPN είναι σε παύση", "The VPN is paused"],
   noWay: ["Τίποτα προς το παρόν", "Nothing at the moment"],
   measure: ["Μέτρηση", "Measure"],
@@ -44,6 +48,8 @@ const T = texts({
   noServer: ["Χωρίς server", "No server"],
   noServerText: ["Διάλεξε έναν για να ξεκινήσεις", "Choose one to begin"],
   last: ["Τελευταία μέτρηση", "Last measurement"],
+  lastAt: ["Μέτρηση στις {when}", "Measured {when}"],
+  notStopped: ["Η μέτρηση συνεχίζει, γιατί δεν σταμάτησε. {why}. {next}", "The measurement goes on, because it could not be stopped. {why}. {next}"],
   cost: ["Διαρκεί περίπου μισό λεπτό και χρησιμοποιεί έως 1 GB δεδομένων.", "It takes about half a minute and uses up to 1 GB of data."],
   offline: ["Χωρίς σύνδεση με την υπηρεσία δεν μετριέται τίποτα.", "Without a link to the service nothing is measured."],
   progress: ["Πορεία της μέτρησης", "Progress of the measurement"],
@@ -72,6 +78,8 @@ const T = texts({
   data: ["Δεδομένα", "Data used"],
   at: ["Μετρήθηκε", "Measured"],
   serverName: ["Server", "Server"],
+  elsewhere: ["Μετρήθηκε σε άλλο δίκτυο, στις {when}.", "Measured on another network, {when}."],
+  noNetwork: ["Δεν είναι γνωστό αν μετρήθηκε στο δίκτυο που είσαι τώρα.", "It is not known whether this was measured on the network you are on now."],
   soFar: ["ως τώρα", "so far"],
   measuring: ["Μετριέται τώρα. Οι τελικοί αριθμοί έρχονται στο τέλος.", "Being measured now. The final numbers come at the end."],
   // A place without a result: which way is missing and how to get it
@@ -97,8 +105,7 @@ const T = texts({
   "no.server": ["Η διαφορά δεν γράφεται, γιατί οι μετρήσεις έγιναν σε άλλον server.", "No difference is shown, because the measurements used different servers."],
   "no.network": ["Η διαφορά δεν γράφεται, γιατί οι μετρήσεις έγιναν σε άλλο δίκτυο.", "No difference is shown, because the measurements were made on different networks."],
   "no.unknown-network": ["Η διαφορά δεν γράφεται, γιατί δεν είναι γνωστό αν οι μετρήσεις έγιναν στο ίδιο δίκτυο.", "No difference is shown, because it is not known whether the measurements were made on the same network."],
-  memory: ["Τα αποτελέσματα μένουν στη μνήμη αυτού του υπολογιστή, ένα για κάθε διαδρομή.", "The results stay in the memory of this computer, one for each way."],
-  stored: ["Τα αποτελέσματα αποθηκεύονται σε αυτόν τον υπολογιστή μαζί με το ιστορικό, ένα για κάθε διαδρομή.", "The results are stored on this computer with the history, one for each way."],
+  kept: ["Μένει ένα αποτέλεσμα για κάθε διαδρομή, έως 7 ημέρες: αποθηκευμένο σε αυτόν τον υπολογιστή αν το ιστορικό ήταν ανοιχτό όταν μετρήθηκε, αλλιώς στη μνήμη του.", "One result is kept for each way, for up to 7 days: stored on this computer if the history was on when it was measured, otherwise in its memory."],
 });
 
 const P = texts({
@@ -146,10 +153,11 @@ const C = texts({
   pausedNow: ["Το VPN είναι σε παύση και επιστρέφει μόνο του το αργότερο στις {time}.", "The VPN is paused and comes back by itself at {time} at the latest."],
   ask: ["Για λίγο θα μείνεις χωρίς VPN", "You will be without a VPN for a while"],
   askText: ["Στη μέση της σύγκρισης, για περίπου μισό λεπτό, όλα τα προγράμματα βγαίνουν στο Internet χωρίς VPN και οι ιστοσελίδες βλέπουν τη δική σου IP. Το VPN επιστρέφει μόνο του σε 5 λεπτά το αργότερο, ακόμη κι αν κλείσει η εφαρμογή. Αν τότε δεν μπορεί να συνδεθεί, η κίνηση σταματά. Μόνο μετά από επανεκκίνηση του υπολογιστή συνδέεσαι εσύ.", "In the middle of the comparison, for about half a minute, every program reaches the Internet without the VPN and websites see your own IP. The VPN comes back by itself after 5 minutes at the latest, even if the app is closed. If it cannot connect then, traffic stops. Only after a restart of the computer you connect yourself."],
-  "do.tunnel": ["Μέτρηση μέσα από {exit}", "Measure through {exit}"],
+  "do.tunnel": ["Μέτρηση με VPN: {way}", "Measure with the VPN: {way}"],
   "do.pause": ["Παύση του VPN", "Pause the VPN"],
   "do.direct": ["Μέτρηση χωρίς VPN", "Measure without the VPN"],
-  "do.resume": ["Συνέχεια του VPN στην ίδια έξοδο, με το προφίλ {profile}", "Resume the VPN through the same exit, with the profile {profile}"],
+  "do.resume": ["Συνέχεια του VPN όπως πριν, με το προφίλ {profile}", "Resume the VPN as before, with the profile {profile}"],
+  bothSeen: ["Ο server {host} βλέπει μέσα σε ένα λεπτό και τη δική σου IP και την IP της εξόδου. Μπορεί λοιπόν να καταλάβει ότι ανήκουν στο ίδιο άτομο.", "Within a minute the server {host} sees both your own IP and that of the exit. So it can tell that they belong to the same person."],
   cost: ["Διαρκεί περίπου ένα λεπτό και χρησιμοποιεί έως 2 GB δεδομένων.", "It takes about a minute and uses up to 2 GB of data."],
   begin: ["Έναρξη σύγκρισης", "Start the comparison"],
   cancel: ["Ακύρωση", "Cancel"],
@@ -165,19 +173,20 @@ const C = texts({
   sending: ["Αποστολή…", "Sending…"],
 });
 
-/** The names a person knows for the two ends of a way. */
-function useNames(): { exit: (id: string | null) => string | null; profile: (id: string | null) => string | null } {
-  const { exits, profiles } = useAgent((s) => ({ exits: s.exits.data, profiles: s.profiles.data }));
-  return {
-    exit: (id) => exits?.find((e) => e.exitId === id)?.label ?? null,
-    profile: (id) => profiles?.find((p) => p.profileId === id)?.displayName ?? null,
-  };
-}
-
-function useWayName(): (way: Way) => string {
+/** The names a person knows for the two ends of a way. A way through a gateway has no exit, so the gateway gives its name. */
+function useNames(): { way: (way: Way) => string; profile: (id: string | null) => string | null } {
   const t = useText(T);
-  const names = useNames();
-  return (way) => (way.way === "direct" ? t("direct") : (names.exit(way.exitId) ?? t("gone")));
+  const { exits, profiles, binding } = useAgent((s) => ({ exits: s.exits.data, profiles: s.profiles.data, binding: s.gateway.data?.binding ?? null }));
+  const profileOf = (id: string | null): Profile | undefined => profiles?.find((p) => p.profileId === id);
+  const gateway = ({ mode, profileId }: Way): string => {
+    const known = binding !== null && profileOf(profileId)?.gatewayId === binding.gatewayId;
+    const what = mode === "GATEWAY_EXIT" ? "gatewayExit" : "gateway";
+    return known ? t(what, { name: binding.label }) : t(`${what}Alone`);
+  };
+  return {
+    way: (way) => (way.way === "direct" ? t("direct") : way.exitId === null ? gateway(way) : (exits?.find((e) => e.exitId === way.exitId)?.label ?? t("gone"))),
+    profile: (id) => profileOf(id)?.displayName ?? null,
+  };
 }
 
 export function SpeedTest(): ReactElement {
@@ -191,9 +200,15 @@ export function SpeedTest(): ReactElement {
   const [choosing, setChoosing] = useState(false);
   const [asking, setAsking] = useState(false);
   const change = useRef<HTMLButtonElement>(null);
+  // Where the numbers belong: to a network, and some of them to a gateway with a name.
+  const settled = useAgent((s) => s.networks.data !== null || s.networks.error !== null);
+  const viaGateway = useAgent((s) => [wayNow(s), ...(s.speed.data?.results ?? [])].some((way) => way?.way === "tunnel" && way.exitId === null));
   useEffect(() => {
-    if (ready) reload(app, "speed");
+    if (ready) reload(app, "speed", "networks");
   }, [app, ready]);
+  useEffect(() => {
+    if (ready && viaGateway) reload(app, "gateway");
+  }, [app, ready, viaGateway]);
   const help = (
     <button
       type="button"
@@ -208,7 +223,7 @@ export function SpeedTest(): ReactElement {
   );
   const body = (): ReactNode => {
     if (denied) return null;
-    if (!list.data) {
+    if (!list.data || !settled) {
       // Without a link the top of the page says so already.
       if (list.error && ready) return <Problem error={list.error} onRetry={() => reload(app, "speed")} />;
       return ready ? <Skeleton label={t("loading")} rows={7} /> : <p className="cv-muted">{t("offline")}</p>;
@@ -250,17 +265,18 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const t = useText(T);
   const say = useText(C);
   const lang = useLang();
-  const name = useWayName();
   const names = useNames();
   const way = useAgent(wayNow);
-  const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s.operations)?.result === "pending" }));
+  const network = useAgent(networkNow);
+  const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s)?.result === "pending" }));
   const results = useAgent((s) => s.speed.data?.results ?? []);
   const paused = useAgent((s) => s.snapshot?.state === "PAUSED");
-  const cancelled = useAgent((s) => newestTest(s.operations)?.result === "cancelled");
+  const cancelled = useAgent((s) => newestTest(s)?.result === "cancelled");
   const comparison = useUi((s) => s.compare);
   const starting = usePending(TEST);
   const stopping = usePending(STOP_TEST);
   const failure = useFailure(TEST);
+  const notStopped = useFailure(STOP_TEST);
   const failed = useAgent((s) => endedBadly(s, failure));
   const [closed, setClosed] = useState<string | null>(null);
   // The dial keeps the last speed of the download while the upload is measured.
@@ -269,12 +285,15 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const comparing = comparison?.state === "running";
   const step = comparing ? STEPS.find((one) => comparison.steps[one] === "running") : undefined;
   const between = step === "pause" || step === "resume";
-  const busy = !between && (running !== null || begun || starting);
+  // A step of the comparison goes on also while it waits for the test of somebody else to end.
+  const busy = !between && (running !== null || begun || starting || step !== undefined);
   const phase = busy ? (running?.phase ?? "latency") : null;
 
   const key = way ? wayKey(way) : null;
-  const shown = busy || between ? null : (results.find((r) => wayKey(r) === key) ?? null);
-  const testId = useAgent((s) => newestTest(s.operations)?.operationId ?? "none");
+  // What was measured on another network says nothing about the line that the dial stands for.
+  const shown = busy || between ? null : (results.find((r) => wayKey(r) === key && placeOf(r, network) !== "elsewhere") ?? null);
+  const now = clock().now();
+  const testId = useAgent((s) => newestTest(s)?.operationId ?? "none");
   const problem = !busy && !comparison && failed && closed !== testId ? failed : null;
   const reason = not && not !== "AGENT_UNREACHABLE" ? reasonText(not, lang) : null;
 
@@ -319,7 +338,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
       // The card beside it says the same with all its words.
       return (
         <div aria-hidden="true" className="dial__result">
-          <p className="dial__note">{t("last")}</p>
+          <p className="dial__note">{isOld(shown, now) ? t("lastAt", { when: formatMoment(shown.at, now, lang) }) : t("last")}</p>
           <p className="dial__pair" data-series="rx">
             <ArrowDown size={20} />
             {pair(shown.downMbps)}
@@ -345,7 +364,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
     <section className="speed__stage" aria-label={t("stage")} data-testid="speed-stage" data-busy={busy || between || undefined}>
       <p className="speed__way">
         <span>{t(busy ? "live" : "next")}</span>
-        <strong>{way ? (way.way === "direct" ? t("direct") : t("through", { exit: name(way) })) : t("noWay")}</strong>
+        <strong>{way ? (way.exitId === null ? names.way(way) : t("through", { exit: names.way(way) })) : t("noWay")}</strong>
         <span>{way?.way === "tunnel" ? t("profile", { name: names.profile(way.profileId) ?? "…" }) : way && paused ? t("pausedWay") : "\u00a0"}</span>
       </p>
       <div className="speed__dial">
@@ -363,8 +382,8 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
             className="speed__main"
             data-testid="speed-main"
             variant={busy || comparing ? "secondary" : "primary"}
-            waiting={comparing ? comparison.stopping || step === "resume" : !busy && (not !== null || choosing)}
-            pending={comparing ? (comparison.stopping ? t("stopping") : null) : stopping ? t("cancelling") : starting ? t("starting") : null}
+            waiting={comparing ? (comparison.stopping && !notStopped) || step === "resume" : !busy && (not !== null || choosing)}
+            pending={comparing ? (comparison.stopping && !notStopped ? t("stopping") : null) : stopping ? t("cancelling") : starting ? t("starting") : null}
             onClick={press}
           >
             {t(comparing ? "stop" : busy ? "cancel" : "measure")}
@@ -393,6 +412,11 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
       ) : (
         <div className="speed__status">{busy ? <Progress running={running} /> : <p>{reason ? `${reason.title}. ${reason.next}` : not ? t("offline") : t("cost")}</p>}</div>
       )}
+      {busy && notStopped ? (
+        <p role="alert" className="speed__said">
+          {t("notStopped", { why: errorText(notStopped, lang).title, next: errorText(notStopped, lang).next })}
+        </p>
+      ) : null}
       {!busy && !comparison && cancelled && !problem ? (
         <p role="status" className="speed__said">
           {t("cancelled")}
@@ -443,7 +467,7 @@ function Progress({ running }: { running: SpeedProgress | null }): ReactElement 
 function Announcer({ running }: { running: SpeedProgress | null }): ReactElement {
   const t = useText(T);
   const lang = useLang();
-  const name = useWayName();
+  const names = useNames();
   const newest = useAgent((s) => s.speed.data?.results[0] ?? null);
   const before = useRef<{ operationId: string; resultId: string | null } | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -467,7 +491,7 @@ function Announcer({ running }: { running: SpeedProgress | null }): ReactElement
       {running
         ? t("sayPhase", { phase: t(running.phase) })
         : newest && over === newest.resultId
-          ? t("sayResult", { way: name(newest), down: value(newest.downMbps, mbps), up: value(newest.upMbps, mbps), ms: value(newest.idleMs, (n) => formatMs(n, lang)) })
+          ? t("sayResult", { way: names.way(newest), down: value(newest.downMbps, mbps), up: value(newest.upMbps, mbps), ms: value(newest.idleMs, (n) => formatMs(n, lang)) })
           : ""}
     </p>
   );
@@ -476,7 +500,7 @@ function Announcer({ running }: { running: SpeedProgress | null }): ReactElement
 function Results({ results, onCompare }: { results: readonly SpeedResult[]; onCompare: () => void }): ReactElement {
   const t = useText(T);
   const way = useAgent(wayNow);
-  const stored = useAgent((s) => s.service.data?.preferences.historyEnabled === true);
+  const network = useAgent(networkNow);
   const testing = useAgent((s) => runningTest(s) !== null);
   const soFar = useAgent((s) => finishedPhases(s.soFar));
   const now = clock().now();
@@ -494,13 +518,13 @@ function Results({ results, onCompare }: { results: readonly SpeedResult[]; onCo
       <div className="speed__cards">
         {columns.map((column, i) => {
           const difference = differences[i];
-          return <Card key={column.key} column={column} top={top} difference={typeof difference === "object" ? difference : null} soFar={live(column) ? soFar : null} now={now} onCompare={onCompare} />;
+          return <Card key={column.key} column={column} top={top} difference={typeof difference === "object" ? difference : null} soFar={live(column) ? soFar : null} now={now} network={network} onCompare={onCompare} />;
         })}
       </div>
       <p className="speed__foot">
         {some ? `${t("compared")} ` : ""}
         {typeof why === "string" ? `${t(`no.${why}`)} ` : ""}
-        {t(stored ? "stored" : "memory")}
+        {t("kept")}
       </p>
     </section>
   );
@@ -551,12 +575,13 @@ function Meter({ what, value, top, children }: { what: "download" | "upload" | "
   );
 }
 
-function Card({ column, top, difference, soFar, now, onCompare }: { column: Column; top: number; difference: Difference | null; soFar: ReturnType<typeof finishedPhases> | null; now: number; onCompare: () => void }): ReactElement {
+function Card({ column, top, difference, soFar, now, network, onCompare }: { column: Column; top: number; difference: Difference | null; soFar: ReturnType<typeof finishedPhases> | null; now: number; network: string | null; onCompare: () => void }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const names = useNames();
-  const name = useWayName();
   const { way, result } = column;
+  // While it is measured the numbers are of this network, whatever stood here before.
+  const place = result && !soFar ? placeOf(result, network) : "here";
   const Icon = way?.way === "direct" ? Globe : Route;
   const profile = way?.way === "tunnel" ? names.profile(way.profileId) : null;
   const missing = <span>{t("notMeasured")}</span>;
@@ -601,6 +626,7 @@ function Card({ column, top, difference, soFar, now, onCompare }: { column: Colu
             {result.idleMs === null ? missing : <Off value={difference?.idle} unit="time" />}
           </Meter>
         </dl>
+        {place === "here" ? null : <p className="speed__why">{place === "elsewhere" ? t("elsewhere", { when: formatMoment(result.at, now, lang) }) : t("noNetwork")}</p>}
         {result.reasonCode ? (
           <p className="speed__why">
             {reasonText(result.reasonCode, lang).title}. {reasonText(result.reasonCode, lang).next}
@@ -618,15 +644,15 @@ function Card({ column, top, difference, soFar, now, onCompare }: { column: Colu
     );
   };
   return (
-    <article className="speed__card" data-testid={`speed-${way ? (way.way === "direct" ? "direct" : (way.exitId ?? "tunnel")) : "none"}`} data-empty={(!result && !soFar) || undefined}>
+    <article className="speed__card" data-testid={`speed-${way ? (way.way === "direct" ? "direct" : (way.exitId ?? way.mode)) : "none"}`} data-empty={(!result && !soFar) || undefined}>
       <header>
         <Icon size={18} aria-hidden="true" />
         <div>
-          <h3>{way ? name(way) : t("withVpn")}</h3>
+          <h3>{way ? names.way(way) : t("withVpn")}</h3>
           <p>{!way ? "\u00a0" : way.way === "direct" ? t("line") : profile === null ? t("goneProfile") : t("profile", { name: profile })}</p>
         </div>
       </header>
-      {column.now ? <Badge tone="info">{t("here")}</Badge> : null}
+      {column.now && place !== "elsewhere" ? <Badge tone="info">{t("here")}</Badge> : null}
       {body()}
     </article>
   );
@@ -754,7 +780,7 @@ function Compare({ asking, ask }: { asking: boolean; ask: (open: boolean) => voi
   const t = useText(C);
   const comparison = useUi((s) => s.compare);
   const block = useAgent(comparisonBlock);
-  const testing = useAgent((s) => runningTest(s) !== null || newestTest(s.operations)?.result === "pending");
+  const testing = useAgent((s) => runningTest(s) !== null || newestTest(s)?.result === "pending");
   const starting = usePending(TEST);
   const running = comparison?.state === "running";
   const until = usePauseEnd();
@@ -810,8 +836,9 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
   const t = useText(C);
   const names = useNames();
   const way = useAgent(wayNow);
+  const host = useAgent((s) => (s.service.data?.preferences.speedServer ? hostOf(s.service.data.preferences.speedServer) : null));
   if (!way) return null;
-  const words: Partial<Record<Step, Record<string, string>>> = { tunnel: { exit: names.exit(way.exitId) ?? "…" }, resume: { profile: names.profile(way.profileId) ?? "…" } };
+  const words: Partial<Record<Step, Record<string, string>>> = { tunnel: { way: names.way(way) }, resume: { profile: names.profile(way.profileId) ?? "…" } };
   return (
     <Modal
       open
@@ -836,6 +863,8 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
             <li key={step}>{t(`do.${step}`, words[step])}</li>
           ))}
         </ol>
+        {/* Through the house websites see the same address as without the VPN. */}
+        {host && way.mode !== "HOME_GATEWAY" ? <p>{t("bothSeen", { host })}</p> : null}
         <p className="cv-muted">{t("cost")}</p>
       </div>
     </Modal>

@@ -48,6 +48,8 @@ export interface DemoOptions {
   speedPast: SpeedPast;
   /** How a speed test ends. */
   speedEnd: SpeedEnd;
+  /** Whether the exit answers when a pause ends, or only after `answerAgain`. */
+  pauseEnd: "back" | "away";
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
@@ -98,6 +100,7 @@ export class DemoAgent implements Bridge {
   readonly gateway: DemoGateway;
   readonly speed: DemoSpeed;
   private approved = false;
+  private network = "net-2";
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -122,6 +125,7 @@ export class DemoAgent implements Bridge {
       {
         clock,
         way: () => wayNow({ link: this.link, snapshot: this.snapshot }),
+        network: () => this.network,
         why: () => whyNotNow({ link: this.link, snapshot: this.snapshot }),
         server: () => this.preferences.speedServer,
         // It changes nothing, so the generation stays.
@@ -241,6 +245,16 @@ export class DemoAgent implements Bridge {
     if (change.exits) this.emit("exits.changed", {});
     if (change.profiles) this.emit("profiles.changed", {});
   }
+  /** The computer goes to another network that it knows. */
+  moveTo(networkId: "net-1" | "net-2"): void {
+    this.network = networkId;
+    this.emit("networks.changed", {});
+  }
+  /** The exit that was away at the end of a pause is there again, and the service, which never stopped trying, connects. */
+  answerAgain(): void {
+    this.options.pauseEnd = "back";
+    if (this.snapshot.state === "BLOCKED") this.resume();
+  }
   emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
     const { streamId, sequence, revision, generation } = this.snapshot;
     const message = { schemaVersion: 1, streamId, sequence, revision, generation, operationId: null, ...more, event, data: this.named(structuredClone(data)) } as unknown as AgentEvent;
@@ -353,7 +367,8 @@ export class DemoAgent implements Bridge {
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
     if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
-    const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
+    const viaGateway = profile.routingMode === "HOME_GATEWAY" || profile.routingMode === "GATEWAY_EXIT";
+    const requested = { requestedProfileId: profileId, requestedExitId: viaGateway ? null : (target?.exitId ?? null), desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
     const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
     const generation = operation.generation;
     this.before = ACTIVE_STATES.includes(this.snapshot.state) ? this.snapshot : null;
@@ -378,7 +393,7 @@ export class DemoAgent implements Bridge {
             streamId: this.snapshot.streamId,
             sequence: this.snapshot.sequence,
             activeProfileId: profileId,
-            activeExitId: target!.exitId,
+            activeExitId: viaGateway ? null : target!.exitId,
             exitIp: { status: target!.exitIpStatus === "verified" ? "verified" : target!.exitIpStatus === "observed" ? "observed" : "not-configured", checkedAt: at(from) },
             evidence: done.evidence.map((e) => (e.status === "pass" ? { ...e, checkedAt: at(from), expiresAt: at(from + 90) } : e)),
           });
@@ -391,7 +406,22 @@ export class DemoAgent implements Bridge {
   private resume(): { operationId: string; operation: Operation } {
     const { requestedProfileId, activeProfileId, requestedExitId, activeExitId } = this.snapshot;
     this.snapshot = { ...this.snapshot, pausedUntil: null };
+    if (this.options.pauseEnd === "away") return this.closed(this.operation("resume"));
     return this.connect(requestedProfileId ?? activeProfileId ?? "prof-exit", requestedExitId ?? activeExitId, "connect");
+  }
+
+  /** Nobody answers after a pause. Traffic stops, and the service goes on trying. */
+  private closed(operation: Operation): { operationId: string; operation: Operation } {
+    const { generation } = operation;
+    const { requestedProfileId, requestedExitId } = this.snapshot;
+    this.push({ state: "CONNECTING", operation, generation, reasonCode: null });
+    this.play([
+      () => {
+        const over: Operation = { ...this.over(operation), stage: "failed", result: "error", reasonCode: "TUNNEL_LOST" };
+        this.push({ ...SCENES.lost(), activeProfileId: null, requestedProfileId, requestedExitId, operation: over, generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence });
+      },
+    ]);
+    return { operationId: operation.operationId, operation };
   }
 
   private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {
@@ -490,7 +520,7 @@ export class DemoAgent implements Bridge {
       if (waiting) this.think(adviceId, model!, request);
       return { adviceId, rules, exitIds, waiting, reasonCode: waiting ? null : model ? "NO_SAFE_EXIT" : "MODEL_OFF" };
     },
-    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: false }, { networkId: "net-2", label: null, kind: "wifi", current: true }] }),
+    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: this.network === "net-1" }, { networkId: "net-2", label: null, kind: "wifi", current: this.network === "net-2" }] }),
     "profiles.save": ({ profile }) => {
       if (this.profiles.find((p) => p.profileId === profile.profileId)?.managed) throw new AgentError(apiError("POLICY_MANAGED", false));
       this.checkLimit(profile);

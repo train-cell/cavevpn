@@ -164,7 +164,7 @@ test.describe("a speed test", () => {
   const ENDS = {
     busy: "takes no more requests for now",
     failed: "did not answer as it should",
-    limit: "used all the data it may use",
+    limit: "data limit of the test was reached",
     changed: "changed during the test",
   } as const;
   for (const [end, text] of Object.entries(ENDS)) {
@@ -195,6 +195,41 @@ test.describe("a speed test", () => {
     await expect(alert).toHaveCount(0);
   });
 
+  test("of another account is not shown as one of this window", async ({ cave }) => {
+    await cave.open({ ...READY, speedpast: "both" }, "metrics");
+    await cave.page.evaluate(() => window.caveDemo!.agent.speed.someoneElse(9000, true, "cancelled"));
+    await cave.advance(1000);
+    await expect(main(cave)).toHaveText("Measure");
+    await expect(stage(cave)).toContainText("Will be measured");
+    await expect(cave.page.getByRole("progressbar")).toHaveCount(0);
+    await expect(frankfurt(cave)).toContainText("174.3 Mbps");
+    // The service does one test at a time, and says no more than that.
+    await main(cave).click();
+    await expect(stage(cave).getByRole("alert")).toContainText("Something else is in progress");
+    await pass(cave, 10_000);
+    await expect(stage(cave)).not.toContainText("cancelled");
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(frankfurt(cave)).toContainText("12:00");
+  });
+
+  test("says that it goes on when it could not be stopped, and lets one try again", async ({ cave }) => {
+    await cave.open({ ...READY, speedpast: "both", fail: "speed.cancel:BUSY" }, "metrics");
+    await main(cave).click();
+    await pass(cave, 3000);
+    await expect(stage(cave).getByRole("alert")).toHaveCount(0);
+    await main(cave).click();
+    const alert = stage(cave).getByRole("alert");
+    await expect(alert).toHaveText("The measurement goes on, because it could not be stopped. Something else is in progress. Wait a moment and try again.");
+    await expect(cave.page.getByRole("progressbar")).toBeVisible();
+    await expect(main(cave)).toHaveText("Cancel");
+    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("speed.cancel", null));
+    await main(cave).click();
+    await expect(main(cave)).toHaveText("Measure");
+    await expect(alert).toHaveCount(0);
+    await expect(stage(cave)).toContainText("The measurement was cancelled");
+  });
+
   test("ends without a result when the connection changes under it", async ({ cave }) => {
     await cave.open({ ...READY }, "metrics");
     await main(cave).click();
@@ -218,8 +253,8 @@ test.describe("a speed test", () => {
 
   test("is not offered while nothing can be measured, with the reason", async ({ cave }) => {
     const cases = {
-      BLOCKED: "only while the VPN is connected or switched off",
-      ERROR: "only while the VPN is connected or switched off",
+      BLOCKED: "not measured while the connection has a problem or traffic is stopped",
+      ERROR: "not measured while the connection has a problem or traffic is stopped",
       CONNECTING: /in progress|busy|finish/i,
     };
     for (const [scene, reason] of Object.entries(cases)) {
@@ -297,6 +332,75 @@ test.describe("the results beside each other", () => {
     });
   }
 
+  test("from another network say so, and are not what is in use now", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "OFF", speedpast: "elsewhere" }, "metrics");
+    await expect(direct(cave)).toContainText("212.6 Mbps");
+    await expect(direct(cave)).toContainText("Measured on another network, 11:45.");
+    await expect(direct(cave).locator(".cv-badge")).toHaveCount(0);
+    await expect(stage(cave).locator(".dial__result")).toHaveCount(0);
+    await expect(stage(cave)).toContainText("Ready");
+    await expect(frankfurt(cave)).not.toContainText("another network");
+    // Back at the office it is the last measurement of the line in use, and the other one is from elsewhere.
+    await cave.page.evaluate(() => window.caveDemo!.agent.moveTo("net-1"));
+    await expect(direct(cave).locator(".cv-badge")).toHaveText("In use");
+    await expect(direct(cave)).not.toContainText("another network");
+    await expect(stage(cave).locator(".dial__result")).toContainText("Last measurement");
+    await expect(frankfurt(cave)).toContainText("Measured on another network, 11:50.");
+    // A new one is of this network again.
+    await cave.page.evaluate(() => window.caveDemo!.agent.moveTo("net-2"));
+    await expect(direct(cave).locator(".cv-badge")).toHaveCount(0);
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(direct(cave).locator(".cv-badge")).toHaveText("In use");
+    await expect(direct(cave)).not.toContainText("another network");
+  });
+
+  test("of days ago have their day on the dial too", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "OFF", speedpast: "old" }, "metrics");
+    await expect(stage(cave).locator(".dial__result")).toContainText("Measured 28 Dec 2026");
+    await expect(stage(cave).locator(".dial__result")).not.toContainText("Last measurement");
+  });
+
+  test("claim no network that nobody knows", async ({ cave }) => {
+    await cave.open({ ...READY, speedpast: "both", fail: "networks.list:STORAGE_FAILED" }, "metrics");
+    await expect(frankfurt(cave)).toContainText("174.3 Mbps");
+    await expect(frankfurt(cave)).toContainText("It is not known whether this was measured on the network you are on now.");
+    await expect(frankfurt(cave)).not.toContainText("another network");
+  });
+
+  test("have the name of the gateway where a gateway carries the traffic", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway" }, "metrics");
+    const home = cave.page.getByTestId("speed-HOME_GATEWAY");
+    await expect(home.getByRole("heading")).toHaveText("Gateway “Home”");
+    await expect(home.locator(".cv-badge")).toHaveText("In use");
+    await expect(stage(cave)).toContainText("Will be measuredGateway “Home”");
+    await expect(cave.page.locator("main")).not.toContainText("no longer exists");
+    await pressCompare(cave);
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog.getByRole("listitem").first()).toHaveText("Measure with the VPN: Gateway “Home”");
+    // The house has one address, with this VPN and without it.
+    await expect(dialog).not.toContainText("belong to the same person");
+    await button(cave, "Start the comparison").click();
+    await passUntil(cave, comparison(cave).getByText("The comparison is complete"));
+    await expect(cave.page.getByTestId("speed-says")).toContainText("Without a VPN");
+    // Without its name it is still the gateway and not an exit that is gone.
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", speedpast: "gateway" }, "metrics");
+    await expect(home.getByRole("heading")).toHaveText("Home gateway");
+  });
+
+  test("have one place for each way through the same gateway", async ({ cave }) => {
+    // The same gateway and the same profile, also from the time when it led to an exit. Only one of the two is in use.
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", gateway: "active", speedpast: "modes" }, "metrics");
+    const cards = cave.page.locator(".speed__card");
+    await expect(cards.getByRole("heading")).toHaveText(["Without a VPN", "Gateway “Home”", "Gateway “Home”, then an exit"]);
+    await expect(cards.locator(".cv-badge")).toHaveCount(1);
+    await expect(cave.page.getByTestId("speed-HOME_GATEWAY").locator(".cv-badge")).toHaveText("In use");
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(cave.page.getByTestId("speed-HOME_GATEWAY")).toContainText("12:00");
+    await expect(cards).toHaveCount(3);
+  });
+
   test("stand side by side from 960 pixels and one below the other on a narrow window", async ({ cave }) => {
     for (const [width, height, beside] of [[960, 672, true], [1100, 732, true], [1440, 932, true], [390, 844, false]] as const) {
       await cave.page.setViewportSize({ width, height });
@@ -326,9 +430,15 @@ test.describe("the results beside each other", () => {
     expect(await cave.commands()).toEqual([]);
   });
 
+  test("say where they are kept, and it is true for old ones too after the history was turned on or off", async ({ cave }) => {
+    for (const history of [true, null] as const) {
+      await cave.open({ ...READY, speedpast: "both", history }, "metrics");
+      await expect(cave.page.locator(".speed__foot")).toContainText("stored on this computer if the history was on when it was measured, otherwise in its memory.");
+    }
+  });
+
   test("go away with the history", async ({ cave }) => {
     await cave.open({ ...READY, speedpast: "both", history: true }, "metrics");
-    await expect(cave.page.locator(".speed__foot")).toContainText("stored on this computer");
     await button(cave, "Delete history").click();
     await cave.page.getByRole("dialog").getByRole("button", { name: /Delete/ }).click();
     await expect(cave.page.locator(".speed__cards")).not.toContainText("Mbps");
@@ -343,7 +453,9 @@ test.describe("the comparison with and without the VPN", () => {
     const dialog = cave.page.getByRole("dialog");
     await expect(dialog).toContainText("for about half a minute, every program reaches the Internet without the VPN");
     await expect(dialog).toContainText("The VPN comes back by itself after 5 minutes at the latest, even if the app is closed. If it cannot connect then, traffic stops. Only after a restart of the computer you connect yourself.");
-    await expect(dialog.getByRole("listitem")).toHaveText(["Measure through Frankfurt 1", "Pause the VPN", "Measure without the VPN", "Resume the VPN through the same exit, with the profile External exit"]);
+    await expect(dialog.getByRole("listitem")).toHaveText(["Measure with the VPN: Frankfurt 1", "Pause the VPN", "Measure without the VPN", "Resume the VPN as before, with the profile External exit"]);
+    // One server sees both addresses. That is said before anything is sent.
+    await expect(dialog).toContainText("Within a minute the server speed.cloudflare.com sees both your own IP and that of the exit. So it can tell that they belong to the same person.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await pass(cave, 5000);
     expect(await cave.commands()).toEqual([]);
@@ -391,6 +503,56 @@ test.describe("the comparison with and without the VPN", () => {
     await expect(comparison(cave)).toContainText("State now: External exit active");
     await expect(step(cave, "Resume the VPN", "done")).toBeVisible();
     expect(await cave.commands()).toEqual(["speed.run", "connection.pause", "speed.run", "speed.cancel", "connection.resume"]);
+  });
+
+  test("waits for the test of somebody else, and starts none after it was stopped", async ({ cave }) => {
+    await cave.open(READY, "metrics");
+    await cave.page.evaluate(() => window.caveDemo!.agent.speed.someoneElse(60_000));
+    await pressCompare(cave);
+    await button(cave, "Start the comparison").click();
+    await cave.advance(1500);
+    await expect(stage(cave)).toContainText("Preparing");
+    await expect(main(cave)).toHaveText("Stop");
+    const before = (await cave.commands()).filter((c) => c === "speed.run").length;
+    await main(cave).click();
+    await passUntil(cave, comparison(cave).getByText("The comparison was stopped"));
+    await pass(cave, 5000);
+    const commands = await cave.commands();
+    expect(commands.filter((c) => c === "speed.run")).toHaveLength(before);
+    expect(commands).not.toContain("connection.pause");
+  });
+
+  test("says that it could not be stopped, and can be asked again", async ({ cave }) => {
+    await cave.open({ ...READY, fail: "speed.cancel:BUSY" }, "metrics");
+    await pressCompare(cave);
+    await button(cave, "Start the comparison").click();
+    await passUntil(cave, step(cave, "Measure without the VPN", "in progress"));
+    await pass(cave, 2000);
+    await main(cave).click();
+    await expect(stage(cave).getByRole("alert")).toContainText("could not be stopped");
+    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("speed.cancel", null));
+    await expect(main(cave)).toHaveText("Stop");
+    await main(cave).click();
+    await passUntil(cave, comparison(cave).getByText("The comparison was stopped"));
+    await expect(comparison(cave)).toContainText("State now: External exit active");
+  });
+
+  test("says that the Internet is cut when nobody answers after the pause", async ({ cave }) => {
+    await cave.open({ ...READY, pauseend: "away" }, "metrics");
+    await pressCompare(cave);
+    await button(cave, "Start the comparison").click();
+    const alert = comparison(cave).getByRole("alert");
+    await passUntil(cave, alert);
+    await expect(alert).toContainText("The VPN did not resume at once");
+    await expect(alert).toContainText("State now: Internet is cut for protection");
+    await expect(alert).not.toContainText("comes back by itself");
+    await expect(alert.getByRole("button")).toHaveText(["Connect again", "Close"]);
+    // The service goes on trying. When it succeeds, nothing is wrong any more.
+    await cave.page.evaluate(() => window.caveDemo!.agent.answerAgain());
+    await pass(cave, 5000, 400);
+    await expect(cave.status).toContainText("External exit active");
+    await expect(comparison(cave)).toContainText("The comparison is complete");
+    await expect(alert).toHaveCount(0);
   });
 
   /** A comparison that stays in the pause, because the service refuses to end it. */
@@ -685,6 +847,13 @@ test.describe("for everybody", () => {
       await scan("a way is missing");
       await cave.open({ ...look, scene: "PAUSED", speedpast: "many" }, "metrics");
       await scan("paused, many results");
+      await cave.open({ ...look, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway", fail: "speed.cancel:BUSY" }, "metrics");
+      await scan("a gateway, and another network");
+      await main(cave).click();
+      await pass(cave, 3000);
+      await main(cave).click();
+      await expect(stage(cave).getByRole("alert")).toBeVisible();
+      await scan("could not be stopped");
       await cave.open({ ...look, speedend: "busy" }, "metrics");
       await pressCompare(cave);
       await scan("question");

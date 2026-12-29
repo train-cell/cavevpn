@@ -4,6 +4,7 @@ import { apiError } from "../../src/bridge/errors";
 import { readLink } from "../../src/bridge/tauri";
 import type { DemoClock } from "../../src/demo/clock";
 import { SCENES, demoExits, demoSnapshot } from "../../src/demo/data";
+import { newestTest } from "../../src/state/speed";
 import { resultOf } from "../../src/demo/speed";
 import { Actions } from "../../src/state/actions";
 import { createAgent, isConfirmed } from "../../src/state/agent";
@@ -69,8 +70,8 @@ describe("the picture of the agent", () => {
 
   describe("a speed test", () => {
     const running = { operationId: "op-1", phase: "download" as const, percent: 30, mbps: 90, latencyMs: 60, bytesUsed: 1000 };
-    const past = [resultOf({ way: "direct", exitId: null, profileId: null }, -900)];
-    const own = resultOf({ way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" }, 0);
+    const past = [resultOf({ way: "direct", mode: null, exitId: null, profileId: null }, -900)];
+    const own = resultOf({ way: "tunnel", mode: "DIRECT", exitId: "exit-fra", profileId: "prof-exit" }, 0);
     const started = async () => {
       const agent = createAgent(bridge);
       bridge.answers["speed.results"] = () => ({ running: null, results: past });
@@ -94,6 +95,33 @@ describe("the picture of the agent", () => {
       bridge.emit("speed.changed", { running: null, result: own });
       expect(agent.store.get().speed.data).toEqual({ running: null, results: [own, ...past] });
       expect(agent.store.get().soFar).toBeNull();
+    });
+    it("shows a result at once and then what the service kept", async () => {
+      const agent = await started();
+      await agent.load("speed");
+      // It counts the new one and the old one as the same way. Only the service knows that.
+      bridge.answers["speed.results"] = () => ({ running: null, results: [own] });
+      bridge.emit("speed.changed", { running: null, result: own });
+      expect(agent.store.get().speed.data?.results).toEqual([own, ...past]);
+      await settle();
+      expect(agent.store.get().speed.data?.results).toEqual([own]);
+    });
+    it("takes only what this account was told alone for a test of its own", async () => {
+      const agent = await started();
+      const work = (operationId: string) => ({ operationId, type: "speed-test", stage: "PREFLIGHT", generation: 1, startedAt: "2026-12-29T10:00:00Z", result: "pending" });
+      bridge.emit("operation.progress", work("op-9"));
+      expect(agent.store.get().operations["op-9"]).toBeDefined();
+      expect(newestTest(agent.store.get())).toBeNull();
+      bridge.emit("operation.progress", work("op-1"));
+      bridge.emit("speed.changed", { running, result: null });
+      expect(newestTest(agent.store.get())?.operationId).toBe("op-1");
+      // A window that opens in the middle of a test learns it from the answer.
+      bridge.answers["speed.results"] = () => ({ running: { ...running, operationId: "op-9" }, results: past });
+      const other = createAgent(bridge);
+      other.start();
+      await other.load("speed");
+      bridge.emit("operation.progress", work("op-9"));
+      expect(newestTest(other.store.get())?.operationId).toBe("op-9");
     });
     it("does not go on in the window when the service is gone", async () => {
       const agent = await started();

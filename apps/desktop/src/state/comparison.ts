@@ -95,22 +95,38 @@ async function finished(app: App, operation: Operation, ms: number): Promise<Out
 }
 
 /** One test, from the press to its end. */
-export async function measure(app: App): Promise<Outcome> {
+export async function measure(app: App, stopped: () => boolean = () => false): Promise<Outcome> {
+  app.actions.forget(STOP_TEST);
   const answer = await app.actions.call(TEST, "speed.run", {});
   if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
   const { operation } = answer.value;
+  app.agent.ownTest(operation.operationId);
   // The answer may come before the first event. Then the operation is known from here.
   app.agent.store.set((s) => (s.operations[operation.operationId] ? {} : { operations: { ...s.operations, [operation.operationId]: operation } }));
+  // A stop that came before this answer found nothing to end.
+  if (stopped()) void stopTest(app);
   return finished(app, operation, TEST_MS);
 }
 
-export const stopTest = (app: App): Promise<unknown> => app.actions.call(STOP_TEST, "speed.cancel", {});
+/**
+ * Ends the test that runs. The service refuses what was asked on an old picture
+ * of it. To stop depends on nothing in that picture, so it is asked once more.
+ */
+export async function stopTest(app: App): Promise<void> {
+  const stop = () => app.actions.call(STOP_TEST, "speed.cancel", {});
+  const answer = await stop();
+  if (answer.ok || answer.error?.reasonCode !== "STALE_REVISION") return;
+  await app.agent.resync();
+  await stop();
+}
 
-async function measureWhenFree(app: App): Promise<Outcome> {
+/** Waits while somebody else measures. A wish to stop can come in every wait, and no test starts after it. */
+async function measureWhenFree(app: App, stopped: () => boolean): Promise<Outcome> {
   for (let i = 1; ; i++) {
-    const outcome = await measure(app);
-    if (i >= BUSY_TRIES || outcome.kind !== "failed" || outcome.error.reasonCode !== "BUSY" || app.ui.get().compare?.stopping) return outcome;
-    await sleep(BUSY_MS);
+    const outcome = await measure(app, stopped);
+    if (i >= BUSY_TRIES || outcome.kind !== "failed" || outcome.error.reasonCode !== "BUSY") return outcome;
+    if (!stopped()) await sleep(BUSY_MS);
+    if (stopped()) return { kind: "cancelled" };
   }
 }
 
@@ -184,7 +200,7 @@ export async function compare(app: App): Promise<void> {
 
   ui.set({ compare: { way, steps: { tunnel: "waiting", pause: "waiting", direct: "waiting", resume: "waiting" }, state: "running", stopping: false, why: null } });
 
-  const first = await run("tunnel", () => measureWhenFree(app));
+  const first = await run("tunnel", () => measureWhenFree(app, stopping));
   // Nothing has been touched yet, so the connection is as it was.
   if (first.kind !== "ok") return end(first);
   if (stopping()) return end({ kind: "cancelled" });
@@ -196,7 +212,7 @@ export async function compare(app: App): Promise<void> {
 
   const paused = await run("pause", () => change(app, "connection.pause", () => isPaused(app)));
   let second: Outcome = paused;
-  if (paused.kind === "ok") second = stopping() ? { kind: "cancelled" } : await run("direct", () => measureWhenFree(app));
+  if (paused.kind === "ok") second = stopping() ? { kind: "cancelled" } : await run("direct", () => measureWhenFree(app, stopping));
   // A service that starts again is back in a few seconds, and it may still be in the pause then.
   if (!(await until(app, isConfirmed, BACK_MS))) return end(failed("AGENT_UNREACHABLE"));
   if (!isPaused(app)) {

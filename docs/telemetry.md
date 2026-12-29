@@ -99,7 +99,7 @@ What the numbers do not say:
 
 There is no result when the way changes during the test: another state, another exit, another network, sleep, or a pause that ends. With the VPN on, the counters of the tunnel must also have grown by at least what was measured. A number that is missing has a reason and is never zero.
 
-You can choose Cloudflare's service or a server with [LibreSpeed](https://github.com/librespeed/speedtest), also one of your own. For Cloudflare the test uses the two addresses that its [open source test](https://github.com/cloudflare/speedtest) uses, `/__down` and `/__up`. Both kinds have only been tried with a stand-in for the server so far, not with a real one. Whoever runs the server sees the address you come from, the time and the amount of data. Cave VPN sends no result to anybody.
+You can choose Cloudflare's service or a server with [LibreSpeed](https://github.com/librespeed/speedtest), also one of your own. For Cloudflare the test uses the two addresses that its [open source test](https://github.com/cloudflare/speedtest) uses, `/__down` and `/__up`. Both kinds have only been tried with a stand-in for the server so far, not with a real one. Whoever runs the server sees the address you come from, the time and the amount of data. The comparison with and without the VPN shows the same server your own address and that of the exit within a minute, so it can tell that they belong to the same person. Cave VPN sends no result to anybody.
 
 ## The report
 

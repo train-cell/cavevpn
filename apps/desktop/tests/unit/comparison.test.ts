@@ -8,7 +8,7 @@ import { createStore } from "../../src/lib/store";
 import { Actions } from "../../src/state/actions";
 import { createAgent } from "../../src/state/agent";
 import { compare, comparisonBlock, connectAgain, measure, resumeNow, stopComparison, stopTest } from "../../src/state/comparison";
-import { wayNow, type Way } from "../../src/state/speed";
+import { endedBadly, newestTest, wayNow, type Way } from "../../src/state/speed";
 import type { UiState } from "../../src/state/ui";
 import { freezeTime, settle } from "./helpers";
 
@@ -41,7 +41,7 @@ const changes = (demo: DemoAgent): Command[] => demo.log.map((l) => l.command).f
 const steps = (app: App): string[] => Object.values(app.ui.get().compare!.steps);
 const stepIs = (app: App, step: "tunnel" | "pause" | "direct" | "resume", mark: string) => (): boolean => app.ui.get().compare?.steps[step] === mark;
 const over = (app: App) => (): boolean => app.ui.get().compare?.state !== "running";
-const WAY: Way = { way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" };
+const WAY: Way = { way: "tunnel", mode: "DIRECT", exitId: "exit-fra", profileId: "prof-exit" };
 
 describe("one test", () => {
   it("ends with a result in its place", async () => {
@@ -84,6 +84,104 @@ describe("one test", () => {
     (demo.speed as unknown as { test: { stop: () => void } }).test.stop();
     await pass(121_000);
     expect(await test).toMatchObject({ kind: "failed", error: { reasonCode: "TIMEOUT" } });
+  });
+});
+
+describe("a service that somebody else uses too", () => {
+  const busy = (demo: DemoAgent): number => demo.log.filter((l) => l.command === "speed.run").length;
+  it("lets the comparison wait and go on", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(2500);
+    void compare(app);
+    await pass(2000);
+    expect(app.ui.get().compare?.steps.tunnel).toBe("running");
+    await passUntil(over(app));
+    expect(app.ui.get().compare).toMatchObject({ state: "done", why: null });
+    expect(app.agent.store.get().speed.data?.results).toHaveLength(2);
+  });
+  it("ends the comparison when it does not become free, and touches nothing", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(60_000);
+    void compare(app);
+    await passUntil(over(app), 10_000);
+    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "failed", error: { reasonCode: "BUSY" } } });
+    expect(changes(demo)).not.toContain("connection.pause");
+  });
+  it("starts no test after somebody has stopped the comparison in the wait", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(1500);
+    void compare(app);
+    await pass(300);
+    expect(busy(demo)).toBe(1);
+    stopComparison(app);
+    await passUntil(over(app));
+    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "cancelled" } });
+    await pass(5000);
+    expect(busy(demo)).toBe(1);
+    expect(app.agent.store.get().speed.data).toEqual({ running: null, results: [] });
+  });
+  it("does not keep the VPN paused for a test that nobody wants any more", async () => {
+    const { app, demo } = await start();
+    void compare(app);
+    await passUntil(stepIs(app, "tunnel", "done"));
+    demo.speed.someoneElse(4000);
+    await passUntil(stepIs(app, "direct", "running"));
+    await pass(300);
+    stopComparison(app);
+    await pass(4000);
+    expect(over(app)()).toBe(true);
+    expect(wayNow(app.agent.store.get())).toEqual(WAY);
+    // One with the VPN, and one that found the service busy.
+    expect(busy(demo)).toBe(2);
+    expect(app.ui.get().compare).toMatchObject({ why: { kind: "cancelled" } });
+  });
+  it("does not take the news of the other test for its own", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(2000, true, "cancelled");
+    await settle();
+    expect(newestTest(app.agent.store.get())).toBeNull();
+    await pass(3000);
+    expect([newestTest(app.agent.store.get()), endedBadly(app.agent.store.get(), null)]).toEqual([null, null]);
+  });
+});
+
+describe("a stop", () => {
+  it("that comes before the answer to the start ends the test all the same", async () => {
+    const { app, demo } = await start();
+    const call = demo.call.bind(demo);
+    demo.call = async (command, payload) => {
+      const answer = await call(command, payload);
+      if (command === "speed.run") await new Promise<void>((done) => clock.after(500, done));
+      return answer;
+    };
+    // A service that looks for the test only after it has told of it.
+    const cancel = demo.speed.cancel.bind(demo.speed);
+    let told = 0;
+    demo.speed.cancel = () => void (++told > 1 && cancel());
+    void compare(app);
+    await pass(200);
+    stopComparison(app);
+    await pass(2000);
+    expect(over(app)()).toBe(true);
+    expect(changes(demo)).toEqual(["speed.run", "speed.cancel", "speed.cancel"]);
+    expect(app.agent.store.get().speed.data?.running).toBeNull();
+  });
+  it("is asked once more when the picture was old, and not again after another refusal", async () => {
+    const { app, demo } = await start();
+    void measure(app);
+    await pass(1000);
+    demo.elsewhere({}, true);
+    await stopTest(app);
+    expect(changes(demo)).toEqual(["speed.run", "speed.cancel", "speed.cancel"]);
+    expect(app.agent.store.get().speed.data?.running).toBeNull();
+    expect(app.actions.store.get().failures).toEqual({});
+
+    void measure(app);
+    await pass(1000);
+    demo.setFailure("speed.cancel", "BUSY");
+    await stopTest(app);
+    expect(changes(demo).slice(3)).toEqual(["speed.run", "speed.cancel"]);
+    expect(app.actions.store.get().failures["speed:cancel"]).toMatchObject({ reasonCode: "BUSY" });
   });
 });
 
@@ -237,6 +335,30 @@ describe("the comparison", () => {
       expect(comparisonBlock(agent.store.get())).toBe("paused");
       await passUntil(() => wayNow(agent.store.get())?.way === "tunnel", 5 * 60_000);
     });
+  });
+
+  it("says that traffic is stopped when nobody answers after the pause, and follows the service back", async () => {
+    const { app, demo } = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&pauseend=away");
+    void compare(app);
+    await passUntil(over(app));
+    expect(steps(app)).toEqual(["done", "done", "done", "failed"]);
+    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "failed", error: { reasonCode: "TUNNEL_LOST" } } });
+    expect(app.agent.store.get().snapshot?.state).toBe("BLOCKED");
+    demo.answerAgain();
+    await passUntil(() => wayNow(app.agent.store.get())?.way === "tunnel");
+    expect(wayNow(app.agent.store.get())).toEqual(WAY);
+  });
+
+  it("goes through a gateway and back, although no exit has a name there", async () => {
+    const { app, demo } = await start("scene=HOME_ACTIVE&speedserver=cloudflare&gateway=active");
+    const before = wayNow(app.agent.store.get());
+    expect(before).toMatchObject({ mode: "HOME_GATEWAY", exitId: null });
+    void compare(app);
+    await passUntil(over(app));
+    expect(app.ui.get().compare).toMatchObject({ state: "done", why: null });
+    expect(wayNow(app.agent.store.get())).toEqual(before);
+    expect(app.agent.store.get().speed.data?.results.map((r) => [r.way, r.mode, r.exitId])).toEqual([["direct", null, null], ["tunnel", "HOME_GATEWAY", null]]);
+    expect(changes(demo)).toEqual(["speed.run", "connection.pause", "speed.run", "connection.resume"]);
   });
 
   it("connects again where there is no pause to end", async () => {
