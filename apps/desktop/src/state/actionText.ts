@@ -18,6 +18,8 @@ const T = texts({
   "retry-link": ["Δοκιμή ξανά", "Try again"],
   recovery: ["Οδηγίες ανάκτησης", "Recovery steps"],
   "choose-exit": ["Επιλογή εξόδου", "Choose exit"],
+  "open-devices": ["Άνοιγμα συσκευών", "Open Devices"],
+  "open-profile": ["Άνοιγμα προφίλ", "Open the profile"],
   wait: ["Αναμονή", "Please wait"],
 });
 

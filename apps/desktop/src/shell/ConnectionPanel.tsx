@@ -1,9 +1,9 @@
 import { useRef, type ReactElement } from "react";
 import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
-import type { ApiError, Exit, Operation } from "@cavevpn/contracts";
+import type { ApiError, Operation } from "@cavevpn/contracts";
 import { Alert, Button, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
-import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
+import { CONNECTION, go, pause, perform, reload, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { clock, endOf, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
@@ -14,6 +14,7 @@ import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import { FIRST_PROFILES } from "../state/firstProfiles";
 import type { ActionId, Panel } from "../state/panel";
+import { gapText } from "../state/route";
 import { missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
@@ -39,6 +40,15 @@ const T = texts({
   noneHere: ["Δεν έχεις έξοδο εδώ. Διάλεξε μία.", "You have no exit here. Choose one."],
   noneFits: ["Καμία έξοδος δεν ταιριάζει εδώ", "No exit fits here"],
   pickHere: ["{n} {n|έξοδος|έξοδοι}. Διάλεξε μία.", "{n} {n|exit|exits}. Choose one."],
+  // Through the gateway at home
+  gateway: ["Πύλη", "Gateway"],
+  noGateway: ["Χωρίς πύλη", "No gateway"],
+  otherGateway: ["Άλλη πύλη", "Another gateway"],
+  viaHome: ["Οι σελίδες βλέπουν την IP του σπιτιού.", "Websites see the IP of your home."],
+  viaExit: ["Την έξοδο την ορίζει η πύλη.", "The gateway sets the exit."],
+  orOther: ["Μπορείς και να διαλέξεις άλλο προφίλ.", "You can also choose another profile."],
+  gatewayUnread: ["Δεν ξέρω αν υπάρχει πύλη", "It is not known whether there is a gateway"],
+  again: ["Δοκιμή ξανά", "Try again"],
   gone: ["Η έξοδος που είχες επιλέξει δεν υπάρχει πια", "The exit you selected no longer exists"],
   goneText: ["Καμία άλλη δεν πήρε τη θέση της. Διάλεξε εσύ την επόμενη.", "No other exit took its place. Choose the next one yourself."],
   unfit: ["Εδώ καμία έξοδος δεν καλύπτει το προφίλ «{profile}»", "No exit here meets the profile “{profile}”"],
@@ -77,7 +87,6 @@ const T = texts({
   elapsed: ["{time}", "{time}"],
   close: ["Κλείσιμο μηνύματος", "Dismiss"],
   openFilters: ["Άνοιγμα φίλτρων", "Open Filters"],
-  again: ["Δοκιμή ξανά", "Try again"],
 });
 
 /** Reasons that mean "the server did not answer". */
@@ -218,27 +227,32 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
       <span className="panel__sub">{sub ?? "\u00a0"}</span>
     </div>
   );
-  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} target={panel.target} />;
+  const wayText = (profile: Panel["profile"]): string | null => (profile?.routingMode === "HOME_GATEWAY" ? t("viaHome") : profile?.routingMode === "GATEWAY_EXIT" ? t("viaExit") : null);
+  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} towards={panel.towards} />;
   if (panel.kind === "change") {
     return (
       <dl className="panel__change" data-testid="change">
         <div>
           <dt>{t("active")}</dt>
-          <dd>{panel.active?.label ?? panel.activeProfile?.displayName ?? "…"}</dd>
+          <dd>{panel.through ?? panel.activeProfile?.displayName ?? "…"}</dd>
         </div>
         <div>
           <dt>{t("selected")}</dt>
-          <dd>{panel.chosen?.label ?? panel.profile?.displayName ?? t("pick")}</dd>
+          <dd>{panel.chosen?.label ?? panel.gateway?.label ?? panel.profile?.displayName ?? t("pick")}</dd>
         </div>
       </dl>
     );
   }
   if (panel.kind === "active") {
-    const name = panel.active?.label ?? panel.activeProfile?.displayName;
-    if (name) return box(t("active"), name, placeOf(panel.active?.locationId ?? null, lang));
+    const name = panel.through ?? panel.activeProfile?.displayName;
+    if (name) return box(t("active"), name, panel.active ? placeOf(panel.active.locationId, lang) : wayText(panel.activeProfile));
   }
   if (panel.kind === "filters") return box(t("exit"), t("filtersOnly"), t("filtersText"));
   if (panel.kind === "empty") return box(t("exit"), t("noExit"), t("noExitText"));
+  if (panel.gateway && !panel.chosen) {
+    const { label, gap } = panel.gateway;
+    return box(t("gateway"), label ?? (gap === "unread" ? "…" : t(gap === "other" ? "otherGateway" : "noGateway")), gap ? null : wayText(panel.profile));
+  }
   if (panel.chosen) {
     const label = picked || panel.place ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.exitId === last ? "last" : panel.chosen.rank === 1 ? "recommended" : "exit";
     return box(t(label), panel.chosen.label, placeOf(panel.chosen.locationId, lang));
@@ -250,7 +264,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
 }
 
 /** The real step and the real time. There is no percentage, because nobody can compute one. */
-function Progress({ operation, target }: { operation: Operation; target: Exit | null }): ReactElement {
+function Progress({ operation, towards }: { operation: Operation; towards: string | null }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   useTicker(true);
@@ -262,7 +276,7 @@ function Progress({ operation, target }: { operation: Operation; target: Exit | 
       <span className="panel__name" data-testid="stage">
         <span>{stageName(operation.stage, lang)}</span>
       </span>
-      <span className="panel__sub">{target ? t("to", { exit: target.label }) : "\u00a0"}</span>
+      <span className="panel__sub">{towards ? t("to", { exit: towards }) : "\u00a0"}</span>
     </div>
   );
 }
@@ -275,6 +289,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const noProfile = useFailure(FIRST_PROFILES);
   const snapshot = useAgent((s) => s.snapshot);
   const denied = useAgent((s) => s.link === "denied");
+  const unread = useAgent((s) => (s.gateway.data === null ? s.gateway.error : null));
   const { operation } = panel;
   const limit = useLimit(failure);
   // Only when the exit itself is silent. A refused permission has another reason.
@@ -391,6 +406,23 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       </Alert>
     );
   }
+  if (panel.gateway?.gap && !panel.chosen && ["gateway", "ready", "change"].includes(panel.kind)) {
+    if (panel.gateway.gap !== "unread") {
+      const text = gapText(panel.gateway.gap, lang);
+      return (
+        <Alert tone="wait" title={text.title}>
+          {text.next} {t("orOther")}
+        </Alert>
+      );
+    }
+    if (unread) {
+      return (
+        <Alert tone="wait" title={t("gatewayUnread")} actions={<Button onClick={() => reload(app, "gateway")}>{t("again")}</Button>}>
+          {errorText(unread, lang).title}
+        </Alert>
+      );
+    }
+  }
   if (panel.lacks.length && (!panel.main.enabled || panel.kind === "choose")) {
     return (
       <Alert
@@ -428,7 +460,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   if (last?.result === "error" && last.reasonCode && snapshot?.reasonCode !== last.reasonCode && (panel.kind === "ready" || panel.kind === "filters" || panel.kind === "choose" || panel.kind === "empty")) {
     const text = reasonText(last.reasonCode, lang);
     return (
-      <Alert tone="bad" title={text.title}>
+      <Alert tone="bad" title={text.title} actions={last.reasonCode === "GATEWAY_OTHER_ROUTE" ? <OpenProfile panel={panel} /> : undefined}>
         {silent(last.reasonCode) ?? text.next}
       </Alert>
     );

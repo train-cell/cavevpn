@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { Capabilities, Exit, Profile, Snapshot } from "@cavevpn/contracts";
 import { STATE_LABELS } from "@cavevpn/ui";
 import { DEMO_START } from "../../src/demo/clock";
-import { SCENES, at, demoCapabilities, demoExits, demoProfiles } from "../../src/demo/data";
+import { SCENES, at, demoBinding, demoCapabilities, demoExits, demoProfiles } from "../../src/demo/data";
 import { strictLacks } from "../../src/state/abilities";
+import type { Gateway } from "../../src/state/agent";
 import { factsOf } from "../../src/state/facts";
 import { panelOf, type Panel } from "../../src/state/panel";
 import { statusOf } from "../../src/state/status";
@@ -144,8 +145,11 @@ describe("the connection panel", () => {
     expect([p.kind, p.main]).toEqual(["ready", { action: "connect", enabled: false }]);
   });
   it("speaks about an exit first when the person has not chosen anything", () => {
-    expect(defaultProfile({ profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), snapshot: SCENES.OFF() }, null, DEMO_START)?.profileId).toBe("prof-exit");
-    expect(defaultProfile({ profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), snapshot: SCENES.OFF() }, "prof-local", DEMO_START)?.profileId).toBe("prof-local");
+    const state = { profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), gateway: loaded<Gateway>({ binding: null, offer: null }), snapshot: SCENES.OFF() };
+    expect(defaultProfile(state, null, DEMO_START)?.profileId).toBe("prof-exit");
+    expect(defaultProfile(state, "prof-local", DEMO_START)?.profileId).toBe("prof-local");
+    // A gateway that this computer has joined works without any exit.
+    expect(defaultProfile({ ...state, gateway: loaded<Gateway>({ binding: demoBinding("active"), offer: null }) }, null, DEMO_START)?.profileId).toBe("prof-home");
   });
   describe("after an exit was used while the app runs", () => {
     const free: Profile = { ...profile("prof-exit"), preferredExitId: null };
@@ -172,7 +176,7 @@ describe("the connection panel", () => {
       const only = { ...free, allowedExitIds: ["exit-fra", "exit-ams"] };
       expect(next("exit-sto", { picked: true, profile: only })).toMatchObject({ kind: "choose", chosen: null, main: { action: "choose-exit" } });
       expect(next("exit-sto", { picked: true, profile: { ...profile("prof-exit"), allowedExitIds: only.allowedExitIds } }).chosen?.exitId).toBe("exit-fra");
-      expect(next("exit-fra", { picked: true, profile: profile("prof-home") }).chosen?.kind).not.toBe("own-server");
+      expect(next("exit-fra", { picked: true, profile: profile("prof-home") }).chosen).toBeNull();
     });
     it("leaves the choice open when it is gone, and says why when it is off", () => {
       expect(next("exit-sto", { picked: true, exits: unranked().filter((e) => e.exitId !== "exit-sto") })).toMatchObject({ kind: "choose", chosen: null, gone: false });

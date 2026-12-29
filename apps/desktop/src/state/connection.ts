@@ -1,19 +1,19 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
 import { isConfirmed, type AgentState } from "./agent";
+import { gapOf, takesExit, viaGateway } from "./route";
 
 /** Why an exit cannot be used with a profile. Each one has a text. */
-export type Mismatch = "disabled" | "expired" | "not-allowed" | "needs-gateway" | "not-gateway" | "no-dns";
+export type Mismatch = "disabled" | "expired" | "not-allowed" | "takes-no-exit" | "no-dns";
 
 export const usesTunnel = (profile: Pick<Profile, "routingMode"> | null | undefined): boolean => Boolean(profile && profile.routingMode !== "LOCAL_FILTER");
 
 /** Everything that stops this pair. The agent checks again before it connects. */
 export function mismatches(exit: Exit, profile: Profile, now: number): Mismatch[] {
+  if (!takesExit(profile)) return ["takes-no-exit"];
   const found: Mismatch[] = [];
   if (!exit.enabled) found.push("disabled");
   if (exit.validUntil && Date.parse(exit.validUntil) <= now) found.push("expired");
   if (profile.allowedExitIds.length > 0 && !profile.allowedExitIds.includes(exit.exitId)) found.push("not-allowed");
-  if (profile.routingMode === "HOME_GATEWAY" && exit.kind !== "home-gateway") found.push("needs-gateway");
-  if ((profile.routingMode === "DIRECT" || profile.routingMode === "GATEWAY_EXIT") && exit.kind === "home-gateway") found.push("not-gateway");
   if (profile.dnsPolicy === "tunnel" && !exit.providesDns) found.push("no-dns");
   return found;
 }
@@ -29,7 +29,7 @@ export const allows = (exit: Exit, profile: Profile, now: number): boolean => mi
  * in another country takes its place.
  */
 export function defaultExit(exits: readonly Exit[], profile: Profile | null, now: number): Exit | null {
-  if (!profile || !usesTunnel(profile)) return null;
+  if (!profile || !takesExit(profile)) return null;
   const preferred = exits.find((exit) => exit.exitId === profile.preferredExitId);
   if (preferred) return preferred;
   const usable = exits.filter((exit) => mismatches(exit, profile, now).length === 0);
@@ -38,7 +38,7 @@ export function defaultExit(exits: readonly Exit[], profile: Profile | null, now
 
 /** The same inside one place that the person chose: the best there, or the only one with what it lacks. */
 export function exitInPlace(exits: readonly Exit[], profile: Profile | null, now: number): Exit | null {
-  if (!profile || !usesTunnel(profile)) return null;
+  if (!profile || !takesExit(profile)) return null;
   const usable = exits.filter((exit) => mismatches(exit, profile, now).length === 0);
   const ranked = usable.filter((exit) => exit.rank !== null).sort((a, b) => a.rank! - b.rank!);
   return usable.find((exit) => exit.exitId === profile.preferredExitId) ?? ranked[0] ?? (usable.length === 1 ? usable[0]! : exits.length === 1 ? exits[0]! : null);
@@ -49,7 +49,7 @@ export function recommended(exits: readonly Exit[]): Exit | null {
   return exits.find((exit) => exit.rank === 1) ?? null;
 }
 
-export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "snapshot">, remembered: string | null, now: number): Profile | null {
+export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "gateway" | "snapshot">, remembered: string | null, now: number): Profile | null {
   const profiles = state.profiles.data ?? [];
   const byId = (id: string | null | undefined): Profile | undefined => profiles.find((p) => p.profileId === id);
   const running = byId(state.snapshot?.requestedProfileId) ?? byId(state.snapshot?.activeProfileId);
@@ -59,10 +59,11 @@ export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "s
   const exits = state.exits.data ?? [];
   // Without any exit the panel still speaks about one, and offers the filters apart from it.
   const works = (p: Profile): boolean => {
+    if (viaGateway(p)) return gapOf(p, state.gateway) === null;
     const exit = defaultExit(exits, p, now);
     return exit !== null && mismatches(exit, p, now).length === 0;
   };
-  return profiles.find(works) ?? profiles.find(usesTunnel) ?? profiles[0] ?? null;
+  return profiles.find(works) ?? profiles.find(takesExit) ?? profiles.find(usesTunnel) ?? profiles[0] ?? null;
 }
 
 const CONNECTION_TYPES: readonly Operation["type"][] = ["connect", "disconnect", "switch", "pause", "resume", "recovery-restore"];
@@ -89,6 +90,13 @@ export const neverAnswered = (exit: Exit): boolean => exit.kind === "own-server"
 
 /** The exit that carries traffic now. Never while paused, blocked or unconfirmed. */
 export const carryingExit = (state: Pick<AgentState, "link" | "snapshot">): string | null => (isConfirmed(state) && ACTIVE_STATES.includes(state.snapshot.state) ? state.snapshot.activeExitId : null);
+
+/** The gateway that carries traffic now, when the way goes through one. It has no exit that this computer knows. */
+export function carryingGateway(state: Pick<AgentState, "link" | "snapshot" | "profiles">): string | null {
+  if (!isConfirmed(state) || !ACTIVE_STATES.includes(state.snapshot.state)) return null;
+  const active = state.profiles.data?.find((p) => p.profileId === state.snapshot!.activeProfileId);
+  return viaGateway(active) ? (active?.gatewayId ?? null) : null;
+}
 export const MOVING_STATES: readonly Snapshot["state"][] = ["CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING"];
 
 /** Local proof that has run out and that the agent has not renewed. */

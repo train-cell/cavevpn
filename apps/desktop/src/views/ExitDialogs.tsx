@@ -524,24 +524,22 @@ function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }
     >
       <div className="stack stack--tight">
         <DetailFields value={details} onChange={setDetails} tried={tried} />
-        {exit.kind === "home-gateway" ? null : (
-          <div className="box">
-            <h3>{t("replace")}</h3>
-            <p className="cv-muted">{t("replaceText")}</p>
-            {draft ? draft.problems.length ? <DraftFacts draft={draft} /> : <p>{t("replaced", { name: draft.suggestedLabel })}</p> : null}
-            {active ? <Alert tone="wait" title={t("inUse")} /> : null}
-            <div className="row">
-              <Button
-                icon={<FileUp size={16} aria-hidden="true" />}
-                pending={reading ? t("reading") : null}
-                onClick={() => void app.actions.run("exit:file", () => app.agent.bridge.importExitFile(exit.kind === "own-server" ? "cavevpn-exit" : "wireguard")).then((r) => r.ok && r.value && setDraft(r.value))}
-              >
-                {t("choose")}
-              </Button>
-            </div>
-            <SaveFailure name="exit:file" />
+        <div className="box">
+          <h3>{t("replace")}</h3>
+          <p className="cv-muted">{t("replaceText")}</p>
+          {draft ? draft.problems.length ? <DraftFacts draft={draft} /> : <p>{t("replaced", { name: draft.suggestedLabel })}</p> : null}
+          {active ? <Alert tone="wait" title={t("inUse")} /> : null}
+          <div className="row">
+            <Button
+              icon={<FileUp size={16} aria-hidden="true" />}
+              pending={reading ? t("reading") : null}
+              onClick={() => void app.actions.run("exit:file", () => app.agent.bridge.importExitFile(exit.kind === "own-server" ? "cavevpn-exit" : "wireguard")).then((r) => r.ok && r.value && setDraft(r.value))}
+            >
+              {t("choose")}
+            </Button>
           </div>
-        )}
+          <SaveFailure name="exit:file" />
+        </div>
         <SaveFailure name="exit:save" />
       </div>
     </Modal>

@@ -2,11 +2,12 @@ import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilit
 import { apiError } from "../bridge/errors";
 import { asksStrict, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, mismatches } from "../state/connection";
+import { gapOf, viaGateway } from "../state/route";
 import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
-import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -56,9 +57,7 @@ type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Pr
 /** What the service answers without asking which version of the settings the window has seen. */
 const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "diagnostics.preview", "recovery.inspect", "service.status"]);
 
-const PRINT = "630D-CD29-66C4-3366-9112-5448";
-const KEY_DEVICE = "DEMO0000000000000000000000000000000000000000=";
-const PRINT_DEVICE = "A17F-0B52-9E3C-771D-42C8-06EB";
+const { gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE } = demoBinding("active");
 
 /**
  * Plays the part of the agent in a demo build. It changes nothing on any
@@ -95,6 +94,7 @@ export class DemoAgent implements Bridge {
   private thinking: (() => void) | null = null;
   readonly gateway: DemoGateway;
   private approved = false;
+  private ending: string | null = null;
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -116,10 +116,8 @@ export class DemoAgent implements Bridge {
     this.rules = demoRules(options.moved).filter((rule) => rule.builtin || !options.fresh);
     this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null } : {}) };
     this.stored = options.history || options.stored;
-    this.binding =
-      options.gateway === "none"
-        ? null
-        : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "Οικογένεια" };
+    // Nobody is connected through a gateway that was never joined.
+    this.binding = options.gateway !== "none" ? demoBinding(options.gateway) : options.scene === "HOME_ACTIVE" ? demoBinding("active") : null;
     clock.every(options.pace, () => this.tick());
     this.watchEnds();
   }
@@ -208,7 +206,13 @@ export class DemoAgent implements Bridge {
   }
   show(scene: SceneName): void {
     this.stop();
+    if (scene === "HOME_ACTIVE" && this.binding?.status !== "active") this.join(demoBinding("active"));
     this.push({ ...SCENES[scene](), generation: this.snapshot.generation + 1 });
+  }
+  /** What this computer knows of the gateway, and the word that tells every window. */
+  private join(binding: DemoAgent["binding"]): void {
+    this.binding = binding;
+    this.emit("exits.changed", {});
   }
   setFailure(command: string, code: ApiError["reasonCode"] | null): void {
     if (code) this.options.fail[command] = code;
@@ -330,20 +334,54 @@ export class DemoAgent implements Bridge {
     if (field) throw new AgentError({ ...apiError("POLICY_MANAGED", false), safeParams: { field } });
   }
 
+  /** The exit for a profile. One that was named is never replaced, and only one route takes any. */
+  private pick(profile: Profile, asked: string | null): Exit | null {
+    if (profile.routingMode !== "DIRECT") {
+      if (asked !== null) throw refusal("INVALID_REQUEST", { reason: "ROUTE_HAS_NO_EXIT" });
+      return null;
+    }
+    const lacks = (exit: Exit): string[] => mismatches(exit, profile, this.clock.now());
+    const wanted = asked ?? profile.preferredExitId;
+    if (wanted !== null) {
+      const exit = this.exits.find((e) => e.exitId === wanted);
+      if (!exit) throw refusal("NOT_FOUND");
+      if (lacks(exit).length) throw refusal("NO_SAFE_EXIT", { missing: lacks(exit) });
+      return exit;
+    }
+    const best = this.exits.filter((e) => !lacks(e).length).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || 0)[0];
+    if (!best) throw refusal("NO_SAFE_EXIT", { missing: this.exits.length ? [...new Set(this.exits.flatMap(lacks))].sort() : ["no-exit"] });
+    return best;
+  }
+
+  /** How the next attempts end. The service knows it only after it tried, so it ends the attempt and not the request. */
+  attemptsEnd(reasonCode: string | null): void {
+    this.ending = reasonCode;
+  }
+  private endOf(profile: Profile): string | null {
+    if (this.ending) return this.ending;
+    const gap = gapOf(profile, { data: { binding: this.binding, offer: null }, error: null, loading: false, at: null });
+    return gap && (gap === "pending" ? "GATEWAY_PENDING" : gap === "ended" ? "GATEWAY_ENDED" : "NOT_FOUND");
+  }
+
+  /** An attempt that ends badly leaves the computer without a connection, and says why. */
+  private failed(operation: Operation, reasonCode: string): void {
+    this.stop();
+    const over: Operation = { ...this.over(operation), stage: "failed", result: "error", reasonCode };
+    this.push({ ...demoSnapshot(), operation: over, generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence });
+  }
+
   private connect(profileId: string, exitId: string | null, type: "connect" | "switch"): { operationId: string; operation: Operation } {
     const profile = this.profiles.find((p) => p.profileId === profileId);
-    const wanted = exitId ?? profile?.preferredExitId ?? null;
-    const target = this.exits.find((e) => e.exitId === wanted);
-    if (!profile || (wanted !== null && !target)) throw new AgentError(apiError("NOT_FOUND", false));
+    if (!profile) throw refusal("NOT_FOUND");
     this.checkLimit(profile);
-    const missing = profile.routingMode === "LOCAL_FILTER" ? [] : target ? mismatches(target, profile, this.clock.now()) : ["no-exit"];
-    if (missing.length) throw new AgentError({ ...apiError("NO_SAFE_EXIT", false), safeParams: { missing } });
-    const local = profile.dnsPolicy === "local-filter";
-    if (local && this.filters.resolverId === null) throw refusal("PROFILE_UNSUPPORTED", { missing: ["dns-provider"] }, "resolver.setUpstream");
+    if (profile.dnsPolicy === "local-filter" && this.filters.resolverId === null) throw refusal("PROFILE_UNSUPPORTED", { missing: ["dns-provider"] }, "resolver.setUpstream");
+    const target = this.pick(profile, exitId);
+    const atHome = viaGateway(profile);
+    const broken = this.endOf(profile);
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
     if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
-    const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
+    const requested = { requestedProfileId: profileId, requestedExitId: atHome ? null : (target?.exitId ?? null), desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
     const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
     const generation = operation.generation;
     this.before = ACTIVE_STATES.includes(this.snapshot.state) ? this.snapshot : null;
@@ -355,6 +393,8 @@ export class DemoAgent implements Bridge {
       this.play([
         stage("GUARDED", { checks: { ...SCENES.CONNECTING().checks } }),
         stage("TUNNELING", {}),
+        // How to reach the gateway is asked only now, so what is wrong with it ends the attempt and not the request.
+        ...(broken ? [() => this.failed(operation, broken)] : []),
         stage("VERIFYING", { state: "CHECKING", checks: SCENES.CHECKING().checks }),
         () => {
           const home = profile.routingMode === "HOME_GATEWAY";
@@ -368,8 +408,8 @@ export class DemoAgent implements Bridge {
             streamId: this.snapshot.streamId,
             sequence: this.snapshot.sequence,
             activeProfileId: profileId,
-            activeExitId: target!.exitId,
-            exitIp: { status: target!.exitIpStatus === "verified" ? "verified" : target!.exitIpStatus === "observed" ? "observed" : "not-configured", checkedAt: at(from) },
+            activeExitId: atHome ? null : target!.exitId,
+            exitIp: { status: target?.exitIpStatus === "verified" ? "verified" : target?.exitIpStatus === "observed" ? "observed" : "not-configured", checkedAt: at(from) },
             evidence: done.evidence.map((e) => (e.status === "pass" ? { ...e, checkedAt: at(from), expiresAt: at(from + 90) } : e)),
           });
         },

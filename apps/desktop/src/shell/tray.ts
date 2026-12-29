@@ -15,7 +15,7 @@ export function useTray(): void {
   const lang = useLang();
   const panel = usePanel();
   const { title } = useStatus();
-  const exit = panel.active?.label ?? null;
+  const exit = panel.through;
   const action = actionLabel(panel.main.action, lang);
   useEffect(() => {
     const t = say(T, lang);

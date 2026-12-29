@@ -151,7 +151,7 @@ export function createAgent(bridge: Bridge): Agent {
 
   // A late answer to an old question must not replace a newer one.
   const turn: Partial<Record<ListName, number>> = {};
-  const wanted = new Set<ListName>(["exits", "profiles", "service", "capabilities"]);
+  const wanted = new Set<ListName>(["exits", "profiles", "gateway", "service", "capabilities"]);
 
   async function loadOne<N extends ListName>(name: N): Promise<void> {
     wanted.add(name);
@@ -208,8 +208,8 @@ export function createAgent(bridge: Bridge): Agent {
         noteOperation(event.data);
         break;
       case "exits.changed":
-        // Joining and leaving a gateway changes the exits, so this event speaks for both.
-        void load("exits", ...(["gateway"] as const).filter((name) => wanted.has(name)));
+        // The service has no event of its own for the gateway. Whatever changes about it is told with this one.
+        void load("exits", "gateway");
         break;
       case "profiles.changed":
         void load("profiles", "exits");
