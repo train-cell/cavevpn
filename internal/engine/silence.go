@@ -131,6 +131,26 @@ func unanswered(f *failure) bool {
 	return f != nil && f.reason == ReasonDNS && (f.detail == "DNS_NO_ANSWER" || f.detail == "DNS_PROVIDER_UNREACHABLE")
 }
 
+// quiet is how long the tunnel has brought nothing, when before was the counter
+// at began. It goes on from one attempt to the next, until something comes back.
+func (e *Engine) quiet(ctx context.Context, began time.Duration, before uint64, counted bool) time.Duration {
+	c := &e.co
+	now, ok := e.received(ctx)
+	if !counted || !ok || now != before {
+		return 0
+	}
+	if c.quietSince == 0 || now != c.quietAt || began < c.quietSince {
+		c.quietSince, c.quietAt = began, now // it may have moved between two checks as well
+	}
+	return e.mono() - c.quietSince
+}
+
+func (e *Engine) noHandshake(f findings) *failure {
+	const detail = "NO_HANDSHAKE"
+	f.proofs[CheckTunnel] = proof{status: failed, detail: detail, wall: e.now(), at: e.mono(), ttl: localTTL}
+	return broken(ReasonTunnel, detail)
+}
+
 // withoutNames decides what it means that no name was answered. The last
 // handshake counts for minutes and does not tell a dead exit from a slow line,
 // but the counters do. A connection that works is not cut because answers are
@@ -141,30 +161,24 @@ func unanswered(f *failure) bool {
 // returns a failure only when the tunnel itself is silent.
 func (e *Engine) withoutNames(ctx context.Context, l *link, f findings, bad *failure, silence bool, began time.Duration, before uint64, counted bool) *failure {
 	c := &e.co
-	now, ok := e.received(ctx)
-	quiet := counted && ok && now == before
-	since := began
 	if silence {
-		since -= silenceLimit // that long the counters had stood still already
+		began -= silenceLimit // that long the counters had stood still already
 	}
-	if quiet && (c.quietSince == 0 || now != c.quietAt || since < c.quietSince) {
-		c.quietSince, c.quietAt = since, now // it may have moved between two checks as well
+	quiet := e.quiet(ctx, began, before, counted)
+	if quiet >= deadLimit {
+		return e.noHandshake(f)
 	}
-	p := proof{status: failed, detail: "NO_HANDSHAKE", wall: e.now(), at: e.mono(), ttl: localTTL}
-	if quiet && e.mono()-c.quietSince >= deadLimit {
-		f.proofs[CheckTunnel] = p
-		return broken(ReasonTunnel, p.detail)
-	}
+	p := proof{status: failed, wall: e.now(), at: e.mono(), ttl: localTTL}
 	if c.lateSince == 0 {
 		c.lateSince = began
 	}
 	e.planChecks()
-	if quiet || e.mono()-c.lateSince < lateFast {
+	if quiet > 0 || e.mono()-c.lateSince < lateFast {
 		c.nextCheck = e.mono() + lateGap
 	}
-	if quiet {
+	if quiet >= silenceLimit {
 		e.update(func(m *model) {
-			p.status, p.detail = pending, ""
+			p.status = pending
 			m.f.set(CheckTunnel, p)
 			m.f.reason = ReasonSilent
 		})
