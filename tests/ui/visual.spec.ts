@@ -99,6 +99,24 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await expect(cave.page.locator(".guide code").first()).toBeVisible();
     await cave.picture(cave.page.locator("dialog"), `add-exit-${look}`);
   });
+  test(`explanations and the profile of the administrator ${look}`, async ({ cave }) => {
+    const say = (el: string, en: string): string => (lang === "el" ? el : en);
+    await cave.open({ scene: "BLOCKED", theme, lang, model: "answers" });
+    await cave.panel.getByRole("button", { name: say("Εξήγησέ το", "Explain this") }).click();
+    await cave.page.mouse.move(0, 0); // The drawer opened under the pointer.
+    await expect(cave.page.getByTestId("advice")).not.toBeEmpty();
+    await cave.advance(2000);
+    await expect(cave.page.getByTestId("advice").locator(".advice__model")).toBeVisible();
+    await cave.picture(cave.page.locator(".cv-drawer"), `explained-${look}`);
+    await cave.open({ theme, lang });
+    await ready(cave, "");
+    await cave.page.getByRole("button", { name: say("Σύγκριση εξόδων", "Compare exits") }).first().click();
+    await expect(cave.page.locator("dialog .advice")).toBeVisible();
+    await cave.picture(cave.page.locator("dialog"), `compare-${look}`);
+    await cave.open({ theme, lang, managed: true }, "profiles");
+    await cave.page.locator("main nav button").filter({ hasText: "Γραφείο" }).click();
+    await cave.picture(cave.page, `managed-${look}`);
+  });
   test(`components ${look}`, async ({ cave }) => {
     await cave.page.goto(`/gallery.html?theme=${theme}&lang=${lang}`);
     await expect(cave.page.locator("h1")).toBeVisible();
