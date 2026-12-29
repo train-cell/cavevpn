@@ -885,6 +885,12 @@
 
 /* Windows contrast themes choose the colours, so shapes carry the meaning. */
 @media (forced-colors: active) {
+  /* The system recolours text but not icons. One with a colour of its own would
+     keep ours, which may be invisible on the chosen background. */
+  svg {
+    color: inherit !important;
+  }
+
   .cv-button,
   .cv-icon-button,
   .cv-alert,

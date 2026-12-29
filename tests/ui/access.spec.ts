@@ -394,4 +394,12 @@ test("forced colours keep every state and choice readable without our palette", 
   });
   expect(styles.border).not.toBe("none");
   expect(styles.width).toBeGreaterThanOrEqual(1);
+  // The system does not recolour icons, so each one has to follow the text beside it.
+  for (const [scene, view] of [["BLOCKED", ""], ["EXIT_ACTIVE", ""], ["EXIT_ACTIVE", "settings"], ["EXIT_ACTIVE", "firewall"]] as const) {
+    await cave.open({ scene, lang: "en" }, view);
+    await expect(cave.page.locator("svg").first()).toBeVisible();
+    const own = await cave.page.locator("svg:visible").evaluateAll((all) =>
+      all.filter((svg) => getComputedStyle(svg).color !== getComputedStyle(svg.parentElement!).color).map((svg) => svg.parentElement!.className));
+    expect(own, `${scene} ${view}`).toEqual([]);
+  }
 });
