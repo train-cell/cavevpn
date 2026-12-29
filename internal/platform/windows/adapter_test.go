@@ -54,7 +54,11 @@ type pc struct {
 	changes chan change
 	log     []string
 	failOn  string
+	diesAt  string // where in setFilters the service ends
 }
+
+// died ends the service in the middle of a step.
+type died struct{}
 
 func (m *pc) step(s string) error {
 	m.log = append(m.log, s)
@@ -73,12 +77,21 @@ func (m *pc) filters() (filterState, error) {
 	}
 	return st, nil
 }
-func (m *pc) setFilters(run, boot []filter) error {
+func (m *pc) setFilters(run, boot []filter, announce func([]string)) error {
+	next := pc{run: run, serial: m.serial + 1}
+	st, _ := next.filters()
+	announce(st.ids)
+	if m.diesAt == "announced" {
+		panic(died{})
+	}
 	if err := m.step("guard"); err != nil {
 		return err
 	}
 	m.run, m.boot = run, boot
 	m.serial++
+	if m.diesAt == "set" {
+		panic(died{})
+	}
 	return nil
 }
 func (m *pc) clearBoot() error { m.boot = nil; return m.step("clear boot") }
@@ -736,6 +749,60 @@ func TestEveryFamilyNeedsItsOwnAnswer(t *testing.T) {
 		}
 		if took := time.Since(began); took > 20*time.Second {
 			t.Errorf("%s: waited %v for a silent server", name, took)
+		}
+	}
+}
+
+// The service can end at any moment of a change. The next one has to recognise
+// the guard, or it holds everything until a person decides, and nobody has
+// touched anything.
+func TestAGuardSurvivesTheDeathOfItsProcess(t *testing.T) {
+	guard := platform.Resource{ID: resGuard, Kind: kinds[resGuard]}
+	for _, first := range []string{"announced", "set"} {
+		for _, again := range []string{"", "announced", "set"} {
+			for _, somebody := range []bool{false, true} {
+				dir, m := t.TempDir(), &pc{}
+				name := fmt.Sprintf("%s, then %q, somebody else %v", first, again, somebody)
+				guardIs := func(want string) {
+					t.Helper()
+					if got := newAdapter(dir, m).inspect(guard); got != want {
+						t.Errorf("%s: %s, want %s", name, got, want)
+					}
+				}
+				change := func(dies string) {
+					t.Helper()
+					defer func() {
+						if r := recover(); (r != nil) != (dies != "") {
+							t.Fatalf("%s: it ended with %v", name, r)
+						}
+					}()
+					m.diesAt = dies
+					if err := newAdapter(dir, m).Guard(context.Background(), testPlan(), nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				change("")
+				guardIs(owned)
+				change(first)
+				guardIs(owned)
+				want := owned
+				if somebody {
+					m.serial += 10 // other filters than ours
+					want = changed
+					guardIs(want)
+				}
+				if again == "set" {
+					want = owned // it has replaced what the other one did
+				}
+				if again != "" {
+					change(again)
+					guardIs(want)
+				}
+				change("")
+				guardIs(owned)
+				m.serial += 10
+				guardIs(changed)
+			}
 		}
 	}
 }

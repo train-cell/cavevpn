@@ -424,6 +424,7 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 		return err
 	}
 	a.keepCounts(ctx)
+	a.setNote(loading)
 	// PF replaces the content of one anchor in a single step. Without "-a" this
 	// command would replace the rules of the person.
 	if _, err := a.sys.run(ctx, rules, pfctl, "-a", anchor, "-f", "-"); err != nil {
@@ -479,6 +480,12 @@ func (a *Adapter) reserve(ctx context.Context) error {
 const (
 	digestFile = "guard"
 	tokenFile  = "pf-reference"
+
+	// loading is the note while PF gets new rules. What they look like is known
+	// only when PF lists them. This process can end before that, and then the next
+	// one would call its own guard somebody else's. It is no digest, so whoever
+	// compares sets the guard again.
+	loading = "loading"
 )
 
 // setNote remembers which rules are loaded. The file is for the next run of the
@@ -857,7 +864,7 @@ func (a *Adapter) inspect(ctx context.Context, r platform.Resource) string {
 			return gone
 		}
 		now, note := rulesDigest(l), a.note()
-		if len(foreignRules(l)) > 0 || now != note && now != r.Written && (note != "" || r.Written != "") {
+		if len(foreignRules(l)) > 0 || note != loading && now != note && now != r.Written && (note != "" || r.Written != "") {
 			return changed
 		}
 		return owned
