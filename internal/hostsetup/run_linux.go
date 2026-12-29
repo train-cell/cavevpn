@@ -241,6 +241,15 @@ func Folders() []string {
 // Uninstall removes the project's setup. Without keep, also keys and records.
 func Uninstall(ctx context.Context, keep bool) error {
 	disarm()
+	if h, err := gatewayhost.LoadHost(gatewayhost.HostFile); err == nil && keep {
+		b, err := json.Marshal(h)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(os.MkdirAll(Folder, 0o700), nethelper.WriteFile(lastFile, b, 0o600)); err != nil {
+			return err
+		}
+	}
 	if err := Off(ctx); err != nil {
 		return err
 	}

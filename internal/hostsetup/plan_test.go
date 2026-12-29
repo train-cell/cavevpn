@@ -135,6 +135,39 @@ func TestSecondRunChangesNothing(t *testing.T) {
 	problem(t, err, "other-role")
 }
 
+// Removing the package keeps the devices, so their addresses have to stay too.
+func TestSetupAfterRemovalKnowsTheOldAddresses(t *testing.T) {
+	old, err := Make(server(), Options{Role: netstate.RoleExit, Name: "Our server", Port: 40000}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Make(server(), Options{Role: netstate.RoleExit, Last: &old.Host}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Host.Tunnel4 != old.Host.Tunnel4 || p.Host.Tunnel6 != old.Host.Tunnel6 || p.Host.ListenPort != 40000 || p.Host.Name != "Our server" || !p.Changes {
+		t.Fatalf("%+v", p.Host)
+	}
+	f := server()
+	f.Routes = append(f.Routes, old.Host.Tunnel4)
+	p, err = Make(f, Options{Role: netstate.RoleExit, Last: &old.Host}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Host.Tunnel4 == old.Host.Tunnel4 || !slices.Contains(p.Notes, "devices-join-again") {
+		t.Fatalf("the range belongs to somebody else now, and nobody is told: %+v", p)
+	}
+	other := old.Host
+	other.Role = netstate.RoleGateway
+	p, err = Make(server(), Options{Role: netstate.RoleExit, Last: &other}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Host.Tunnel4 == old.Host.Tunnel4 {
+		t.Fatal("an exit server took the range of a gateway")
+	}
+}
+
 func TestPortOfAnotherTunnelIsNotTaken(t *testing.T) {
 	f := server()
 	f.Listening = append(f.Listening, Socket{port("udp", 51820), netip.IPv4Unspecified(), ""})
