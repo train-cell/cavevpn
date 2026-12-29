@@ -43,14 +43,13 @@ const (
 	OpExitRemove  = "exit.remove"
 	OpFilterPut   = "filter.put"
 	OpRepair      = "repair"
-	OpRemoveAll   = "remove.all"
 	OpRules       = "rules.show"
 )
 
 // rootOnly actions deal with secrets, files or the whole machine. The daemon
 // cannot ask for them.
 var rootOnly = map[string]bool{
-	OpExitPrepare: true, OpExitSave: true, OpExitRemove: true, OpFilterPut: true, OpRepair: true, OpRemoveAll: true, OpRules: true,
+	OpExitPrepare: true, OpExitSave: true, OpExitRemove: true, OpFilterPut: true, OpRepair: true, OpRules: true,
 }
 
 type request struct {

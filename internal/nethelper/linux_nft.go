@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/nftables"
@@ -98,7 +99,7 @@ func (l *Linux) Rules(ctx context.Context, v netstate.View) error {
 	return nil
 }
 
-var movingParts = regexp.MustCompile(`(?s)(map peer4|map peer6|set closed) \{.*?\n\t\}`)
+var movingParts = regexp.MustCompile(`(?s)(map peer4|map peer6|set closed|set paused) \{.*?\n\t\}`)
 
 // list returns the ruleset without counters and without the parts that change
 // for single devices, reduced to a hash.
@@ -146,7 +147,7 @@ func (l *Linux) Intact(ctx context.Context, v netstate.View) (bool, error) {
 
 // elements are the parts of the rules that change without a reload.
 func (l *Linux) elements(v netstate.View) map[string]map[string]string {
-	out := map[string]map[string]string{"peer4": {}, "peer6": {}, "closed": {}}
+	out := map[string]map[string]string{"peer4": {}, "peer6": {}, "closed": {}, "paused": {}}
 	for _, p := range v.Peers {
 		if mark, ok := v.PeerMark(p); ok {
 			val := string(binaryutil.NativeEndian.PutUint32(mark))
@@ -154,8 +155,10 @@ func (l *Linux) elements(v netstate.View) map[string]map[string]string {
 			out["peer6"][string(p.Address6.AsSlice())] = val
 		}
 	}
-	for _, s := range v.Closed {
-		out["closed"][string(binaryutil.NativeEndian.PutUint32(netstate.Mark(s)))] = ""
+	for name, slots := range map[string][]int{"closed": v.Closed, "paused": v.Paused} {
+		for _, s := range slots {
+			out[name][string(binaryutil.NativeEndian.PutUint32(netstate.Mark(s)))] = ""
+		}
 	}
 	return out
 }
@@ -223,7 +226,8 @@ func (l *Linux) mapDevice(p netstate.Peer, mark uint32, on bool) error {
 	return c.Flush()
 }
 
-// SetClosed changes which profiles pass nothing.
+// SetClosed changes which profiles pass nothing, and ends the pause of all of
+// them in the same step.
 func (l *Linux) SetClosed(_ context.Context, slots []int) error {
 	c, t, err := l.table()
 	if err != nil {
@@ -250,6 +254,12 @@ func (l *Linux) SetClosed(_ context.Context, slots []int) error {
 		if !want[k] {
 			del = append(del, nftables.SetElement{Key: []byte(k)})
 		}
+	}
+	paused, err := c.GetSetByName(t, "paused")
+	if err == nil {
+		c.FlushSet(paused)
+	} else if !errors.Is(err, syscall.ENOENT) { // the rules of an earlier version have none
+		return err
 	}
 	if len(add) > 0 {
 		if err := c.SetAddElements(set, add); err != nil {

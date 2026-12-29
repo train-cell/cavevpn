@@ -16,6 +16,7 @@ func Look() (Facts, error) { return Facts{}, errLinux }
 func Apply(context.Context, Plan, Facts, *netstate.Host, time.Duration) error {
 	return errLinux
 }
+func Settled(context.Context) error              { return errLinux }
 func Ready(context.Context, time.Duration) error { return errLinux }
 func Confirm(context.Context) error              { return errLinux }
 func Undo(context.Context) error                 { return errLinux }

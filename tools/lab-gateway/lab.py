@@ -192,7 +192,10 @@ def start(name: str, places: dict[str, int], boot: str, image: str = "") -> Mach
            "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", "--network", PREFIX + first[0], *where(*first), image or IMAGE)
     for net, host in rest:
         docker("network", "connect", *where(net, host), PREFIX + net, m.id)
+    # The container system gives a machine another network card at every start, and
+    # its neighbours believe in the old one for up to a minute. A real one keeps it.
     names = "\n".join(f"""i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.{NETS[net]}\\./ {{print $2; exit}}'); [ "$i" = {net}0 ] || {{ ip link set $i down; ip link set $i name {net}0; ip link set {net}0 up; }}
+ip link set {net}0 address 02:cf:00:00:{NETS[net]:02x}:{host:02x}
 ip -6 addr replace fd83:{NETS[net]}::{host:x}/64 dev {net}0 nodad""" for net, host in places.items())
     # The bridge of the container system is no router of this story.
     script = f"#!/bin/sh\nsleep 0.2\n{names}\nip route del default 2>/dev/null; ip -6 route del default 2>/dev/null\n{boot}\nexit 0\n"

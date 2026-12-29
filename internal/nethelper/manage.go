@@ -98,7 +98,9 @@ func (e *Engine) Rules() RulesResult {
 // PrepareExit creates this machine's own key for a new exit. The other side
 // needs the public part before it can answer with an address.
 func (e *Engine) PrepareExit(id string) (KeyResult, error) {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return KeyResult{}, err
+	}
 	defer e.change.Unlock()
 	if !netstate.ValidID(id) {
 		return KeyResult{}, fail("INVALID_REQUEST", "exit")
@@ -118,7 +120,9 @@ func (e *Engine) PrepareExit(id string) (KeyResult, error) {
 
 // SaveExit stores an exit. It does not carry traffic until a profile uses it.
 func (e *Engine) SaveExit(a ExitSaveArgs) (netstate.Exit, error) {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return a.Exit, err
+	}
 	defer e.change.Unlock()
 	x := a.Exit
 	e.mu.RLock()
@@ -181,7 +185,9 @@ func (e *Engine) SaveExit(a ExitSaveArgs) (netstate.Exit, error) {
 
 // RemoveExit deletes an exit that no profile names.
 func (e *Engine) RemoveExit(id string) error {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return err
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	st := e.st
@@ -227,8 +233,11 @@ func (e *Engine) RemoveExit(id string) error {
 
 // PutFilter installs a filter list and puts it in force.
 func (e *Engine) PutFilter(ctx context.Context, a FilterArgs) (Filter, error) {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return Filter{}, err
+	}
 	defer e.change.Unlock()
+	defer e.outdate() // names may go unanswered while a resolver reads the list
 	if err := e.storeFilter(ctx, a, e.now()); err != nil {
 		return Filter{}, err
 	}
@@ -302,20 +311,4 @@ func clip(s string) string {
 		s = s[:200]
 	}
 	return s
-}
-
-// RemoveAll takes everything of the project off the machine.
-func (e *Engine) RemoveAll(ctx context.Context) error {
-	e.change.Lock()
-	defer e.change.Unlock()
-	e.cancel("watchdog")
-	e.cancel("expiry")
-	e.cancel("peers")
-	if e.stop != nil {
-		e.stop()
-	}
-	if err := e.sys.Remove(context.WithoutCancel(ctx)); err != nil {
-		return wrap("INTERNAL", "remove", err)
-	}
-	return nil
 }
