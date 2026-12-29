@@ -11,10 +11,12 @@
   padding: 24px 32px 48px;
 }
 
+/* Up to a normal wide window the content fills the page. Beyond that lines would be too long to read, so it stays in the middle. */
 .page > * {
   flex: none;
   width: 100%;
-  max-width: 1120px;
+  max-width: 1312px;
+  margin-inline: auto;
 }
 
 .stack {
@@ -379,6 +381,8 @@ td > .row--tight {
 }
 
 .welcome__rock {
+  /* The far lines fade out below the steps instead of ending at an edge. */
+  mask-image: linear-gradient(transparent, #000 45%);
   flex: 1;
   min-height: 0;
   width: calc(100% + 80px);
