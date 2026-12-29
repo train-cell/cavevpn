@@ -12,6 +12,7 @@ import { useFormat, useText } from "../text/text";
 const text = {
   title: ["Επισκόπηση", "Overview"],
   ready: ["Όλα λειτουργούν", "Everything works"],
+  nobody: ["Η πύλη είναι έτοιμη", "The gateway is ready"],
   waiting: ["Μια αλλαγή περιμένει εσένα", "A change is waiting for you"],
   attention: ["Κάτι χρειάζεται προσοχή", "Something needs attention"],
   unknown: ["Η κατάσταση δεν είναι γνωστή", "The state is unknown"],
@@ -140,7 +141,7 @@ function Proof({ name, verdict }: { name: string; verdict: Verdict }): ReactElem
       <summary>
         <ChevronRight size={16} aria-hidden="true" />
         <span>{name}</span>
-        {newest ? <span className="cv-muted cv-num">{f.time(newest)}</span> : null}
+        {newest ? <span className="proof__time cv-muted cv-num">{f.time(newest)}</span> : null}
       </summary>
       <ul>
         {verdict.checks.map(({ name: id, result: r }) => (
@@ -213,6 +214,7 @@ export default function Overview(): ReactElement {
   const now = useNow();
   const { data: devices } = useThing("devices");
   const { data: exits } = useThing("exits");
+  const { data: resolvers } = useThing("resolvers");
   return (
     <div className="page">
       <Shown thing="status" rows={6}>
@@ -222,7 +224,7 @@ export default function Overview(): ReactElement {
           return (
             <>
               <header className="page__head">
-                <h1>{say(status.state)}</h1>
+                <h1>{say(nobody && status.state === "ready" ? "nobody" : status.state)}</h1>
                 <p className="cv-muted">{status.observedAt ? say("readAt", { when: f.away(Math.min(now, Date.parse(status.observedAt)), now) }) : say("notRead")}</p>
               </header>
               <Troubles status={status} />
@@ -252,7 +254,7 @@ export default function Overview(): ReactElement {
                     [say("devices"), `${say("active", { n: status.devices.active })}${status.devices.connected === null ? "" : `, ${say("online", { on: status.devices.connected, n: status.devices.active })}`}`],
                     [say("code"), <Fingerprint value={status.code} label={say("code")} />],
                     [say("address"), status.endpoints.join(", ")],
-                    [say("resolver"), status.resolver],
+                    [say("resolver"), resolvers?.resolvers.find((r) => r.id === status.resolver)?.name ?? status.resolver],
                     [say("version"), status.version],
                   ]}
                 />

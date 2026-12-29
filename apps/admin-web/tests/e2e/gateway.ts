@@ -51,8 +51,8 @@ export const test = base.extend<{ gateway: Gateway; problems: string[]; owner: P
       const seen: string[] = [];
       page.on("pageerror", (e) => seen.push(String(e)));
       page.on("console", (m) => {
-        // A refusal the test provokes is logged by the browser as well.
-        if (m.type() === "error" && !/status of (401|403|404|409|422|429|503)|ERR_CONNECTION_REFUSED/.test(m.text())) seen.push(m.text());
+        // A refusal or a broken line the test provokes is logged by the browser as well.
+        if (m.type() === "error" && !/status of (401|403|404|409|422|429|500|503)|Failed to load resource: net::ERR_/.test(m.text())) seen.push(m.text());
       });
       await use(seen);
       expect(seen).toEqual([]);
@@ -78,4 +78,20 @@ export async function noBarriers(page: Page): Promise<void> {
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+}
+
+export async function join(owner: Page, gateway: Gateway, name: string): Promise<void> {
+  await owner.getByRole("link", { name: "Devices" }).click();
+  await owner.getByRole("button", { name: "Invite a device" }).click();
+  const dialog = owner.getByRole("dialog");
+  await dialog.getByLabel("Name of the device").fill(name);
+  await dialog.getByRole("button", { name: "Create the invitation" }).click();
+  const invite = (await dialog.getByRole("group", { name: "Invitation" }).textContent())!;
+  const { key } = await gateway.ask({ do: "key", id: name });
+  await dialog.getByLabel("The device's public key").fill(key!);
+  await dialog.getByRole("button", { name: "It matches, accept the device" }).click();
+  await expect(dialog.getByRole("heading", { name: "3. Confirm on the device" })).toBeVisible();
+  await gateway.ask({ do: "join", invite });
+  await expect(dialog.getByText(`“${name}” has joined`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
 }

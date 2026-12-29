@@ -30,7 +30,6 @@ const text = {
   revoked: ["Ανακλήθηκε {when}", "Revoked {when}"],
   expired: ["Η πρόσκληση έληξε", "The invitation expired"],
   ends: ["λήγει σε {time}", "ends in {time}"],
-  open: ["Στοιχεία της συσκευής {name}", "Details of {name}"],
   close: ["Κλείσιμο", "Close"],
   cancel: ["Άκυρο", "Cancel"],
   // Invitation
@@ -97,16 +96,19 @@ const text = {
 
 type Say = ReturnType<typeof useText<typeof text>>;
 
-function countdown(at: string, now: number): string {
-  const s = Math.max(0, Math.ceil((Date.parse(at) - now) / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+/** Empty when this computer's clock cannot be right. The gateway decides when it is over. */
+function countdown(at: string | null, now: number): string {
+  const s = at ? Math.ceil((Date.parse(at) - now) / 1000) : 0;
+  return s > 0 && s <= 330 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
 }
 
 function describe(d: Device, say: Say, f: ReturnType<typeof useFormat>, now: number): { tone: Tone; words: string } {
   switch (d.status) {
     case "invited":
-    case "pending":
-      return { tone: "wait", words: `${say(d.status)}${d.expiresAt ? `, ${say("ends", { time: countdown(d.expiresAt, now) })}` : ""}` };
+    case "pending": {
+      const time = countdown(d.expiresAt, now);
+      return { tone: "wait", words: `${say(d.status)}${time ? `, ${say("ends", { time })}` : ""}` };
+    }
     case "revoked":
       return { tone: "neutral", words: say("revoked", { when: d.endedAt ? f.away(d.endedAt, now) : "" }).trim() };
     case "expired":
@@ -130,7 +132,7 @@ function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: st
         const { tone, words } = describe(d, say, f, now);
         return (
           <li key={d.id}>
-            <button type="button" className="line" onClick={() => onOpen(d.id)} aria-label={`${say("open", { name: d.name })}. ${words}`}>
+            <button type="button" className="line" onClick={() => onOpen(d.id)}>
               <span className="line__text">
                 <strong>{d.name}</strong>
                 <span>{names.group(d.groupId)}</span>
@@ -216,7 +218,8 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   const invite = useMemo(() => (made ? readInvite(made.invite) : null), [made]);
   const device = made ? (data?.devices.find((d) => d.id === made.device.id) ?? made.device) : null;
   const status = device?.status;
-  const late = status === "expired" || Boolean(device?.expiresAt && (status === "invited" || status === "pending") && Date.parse(device.expiresAt) <= now);
+  const late = status === "expired";
+  const left = countdown(device?.expiresAt ?? null, now);
 
   const make = (event: FormEvent): void => {
     event.preventDefault();
@@ -233,6 +236,8 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   const takeBack = async (): Promise<void> => {
     const ok = await run("back", async () => {
       await live.client.write("DELETE", `/v1/enrollments/${made!.device.id}`);
+      // Nobody ever joined with it, so there is nothing to remember.
+      await live.client.write("DELETE", `/v1/devices/${made!.device.id}`);
       await live.refresh("devices", "status");
     });
     if (ok) onClose();
@@ -295,7 +300,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
                   { value: "other", label: say("other") },
                 ]}
               />
-              {device?.expiresAt ? <span className="cv-num cv-muted">{say("ends", { time: countdown(device.expiresAt, now) })}</span> : null}
+              {left ? <span className="cv-num cv-muted">{say("ends", { time: left })}</span> : null}
             </div>
             {status === "invited" ? (
               <>
