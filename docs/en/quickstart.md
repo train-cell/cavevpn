@@ -82,9 +82,9 @@ You need a Linux computer or a virtual machine at home that stays on: [home gate
 |---|---|
 | **VPN is off** | Traffic takes its usual way, and websites see your own address. |
 | **External exit active** | Tunnel, DNS and block were checked. Traffic goes out at the exit. |
-| **Limited protection** | It works, but one thing is not proven. The line under it says which. |
+| **Limited protection** | It works, but one thing is not proven, for example that nothing leaves beside the tunnel. The line under it says which. |
 | **Internet is cut for protection** | The tunnel is gone and nothing gets out beside it. Press **Try again** or **Disconnect**. |
-| **Protection not confirmed** | Nobody can prove right now that nothing leaves beside the tunnel. The line under it says what is wrong. |
+| **Protection not confirmed** | A check failed, so traffic may leave without protection. The line under it says what is wrong. |
 
 Green appears only while the proof is fresh. If the service stops answering, green goes away.
 
