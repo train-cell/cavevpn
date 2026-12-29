@@ -64,7 +64,7 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 	if l == "" {
 		return finding("fail", reasonGuardMissing)
 	}
-	if note := a.read(digestFile); note != "" && rulesDigest(l) != note {
+	if note := a.note(); note != "" && rulesDigest(l) != note {
 		return finding("fail", reasonGuardChanged)
 	}
 	// The rules can look right and still not be asked.
