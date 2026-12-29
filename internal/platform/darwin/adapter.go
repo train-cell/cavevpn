@@ -120,6 +120,7 @@ type Adapter struct {
 	stateMu  sync.Mutex
 	plan     *platform.Plan
 	drops    map[string]uint64 // counted before the last reload of the rules
+	noted    string            // the digest of the rules this run has loaded
 	expiry   *time.Timer
 	card     int
 	wanted   bool
@@ -184,10 +185,14 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 	tunnel, account := a.facts(ctx)
 	up := a.running() != nil
 	guarded := a.listing(ctx) != ""
+	hold := append(slices.Clone(tunnel), account...)
+	if len(tunnel) == 0 {
+		hold = append(hold, a.openLoopback(ctx)...)
+	}
 	return contracts.Capabilities{SchemaVersion: 1, Platform: "macos-" + arch(), Items: []contracts.CapabilitiesItemsItem{
 		a.capability("wireguard", tunnel, up, "tunnel"),
 		a.capability("firewall-guard", tunnel, guarded, "block"),
-		a.capability("hold-until-verified", append(slices.Clone(tunnel), account...), guarded, "block"),
+		a.capability("hold-until-verified", hold, guarded, "block"),
 		a.capability("strict-killswitch", append(slices.Clone(tunnel), missingBoot), false, ""),
 		a.capability("dns", tunnel, up, "dns"),
 		a.capability("local-filters", append(slices.Clone(tunnel), account...), a.dnsPresent(ctx), "dns"),
@@ -240,11 +245,19 @@ func (a *Adapter) check(ctx context.Context, p platform.Plan) error {
 		return missing(account...)
 	}
 	if p.Hold && local {
-		// PF does not look at loopback when the person's own rules skip it. Then
-		// nothing could keep applications away from the resolver.
-		if out, err := a.sys.run(ctx, "", pfctl, "-v", "-s", "Interfaces"); err != nil || skipsLoopback.MatchString(out) {
-			return missing("pf-on-loopback")
+		if miss := a.openLoopback(ctx); len(miss) > 0 {
+			return missing(miss...)
 		}
+	}
+	return nil
+}
+
+// openLoopback says what is missing when PF does not look at loopback, because
+// the person's own rules skip it. Then nothing could keep applications away from
+// the resolver of this Mac.
+func (a *Adapter) openLoopback(ctx context.Context) []string {
+	if out, err := a.sys.run(ctx, "", pfctl, "-v", "-s", "Interfaces"); err != nil || skipsLoopback.MatchString(out) {
+		return []string{"pf-on-loopback"}
 	}
 	return nil
 }
@@ -398,9 +411,7 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 		return errAnchor
 	}
 	res.Written = rulesDigest(listing)
-	if err := a.write(digestFile, res.Written); err != nil {
-		return err
-	}
+	a.setNote(res.Written)
 	a.remember(&p, now)
 	return rec.Observed(res)
 }
@@ -409,6 +420,28 @@ const (
 	digestFile = "guard"
 	tokenFile  = "pf-reference"
 )
+
+// setNote remembers which rules are loaded. The file is for the next run of the
+// agent. A full disk can keep it from being written, and that makes the rules no
+// less loaded. No file is better than one that calls them somebody else's.
+func (a *Adapter) setNote(digest string) {
+	a.stateMu.Lock()
+	a.noted = digest
+	a.stateMu.Unlock()
+	if a.write(digestFile, digest) != nil {
+		_ = a.erase(digestFile)
+	}
+}
+
+func (a *Adapter) note() string {
+	a.stateMu.Lock()
+	n := a.noted
+	a.stateMu.Unlock()
+	if n == "" {
+		n = a.read(digestFile)
+	}
+	return n
+}
 
 // enable turns PF on and keeps the reference, so that removal does not turn it
 // off for somebody else.
@@ -455,6 +488,9 @@ var errForeignRules = errors.New("another program put rules into our anchor")
 // reported.
 func (a *Adapter) clearGuard(ctx context.Context) error {
 	a.remember(nil, time.Now())
+	a.stateMu.Lock()
+	a.noted = ""
+	a.stateMu.Unlock()
 	foreign := foreignRules(a.listing(ctx))
 	var err error
 	if len(foreign) > 0 {
@@ -515,7 +551,7 @@ func (a *Adapter) repairGuard(ctx context.Context, force bool) (repaired bool) {
 	if p == nil {
 		return false
 	}
-	if l := a.listing(ctx); !force && l != "" && rulesDigest(l) == a.read(digestFile) {
+	if l := a.listing(ctx); !force && l != "" && rulesDigest(l) == a.note() {
 		return false
 	}
 	return a.setGuard(ctx, *p, noJournal{}) == nil
@@ -726,7 +762,7 @@ func (a *Adapter) inspect(ctx context.Context, r platform.Resource) string {
 		if l == "" {
 			return gone
 		}
-		now, note := rulesDigest(l), a.read(digestFile)
+		now, note := rulesDigest(l), a.note()
 		if len(foreignRules(l)) > 0 || now != note && now != r.Written && (note != "" || r.Written != "") {
 			return changed
 		}

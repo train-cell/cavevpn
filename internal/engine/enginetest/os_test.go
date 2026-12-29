@@ -350,7 +350,7 @@ func (o *fakeOS) Activate(ctx context.Context, p platform.Plan, rec platform.Rec
 
 func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verification, error) {
 	until, limited := ctx.Deadline()
-	brief := limited && time.Until(until) < time.Second // only the guard is looked at
+	brief := limited && time.Until(until) <= 3*time.Second // only the guard is looked at
 	err := o.step(ctx, "Verify")
 	v := o.verify(p)
 	for name, f := range map[string]platform.Finding{"block": v.Block, "tunnel": v.Tunnel, "route": v.Route, "system": v.DNS, "egressV4": v.EgressV4} {

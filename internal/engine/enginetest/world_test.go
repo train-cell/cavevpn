@@ -77,11 +77,14 @@ type world struct {
 	served  chan struct{}
 }
 
+// contract is read once. That takes longer than many a test.
+var contract = sync.OnceValues(schema.Load)
+
 // in runs a test inside a bubble with its own clock.
 func in(t *testing.T, f func(w *world)) {
 	t.Helper()
 	dir := t.TempDir()
-	reg, err := schema.Load()
+	reg, err := contract()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +230,9 @@ func (w *world) restart() { w.t.Helper(); w.stop(); w.start() }
 // everything else is gone.
 func (w *world) reboot() {
 	w.t.Helper()
-	w.stop()
+	if w.eng != nil {
+		w.stop()
+	}
 	w.os.set((*fakeOS).startAgain)
 	w.boot = "boot-2"
 	w.start()
@@ -274,6 +279,7 @@ type app struct {
 	c   *ipc.Client
 	mu  sync.Mutex
 	evs []contracts.StreamEvent
+	now string // the state it was told last, once it watches
 	key int
 	rev *int64 // instead of the current revision
 }
@@ -300,7 +306,14 @@ func (w *world) talk(c net.Conn) *app {
 				w.t.Errorf("event %d after %d", ev.Sequence, last)
 			}
 			last = ev.Sequence
+			var s contracts.Snapshot
+			if ev.Event == "connection.state" {
+				_ = json.Unmarshal(ev.Data, &s)
+			}
 			a.mu.Lock()
+			if s.State != "" {
+				a.now = say(s)
+			}
 			a.evs = append(a.evs, ev)
 			a.mu.Unlock()
 		}
@@ -387,9 +400,26 @@ func (a *app) snap() contracts.Snapshot {
 	return s
 }
 
+func orElse(s, other string) string {
+	if s == "" {
+		return other
+	}
+	return s
+}
+
+// told is the state the app shows, from the events it got.
+func (a *app) told() string { a.mu.Lock(); defer a.mu.Unlock(); return a.now }
+
 func (a *app) watch(visible bool) {
 	a.w.t.Helper()
-	a.ask("core.snapshot", map[string]any{"subscribe": true, "visible": visible})
+	f := a.send("core.snapshot", map[string]any{"subscribe": true, "visible": visible}, "", nil)
+	var s contracts.Snapshot
+	if err := json.Unmarshal(f.Result, &s); err != nil {
+		a.w.t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.now = orElse(a.now, say(s))
+	a.mu.Unlock()
 }
 
 func say(s contracts.Snapshot) string {

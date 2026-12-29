@@ -126,12 +126,23 @@ When no question gets an answer at all, only the 20 seconds decide. Until then t
 
 Whoever could give the right answer may be kept from giving it. A question that got a wrong answer therefore counts as answered wrongly until the right answer comes to the same question:
 
-- **The address of the exit.** A question belongs to one exit with its key, one expected address and one address family. The right IPv4 address says nothing about IPv6. The agent asks a second time before it stops a strict connection, and neither silence nor an interruption of the second question lets the connection go on. The answer is kept in the recovery journal as a digest, so it also counts after a restart of the service or of the computer.
+- **The address of the exit.** A question belongs to one exit with its key, one expected address and one address family. The right IPv4 address says nothing about IPv6. The agent asks a second time before it stops a strict connection, and neither silence nor an interruption of the second question lets the connection go on. The question is kept in the recovery journal as a digest, and beside it the wrong address, encrypted with a key from the database of the service. So it also counts after a restart of the service or of the computer, and the person can still see and accept it. It is an address of the exit, never one of the person, and it is removed when the right one comes. An answer that finds no room on the disk counts all the same, and is written with the next one.
 - **Names.** Where the computer sends its names and whether the answers are true are two questions. A wrong answer to one counts until the right one, for as long as the connection is up. A new connection is only opened with right answers anyway.
 
-Switching the address service off, or connecting with `allowUnverifiedExitIp`, does not clear a wrong address in a profile with strict protection or `blockWithoutExitIp`. There are two ways out: the right address, or `exits.confirmIp`, with which the person accepts the address that was seen. The agent then asks again at once.
+Switching the address service off, or connecting with `allowUnverifiedExitIp`, does not clear a wrong address in a profile with strict protection or `blockWithoutExitIp`. There are two ways out: the right address, or `exits.confirmIp`, with which the person accepts the address that was seen. That works after a restart too, and while the address service is off or silent. `health.run` with `revealExitIp` shows the address first. After either of them the agent asks again at once.
 
 On a system without `hold-until-verified` a question about the address would let applications out as well. After a wrong answer the agent starts no attempt there by itself, only when the person asks for one.
+
+### A strict profile that connects by itself
+
+With `autoConnect` nobody may be there who sees that it did not work. A strict profile therefore closes everything before its first attempt, and stays `BLOCKED` with the reason when it cannot connect: no network yet, a wrong address, keys that are locked, a setting that is missing. It tries again when the network changes, and also by itself after a while. Where even the guard cannot be set, the state is `ERROR`.
+
+- When a person asks for the connection and nothing was changed yet, a failure still ends with `OFF` and the reason. The same goes for a profile that is not strict.
+- `connection.disconnect` always opens the network again, and the profile stays off until the computer changes network. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
+
+### When the disk is full
+
+A guard that is on record already can be closed without another line in the journal. Disconnecting and recovery work, and that nothing is wanted any more is recorded by making the journal shorter, which needs no room. If not even that works, the network is open, but the operation ends with `error` and `STORAGE_FULL`: the next start would connect again.
 
 ### What each state promises
 

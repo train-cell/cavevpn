@@ -17,6 +17,7 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 - "Delete history" removes the file at once and leaves the switch as it is. SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
 - The first reading is taken as soon as a tunnel is up. What passes between the last reading and the end of a tunnel is not counted: up to 5 seconds with a window, up to 30 without.
 - A reading looks back at the time since the one before it, up to 30 seconds. After you turn history on or delete it, only the part from that moment on is stored.
+- When an exit was seen at a wrong address, that address is kept in the recovery journal until the right one is seen or you accept it. Otherwise a restart would open a connection that has to stay closed. It is the address of the exit and not yours. It is encrypted with a key from the database of the service, and only the service can read either file.
 - The list of administrative changes is separate. It belongs to the service and has its own switch.
 - When something goes wrong with a measurement, the value is missing. The connection does not notice.
 

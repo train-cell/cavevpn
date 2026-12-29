@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -605,6 +607,49 @@ func TestEveryFamilyNeedsItsOwnAnswer(t *testing.T) {
 		if took := time.Since(began); took > 20*time.Second {
 			t.Errorf("%s: waited %v for a silent server", name, took)
 		}
+	}
+}
+
+// When the person's own rules skip loopback, nothing can keep applications away
+// from the resolver of this Mac. Whoever plans a connection has to know that
+// before, and not when the guard is refused.
+func TestHoldNeedsLoopback(t *testing.T) {
+	for name, skip := range map[string]bool{"looked at": false, "skipped": true} {
+		m := newMac()
+		m.skipLo = skip
+		for _, c := range newAdapter(Options{StateDir: t.TempDir()}, m).Capabilities(context.Background()).Items {
+			if want := !skip || c.Name != "hold-until-verified" && c.Name != "strict-killswitch"; c.Name != "strict-killswitch" && c.Supported != want {
+				t.Errorf("loopback is %s: %s supported %v, missing %v", name, c.Name, c.Supported, c.Requirements)
+			}
+			if skip && c.Name == "hold-until-verified" && !slices.Equal(c.Requirements, []string{"pf-on-loopback"}) {
+				t.Errorf("missing %v", c.Requirements)
+			}
+		}
+	}
+}
+
+// A full disk keeps the note about the rules from being written. The rules are
+// loaded all the same, and a change by somebody else is still noticed.
+func TestGuardWithoutItsNote(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	m := newMac()
+	a := newAdapter(Options{StateDir: dir}, m)
+	if err := os.MkdirAll(filepath.Join(dir, digestFile, "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if a.write(digestFile, "x") == nil {
+		t.Fatal("the note can be written, so this proves nothing")
+	}
+	p := testPlan()
+	if err := a.Guard(ctx, p, nil); err != nil {
+		t.Fatalf("the rules are loaded, and it says %v", err)
+	}
+	if v, _ := a.Verify(ctx, p); v.Block.Status != "pass" {
+		t.Errorf("the block says %s %s", v.Block.Status, v.Block.ReasonCode)
+	}
+	m.anchor += "pass out quick all label \"" + labelPrefix + "other\"\n"
+	if v, _ := a.Verify(ctx, p); v.Block.ReasonCode != reasonGuardChanged {
+		t.Errorf("after a change by somebody else: %s %s", v.Block.Status, v.Block.ReasonCode)
 	}
 }
 

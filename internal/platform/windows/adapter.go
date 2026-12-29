@@ -151,6 +151,7 @@ type Adapter struct {
 	plan     *platform.Plan
 	old      []netip.AddrPort
 	expiry   *time.Timer
+	noted    string // the digest of the filters this run has set
 	checks   map[string]platform.Finding
 	instance string
 }
@@ -331,7 +332,7 @@ func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.
 		if err := a.sys.clearFilters(); err != nil {
 			return err
 		}
-		if err := local.RemoveFile(filepath.Join(a.dir, noteFile)); err != nil {
+		if err := a.dropNote(); err != nil {
 			return err
 		}
 		return errors.Join(rec.Released(resBoot), rec.Released(resGuard))
@@ -360,9 +361,7 @@ func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.
 		return errors.New("the filtering platform did not keep the filters")
 	}
 	guard.Written = digest(st.ids)
-	if err := local.WriteFile(filepath.Join(a.dir, noteFile), []byte(guard.Written)); err != nil {
-		return err
-	}
+	a.setNote(guard.Written)
 	a.remember(&p, old, now)
 	if p.Strict {
 		err = rec.Observed(boot)
@@ -427,9 +426,34 @@ func (a *Adapter) repairGuard(force bool) (repaired bool) {
 	return a.setGuard(*p, noJournal{}, old...) == nil
 }
 
+// setNote remembers which filters are set. The file is for the next run of the
+// service. A full disk can keep it from being written, and that makes the filters
+// no less set. No file is better than one that calls them somebody else's.
+func (a *Adapter) setNote(digest string) {
+	a.stateMu.Lock()
+	a.noted = digest
+	a.stateMu.Unlock()
+	if local.WriteFile(filepath.Join(a.dir, noteFile), []byte(digest)) != nil {
+		_ = local.RemoveFile(filepath.Join(a.dir, noteFile))
+	}
+}
+
 func (a *Adapter) note() string {
-	b, _ := os.ReadFile(filepath.Join(a.dir, noteFile))
-	return strings.TrimSpace(string(b))
+	a.stateMu.Lock()
+	n := a.noted
+	a.stateMu.Unlock()
+	if n == "" {
+		b, _ := os.ReadFile(filepath.Join(a.dir, noteFile))
+		n = strings.TrimSpace(string(b))
+	}
+	return n
+}
+
+func (a *Adapter) dropNote() error {
+	a.stateMu.Lock()
+	a.noted = ""
+	a.stateMu.Unlock()
+	return local.RemoveFile(filepath.Join(a.dir, noteFile))
 }
 
 func (a *Adapter) running() wire {
@@ -684,7 +708,7 @@ func (a *Adapter) undo(id string) error {
 	if err := a.sys.clearFilters(); err != nil {
 		return err
 	}
-	return local.RemoveFile(filepath.Join(a.dir, noteFile))
+	return a.dropNote()
 }
 
 // RemoveOwned removes everything that carries our mark, with or without a

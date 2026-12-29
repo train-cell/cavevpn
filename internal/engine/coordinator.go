@@ -19,8 +19,9 @@ import (
 const (
 	attemptLimit = 30 * time.Second
 	tunnelLimit  = 15 * time.Second
-	secondLook   = time.Second // before one failed check counts
-	blockLimit   = 250 * time.Millisecond
+	secondLook   = time.Second            // before one failed check counts
+	countLimit   = 250 * time.Millisecond // to read the counters of the tunnel
+	guardLimit   = 3 * time.Second        // to look at the guard; a Mac starts ten programs for that
 )
 
 // coordinator is what the one goroutine that changes the system knows. Nobody
@@ -60,6 +61,7 @@ type coordinator struct {
 	addressFail int
 	owed        bool          // the address is to be asked for, and no check has got that far
 	names       names         // what was wrong about them, until the right answer comes
+	rule        string        // the strict profile that is to connect by itself, and could not even begin
 	asked       bool          // a person asked for this attempt
 	nextSpent   time.Duration // when to note again how much of the exceptions is used up
 	portal      bool          // the network had a sign-in page
@@ -650,8 +652,11 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 			c.back = c.cur
 		}
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
-		c.asked, c.owed, c.names = asked, false, names{}
+		c.asked, c.owed, c.names, c.rule = asked, false, names{}, ""
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
+		if !asked && t.strict() {
+			e.byItself(op, t)
+		}
 		e.try()
 	}
 }
@@ -867,14 +872,16 @@ func (e *Engine) release(why *failure) bool {
 		e.stuck(f)
 		return false
 	}
-	if !ok {
-		e.forget()
+	if ok = ok || e.forget(); !ok {
+		// Nothing is stopped any more, but the next start would do what was wanted
+		// before. Nobody may read that all is over.
+		why = &failure{reason: "STORAGE_FULL"}
 	}
 	e.settle()
-	c.cur, c.back, c.last, c.guard, c.shut, c.theirs, c.quietSince, c.names = nil, nil, nil, nil, false, false, 0, names{}
+	c.cur, c.back, c.last, c.guard, c.shut, c.theirs, c.quietSince, c.names, c.rule = nil, nil, nil, nil, false, false, 0, names{}, ""
 	e.stopResolver()
 	e.idle(why)
-	return true
+	return ok
 }
 
 // stopResolver also gives back a port that was only reserved.
@@ -917,7 +924,7 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 
 // stuck shows that the system could not be put back.
 func (e *Engine) stuck(f *failure) {
-	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.shut, e.co.theirs = nil, nil, nil, nil, nil, false, false
+	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.shut, e.co.theirs, e.co.rule = nil, nil, nil, nil, nil, false, false, ""
 	e.update(func(m *model) {
 		m.clear()
 		m.f.phase, m.f.reason = phaseFailed, f.reason
