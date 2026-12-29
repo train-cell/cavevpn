@@ -489,6 +489,9 @@ func (e *Engine) couldTry(ctx context.Context, t target) bool {
 	if e.reason() == "STORAGE_FULL" && !e.jn().HasRoom() {
 		return false
 	}
+	// Nobody looks after the guard while this waits for a system without a word.
+	ctx, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
 	links, f := e.links(ctx, t)
 	if f != nil || e.barred(links[0]) != nil {
 		return false

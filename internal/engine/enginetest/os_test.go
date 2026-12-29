@@ -279,8 +279,10 @@ func (o *fakeOS) put(ctx context.Context, step, id string, rec platform.Recorder
 
 // cannotPromise is certain that the next start would not be closed. A system that
 // has not answered may be able to. The caller holds mu.
-func (o *fakeOS) cannotPromise() bool {
-	it := o.caps["strict-killswitch"]
+func (o *fakeOS) cannotPromise() bool { return o.cannot("strict-killswitch") }
+
+func (o *fakeOS) cannot(name string) bool {
+	it := o.caps[name]
 	return !it.Supported && (it.ReasonCode == nil || *it.ReasonCode != "SYSTEM_SILENT")
 }
 
@@ -310,7 +312,7 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	o.mu.Lock()
 	o.plans[step] = p
-	if p.Strict && o.cannotPromise() || p.Hold && !o.caps["hold-until-verified"].Supported {
+	if p.Strict && o.cannotPromise() || p.Hold && o.cannot("hold-until-verified") {
 		o.mu.Unlock()
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED"}
 	}

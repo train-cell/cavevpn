@@ -71,7 +71,12 @@ func (e *Engine) recover() {
 	// Somebody wanted it, and nobody ended it since. A manual connection ends when
 	// the computer starts again, and filters without a VPN never closed anything.
 	kept := want.Strict || want.Boot == e.o.Boot && want.Mode != ModeFilters
-	secure := func() { e.secure(t, gone) }
+	secure := func() {
+		e.secure(t, gone)
+		if err != nil && kept && c.guard == nil {
+			e.close(t, nil) // nobody could see whether one is there
+		}
+	}
 	if !known && kept {
 		// The guard needs no profile and no exit.
 		t.profile.RoutingMode, t.profile.FailureMode = ModeDirect, "strict"
@@ -230,21 +235,21 @@ func (e *Engine) close(t target, was *link) {
 
 // closeAll sets a guard that needs to know nothing about the exit. Even the
 // tunnel is closed until an attempt has got further. Only a strict profile asks
-// to stay closed over a start of the computer, and not every system can do that.
-// While it is not known whether this one can, the promise is not taken back: a
-// strict profile that asks for less would open the next start. Only when it is
-// certain that nothing would keep the promise is there none to lose. Then
-// everything is closed for now, and the attempt says what is missing.
+// to stay closed over a start of the computer. That promise is not taken back
+// while it is not known whether this system can keep it, because a strict profile
+// that asks for less would open the next start.
+//
+// The system is not asked beforehand, as it may not answer. Only when it is
+// certain that it cannot do one of the two, the other one has to close
+// everything for now, and the attempt says what is missing.
 func (e *Engine) closeAll(t target) *failure {
-	c := &e.co
-	ctx, cancel := context.WithTimeout(e.ctx, secureLimit)
-	hold := !t.strict() && e.can(ctx, "hold-until-verified")
-	cancel()
-	c.last = &link{target: t, plan: platform.Plan{Strict: !hold, Hold: hold, LAN: e.lan(t)}}
-	f := e.fasten(c.last.plan)
-	if t.strict() && f != nil && f.reason == "PROFILE_UNSUPPORTED" {
-		c.last = &link{target: t, plan: platform.Plan{Hold: true, LAN: e.lan(t)}}
-		f = e.fasten(c.last.plan)
+	set := func(strict bool) *failure {
+		e.co.last = &link{target: t, plan: platform.Plan{Strict: strict, Hold: !strict, LAN: e.lan(t)}}
+		return e.fasten(e.co.last.plan)
+	}
+	f := set(t.strict())
+	if f != nil && f.reason == "PROFILE_UNSUPPORTED" {
+		f = set(!t.strict())
 	}
 	return f
 }

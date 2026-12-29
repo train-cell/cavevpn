@@ -2,11 +2,13 @@ package enginetest
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/engine"
 )
 
 // quiet is a system whose services do not answer within the time, for example
@@ -194,6 +196,81 @@ func TestTheNextStartStaysClosed(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// The service starts again beside a system that says nothing, and the guard of a
+// manual connection is gone. Whatever else is missing, everything is closed, and
+// nothing is promised for the next start of the computer.
+func TestManualConnectionOnASystemWithoutAWord(t *testing.T) {
+	silent := "SYSTEM_SILENT"
+	for name, c := range map[string]struct {
+		spoil func(w *world)
+		runs  bool // the tunnel may go on, with its guard
+		lost  bool
+	}{
+		"the settings are damaged": {func(w *world) {
+			_ = os.Remove(w.file(engine.DatabaseFile + "-wal"))
+			if err := os.WriteFile(w.file(engine.DatabaseFile), []byte("not a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false, true},
+		"the keys are locked": {func(w *world) {
+			w.secrets.mu.Lock()
+			w.secrets.state = "locked"
+			w.secrets.mu.Unlock()
+		}, false, false},
+		"nothing else": {func(*world) {}, true, false},
+	} {
+		for _, hold := range []string{"", "nobody knows", "no"} {
+			t.Run(name+", hold "+hold, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(nil)
+					a.wantOp(a.connect("p1"), "ok", "")
+					w.stop()
+					w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+					w.quiet(true)
+					w.os.hook(func(ctx context.Context, step string) error {
+						if step == "Capabilities" || step == "Inspect" || step == "Prepare" {
+							<-ctx.Done()
+						}
+						return ctx.Err()
+					})
+					switch hold {
+					case "nobody knows":
+						w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified", ReasonCode: &silent}
+					case "no":
+						w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified"}
+					}
+					c.spoil(w)
+					w.start()
+					time.Sleep(12 * time.Second)
+					a = w.app(ann)
+					for _, wait := range []time.Duration{0, time.Hour} {
+						time.Sleep(wait)
+						now, s := w.os.now(), a.snap()
+						if runs := now == "tunnel "+athens; now != "closed" && !(runs && c.runs) || now == "closed" && s.State != "BLOCKED" && !(wait == 0 && s.State == "RECOVERING") {
+							t.Errorf("after %v applications reach %q, and it says %s", wait, now, say(s))
+						}
+					}
+					if w.os.has("boot") != (hold == "no" && w.os.now() == "closed") {
+						t.Errorf("the next start of the computer is closed: %v", w.os.has("boot"))
+					}
+					w.quiet(false)
+					w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified", Supported: true}
+					w.secrets.mu.Lock()
+					w.secrets.state = "ready"
+					w.secrets.mu.Unlock()
+					if !c.lost {
+						a.within(3*time.Minute, "EXIT_ACTIVE")
+					}
+					a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+					if a.until("OFF"); w.os.now() != "open" || w.os.has("boot") {
+						t.Errorf("after disconnecting applications reach %q, and the next start is closed: %v", w.os.now(), w.os.has("boot"))
+					}
+				})
+			})
+		}
 	}
 }
 
