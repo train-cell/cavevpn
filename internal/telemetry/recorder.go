@@ -72,12 +72,12 @@ type meter struct {
 }
 
 // advance returns the growth since the last reading, or false when there is
-// nothing to compare with: the first reading, a missing one, a reset, or a
-// span nobody measured.
+// nothing to compare with: the first reading or a reset. After readings that
+// failed the growth covers their time as well, so nothing is missing from a
+// total.
 func (m *meter) advance(v *uint64, session string, now moment) (float64, time.Duration, bool) {
 	old := *m
 	if v == nil {
-		m.known = false
 		return 0, 0, false
 	}
 	*m = meter{*v, now, session, true}
@@ -107,9 +107,13 @@ type recorder struct {
 	recent   []Event // the last minutes, for a report the person asks for
 
 	rx, tx, queries, blocked, drops, cpu meter
-	steady                               bool
-	due                                  map[*Metric]time.Duration
-	lastSample                           time.Time
+	// began is what the engine read when the present tunnel came into use.
+	began *agentapi.Counters
+	// steady is false when nobody looked for a while, or the clocks disagree.
+	// Then a state cannot be claimed for the time since the last reading.
+	steady     bool
+	due        map[*Metric]time.Duration
+	lastSample time.Time
 }
 
 type session struct {
@@ -479,6 +483,21 @@ func (r *recorder) reads(m *Metric, there bool, now moment, watched bool, of ...
 	return false
 }
 
+// begin lets a tunnel that is new here count from where the engine began, however
+// late the first reading comes.
+func (r *recorder) begin(session string, now moment) {
+	b := r.began
+	if b == nil || b.SessionID != session || b.At > now.mono {
+		return
+	}
+	at := moment{b.At, now.wall.Add(b.At - now.mono)}
+	for m, v := range map[*meter]*uint64{&r.rx: b.RxBytes, &r.tx: b.TxBytes, &r.queries: b.DNSQueries, &r.blocked: b.DNSBlocked, &r.drops: b.FirewallDrops} {
+		if v != nil && (!m.known || m.session != session) {
+			*m = meter{*v, at, session, true}
+		}
+	}
+}
+
 // sample takes one reading. A missing reading is passed as nil.
 func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Duration, now moment, watched bool) {
 	x := r.step(now)
@@ -486,19 +505,22 @@ func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Durat
 		return
 	}
 	s := r.session
-	if c == nil || !r.steady {
-		// Nobody knows what happened since, so every counter starts over.
-		r.forget()
-		r.steady = true
-	}
 	if c == nil {
+		r.steady = false
 		s.age = nil
 		return
 	}
+	steady := r.steady
+	r.steady = true
 	r.lastSample = now.wall
 	session := c.SessionID
+	r.begin(session, now)
 	rx, span, rxOK := r.rx.advance(c.RxBytes, session, now)
 	tx, _, txOK := r.tx.advance(c.TxBytes, session, now)
+	sure := span // for how long a state is known
+	if !steady {
+		sure = 0
+	}
 	if s.class == "vpn" {
 		if rxOK {
 			r.add(s.leg.rx, x, span, rx)
@@ -513,7 +535,7 @@ func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Durat
 			if *c.InterfaceUp {
 				up = 1
 			}
-			r.add(s.leg.up, x, span, up)
+			r.add(s.leg.up, x, sure, up)
 		}
 		s.age = nil
 		if c.HandshakeAge != nil && *c.HandshakeAge >= 0 {
@@ -524,12 +546,12 @@ func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Durat
 			}
 		}
 	}
-	r.protection(x, span, now)
-	if span > 0 {
+	r.protection(x, sure, now)
+	if sure > 0 {
 		// Nothing happened is also a result, and different from not looking.
 		for i := range Catalog {
 			if m := Catalog[i].Metric; m.Every == 0 && m.Kind == Total && s.class == "vpn" {
-				r.add(i, x, span, 0)
+				r.add(i, x, sure, 0)
 			}
 		}
 	}

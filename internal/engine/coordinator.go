@@ -297,6 +297,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	}
 
 	e.stage(op, "COMMITTING")
+	e.countFrom(ctx)
 	if l.hold {
 		// From here on applications may use the tunnel. A newer request ends ctx,
 		// and then this call is not made any more. The call may also work although
