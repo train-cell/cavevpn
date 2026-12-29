@@ -421,8 +421,9 @@ func ask(ctx context.Context, at netip.AddrPort, name string) (r dns.Reply, err 
 	return r, err
 }
 
-// randomName does not exist, so the answer is a signed "no" from the root and
-// cannot come from a cache.
+// randomName does not exist, so the answer is a signed "no" from the root. No
+// cache has it: nobody asked for this name before, and the configuration forbids
+// Unbound to conclude it from what it knows about other names.
 func randomName() string {
 	b := make([]byte, 12)
 	for i := range b {

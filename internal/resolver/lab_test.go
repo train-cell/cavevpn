@@ -480,6 +480,42 @@ func TestDeadProcessesComeBack(t *testing.T) {
 	}
 }
 
+// A signed "no" from the root covers every name between two endings. Unbound
+// answers from it without asking anybody, unless that is turned off, and then a
+// check would pass long after the provider is gone.
+func TestCheckIsNeverAnsweredFromTheCache(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, nil)
+	ctx := short(t, time.Minute)
+	if err := s.SetRules(ctx, map[string]*dns.Index{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx, p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		if err := s.Check(ctx); err != nil {
+			t.Fatalf("with a working provider: %v", err)
+		}
+	}
+	p.kill()
+	time.Sleep(200 * time.Millisecond)
+	const tries = 40
+	errs := make(chan error, tries)
+	for range tries {
+		go func() { errs <- s.Check(short(t, 2*time.Second)) }()
+	}
+	passed := 0
+	for range tries {
+		if <-errs == nil {
+			passed++
+		}
+	}
+	if passed > 0 {
+		t.Errorf("without a provider %d of %d checks still say that names resolve", passed, tries)
+	}
+}
+
 // Two providers never share a cache, and names keep resolving while one
 // replaces the other.
 func TestSwitchHasNoGapAndNoSharedCache(t *testing.T) {
