@@ -195,7 +195,11 @@ func TestAcceptedAddressOpensAgain(t *testing.T) {
 				}
 				a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
 				w.says("", errSilent)
+				tried := w.os.count("Activate")
 				time.Sleep(10 * time.Minute) // what was seen is not forgotten in the meantime
+				if n := w.os.count("Activate") - tried; n > 0 {
+					t.Errorf("%d attempts that could only end the same way", n)
+				}
 				w.says("198.51.100.99", nil)
 				a.ask("exits.confirmIp", set{"exitId": x})
 				a.within(5*time.Second, "EXIT_ACTIVE")
