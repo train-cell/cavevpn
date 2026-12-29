@@ -213,7 +213,11 @@ func (e *Engine) connectionSwitch(c *call) (*change, *agentapi.Error) {
 	}
 	e.mu.Lock()
 	id := orElse(val(req.ProfileID), orElse(e.m.activeProfile, e.m.requestedProfile))
+	starting := e.m.f.phase == phaseRecovering
 	e.mu.Unlock()
+	if id == "" && starting { // nobody knows yet whether there is a connection
+		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
+	}
 	if id == "" {
 		return nil, because("CONFLICT", "NOT_CONNECTED")
 	}
