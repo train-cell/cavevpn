@@ -165,12 +165,15 @@ function PathForm({ profile, exits, filters, onClose }: { profile: Profile | nul
   const names = useNames();
   const [kind, setKind] = useState<Kind>(profile?.mode === "GATEWAY_EXIT" ? "exit" : profile?.mode === "DNS_ONLY" ? "dns" : "home");
   const [name, setName] = useState(profile ? names.profile(profile.id) : "");
-  const [exitId, setExit] = useState(profile?.exitId ?? exits[0]?.id ?? "");
+  const [picked, setExit] = useState(profile?.exitId ?? "");
   const [chosen, setChosen] = useState<readonly Filter[]>(profile?.filters ?? ["malware"]);
   const [combined, setCombined] = useState(profile?.combined ?? false);
   const ready = (f: Filter): boolean => filters?.filters.find((x) => x.category === f)?.state === "ready";
   const every = FILTERS.every(ready);
   const full = kind === "exit" && combined;
+  // The exits may arrive, or one may go, while the form is open. What the list
+  // shows as chosen has to be what is sent.
+  const exitId = exits.length === 0 || exits.some((e) => e.id === picked) ? picked : exits[0]!.id;
 
   const choose = (next: Kind): void => {
     setKind(next);
