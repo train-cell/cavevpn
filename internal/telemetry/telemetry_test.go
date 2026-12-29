@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -807,7 +808,7 @@ func TestHistorySurvivesARestartAndExpires(t *testing.T) {
 		if p := day.Latency; !p.Enough || p.SampleCount != 30 || math.Abs(*p.P50Ms-40) > 5 {
 			t.Fatalf("latency after a restart: %+v", p)
 		}
-		if info, err := os.Stat(filepath.Join(l.folder, historyFile)); err != nil || info.Mode().Perm() != 0o600 {
+		if info, err := os.Stat(filepath.Join(l.folder, historyFile)); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Fatalf("the file is open to others: %v %v", info, err)
 		}
 		l.enter(m, state("OFF", "OFF"))
@@ -1220,8 +1221,8 @@ func TestALongSessionStaysSmallAndKeepsItsTotal(t *testing.T) {
 }
 
 func TestAFullDiskCostsNothingButTime(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root may write anywhere")
+	if os.Getuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root may write anywhere, and so may everybody in a read-only folder of Windows")
 	}
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
