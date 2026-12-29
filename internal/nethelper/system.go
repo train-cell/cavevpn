@@ -70,6 +70,7 @@ type System interface {
 type Machine struct {
 	OnLink            []netip.Prefix // public ranges of the local network
 	OnlyOwnForwarding bool           // nothing was forwarded before the gateway
+	SettingsLost      bool           // somebody turned off a kernel setting the gateway needs
 }
 
 // Clock is injectable, so tests do not wait for real minutes.

@@ -2,6 +2,7 @@ package netstate
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -186,6 +187,27 @@ func TestWireGuardPortFacesTheRightWay(t *testing.T) {
 	in := chain(t, v.Main(), "reach_machine")
 	if !strings.Contains(in, "tcp dport 22 accept") || !strings.Contains(in, "policy drop") || strings.Contains(in, "dport 53 accept") {
 		t.Errorf("exit:\n%s", in)
+	}
+}
+
+// After encryption a packet still belongs to the program that wrote the inner
+// one. An answer of the daemon or a resolver leaves as such a packet, so the
+// limits on those programs must not see it.
+func TestEncryptedAnswersMayLeave(t *testing.T) {
+	v := testView()
+	out := chain(t, v.Main(), "own_programs")
+	pass, limit := strings.Index(out, fmt.Sprintf("udp sport %d accept", v.Host.ListenPort)), strings.Index(out, "skuid")
+	if pass < 0 || limit < 0 || pass > limit {
+		t.Errorf("order of the output rules:\n%s", out)
+	}
+}
+
+// Many systems check the way back of every packet. An answer has to carry the
+// profile of its device before that check, or the kernel drops it.
+func TestAnswersCarryTheirProfileBeforeRouting(t *testing.T) {
+	in := chain(t, testView().Main(), "mark_in")
+	if !strings.Contains(in, "hook prerouting") || strings.Count(in, "ct direction reply meta mark set ct original") != 2 {
+		t.Errorf("marking of answers:\n%s", in)
 	}
 }
 

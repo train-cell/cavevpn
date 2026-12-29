@@ -449,6 +449,21 @@ func TestForeignEditIsUndoneButNotForever(t *testing.T) {
 	}
 }
 
+func TestLostSettingsReturnWithoutInterruption(t *testing.T) {
+	r := fresh(t)
+	r.keepSettings(bg)
+	r.m.mu.Lock()
+	r.m.steps, r.m.reset = nil, true
+	r.m.mu.Unlock()
+	r.keepSettings(bg)
+	r.keepSettings(bg)
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if !slices.Equal(r.m.steps, []string{"base"}) || r.m.reset {
+		t.Errorf("steps %v, still lost: %v", r.m.steps, r.m.reset)
+	}
+}
+
 func TestBrokenStartStaysClosedAndRecovers(t *testing.T) {
 	m := newMachine()
 	m.failAt["paths"] = errBoom

@@ -28,6 +28,7 @@ type machine struct {
 	health  func(p netstate.Profile) Health
 	onStep  func(name string)
 	broken  bool // somebody else changed the rules
+	reset   bool // somebody else changed the settings
 	exits   map[string]string
 	outside func() (ExitIP, error)
 	changes chan string
@@ -72,7 +73,13 @@ func (m *machine) path(id string) string {
 }
 
 func (m *machine) Check(context.Context, netstate.View) error { return m.step("check") }
-func (m *machine) Base(context.Context, netstate.View) error  { return m.step("base") }
+func (m *machine) Base(context.Context, netstate.View) error {
+	err := m.step("base")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reset = m.reset && err != nil
+	return err
+}
 func (m *machine) Rules(_ context.Context, v netstate.View) error {
 	if err := m.step("rules"); err != nil {
 		return err
@@ -176,8 +183,12 @@ func (m *machine) StoreExitKey(id string, _, _ []byte) (string, error) {
 }
 func (m *machine) DropExitKey(id string) error                         { delete(m.exits, id); return nil }
 func (m *machine) WriteFilter(context.Context, string, []string) error { return m.step("filter") }
-func (m *machine) Machine() (Machine, error)                           { return Machine{}, nil }
-func (m *machine) Changes(context.Context) (<-chan string, error)      { return m.changes, nil }
+func (m *machine) Machine() (Machine, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return Machine{SettingsLost: m.reset}, nil
+}
+func (m *machine) Changes(context.Context) (<-chan string, error) { return m.changes, nil }
 func (m *machine) Intact(context.Context, netstate.View) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
