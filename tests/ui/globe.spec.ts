@@ -338,6 +338,8 @@ test("fifty openings of the map use one graphics context and leave nothing behin
   expect(await contexts(cave.page)).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
 });
 
+const WINDOW = { width: 1440, height: 1000 };
+
 /**
  * Moves the window to a screen with another density. The size in pixels of the
  * page stays, and in WebKit then neither "resize" nor a ResizeObserver says
@@ -349,7 +351,14 @@ async function screens(page: Page, browserName: string): Promise<{ ratios: numbe
   if (browserName === "chromium") {
     const cdp = await page.context().newCDPSession(page);
     const { windowId } = await cdp.send("Browser.getWindowForTarget");
-    return { ratios: [2, 1, 2, 1], move: (ratio) => cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: ratio === 1 ? 20 : 1620, top: 20 } }).then(() => undefined) };
+    return {
+      ratios: [2, 1, 2, 1],
+      async move(ratio) {
+        await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: ratio === 1 ? 20 : 1620, top: 20 } });
+        // Linux keeps the real pixels, which halves the window. The list would go into its drawer.
+        await cdp.send("Browser.setWindowBounds", { windowId, bounds: WINDOW });
+      },
+    };
   }
   return {
     ratios: [1.5, 2, 1, 1.5],
@@ -361,7 +370,7 @@ test("a screen with another density gets a sharp map, the same choice and no sec
   const chromium = browserName === "chromium";
   const browser = await playwright[browserName].launch({
     ...launchOptions,
-    ...(chromium ? { channel: "chromium", args: [...(launchOptions.args ?? []), "--window-size=1440,1000", "--screen-info={1600x1200}{1600x1200 devicePixelRatio=2}"] } : {}),
+    ...(chromium ? { channel: "chromium", args: [...(launchOptions.args ?? []), `--window-size=${WINDOW.width},${WINDOW.height}`, "--screen-info={1600x1200}{3200x2400 devicePixelRatio=2}"] } : {}),
   });
   try {
     // An invented density would hide the one of the screen.
