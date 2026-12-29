@@ -337,7 +337,10 @@ class Capture:
         time.sleep(0.3)
         self.m.run(f"pkill -INT -f {self.file}", check=False)
         self.p.wait(timeout=20)
-        return [x for x in self.m.run(f"tcpdump -nn -r {self.file} 2>/dev/null | head -{show}", check=False).splitlines() if x]
+        # A recording that cannot be read is no proof that nothing was there, and
+        # an error message is no packet.
+        text = self.m.run(f"tcpdump -nn -r {self.file} > {self.file}.txt 2> {self.file}.err || {{ cat {self.file}.err; exit 1; }}; head -{show} {self.file}.txt")
+        return [x for x in text.splitlines() if x]
 
 
 class Panel:

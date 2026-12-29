@@ -74,6 +74,11 @@ class Numbers(unittest.TestCase):
             self.assertEqual([(x["reason"], x["seconds"], x["during"]) for x in r["stalls"]], [(reason, 10.0, ["loss"])])
             self.assertEqual(r["slow_because"], {reason: 1})
         self.assertEqual(player.judge(*made_up({}, False), [], "home network")["stalls"][0]["reason"], "home network")
+        # An exit that ignores pings is not to blame for everything.
+        for far, reason in ((True, "slow segment"), (False, "line or tunnel")):
+            video, probes = made_up({}, True, far)
+            probes["near"] = [[t, None] for t, _ in probes["near"]]
+            self.assertEqual(player.judge(video, probes, [])["stalls"][0]["reason"], reason)
 
     def test_growing_memory_is_seen(self) -> None:
         def samples(step: float) -> list[dict]:
