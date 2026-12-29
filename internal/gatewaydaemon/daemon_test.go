@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -232,12 +233,12 @@ func (s *screen) do(method, path string, body any, head ...string) answer {
 	if err != nil {
 		s.g.t.Fatal(err)
 	}
+	q.Header.Set("X-CSRF-Token", s.csrf)
 	if method != http.MethodGet {
 		if s.base == s.g.base {
 			q.Header.Set("Origin", s.base)
 		}
 		q.Header.Set("Content-Type", "application/json")
-		q.Header.Set("X-CSRF-Token", s.csrf)
 		s.n++
 		q.Header.Set("Idempotency-Key", fmt.Sprintf("test-%p-%d", s, s.n))
 	}
@@ -383,6 +384,52 @@ func TestEverythingNeedsASession(t *testing.T) {
 	}
 }
 
+// A browser sends a cookie to every port of localhost, so another program on
+// the computer of the owner can get hold of it. It has to be worth nothing
+// without the request token, which only the answer to a password carries.
+func TestTheCookieAloneIsWorthNothing(t *testing.T) {
+	g := start(t)
+	s := g.owner()
+	stolen := ""
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { stolen = r.Header.Get("Cookie") }))
+	defer other.Close()
+	q, _ := http.NewRequest("GET", strings.Replace(other.URL, "127.0.0.1", "localhost", 1)+"/v1/x", nil)
+	if res, err := s.c.Do(q); err != nil { // the owner's browser opens a page of another port
+		t.Fatal(err)
+	} else {
+		res.Body.Close()
+	}
+	if !strings.Contains(stolen, "cavevpn-session=") {
+		t.Fatalf("the other port got %q, so this test shows nothing", stolen)
+	}
+
+	specOnce.Do(loadSpec)
+	open := []string{"/v1/identity", "/v1/setup", "/v1/recovery"}
+	thief, tried := g.screen(), 0
+	for _, op := range spec {
+		if slices.Contains(open, op.path) || op.method+op.path == "POST/v1/session" || strings.HasPrefix(op.path, "/v1/self") || strings.HasPrefix(op.path, "/v1/console") {
+			continue
+		}
+		tried++
+		for _, token := range []string{"", stolen, strings.TrimPrefix(stolen, "cavevpn-session=")} {
+			thief.do(op.method, strings.ReplaceAll(op.path, "{id}", "x-1"), nil, "Cookie", stolen, "X-CSRF-Token", token).is(403, "request-token")
+		}
+	}
+	if tried < 30 {
+		t.Errorf("only %d routes were tried", tried)
+	}
+	// Not even the owner's own page is told the second secret again.
+	if a := s.do("GET", "/v1/session", nil).is(200, ""); bytes.Contains(a.body, []byte("csrfToken")) || bytes.Contains(a.body, []byte(s.csrf)) {
+		t.Errorf("%s", a.body)
+	}
+	// What was refused keeps nobody signed in.
+	for range 4 {
+		g.clock.skip(4 * time.Minute)
+		thief.do("GET", "/v1/status", nil, "Cookie", stolen)
+	}
+	s.do("GET", "/v1/status", nil).is(401, "sign-in")
+}
+
 func TestOtherWebsitesAndNamesAreRefused(t *testing.T) {
 	g := start(t)
 	s := g.owner()
@@ -441,6 +488,27 @@ func TestPreviewSurvivesGivingThePasswordAgain(t *testing.T) {
 	s.do("POST", "/v1/changes/"+id+"/apply", nil).is(403, "password-again")
 	s.session(s.do("POST", "/v1/session/password", map[string]string{"password": password}))
 	s.do("POST", "/v1/changes/"+id+"/apply", nil).is(200, "")
+}
+
+func TestGuessesAtTheSameMomentCountOneByOne(t *testing.T) {
+	g := start(t)
+	g.owner()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	got := map[int]int{}
+	for range 30 {
+		s := g.screen()
+		wg.Go(func() {
+			a := s.do("POST", "/v1/session", map[string]string{"password": "not the password"})
+			mu.Lock()
+			defer mu.Unlock()
+			got[a.status]++
+		})
+	}
+	wg.Wait()
+	if got[403] < 1 || got[403] > 5 || got[403]+got[429] != 30 {
+		t.Fatalf("answers to 30 guesses at once: %v", got)
+	}
 }
 
 func TestGuessingGetsSlow(t *testing.T) {
@@ -663,7 +731,9 @@ func TestExplainFollowsTheOrderOfTheResolver(t *testing.T) {
 func TestStreamBelongsToTheSignIn(t *testing.T) {
 	g := start(t)
 	s := g.owner()
-	res, err := s.c.Get(g.base + "/v1/events")
+	q, _ := http.NewRequest("GET", g.base+"/v1/events", nil)
+	q.Header.Set("X-CSRF-Token", s.csrf)
+	res, err := s.c.Do(q)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,6 +784,7 @@ func TestEventsContinueWhereTheyStopped(t *testing.T) {
 	s := g.owner()
 	open := func(last string) (*bufio.Reader, func()) {
 		q, _ := http.NewRequest("GET", g.base+"/v1/events", nil)
+		q.Header.Set("X-CSRF-Token", s.csrf)
 		if last != "" {
 			q.Header.Set("Last-Event-ID", last)
 		}
@@ -798,6 +869,69 @@ func TestBackupComesBackWithoutSecrets(t *testing.T) {
 	}
 	s.do("GET", "/v1/status", nil).is(401, "sign-in")
 	c.do("POST", "/v1/changes/"+r.Preview.ChangeID+"/apply", nil).is(200, "")
+}
+
+// The hash of a backup shows damage and no forgery. Whoever can write to the
+// file can add a device, so one that the gateway does not know is named and
+// gets in only when the owner says so.
+func TestBackupNamesDevicesNobodyKnows(t *testing.T) {
+	g := start(t)
+	s := g.owner()
+	mine, _ := s.join("Laptop", nettest.Key(10))
+	b, err := gatewaystore.DecodeBackup(s.do("POST", "/v1/backups", nil).is(200, "").body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := func(id string, key byte) string {
+		x, d := b, b.Devices[0]
+		d.ID, d.PublicKey, d.AddressIndex = id, nettest.Key(key), d.AddressIndex+1 // the name stays the same
+		x.Devices = append(slices.Clone(b.Devices), d)
+		raw, err := x.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	const id = "dv-aaaaaaaaaaaa"
+	c := g.console()
+	file := forged(id, 99)
+	var found struct {
+		SameGateway bool
+		Devices     int
+		Unknown     []struct{ ID, Name, Code string }
+	}
+	list := func() string {
+		var v struct{ Devices json.RawMessage }
+		s.do("GET", "/v1/devices", nil).is(200, "").into(&v)
+		return string(v.Devices)
+	}
+	before := list()
+	c.do("POST", "/v1/console/restore/check", file).is(200, "").into(&found)
+	if !found.SameGateway || found.Devices != 2 || len(found.Unknown) != 1 || found.Unknown[0].ID != id || found.Unknown[0].Name != "Laptop" || found.Unknown[0].Code != netstate.KeyCode(nettest.Key(99)) {
+		t.Fatalf("%+v", found)
+	}
+	if after := list(); before != after {
+		t.Errorf("looking at a backup changed something\n%s\n%s", before, after)
+	}
+
+	restore := func(query, file string, wantExpired int, wantIn bool) {
+		t.Helper()
+		var r struct{ Expired int }
+		c.do("POST", "/v1/console/restore"+query, file).is(200, "").into(&r)
+		if r.Expired != wantExpired || g.h.Kernel.Has(id) != wantIn || !g.h.Kernel.Has(mine) {
+			t.Fatalf("%d expired, the unknown one is in the tunnel: %v, the known one: %v", r.Expired, g.h.Kernel.Has(id), g.h.Kernel.Has(mine))
+		}
+	}
+	restore("", file, 1, false)
+	restore("?device=dv-another", file, 1, false) // a yes for one is none for the others
+	restore("?device="+id, file, 0, true)
+	// Revoked is revoked. Not even a yes brings that key back.
+	s.again().do("POST", "/v1/devices/"+id+"/revoke", nil).is(200, "")
+	c.do("POST", "/v1/console/restore/check", file).is(200, "").into(&found)
+	if len(found.Unknown) != 0 {
+		t.Errorf("asks about a revoked device: %+v", found.Unknown)
+	}
+	restore("?device="+id, file, 1, false)
 }
 
 func TestDesktopChannelHasItsOwnKeyAndNoBrowsers(t *testing.T) {

@@ -68,8 +68,8 @@ describe("the shapes of the gateway", () => {
     const early = send(revoke("dev-laptop"));
     expect([early.status, against(early.body, "Problem")]).toEqual([403, []]);
     expect(against(send(signIn("nope")).body, "Problem")).toEqual([]);
-    expect(against(send(signIn("demo")).body, "Session")).toEqual([]);
-    expect(against(send(giveAgain("demo")).body, "Session")).toEqual([]);
+    expect(against(send(signIn("demo")).body, "SignedIn")).toEqual([]);
+    expect(against(send(giveAgain("demo")).body, "SignedIn")).toEqual([]);
     for (const [path, name] of [[LISTS.devices, "Devices"], [LISTS.groups, "Groups"], [LISTS.profiles, "Profiles"], [LISTS.audit, "Audit"]] as const) expect(against(send({ method: "GET", path }).body, name), name).toEqual([]);
     expect(against(send(approve("dev-phone", KEY, CODE)).body, "Device")).toEqual([]);
     expect(against(send(revoke("dev-laptop")).body, "Device")).toEqual([]);

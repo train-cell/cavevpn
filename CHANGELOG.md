@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
 - A new interface in Greek and English, in dark, light and high contrast colours. The main window says in words and signs what is protected right now, and it shows nothing green that the service has not confirmed. When the service does not answer, it says that it cannot confirm the protection.
 - Connecting to the last or preferred exit takes one press from the start of the app. Choosing another exit first shows both, the active one and the chosen one.
@@ -50,6 +51,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 
 ### Changed
+- Approving, revoking and moving a device ask the kernel for its connections once for each way out instead of twice, and for all ways out at the same time.
+- The admin panel of a gateway stays open when one of its pages cannot be loaded, for example right after an update, and shows that page as soon as it can.
 - The project is now called Cave VPN.
 - An exit that carries only one address family no longer looks as if it carried both. The check names the family that has not answered yet.
 - An exit with two DNS servers works when one of them is silent.
@@ -81,6 +84,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 
 ### Security
+- The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.
+- Restoring a backup names the devices the gateway does not know and lets them in only when you say so. Before, somebody who could change the file could add a device of their own. For scripts there is `--accept-unknown-devices`.
+- Password guesses that reach a gateway at the same moment count one by one. Before, all of them were tried before the first wait.
+- The package of the gateway now names the desktop app's package correctly as one it cannot share a machine with.
 - An exit can no longer open a connection to this computer. Before, it reached every program that listens on all addresses, such as a development server or a shared folder, also when the local network could not. This holds in every profile, for IPv4 and IPv6, and covers containers, virtual machines and the local network behind the computer. Answers still come in, and so do the messages that find the right packet size.
 - Windows: the setup copies the programs to the program folder of Windows and the service runs only from there. Before, a service with every right ran from the folder it was unpacked in, where any program of the person could exchange it.
 
