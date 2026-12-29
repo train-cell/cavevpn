@@ -1,10 +1,12 @@
-import { expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+import { Cave, expect, test, type Page } from "../../apps/desktop/e2e/harness";
 
 test.use({ globe: true });
 
 type Point = readonly [number, number];
 const FRANKFURT: Point = [8.68, 50.11];
 const PARIS: Point = [2.4, 47];
+const STOCKHOLM: Point = [18.07, 59.33];
+const REYKJAVIK: Point = [-21.94, 64.15];
 
 const at = async (cave: Cave, point: Point): Promise<{ x: number; y: number }> => {
   const box = (await cave.page.getByTestId("map").boundingBox())!;
@@ -65,7 +67,7 @@ test("a click chooses a country, a drag turns the globe, and the line between th
 test("a click on an exit selects it and does not connect", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "en" });
   await cave.mapReady();
-  const spot = await at(cave, [18.07, 59.33]);
+  const spot = await at(cave, STOCKHOLM);
   await cave.page.mouse.click(spot.x, spot.y);
   await expect(cave.page.locator(".card-place")).toContainText("Στοκχόλμη");
   await expect(cave.panel).toContainText("Στοκχόλμη");
@@ -245,9 +247,9 @@ test("the keyboard turns, zooms and centres the map", async ({ cave }) => {
   await expect.poll(async () => (await view(cave)).zoom).toBeCloseTo(before.zoom, 2);
 });
 
-test("fifty openings of the map use one graphics context and leave nothing behind", async ({ cave }) => {
-  test.setTimeout(90_000);
-  await cave.page.addInitScript(() => {
+/** Remembers every graphics context that the page asks for. */
+const countContexts = (page: Page): Promise<unknown> =>
+  page.addInitScript(() => {
     const made: WebGL2RenderingContext[] = [];
     (window as unknown as { made: typeof made }).made = made;
     const original = HTMLCanvasElement.prototype.getContext;
@@ -257,6 +259,15 @@ test("fifty openings of the map use one graphics context and leave nothing behin
       return context;
     } as typeof original;
   });
+const contexts = (page: Page): Promise<{ made: number; alive: number; maps: number; canvases: number }> =>
+  page.evaluate(() => {
+    const { made } = window as unknown as { made: WebGL2RenderingContext[] };
+    return { made: made.length, alive: made.filter((c) => !c.isContextLost()).length, maps: window.caveDemo!.maps.size, canvases: document.querySelectorAll("canvas").length };
+  });
+
+test("fifty openings of the map use one graphics context and leave nothing behind", async ({ cave }) => {
+  test.setTimeout(90_000);
+  await countContexts(cave.page);
   await cave.open({ scene: "OFF" });
   await cave.mapReady();
   for (let i = 0; i < 50; i++) {
@@ -265,12 +276,87 @@ test("fifty openings of the map use one graphics context and leave nothing behin
     await cave.page.evaluate(() => (window.location.hash = "#/map"));
     await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
   }
-  const contexts = (): Promise<{ made: number; alive: number; maps: number; canvases: number }> =>
-    cave.page.evaluate(() => {
-      const { made } = window as unknown as { made: WebGL2RenderingContext[] };
-      return { made: made.length, alive: made.filter((c) => !c.isContextLost()).length, maps: window.caveDemo!.maps.size, canvases: document.querySelectorAll("canvas").length };
-    });
-  expect(await contexts()).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+  expect(await contexts(cave.page)).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+});
+
+/**
+ * Moves the window to a screen with another density. The size in pixels of the
+ * page stays, and in WebKit then neither "resize" nor a ResizeObserver says
+ * anything. Chromium moves a real window between invented screens, and there
+ * the Mac knows only whole numbers. WebKit has no such screens, so its test
+ * build is told directly, by the message that Playwright itself uses.
+ */
+async function screens(page: Page, browserName: string): Promise<{ ratios: number[]; move(ratio: number): Promise<void> }> {
+  if (browserName === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    const { windowId } = await cdp.send("Browser.getWindowForTarget");
+    return { ratios: [2, 1, 2, 1], move: (ratio) => cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: ratio === 1 ? 20 : 1620, top: 20 } }).then(() => undefined) };
+  }
+  type Inner = { delegate: { _pageProxySession: { send(method: string, params: object): Promise<void> } } };
+  const inner = (page as unknown as { _connection: { toImpl(page: Page): Inner } })._connection.toImpl(page);
+  return {
+    ratios: [1.5, 2, 1, 1.5],
+    move: (deviceScaleFactor) => inner.delegate._pageProxySession.send("Emulation.setDeviceMetricsOverride", { ...page.viewportSize()!, fixedLayout: false, deviceScaleFactor }),
+  };
+}
+
+test("a screen with another density gets a sharp map, the same choice and no second graphics context", async ({ playwright, browserName, launchOptions, contextOptions, baseURL }) => {
+  const chromium = browserName === "chromium";
+  const browser = await playwright[browserName].launch({
+    ...launchOptions,
+    ...(chromium ? { channel: "chromium", args: [...(launchOptions.args ?? []), "--window-size=1440,1000", "--screen-info={1600x1200}{1600x1200 devicePixelRatio=2}"] } : {}),
+  });
+  try {
+    // An invented density would hide the one of the screen.
+    const context = await browser.newContext({ ...contextOptions, ...(baseURL ? { baseURL } : {}), viewport: chromium ? null : { width: 1440, height: 932 } });
+    const page = await context.newPage();
+    const cave = new Cave(page);
+    await countContexts(page);
+    await cave.open({ scene: "OFF", lang: "en" });
+    await cave.mapReady();
+    const { ratios, move } = await screens(page, browserName);
+    /** Stored pixels for each pixel of the page, of the canvases on show. */
+    const sharpness = (): Promise<number[]> =>
+      page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].filter((c) => !c.hidden).map((c) => Math.round((c.width / c.getBoundingClientRect().width) * 100) / 100));
+    const chosen = page.locator('.places [data-row][aria-current="true"]').first();
+    const choose = async ([point, name]: (typeof places)[number]): Promise<void> => {
+      const spot = await at(cave, point);
+      await page.mouse.click(spot.x, spot.y);
+      await expect(page.locator(".card-place")).toContainText(name);
+      await expect(chosen).toContainText(name);
+      await cave.mapReady();
+    };
+    const places = [
+      [STOCKHOLM, "Στοκχόλμη"],
+      [REYKJAVIK, "Reykjavík"],
+    ] as const;
+
+    expect(await sharpness()).toEqual([1, 1]);
+    await choose(places[0]);
+    // A sign takes the click at every density, and the choice stays through the next change.
+    let last = 0;
+    for (const ratio of ratios.slice(0, 3)) {
+      await move(ratio);
+      await expect.poll(sharpness, `stored pixels at a density of ${ratio}`).toEqual([ratio, ratio]);
+      await expect(chosen).toContainText(places[last]![1]);
+      last = 1 - last;
+      await choose(places[last]!);
+    }
+
+    // The map is closed while the window moves, and the same globe comes back.
+    await page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(page.getByTestId("map")).toHaveCount(0);
+    await move(ratios[3]!);
+    await page.evaluate(() => (window.location.hash = "#/map"));
+    await cave.mapReady();
+    expect(await sharpness()).toEqual([ratios[3], ratios[3]]);
+    await expect(chosen).toContainText(places[last]![1]);
+    expect(await contexts(page)).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+    expect(await cave.commands()).toEqual([]);
+    expect(cave.problems).toEqual([]);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("the graphics memory goes back when the map stays closed", async ({ cave }) => {
