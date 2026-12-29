@@ -1,0 +1,751 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cavevpn.local/api/gateway-api.schema.json",
+  "title": "Bodies of the gateway API",
+  "$defs": {
+    "Problem": {
+      "description": "Every answer with a status of 400 or more.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "reasonCode", "safeParams", "retryable", "nextAction"],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "reasonCode": {
+          "enum": [
+            "PERMISSION_DENIED",
+            "POLICY_MANAGED",
+            "AGENT_UNREACHABLE",
+            "PROFILE_UNSUPPORTED",
+            "STALE_REVISION",
+            "NO_SAFE_EXIT",
+            "DNS_UNAVAILABLE",
+            "EXIT_MISMATCH",
+            "VERIFIER_UNREACHABLE",
+            "UPDATE_REJECTED",
+            "RESTORE_CONFLICT",
+            "STORAGE_FULL",
+            "INVALID_REQUEST",
+            "NOT_FOUND",
+            "CONFLICT",
+            "BUSY",
+            "TIMEOUT",
+            "SCHEMA_UNSUPPORTED",
+            "NOT_IMPLEMENTED",
+            "INTERNAL"
+          ]
+        },
+        "safeParams": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {"detail": {"description": "A fixed word that narrows the reason down. Never text from the system.", "type": "string"}}
+        },
+        "retryable": {"type": "boolean"},
+        "nextAction": {"description": "sign-in, give-password, reload, finish-change, try-again or use-console", "type": ["string", "null"]}
+      }
+    },
+    "Empty": {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
+    "Identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "gatewayId", "label", "code", "state"],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "gatewayId": {"type": "string"},
+        "label": {"type": "string"},
+        "code": {"description": "The gateway's code. Compare it with the console before trusting this gateway.", "type": "string"},
+        "state": {"enum": ["setup", "ready"]}
+      }
+    },
+    "Setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "password"],
+      "properties": {"code": {"type": "string"}, "password": {"type": "string"}, "label": {"type": "string"}}
+    },
+    "Password": {"type": "object", "additionalProperties": false, "required": ["password"], "properties": {"password": {"type": "string"}}},
+    "NewPassword": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["next"],
+      "properties": {"next": {"type": "string"}, "current": {"type": "string"}}
+    },
+    "Session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "expiresAt", "passwordUntil", "csrfToken"],
+      "properties": {
+        "role": {"type": "string"},
+        "expiresAt": {"type": "string", "format": "date-time"},
+        "passwordUntil": {"description": "Until then critical actions need no new password.", "type": "string", "format": "date-time"},
+        "csrfToken": {"type": "string"}
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["pass", "fail", "unknown", "unsupported"]},
+        "code": {"type": "string"},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "Check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "result", "required"],
+      "properties": {
+        "name": {"enum": ["tunnel", "route", "resolver", "filters", "upstream", "ipv4", "ipv6", "address"]},
+        "result": {"$ref": "#/$defs/Finding"},
+        "required": {"type": "boolean"}
+      }
+    },
+    "Verdict": {
+      "description": "What the profile promises and what was seen.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete", "missing", "checks"],
+      "properties": {
+        "complete": {"type": "boolean"},
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/Check"}}
+      }
+    },
+    "Profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "mode", "exitId", "filters", "combined", "inUse", "gate", "verdict", "queries", "blocked"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "mode": {"enum": ["HOME_GATEWAY", "GATEWAY_EXIT", "DNS_ONLY"]},
+        "exitId": {"type": ["string", "null"]},
+        "filters": {"type": "array", "items": {"enum": ["malware", "phishing", "trackers", "ads"]}},
+        "combined": {"type": "boolean"},
+        "inUse": {"type": "boolean"},
+        "gate": {"description": "unknown means that nobody could look.", "enum": ["open", "closed", "unused", "unknown"]},
+        "verdict": {"anyOf": [{"$ref": "#/$defs/Verdict"}, {"type": "null"}]},
+        "queries": {"type": ["integer", "null"], "minimum": 0},
+        "blocked": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "Group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "profileId", "devices", "held"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "profileId": {"type": "string"},
+        "devices": {"type": "integer", "minimum": 0},
+        "held": {
+          "description": "No path until the owner decides, because a change that hid more was undone without a person.",
+          "type": "boolean"
+        }
+      }
+    },
+    "Device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "groupId",
+        "status",
+        "code",
+        "addresses",
+        "createdAt",
+        "expiresAt",
+        "endedAt",
+        "connected",
+        "lastHandshake",
+        "receivedBytes",
+        "sentBytes",
+        "inForce"
+      ],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "groupId": {"type": "string"},
+        "status": {"enum": ["invited", "pending", "active", "revoked", "expired"]},
+        "code": {"type": "string"},
+        "addresses": {"type": "array", "items": {"type": "string"}},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "expiresAt": {"type": ["string", "null"], "format": "date-time"},
+        "endedAt": {"type": ["string", "null"], "format": "date-time"},
+        "connected": {"type": ["boolean", "null"]},
+        "lastHandshake": {"type": ["string", "null"], "format": "date-time"},
+        "receivedBytes": {"type": ["integer", "null"], "minimum": 0},
+        "sentBytes": {"type": ["integer", "null"], "minimum": 0},
+        "inForce": {"description": "false while a decision is stored but the kernel does not show it yet", "type": ["boolean", "null"]}
+      }
+    },
+    "Status": {
+      "description": "Everything that has to be seen in the kernel is null when the network helper did not answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "state",
+        "gatewayId",
+        "label",
+        "code",
+        "version",
+        "endpoints",
+        "resolver",
+        "revision",
+        "observedAt",
+        "tunnelUp",
+        "rulesIntact",
+        "settled",
+        "unknownDevices",
+        "devices",
+        "profiles",
+        "groups",
+        "change"
+      ],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "state": {"enum": ["ready", "waiting", "attention", "unknown"]},
+        "gatewayId": {"type": "string"},
+        "label": {"type": "string"},
+        "code": {"type": "string"},
+        "version": {"type": "string"},
+        "endpoints": {"type": "array", "items": {"type": "string"}},
+        "resolver": {"type": "string"},
+        "revision": {"type": "integer", "minimum": 0},
+        "observedAt": {"type": ["string", "null"], "format": "date-time"},
+        "tunnelUp": {"type": ["boolean", "null"]},
+        "rulesIntact": {"type": ["boolean", "null"]},
+        "settled": {"type": ["boolean", "null"]},
+        "unknownDevices": {"type": ["integer", "null"], "minimum": 0},
+        "devices": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["active", "waiting", "connected"],
+          "properties": {
+            "active": {"type": "integer", "minimum": 0},
+            "waiting": {"type": "integer", "minimum": 0},
+            "connected": {"type": ["integer", "null"], "minimum": 0}
+          }
+        },
+        "profiles": {"type": "array", "items": {"$ref": "#/$defs/Profile"}},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/Group"}},
+        "change": {"anyOf": [{"$ref": "#/$defs/Change"}, {"type": "null"}]}
+      }
+    },
+    "Capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "version",
+        "modes",
+        "combined",
+        "maxProfiles",
+        "maxDevices",
+        "exceptionCategories",
+        "confirmSeconds",
+        "passkeys"
+      ],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "version": {"type": "string"},
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "showsHomeAddress", "needs", "filters", "families"],
+            "properties": {
+              "mode": {"enum": ["HOME_GATEWAY", "GATEWAY_EXIT", "DNS_ONLY"]},
+              "showsHomeAddress": {"type": "boolean"},
+              "needs": {"type": "array", "items": {"type": "string"}},
+              "filters": {"type": "array", "items": {"enum": ["malware", "phishing", "trackers", "ads"]}},
+              "families": {"type": "array", "items": {"enum": ["v4", "v6"]}}
+            }
+          }
+        },
+        "combined": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["needs", "exceptions"],
+          "properties": {"needs": {"type": "array", "items": {"type": "string"}}, "exceptions": {"type": "boolean"}}
+        },
+        "maxProfiles": {"type": "integer", "minimum": 0},
+        "maxDevices": {"type": "integer", "minimum": 0},
+        "exceptionCategories": {"type": "array", "items": {"enum": ["malware", "phishing", "trackers", "ads"]}},
+        "confirmSeconds": {"type": "integer", "minimum": 0},
+        "passkeys": {"type": "boolean"}
+      }
+    },
+    "Notice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "at"],
+      "properties": {
+        "id": {"type": "string"},
+        "topic": {"enum": ["devices", "policy", "change", "health", "identity", "settings", "reset"]},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "Notices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "last"],
+      "properties": {"events": {"type": "array", "items": {"$ref": "#/$defs/Notice"}}, "last": {"type": "string"}}
+    },
+    "Devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["devices", "observedAt"],
+      "properties": {
+        "devices": {"type": "array", "items": {"$ref": "#/$defs/Device"}},
+        "observedAt": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "Name": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": "string"}}},
+    "DeviceKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["publicKey", "fingerprint"],
+      "properties": {
+        "publicKey": {"type": "string"},
+        "fingerprint": {"description": "The code of the key as the device shows it. It has to match.", "type": "string"}
+      }
+    },
+    "NewDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "groupId"],
+      "properties": {"name": {"type": "string"}, "groupId": {"type": "string"}}
+    },
+    "Enrollment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device", "invite", "gatewayCode"],
+      "properties": {
+        "device": {"$ref": "#/$defs/Device"},
+        "invite": {"description": "Addresses and public keys only. Reading it is not enough to join.", "type": "string"},
+        "gatewayCode": {"type": "string"}
+      }
+    },
+    "Groups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "groups"],
+      "properties": {"revision": {"type": "integer", "minimum": 0}, "groups": {"type": "array", "items": {"$ref": "#/$defs/Group"}}}
+    },
+    "Profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "profiles"],
+      "properties": {"revision": {"type": "integer", "minimum": 0}, "profiles": {"type": "array", "items": {"$ref": "#/$defs/Profile"}}}
+    },
+    "Exit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "ownServer", "code", "endpoint", "families", "expected", "seen", "validUntil", "profiles"],
+      "properties": {
+        "id": {"type": "string"},
+        "label": {"type": "string"},
+        "ownServer": {"type": "boolean"},
+        "code": {"type": "string"},
+        "endpoint": {"type": "string"},
+        "families": {"type": "array", "items": {"enum": ["v4", "v6"]}},
+        "expected": {"type": "array", "items": {"type": "string"}},
+        "seen": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["observedAt"],
+              "properties": {
+                "observedAt": {"type": "string", "format": "date-time"},
+                "v4": {"type": "string"},
+                "v6": {"type": "string"},
+                "code4": {"type": "string"},
+                "code6": {"type": "string"}
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "validUntil": {"type": ["string", "null"], "format": "date-time"},
+        "profiles": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "Exits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exits", "verifier"],
+      "properties": {
+        "exits": {"type": "array", "items": {"$ref": "#/$defs/Exit"}},
+        "verifier": {"description": "The address the owner chose to ask, or empty.", "type": "string"}
+      }
+    },
+    "Service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "port"],
+      "properties": {"protocol": {"enum": ["tcp", "udp"]}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}}
+    },
+    "Rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "groupId", "destination", "service", "reason", "expiresAt"],
+      "properties": {
+        "id": {"type": "string"},
+        "groupId": {"type": "string"},
+        "destination": {"type": "string"},
+        "service": {"$ref": "#/$defs/Service"},
+        "reason": {"type": "string"},
+        "expiresAt": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "Exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "domain", "category", "expiresAt"],
+      "properties": {
+        "id": {"type": "string"},
+        "domain": {"type": "string"},
+        "category": {"enum": ["malware", "phishing", "trackers", "ads"]},
+        "expiresAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "Policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "rules", "exceptions", "blocked", "resolver", "verifier", "dedicated", "management", "drops"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 0},
+        "rules": {"type": "array", "items": {"$ref": "#/$defs/Rule"}},
+        "exceptions": {"type": "array", "items": {"$ref": "#/$defs/Exception"}},
+        "blocked": {"type": "array", "items": {"type": "string"}},
+        "resolver": {"type": "string"},
+        "verifier": {"type": "string"},
+        "dedicated": {"type": "boolean"},
+        "management": {"type": "array", "items": {"$ref": "#/$defs/Service"}},
+        "drops": {"anyOf": [{"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}, {"type": "null"}]}
+      }
+    },
+    "Filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "state", "rules", "source", "license", "version", "hash"],
+      "properties": {
+        "category": {"enum": ["malware", "phishing", "trackers", "ads"]},
+        "state": {"enum": ["ready", "needs-download"]},
+        "rules": {"type": "integer", "minimum": 0},
+        "source": {"type": "string"},
+        "license": {"type": "string"},
+        "version": {"type": "string"},
+        "hash": {"type": "string"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "Filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filters", "observedAt"],
+      "properties": {"filters": {"type": "array", "items": {"$ref": "#/$defs/Filter"}}, "observedAt": {"type": "string", "format": "date-time"}}
+    },
+    "Question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "profileId"],
+      "properties": {"domain": {"type": "string"}, "profileId": {"type": "string"}}
+    },
+    "Explanation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profileId", "blocked", "category", "match", "exceptionId", "canExcept"],
+      "properties": {
+        "profileId": {"type": "string"},
+        "blocked": {"type": "boolean"},
+        "category": {"description": "The filter that decided, own for the owner's list, or empty.", "type": "string"},
+        "match": {"type": "string"},
+        "exceptionId": {"type": "string"},
+        "canExcept": {"type": "boolean"}
+      }
+    },
+    "Resolvers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resolvers"],
+      "properties": {
+        "resolvers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "tlsName", "policy"],
+            "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "tlsName": {"type": "string"}, "policy": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "ChangeRequest": {
+      "description": "Each kind accepts only its own fields.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "profile.create",
+            "profile.update",
+            "profile.delete",
+            "group.create",
+            "group.delete",
+            "group.profile",
+            "device.group",
+            "rule.add",
+            "rule.remove",
+            "exception.add",
+            "exception.remove",
+            "block.add",
+            "block.remove",
+            "resolver.set",
+            "verifier.set"
+          ]
+        },
+        "profileId": {"type": "string"},
+        "groupId": {"type": "string"},
+        "deviceId": {"type": "string"},
+        "name": {"type": "string"},
+        "mode": {"enum": ["HOME_GATEWAY", "GATEWAY_EXIT", "DNS_ONLY"]},
+        "exitId": {"type": "string"},
+        "filters": {"type": "array", "items": {"enum": ["malware", "phishing", "trackers", "ads"]}},
+        "combined": {"type": "boolean"},
+        "ruleId": {"type": "string"},
+        "destination": {"description": "One private address, never a range.", "type": "string"},
+        "service": {"$ref": "#/$defs/Service"},
+        "reason": {"type": "string"},
+        "exceptionId": {"type": "string"},
+        "domain": {"type": "string"},
+        "category": {"enum": ["malware", "phishing", "trackers", "ads"]},
+        "minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+        "resolverId": {"type": "string"},
+        "url": {"type": "string"}
+      }
+    },
+    "Line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "before", "after", "risk"],
+      "properties": {
+        "path": {"type": "string"},
+        "before": {"type": ["string", "null"]},
+        "after": {"type": ["string", "null"]},
+        "risk": {"enum": ["none", "reduces-protection", "interrupts-traffic"]}
+      }
+    },
+    "Preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["changeId", "kind", "draftHash", "baseRevision", "lines", "warnings", "affectedDevices", "expiresAt", "needsConfirmation"],
+      "properties": {
+        "changeId": {"type": "string"},
+        "kind": {"enum": ["profile", "firewall-rule", "filters", "resolver", "exit"]},
+        "draftHash": {"type": "string"},
+        "baseRevision": {"type": "integer", "minimum": 0},
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/Line"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "affectedDevices": {"type": "integer", "minimum": 0},
+        "expiresAt": {"type": "string", "format": "date-time"},
+        "needsConfirmation": {"type": "boolean"}
+      }
+    },
+    "Change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preview", "stage", "reason", "remainingMs", "appliedAt", "settledAt"],
+      "properties": {
+        "preview": {"$ref": "#/$defs/Preview"},
+        "stage": {"enum": ["previewed", "applying", "waiting", "confirmed", "rolled-back", "failed"]},
+        "reason": {"type": "string"},
+        "remainingMs": {"description": "From the helper's own clock.", "type": "integer", "minimum": 0},
+        "appliedAt": {"type": ["string", "null"], "format": "date-time"},
+        "settledAt": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "CurrentChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change"],
+      "properties": {"change": {"anyOf": [{"$ref": "#/$defs/Change"}, {"type": "null"}]}}
+    },
+    "Metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window", "resolutionSeconds", "historyEnabled", "sessionStartedAt", "lastSampleAt", "series", "latency", "dns", "events"],
+      "properties": {
+        "window": {"enum": ["session", "24h", "7d"]},
+        "resolutionSeconds": {"type": "integer", "minimum": 0},
+        "historyEnabled": {"type": "boolean"},
+        "sessionStartedAt": {"type": ["string", "null"], "format": "date-time"},
+        "lastSampleAt": {"type": ["string", "null"], "format": "date-time"},
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "unit", "labels", "points", "sampleCount", "available", "reasonCode"],
+            "properties": {
+              "name": {"type": "string"},
+              "unit": {"type": "string"},
+              "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["at", "value"],
+                  "properties": {
+                    "at": {"type": "string", "format": "date-time"},
+                    "value": {"description": "null is a gap, not zero", "type": ["number", "null"]}
+                  }
+                }
+              },
+              "sampleCount": {"type": "integer", "minimum": 0},
+              "available": {"type": "boolean"},
+              "reasonCode": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "latency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p50Ms", "p95Ms", "sampleCount", "enough"],
+          "properties": {
+            "p50Ms": {"type": ["number", "null"]},
+            "p95Ms": {"type": ["number", "null"]},
+            "sampleCount": {"type": "integer", "minimum": 0},
+            "enough": {"type": "boolean"}
+          }
+        },
+        "dns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["queries", "blocked", "blockedRatio", "available"],
+          "properties": {
+            "queries": {"type": ["integer", "null"], "minimum": 0},
+            "blocked": {"type": ["integer", "null"], "minimum": 0},
+            "blockedRatio": {"type": ["number", "null"]},
+            "available": {"type": "boolean"}
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at", "code", "params"],
+            "properties": {
+              "at": {"type": "string", "format": "date-time"},
+              "code": {"type": "string"},
+              "params": {"type": "object", "additionalProperties": false, "required": [], "properties": {}}
+            }
+          }
+        }
+      }
+    },
+    "Audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "next", "keptDays"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at", "type", "role", "result", "revision"],
+            "properties": {
+              "at": {"type": "string", "format": "date-time"},
+              "type": {"type": "string"},
+              "role": {"type": "string"},
+              "result": {"type": "string"},
+              "revision": {"type": ["integer", "null"], "minimum": 0}
+            }
+          }
+        },
+        "next": {"type": ["string", "null"]},
+        "keptDays": {"type": "integer", "minimum": 0}
+      }
+    },
+    "Settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "auditEnabled", "historyEnabled"],
+      "properties": {"label": {"type": "string"}, "auditEnabled": {"type": "boolean"}, "historyEnabled": {"type": "boolean"}}
+    },
+    "NewSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {"label": {"type": "string"}, "auditEnabled": {"type": "boolean"}, "historyEnabled": {"type": "boolean"}}
+    },
+    "Backup": {
+      "description": "A file for cavectl restore. It holds no private key and no password.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "backup"],
+      "properties": {"sha256": {"type": "string"}, "backup": {"type": "object"}}
+    },
+    "Code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["purpose", "code", "minutes"],
+      "properties": {"purpose": {"enum": ["setup", "recovery"]}, "code": {"type": "string"}, "minutes": {"type": "integer", "minimum": 0}}
+    },
+    "Restored": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preview", "sameGateway", "devices"],
+      "properties": {"preview": {"$ref": "#/$defs/Preview"}, "sameGateway": {"type": "boolean"}, "devices": {"type": "integer", "minimum": 0}}
+    },
+    "SelfCode": {"type": "object", "additionalProperties": false, "required": ["code"], "properties": {"code": {"type": "string"}}},
+    "Self": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "gateway",
+        "code",
+        "device",
+        "deviceCode",
+        "status",
+        "expiresAt",
+        "group",
+        "mode",
+        "filters",
+        "combined",
+        "resolver",
+        "gate",
+        "verdict",
+        "at"
+      ],
+      "properties": {
+        "schemaVersion": {"type": "integer", "const": 1},
+        "gateway": {"type": "string"},
+        "code": {"type": "string"},
+        "device": {"type": "string"},
+        "deviceCode": {"type": "string"},
+        "status": {"type": "string"},
+        "expiresAt": {"type": ["string", "null"], "format": "date-time"},
+        "group": {"type": "string"},
+        "mode": {"type": "string"},
+        "filters": {"type": "array", "items": {"enum": ["malware", "phishing", "trackers", "ads"]}},
+        "combined": {"type": "boolean"},
+        "resolver": {"type": "string"},
+        "gate": {"enum": ["open", "closed", "held", "unknown"]},
+        "verdict": {"anyOf": [{"$ref": "#/$defs/Verdict"}, {"type": "null"}]},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}
