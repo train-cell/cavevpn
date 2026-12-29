@@ -457,6 +457,10 @@ class Phases(unittest.TestCase):
             self.assertEqual(len(re.findall(r"^\|", text, re.M)), 4)
 
 
+# A program keeps its connection from before for a while, and all that matters is what the service says.
+PATIENT = ("a program takes its time", "it says that all is well", "it never takes that back", "somebody else leaves meanwhile")
+
+
 class PretendedMac(macos.Mac):
     """Answers every command of the scenario from memory. Nothing of this computer is asked or changed."""
 
@@ -472,7 +476,7 @@ class PretendedMac(macos.Mac):
         self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
-        self.half = False  # the last one ended before it could note its guard
+        self.half, self.breaks = False, 0  # the last one ended before it could note its guard, and how many of them in a row
         self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
 
     def tied(self, card, v6=False):
@@ -481,7 +485,7 @@ class PretendedMac(macos.Mac):
     def ways(self):
         """macOS ends those of the others when our anchor appears, and the service those of the name service."""
         names = [["mDNSResponder", 61778, "192.0.2.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
-        if self.patient and self.broken in ("a program takes its time", "nobody says it", "doctor does not say it"):
+        if self.patient and self.broken in (*PATIENT, "nobody says it", "doctor does not say it"):
             self.patient -= self.live != 0  # it ends by itself some time after the service is there
             names.append(["parsecd", 56032, "192.0.2.163.443"])
         return names + [["apple", p["port"], p["to"]] for p in self.beside if p["own"] and not self.anchor]
@@ -516,6 +520,7 @@ class PretendedMac(macos.Mac):
     def caught(self, old, rules, last, pass_over=0, seconds=20):
         """It is dead, its new rules are in PF, and nobody starts it again. How a real one is caught is for a real Mac."""
         self.live, self.loaded, self.half, self.guard = 0, False, True, self.broken != "the guard goes with the service"
+        self.breaks += 1
         return [*rules, "another rule"]
 
     def logged(self):
@@ -602,6 +607,8 @@ class PretendedMac(macos.Mac):
         return {c: {"kinds": {**kinds, **({"transport": 5} if c == macos.NEAR and self.on else {})}, "leaks": len(kinds)} for c in ("en0", macos.NEAR)}
 
     def seen(self, start, end=None):
+        if self.broken == "somebody else leaves meanwhile" and self.on:
+            return ["en0: +0.1 s udp 192.168.64.8:50000 > 192.0.2.233:443, 83 bytes on the wire"]
         if self.broken == "somebody else sends":
             return ["en0: +59.4000 s udp 192.168.64.8:61778 > 192.0.2.233:443, 83 bytes on the wire" for t in self.strays if start <= t <= (end or time.time())] + [*self.programs()]
         return [f"en0: +0.1 s udp 192.168.64.10:49179 > 192.0.2.17:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])] + [*self.programs()]
@@ -648,7 +655,7 @@ class PretendedMac(macos.Mac):
             if cmd[1] == "recover":
                 self.on = self.guard = False
             if cmd[1] == "doctor":
-                if self.live and self.patient > 1 and self.broken == "a program takes its time":
+                if self.live and self.patient > 1 and self.broken in PATIENT:
                     return 1, "The service is running. Cave VPN does not stop any traffic. Restart the computer once."
                 whose = "Another program changed these" if self.half and self.broken == "its own guard is a stranger" else "Cave VPN put this on the computer"
                 return (0, "The service is running. Cave VPN does not stop any traffic.") if self.live else (1, f"It is not running. Cave VPN stops traffic. {whose}")
@@ -728,10 +735,15 @@ class PretendedMac(macos.Mac):
             if wish.get("profileId") == "strict":
                 return 1, json.dumps({"reasonCode": "PROFILE_UNSUPPORTED", "params": {"missing": ["guard-before-network"]}})
             self.on = self.guard = what == "connection.connect"
-            self.half = self.half and self.on
+            self.half, self.breaks = False, 0
             self.needs(self.on)
             return 0, json.dumps({"result": "ok", "reasonCode": None})
         state, reason = ("EXIT_ACTIVE", None) if self.on else ("OFF", None)
+        around = self.on and (self.patient and self.broken in PATIENT or self.broken == "it never takes that back") and self.broken != "it says that all is well"
+        if around:
+            state, reason = "DEGRADED", "BLOCK_NOT_CONFIRMED"
+        if self.breaks >= 3 and self.half and self.broken != "it tries for ever":
+            state, reason = "BLOCKED", "INTERRUPTED"
         if self.half and self.broken == "the next start gives up":
             state, reason = "BLOCKED", "RESTORE_CONFLICT"
         if self.on and not self.tunnel() and self.broken != "the state":
@@ -740,9 +752,10 @@ class PretendedMac(macos.Mac):
             state, reason = (state, reason) if self.dead < 2 else ("CHECKING", "TUNNEL_SILENT") if self.dead < 5 else ("BLOCKED", "NO_HANDSHAKE")
         if args[0] == "until" and args[1] != state:
             return 1, f"it never got there: {state}"
-        return 0, json.dumps({"state": state, "reasonCode": reason, "checks": {"tunnel": "pass"}, "evidence": [], "problems": [], "handle": "h",
+        return 0, json.dumps({"state": state, "reasonCode": reason, "checks": {"tunnel": "pass"}, "problems": [], "handle": "h",
+                              "evidence": [{"check": "block", "status": "unknown", "reasonCode": macos.AROUND}] if around else [],
                               "items": [{"name": "wireguard", "supported": True},
-                                        {"name": "firewall-guard", "supported": True, "reasonCode": macos.AROUND if self.patient and self.broken in ("a program takes its time", "doctor does not say it") else None},
+                                        {"name": "firewall-guard", "supported": True, "reasonCode": macos.AROUND if self.patient and self.broken in (*PATIENT, "doctor does not say it") else None},
                                         {"name": "strict-killswitch", "supported": False, "requirements": ["guard-before-network"]}]})
 
 
@@ -786,7 +799,18 @@ class Rehearsal(unittest.TestCase):
         with mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(40))), None) or (_ for _ in ()).throw(common.Failed(what))):
             code, seen = self.play("a program takes its time")
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
-        self.assertRegex(seen["install"]["text"], r"5 ways around PF from before, 4 ended within 20 s: .*; parsecd kept theirs, and the service and doctor said so, and the last ended \d+ s after")
+        self.assertRegex(seen["install"]["text"], r"5 ways around PF from before, 4 ended within 20 s: .*; parsecd kept theirs, and the service and doctor said so; mDNSResponder")
+        self.assertRegex(seen["left_over"]["text"], r"^parsecd: it said DEGRADED BLOCK_NOT_CONFIRMED after 0\.\d s, EXIT_ACTIVE after \d\.\d s; the last connection ended after \d\.\d s, which is \d+ s after")
+
+    def test_what_is_said_about_a_connection_from_before(self):
+        for broken, text in (("it says that all is well", "parsecd has a connection around PF, and the service says EXIT_ACTIVE"),
+                             ("it never takes that back", "and the service still says [('DEGRADED BLOCK_NOT_CONFIRMED', "),
+                             ("somebody else leaves meanwhile", "LEAK: other programs left beside the tunnel meanwhile: ")):
+            with self.subTest(broken), mock.patch.object(macos, "LEFT", 4), \
+                    mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(40))), None) or (_ for _ in ()).throw(common.Failed(what))):
+                code, seen = self.play(broken)
+                self.assertEqual((code, seen["left_over"]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen["left_over"]["text"])
 
     def test_without_an_installation_the_packets_are_counted_all_the_same(self):
         code, seen = self.play("the name service keeps its ways")
@@ -801,7 +825,7 @@ class Rehearsal(unittest.TestCase):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""
         code, seen = self.play("dscacheutil")
         self.assertEqual(code, 1)
-        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "strict", "older", "without_guard", "at_rest", "reference", "network_moves", "recover", "every_packet", "uninstall"})
+        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "left_over", "strict", "older", "without_guard", "at_rest", "reference", "network_moves", "recover", "every_packet", "uninstall"})
         self.assertIn("names do not go through the tunnel", seen["connected"]["text"])
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
 
@@ -833,6 +857,7 @@ class Rehearsal(unittest.TestCase):
                                     ("its own guard is a stranger", "killed_in_between", "killed while closing, its own guard is somebody else's: It is not running."),
                                     ("the next start gives up", "killed_in_between", "killed while closing, the next start says [('BLOCKED RESTORE_CONFLICT', "),
                                     ("the guard goes with the service", "killed_in_between", "packets left beside the tunnel"),
+                                    ("it tries for ever", "broken_off", "after three starts that broke off it says [('EXIT_ACTIVE', "),
                                     ("the log is empty", "crash", "the log does not say why the service ended"),
                                     ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
                                     ("it believes an old number", "reference", "with a number from before a restart (1234567890123456789) the service has [] in PF"),
