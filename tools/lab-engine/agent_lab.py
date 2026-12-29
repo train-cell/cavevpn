@@ -440,6 +440,38 @@ def agent_dies(line):
     return f"protected again after {took:.2f} s, 0 leaks"
 
 
+def guard_lost_while_away(line):
+    """In strict mode somebody empties the firewall while the agent is not there, and then no attempt can begin."""
+    def nothing_leaves():
+        # Even the tunnel has no way out here, so an empty line is right. That
+        # packets are counted was shown at the start.
+        line.reset(1)
+        traffic(2)
+        r = line.report()
+        check(r["Leaks"] == 0, f"{r['Leaks']} packets leaked: {r['ByKind']} {r['Samples'][:6]}")
+
+    connect()
+    try:
+        sh(PC, "systemctl stop cavevpn-agent; ip route add unreachable 203.0.113.1; nft flush ruleset")
+        line.reset(1)
+        traffic(0.5)
+        check(line.report()["Leaks"] > 0, "nothing got out without a guard, so this proves nothing")
+        sh(PC, "systemctl start cavevpn-agent")
+        until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 20)
+        ask("until", "BLOCKED")
+        nothing_leaves()
+        sh(PC, "nft flush ruleset")
+        time.sleep(0.5)
+        nothing_leaves()
+        s = ask("core.snapshot")
+        check((s["state"], s["reasonCode"]) == ("BLOCKED", "NO_NETWORK"), f"it says {s['state']} {s['reasonCode']}")
+    finally:
+        sh(PC, "ip route del unreachable 203.0.113.1; systemctl start cavevpn-agent", ok=False)
+    until("the tunnel", lambda: ask("core.snapshot")["state"] == "EXIT_ACTIVE", 60)
+    disconnect()
+    return "the guard is there before the first attempt and comes back when the firewall is emptied again, 0 leaks"
+
+
 def provider_gone(line):
     """The DNS provider does not answer. The reason is named, and nobody else is asked."""
     sh("cveng-inet", "pkill -STOP unbound")
@@ -562,7 +594,7 @@ def console_tool(line):
     return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, guard_lost_while_away, provider_gone, port_taken, dns_neighbour, measures, console_tool]
 
 
 def prepare():
