@@ -43,6 +43,7 @@ type findings struct {
 type addresses struct {
 	status string
 	v4, v6 netip.Addr
+	old    bool // nobody said it now: the last answer was wrong and still counts
 }
 
 // check proves everything about a link at the same time. Nothing here depends
@@ -89,13 +90,13 @@ func (e *Engine) check(ctx context.Context, l *link, plan platform.Plan, address
 	put(CheckTunnel, v.Tunnel, vTook)
 	put(CheckRoute, v.Route, vTook)
 	put(CheckBlock, v.Block, vTook)
+	f.proofs[CheckBlock] = e.blockProof(plan, v.Block)
 	put(CheckV4, v.EgressV4, vTook)
 	put(CheckV6, v.EgressV6, vTook)
-	// The system points at the right place, and the answer comes from there.
-	if dErr != nil && v.DNS.ReasonCode != "DNS_NOT_MANAGED" {
-		v.DNS = platform.Finding{Status: failed, ReasonCode: dnsDetail(dErr)}
-	}
-	put(CheckDNS, v.DNS, dTook)
+	// The system points at the right place, and the answer comes from there. The
+	// adapter knows the first. It asks a question as well, but only to see which
+	// families answer: ours decides whether names do.
+	put(CheckDNS, e.heard(v.DNS, dErr), dTook)
 	if l.mode() == ModeFilters {
 		for _, c := range []string{CheckTunnel, CheckRoute, CheckV4, CheckV6} {
 			delete(f.proofs, c)
@@ -144,6 +145,9 @@ func (f findings) judge() *failure {
 		if c == CheckBlock && p.status == unknown {
 			return broken(ReasonOffline, p.detail)
 		}
+		if c == CheckDNS {
+			return &failure{reason: ReasonDNS, detail: p.detail, silent: p.status != failed || slices.Contains(silences, p.detail)}
+		}
 		detail := p.detail
 		if c == CheckTunnel || c == CheckRoute {
 			detail = orElse(detail, "TIMEOUT") // no answer before the check had to end
@@ -174,13 +178,18 @@ func (e *Engine) askNames(ctx context.Context, l *link) error {
 }
 
 // askAddress asks the chosen service which address it sees, once per IP family
-// the exit carries.
+// the exit carries. What it returns already counts the last answers in, see
+// judged. To switch the service off is no right answer either: where a wrong
+// address stops traffic, it goes on doing that.
 func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
 	e.mu.Lock()
 	url := val(e.m.prefs.ExitIPVerifierURL)
 	e.mu.Unlock()
-	if url == "" || l.mode() == ModeFilters || l.mode() == ModeHome {
+	if l.mode() == ModeFilters || l.mode() == ModeHome {
 		return addresses{status: ipNotConfigured}
+	}
+	if url == "" {
+		return e.notAsked(l)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -209,30 +218,18 @@ func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
 	same := val(e.m.prefs.ExitIPVerifierURL) == url
 	e.mu.Unlock()
 	if !same {
-		return addresses{status: ipNotConfigured}
+		return e.notAsked(l)
 	}
-	a.status = compareAddress(a, l.expect)
-	e.tellProbe(agentapi.Probe{Check: CheckExitIP, Outcome: outcome(a.status != ipUnreachable, context.Cause(ctx)), Duration: time.Since(begin)})
-	return a
+	e.tellProbe(agentapi.Probe{Check: CheckExitIP, Outcome: outcome(a.v4.IsValid() || a.v6.IsValid(), context.Cause(ctx)), Duration: time.Since(begin)})
+	return e.judged(l, a)
 }
 
-// compareAddress judges an answer. One family says nothing about the other:
-// every family that answered has to be the expected one.
-func compareAddress(a, want addresses) string {
-	if !a.v4.IsValid() && !a.v6.IsValid() {
-		return ipUnreachable
+// notAsked is what counts while nobody may be asked.
+func (e *Engine) notAsked(l *link) addresses {
+	if (l.strict() || l.needsIP()) && e.seenWrong(l) {
+		return addresses{status: ipMismatch, old: true}
 	}
-	status := ipVerified
-	for _, x := range []struct{ got, want netip.Addr }{{a.v4, want.v4}, {a.v6, want.v6}} {
-		switch {
-		case !x.got.IsValid():
-		case !x.want.IsValid():
-			status = ipObserved
-		case x.got != x.want:
-			return ipMismatch
-		}
-	}
-	return status
+	return addresses{status: ipNotConfigured}
 }
 
 // consent ends running questions to a service when the person switches it off.
