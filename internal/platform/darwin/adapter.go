@@ -424,10 +424,14 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 		return err
 	}
 	a.keepCounts(ctx)
+	was := a.note()
 	a.setNote(loading)
 	// PF replaces the content of one anchor in a single step. Without "-a" this
 	// command would replace the rules of the person.
 	if _, err := a.sys.run(ctx, rules, pfctl, "-a", anchor, "-f", "-"); err != nil {
+		if rulesDigest(a.listing(ctx)) == was {
+			a.setNote(was) // PF took nothing, and what it has still holds
+		}
 		return err
 	}
 	// A state from before the guard would let its connection pass without a look

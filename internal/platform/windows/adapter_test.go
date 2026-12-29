@@ -807,6 +807,31 @@ func TestAGuardSurvivesTheDeathOfItsProcess(t *testing.T) {
 	}
 }
 
+// With a full disk the old note cannot be replaced. It has to go, because it
+// would call the new filters somebody else's.
+func TestAnOldNoteDoesNotOutliveAFullDisk(t *testing.T) {
+	for _, dies := range []string{"set", ""} {
+		dir, m := t.TempDir(), &pc{}
+		if err := newAdapter(dir, m).Guard(context.Background(), testPlan(), nil); err != nil {
+			t.Fatal(err)
+		}
+		writeNote = func(string, []byte) error { return errors.New("no space left") }
+		func() {
+			defer func() { writeNote = local.WriteFile; _ = recover() }()
+			m.diesAt = dies
+			if err := newAdapter(dir, m).Guard(context.Background(), testPlan(), nil); err != nil {
+				t.Errorf("the filters are set, and it says %v", err)
+			}
+		}()
+		if m.serial != 2 {
+			t.Fatalf("the filters were set %d times", m.serial)
+		}
+		if got := newAdapter(dir, m).inspect(platform.Resource{ID: resGuard, Kind: kinds[resGuard]}); got != owned {
+			t.Errorf("it ended at %q: %s", dies, got)
+		}
+	}
+}
+
 // A full disk keeps the note about the filters from being written. They are set
 // all the same, and a change by somebody else is still noticed.
 func TestGuardWithoutItsNote(t *testing.T) {

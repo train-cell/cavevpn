@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
+	"golang.org/x/sys/unix"
 
 	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
@@ -229,6 +230,32 @@ func TestAGuardSurvivesTheDeathOfItsProcess(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(c.Dir, "run", local.TempPrefix+"1"), []byte(`{"digest":"`), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		c.guardIs(t, "owned")
+	})
+	t.Run("no room for a new note", func(t *testing.T) {
+		c := fresh(t)
+		run := filepath.Join(c.Dir, "run")
+		if err := os.Mkdir(run, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount("tmpfs", run, "tmpfs", 0, "size=8k,mode=700"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(run, 0) })
+		a, j := c.adapter(t)
+		if err := a.Guard(context.Background(), through(1001), j.Recorder("op")); err != nil {
+			t.Fatal(err)
+		}
+		j.Close()
+		if err := os.WriteFile(filepath.Join(run, "full"), make([]byte, 4096), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if os.WriteFile(filepath.Join(run, "more"), []byte("x"), 0o600) == nil {
+			t.Fatal("there is room, so this proves nothing")
+		}
+		_ = os.Remove(filepath.Join(run, "more"))
+		c.Moment, c.Ports = "set", []uint16{1002}
+		c.dies(t)
 		c.guardIs(t, "owned")
 	})
 	t.Run("a note that cannot be written", func(t *testing.T) {

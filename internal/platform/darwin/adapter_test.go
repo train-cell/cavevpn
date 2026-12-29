@@ -44,6 +44,9 @@ type mac struct {
 	routeCh   chan struct{}
 	log       []string
 	failOn    string
+	failLate  bool         // it has done its work before it fails
+	diesAt    string       // the service is killed at this command
+	diesAfter bool         // and the command has done its work by then
 	hidden    atomic.Bool  // the router has not told its hardware address
 	lookups   atomic.Int64 // how often it was looked up
 	anchored  bool         // PF knows our anchor since an earlier start of the service
@@ -70,11 +73,24 @@ func newMac() *mac {
 		routes: map[string]bool{}, other: map[string]string{}, routeCh: make(chan struct{}, 1)}
 }
 
-func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string, error) {
+// died ends the service in the middle of a step.
+type died struct{}
+
+func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (_ string, err error) {
 	cmd := tool[strings.LastIndex(tool, "/")+1:] + " " + strings.Join(args, " ")
 	m.log = append(m.log, cmd)
+	if m.diesAt != "" && strings.Contains(cmd, m.diesAt) {
+		if !m.diesAfter {
+			panic(died{})
+		}
+		defer panic(died{})
+	}
 	if m.failOn != "" && strings.Contains(cmd, m.failOn) {
-		return "", errors.New("a system tool failed")
+		failed := errors.New("a system tool failed")
+		if !m.failLate {
+			return "", failed
+		}
+		defer func() { err = failed }()
 	}
 	switch {
 	case cmd == "pfctl -s rules":
@@ -1105,36 +1121,48 @@ func TestAGuardSurvivesTheDeathOfItsProcess(t *testing.T) {
 	ctx, guard := context.Background(), platform.Resource{ID: resGuard, Kind: kinds[resGuard]}
 	load := "pfctl -a " + anchor + " -f -"
 	for _, before := range []string{"nothing", "a guard", "the note of an earlier day"} {
-		for _, dies := range []string{load, " states", "pfctl -a " + anchor + " -s rules"} {
-			name := before + ", then it ends at " + dies
+		for _, dies := range []struct {
+			at    string
+			after bool
+		}{{load, false}, {load, true}, {"pfctl -s states", true}, {"pfctl -a " + anchor + " -s rules", true}} {
+			name := fmt.Sprintf("%s, then it ends at %q, done %v", before, dies.at, dies.after)
 			dir, m := t.TempDir(), newMac()
 			guardIs := func(want string) {
 				t.Helper()
-				m.failOn = ""
 				if got := newAdapter(Options{StateDir: dir}, m).inspect(ctx, guard); got != want {
 					t.Errorf("%s: %s, want %s", name, got, want)
 				}
 			}
-			set := func(port uint16) error {
+			set := func(port uint16) (killed bool) {
+				t.Helper()
+				defer func() {
+					m.diesAt = ""
+					if r := recover(); r != nil {
+						if _, killed = r.(died); !killed {
+							panic(r)
+						}
+					}
+				}()
 				p := testPlan()
 				p.Tunnel.Endpoint = netip.AddrPortFrom(p.Tunnel.Endpoint.Addr(), port)
-				return newAdapter(Options{StateDir: dir}, m).Guard(ctx, p, nil)
-			}
-			if before != "nothing" {
-				if err := set(1001); err != nil {
+				if err := newAdapter(Options{StateDir: dir}, m).Guard(ctx, p, nil); err != nil {
 					t.Fatal(err)
 				}
+				return false
+			}
+			if before != "nothing" {
+				set(1001)
 				guardIs(owned)
 			}
 			if before == "the note of an earlier day" {
 				m.anchor = "" // PF forgets everything when the computer starts again
 			}
 			was := m.anchor
-			m.failOn = dies
-			if set(1002) == nil {
+			m.diesAt, m.diesAfter = dies.at, dies.after
+			if !set(1002) {
 				t.Fatalf("%s: it did not end there, so this proves nothing", name)
 			}
-			if (m.anchor == was) != (dies == load) {
+			if (m.anchor == was) != (dies.at == load && !dies.after) {
 				t.Fatalf("%s: the rules are %q", name, m.anchor)
 			}
 			want := owned
@@ -1146,14 +1174,51 @@ func TestAGuardSurvivesTheDeathOfItsProcess(t *testing.T) {
 			m.anchor += "pass out quick all\n"
 			guardIs(changed)
 			m.anchor = ours
-			if err := set(1003); err != nil {
-				t.Fatal(err)
-			}
+			set(1003)
 			guardIs(owned)
 			m.anchor += "pass out quick all label \"" + labelPrefix + "other\"\n"
 			guardIs(changed)
 		}
 	}
+}
+
+// PF can refuse new rules. Then the old ones stay and hold, and nobody has
+// changed them.
+func TestRefusedRulesLeaveTheOldGuard(t *testing.T) {
+	ctx, dir, m, p := context.Background(), t.TempDir(), newMac(), testPlan()
+	a := newAdapter(Options{StateDir: dir}, m)
+	if err := a.Guard(ctx, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	was, next := m.anchor, testPlan()
+	next.Tunnel.Endpoint = netip.AddrPortFrom(next.Tunnel.Endpoint.Addr(), 1002)
+	m.failOn = "pfctl -a " + anchor + " -f -"
+	if a.Guard(ctx, next, nil) == nil || m.anchor != was {
+		t.Fatal("the new rules were not refused, so this proves nothing")
+	}
+	m.failOn = ""
+	if v, _ := a.Verify(ctx, p); v.Block.Status != "pass" {
+		t.Errorf("the block says %s %s", v.Block.Status, v.Block.ReasonCode)
+	}
+	if a.repairGuard(ctx, false) {
+		t.Error("it says that another program changed the guard")
+	}
+	guardIs := func(when, want string) {
+		t.Helper()
+		if got := newAdapter(Options{StateDir: dir}, m).inspect(ctx, platform.Resource{ID: resGuard, Kind: kinds[resGuard]}); got != want {
+			t.Errorf("%s it is %s, want %s", when, got, want)
+		}
+	}
+	m.anchor += "pass out quick all label \"" + labelPrefix + "other\"\n"
+	guardIs("after a change by somebody else", changed)
+	m.anchor = was
+	// A command that ran out of time may have done its work all the same.
+	m.failOn, m.failLate = "pfctl -a "+anchor+" -f -", true
+	if a.Guard(ctx, next, nil) == nil || m.anchor == was {
+		t.Fatal("the new rules were not taken, so this proves nothing")
+	}
+	m.failOn = ""
+	guardIs("after a command that did not say what it did", owned)
 }
 
 // A half finished change is no guard to rely on. The same service sees that and

@@ -72,7 +72,10 @@ func putGuard(runDir string, g policy.Guard, o guardOptions, now time.Time) (liv
 		// Otherwise somebody else has changed the table that is there, and it does
 		// not become ours by being replaced a moment later.
 		n.Next = next
-		_ = n.write(runDir)
+		if n.write(runDir) != nil {
+			// The old note would call the new table somebody else's.
+			_ = local.RemoveFile(filepath.Join(runDir, digestFile))
+		}
 		moment("announced")
 	})
 	if err != nil {
