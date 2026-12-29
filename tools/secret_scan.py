@@ -40,7 +40,9 @@ ALLOWED = {
     "1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001", "8.8.8.8", "9.9.9.9", "149.112.112.112",
     "2620:fe::fe", "2620:fe::9", "194.242.2.2", "2a07:e340::2",
     # What tests use as "somewhere on the Internet", and the first address after a private range.
-    "1.2.3.4", "93.184.216.34", "1.1.1.0", "8.8.8.0", "172.32.0.1", "2600::1", "2606:4700::1", "2606:2800:220:1::1",
+    "1.2.3.4", "93.184.216.34", "1.1.1.0", "8.8.8.0", "172.32.0.1", "2600::1", "2606:4700::1", "2606:2800:220:1::1", "2.0.0.1",
+    # Servers of Apple, which a Mac calls by itself and the tests of its rules look for.
+    "17.0.0.1", "17.248.245.233",
 }
 LICENCE_TEXT = re.compile(r"(?:^|[/ :])(?:THIRD_PARTY_NOTICES\.md$|licences/)")
 # What can never be the address of somebody's line, besides the documentation ranges.
