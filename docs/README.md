@@ -12,6 +12,7 @@ There is no release yet. What has been proven, and on which system, is in the [f
 | [DNS and local filters](en/dns.md) | What the filters block, what they cannot do, and what to do when names fail |
 | [Measurements and privacy](telemetry.md) | Which numbers stay on your computer, for how long, and which calls go out |
 | [Updates](updates.md) | How an update is checked and installed, and how the old version comes back |
+| [Performance](en/performance.md) | Speed, delay, memory and a video of 30 minutes, with what was not measured |
 | [Feature matrix](feature-matrix.md) | Every feature, and the test that proved it |
 
 ## You want to run a gateway or an exit server
