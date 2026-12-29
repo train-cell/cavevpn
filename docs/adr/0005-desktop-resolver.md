@@ -1,107 +1,109 @@
-# ADR-0005 · DNS και φίλτρα στον υπολογιστή
+# ADR-0005 · DNS and filters on the computer
 
-Κατάσταση: αποδεκτή. Πρώτη έκδοση 2026-12-28, νέα απόφαση για το φιλτράρισμα στο desktop 2026-12-29.
+Ελληνικά: [docs/el/adr/0005-desktop-resolver.md](../el/adr/0005-desktop-resolver.md)
 
-## Απόφαση
+Status: accepted. First version 2026-12-28, new decision about filtering on the desktop 2026-12-29.
 
-1. **Το Unbound (BSD-3-Clause) κρυπτογραφεί και επαληθεύει.** Στέλνει κάθε ερώτηση με DNS over TLS στον πάροχο που διάλεξε ο χρήστης, ελέγχει το πιστοποιητικό με το όνομά του και κάνει DNSSEC validation. Δεν υπάρχει έξοδος χωρίς κρυπτογράφηση και δεν γίνεται επιστροφή σε άλλον resolver.
-2. **Στο desktop τα φίλτρα εφαρμόζονται σε μικρό relay μπροστά από το Unbound.** Οι εφαρμογές ρωτούν το relay στη θύρα 53 αυτού του υπολογιστή. Το relay απαντά «αποκλείστηκε» ή προωθεί την ερώτηση και την απάντηση χωρίς αλλαγή.
-3. **Στην πύλη και στον server εξόδου τα φίλτρα μένουν στο Unbound** ως response policy zones (RPZ). Εκεί η μνήμη και ο χρόνος εκκίνησης δεν ενοχλούν κανέναν.
+## Decision
 
-## Γιατί άλλαξε το desktop
+1. **Unbound (BSD-3-Clause) encrypts and validates.** It sends every question with DNS over TLS to the provider that the person chose, checks the certificate with its name, and does DNSSEC validation. There is no way out without encryption, and no fallback to another resolver.
+2. **On the desktop a small relay in front of Unbound applies the filters.** Applications ask the relay on port 53 of this computer. The relay answers "blocked", or passes the question and the answer on unchanged.
+3. **On the gateway and the exit server the filters stay in Unbound** as response policy zones (RPZ). There, memory and start time bother nobody.
 
-Οι λίστες που κατεβάζει ο χρήστης έχουν από 10.000 έως 870.000 ονόματα. Με τα φίλτρα μέσα στο Unbound, κάθε αλλαγή κανόνα σταματά το DNS για δευτερόλεπτα.
+## Why the desktop changed
 
-Μέτρηση με Unbound 1.26.3 σε container (Debian trixie, Apple M5 Max, arm64). Κάθε κανόνας καλύπτει το όνομα και όσα βρίσκονται κάτω από αυτό. Α: φίλτρα στο Unbound. Β: relay μπροστά από το Unbound.
+The lists that a person downloads have between 10,000 and 870,000 names. With the filters inside Unbound, every change of a rule stops DNS for seconds.
 
-| Κανόνες | Σχέδιο | Αρχείο από λίστα | Εκκίνηση από δίσκο | Μνήμη | Παύση σε αλλαγή | p50 | p99 | Ερωτήσεις/s |
+Measured with Unbound 1.26.3 in a container (Debian trixie, Apple M5 Max, arm64). Each rule covers the name and everything below it. A: filters in Unbound. B: relay in front of Unbound.
+
+| Rules | Design | File from list | Start from disk | Memory | Pause on a change | p50 | p99 | Questions/s |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 0 | Α | | 13 ms | 21 MB | 5 ms | 4 µs | 5 µs | 412.000 |
-| 0 | Β | | 16 ms | 30 MB | 5 ms | 8 µs | 75 µs | 153.000 |
-| 100.000 | Α | 58 ms | 695 ms | 143 MB | 785 ms | 5 µs | 10 µs | 359.000 |
-| 100.000 | Β | 38 ms | 13 ms | 32 MB | 5 ms | 8 µs | 59 µs | 148.000 |
-| 300.000 | Α | 176 ms | 2,36 s | 387 MB | 2,64 s | 4 µs | 11 µs | 339.000 |
-| 300.000 | Β | 122 ms | 25 ms | 38 MB | 5 ms | 8 µs | 70 µs | 153.000 |
-| 1.000.000 | Α | 559 ms | 8,37 s | 1.243 MB | 8,97 s | 5 µs | 40 µs | 266.000 |
-| 1.000.000 | Β | 615 ms | 48 ms | 56 MB | 5 ms | 11 µs | 124 µs | 128.000 |
+| 0 | A | | 13 ms | 21 MB | 5 ms | 4 µs | 5 µs | 412,000 |
+| 0 | B | | 16 ms | 30 MB | 5 ms | 8 µs | 75 µs | 153,000 |
+| 100,000 | A | 58 ms | 695 ms | 143 MB | 785 ms | 5 µs | 10 µs | 359,000 |
+| 100,000 | B | 38 ms | 13 ms | 32 MB | 5 ms | 8 µs | 59 µs | 148,000 |
+| 300,000 | A | 176 ms | 2.36 s | 387 MB | 2.64 s | 4 µs | 11 µs | 339,000 |
+| 300,000 | B | 122 ms | 25 ms | 38 MB | 5 ms | 8 µs | 70 µs | 153,000 |
+| 1,000,000 | A | 559 ms | 8.37 s | 1,243 MB | 8.97 s | 5 µs | 40 µs | 266,000 |
+| 1,000,000 | B | 615 ms | 48 ms | 56 MB | 5 ms | 11 µs | 124 µs | 128,000 |
 
-Τι σημαίνουν οι στήλες:
+What the columns mean:
 
-- **Αρχείο από λίστα.** Από το κείμενο που κατέβηκε μέχρι το έτοιμο αρχείο στον δίσκο. Γίνεται μία φορά ανά λήψη.
-- **Εκκίνηση από δίσκο.** Από το έτοιμο αρχείο (zone για το Α, ευρετήριο για το Β) μέχρι την πρώτη σωστή απάντηση σε αποκλεισμένο και σε επιτρεπτό όνομα. Στο Β περιλαμβάνει τον έλεγχο ακεραιότητας όλου του αρχείου.
-- **Παύση.** Ο μεγαλύτερος χρόνος χωρίς απάντηση. Κάτω από περίπου 5 ms η μέτρηση δεν ξεχωρίζει τίποτα, γιατί τόσο απέχουν οι δοκιμαστικές ερωτήσεις. Το «5 ms» σημαίνει «δεν φάνηκε παύση».
-- **p50, p99.** Ονόματα που υπάρχουν ήδη στην cache, άρα μόνο ο δρόμος μέσα στον υπολογιστή.
+- **File from list.** From the downloaded text to the finished file on the disk. This happens once per download.
+- **Start from disk.** From the finished file (a zone for A, an index for B) to the first correct answer to a blocked and to an allowed name. For B this includes the check that the whole file is intact.
+- **Pause.** The longest time without an answer. Below about 5 ms the measurement tells nothing apart, because the test questions are that far from each other. "5 ms" means "no pause was seen".
+- **p50, p99.** Names that are already in the cache, so only the way inside the computer.
 
-**Το κόστος του Β.** Κάθε ερώτηση περνά από μία διεργασία ακόμη. Προσθέτει 3 έως 6 µs στη διάμεσο και έως 85 µs στο p99, και ο μέγιστος ρυθμός πέφτει στο μισό ή λιγότερο. Ένας υπολογιστής κάνει λίγες δεκάδες ερωτήσεις το δευτερόλεπτο, οπότε δεν φαίνεται στη χρήση.
+**What B costs.** Every question goes through one more process. That adds 3 to 6 µs to the median and up to 85 µs to p99, and the highest rate drops to half or less. A computer asks a few dozen questions per second, so nobody notices it.
 
-Προηγούμενη μέτρηση του Α με Unbound 1.20 (Alpine), πριν υπάρξει το relay:
+An earlier measurement of A with Unbound 1.20 (Alpine), before the relay existed:
 
-| Κανόνες | Εκκίνηση | Μνήμη | Παύση |
+| Rules | Start | Memory | Pause |
 |---:|---:|---:|---:|
-| 100.000 | 1,06 s | 139 MB | 1,24 s |
-| 300.000 | 3,52 s | 391 MB | 3,09 s |
-| 1.000.000 | 9,6 s | 1.270 MB | 8,93 s |
-| 1.000.000, δύο threads | 9,16 s | 1.280 MB | 5,02 s |
+| 100,000 | 1.06 s | 139 MB | 1.24 s |
+| 300,000 | 3.52 s | 391 MB | 3.09 s |
+| 1,000,000 | 9.6 s | 1,270 MB | 8.93 s |
+| 1,000,000, two threads | 9.16 s | 1,280 MB | 5.02 s |
 
-Η επανάληψη:
+To measure again:
 
 ```sh
-CAVEVPN_BENCH=1 tools/lab-engine/run.sh go test -v -timeout 9m -run CompareFilterDesigns ./internal/resolver
+CAVEVPN_BENCH=1 tools/lab-engine/run.sh go test -v -timeout 20m -run CompareFilterDesigns ./internal/resolver
 ```
 
-## Πώς μένει ασφαλές το relay
+## How the relay stays safe
 
-- **Χωρίς δικαιώματα.** Ο agent δεσμεύει τη θύρα 53 και παραδίδει τα sockets σε ξεχωριστή διεργασία με δικό της λογαριασμό (`cavevpn-dns` στο Linux, `_cavevpndns` στο macOS, Local Service στα Windows). Δεν έχει capabilities, core dumps, περιβάλλον, μυστικά ή πρόσβαση στο κανάλι του agent. Παίρνει τους κανόνες από pipe και τερματίζει όταν κλείσει το pipe. Αν ξεκινήσει ως root, σταματά αμέσως.
-- **Windows.** Η παράδοση sockets σε διεργασία άλλου λογαριασμού δεν υποστηρίζεται απλά. Εκεί το relay δεσμεύει μόνο του τη θύρα 53, που δεν χρειάζεται ειδικό δικαίωμα. Το τίμημα είναι ότι η θύρα μένει ελεύθερη για μια στιγμή όταν επανεκκινεί το relay. Δεν έχει δοκιμαστεί ακόμη σε Windows.
-- **Συντηρημένος parser.** `golang.org/x/net/dns/dnsmessage` (BSD-3-Clause), με fuzz tests για μηνύματα, κανάλι ελέγχου και λίστες.
-- **Δεν επινοεί απαντήσεις.** Ό,τι δεν μπορεί να διαβάσει δεν το προωθεί και δεν το απαντά. Χωρίς Unbound πίσω του μένει σιωπηλό.
-- **Ελέγχει πού οδηγεί η απάντηση.** CNAME, DNAME, HTTPS και SVCB.
-- **Κλείνει, δεν ανοίγει.** Κατεστραμμένο ευρετήριο δεν αντικαθιστά το προηγούμενο. Αν πεθάνει το relay, τα ονόματα σταματούν να λύνονται μέχρι να επανέλθει και να ελεγχθεί. Ο agent κρατά τη θύρα, ώστε να μην απαντήσει άλλος στη θέση του.
-- **Μετρά μόνο σύνολα.** Κανένα όνομα σε log ή μετρική.
+- **Without rights.** The agent takes port 53 and hands the sockets to a separate process with an account of its own (`cavevpn-dns` on Linux, `_cavevpndns` on macOS, Local Service on Windows). That process has no capabilities, no core dumps, no environment of the agent, no secrets, and no access to the channel of the agent. It gets the rules through a pipe and ends when the pipe closes. On Linux and macOS it stops at once if it is started as root.
+- **Windows.** Handing sockets to a process of another account is not simply supported there. So the relay takes port 53 by itself, which needs no special right. The price is that the port is free for a moment when the relay restarts. This has not been tested on Windows yet.
+- **A maintained parser.** `golang.org/x/net/dns/dnsmessage` (BSD-3-Clause), with fuzz tests for messages, the control channel and lists.
+- **It invents no answers.** What it cannot read, it neither passes on nor answers. Without Unbound behind it, it stays silent.
+- **It checks where an answer leads.** CNAME, DNAME, HTTPS and SVCB.
+- **It closes, it does not open.** A damaged index does not replace the one before. If the relay dies, names stop working until it is back and has been checked. Except on Windows, the agent holds the port, so nobody else can answer in its place.
+- **It counts totals only.** No name goes into a log or a metric.
 
-## Ισοδυναμία με τα RPZ
+## The same result as RPZ
 
-Ένα test στέλνει 3.750 ερωτήσεις με τυχαίες λίστες, εξαιρέσεις, κεφαλαία, punycode, υποτομείς και ανακατευθύνσεις και στα δύο σχέδια και συγκρίνει κάθε απόφαση. Όλες συμφωνούν.
+A test sends 3,750 questions to both designs and compares every decision. It uses random lists, exceptions, capital letters, punycode, subdomains and redirects. All decisions agree.
 
 ```sh
 tools/lab-engine/run.sh go test -v -run 'PolicyZones|ServiceRecords' ./internal/resolver
 ```
 
-| Σκόπιμη διαφορά | Λόγος |
+| Intended difference | Reason |
 |---|---|
-| Το relay αποκλείει και εγγραφή HTTPS ή SVCB που οδηγεί σε αποκλεισμένο όνομα. | Τα RPZ κοιτούν μόνο CNAME και DNAME. Ένας browser ακολουθεί και τις άλλες δύο. |
-| Η εξαίρεση λήγει μέσα στο relay την ώρα που πρέπει. | Στα RPZ πρέπει να γραφτεί νέα zone όταν λήξει. |
+| The relay also blocks an HTTPS or SVCB record that leads to a blocked name. | RPZ looks only at CNAME and DNAME. A browser follows the other two as well. |
+| An exception ends inside the relay at the right time. | With RPZ a new zone has to be written when it ends. |
 
-## Λοιποί κανόνες
+## Other rules
 
-- Κάθε αλλαγή παρόχου ξεκινά νέο Unbound με άδεια cache. Το relay μεταφέρεται σε αυτό όταν απαντήσει και το παλιό κλείνει μετά. Δεν χάνεται ερώτηση και καμία cache δεν περνά σε άλλο προφίλ.
-- Προτεραιότητα κατηγοριών: malware, phishing, προσωπικοί κανόνες, trackers, διαφημίσεις. Εξαίρεση γίνεται μόνο για trackers και διαφημίσεις.
-- Ο έλεγχος ρωτά στη διεύθυνση που χρησιμοποιούν οι εφαρμογές ένα επιτρεπτό όνομα, ένα αποκλεισμένο και ένα τυχαίο που καμία cache δεν γνωρίζει. Η αιτία αποτυχίας είναι συγκεκριμένη: δεσμευμένη θύρα, πρόγραμμα που λείπει, πάροχος που δεν απαντά, λάθος πιστοποιητικό ή αποτυχία DNSSEC.
-- Όταν δεν έρχεται απάντηση, μια διεργασία με τον λογαριασμό του resolver ανοίγει σύνδεση με τον πάροχο και βλέπει ποιος απαντά. Ο ίδιος ο agent δεν μπορεί να το κάνει πίσω από μια έξοδο, γιατί ο φραγμός αφήνει μόνο αυτόν τον λογαριασμό να φτάσει σε πάροχο DNS. Παλιότερα το λάθος πιστοποιητικό φαινόταν εκεί σαν πάροχος που δεν απαντά.
-- Μετά από ψευδείς υπογραφές το Unbound αρνείται ονόματα για ένα λεπτό, ακόμη και αν ο πάροχος ή η ώρα διορθώθηκαν. Μια άρνηση μετρά μόνο αν την επιβεβαιώσει ένα νέο Unbound.
-- Στο Linux το relay ακούει μόνο στο `127.0.77.1`. Αν άκουγε και στο `::1`, άλλο πρόγραμμα θα μπορούσε να πάρει αυτή τη διεύθυνση όσο η υπηρεσία είναι σταματημένη, και το σύστημα θα έστελνε εκεί τις ερωτήσεις του. Σε macOS και Windows χρησιμοποιείται και το `::1`, αν είναι ελεύθερο. Στο σύστημα δηλώνονται μόνο διευθύνσεις που κρατάμε εμείς.
-- Οι θύρες δεσμεύονται πριν σχεδιαστεί ο φραγμός. Έτσι ο φραγμός γνωρίζει τη διεύθυνση DNS και μια πιασμένη θύρα φαίνεται πριν αλλάξει κάτι.
-- Το Unbound προτιμά IPv4 προς τον πάροχο. Στο εργαστήριο, με IPv6 που δεν οδηγεί πουθενά, τα πρώτα ονόματα ήθελαν 0,3 έως 8,6 s. Με το IPv4 πρώτο θέλουν 0,3 έως 0,5 s. Χωρίς IPv4 χρησιμοποιείται αμέσως το IPv6.
-- Στο Linux το Unbound εμπιστεύεται τις αρχές πιστοποίησης του συστήματος, άρα το πακέτο χρειάζεται το `ca-certificates`.
+- Every change of the provider, the profile or the exit starts a new Unbound with an empty cache. The relay moves to it when it answers, and the old one closes afterwards. No question is lost, and no cache passes to another profile.
+- The order of the categories: malware, phishing, personal rules, trackers, ads. Exceptions exist only for trackers and ads.
+- The check uses the address that applications use. It asks for an allowed name, a blocked one, and a random one that no cache knows. The reason of a failure is exact: the port is taken, the program is missing, the filter does not block, the provider cannot be reached, no answer came in time, the certificate is wrong, or DNSSEC failed.
+- When no answer comes, a process with the account of the resolver connects to the provider and sees who answers. The agent itself cannot do this behind an exit, because the guard lets only that account reach a DNS provider. In earlier versions a wrong certificate looked there like a provider that does not answer.
+- After false signatures Unbound refuses names for a minute, even when the provider or the clock is right again. A refusal counts only when a new Unbound confirms it.
+- On Linux the relay listens only on `127.0.77.1`. If it listened on `::1` too, another program could take that address while the service is stopped, and the system would send its questions there. On macOS and Windows `::1` is used as well, if it is free. The system is told only about addresses that we hold.
+- The ports are taken before the guard is planned. So the guard knows the DNS address, and a port that is taken shows before anything changes.
+- Unbound prefers IPv4 to the provider. In the lab, with IPv6 that leads nowhere, the first names took 0.3 to 8.6 s. With IPv4 first they take 0.3 to 0.5 s. Without IPv4, IPv6 is used at once.
+- On Linux, Unbound trusts the certificate authorities of the system, so the package needs `ca-certificates`.
 
-## Εναλλακτικές που απορρίφθηκαν
+## Alternatives we rejected
 
-- **Φίλτρα μέσα στο Unbound και στο desktop.** Δες τον πίνακα.
-- **Μόνο ο resolver του συστήματος.** Δεν δίνει ίδια συμπεριφορά στα τρία λειτουργικά.
-- **dnsmasq.** Δεν κάνει DNS over TLS προς τον πάροχο.
-- **Resolver μέσα στο relay.** Θα έβαζε δίκτυο και validation σε δεύτερο πρόγραμμα.
+- **Filters inside Unbound on the desktop too.** See the table.
+- **Only the resolver of the system.** It does not behave the same on the three systems.
+- **dnsmasq.** It does not speak DNS over TLS to the provider.
+- **A resolver inside the relay.** It would put network access and validation into a second program.
 
-## Συσκευασία
+## Packaging
 
-Το πακέτο χρειάζεται το Unbound και τον λογαριασμό χωρίς δικαιώματα. Στο Linux χρησιμοποιείται πρώτα το `/usr/libexec/cavevpn/unbound` του πακέτου και μετά το `/usr/sbin/unbound` του συστήματος, και μόνο αν δεν μπορεί να το αλλάξει άλλος εκτός από τον διαχειριστή. Η κατάσταση της υπηρεσίας και το `cavevpn doctor` λένε ποιο από τα δύο είναι και την έκδοσή του. Αν λείπει κάποιο από τα δύο, τα τοπικά φίλτρα εμφανίζονται μη διαθέσιμα με την αιτία.
+The package needs Unbound and the account without rights. On Linux the service first uses `/usr/libexec/cavevpn/unbound` of the package and then `/usr/sbin/unbound` of the system, and only if nobody but the administrator can change it. The status of the service and `cavevpn doctor` say which of the two it is, and its version. If Unbound or the account is missing, local filters show as unavailable with the reason.
 
-## Τι μένει ανοικτό
+## What is still open
 
-| Σύστημα | Τι έχει τρέξει | Τι δεν έχει τρέξει |
+| System | What has run | What has not run |
 |---|---|---|
-| Linux arm64 | Το πακέτο με το δικό του Unbound σε Ubuntu και Fedora, με θύρα 53, RPZ, DNSSEC και DNS over TLS | |
-| Linux x86_64 | Ο κώδικας χτίζεται | Το πακέτο |
-| macOS | Το relay στα τεστ του κώδικα | Με πραγματικό Unbound. Το πακέτο δεν το περιέχει ακόμη, οπότε τα τοπικά φίλτρα εμφανίζονται μη διαθέσιμα. |
-| Windows | Ο κώδικας χτίζεται | Όλα: η θύρα 53, η εναλλαγή του relay και το `unbound.exe`, που το πακέτο δεν περιέχει |
+| Linux arm64 | The package with its own Unbound on Ubuntu and Fedora, with port 53, the filters of the relay, DNSSEC and DNS over TLS | |
+| Linux x86_64 | The code builds | The package |
+| macOS | The relay in the tests of the code | With a real Unbound. The package does not contain it yet, so local filters show as unavailable. |
+| Windows | The code builds | Everything: port 53, the restart of the relay, and `unbound.exe`, which the package does not contain |
 
-Αν το Unbound δεν μπορεί να συσκευαστεί σε κάποιο από τα δύο, χρειάζεται νέα απόφαση με τις ίδιες δοκιμές.
+If Unbound cannot be packaged for macOS or Windows, that needs a new decision with the same tests.
