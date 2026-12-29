@@ -76,7 +76,9 @@ For the hold until the check is done, the recording happens on the exit server, 
 - Real line speeds. Everything runs in the same kernel.
 - macOS and Windows.
 
-The images have the processor of the computer that builds them. `.github/workflows/linux-lab.yml` runs the same scenarios on a hosted computer with an Intel or AMD processor and Ubuntu 26.04, and there also builds the packages and runs their lab. There every computer of the lab uses that newer kernel.
+The images have the processor of the computer that builds them. `.github/workflows/linux-lab.yml` runs the same scenarios on a hosted computer with an Intel or AMD processor and Ubuntu 26.04, and there also builds the packages and runs their lab, the lab of the service, and the lab of the gateway. There every computer of the lab uses that newer kernel.
+
+With the kernel come its AppArmor rules for programs. Ubuntu 26.04 has rules for `wg`, `dig`, `nc` and `tcpdump`, by their path, and they apply inside the containers as well. The lab of the gateway keeps these four at another path. It checks at the start that no rule holds them, because a recording that may not be written looks like one without a leak.
 
 On OrbStack, the networks of the lab show as routes on the host while the lab is up. OrbStack adds them by itself, and they go away with `lab-down`.
 
