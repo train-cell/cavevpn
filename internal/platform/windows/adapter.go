@@ -38,6 +38,7 @@ const (
 	reasonGuardChanged   = "GUARD_CHANGED"
 	reasonGuardIneffect  = "GUARD_INEFFECTIVE"
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
+	reasonNoAnswer       = "FAMILY_NOT_ANSWERED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
 )
 
@@ -318,6 +319,14 @@ func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.
 	guard := platform.Resource{ID: resGuard, Kind: kinds[resGuard]}
 	boot := platform.Resource{ID: resBoot, Kind: kinds[resBoot], Written: "strict"}
 	if g.Empty() {
+		// First the tunnel, which has no place in such a plan. Without the guard
+		// it would be open to the exit until Activate removes it.
+		if err := a.dropLink(); err != nil {
+			return err
+		}
+		if err := rec.Released(resLink); err != nil {
+			return err
+		}
 		a.remember(nil, nil, now)
 		if err := a.sys.clearFilters(); err != nil {
 			return err

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -28,9 +29,13 @@ type coordinator struct {
 	cur  *link   // what is up and proven
 	back *link   // where to return to when a change does not work
 	last *link   // the link our guard was made for
-	// guard is the plan the guard was given last. Checking it against another
-	// one would report a difference that is not there.
+	// guard is the plan the guard was given last, for as long as it has to stay
+	// in place. Checking it against another one would report a difference that is
+	// not there.
 	guard *platform.Plan
+	// theirs says that somebody else changed the guard. Then a person decides
+	// about it, and until then nobody touches it.
+	theirs bool
 
 	op      string // running operation
 	then    *hooks // what depends on how it ends
@@ -45,8 +50,10 @@ type coordinator struct {
 	nextFlow    time.Duration
 	nextAddress time.Duration
 	addressFail int
-	portal      bool   // the network had a sign-in page
-	dnsOwner    string // whose names are in the resolver's memory
+	portal      bool          // the network had a sign-in page
+	nameBy      time.Duration // until when a Wi-Fi network has time to tell who it is
+	nameless    bool          // it did not
+	dnsOwner    string        // whose names are in the resolver's memory
 
 	refused   bool // the gateway no longer offers what is wanted
 	pathTries int
@@ -80,6 +87,9 @@ func (c *coordinator) init(*Engine) {
 }
 
 func (e *Engine) run() {
+	// The first start of a new program can take seconds, because the system may
+	// check it. Asking now means that no connection has to wait for that.
+	e.o.Resolver.Program()
 	e.unfinishedPolicy()
 	e.recover()
 	e.bg(e.observe)
@@ -206,6 +216,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 		return f
 	}
 	partDone()
+	l.around = held.LAN
 
 	e.stage(op, "VERIFYING")
 	e.show(phaseChecking, l)
@@ -291,6 +302,11 @@ func (e *Engine) intend(op string, t target) *failure {
 			return &failure{reason: "STORAGE_FULL"}
 		}
 	}
+	return e.desire(t)
+}
+
+// desire writes down what has to be up after a restart.
+func (e *Engine) desire(t target) *failure {
 	d := journal.Desired{Mode: t.mode(), ProfileID: t.profile.ProfileID, ExitID: t.exit, Strict: t.strict(), Boot: e.o.Boot}
 	if e.jn().Desired() != d {
 		if err := e.jn().SetDesired(d); err != nil {
@@ -464,6 +480,16 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 			proofs[CheckExitIP] = p
 		}
 	}
+	// The address service was reached through the exit, so the families it saw
+	// are carried on there, for as long as its answer counts.
+	if proofs[CheckExitIP].fresh(e.mono()) {
+		for c, seen := range map[string]netip.Addr{CheckV4: m.seen.v4, CheckV6: m.seen.v6} {
+			if p, ok := proofs[c]; ok && p.detail == detailNoAnswer && seen.IsValid() {
+				p.detail = ""
+				proofs[c] = p
+			}
+		}
+	}
 	m.f.proofs = proofs
 	if x := m.exits[l.exit]; x != nil {
 		x.health, x.checkedAt = "up", e.now()
@@ -494,7 +520,7 @@ func (e *Engine) connect(op string, t target) func() {
 		e.replaceOp(op)
 		// While traffic is stopped after a loss, another attempt that fails must
 		// not end with an open connection.
-		blocked := c.was && c.cur == nil && e.holding()
+		blocked := c.was && c.cur == nil && (c.guard != nil || e.holding())
 		if c.cur != nil {
 			c.back = c.cur
 		}
@@ -568,9 +594,9 @@ func (e *Engine) giveUp(f *failure) {
 	c := &e.co
 	defer e.settled("error", f.exact())
 	switch {
-	case !e.holding():
+	case !e.holding() && !(c.was && c.want.strict()):
 		// Nothing was changed, so nothing is left to protect or to undo.
-		c.want, c.last = nil, nil
+		c.want, c.last, c.guard = nil, nil, nil
 		e.forget()
 		e.stopResolver()
 		e.idle(f)
@@ -687,7 +713,7 @@ func (e *Engine) release(why *failure) bool {
 		e.forget()
 	}
 	e.settle()
-	c.cur, c.back, c.last, c.guard = nil, nil, nil, nil
+	c.cur, c.back, c.last, c.guard, c.theirs = nil, nil, nil, nil, false
 	e.stopResolver()
 	e.idle(why)
 	return true
@@ -733,7 +759,7 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 
 // stuck shows that the system could not be put back.
 func (e *Engine) stuck(f *failure) {
-	e.co.cur, e.co.want, e.co.back = nil, nil, nil
+	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.theirs = nil, nil, nil, nil, nil, false
 	e.update(func(m *model) {
 		m.clear()
 		m.f.phase, m.f.reason = phaseFailed, f.reason
@@ -844,7 +870,8 @@ func (e *Engine) pause(op string, d time.Duration) func() {
 		}
 		e.settle()
 		e.stopResolver()
-		c.cur, c.want = nil, &was.target
+		t := was.target
+		c.cur, c.last, c.guard, c.want = nil, nil, nil, &t
 		c.pauseEnd, c.pauseWall = e.mono()+d, e.now().Add(d)
 		e.update(func(m *model) {
 			m.f = facts{phase: phasePaused, exitIP: ipNotConfigured}
@@ -867,8 +894,25 @@ func (e *Engine) resume(op string) func() {
 		}
 		e.replaceOp(op)
 		c.was, c.tries, c.pauseEnd = true, 0, 0
+		e.mu.Lock()
+		c.want.resolver = val(e.m.prefs.ResolverID) // it may be another one by now
+		e.mu.Unlock()
+		if c.want.strict() {
+			e.secure(*c.want, true)
+		}
 		e.try()
 	}
+}
+
+// waitWith changes what a pause ends with. It is written down as well: when the
+// computer is started again, the pause is over too.
+func (e *Engine) waitWith(t target) *failure {
+	if f := e.desire(t); f != nil {
+		return f
+	}
+	e.co.want = &t
+	e.update(func(m *model) { m.requestedExit, m.desired = t.exit, t.mode() })
+	return nil
 }
 
 func (e *Engine) startOp(kind string) contracts.Operation {

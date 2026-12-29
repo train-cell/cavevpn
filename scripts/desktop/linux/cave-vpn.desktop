@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Cave VPN
+GenericName=VPN
+Comment=Choose where your traffic goes out, and stop ads and trackers
+Comment[el]=Διάλεξε από πού βγαίνει η κίνησή σου και σταμάτησε διαφημίσεις και παρακολούθηση
+Exec=cave-vpn
+Icon=cave-vpn
+Terminal=false
+Categories=Network;
+Keywords=VPN;WireGuard;DNS;privacy;
+Keywords[el]=VPN;WireGuard;DNS;απόρρητο;
+StartupNotify=true
+StartupWMClass=cave-vpn

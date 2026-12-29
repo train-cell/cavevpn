@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 const service = "https://ip.example.org/"
@@ -72,6 +73,51 @@ func TestAddressServiceFailsAndThenLies(t *testing.T) {
 		a.within(5*time.Minute, "EXIT_ACTIVE")
 		if slices.Contains(w.os.flows()[1:], "open") {
 			t.Errorf("a gap: %q", w.os.flows())
+		}
+	})
+}
+
+// The route into the tunnel is proven for a family long before anybody knows
+// that the exit carries it. The address service answers that as well.
+func TestFamilyThatNobodyHasSeenAnswer(t *testing.T) {
+	in(t, func(w *world) {
+		w.os.set(func(o *fakeOS) {
+			o.broken["egressV4"] = platform.Finding{Status: "pass", ReasonCode: "FAMILY_NOT_ANSWERED"}
+			o.broken["egressV6"] = platform.Finding{Status: "pass", ReasonCode: "FAMILY_NOT_ANSWERED"}
+		})
+		a, _ := w.ready(nil)
+		codes := func() (v4, v6 string) {
+			for _, e := range a.snap().Evidence {
+				code := e.Status
+				if e.ReasonCode != nil {
+					code += " " + *e.ReasonCode
+				}
+				switch e.Check {
+				case "egressV4":
+					v4 = code
+				case "egressV6":
+					v6 = code
+				}
+			}
+			return v4, v6
+		}
+		a.wantOp(a.connect("p1"), "ok", "")
+		if v4, v6 := codes(); v4 != "pass FAMILY_NOT_ANSWERED" || v6 != "pass FAMILY_NOT_ANSWERED" {
+			t.Errorf("nobody was asked: %q %q", v4, v6)
+		}
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+		a.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": false})
+		if v4, v6 := codes(); v4 != "pass" || v6 != "pass FAMILY_NOT_ANSWERED" {
+			t.Errorf("the service saw IPv4: %q %q", v4, v6)
+		}
+		time.Sleep(3 * time.Minute) // regular checks in between do not forget it
+		if v4, _ := codes(); v4 != "pass" {
+			t.Errorf("three minutes later: %q", v4)
+		}
+		w.says("", errors.New("no route"))
+		time.Sleep(time.Hour)
+		if v4, _ := codes(); v4 != "pass FAMILY_NOT_ANSWERED" {
+			t.Errorf("the service has been silent for an hour: %q", v4)
 		}
 	})
 }

@@ -860,8 +860,9 @@ type ServiceStatusRequest struct {
 }
 
 type ServiceStatusResolverProgram struct {
-	Origin  string `json:"origin"`
-	Version string `json:"version"`
+	Origin  string  `json:"origin"`
+	State   string  `json:"state"`
+	Version *string `json:"version"`
 }
 
 type ServiceStatusResponse struct {
@@ -872,14 +873,16 @@ type ServiceStatusResponse struct {
 }
 
 type ServiceStatusResponseRulesItem struct {
-	RuleID      string  `json:"ruleId"`
-	Source      string  `json:"source"`
-	Destination string  `json:"destination"`
-	Service     string  `json:"service"`
-	Action      string  `json:"action"`
-	ExpiresAt   *string `json:"expiresAt"`
-	Reason      string  `json:"reason"`
-	Builtin     bool    `json:"builtin"`
+	RuleID         string  `json:"ruleId"`
+	Source         string  `json:"source"`
+	Destination    string  `json:"destination"`
+	Service        string  `json:"service"`
+	Action         string  `json:"action"`
+	ExpiresAt      *string `json:"expiresAt"`
+	Reason         string  `json:"reason"`
+	Builtin        bool    `json:"builtin"`
+	NetworkID      *string `json:"networkId,omitempty"`
+	InactiveReason *string `json:"inactiveReason,omitempty"`
 }
 
 type Snapshot struct {

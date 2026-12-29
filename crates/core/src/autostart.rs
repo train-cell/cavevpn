@@ -76,8 +76,10 @@ mod files {
             }
         }
         quoted.push('"');
+        // The desktop ignores the entry once the app is removed.
+        let program = program.replace('\\', "\\\\");
         format!(
-            "[Desktop Entry]\nType=Application\nName=Cave VPN\nExec={quoted} {HIDDEN}\nIcon=cave-vpn\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+            "[Desktop Entry]\nType=Application\nName=Cave VPN\nTryExec={program}\nExec={quoted} {HIDDEN}\nIcon=cave-vpn\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
         )
     }
 }
@@ -170,6 +172,7 @@ mod tests {
         assert_eq!(line("/a b/c"), "Exec=\"/a b/c\" --hidden");
         assert_eq!(line("/a\"b"), "Exec=\"/a\\\\\"b\" --hidden");
         assert_eq!(line("/a%u"), "Exec=\"/a%%u\" --hidden");
+        assert!(files::text("/a b\\c").contains("\nTryExec=/a b\\\\c\n"));
         assert!(files::write(Path::new("/nowhere"), Path::new("/a\nExec=evil")).is_err());
     }
 }

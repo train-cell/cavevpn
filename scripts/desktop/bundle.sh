@@ -3,7 +3,8 @@
 # Usage: scripts/desktop/bundle.sh OUTPUT_FOLDER [app|dmg|deb|rpm|nsis ...]
 #
 # The packages are not signed with a developer certificate and are never
-# published from here.
+# published from here. The Linux ones also carry the service. Build those with
+# scripts/desktop/linux/build.sh, which uses the oldest system they run on.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -26,15 +27,32 @@ CLI="$("$ROOT/scripts/desktop/tools.sh")"
 # the package.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$ROOT=/src"
 
+linux=()
+bundles=(--bundles "$(IFS=,; echo "$*")")
+if [ "$(uname -s)" = Linux ]; then
+  for kind in "$@"; do linux+=("--$kind"); done
+  bundles=(--no-bundle)
+  : "${CAVEVPN_UNBOUND:?the program that scripts/desktop/unbound/build.sh made}"
+fi
+
 cd "$ROOT/apps/desktop/src-tauri"
-"$CLI" build --ci --bundles "$(IFS=,; echo "$*")" -- --locked
+"$CLI" build --ci "${bundles[@]}" -- --locked
 
 program="$TARGET/release/cave-vpn"
 [ -f "$program" ] || program="$program.exe"
 python3 "$ROOT/scripts/desktop/check_release.py" "$program"
-python3 "$ROOT/tools/shipped_check.py" "$program"
+if [ -n "${CAVEVPN_CHECK_LATER:-}" ]; then
+  # Inside a container without pnpm. Whoever started it checks this copy.
+  cp "$program" "$CAVEVPN_CHECK_LATER"
+else
+  python3 "$ROOT/tools/shipped_check.py" "$program"
+fi
 
 mkdir -p "$OUT"
+if [ ${#linux[@]} -gt 0 ]; then
+  python3 "$ROOT/scripts/desktop/linux/package.py" --out "$OUT" --app "$program" --unbound "$CAVEVPN_UNBOUND" "${linux[@]}"
+  exit
+fi
 for kind in "$@"; do
   case "$kind" in
     app) folder=macos; pattern='*.app' ;;

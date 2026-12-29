@@ -321,7 +321,8 @@ export interface ServiceStatus {
   storage: "ok" | "full" | "read-only";
   resolverProgram: {
     origin: "bundled" | "system";
-    version: string;
+    state: "ready" | "checking" | "broken";
+    version: string | null;
   } | null;
 }
 
@@ -948,6 +949,8 @@ export interface CommandMap {
         expiresAt: string | null;
         reason: string;
         builtin: boolean;
+        networkId?: string | null;
+        inactiveReason?: string | null;
       }>;
     };
   };

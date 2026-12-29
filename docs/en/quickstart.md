@@ -9,6 +9,8 @@ This guide covers all 8 user workflows from Section 9 and provides a reproducibl
 4. Small starter lists for `ads` and `trackers` work offline. The bundled `phishing` and `malware` files are placeholders, so download a real list for those categories. Use **Why Blocked?** to inspect any domain locally with zero network queries.
 5. Status clearly displays `Local filters only (no VPN)` — your home IP remains visible.
 
+More about providers, lists, limits and other DNS programs: [DNS and local filters](dns.md).
+
 ## 2. Import an Existing WireGuard `.conf`
 1. On **Connect** (`reports/screenshots/desktop-1440x900-dark-en.png`), click **+ Add Exit**.
 2. Paste or load a standard WireGuard `.conf`. Forbidden shell hooks (`PreUp`, `PostUp`, `PreDown`, `PostDown`, `SaveConfig`) are rejected (`E04-02`).
@@ -43,6 +45,7 @@ Select **Combined Protection** in the connection dock. Enforces strict fail-clos
 ## 7. Disconnect, Pause & Recovery
 - Clicking **Disconnect** returns cleanly to `VPN off` and removes Cave VPN guard rules.
 - Pause is strictly forbidden in lockdown mode and automatically cancels on wake after suspend (`E11-01`).
+- When the app does not open or the network stays closed, `sudo cavevpn doctor` says what is in place and `sudo cavevpn recover` undoes it. On Windows, use `& "$env:ProgramFiles\Cave VPN\cavevpn.exe"` instead of `sudo cavevpn`, in a terminal with administrator rights. Both work without the app, without the service and without the Internet. [Details](../ipc.md#when-nobody-answers)
 - On a gateway or exit server, also without a network: `sudo cavectl doctor` says what is wrong, `sudo cavectl recover` gives a code for a new password.
 
 ## 8. Remove a gateway or exit server

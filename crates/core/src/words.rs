@@ -30,10 +30,10 @@ impl Lang {
     pub fn state(self, state: SnapshotState) -> &'static str {
         use SnapshotState as S;
         match state {
-            S::Off => self.say("VPN off", "VPN κλειστό"),
-            S::LocalFilters => self.say("Filters active · VPN off", "Φίλτρα ενεργά · VPN κλειστό"),
+            S::Off => self.say("VPN is off", "VPN κλειστό"),
+            S::LocalFilters => self.say("Filters on · VPN off", "Φίλτρα ενεργά · VPN κλειστό"),
             S::Paused => self.say("Paused", "Σε παύση"),
-            S::Recovering => self.say("Restoring network settings", "Επαναφορά δικτύου σε εξέλιξη"),
+            S::Recovering => self.say("Restoring the network", "Επαναφορά δικτύου σε εξέλιξη"),
             S::Disconnecting => self.say(
                 "Disconnecting and checking settings",
                 "Αποσύνδεση και έλεγχος ρυθμίσεων",
@@ -42,15 +42,15 @@ impl Lang {
                 "Creating a secure connection",
                 "Δημιουργία ασφαλούς σύνδεσης",
             ),
-            S::Checking => self.say("Checking exit and DNS", "Έλεγχος εξόδου και DNS"),
+            S::Checking => self.say("Checking the exit and DNS", "Έλεγχος εξόδου και DNS"),
             S::HomeActive => self.say(
-                "Filters active · Home IP visible",
+                "Filters on · Home IP visible",
                 "Φίλτρα ενεργά · Οικιακή IP ορατή",
             ),
             S::ExitActive => self.say("External exit active", "Εξωτερική έξοδος ενεργή"),
             S::Degraded => self.say("Limited protection", "Περιορισμένη προστασία"),
             S::Blocked => self.say(
-                "Internet stopped for protection",
+                "Internet is cut for protection",
                 "Το Internet έχει διακοπεί για προστασία",
             ),
             S::Error => self.say("Protection not confirmed", "Δεν επιβεβαιώθηκε προστασία"),
@@ -59,13 +59,20 @@ impl Lang {
 
     pub fn unreachable(self) -> &'static str {
         self.say(
-            "Current protection can't be confirmed",
+            "I cannot confirm the current protection",
             "Δεν μπορώ να επιβεβαιώσω την τρέχουσα προστασία",
         )
     }
 
     pub fn connecting(self) -> &'static str {
-        self.say("Asking the service", "Επικοινωνία με την υπηρεσία")
+        self.say("Waiting for the service", "Αναμονή για την υπηρεσία")
+    }
+
+    pub fn denied(self) -> &'static str {
+        self.say(
+            "You may not use Cave VPN yet",
+            "Δεν έχεις ακόμη πρόσβαση στο Cave VPN",
+        )
     }
 
     pub fn incompatible(self) -> &'static str {
@@ -140,5 +147,45 @@ mod tests {
             Lang::pick(Some(PreferencesLanguage::System), Some("el")),
             Lang::El
         );
+    }
+
+    /// The tray speaks before the window has loaded. The same state must not
+    /// get other words a moment later.
+    #[test]
+    fn the_tray_and_the_window_use_the_same_words() {
+        use SnapshotState as S;
+        let window = include_str!("../../../packages/ui/src/i18n/state.ts");
+        let states = [
+            ("OFF", S::Off),
+            ("LOCAL_FILTERS", S::LocalFilters),
+            ("RECOVERING", S::Recovering),
+            ("DISCONNECTING", S::Disconnecting),
+            ("CONNECTING", S::Connecting),
+            ("CHECKING", S::Checking),
+            ("HOME_ACTIVE", S::HomeActive),
+            ("EXIT_ACTIVE", S::ExitActive),
+            ("DEGRADED", S::Degraded),
+            ("BLOCKED", S::Blocked),
+            ("ERROR", S::Error),
+        ];
+        for (name, state) in states {
+            for lang in [Lang::En, Lang::El] {
+                let line = format!("    {name}: \"{}\",", lang.state(state));
+                assert!(window.contains(&line), "the window has other words: {line}");
+            }
+        }
+        let window = [
+            window,
+            include_str!("../../../packages/ui/src/i18n/reasons.ts"),
+            include_str!("../../../apps/desktop/src/state/status.ts"),
+        ]
+        .concat();
+        for lang in [Lang::En, Lang::El] {
+            for words in [lang.unreachable(), lang.connecting(), lang.denied()] {
+                assert!(window.contains(&format!("\"{words}\"")), "{words}");
+            }
+        }
+        // Only the window knows until when.
+        assert!(window.contains(&format!("PAUSED: \"{} until", Lang::En.state(S::Paused))));
     }
 }

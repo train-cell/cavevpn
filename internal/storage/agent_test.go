@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -246,5 +247,57 @@ func TestPruneKeepsWhatIsStillNeeded(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM operations WHERE id='unfinished'`); n != 1 {
 		t.Error("an unfinished operation was forgotten")
+	}
+}
+
+// What a person deletes is gone from the disk, not only from the tables.
+func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	a := openAgent(t, path, AgentOptions{})
+	const mark = "canary-7f3a91"
+	onDisk := func() (found []string) {
+		files, _ := filepath.Glob(path + "*")
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(b, []byte(mark)) {
+				found = append(found, filepath.Base(f))
+			}
+		}
+		return found
+	}
+	if err := a.Update(context.Background(), func(tx *Tx) error {
+		for i := range 300 {
+			tx.Audit(time.Unix(int64(i), 0), mark, "owner", "ok", int64(i))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(onDisk()) == 0 {
+		t.Fatal("the search does not find what is there")
+	}
+	for _, copy := range []string{path + ".backup", a.CopyBeforeUpdate()} {
+		if err := a.Backup(copy); err != nil {
+			t.Fatal(err)
+		}
+		if f := onDisk(); slices.Contains(f, filepath.Base(copy)) {
+			t.Errorf("the record is in a copy: %v", f)
+		}
+	}
+	if err := a.Update(context.Background(), func(tx *Tx) error { tx.ClearAudit(); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Scrub(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f := onDisk(); len(f) > 0 {
+		t.Errorf("still in %v after deleting", f)
+	}
+	b := openAgent(t, path+".backup", AgentOptions{}) // the copy is a database of its own
+	if _, err := b.Load(context.Background()); err != nil {
+		t.Errorf("the copy cannot be used: %v", err)
 	}
 }

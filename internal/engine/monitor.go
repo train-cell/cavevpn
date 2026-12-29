@@ -29,6 +29,9 @@ func (e *Engine) due() time.Duration {
 	if left, ok := e.nextLease(now, mono); ok && at(left, e.endLeases) {
 		return 0
 	}
+	if c.nameBy != 0 && at(c.nameBy-mono, e.noName) {
+		return 0
+	}
 	e.mu.Lock()
 	confirm := e.m.confirm
 	e.mu.Unlock()
@@ -39,11 +42,14 @@ func (e *Engine) due() time.Duration {
 		if at(min(c.pauseEnd-mono, c.pauseWall.Sub(now)), func() { e.resume(e.startOp("resume").OperationID)() }) {
 			return 0
 		}
-	case c.want == nil:
+	case c.want == nil && c.guard == nil:
 	case c.retryAt != 0:
-		if at(c.retryAt-mono, e.try) {
+		if at(c.retryAt-mono, e.try) || c.cur == nil && c.guard != nil && at(c.nextCheck-mono, e.watchBlock) {
 			return 0
 		}
+	case c.cur != nil && !slices.EqualFunc(c.cur.around, c.cur.plan.LAN, sameAllow):
+		_ = e.lead()
+		return 0
 	default:
 		if at(c.nextCheck-mono, e.heartbeat) || c.cur != nil && c.cur.mode() != ModeFilters && at(c.nextFlow-mono, e.listen) || c.cur != nil && c.nextAddress != 0 && at(c.nextAddress-mono, e.recheckAddress) {
 			return 0
@@ -115,6 +121,7 @@ func (e *Engine) recheck(reason string, address bool) findings {
 			// new connection, and the second look tells whether it helped.
 			actx, cancel := context.WithTimeout(ctx, tunnelLimit)
 			_ = e.system(actx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, l.plan, e.recorder(c.op)) })
+			l.around = l.plan.LAN
 			cancel()
 		}
 		// One lost packet is not a lost connection.
@@ -244,7 +251,7 @@ func (e *Engine) holdBack(ctx context.Context, l *link, reason string, a address
 }
 
 // peek looks whether a connection that was given up would work again. It also
-// keeps the proof fresh that traffic is stopped.
+// keeps the proof fresh that traffic is stopped, and sees to it that it is.
 func (e *Engine) peek() {
 	c := &e.co
 	l := c.last
@@ -255,26 +262,81 @@ func (e *Engine) peek() {
 	ctx, done := e.begin(true)
 	defer done()
 	plan := *c.guard
-	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
-		// Not even our own questions get out, so a person or another network has
-		// to start the next attempt.
-		_ = e.proveBlock(ctx, l, plan)
-		e.planChecks()
-		return
-	}
 	e.mu.Lock()
 	wrong := e.m.f.reason == ReasonMismatch || e.m.f.reason == ReasonVerifier
 	e.mu.Unlock()
+	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
+		// Not even our own questions get out. What can be told without them is
+		// whether an attempt would get as far as its own guard.
+		_ = e.proveBlock(ctx, l, plan)
+		e.mend(ctx, l)
+		e.planChecks()
+		if c.want != nil && !c.refused && !wrong && !e.frozen() && e.couldTry(ctx, *c.want) {
+			e.again()
+		}
+		return
+	}
 	f := e.check(ctx, l, plan, wrong)
 	if interrupted(ctx) {
 		c.nextCheck = e.mono() + 1
 		return
 	}
 	e.learned(l, f)
+	if l.mode() != ModeFilters {
+		e.mend(ctx, l)
+	}
 	e.planChecks()
 	if !e.frozen() && f.judge() == nil && addressFailure(l, f.ip) == nil {
 		e.again()
 	}
+}
+
+// watchBlock does the part of peek that cannot wait until the next attempt is
+// over: is traffic really stopped?
+func (e *Engine) watchBlock() {
+	c := &e.co
+	if c.last != nil && c.guard != nil && c.last.mode() != ModeFilters {
+		ctx, done := e.begin(true)
+		defer done()
+		_ = e.proveBlock(ctx, c.last, *c.guard)
+		e.mend(ctx, c.last)
+	}
+	e.planChecks()
+}
+
+// mend sets the guard again when a check has found that it stops nothing. The
+// adapter does that by itself when it sees a change, but it may miss one, or
+// the guard could not be set the first time.
+func (e *Engine) mend(ctx context.Context, l *link) {
+	e.mu.Lock()
+	holds := e.m.f.proofs[CheckBlock].status != failed
+	e.mu.Unlock()
+	if holds || interrupted(ctx) || e.co.theirs {
+		return
+	}
+	if e.fasten(*e.co.guard) == nil {
+		_ = e.proveBlock(ctx, l, *e.co.guard)
+	}
+}
+
+// couldTry reports whether what stopped the last attempt before it began is
+// over: no way to the exit, or keys that could not be read.
+func (e *Engine) couldTry(ctx context.Context, t target) bool {
+	if e.reason() == "STORAGE_FULL" {
+		return false // only an attempt can find out
+	}
+	links, f := e.links(ctx, t)
+	if f != nil {
+		return false
+	}
+	for _, l := range links {
+		plan := l.plan
+		plan.OperationID, plan.Generation, plan.Hold = randomID("op"), e.generation(), l.hold
+		if e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Prepare(ctx, plan, nil) }) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // again starts the attempts from the beginning.
@@ -303,6 +365,31 @@ func (e *Engine) renewGuard(ctx context.Context, l *link, again bool) *failure {
 	return nil
 }
 
+// lead makes the routes follow the exceptions. The guard lets a device through;
+// whether the way there leads around the tunnel is decided by the routes. It
+// comes after the guard and is no part of closing something: what the guard
+// stops goes nowhere, whatever the routes say.
+func (e *Engine) lead() *failure {
+	l := e.co.cur
+	if l == nil || slices.EqualFunc(l.around, l.plan.LAN, sameAllow) {
+		return nil
+	}
+	ctx, done := e.begin(true)
+	defer done()
+	actx, cancel := context.WithTimeout(ctx, tunnelLimit)
+	defer cancel()
+	err := e.system(actx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, l.plan, e.recorder(e.co.op)) })
+	if interrupted(ctx) {
+		return &failure{interrupted: true} // still to be done
+	}
+	l.around = l.plan.LAN
+	if err != nil {
+		e.co.nextCheck = e.mono() + 1 // tells what is wrong, and tries once more
+		return failedWith(actx, err)
+	}
+	return nil
+}
+
 func sameAllow(a, b platform.LANAllow) bool {
 	return a.Prefix == b.Prefix && a.Protocol == b.Protocol && a.Port == b.Port &&
 		(a.ExpiresAt == b.ExpiresAt || a.ExpiresAt != nil && b.ExpiresAt != nil && a.ExpiresAt.Equal(*b.ExpiresAt))
@@ -321,7 +408,7 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 				reason = ReasonNetwork
 				e.abilities.forget()
 			} else {
-				e.lanChanged()
+				_ = e.lanChanged()
 			}
 		case platform.EventResume:
 			reason, asleep = orElse(reason, "WOKE_UP"), false
@@ -340,6 +427,10 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 			m.f.set(CheckBlock, proof{status: failed, reason: ReasonTampered, detail: ReasonTampered, wall: e.now(), at: e.mono(), ttl: localTTL})
 		})
 	}
+	if moved && c.cur == nil {
+		// What was allowed on the last network is closed before anything else.
+		_ = e.lanChanged()
+	}
 	switch {
 	case asleep:
 		// Nothing is known about the time in between.
@@ -350,7 +441,7 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 	case reason != "" && !e.frozen():
 		e.again()
 	case tampered:
-		c.nextCheck = e.mono() + 1
+		e.watchBlock()
 	}
 	e.automate(evs, moved)
 }
@@ -435,7 +526,7 @@ func (e *Engine) endLeases() {
 		_ = e.o.Resolver.SetRules(e.ctx, e.activeLists(), e.exceptions())
 	}
 	if rules {
-		e.lanChanged()
+		_ = e.lanChanged()
 	}
 	for _, l := range gone {
 		if k, ok := readKey(l); ok {
@@ -444,11 +535,29 @@ func (e *Engine) endLeases() {
 	}
 }
 
-// lanChanged puts new exceptions for the local network in place.
-func (e *Engine) lanChanged() {
-	l := e.co.cur
+// lanChanged makes the guard follow the exceptions for the local network, with
+// a connection or without one.
+func (e *Engine) lanChanged() *failure {
+	c := &e.co
+	l := c.cur
 	if l == nil {
-		return
+		if c.guard == nil || c.last == nil {
+			return nil
+		}
+		lan := e.lan(c.last.target)
+		if slices.EqualFunc(lan, c.guard.LAN, sameAllow) {
+			return nil
+		}
+		if c.theirs {
+			return &failure{reason: ReasonConflict}
+		}
+		plan := *c.guard
+		plan.LAN = lan
+		f := e.fasten(plan)
+		if f != nil {
+			c.nextCheck = e.mono() + 1 // finds the difference and tries again
+		}
+		return f
 	}
 	ctx, done := e.begin(false)
 	f := e.renewGuard(ctx, l, false)
@@ -456,4 +565,5 @@ func (e *Engine) lanChanged() {
 	if f != nil && !f.interrupted {
 		e.lost(f)
 	}
+	return f
 }

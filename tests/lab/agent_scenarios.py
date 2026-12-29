@@ -51,16 +51,25 @@ def the_measurement_finds_leaks(line):
 def the_guard_is_what_stops_them(line):
     """Somebody deletes the guard: leaks are counted, and the agent repairs it."""
     protected()
-    line.reset(1)
-    pc("nft delete table inet cavevpn")
-    lab.traffic(2)
-    leaks = line.report()["Leaks"]
+    # The agent is faster than any program can start, so it has to stand still
+    # for the first part.
+    agent = lab.pid()
+    pc(f"kill -STOP {agent}")
+    try:
+        line.reset(1)
+        pc("nft delete table inet cavevpn")
+        lab.traffic(2)
+        leaks = line.report()["Leaks"]
+    finally:
+        pc(f"kill -CONT {agent}")
     check(leaks > 0, "no leaks without the guard, so the other results prove nothing")
     lab.until("the guard", lambda: pc("nft list table inet cavevpn", ok=False).returncode == 0, 10)
     line.reset(1)
     lab.traffic()
     line.no_leak()
-    return f"{leaks} packets until the agent had put it back"
+
+    away = pc("nft delete table inet cavevpn; a=$(date +%s%N); until nft list table inet cavevpn >/dev/null 2>&1; do :; done; echo $(( ($(date +%s%N) - a) / 1000000 ))").stdout.strip()
+    return f"{leaks} packets while the agent stood still, 0 afterwards; when it runs, the guard is back after {away} ms"
 
 
 def the_agent_is_killed(line):
@@ -132,6 +141,8 @@ def a_restart_stays_closed(line):
 def a_dead_exit_is_noticed(line):
     protected()
     line.reset(1)
+    # Otherwise the exit comes back without its IPv6 address.
+    lab.sh(lab.EXITS[1], "sysctl -qw net.ipv6.conf.wg0.keep_addr_on_down=1")
     lab.sh(lab.EXITS[1], "ip link set wg0 down")
     began = time.monotonic()
     try:

@@ -43,7 +43,7 @@ type Resolver interface {
 	Totals(ctx context.Context) (relay.Totals, bool)
 	Reserve() ([]netip.AddrPort, error)
 	Running() bool
-	Program(ctx context.Context) (resolver.Program, bool)
+	Program() resolver.Program
 	Changed() <-chan struct{}
 	Stop()
 }
@@ -102,6 +102,9 @@ type Engine struct {
 
 	// writeMu lets one accepted change happen at a time.
 	writeMu sync.Mutex
+	// copies lets one copy of the database be made or removed at a time.
+	copies  sync.Mutex
+	erasing atomic.Bool // eraseCopies is about to begin
 	calls   calls
 	drafts  drafts
 
