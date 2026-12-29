@@ -31,12 +31,12 @@ There is nothing to download yet, so you build the package yourself. Besides the
 python3 tools/task.py doctor
 ```
 
-Then build and install. The first time it takes long, because it also builds the resolver:
+Then build the package for this computer and install it. The first time it takes long, because it also builds the resolver:
 
 | System | How |
 |---|---|
-| Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-x64` for Intel and AMD, or `linux-desktop-arm64` for ARM, then `sudo apt install ./dist/cave-vpn_*.deb` |
-| Fedora | The same script, then `sudo dnf install ./dist/cave-vpn-*.rpm` |
+| Ubuntu 22.04 or later, Debian 12 or later | `python3 tools/task.py package`, then `sudo apt install ./dist/cave-vpn_*.deb` |
+| Fedora | The same command, then `sudo dnf install ./dist/cave-vpn-*.rpm` |
 | macOS, Windows | Not ready. [A page for testers](testers.md) says how to build, install and remove it. Do not install it on a computer you need. |
 
 So far the packages have run in our lab, on Ubuntu 24.04 and Fedora 44, with ARM as well as with Intel or AMD. Nobody has tried them on Ubuntu 22.04, on Debian or on a computer that somebody uses every day.

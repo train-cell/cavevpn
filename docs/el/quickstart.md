@@ -31,12 +31,12 @@ python3 tools/task.py demo-app
 python3 tools/task.py doctor
 ```
 
-Μετά φτιάξε το πακέτο και εγκατάστησέ το. Την πρώτη φορά αργεί, γιατί χτίζει και τον resolver:
+Μετά φτιάξε το πακέτο για αυτόν τον υπολογιστή και εγκατάστησέ το. Την πρώτη φορά αργεί, γιατί χτίζει και τον resolver:
 
 | Σύστημα | Πώς |
 |---|---|
-| Ubuntu 22.04 ή νεότερο, Debian 12 ή νεότερο | `scripts/package.sh linux-desktop-x64` για Intel και AMD, ή `linux-desktop-arm64` για ARM, μετά `sudo apt install ./dist/cave-vpn_*.deb` |
-| Fedora | Το ίδιο script, μετά `sudo dnf install ./dist/cave-vpn-*.rpm` |
+| Ubuntu 22.04 ή νεότερο, Debian 12 ή νεότερο | `python3 tools/task.py package`, μετά `sudo apt install ./dist/cave-vpn_*.deb` |
+| Fedora | Η ίδια εντολή, μετά `sudo dnf install ./dist/cave-vpn-*.rpm` |
 | macOS, Windows | Δεν είναι έτοιμο. [Μια σελίδα για όσους θέλουν να δοκιμάσουν](testers.md) γράφει πώς χτίζεται, εγκαθίσταται και αφαιρείται. Μην το βάλεις σε υπολογιστή που χρειάζεσαι. |
 
 Ως τώρα τα πακέτα έχουν τρέξει στο εργαστήριό μας, σε Ubuntu 24.04 και Fedora 44, με ARM και με Intel ή AMD. Σε Ubuntu 22.04, σε Debian ή σε υπολογιστή που κάποιος χρησιμοποιεί κάθε μέρα δεν τα έχει δοκιμάσει ακόμη κανείς.
