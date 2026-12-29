@@ -122,3 +122,37 @@ func TestAnswers(t *testing.T) {
 		}
 	})
 }
+
+// A server that cannot read a question may answer without repeating it. It is
+// there all the same. Anything else without the question is not for us.
+func TestAnswerWithoutTheQuestion(t *testing.T) {
+	for name, c := range map[string]struct {
+		code dnsmessage.RCode
+		want bool
+	}{"cannot read it": {dnsmessage.RCodeFormatError, true}, "claims success": {dnsmessage.RCodeSuccess, false}} {
+		t.Run(name, func(t *testing.T) {
+			s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			go func() {
+				buf := make([]byte, 1500)
+				for {
+					_, who, err := s.ReadFromUDPAddrPort(buf)
+					if err != nil {
+						return
+					}
+					m := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(buf[0])<<8 | uint16(buf[1]), Response: true, RCode: c.code}}
+					b, _ := m.Pack()
+					_, _ = s.WriteToUDPAddrPort(b, who)
+				}
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if got := Answers(ctx, s.LocalAddr().(*net.UDPAddr).AddrPort()); got != c.want {
+				t.Errorf("it counts as an answer: %v", got)
+			}
+		})
+	}
+}

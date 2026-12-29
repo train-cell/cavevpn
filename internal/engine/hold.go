@@ -62,7 +62,7 @@ func (e *Engine) stop(l *link) (show func(m *model)) {
 
 // askBlock looks at the guard alone. ok is false when no answer came in time.
 func (e *Engine) askBlock(ctx context.Context, plan platform.Plan) (p proof, ok bool) {
-	ctx, cancel := context.WithTimeout(ctx, blockLimit)
+	ctx, cancel := context.WithTimeout(ctx, guardLimit)
 	defer cancel()
 	v, _ := e.verify(ctx, plan)
 	return e.blockProof(plan, v.Block), v.Block.Status != ""

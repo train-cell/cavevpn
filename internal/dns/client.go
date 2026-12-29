@@ -101,7 +101,10 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 			return Reply{}, err
 		}
 		var m dnsmessage.Message
-		if m.Unpack(in[:n]) != nil || !m.Response || m.ID != id || len(m.Questions) != 1 || m.Questions[0] != q {
+		ours := m.Unpack(in[:n]) == nil && m.Response && m.ID == id
+		// A server that cannot read the question may leave it out of its answer.
+		unread := len(m.Questions) == 0 && m.RCode == dnsmessage.RCodeFormatError
+		if !ours || !unread && (len(m.Questions) != 1 || m.Questions[0] != q) {
 			if network == "tcp" {
 				return Reply{}, ErrReply
 			}
