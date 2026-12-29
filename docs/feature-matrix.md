@@ -61,7 +61,7 @@ This page is written by `python3 tools/feature_matrix.py` from `features.json`. 
 
 | Feature | What Cave VPN does | Known limit | Privacy | Needs | Status | Stage |
 |---|---|---|---|---|---|---|
-| `F-SPEED-TEST` | Measures download, upload and response time without a VPN and through each exit, and shows them side by side. A guided comparison does both and connects the same profile again. | The window and the demo are ready. The part of the service that measures is not, and until then the page says so. One test uses up to 1 GB of data. | Nobody is asked before you choose a server and press the button. The server sees the time, the amount of data and the IP address you come from. | The server of Cloudflare or a LibreSpeed server of your own. | planned | M3 |
+| `F-SPEED-TEST` | Measures download, upload and response time without a VPN and through each exit, and shows them side by side. A guided comparison does both, with a pause of the VPN that the service ends by itself. | The window and the demo are ready. The part of the service that measures is not, and until then the page says so. One test uses up to 1 GB of data. A strict profile has no comparison. | Nobody is asked before you choose a server and press the button. The server sees the time, the amount of data and the IP address you come from. | The server of Cloudflare or a LibreSpeed server of your own. | planned | M3 |
 
 ## Proof
 

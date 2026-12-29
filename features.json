@@ -1558,12 +1558,12 @@
     {
       "id": "F-SPEED-TEST",
       "what": {
-        "en": "Measures download, upload and response time without a VPN and through each exit, and shows them side by side. A guided comparison does both and connects the same profile again.",
-        "el": "Μετρά λήψη, αποστολή και χρόνο απόκρισης χωρίς VPN και μέσα από κάθε έξοδο και τα δείχνει δίπλα δίπλα. Μια σύγκριση με βήματα κάνει και τα δύο και συνδέει ξανά το ίδιο προφίλ."
+        "en": "Measures download, upload and response time without a VPN and through each exit, and shows them side by side. A guided comparison does both, with a pause of the VPN that the service ends by itself.",
+        "el": "Μετρά λήψη, αποστολή και χρόνο απόκρισης χωρίς VPN και μέσα από κάθε έξοδο και τα δείχνει δίπλα δίπλα. Μια σύγκριση με βήματα κάνει και τα δύο, με μια παύση του VPN που η υπηρεσία την τελειώνει μόνη της."
       },
       "limit": {
-        "en": "The window and the demo are ready. The part of the service that measures is not, and until then the page says so. One test uses up to 1 GB of data.",
-        "el": "Το παράθυρο και το demo είναι έτοιμα. Το κομμάτι της υπηρεσίας που μετρά δεν είναι, και μέχρι τότε η σελίδα το λέει. Μία μέτρηση χρησιμοποιεί έως 1 GB δεδομένων."
+        "en": "The window and the demo are ready. The part of the service that measures is not, and until then the page says so. One test uses up to 1 GB of data. A strict profile has no comparison.",
+        "el": "Το παράθυρο και το demo είναι έτοιμα. Το κομμάτι της υπηρεσίας που μετρά δεν είναι, και μέχρι τότε η σελίδα το λέει. Μία μέτρηση χρησιμοποιεί έως 1 GB δεδομένων. Ένα αυστηρό προφίλ δεν έχει σύγκριση."
       },
       "privacy": {
         "en": "Nobody is asked before you choose a server and press the button. The server sees the time, the amount of data and the IP address you come from.",
