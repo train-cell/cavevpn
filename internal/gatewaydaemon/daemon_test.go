@@ -301,11 +301,39 @@ func (s *screen) change(q map[string]any) string {
 
 func (s *screen) join(name string, key string) (id string, addr netip.Addr) {
 	s.g.t.Helper()
+	return s.joinTo(name, "home", key)
+}
+
+// must applies a change and keeps it.
+func (s *screen) must(q map[string]any) {
+	s.g.t.Helper()
+	id := s.change(q)
+	s.do("POST", "/v1/changes/"+id+"/apply", nil).is(200, "")
+	s.do("POST", "/v1/changes/"+id+"/confirm", nil) // refused when it needed none
+}
+
+// group makes a group that goes through the house and returns its ID.
+func (s *screen) group(name string) string {
+	s.g.t.Helper()
+	s.must(map[string]any{"kind": "group.create", "name": name, "profileId": "home"})
+	var l struct{ Groups []struct{ ID, Name string } }
+	s.do("GET", "/v1/groups", nil).is(200, "").into(&l)
+	for _, g := range l.Groups {
+		if g.Name == name {
+			return g.ID
+		}
+	}
+	s.g.t.Fatalf("no group %s in %+v", name, l.Groups)
+	return ""
+}
+
+func (s *screen) joinTo(name, group, key string) (id string, addr netip.Addr) {
+	s.g.t.Helper()
 	var e struct {
 		Device struct{ ID string }
 		Invite string
 	}
-	s.do("POST", "/v1/enrollments", map[string]string{"name": name, "groupId": "home"}).is(201, "").into(&e)
+	s.do("POST", "/v1/enrollments", map[string]string{"name": name, "groupId": group}).is(201, "").into(&e)
 	i, err := invite.Parse(e.Invite)
 	if err != nil {
 		s.g.t.Fatal(err)
@@ -898,7 +926,7 @@ func TestBackupNamesDevicesNobodyKnows(t *testing.T) {
 	var found struct {
 		SameGateway bool
 		Devices     int
-		Unknown     []struct{ ID, Name, Code string }
+		Doubts      []doubt
 	}
 	list := func() string {
 		var v struct{ Devices json.RawMessage }
@@ -907,7 +935,7 @@ func TestBackupNamesDevicesNobodyKnows(t *testing.T) {
 	}
 	before := list()
 	c.do("POST", "/v1/console/restore/check", file).is(200, "").into(&found)
-	if !found.SameGateway || found.Devices != 2 || len(found.Unknown) != 1 || found.Unknown[0].ID != id || found.Unknown[0].Name != "Laptop" || found.Unknown[0].Code != netstate.KeyCode(nettest.Key(99)) {
+	if !found.SameGateway || found.Devices != 2 || len(found.Doubts) != 1 || found.Doubts[0].File.ID != id || found.Doubts[0].File.Name != "Laptop" || found.Doubts[0].Now != nil || found.Doubts[0].Code != netstate.KeyCode(nettest.Key(99)) {
 		t.Fatalf("%+v", found)
 	}
 	if after := list(); before != after {
@@ -928,10 +956,137 @@ func TestBackupNamesDevicesNobodyKnows(t *testing.T) {
 	// Revoked is revoked. Not even a yes brings that key back.
 	s.again().do("POST", "/v1/devices/"+id+"/revoke", nil).is(200, "")
 	c.do("POST", "/v1/console/restore/check", file).is(200, "").into(&found)
-	if len(found.Unknown) != 0 {
-		t.Errorf("asks about a revoked device: %+v", found.Unknown)
+	if len(found.Doubts) != 0 {
+		t.Errorf("asks about a revoked device: %+v", found.Doubts)
 	}
 	restore("?device="+id, file, 1, false)
+}
+
+type doubt struct {
+	Code string
+	File struct{ ID, Name, Group, Address string }
+	Now  *struct{ ID, Name, Group, Address string }
+}
+
+// A known key says who somebody is. What that device is called and where it
+// belongs still comes from the file, and whoever can write to it could give a
+// guest the place of the owner.
+func TestBackupCannotMoveKnownDevicesUnseen(t *testing.T) {
+	g := start(t)
+	s := g.owner()
+	guests := s.group("Guests")
+	guest, _ := s.joinTo("Guest phone", guests, nettest.Key(10))
+	owner, _ := s.join("Owner laptop", nettest.Key(11))
+	file := s.do("POST", "/v1/backups", nil).is(200, "").body
+	c := g.console()
+	type finding struct {
+		Doubts  []doubt
+		Renamed []struct{ Kind, Now, File string }
+	}
+	check := func(file []byte) (f finding) {
+		t.Helper()
+		c.do("POST", "/v1/console/restore/check", string(file)).is(200, "").into(&f)
+		return f
+	}
+	type row struct{ ID, Name, GroupID, Status, Code string }
+	device := func(code string) row {
+		t.Helper()
+		var v struct{ Devices []row }
+		s.do("GET", "/v1/devices", nil).is(200, "").into(&v)
+		i := slices.IndexFunc(v.Devices, func(d row) bool { return d.Code == code })
+		if i < 0 {
+			return row{}
+		}
+		return v.Devices[i]
+	}
+	restore := func(query string, file []byte, wantExpired int) {
+		t.Helper()
+		var r struct{ Expired int }
+		c.do("POST", "/v1/console/restore"+query, string(file)).is(200, "").into(&r)
+		if r.Expired != wantExpired {
+			t.Fatalf("%d came back as expired, not %d", r.Expired, wantExpired)
+		}
+		s = s.again()
+	}
+	changed := func(f func(*gatewaystore.Backup)) []byte {
+		t.Helper()
+		b, err := gatewaystore.DecodeBackup(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f(&b)
+		raw, err := b.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	guestCode, ownerCode := netstate.KeyCode(nettest.Key(10)), netstate.KeyCode(nettest.Key(11))
+
+	if f := check(file); len(f.Doubts) != 0 || len(f.Renamed) != 0 {
+		t.Fatalf("a backup of right now raises questions: %+v", f)
+	}
+	at := func(b *gatewaystore.Backup, id string) *gatewaystore.BackupDevice {
+		return &b.Devices[slices.IndexFunc(b.Devices, func(d gatewaystore.BackupDevice) bool { return d.ID == id })]
+	}
+	for name, forge := range map[string]func(*gatewaystore.Backup){
+		"the keys changed places": func(b *gatewaystore.Backup) {
+			at(b, guest).PublicKey, at(b, owner).PublicKey = at(b, owner).PublicKey, at(b, guest).PublicKey
+		},
+		"the groups changed places": func(b *gatewaystore.Backup) {
+			at(b, guest).GroupID, at(b, owner).GroupID = at(b, owner).GroupID, at(b, guest).GroupID
+		},
+		"the names changed places": func(b *gatewaystore.Backup) {
+			at(b, guest).Name, at(b, owner).Name = at(b, owner).Name, at(b, guest).Name
+		},
+		"the addresses changed places": func(b *gatewaystore.Backup) {
+			at(b, guest).AddressIndex, at(b, owner).AddressIndex = at(b, owner).AddressIndex, at(b, guest).AddressIndex
+		},
+		"the entries changed places": func(b *gatewaystore.Backup) {
+			x, y := at(b, guest), at(b, owner)
+			x.ID, y.ID = y.ID, x.ID
+		},
+	} {
+		if f := check(changed(forge)); len(f.Doubts) != 2 || f.Doubts[0].Now == nil || f.Doubts[1].Now == nil {
+			t.Errorf("%s, and the check says %+v", name, f)
+		}
+	}
+
+	forged := changed(func(b *gatewaystore.Backup) {
+		at(b, guest).PublicKey, at(b, owner).PublicKey = at(b, owner).PublicKey, at(b, guest).PublicKey
+		for i := range b.Groups { // and the names of the groups hide it
+			switch b.Groups[i].ID {
+			case guests:
+				b.Groups[i].Name = "Home"
+			case "home":
+				b.Groups[i].Name = "Guests"
+			}
+		}
+	})
+	f := check(forged)
+	i := slices.IndexFunc(f.Doubts, func(d doubt) bool { return d.Code == guestCode })
+	if i < 0 || f.Doubts[i].Now == nil || f.Doubts[i].Now.Group != "Guests" || f.Doubts[i].File.Group == "Guests" || f.Doubts[i].File.Name != "Owner laptop" || len(f.Renamed) != 2 {
+		t.Fatalf("the owner is not told that the guest would get another place: %+v", f)
+	}
+	restore("", forged, 2)
+	if d := device(guestCode); d.Status == "active" {
+		t.Fatalf("the guest got the place of the owner and nobody was asked: %+v", d)
+	}
+
+	// An honest old backup: since then one device got another name and group.
+	restore("?device="+guest+"&device="+owner, file, 0)
+	s.do("PUT", "/v1/devices/"+guest, map[string]string{"name": "Anna's phone"}).is(200, "")
+	s.must(map[string]any{"kind": "device.group", "deviceId": guest, "groupId": "home"})
+	if f := check(file); len(f.Doubts) != 1 || f.Doubts[0].Now == nil || f.Doubts[0].Now.Name != "Anna's phone" || f.Doubts[0].File.Name != "Guest phone" || f.Doubts[0].File.Group != "Guests" {
+		t.Fatalf("%+v", f)
+	}
+	restore("?device="+guest, file, 0)
+	if d := device(guestCode); d.Status != "active" || d.Name != "Guest phone" || d.GroupID != guests {
+		t.Fatalf("the owner said yes, and the old name and group are not back: %+v", d)
+	}
+	if d := device(ownerCode); d.Status != "active" || d.GroupID != "home" {
+		t.Fatalf("a device nobody touched lost something: %+v", d)
+	}
 }
 
 func TestDesktopChannelHasItsOwnKeyAndNoBrowsers(t *testing.T) {

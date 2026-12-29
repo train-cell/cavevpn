@@ -60,6 +60,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `packages.json` says for every package which system and processor it is for, what it needs there, and that it is not signed.
 
 ### Changed
+- The gateway gives the memory of a password check back at once. Before, it kept up to 130 MiB for minutes.
 - Approving, revoking and moving a device ask the kernel for its connections once for each way out instead of twice, and for all ways out at the same time.
 - The admin panel of a gateway stays open when one of its pages cannot be loaded, for example right after an update, and shows that page as soon as it can.
 - The project is now called Cave VPN.
@@ -115,6 +116,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Security
 - The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.
 - Restoring a backup names the devices the gateway does not know and lets them in only when you say so. Before, somebody who could change the file could add a device of their own. For scripts there is `--accept-unknown-devices`.
+- Restoring a backup also shows each known device that would come back with another name, group or address, and asks about it. Before, somebody who could change the file could give a guest's device the place of yours without a word.
 - Password guesses that reach a gateway at the same moment count one by one. Before, all of them were tried before the first wait.
 - The package of the gateway now names the desktop app's package correctly as one it cannot share a machine with.
 - An exit can no longer open a connection to this computer. Before, it reached every program that listens on all addresses, such as a development server or a shared folder, also when the local network could not. This holds in every profile, for IPv4 and IPv6, and covers containers, virtual machines and the local network behind the computer. Answers still come in, and so do the messages that find the right packet size.

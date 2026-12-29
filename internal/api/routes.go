@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -542,11 +544,33 @@ func (s *Server) readBackup(c *call) (b gatewaystore.Backup, sameGateway bool, e
 	return b, b.GatewayKey == s.Devices.Who().GatewayKey, err
 }
 
-// UnknownDevice is a device of a backup that this gateway does not know.
-type UnknownDevice struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Code string `json:"code"`
+// BackupFinding is what a backup would do that only the owner can judge.
+type BackupFinding struct {
+	SameGateway bool          `json:"sameGateway"`
+	Devices     int           `json:"devices"`
+	Doubts      []DeviceDoubt `json:"doubts"`
+	Renamed     []Renamed     `json:"renamed"` // groups and profiles that exist now
+}
+
+// DeviceDoubt is a device of a backup that this gateway does not know, or knows
+// differently. Now is nil in the first case.
+type DeviceDoubt struct {
+	Code string      `json:"code"`
+	File DeviceFact  `json:"file"`
+	Now  *DeviceFact `json:"now"`
+}
+
+type DeviceFact struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Group   string `json:"group"`
+	Address string `json:"address"`
+}
+
+type Renamed struct {
+	Kind string `json:"kind"` // group | profile
+	Now  string `json:"now"`
+	File string `json:"file"`
 }
 
 // checkBackup says what a backup would bring and changes nothing.
@@ -555,25 +579,61 @@ func (s *Server) checkBackup(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	unknown := []UnknownDevice{}
-	if same { // on another gateway every device has to be confirmed again anyway
-		if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
-			list, err := t.Unknown(b)
-			for _, d := range list {
-				unknown = append(unknown, UnknownDevice{d.ID, d.Name, netstate.KeyCode(d.PublicKey)})
-			}
-			return err
-		}); err != nil {
-			return nil, err
-		}
+	out := BackupFinding{SameGateway: same, Devices: len(b.Devices), Doubts: []DeviceDoubt{}, Renamed: []Renamed{}}
+	if !same { // on another gateway every device has to be confirmed again anyway
+		return out, nil
 	}
-	return map[string]any{"sameGateway": same, "devices": len(b.Devices), "unknown": unknown}, nil
+	return out, s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
+		groups, err := t.Groups()
+		if err != nil {
+			return err
+		}
+		profiles, err := t.ProfileNames()
+		if err != nil {
+			return err
+		}
+		// A group is called what it is called now. The file could give the group
+		// of the guests the name of another one.
+		names := map[string]string{}
+		for _, g := range b.Groups {
+			names[g.ID] = g.Name
+		}
+		for _, g := range groups {
+			if file, ok := names[g.ID]; ok && file != g.Name {
+				out.Renamed = append(out.Renamed, Renamed{"group", g.Name, file})
+			}
+			names[g.ID] = g.Name
+		}
+		for _, id := range slices.Sorted(maps.Keys(profiles)) {
+			if file, ok := b.Profiles[id]; ok && file != profiles[id] {
+				out.Renamed = append(out.Renamed, Renamed{"profile", profiles[id], file})
+			}
+		}
+		fact := func(id, name, group string, index int) DeviceFact {
+			at := "-"
+			if v4, _, ok := s.Host.Device(index); ok {
+				at = v4.Addr().String()
+			}
+			return DeviceFact{id, name, names[group], at}
+		}
+		list, err := t.Doubts(b)
+		for _, d := range list {
+			x := DeviceDoubt{Code: netstate.KeyCode(d.Device.PublicKey), File: fact(d.Device.ID, d.Device.Name, d.Device.GroupID, d.Device.AddressIndex)}
+			if n := d.Now; n != nil {
+				now := fact(n.ID, n.Name, n.GroupID, n.AddressIndex)
+				x.Now = &now
+			}
+			out.Doubts = append(out.Doubts, x)
+		}
+		return err
+	})
 }
 
 // restore puts devices and names back at once and returns the preview of the
 // policy, which then goes through a change like any other. A device whose
 // group the policy in force does not know has no way out until then. A device
-// this gateway does not know gets in only when the owner named it.
+// this gateway does not know, or knows differently, gets in only when the owner
+// named it.
 func (s *Server) restore(c *call) (any, error) {
 	b, same, err := s.readBackup(c)
 	if err != nil {
