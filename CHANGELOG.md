@@ -52,6 +52,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 
 ### Changed
+- The gateway gives the memory of a password check back at once. Before, it kept up to 130 MiB for minutes.
 - Approving, revoking and moving a device ask the kernel for its connections once for each way out instead of twice, and for all ways out at the same time.
 - The admin panel of a gateway stays open when one of its pages cannot be loaded, for example right after an update, and shows that page as soon as it can.
 - The project is now called Cave VPN.
