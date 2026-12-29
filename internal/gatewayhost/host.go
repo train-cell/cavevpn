@@ -20,6 +20,7 @@ import (
 const (
 	ConfigDir   = "/etc/cavevpn"
 	HostFile    = ConfigDir + "/host.json"
+	ResolverDir = ConfigDir + "/resolver"
 	ProgramDir  = "/usr/lib/cavevpn"
 	FilterSeed  = "/usr/share/cavevpn/filters"
 	Panel       = "/usr/share/cavevpn/panel"

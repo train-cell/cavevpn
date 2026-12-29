@@ -39,9 +39,79 @@ Description: Cave VPN home gateway and exit server
  until "cavectl setup" or "cavectl exit init" is run.
 """
 
+# The distribution's unbound package starts a resolver for the machine itself
+# as soon as it is installed, and with resolvconf that one becomes the DNS
+# server of the machine at its next start. We only need the program. When unbound arrives together
+# with us it is therefore installed but switched off, the way an administrator
+# would do it, so later updates of it leave it off too. An unbound that was
+# there before stays exactly as it is, and so does one that somebody switches on
+# later: this happens once, in the installation that brings it.
+#
+# A condition holds its start back until our turn to configure comes. A mask
+# would do that too, but then the helper of Debian does not note that the unit
+# was enabled, takes the next update for a new installation and starts it. Our
+# turn may never come, when another package of the same run fails. So a small
+# unit waits for the package system to finish and cleans up in any case.
+OWN_UNBOUND = """
+new=/run/cavevpn-new-unbound
+settle_unbound() {
+    for unit in unbound.service unbound-resolvconf.service; do
+        rm -f /run/systemd/system/$unit.d/cavevpn-install.conf
+        rmdir /run/systemd/system/$unit.d 2>/dev/null || true
+    done
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+    # Its own last step is still to come when the run broke before that, or when
+    # the dependencies are installed afterwards. Then our last step does this.
+    [ "$(dpkg-query -W -f '${db:Status-Status}' unbound 2>/dev/null)" = installed ] || return 0
+    systemctl --quiet disable $1 unbound.service unbound-resolvconf.service 2>/dev/null || true
+    mkdir -p /var/lib/cavevpn-package
+    touch /var/lib/cavevpn-package/unbound-off # so that purging can say it
+    rm -f $new
+}
+"""
+
+PREINST = """#!/bin/sh
+set -e
+if [ "$1" = install ]; then
+    read -r status configured <<X || true
+$(dpkg-query -W -f '${db:Status-Status} ${Config-Version}' unbound 2>/dev/null)
+X
+    case "$status" in
+        installed|triggers-*) arrives= ;;
+        unpacked|half-*) if [ -n "$configured" ]; then arrives=; else arrives=1; fi ;;
+        *) arrives=1 ;;
+    esac
+    if [ -n "$arrives" ]; then
+        touch /run/cavevpn-new-unbound
+        if [ -d /run/systemd/system ]; then
+            for unit in unbound.service unbound-resolvconf.service; do
+                mkdir -p /run/systemd/system/$unit.d
+                printf '[Unit]\\nConditionPathExists=!/run/cavevpn-new-unbound\\n' > /run/systemd/system/$unit.d/cavevpn-install.conf
+            done
+            systemctl daemon-reload
+            cat > /run/cavevpn-install-end <<'X'
+""" + OWN_UNBOUND + """
+# The lock is held for the whole run, by apt as well as by dpkg alone.
+lock=$(stat -c %i /var/lib/dpkg/lock-frontend)
+while grep -q ":$lock " /proc/locks; do sleep 1; done
+if [ -e $new ]; then settle_unbound; fi
+rm -f /run/cavevpn-install-end
+X
+            systemd-run --quiet --collect --unit=cavevpn-install-end /bin/sh /run/cavevpn-install-end || true
+        fi
+    fi
+fi
+"""
+
 POSTINST = """#!/bin/sh
 set -e
+""" + OWN_UNBOUND + """
 if [ "$1" = configure ]; then
+    mkdir -p /var/lib/cavevpn-package
+    if [ -e $new ]; then settle_unbound --now; fi
+    if aa-enabled --quiet 2>/dev/null; then
+        apparmor_parser -r -T -W /etc/apparmor.d/cavevpn-resolver || echo "The AppArmor profile of the name service could not be loaded. Run: sudo cavectl doctor" >&2
+    fi
     systemd-sysusers cavevpn.conf
     systemd-tmpfiles --create cavevpn.conf
     if [ -d /run/systemd/system ]; then
@@ -61,20 +131,46 @@ fi
 
 PRERM = """#!/bin/sh
 set -e
-if [ "$1" = remove ] && [ -e /etc/cavevpn/host.json ]; then
-    cavectl uninstall --keep-data --yes
+if [ "$1" = remove ]; then
+    if [ -e /etc/cavevpn/host.json ]; then cavectl uninstall --keep-data --yes > /dev/null; fi
+    if [ -d /run/systemd/system ]; then systemctl stop cavevpn.slice || true; fi
+    if aa-enabled --quiet 2>/dev/null; then apparmor_parser -R /etc/apparmor.d/cavevpn-resolver 2>/dev/null || true; fi
 fi
 """
 
 POSTRM = """#!/bin/sh
 set -e
+""" + OWN_UNBOUND + """
+unbound_stays() {
+    if [ "$(dpkg-query -W -f '${db:Status-Status}' unbound 2>/dev/null)" = installed ] && ! systemctl --quiet is-enabled unbound.service 2>/dev/null; then
+        echo "The package unbound stays installed and switched off."
+        echo "Switch it on: sudo systemctl enable --now unbound"
+        echo "Remove it:    sudo apt purge unbound"
+    fi
+}
+case "$1" in
+    abort-install|remove|purge|disappear)
+        if [ -e $new ]; then
+            settle_unbound
+            rm -f $new
+            if [ "$1" = abort-install ]; then
+                unbound_stays
+                rm -f /var/lib/cavevpn-package/unbound-off
+                rmdir /var/lib/cavevpn-package 2>/dev/null || true
+            fi
+        fi ;;
+esac
 if [ "$1" = purge ]; then
+    rm -f /etc/apparmor.d/local/cavevpn-resolver /etc/apparmor.d/disable/cavevpn-resolver
+    find /var/cache/apparmor -name cavevpn-resolver -delete 2>/dev/null || true
     rm -rf /etc/cavevpn /var/lib/cavevpn-gateway /var/lib/cavevpn-net /var/lib/cavevpn-filters /var/lib/cavevpn-dns /var/lib/cavevpn-setup /run/cavevpn-net /run/cavevpn-gateway /run/cavevpn-dns
     # Everything these accounts owned is gone, so their numbers are free again.
     for user in cavevpn cavevpn-dns; do
         if getent passwd "$user" >/dev/null; then userdel "$user" || true; fi
         if getent group "$user" >/dev/null; then groupdel "$user" || true; fi
     done
+    if [ -e /var/lib/cavevpn-package/unbound-off ]; then unbound_stays; fi
+    rm -rf /var/lib/cavevpn-package
 fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
 """
@@ -96,6 +192,7 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
         files[f"{UNITS}/{unit.name}"] = (unit.read_bytes(), 0o644)
     for source, place in (("sysusers.conf", "sysusers.d"), ("tmpfiles.conf", "tmpfiles.d"), ("modules.conf", "modules-load.d")):
         files[f"usr/lib/{place}/cavevpn.conf"] = ((linux / source).read_bytes(), 0o644)
+    files["etc/apparmor.d/cavevpn-resolver"] = ((linux / "apparmor.conf").read_bytes(), 0o644)
     for source in sorted((ROOT / "data/filters/bundled").iterdir()):
         files[f"usr/share/cavevpn/filters/{source.name}"] = (source.read_bytes(), 0o644)
     panel = ROOT / "apps/admin-web/dist"
@@ -109,7 +206,10 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
         if source.suffix in {".js", ".css", ".html", ".svg"} and len(data) > 1024:
             files[f"{place}.gz"] = (gzip.compress(data, 9, mtime=0), 0o644)
     doc = f"usr/share/doc/{NAME}"
-    files[f"{doc}/README.md"] = ((linux / "README.md").read_bytes(), 0o644)
+    # Next to the installed file there is no repository to link into.
+    web = "](https://github.com/train-cell/cavevpn/blob/main/"
+    readme = (linux / "README.md").read_text().replace("](../../", web).replace("](../", web + "deploy/")
+    files[f"{doc}/README.md"] = (readme.encode(), 0o644)
     files[f"{doc}/copyright"] = ((ROOT / "LICENSE").read_bytes(), 0o644)
     # The licences of the libraries ask for their texts to travel with them.
     files[f"{doc}/THIRD_PARTY_NOTICES.md"] = ((ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(), 0o644)
@@ -138,7 +238,9 @@ def package(files: dict[str, tuple[bytes, int]], arch: str, version: str) -> byt
     control = archive({
         "control": (CONTROL.format(name=NAME, version=version, arch=arch, size=size).encode(), 0o644),
         "md5sums": (sums.encode(), 0o644),
-        "postinst": (POSTINST.encode(), 0o755), "prerm": (PRERM.encode(), 0o755), "postrm": (POSTRM.encode(), 0o755),
+        # Changes an administrator makes to these survive an upgrade.
+        "conffiles": ("".join(f"/{n}\n" for n in sorted(files) if n.startswith("etc/")).encode(), 0o644),
+        "preinst": (PREINST.encode(), 0o755), "postinst": (POSTINST.encode(), 0o755), "prerm": (PRERM.encode(), 0o755), "postrm": (POSTRM.encode(), 0o755),
     })
     out = io.BytesIO(b"!<arch>\n")
     out.seek(0, io.SEEK_END)
