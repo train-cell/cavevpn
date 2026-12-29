@@ -131,6 +131,8 @@ Whoever could give the right answer may be kept from giving it. A question that 
 
 Switching the address service off, or connecting with `allowUnverifiedExitIp`, does not clear a wrong address in a profile with strict protection or `blockWithoutExitIp`. There are two ways out: the right address, or `exits.confirmIp`, with which the person accepts the address that was seen. That works after a restart too, and while the address service is off or silent. `health.run` with `revealExitIp` shows the address first. After either of them the agent asks again at once.
 
+While applications wait, the program of the system that looks up names has to wait as well. The agent therefore finds the address service through the name servers of the connection itself. It cannot do that for an exit that is given by name: without a tunnel no name can be looked up, and the last address that worked is used. When such an exit has moved, or was never connected before, a strict profile that connects by itself stays closed until the person disconnects and connects again
+
 On a system without `hold-until-verified` a question about the address would let applications out as well. After a wrong answer the agent starts no attempt there by itself, only when the person asks for one.
 
 ### A strict profile that connects by itself

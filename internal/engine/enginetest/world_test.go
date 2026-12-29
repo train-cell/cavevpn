@@ -120,7 +120,7 @@ func (w *world) options() engine.Options {
 			}
 			return w.download(s, etag)
 		},
-		Address: func(ctx context.Context, _ string, v4 bool) (netip.Addr, error) {
+		Address: func(ctx context.Context, _ string, v4 bool, names []netip.Addr) (netip.Addr, error) {
 			w.mu.Lock()
 			w.asked++
 			a, err := w.address[v4], w.addrErr
@@ -133,13 +133,21 @@ func (w *world) options() engine.Options {
 			if err == nil && !a.IsValid() {
 				err = errors.New("no answer")
 			}
+			// While applications wait, so does the program of the system that looks up
+			// names. Then only who asks the servers of the connection gets an answer.
+			w.os.mu.Lock()
+			if g := w.os.c.Guard; g != nil && g.Hold && (len(names) == 0 || !slices.Contains(w.os.c.DNS, names[0].String())) {
+				err = errors.New("no such host")
+			}
+			w.os.mu.Unlock()
 			w.tell(map[bool]string{true: "address", false: "address6"}[v4], aboutAddress(a, err))
 			return a, err
 		},
 		Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			if a := w.lookup[host]; a != nil {
+			// The system asks for names beside the tunnel, and a guard stops that.
+			if a := w.lookup[host]; a != nil && w.os.now() != "closed" {
 				return a, nil
 			}
 			return nil, errors.New("no such host")

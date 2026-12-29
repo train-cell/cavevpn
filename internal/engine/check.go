@@ -203,7 +203,7 @@ func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
 		go func() {
 			defer wg.Done()
 			defer crash.Report()
-			got, err := e.o.Address(ctx, url, fam == "ipv4")
+			got, err := e.o.Address(ctx, url, fam == "ipv4", l.plan.DNS.Servers)
 			switch {
 			case err != nil:
 			case fam == "ipv4":

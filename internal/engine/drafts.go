@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -562,6 +563,13 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	after := ch.after
 	ch.after = func() {
 		after()
+		// What was seen is the right answer now, also to a question that had a wrong
+		// one before: the person may have accepted two addresses in turn.
+		for family, want := range map[string]netip.Addr{"ipv4": seen.v4, "ipv6": seen.v6} {
+			if q := e.questionOf(n.ExitID, s.PublicKey[:], family, want); q != "" && e.jn() != nil {
+				_ = e.jn().SetRight(q)
+			}
+		}
 		e.later(func() {
 			for _, l := range []*link{e.co.cur, e.co.back, e.co.last} {
 				if l != nil && l.exit == n.ExitID {
