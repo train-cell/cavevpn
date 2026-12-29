@@ -58,6 +58,7 @@ export const EXPLAINED: Texts = {
   FILTER_NOT_WORKING: ["Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα", "Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά.", "The filters did not block the test name", "Try again. If it goes on, open diagnostics."],
   NO_HANDSHAKE: ["Η έξοδος δεν απάντησε", "Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί.", "The exit did not answer", "Check that the server runs and knows your key."],
   TUNNEL_DOWN: ["Η σήραγγα δεν υπάρχει", "", "The tunnel does not exist", ""],
+  TUNNEL_CHANGED: ["Κάποιο άλλο πρόγραμμα άλλαξε τη σήραγγα", "", "Another program changed the tunnel", ""],
   ROUTE_MISSING: ["Λείπει η διαδρομή προς τη σήραγγα", "", "The route into the tunnel is missing", ""],
   ROUTE_OUTSIDE_TUNNEL: ["Μια διαδρομή περνά έξω από τη σήραγγα", "Αποσύνδεσε άλλα VPN.", "A route goes outside the tunnel", "Disconnect other VPNs."],
   GUARD_MISSING: ["Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση", "", "The rule that stops other traffic is missing", ""],

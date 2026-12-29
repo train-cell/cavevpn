@@ -381,8 +381,12 @@ func (o *fakeOS) verify(p platform.Plan) platform.Verification {
 	}
 	g := o.c.Guard
 	works, silent := o.c.Tunnel != "" && o.c.Tunnel == at && !o.dead[at], "NO_HANDSHAKE"
-	if o.c.Tunnel == "" {
+	switch o.c.Tunnel {
+	case at:
+	case "":
 		silent = "TUNNEL_DOWN"
+	default:
+		silent = "TUNNEL_CHANGED"
 	}
 	v := platform.Verification{
 		Block:  f(g != nil && g.Tunnel == at && g.Hold == p.Hold, "GUARD_MISSING"),

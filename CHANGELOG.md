@@ -108,6 +108,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 - Linux with NetworkManager: after a change of the exit, a restart of NetworkManager no longer brings the earlier exit back onto the tunnel.
+- A tunnel that another program has changed is noticed at the next check, with a reason of its own, and set again. Before, an earlier exit with a recent answer could pass for the chosen one.
 - Linux: an exit that does not answer always counts as down for the next choice between your exits. Before, chance could decide whether the same exit was tried again.
 - Linux: when the services of a busy computer do not answer in time, the app no longer says that something is missing. The connection is tried again, and if that does not help, the app says that nobody could tell.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.

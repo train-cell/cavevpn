@@ -78,6 +78,7 @@ var dnsLinkAddress = netip.MustParsePrefix("192.0.0.8/32")
 const (
 	ReasonNoHandshake     = "NO_HANDSHAKE"
 	ReasonLinkDown        = "TUNNEL_DOWN"
+	ReasonLinkChanged     = "TUNNEL_CHANGED"
 	ReasonRouteOutside    = "ROUTE_OUTSIDE_TUNNEL"
 	ReasonBypassRoute     = "BYPASS_ROUTE"
 	ReasonGuardMissing    = "GUARD_MISSING"

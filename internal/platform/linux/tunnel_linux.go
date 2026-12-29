@@ -18,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 var errForeignLink = errors.New("a link with our name belongs to something else")
@@ -156,6 +157,14 @@ func (a *Adapter) configurePeer(t *platform.Tunnel) error {
 		cfg.ReplacePeers = false
 	}
 	return wg.ConfigureDevice(tunnelLink, cfg)
+}
+
+func sameTunnel(d *wgtypes.Device, t *platform.Tunnel) bool {
+	var exits [][]byte
+	for _, p := range d.Peers {
+		exits = append(exits, p.PublicKey[:])
+	}
+	return local.SameTunnel(t, d.PublicKey[:], exits...)
 }
 
 // useKey gives a link that is there already the key for the next exit, because

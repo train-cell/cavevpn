@@ -59,6 +59,7 @@ var table = []Entry{
 	{"FILTER_NOT_WORKING", Checks, Text{"Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα.", "Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά."}, Text{"The filters did not block the test name.", "Try again. If it goes on, open diagnostics."}},
 	{"NO_HANDSHAKE", Checks, Text{"Η έξοδος δεν απάντησε.", "Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί."}, Text{"The exit did not answer.", "Check that the server runs and knows your key."}},
 	{"TUNNEL_DOWN", Checks, Text{"Η σήραγγα δεν υπάρχει.", ""}, Text{"The tunnel does not exist.", ""}},
+	{"TUNNEL_CHANGED", Checks, Text{"Κάποιο άλλο πρόγραμμα άλλαξε τη σήραγγα.", ""}, Text{"Another program changed the tunnel.", ""}},
 	{"ROUTE_MISSING", Checks, Text{"Λείπει η διαδρομή προς τη σήραγγα.", ""}, Text{"The route into the tunnel is missing.", ""}},
 	{"ROUTE_OUTSIDE_TUNNEL", Checks, Text{"Μια διαδρομή περνά έξω από τη σήραγγα.", "Αποσύνδεσε άλλα VPN."}, Text{"A route goes outside the tunnel.", "Disconnect other VPNs."}},
 	{"GUARD_MISSING", Checks, Text{"Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση.", ""}, Text{"The rule that stops other traffic is missing.", ""}},

@@ -281,7 +281,8 @@ func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 // dead, or only its routes or its DNS. Nobody can look through what is not there,
 // so it has to be made again, or the exit could come back unnoticed.
 func TestTunnelTakenAwayWhileBlocked(t *testing.T) {
-	for name, gone := range map[string][]string{"all of it": {"dns", "route", "tunnel"}, "the tunnel": {"tunnel"}, "the routes": {"route"}, "the DNS": {"dns"}} {
+	for name, gone := range map[string][]string{"all of it": {"dns", "route", "tunnel"}, "the tunnel": {"tunnel"}, "the routes": {"route"}, "the DNS": {"dns"},
+		"and leads elsewhere": {}} {
 		t.Run(name, func(t *testing.T) {
 			in(t, func(w *world) {
 				a, _ := w.ready(set{"failureMode": "strict"})
@@ -292,6 +293,9 @@ func TestTunnelTakenAwayWhileBlocked(t *testing.T) {
 				w.os.set(func(o *fakeOS) {
 					for _, id := range gone {
 						o.remove(id)
+					}
+					if len(gone) == 0 {
+						o.c.Tunnel = berlin
 					}
 				})
 				w.os.emit(platform.EventTunnelLost)
@@ -304,6 +308,36 @@ func TestTunnelTakenAwayWhileBlocked(t *testing.T) {
 				}
 				w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
 				a.within(2*time.Minute, "EXIT_ACTIVE")
+				if slices.Contains(w.os.flows()[1:], "open") {
+					t.Errorf("a gap: %q", w.os.flows())
+				}
+			})
+		})
+	}
+}
+
+// A program that manages networks can put an earlier exit back on our link while
+// it is in use. A check notices, and a new attempt leads to the chosen exit.
+func TestTunnelLeadsElsewhere(t *testing.T) {
+	for _, mode := range []string{"strict", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": mode})
+				a.wantOp(a.connect("p1"), "ok", "")
+				a.until("EXIT_ACTIVE")
+				seen, made := len(a.states()), w.os.count("Activate")
+				w.os.set(func(o *fakeOS) { o.c.Tunnel = berlin })
+				time.Sleep(5 * time.Minute)
+				a.until("EXIT_ACTIVE")
+				at := ""
+				w.os.set(func(o *fakeOS) { at = o.c.Tunnel })
+				if n := w.os.count("Activate") - made; at != athens || n != 1 {
+					t.Errorf("after %d attempts the tunnel leads to %q", n, at)
+				}
+				if !slices.Contains(a.states()[seen:], "BLOCKED TUNNEL_LOST") {
+					t.Errorf("nobody was told: %q", a.states()[seen:])
+				}
+				// It says "blocked", so nothing may go around the tunnel, in both modes.
 				if slices.Contains(w.os.flows()[1:], "open") {
 					t.Errorf("a gap: %q", w.os.flows())
 				}

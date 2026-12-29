@@ -120,7 +120,7 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	wg.Add(2)
 	go func() { defer wg.Done(); answers = a.askAll(ctx, p.DNS.Servers) }()
 	go func() { defer wg.Done(); managed = a.dnsManaged(ctx, p, tunnelLink) }()
-	v.Tunnel = a.waitHandshake(ctx, l.Attrs().Index, p.Tunnel.Addresses)
+	v.Tunnel = a.waitHandshake(ctx, l.Attrs().Index, p.Tunnel)
 	wg.Wait()
 
 	v.Route = a.checkRoute(p, l.Attrs().Index, f)
@@ -179,11 +179,18 @@ func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
 // rejectAfter is when WireGuard itself stops using a session.
 const rejectAfter = 180 * time.Second
 
-func (a *Adapter) waitHandshake(ctx context.Context, link int, addrs []netip.Prefix) platform.Finding {
+func (a *Adapter) waitHandshake(ctx context.Context, link int, t *platform.Tunnel) platform.Finding {
 	began := time.Now()
 	wait := time.Millisecond
 	for {
-		s, err := a.peer()
+		d, err := a.device()
+		if err != nil {
+			return finding("fail", ReasonLinkDown)
+		}
+		if !sameTunnel(d, t) {
+			return finding("fail", ReasonLinkChanged)
+		}
+		s, err := onlyPeer(d)
 		if err != nil {
 			return finding("fail", ReasonLinkDown)
 		}
@@ -194,7 +201,7 @@ func (a *Adapter) waitHandshake(ctx context.Context, link int, addrs []netip.Pre
 			return finding("fail", ReasonNoHandshake)
 		}
 		if wait == time.Millisecond {
-			kick(link, addrs)
+			kick(link, t.Addresses)
 		}
 		select {
 		case <-ctx.Done():
