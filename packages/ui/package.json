@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@cavevpn/contracts": "workspace:*",
-    "lucide-react": "0.475.0"
+    "lucide-react": "1.96.0"
   },
   "peerDependencies": {
     "react": "19.3.1",
