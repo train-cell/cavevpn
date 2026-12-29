@@ -2,12 +2,14 @@ import { useState, type ReactElement } from "react";
 import { FileUp, Plus, Unplug } from "lucide-react";
 import type { Capabilities, GatewayBinding, ServiceStatus } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, Fingerprint, Modal, Table, TextArea, TextField, lackText, reasonText, type Tone } from "@cavevpn/ui";
-import { go, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { go, previewGateway, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock } from "../lib/clock";
 import { formatDateTime, formatMoment } from "../lib/format";
 import { texts } from "../lib/text";
 import { abilityName } from "../state/abilities";
 import type { Gateway } from "../state/agent";
+import { newProfile, randomProfileId } from "../state/firstProfiles";
+import { profileThrough } from "../state/route";
 import { GatewayAdmin, endAdminSession } from "./GatewayAdmin";
 import { CommandLine, FailureOf, Group, Loaded } from "./parts";
 
@@ -58,6 +60,10 @@ const T = texts({
   leave: ["Αποσύνδεση από την πύλη", "Leave the gateway"],
   leaveText: ["Αυτός ο υπολογιστής θα ξεχάσει την πύλη «{name}». Προφίλ που περνούν από αυτήν δεν θα συνδέονται.", "This computer will forget the gateway “{name}”. Profiles that go through it will not connect."],
   again: ["Νέα πρόσκληση", "New invitation"],
+  useText: ["Για να περνά η κίνησή σου από την πύλη χρειάζεται ένα προφίλ με αυτόν τον δρόμο.", "A profile with this path sends your traffic through the gateway."],
+  make: ["Δημιουργία προφίλ για την πύλη", "Make a profile for the gateway"],
+  making: ["Δημιουργία…", "Creating…"],
+  show: ["Άνοιγμα στον χάρτη", "Open on the map"],
   // Enrolment
   enrol: ["Προσθήκη πύλης", "Add a gateway"],
   step1: ["Πρόσκληση", "Invitation"],
@@ -214,6 +220,20 @@ function Binding({ binding, onInvite }: { binding: GatewayBinding; onInvite: () 
   const [leaving, setLeaving] = useState(false);
   const confirming = usePending("gateway:confirm");
   const left = usePending("gateway:leave");
+  const making = usePending("gateway:profile");
+  const known = useAgent((s) => s.profiles.data !== null);
+  const through = useAgent((s) => profileThrough(s.profiles.data, binding) !== null);
+  /** Leads to the map with the way through the gateway chosen. Nothing connects before the person says so. */
+  const use = async (): Promise<void> => {
+    if (!through) {
+      const profile = newProfile(randomProfileId(), binding.label, { routingMode: "HOME_GATEWAY", dnsPolicy: "gateway", gatewayId: binding.gatewayId });
+      const made = await app.actions.call("gateway:profile", "profiles.save", { profile });
+      if (!made.ok) return;
+      app.agent.patch("profiles", (all) => [...all.filter((p) => p.profileId !== made.value.profileId), made.value]);
+    }
+    previewGateway(app, binding);
+    go(app, "map");
+  };
   const silent = useFailure("gateway:confirm")?.safeParams?.["reason"] === "GATEWAY_SILENT";
   const tone: Tone = binding.status === "active" ? "neutral" : binding.status === "pending" ? "wait" : "bad";
   return (
@@ -276,7 +296,14 @@ function Binding({ binding, onInvite }: { binding: GatewayBinding; onInvite: () 
       ) : (
         <FailureOf name="gateway:confirm" />
       )}
+      {binding.status === "active" && known && !through ? <p className="cv-muted">{t("useText")}</p> : null}
+      <FailureOf name="gateway:profile" />
       <div className="row">
+        {binding.status === "active" && known ? (
+          <Button variant="primary" disabled={!ready} pending={making ? t("making") : null} onClick={() => void use()}>
+            {t(through ? "show" : "make")}
+          </Button>
+        ) : null}
         {binding.status === "pending" ? (
           <Button
             variant="primary"

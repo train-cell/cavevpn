@@ -506,21 +506,37 @@ func (a *Adapter) note() string {
 // enable turns PF on and keeps the reference, so that removal does not turn it
 // off for somebody else.
 func (a *Adapter) enable(ctx context.Context) error {
-	if a.read(tokenFile) != "" {
+	if a.held(ctx) {
 		if out, err := a.sys.run(ctx, "", pfctl, "-s", "info"); err == nil && strings.Contains(out, "Status: Enabled") {
 			return nil
 		}
 	}
-	// pfctl prints the reference among its messages, not on standard output.
-	out, err := a.sys.run(ctx, "", "/bin/sh", "-c", pfctl+" -E 2>&1")
-	if err != nil {
+	if err := local.PrivateDir(a.dir); err != nil {
 		return err
 	}
-	token := parseToken(out)
-	if token == "" {
-		return errors.New("PF gave no reference")
+	// pfctl itself writes the reference into the file, among its messages. If the
+	// service had to do that, a kill in between would lose it, and PF would stay on
+	// until the next start of the computer.
+	_, err := a.sys.run(ctx, "", "/bin/sh", "-c", `umask 077; exec `+pfctl+` -E > "$0" 2>&1`, filepath.Join(a.dir, tokenFile))
+	if err == nil && a.token() == "" {
+		err = errors.New("PF gave no reference")
 	}
-	return a.write(tokenFile, token)
+	return err
+}
+
+func (a *Adapter) token() string { return parseToken(a.read(tokenFile)) }
+
+// held reports whether the reference in the file is still one. A restart of the
+// computer ends it, and so does somebody who turns PF off. Then PF depends on
+// others, and refuses to take the reference back. When PF does not say, the file
+// is believed.
+func (a *Adapter) held(ctx context.Context) bool {
+	token := a.token()
+	if token == "" {
+		return false
+	}
+	out, err := a.sys.run(ctx, "", pfctl, "-s", "References")
+	return err != nil || slices.Contains(strings.Fields(out), token)
 }
 
 func (a *Adapter) listing(ctx context.Context) string {
@@ -561,8 +577,8 @@ func (a *Adapter) clearGuard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if token := a.read(tokenFile); isNumber(token) {
-		if _, err := a.sys.run(ctx, "", pfctl, "-X", token); err != nil {
+	if a.held(ctx) {
+		if _, err := a.sys.run(ctx, "", pfctl, "-X", a.token()); err != nil {
 			return err
 		}
 	}
@@ -905,7 +921,8 @@ func (a *Adapter) Restore(ctx context.Context, rs []platform.Resource, override 
 			out = append(out, platform.ResourceState{Resource: rs[i], State: s})
 			continue
 		}
-		if s != gone {
+		// A restart of the computer takes the rules away, and leaves the files.
+		if s != gone || id == resGuard && a.token() != "" {
 			if err := a.undo(ctx, id); errors.Is(err, errForeignRules) {
 				out = append(out, platform.ResourceState{Resource: rs[i], State: changed})
 				continue

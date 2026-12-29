@@ -1,9 +1,9 @@
-import type { ApiError, Exit, Operation, Profile } from "@cavevpn/contracts";
+import type { ApiError, Operation } from "@cavevpn/contracts";
 import { CONNECTION, type App } from "../app";
 import { clock } from "../lib/clock";
 import { cannotPause } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
-import { ACTIVE_STATES, MOVING_STATES } from "./connection";
+import { ACTIVE_STATES, MOVING_STATES, isBroken } from "./connection";
 import { runningTest, wayKey, wayNow, type Way } from "./speed";
 
 /** The work of a test, by name, so that it cannot start twice. */
@@ -40,7 +40,7 @@ export function comparisonBlock(state: Pick<AgentState, "link" | "snapshot" | "p
   if (name === "PAUSED") return "paused";
   if (name === "OFF" || name === "LOCAL_FILTERS") return "off";
   if (MOVING_STATES.includes(name)) return "moving";
-  if (!ACTIVE_STATES.includes(name)) return "unsure";
+  if (!ACTIVE_STATES.includes(name) || isBroken(state.snapshot)) return "unsure";
   const profiles = state.profiles.data ?? [];
   const active = profiles.find((p) => p.profileId === activeProfileId);
   // Without its profile nobody can say what it allows.
@@ -162,11 +162,7 @@ export async function resumeNow(app: App): Promise<Outcome> {
 /** The same profile and the same exit as before, asked for as the main button would ask. For a VPN that is off or blocked, where there is no pause to end. */
 export async function connectAgain(app: App, { exitId, profileId }: Way): Promise<Outcome> {
   if (profileId === null) return failed("NOT_FOUND");
-  const { profiles, exits } = app.agent.store.get();
-  const profile: Profile | undefined = profiles.data?.find((p) => p.profileId === profileId);
-  const exit: Exit | undefined = exits.data?.find((e) => e.exitId === exitId);
-  const unverified = profile?.blockWithoutExitIp === true && exit?.exitIpStatus === "not-configured";
-  const answer = await app.actions.call(CONNECTION, "connection.connect", { profileId, exitId, ...(unverified ? { allowUnverifiedExitIp: true } : {}) });
+  const answer = await app.actions.call(CONNECTION, "connection.connect", { profileId, exitId });
   if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
   return finished(app, answer.value.operation, CHANGE_MS);
 }

@@ -1,15 +1,16 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
 import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, errorText, type Lang } from "@cavevpn/ui";
-import { openDialog, previewExit, previewPlace, setQuery, useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi, type App } from "../app";
+import { openDialog, previewExit, previewGateway, previewPlace, setQuery, useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi, type App } from "../app";
 import { atlas, geoIndex, loadCities } from "../atlas/assets";
 import { clock } from "../lib/clock";
 import { formatAge, formatMs } from "../lib/format";
 import { useStore } from "../lib/store";
 import { texts } from "../lib/text";
-import { carryingExit } from "../state/connection";
+import { carryingExit, carryingGateway } from "../state/connection";
+import { profileThrough, viaGateway } from "../state/route";
 import type { PlaceTab } from "../state/ui";
 import { AccessibleLocationList, type ListHandle } from "./AccessibleLocationList";
 import { exitKind, noPlace, rankText } from "./exitText";
@@ -37,6 +38,10 @@ const T = texts({
   exits: ["{n} {n|έξοδος|έξοδοι}", "{n} {n|exit|exits}"],
   noExit: ["Χωρίς έξοδο", "No exit"],
   region: ["Η περιοχή που δήλωσες", "The region you declared"],
+  "gateway.pending": ["Η πύλη περιμένει έγκριση", "The gateway waits for approval"],
+  "gateway.revoked": ["Η πρόσβαση ανακλήθηκε", "Access was revoked"],
+  "gateway.expired": ["Η πρόσβαση έληξε", "Access has expired"],
+  noProfile: ["Κανένα προφίλ δεν περνά από εδώ", "No profile goes through it yet"],
   unknown: ["Άγνωστο", "Unknown"],
   off: ["Ανενεργή", "Off"],
   live: ["Σε χρήση τώρα", "In use now"],
@@ -67,7 +72,7 @@ const T = texts({
 });
 
 function Icon({ exit }: { exit: Exit }): ReactElement {
-  const Shape = exit.kind === "home-gateway" ? House : exit.kind === "own-server" ? Server : Globe2;
+  const Shape = exit.kind === "own-server" ? Server : Globe2;
   return <Shape size={20} aria-hidden="true" />;
 }
 
@@ -95,11 +100,12 @@ const PlaceRow = memo(function PlaceRow({ app, row, active, selected, live, lang
   const ready = useReady();
   // Without an answer from the service nobody knows which countries have an exit.
   const known = useAgent((s) => s.exits.data !== null);
+  const through = useAgent((s) => row.kind === "gateway" && profileThrough(s.profiles.data, row.binding) !== null);
   const tab = active ? 0 : -1;
   if (row.kind === "exit") {
     const { exit } = row;
     const usable = isUsable(exit, clock().now());
-    const second = recommended ? rankText(exit, lang) : row.place || exit.kind !== "home-gateway" ? where(row.place, lang) : exitKind(exit, lang);
+    const second = recommended ? rankText(exit, lang) : where(row.place, lang);
     return (
       <div className={cx("place", row.depth === 1 && "place--inner", selected && "place--selected")}>
         <button type="button" data-row className="place__main" tabIndex={tab} aria-current={selected || undefined} onClick={() => previewExit(app, exit)}>
@@ -128,6 +134,25 @@ const PlaceRow = memo(function PlaceRow({ app, row, active, selected, live, lang
           }}
         >
           <Star size={18} aria-hidden="true" fill={exit.favorite ? "currentColor" : "none"} />
+        </button>
+      </div>
+    );
+  }
+  if (row.kind === "gateway") {
+    const { binding } = row;
+    const second = live ? t("live") : binding.status !== "active" ? t(`gateway.${binding.status}`) : through ? exitKind({ kind: "home-gateway" }, lang) : t("noProfile");
+    return (
+      <div className={cx("place", selected && "place--selected")}>
+        <button type="button" data-row className="place__main" tabIndex={tab} aria-current={selected || undefined} onClick={() => previewGateway(app, binding)}>
+          <span className="place__icon" data-live={live || undefined}>
+            <House size={20} aria-hidden="true" />
+          </span>
+          <span className="place__text">
+            <span className="place__name" title={binding.label}>
+              {binding.label}
+            </span>
+            <span className="place__more">{second}</span>
+          </span>
         </button>
       </div>
     );
@@ -169,9 +194,12 @@ export function LocationExplorer(): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const exits = useAgent((s) => s.exits);
+  const { tab, query, exitId, placeId, profileId, recents } = useUi((s) => ({ tab: s.tab, query: s.query, exitId: s.exitId, placeId: s.placeId, profileId: s.profileId, recents: s.recents }));
   const homeLocationId = useAgent((s) => s.service.data?.preferences.homeLocationId ?? null);
-  const activeExitId = useAgent(carryingExit);
-  const { tab, query, exitId, placeId, recents } = useUi((s) => ({ tab: s.tab, query: s.query, exitId: s.exitId, placeId: s.placeId, recents: s.recents }));
+  const gateway = useAgent((s) => s.gateway.data?.binding ?? null);
+  const activeId = useAgent((s) => carryingExit(s) ?? carryingGateway(s));
+  // The gateway is chosen through a profile, so its row follows the profile.
+  const chosenGateway = useAgent((s) => s.profiles.data?.find((p) => p.profileId === profileId && viaGateway(p))?.gatewayId ?? null);
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   const cities = useStore(atlas, hasCities);
   const input = useRef<HTMLInputElement>(null);
@@ -183,15 +211,22 @@ export function LocationExplorer(): ReactElement {
     if (!cities && query) void loadCities().catch(() => undefined);
   }, [cities, query]);
 
+  // The field keeps its own text, and only a change from elsewhere is written into it.
+  // While React held the text, WebKit lost about one entry in ten that came without a
+  // key press: the page had seen the letter, and then the text of before was back.
+  useLayoutEffect(() => {
+    if (input.current && input.current.value !== query) input.current.value = query;
+  }, [query]);
+
   // The field shows every key at once. The list may follow a moment later.
   const wanted = useDeferredValue(query);
   const build = useCallback(
     (text: string) => {
       void cities;
       geoIndex.setExits(exits.data ?? []);
-      return buildSections({ exits: exits.data ?? [], index: geoIndex, lang, tab, query: text, opened, homeLocationId, recents, now: clock().now() });
+      return buildSections({ exits: exits.data ?? [], index: geoIndex, lang, tab, query: text, opened, homeLocationId, gateway, recents, now: clock().now() });
     },
-    [exits.data, lang, tab, opened, homeLocationId, recents, cities],
+    [exits.data, lang, tab, opened, homeLocationId, gateway, recents, cities],
   );
   const sections = useMemo(() => build(wanted), [build, wanted]);
   // Down right after a letter means the list that belongs to it, and not the one before.
@@ -206,6 +241,7 @@ export function LocationExplorer(): ReactElement {
     const first = found[0]?.rows[0];
     if (!query.trim() || !first) return false;
     if (first.kind === "exit") previewExit(app, first.exit);
+    else if (first.kind === "gateway") previewGateway(app, first.binding);
     else previewPlace(app, first.place.id);
     return true;
   };
@@ -218,11 +254,11 @@ export function LocationExplorer(): ReactElement {
 
   const renderRow = useCallback(
     (row: Row, active: boolean) => {
-      const id = row.kind === "exit" ? row.exit.exitId : row.place.id;
-      const selected = row.kind === "exit" ? id === exitId : exitId === null && id === placeId;
-      return <PlaceRow app={app} row={row} active={active} selected={selected} live={id === activeExitId} lang={lang} recommended={row.key.startsWith("recommended:")} onToggle={toggle} />;
+      const id = rowTarget(row);
+      const selected = row.kind === "exit" ? id === exitId : exitId === null && id === (row.kind === "gateway" && placeId === null ? chosenGateway : placeId);
+      return <PlaceRow app={app} row={row} active={active} selected={selected} live={id === activeId} lang={lang} recommended={row.key.startsWith("recommended:")} onToggle={toggle} />;
     },
-    [app, exitId, placeId, activeExitId, lang, toggle],
+    [app, exitId, placeId, chosenGateway, activeId, lang, toggle],
   );
 
   // A choice made on the map shows in the list too. The card below the list has taken its room by then.
@@ -257,7 +293,7 @@ export function LocationExplorer(): ReactElement {
             aria-keyshortcuts="Control+K Meta+K"
             autoComplete="off"
             spellCheck={false}
-            value={query}
+            defaultValue={query}
             onChange={(event) => {
               enterSoon.current = false;
               setQuery(app, event.target.value);

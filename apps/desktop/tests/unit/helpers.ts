@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import type { AgentEvent, Bridge, Command, LinkState, RequestOf, ResponseOf, Snapshot } from "@cavevpn/contracts";
+import type { AgentEvent, Bridge, Command, LinkState, Preferences, RequestOf, ResponseOf, Snapshot } from "@cavevpn/contracts";
 import { AgentError } from "@cavevpn/contracts";
 import { GeoIndex, parseCities, parseCountries } from "@cavevpn/atlas";
 import { apiError } from "../../src/bridge/errors";
 import { setClock } from "../../src/lib/clock";
 import { DemoClock } from "../../src/demo/clock";
-import { demoCapabilities, demoExits, demoProfiles, demoSnapshot } from "../../src/demo/data";
-import type { AgentState, Loadable } from "../../src/state/agent";
+import { demoBinding, demoCapabilities, demoExits, demoPreferences, demoProfiles, demoService, demoSnapshot } from "../../src/demo/data";
+import type { AgentState, Loadable, Service } from "../../src/state/agent";
 
 const pack = (name: string): string => readFileSync(new URL(`../../../../packages/atlas/pack/${name}`, import.meta.url), "utf8");
 
@@ -24,8 +24,9 @@ export function freezeTime(): DemoClock {
 
 export const loaded = <T>(data: T | null): Loadable<T> => ({ data, error: null, loading: false, at: 0 });
 
-type PanelState = Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities" | "last">;
-export const stateWith = (snapshot: Snapshot | null, more: Partial<PanelState> = {}): PanelState => ({ link: "ready", snapshot, operations: {}, exits: loaded(demoExits()), profiles: loaded(demoProfiles()), capabilities: loaded(demoCapabilities()), last: null, ...more });
+export const knownService = (more: Partial<Preferences> = {}): Service => ({ service: demoService(), preferences: { ...demoPreferences(), ...more }, updates: [], rules: [] });
+type PanelState = Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "gateway" | "capabilities" | "service" | "last">;
+export const stateWith = (snapshot: Snapshot | null, more: Partial<PanelState> = {}): PanelState => ({ link: "ready", snapshot, operations: {}, exits: loaded(demoExits()), profiles: loaded(demoProfiles()), gateway: loaded({ binding: demoBinding("active"), offer: null }), capabilities: loaded(demoCapabilities()), service: loaded(knownService()), last: null, ...more });
 
 /** A bridge that a test drives by hand. It answers only what the test gave it. */
 export class HandBridge implements Bridge {

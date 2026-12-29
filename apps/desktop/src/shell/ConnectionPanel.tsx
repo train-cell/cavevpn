@@ -1,21 +1,22 @@
 import { useRef, type ReactElement } from "react";
 import { ArrowDownUp, ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
-import type { ApiError, Exit, Operation } from "@cavevpn/contracts";
+import type { ApiError, Operation } from "@cavevpn/contracts";
 import { Alert, Button, IconButton, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
-import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
+import { CONNECTION, go, pause, perform, reload, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { clock, endOf, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
 import { confirmHint, mismatchText } from "../places/exitText";
-import { lastProof, neverAnswered, newestOperation } from "../state/connection";
+import { isUpUnproven, lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import { FIRST_PROFILES } from "../state/firstProfiles";
-import type { ActionId, Panel } from "../state/panel";
+import { NO_VERIFIER, type ActionId, type Panel } from "../state/panel";
+import { gapText } from "../state/route";
 import { runningTest } from "../state/speed";
-import { missingText, stageName } from "../state/status";
+import { findingOf, missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
 
@@ -40,6 +41,15 @@ const T = texts({
   noneHere: ["Δεν έχεις έξοδο εδώ. Διάλεξε μία.", "You have no exit here. Choose one."],
   noneFits: ["Καμία έξοδος δεν ταιριάζει εδώ", "No exit fits here"],
   pickHere: ["{n} {n|έξοδος|έξοδοι}. Διάλεξε μία.", "{n} {n|exit|exits}. Choose one."],
+  // Through the gateway at home
+  gateway: ["Πύλη", "Gateway"],
+  noGateway: ["Χωρίς πύλη", "No gateway"],
+  otherGateway: ["Άλλη πύλη", "Another gateway"],
+  viaHome: ["Οι σελίδες βλέπουν την IP του σπιτιού.", "Websites see the IP of your home."],
+  viaExit: ["Την έξοδο την ορίζει η πύλη.", "The gateway sets the exit."],
+  orOther: ["Μπορείς και να διαλέξεις άλλο προφίλ.", "You can also choose another profile."],
+  gatewayUnread: ["Δεν ξέρω αν υπάρχει πύλη", "It is not known whether there is a gateway"],
+  again: ["Δοκιμή ξανά", "Try again"],
   gone: ["Η έξοδος που είχες επιλέξει δεν υπάρχει πια", "The exit you selected no longer exists"],
   goneText: ["Καμία άλλη δεν πήρε τη θέση της. Διάλεξε εσύ την επόμενη.", "No other exit took its place. Choose the next one yourself."],
   unfit: ["Εδώ καμία έξοδος δεν καλύπτει το προφίλ «{profile}»", "No exit here meets the profile “{profile}”"],
@@ -70,8 +80,10 @@ const T = texts({
   blockedWaits: ["Τίποτα δεν βγαίνει στο Internet. Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος.", "Nothing leaves for the Internet. It goes on by itself when the exit answers."],
   lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
   noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
-  unverified: ["Δεν έχει δηλωθεί ποια δημόσια IP περιμένεις", "The public IP to expect is not set"],
-  unverifiedText: ["Το προφίλ ζητά έλεγχο IP. Συνδέσου μία φορά, δες την IP στις Λεπτομέρειες και επιβεβαίωσέ την.", "The profile asks for an IP check. Connect once, look at the IP in Details and confirm it."],
+  taken: ["Η υπηρεσία το φτιάχνει ξανά μόνη της. Αν ξανασυμβεί, κλείσε άλλα προγράμματα VPN.", "The service puts it right by itself. If it happens again, close other VPN programs."],
+  noAddress: ["Δεν έγινε σύνδεση. Δοκίμασε ξανά, άλλαξε υπηρεσία στις Ρυθμίσεις ή συνδέσου χωρίς τον έλεγχο.", "Nothing was connected. Try again, change the service in Settings, or connect without the check."],
+  asksIp: ["Το προφίλ ζητά έλεγχο της δημόσιας IP", "The profile asks for a check of the public IP"],
+  openSettings: ["Άνοιγμα ρυθμίσεων", "Open Settings"],
   paused: ["Η προστασία επιστρέφει σε {left}", "Protection is back in {left}"],
   pause: ["Παύση", "Pause"],
   pauseFor: ["{n} λεπτά", "{n} minutes"],
@@ -80,17 +92,19 @@ const T = texts({
   elapsed: ["{time}", "{time}"],
   close: ["Κλείσιμο μηνύματος", "Dismiss"],
   openFilters: ["Άνοιγμα φίλτρων", "Open Filters"],
-  again: ["Δοκιμή ξανά", "Try again"],
 });
 
 /** Reasons that mean "the server did not answer". */
-const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST", "TUNNEL_SILENT"]);
+const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_LOST", "TUNNEL_SILENT"]);
 
 /** With these a block ends without anybody: the service keeps looking for the exit behind it. "Lost" says so in its own text. */
 const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
+
+/** Something on this computer did it, and not the exit. The service makes it again, and another exit would not help. */
+const TAKEN = new Set(["TUNNEL_CHANGED", "TUNNEL_DOWN", "ROUTE_MISSING"]);
 
 /** The person has not chosen yet who answers what the filters let through. */
 const lacksProvider = ({ safeParams }: Pick<ApiError, "safeParams">): boolean => {
@@ -123,6 +137,8 @@ export function ConnectionPanel(): ReactElement {
     </Button>
   );
 
+  // Without the proof the map shows no exit in use. The line of facts names it, with a warning.
+  const unproven = useAgent((state) => (state.snapshot && isUpUnproven(state.snapshot) ? (state.exits.data?.find((exit) => exit.exitId === state.snapshot!.activeExitId) ?? null) : null));
   return (
     <section ref={root} className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
       <Notice panel={panel} />
@@ -148,7 +164,7 @@ export function ConnectionPanel(): ReactElement {
       <div className="panel__bottom">
         <div className="panel__facts">
           <dl className="facts">
-            {factsOf({ link, snapshot }, panel.active, now, lang).map((fact) => (
+            {factsOf({ link, snapshot }, panel.active ?? unproven, now, lang).map((fact) => (
               <div key={fact.id} className="facts__item" data-testid={`fact-${fact.id}`} data-tone={fact.tone}>
                 <dt>{fact.label}</dt>
                 <dd>
@@ -234,27 +250,32 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
       <span className="panel__sub">{sub ?? "\u00a0"}</span>
     </div>
   );
-  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} target={panel.target} />;
+  const wayText = (profile: Panel["profile"]): string | null => (profile?.routingMode === "HOME_GATEWAY" ? t("viaHome") : profile?.routingMode === "GATEWAY_EXIT" ? t("viaExit") : null);
+  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} towards={panel.towards} />;
   if (panel.kind === "change") {
     return (
       <dl className="panel__change" data-testid="change">
         <div>
           <dt>{t("active")}</dt>
-          <dd>{panel.active?.label ?? panel.activeProfile?.displayName ?? "…"}</dd>
+          <dd>{panel.through ?? panel.activeProfile?.displayName ?? "…"}</dd>
         </div>
         <div>
           <dt>{t("selected")}</dt>
-          <dd>{panel.chosen?.label ?? panel.profile?.displayName ?? t("pick")}</dd>
+          <dd>{panel.chosen?.label ?? panel.gateway?.label ?? panel.profile?.displayName ?? t("pick")}</dd>
         </div>
       </dl>
     );
   }
   if (panel.kind === "active") {
-    const name = panel.active?.label ?? panel.activeProfile?.displayName;
-    if (name) return box(t("active"), name, placeOf(panel.active?.locationId ?? null, lang));
+    const name = panel.through ?? panel.activeProfile?.displayName;
+    if (name) return box(t("active"), name, panel.active ? placeOf(panel.active.locationId, lang) : wayText(panel.activeProfile));
   }
   if (panel.kind === "filters") return box(t("exit"), t("filtersOnly"), t("filtersText"));
   if (panel.kind === "empty") return box(t("exit"), t("noExit"), t("noExitText"));
+  if (panel.gateway && !panel.chosen) {
+    const { label, gap } = panel.gateway;
+    return box(t("gateway"), label ?? (gap === "unread" ? "…" : t(gap === "other" ? "otherGateway" : "noGateway")), gap ? null : wayText(panel.profile));
+  }
   if (panel.chosen) {
     const label = picked || panel.place ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.exitId === last ? "last" : panel.chosen.rank === 1 ? "recommended" : "exit";
     return box(t(label), panel.chosen.label, placeOf(panel.chosen.locationId, lang));
@@ -266,7 +287,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
 }
 
 /** The real step and the real time. There is no percentage, because nobody can compute one. */
-function Progress({ operation, target }: { operation: Operation; target: Exit | null }): ReactElement {
+function Progress({ operation, towards }: { operation: Operation; towards: string | null }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   useTicker(true);
@@ -278,7 +299,7 @@ function Progress({ operation, target }: { operation: Operation; target: Exit | 
       <span className="panel__name" data-testid="stage">
         <span>{stageName(operation.stage, lang)}</span>
       </span>
-      <span className="panel__sub">{target ? t("to", { exit: target.label }) : "\u00a0"}</span>
+      <span className="panel__sub">{towards ? t("to", { exit: towards }) : "\u00a0"}</span>
     </div>
   );
 }
@@ -291,8 +312,18 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const noProfile = useFailure(FIRST_PROFILES);
   const snapshot = useAgent((s) => s.snapshot);
   const denied = useAgent((s) => s.link === "denied");
+  const unread = useAgent((s) => (s.gateway.data === null ? s.gateway.error : null));
   const { operation } = panel;
   const limit = useLimit(failure);
+  const finding = snapshot && findingOf(snapshot);
+  /** What helps now. What exactly was found comes first, because the reason of the state only says what is missing. */
+  const advice = (code: string): string => {
+    if (finding && !NO_ANSWER.has(finding)) {
+      const { title, next } = reasonText(finding, lang);
+      return `${title}. ${next || (TAKEN.has(finding) ? t("taken") : reasonText(code, lang).next)}`;
+    }
+    return silent(code) ?? (TAKEN.has(code) ? t("taken") : reasonText(code, lang).next);
+  };
   // Only when the exit itself is silent. A refused permission has another reason.
   const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
@@ -364,7 +395,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
         <p>
-          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
+          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {snapshot.reasonCode ? advice(snapshot.reasonCode) : null} <Explain />
         </p>
       </Alert>
     );
@@ -374,11 +405,12 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     const missing = missingText(snapshot, lang);
     // The strip above already names the missing part of a limited protection.
     const names = panel.kind === "unsure" ? missing : null;
+    const bad = panel.kind === "unsure" && !isUpUnproven(snapshot);
     if (reason || names) {
       return (
-        <Alert tone={panel.kind === "unsure" ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
+        <Alert tone={bad ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
           <p>
-            {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null} <Explain />
+            {snapshot.reasonCode ? advice(snapshot.reasonCode) : null} {reason ? names : null} <Explain />
           </p>
         </Alert>
       );
@@ -407,12 +439,30 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       </Alert>
     );
   }
+  if (panel.gateway?.gap && !panel.chosen && ["gateway", "ready", "change"].includes(panel.kind)) {
+    if (panel.gateway.gap !== "unread") {
+      const text = gapText(panel.gateway.gap, lang);
+      return (
+        <Alert tone="wait" title={text.title}>
+          {text.next} {t("orOther")}
+        </Alert>
+      );
+    }
+    if (unread) {
+      return (
+        <Alert tone="wait" title={t("gatewayUnread")} actions={<Button onClick={() => reload(app, "gateway")}>{t("again")}</Button>}>
+          {errorText(unread, lang).title}
+        </Alert>
+      );
+    }
+  }
   if (panel.lacks.length && (!panel.main.enabled || panel.kind === "choose")) {
+    const onlyIp = panel.lacks.every((one) => one === NO_VERIFIER);
     return (
       <Alert
         tone="wait"
-        title={t("noStrict")}
-        actions={<OpenProfile panel={panel} />}
+        title={t(onlyIp ? "asksIp" : "noStrict")}
+        actions={onlyIp ? <Button onClick={() => go(app, "settings")}>{t("openSettings")}</Button> : <OpenProfile panel={panel} />}
       >
         {lackText(panel.lacks, lang)}
       </Alert>
@@ -432,20 +482,15 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       </Alert>
     );
   }
-  if (panel.main.action === "connect-unverified") {
-    return (
-      <Alert tone="wait" title={t("unverified")}>
-        {t("unverifiedText")}
-      </Alert>
-    );
-  }
   // An attempt that ended badly while nothing is on. The state itself is calm again.
   const last = snapshot?.operation;
-  if (last?.result === "error" && last.reasonCode && snapshot?.reasonCode !== last.reasonCode && (panel.kind === "ready" || panel.kind === "filters" || panel.kind === "choose" || panel.kind === "empty")) {
+  // The words for this reason speak of a connection that stays, and here there is none.
+  const unverified = panel.others.includes("connect-unverified");
+  if (last?.result === "error" && last.reasonCode && (snapshot?.reasonCode !== last.reasonCode || unverified) && (panel.kind === "ready" || panel.kind === "filters" || panel.kind === "choose" || panel.kind === "empty")) {
     const text = reasonText(last.reasonCode, lang);
     return (
-      <Alert tone="bad" title={text.title}>
-        {silent(last.reasonCode) ?? text.next}
+      <Alert tone="bad" title={text.title} actions={last.reasonCode === "GATEWAY_OTHER_ROUTE" ? <OpenProfile panel={panel} /> : undefined}>
+        {unverified ? t("noAddress") : (silent(last.reasonCode) ?? text.next)}
       </Alert>
     );
   }

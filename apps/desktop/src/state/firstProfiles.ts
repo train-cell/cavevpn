@@ -29,6 +29,9 @@ export const newProfile = (profileId: string, displayName: string, more: Partial
   ...more,
 });
 
+/** A name that no other profile has, also not one of another account of this computer. */
+export const randomProfileId = (): string => `profile-${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+
 /** The first profiles, with the one that is chosen in front. Filters only where they can run. */
 export function firstProfiles(state: Pick<AgentState, "capabilities" | "service">, language: "el" | "en"): Profile[] {
   const t = say(T, language);

@@ -52,8 +52,8 @@ const text = {
   version: ["Έκδοση", "Version"],
   versionNow: ["Τρέχει η {version}.", "Version {version} is running."],
   upgrade: [
-    "Η πύλη δεν ψάχνει μόνη της για νέες εκδόσεις. Κατέβασε το πακέτο, έλεγξε το άθροισμα SHA-256 και εγκατέστησέ το. Κλειδιά, συσκευές και κανόνες μένουν.",
-    "The gateway does not look for new versions by itself. Download the package, compare its SHA-256 sum and install it. Keys, devices and rules stay.",
+    "Η πύλη δεν ψάχνει μόνη της για νέες εκδόσεις και δεν υπάρχει ακόμη έτοιμο πακέτο για λήψη. Φτιάξε το νέο πακέτο στον υπολογιστή σου όπως την πρώτη φορά, έλεγξε το άθροισμα SHA-256 και εγκατέστησέ το. Κλειδιά, συσκευές και κανόνες μένουν.",
+    "The gateway does not look for new versions by itself, and there is no package to download yet. Build the new package on your computer like the first time, compare its SHA-256 sum and install it. Keys, devices and rules stay.",
   ],
 } as const;
 

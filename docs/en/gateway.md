@@ -77,6 +77,10 @@ Open <http://localhost:7879>, type the one-time code and choose a password. Safa
 2. Paste the invitation into the Cave VPN app of the device. It holds no secret and works for five minutes.
 3. Compare the codes on both screens. If they differ, stop.
 4. Confirm on both sides.
+5. In the app, on the page **Devices and gateway**, press **Make a profile for the gateway**. The map opens with that profile chosen.
+6. Press **Connect**. Websites see the address of your home.
+
+The gateway decides which path a device gets. If it sends this one on to an exit, open the profile in the app and choose **Gateway, then exit**. No exit is chosen in the app for either path.
 
 A phone or another computer without the app can use the WireGuard app. Choose **Another WireGuard app**, and the panel shows each value to type.
 

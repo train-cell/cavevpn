@@ -1,25 +1,6 @@
-import { readFileSync } from "node:fs";
-import { Cave, expect, test } from "../../apps/desktop/e2e/harness";
+import { Cave, expect, flow, test } from "../../apps/desktop/e2e/harness";
 
 const button = (cave: Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
-
-/** A request without the names that only the service knows. */
-const inFlow = (request: { command: string; payload: unknown }): unknown =>
-  JSON.parse(
-    JSON.stringify({ command: request.command, payload: request.payload })
-      .replaceAll('"draft-demo"', '"$handle"')
-      .replaceAll(/"exit-\d+"/g, '"$exit"')
-      .replaceAll(/"chg-\d+"/g, '"$change"')
-      .replaceAll('"draftHash":"demo"', '"draftHash":"$hash"')
-      .replaceAll('"resolverId":"quad9"', '"resolverId":"$provider"'),
-  );
-
-/** What the tests of the engine play against the real one. */
-function flow(name: string): unknown[] {
-  const { requests } = JSON.parse(readFileSync(`${process.cwd()}/../../packages/contracts/v1/flows/${name}.json`, "utf8")) as { requests: { command: string; payload: unknown }[] };
-  return requests.map(({ command, payload }) => ({ command, payload }));
-}
-const sent = async (cave: Cave): Promise<unknown[]> => (await cave.sent()).map(inFlow);
 
 async function toLastStep(cave: Cave, way: "filters" | "wireguard" | "own"): Promise<void> {
   await expect(cave.page.getByText("Step 1 of 4")).toBeVisible();
@@ -62,7 +43,7 @@ test.describe("the first run", () => {
     await expect.poll(() => cave.commands()).toContain("connection.disconnect");
     await later(cave);
     await expect(cave.status).toContainText("VPN is off");
-    expect(await sent(cave)).toEqual(flow("first-connection"));
+    expect(await cave.flow()).toEqual(flow("first-connection"));
   });
 
   test("without the guide it is one press on Connect after the file", async ({ cave }) => {
@@ -95,7 +76,7 @@ test.describe("the first run", () => {
     await expect.poll(() => cave.commands()).toContain("connection.disconnect");
     await later(cave);
     await expect(cave.status).toContainText("VPN is off");
-    expect(await sent(cave)).toEqual(flow("first-filters"));
+    expect(await cave.flow()).toEqual(flow("first-filters"));
   });
 
   test("filters without a provider lead to the page where one is chosen", async ({ cave }) => {
@@ -164,6 +145,66 @@ test.describe("the first run", () => {
     await problem.getByRole("button", { name: "Try again" }).click();
     await expect(cave.panel).toContainText("VPN");
     await expect(problem).toHaveCount(0);
+  });
+});
+
+test.describe("through the home gateway", () => {
+  test("a joined gateway gets a profile, and both ways through it connect with what the real service accepts", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, gateway: "active" });
+    await button(cave, "Look around without turning anything on").click();
+    await expect(cave.panel).toContainText("VPN");
+    await cave.page.getByRole("button", { name: "Devices" }).click();
+    await button(cave, "Make a profile for the gateway").click();
+    // Nothing connects before the person says so, and what would be used is on the screen.
+    await expect(cave.panel).toContainText("Σπίτι");
+    await expect(cave.main).toHaveText("Connect");
+    expect(await cave.commands()).not.toContain("connection.connect");
+    const connectAndLeave = async (): Promise<void> => {
+      await cave.main.click();
+      await expect.poll(async () => (await cave.commands()).at(-1)).toBe("connection.connect");
+      await later(cave);
+      await expect(cave.main).toHaveText("Disconnect");
+      await cave.main.click();
+      await expect.poll(async () => (await cave.commands()).at(-1)).toBe("connection.disconnect");
+      await later(cave);
+      await expect(cave.status).toContainText("VPN is off");
+    };
+    await connectAndLeave();
+    await cave.page.getByRole("button", { name: "Profiles" }).click();
+    await cave.page.locator('input[value="GATEWAY_EXIT"]').check({ force: true });
+    await button(cave, "Check").click();
+    await cave.page.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
+    await expect(cave.page.getByRole("dialog")).toHaveCount(0);
+    await cave.page.getByRole("button", { name: "Connection", exact: true }).first().click();
+    await connectAndLeave();
+    expect(await cave.flow()).toEqual(flow("home-gateway"));
+  });
+
+  test("without a gateway, or with one that has not approved this computer, nothing offers to connect", async ({ cave }) => {
+    for (const [gateway, words] of [["none", "You did not join a home gateway"], ["pending", "has not approved this computer yet"]] as const) {
+      await cave.open({ lang: "en", gateway });
+      await cave.panel.getByRole("button", { name: /Profile/ }).click();
+      await cave.page.getByRole("menuitemradio", { name: /Σπίτι/ }).click();
+      await expect(cave.panel).toContainText(words);
+      await expect(cave.main).toHaveText("Open Devices");
+      await cave.main.click();
+      await expect(cave.page.getByRole("heading", { level: 1 })).toHaveText("Devices and gateway");
+      expect(await cave.commands()).toEqual([]);
+    }
+  });
+
+  test("a gateway that gives another path says so, and leads to the profile", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "active" });
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Σπίτι/ }).click();
+    await cave.page.evaluate(() => window.caveDemo!.agent.attemptsEnd("GATEWAY_OTHER_ROUTE"));
+    await cave.main.click();
+    await expect.poll(() => cave.commands()).toContain("connection.connect");
+    await later(cave);
+    await expect(cave.status).toContainText("VPN is off");
+    await expect(cave.panel).toContainText("another path");
+    await cave.panel.getByRole("button", { name: "Open the profile" }).click();
+    await expect(cave.page.locator('input[value="HOME_GATEWAY"]')).toBeChecked();
   });
 });
 

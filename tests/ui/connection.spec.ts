@@ -211,10 +211,11 @@ test.describe("the exit that was used last", () => {
     await allow(["exit-fra", "exit-sto"]);
     await expect(cave.main).toHaveText("Connect");
     await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
-    // Another profile with a gateway of its own cannot use a server.
+    // A way through the gateway takes no server, and here is no gateway. So nothing offers to connect.
     await cave.panel.getByRole("button", { name: /Profile/ }).click();
     await cave.page.getByRole("menuitemradio", { name: /Σπίτι/ }).click();
-    await expect(cave.panel).toContainText("Πύλη σπιτιού");
+    await expect(cave.panel).toContainText("You did not join a home gateway");
+    await expect(cave.main).toHaveText("Open Devices");
     expect(await cave.commands()).toEqual(["connection.connect", "connection.cancel"]);
   });
 
@@ -305,6 +306,60 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
     }
   });
 }
+
+test("what another program did is not blamed on the exit", async ({ cave }) => {
+  for (const [lang, what, next, wrong] of [
+    ["en", "Another program changed the tunnel.", "close other VPN programs", "another exit"],
+    ["el", "Κάποιο άλλο πρόγραμμα άλλαξε τη σήραγγα.", "κλείσε άλλα προγράμματα VPN", "άλλη έξοδο"],
+  ] as const) {
+    await cave.open({ scene: "changed", lang });
+    const notice = cave.panel.getByRole("alert");
+    await expect(notice).toContainText(what);
+    await expect(notice).toContainText(next);
+    await expect(notice).not.toContainText(wrong);
+    // After its last attempt the service has it as the reason of the state. A tunnel that somebody removed is the same matter.
+    for (const reasonCode of ["TUNNEL_CHANGED", "TUNNEL_DOWN"]) {
+      await cave.page.evaluate((code) => window.caveDemo!.agent.push({ reasonCode: code }), reasonCode);
+      await expect(notice).toContainText(next);
+      await expect(notice).not.toContainText(wrong);
+    }
+  }
+});
+
+test("a pause is offered only while there is something to pause", async ({ cave }) => {
+  await cave.open({ scene: "gone", lang: "en" });
+  await expect(cave.main).toHaveText("Disconnect");
+  await expect(cave.panel.getByRole("button", { name: "Pause" })).toHaveCount(0);
+  await cave.open({ scene: "DEGRADED", lang: "en" });
+  await expect(cave.panel.getByRole("button", { name: "Pause" })).toBeVisible();
+});
+
+test("a tunnel that works without a proven guard says both, and what helps", async ({ cave }) => {
+  await cave.open({ scene: "unproven", lang: "en" });
+  await expect(cave.status).toContainText("The tunnel works. It is not proven that nothing leaves beside it.");
+  await expect(cave.fact("exit")).toContainText("Φρανκφούρτη 1");
+  await expect(cave.panel).toContainText("Some connections of macOS that are older than Cave VPN go around the protection. Restart the computer once.");
+  await expect(cave.panel.getByRole("button", { name: "Disconnect" })).toBeVisible();
+});
+
+test("going on without the check of the IP is offered only after the address service was silent", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.panel.getByRole("button", { name: /Profile/ }).click();
+  await cave.page.getByRole("menuitemradio", { name: /Συνδυασμένη/ }).click();
+  const without = cave.panel.getByRole("button", { name: "Connect without an IP check" });
+  await expect(cave.main).toHaveText("Connect");
+  await expect(without).toHaveCount(0);
+  await cave.page.evaluate(() => window.caveDemo!.agent.attemptsEnd("VERIFIER_UNREACHABLE"));
+  await cave.main.click();
+  await expect.poll(() => cave.commands()).toEqual(["connection.connect"]);
+  await cave.advance(5000);
+  await expect(cave.panel).toContainText("Nothing was connected");
+  await without.click();
+  await expect.poll(async () => (await cave.sent()).map((one) => one.payload)).toEqual([
+    { profileId: "prof-combined", exitId: "exit-fra" },
+    { profileId: "prof-combined", exitId: "exit-fra", allowUnverifiedExitIp: true },
+  ]);
+});
 
 test.describe("window, tray and details speak about the same action", () => {
   type Cave = import("../../apps/desktop/e2e/harness").Cave;

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import type { AgentEvent, Command, LinkState, Snapshot } from "@cavevpn/contracts";
@@ -17,6 +18,22 @@ export const BANNER = 32;
 
 /** `null` leaves a default out. */
 type Query = Record<string, string | number | true | null>;
+
+const NAMES: readonly (readonly [RegExp, string])[] = [
+  [/"draft-demo"/g, '"$handle"'],
+  [/"exit-\d+"/g, '"$exit"'],
+  [/"chg-\d+"/g, '"$change"'],
+  [/"profile-[0-9a-f]{16}"/g, '"$profile"'],
+  [/"gw-1"/g, '"$gateway"'],
+  [/"draftHash":"demo"/g, '"draftHash":"$hash"'],
+  [/"resolverId":"quad9"/g, '"resolverId":"$provider"'],
+];
+
+/** What the window has to send for one purpose. The tests of the engine play the same file against the real service. */
+export function flow(name: string): unknown[] {
+  const { requests } = JSON.parse(readFileSync(`${process.cwd()}/../../packages/contracts/v1/flows/${name}.json`, "utf8")) as { requests: { command: string; payload: unknown }[] };
+  return requests.map(({ command, payload }) => ({ command, payload }));
+}
 
 export class Cave {
   readonly problems: string[] = [];
@@ -96,6 +113,10 @@ export class Cave {
     const all = await this.page.evaluate(() => window.caveDemo!.agent.log.map((entry) => ({ command: entry.command, payload: entry.payload })));
     const reading = /\.(list|snapshot|get|status|inspect|summary|results|deviceKey|explain)$/;
     return all.filter((entry) => !reading.test(entry.command));
+  }
+  /** The same without the names that only the service knows, to compare it with a flow. */
+  async flow(): Promise<unknown[]> {
+    return (await this.sent()).map(({ command, payload }) => JSON.parse(NAMES.reduce((text, [from, to]) => text.replaceAll(from, to), JSON.stringify({ command, payload }))));
   }
   async commands(): Promise<Command[]> {
     return (await this.sent()).map((entry) => entry.command);

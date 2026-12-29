@@ -45,13 +45,20 @@ func (g *home) says(at string, err *agentapi.Error) {
 
 const house, elsewhere = "203.0.113.80:51820", "203.0.113.81:51820"
 
-func (w *world) home(change set) (*app, *home) {
+// gateway starts the service of a computer that has joined one.
+func (w *world) gateway() *home {
 	w.t.Helper()
 	g := &home{module: module{name: "gateway"}, at: house, server: make([]byte, 32)}
 	g.server[0] = 9
 	g.key, _ = w.secrets.Put(context.Background(), "gateway-key", slices.Repeat([]byte{7}, 32))
 	w.modules, w.tunnels = []agentapi.Module{g}, g
 	w.start()
+	return g
+}
+
+func (w *world) home(change set) (*app, *home) {
+	w.t.Helper()
+	g := w.gateway()
 	a := w.app(ann)
 	a.watch(true)
 	c := set{"routingMode": "HOME_GATEWAY", "dnsPolicy": "gateway", "gatewayId": "g1"}

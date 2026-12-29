@@ -1766,7 +1766,8 @@ def the_speed_is_true(line):
 
     The headers of every packet take their part of the line, so less than its rate is left for data. How much is computed from
     the sizes of the packets, and the result has to be within a tenth of that. It can never be more than the line has. curl
-    moves a file over the same line just before, so that a line that is not what it should be is not blamed on the test.
+    moves a file over the same line just before, so that a line that is not what it should be is not blamed on the test. A ping
+    does the same for the response.
     """
     mtu = lambda card: int(sh(PC, f"cat /sys/class/net/{card}/mtu").stdout)
     # IP and TCP inside, and what WireGuard puts around it. The rate counts the header of Ethernet too.
@@ -1781,8 +1782,14 @@ def the_speed_is_true(line):
         r = sh(PC, f"head -c {n}M /dev/zero | curl -s -m 60 -w '%{{speed_{what}}}' {how}", user="1000")
         return float(r.stdout) * 8 / 1e6
 
+    def ping():
+        """The middle one of twenty round trips on the way that programs use now."""
+        times = sorted(float(t) for t in re.findall(r"time=([\d.]+)", sh(PC, "ping -i 0.02 -c 20 198.51.100.10").stdout))
+        return times[len(times) // 2]
+
     def measure(where, rates, part, way, by_hand=False):
         other = curl("download", rates[0]), curl("upload", rates[1])
+        quiet = ping()
         before = moved()
         asked = len(who())
         if by_hand:
@@ -1798,14 +1805,15 @@ def the_speed_is_true(line):
             # curl counts its own start, which is almost a second of six on the narrow line.
             check(rate * part * 0.85 < seen <= rate, f"{where}: the line is wrong, curl gets {seen:.1f} Mbps for the {name}, and the test says {got}")
             check(got <= rate and abs(got - rate * part) < rate * part / 10, f"{where}: {name} {got} Mbps on a line of {rate} Mbit/s, where {rate * part:.1f} is left for data")
-        # Both directions have a delay of 10 ms.
-        check(20 <= r["idleMs"] < 26, f"{where}: a response of {r['idleMs']} ms on a way of 20 ms")
+        # Both directions have a delay of 10 ms. A busy computer adds to it, for a plain ping just as for the test.
+        check(20 <= quiet < 35, f"{where}: the line is wrong, a ping takes {quiet:.2f} ms on a way of 20 ms, and the test says {r['idleMs']}")
+        check(20 <= r["idleMs"] < quiet + 6, f"{where}: a response of {r['idleMs']} ms on a way of 20 ms, where a ping takes {quiet:.2f}")
         check(r["downLoadedMs"] > r["idleMs"] and r["upLoadedMs"] > r["idleMs"], f"{where}: a busy line answers as fast as a quiet one: {r}")
         real = sum(now - then for now, then in zip(moved(), before))
         check(r["bytesUsed"] <= real < r["bytesUsed"] * 1.3, f"{where}: {r['bytesUsed']} bytes shown, the card moved {real}")
         seen = set(who()[asked:])
         check(seen == {exit_ip} if way == "tunnel" else seen and not seen & {"203.0.113.1", "203.0.113.2"}, f"{where}: the server saw {seen}")
-        said.append(f"{where} {r['downMbps']} and {r['upMbps']} Mbps on {rates[0]} and {rates[1]} (curl {other[0]:.2f} and {other[1]:.2f}), response {r['idleMs']} ms")
+        said.append(f"{where} {r['downMbps']} and {r['upMbps']} Mbps on {rates[0]} and {rates[1]} (curl {other[0]:.2f} and {other[1]:.2f}), response {r['idleMs']} ms (ping {quiet:.2f})")
 
     add_profile("byhand", failureMode="manual")
     ask("preferences.patch", {"speedServer": {"kind": "librespeed", "url": "https://198.51.100.10:8444/backend/"}})

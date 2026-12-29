@@ -1,4 +1,4 @@
-import type { Capabilities, Exit, FilterCategory, Preferences, Profile, ResponseOf, ServiceStatus, Snapshot, UpdateStatus } from "@cavevpn/contracts";
+import type { Capabilities, Exit, FilterCategory, GatewayBinding, Preferences, Profile, ResponseOf, ServiceStatus, Snapshot, UpdateStatus } from "@cavevpn/contracts";
 import { DEMO_START } from "./clock";
 
 /** Invented data. Names, places and numbers belong to nobody. */
@@ -36,7 +36,6 @@ export const demoExits = (): Exit[] => [
   exit("exit-tyo", "Tokyo", "city-jp-tokyo", { kind: "wireguard-profile", rttMs: null, lastCheckedAt: null, health: "unknown", exitIpStatus: "not-configured" }),
   exit("exit-syd", "Sydney", "city-au-sydney", { kind: "wireguard-profile", enabled: false, health: "down", rttMs: null }),
   exit("exit-new", "Reykjavík", "city-is-reykjavik", { rttMs: null, health: "down", exitIpStatus: "not-configured" }),
-  exit("exit-home", "Πύλη σπιτιού", null, { kind: "home-gateway", rttMs: 12, exitIpStatus: "not-configured" }),
 ];
 
 /** A large catalogue, always the same for the same number. */
@@ -84,9 +83,22 @@ export const demoProfiles = (): Profile[] => [
   profile("prof-exit", "Εξωτερική έξοδος", { preferredExitId: "exit-fra", failureMode: "manual" }),
   profile("prof-combined", "Συνδυασμένη προστασία", { preferredExitId: "exit-fra", preset: "combined", blockWithoutExitIp: true, dnsPolicy: "local-filter" }),
   profile("prof-movie", "Ταινία", { preferredExitId: "exit-ams", preset: "movie" }),
-  profile("prof-home", "Σπίτι", { routingMode: "HOME_GATEWAY", preferredExitId: "exit-home", gatewayId: "gw-1", failureMode: "manual" }),
+  profile("prof-home", "Σπίτι", { routingMode: "HOME_GATEWAY", dnsPolicy: "gateway", gatewayId: "gw-1", failureMode: "manual" }),
   profile("prof-local", "Τοπικά φίλτρα", { routingMode: "LOCAL_FILTER", dnsPolicy: "local-filter", failureMode: "manual" }),
 ];
+
+/** The gateway at home that this computer joined, or has only asked to join. */
+export const demoBinding = (status: GatewayBinding["status"]): GatewayBinding => ({
+  gatewayId: "gw-1",
+  label: "Σπίτι",
+  status,
+  gatewayFingerprint: "630D-CD29-66C4-3366-9112-5448",
+  devicePublicKey: "DEMO0000000000000000000000000000000000000000=",
+  deviceFingerprint: "A17F-0B52-9E3C-771D-42C8-06EB",
+  peerAddresses: [],
+  expiresAt: status === "pending" ? at(300) : null,
+  group: "Οικογένεια",
+});
 
 /** One that the administrator of the computer has put in place. It names no exit, because each person has their own. */
 export const managedProfile = (): Profile => profile("managed", "Γραφείο", { managed: true });
@@ -102,7 +114,7 @@ export const demoPreferences = (): Preferences => ({
   auditLog: true,
   homeLocationId: "city-gr-athens",
   resolverId: "quad9",
-  exitIpVerifierUrl: null,
+  exitIpVerifierUrl: "https://ip.example.org/",
   localModelUrl: null,
   localModelName: null,
   onboardingDone: true,
@@ -233,6 +245,8 @@ const running = { activeProfileId: "prof-exit", requestedProfileId: "prof-exit",
 const connecting = (stage: "PREFLIGHT" | "TUNNELING" | "VERIFYING", reasonCode: string | null = null): Snapshot["operation"] => ({ operationId: "op-demo-1", type: "connect", stage, generation: 1, startedAt: at(-4), result: "pending", reasonCode });
 
 /** Every state that the window must be able to show, ready to load by name. */
+const found = (evidence: Snapshot["evidence"], check: Snapshot["evidence"][number]["check"], reasonCode: string): Snapshot["evidence"] => evidence.map((e) => (e.check === check ? { ...e, reasonCode } : e));
+
 export const SCENES = {
   OFF: () => demoSnapshot(),
   LOCAL_FILTERS: () => demoSnapshot({ state: "LOCAL_FILTERS", desired: "LOCAL_FILTERS", activeProfileId: "prof-local", requestedProfileId: "prof-local", filtersActive: both, checks: { ...none, dns: "pass" }, evidence: proof({ ...none, dns: "pass" }) }),
@@ -253,6 +267,12 @@ export const SCENES = {
   restart: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, requestedProfileId: "prof-movie", requestedExitId: "exit-ams", state: "RECOVERING", operation: { ...connecting("PREFLIGHT")!, startedAt: at(-2) } }),
   // Another program removed the guard. It is back already, and that moment still has to be told.
   tampered: () => demoSnapshot({ ...running, state: "ERROR", checks: { ...good, block: "fail" }, evidence: proof({ ...good, block: "fail" }), reasonCode: "GUARD_TAMPERED" }),
+  // Another program took the tunnel. Nobody lost the exit, and the service makes the tunnel again.
+  changed: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: found(proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), "tunnel", "TUNNEL_CHANGED"), reasonCode: "TUNNEL_LOST" }),
+  // A computer that cannot hold applications back, with an exit that is gone. The guard still keeps everything in the tunnel.
+  gone: () => demoSnapshot({ ...running, state: "DEGRADED", checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "unsupported" }, evidence: found(proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "unsupported" }), "tunnel", "NO_HANDSHAKE"), reasonCode: "NO_HANDSHAKE" }),
+  // The tunnel works, and older connections of the system may go beside it until the next restart.
+  unproven: () => demoSnapshot({ ...running, state: "ERROR", checks: { ...good, block: "unknown" }, evidence: found(proof({ ...good, block: "unknown" }), "block", "OLDER_CONNECTIONS_AROUND"), reasonCode: "BLOCK_NOT_CONFIRMED" }),
   // Nothing leaks, and no page over IPv6 opens, because the exit has not answered there.
   quiet: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good).map((e) => (e.check === "egressV6" ? { ...e, reasonCode: "FAMILY_NOT_ANSWERED" } : e)), exitIp: { status: "verified", checkedAt: at(-8) } }),
   // A check of its own, for example because the exit went silent. No operation of the person runs.

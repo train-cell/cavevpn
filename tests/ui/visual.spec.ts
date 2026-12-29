@@ -44,6 +44,7 @@ for (const { theme, lang } of LOOKS) {
     const moments = {
       restart: { scene: "restart" },
       tampered: { scene: "tampered" },
+      unproven: { scene: "unproven" },
       quiet: { scene: "quiet" },
       "last-known": { scene: "last-known" },
       unreachable: { scene: "EXIT_ACTIVE", link: "unreachable" },
@@ -184,7 +185,7 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
 
 test("the situations that a person meets", async ({ cave }) => {
   const onlyHome = (): Promise<void> =>
-    cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: (all) => all.filter((e) => e.kind === "home-gateway"), profiles: (all) => all.filter((p) => p.routingMode === "HOME_GATEWAY" || p.routingMode === "LOCAL_FILTER") }));
+    cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: () => [], profiles: (all) => all.filter((p) => p.routingMode === "HOME_GATEWAY" || p.routingMode === "LOCAL_FILTER") }));
   const situations = {
     "no-exit": { exits: 0 },
     "only-home": { scene: "HOME_ACTIVE", then: onlyHome },

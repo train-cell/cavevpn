@@ -1,0 +1,1513 @@
+{
+ "about": "What the service refuses, and with which words. Every case begins on a computer that has nothing but a gateway that it joined. With exitGone the exit stops answering before the last request, on a system that cannot hold applications back. The tests of the engine and those of the demo play the same file, so the demo cannot allow what the service does not.",
+ "cases": [
+  {
+   "name": "a connection with a profile that does not exist",
+   "after": [],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": null
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "a connection with an exit that does not exist",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": "exit-1"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "a connection without any exit",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": null
+   },
+   "refusal": {
+    "reasonCode": "NO_SAFE_EXIT",
+    "safeParams": {
+     "missing": [
+      "no-exit"
+     ]
+    }
+   }
+  },
+  {
+   "name": "an exit named for a profile that goes through the gateway",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": "exit-1"
+   },
+   "refusal": {
+    "reasonCode": "INVALID_REQUEST",
+    "safeParams": {
+     "reason": "ROUTE_HAS_NO_EXIT"
+    }
+   }
+  },
+  {
+   "name": "an exit named for local filters",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "LOCAL_FILTER",
+       "dnsPolicy": "local-filter",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    },
+    {
+     "command": "resolver.setUpstream",
+     "payload": {
+      "resolverId": "$provider"
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": "exit-1"
+   },
+   "refusal": {
+    "reasonCode": "INVALID_REQUEST",
+    "safeParams": {
+     "reason": "ROUTE_HAS_NO_EXIT"
+    }
+   }
+  },
+  {
+   "name": "local filters before a provider is chosen",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "LOCAL_FILTER",
+       "dnsPolicy": "local-filter",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": null
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "missing": [
+      "dns-provider"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the check of the address before a service for it is named",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": true,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "missing": [
+      "exit-ip-verifier"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the same check behind the gateway",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "GATEWAY_EXIT",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": true,
+       "gatewayId": "$gateway"
+      }
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": null
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "missing": [
+      "exit-ip-verifier"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the check of the address for an exit whose address nobody confirmed",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": true,
+       "gatewayId": null
+      }
+     }
+    },
+    {
+     "command": "preferences.patch",
+     "payload": {
+      "exitIpVerifierUrl": "https://address.example.org/"
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "NO_SAFE_EXIT",
+    "safeParams": {
+     "missing": [
+      "no-expected-ip"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the same when the person would go on without the check",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": true,
+       "gatewayId": null
+      }
+     }
+    },
+    {
+     "command": "preferences.patch",
+     "payload": {
+      "exitIpVerifierUrl": "https://address.example.org/"
+     }
+    }
+   ],
+   "command": "connection.connect",
+   "payload": {
+    "profileId": "p",
+    "exitId": "$exit",
+    "allowUnverifiedExitIp": true
+   },
+   "refusal": {
+    "reasonCode": "NO_SAFE_EXIT",
+    "safeParams": {
+     "missing": [
+      "no-expected-ip"
+     ]
+    }
+   }
+  },
+  {
+   "name": "another exit while nothing is connected",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "connection.switch",
+   "payload": {
+    "exitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "NOT_CONNECTED"
+    }
+   }
+  },
+  {
+   "name": "a pause while nothing is connected",
+   "after": [],
+   "command": "connection.pause",
+   "payload": {
+    "minutes": 5
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "NOT_CONNECTED"
+    }
+   }
+  },
+  {
+   "name": "the end of a pause that nobody began",
+   "after": [],
+   "command": "connection.resume",
+   "payload": {},
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "NOT_PAUSED"
+    }
+   }
+  },
+  {
+   "name": "cancelling what does not run",
+   "after": [],
+   "command": "connection.cancel",
+   "payload": {
+    "operationId": "op-000000000000000000"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "a profile that was changed meanwhile",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Other",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "tunnel",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "STALE_REVISION",
+    "safeParams": {
+     "revision": 1
+    }
+   }
+  },
+  {
+   "name": "strict filters without a tunnel",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "LOCAL_FILTER",
+     "dnsPolicy": "local-filter",
+     "failureMode": "strict",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "failureMode",
+     "rule": "STRICT_NEEDS_TUNNEL",
+     "missing": [
+      "STRICT_NEEDS_TUNNEL"
+     ]
+    }
+   }
+  },
+  {
+   "name": "filters that are asked for at the exit",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "LOCAL_FILTER",
+     "dnsPolicy": "tunnel",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "dnsPolicy",
+     "rule": "DNS_DOES_NOT_FIT_ROUTE",
+     "missing": [
+      "DNS_DOES_NOT_FIT_ROUTE"
+     ]
+    }
+   }
+  },
+  {
+   "name": "DNS of the gateway without the way through it",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "gateway",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "dnsPolicy",
+     "rule": "DNS_DOES_NOT_FIT_ROUTE",
+     "missing": [
+      "DNS_DOES_NOT_FIT_ROUTE"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a film without a tunnel",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "LOCAL_FILTER",
+     "dnsPolicy": "local-filter",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "movie",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "preset",
+     "rule": "PRESET_NEEDS_TUNNEL",
+     "missing": [
+      "PRESET_NEEDS_TUNNEL"
+     ]
+    }
+   }
+  },
+  {
+   "name": "combined protection that leaves at home",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "HOME_GATEWAY",
+     "dnsPolicy": "gateway",
+     "failureMode": "strict",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "combined",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": "$gateway"
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "preset",
+     "rule": "COMBINED_NEEDS_EXIT",
+     "missing": [
+      "COMBINED_NEEDS_EXIT"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the way through a gateway that is not named",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "HOME_GATEWAY",
+     "dnsPolicy": "gateway",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "gatewayId",
+     "rule": "GATEWAY_MISSING",
+     "missing": [
+      "GATEWAY_MISSING"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a gateway for a way that does not use it",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "tunnel",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": "$gateway"
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "gatewayId",
+     "rule": "GATEWAY_DOES_NOT_FIT_ROUTE",
+     "missing": [
+      "GATEWAY_DOES_NOT_FIT_ROUTE"
+     ]
+    }
+   }
+  },
+  {
+   "name": "combined protection that is not strict",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "local-filter",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "combined",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "failureMode",
+     "rule": "COMBINED_IS_STRICT",
+     "missing": [
+      "COMBINED_IS_STRICT"
+     ]
+    }
+   }
+  },
+  {
+   "name": "combined protection with an open local network",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "local-filter",
+     "failureMode": "strict",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": true,
+     "preset": "combined",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "lanAccess",
+     "rule": "COMBINED_HAS_NO_LAN",
+     "missing": [
+      "COMBINED_HAS_NO_LAN"
+     ]
+    }
+   }
+  },
+  {
+   "name": "combined protection without the filters",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "tunnel",
+     "failureMode": "strict",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "combined",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "dnsPolicy",
+     "rule": "COMBINED_NEEDS_FILTERS",
+     "missing": [
+      "COMBINED_NEEDS_FILTERS"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the review of a profile that contradicts itself",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    }
+   ],
+   "command": "policy.preview",
+   "payload": {
+    "kind": "profile",
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "gateway",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 1,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "PROFILE_UNSUPPORTED",
+    "safeParams": {
+     "field": "dnsPolicy",
+     "rule": "DNS_DOES_NOT_FIT_ROUTE",
+     "missing": [
+      "DNS_DOES_NOT_FIT_ROUTE"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a preferred exit that does not exist",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "tunnel",
+     "failureMode": "manual",
+     "preferredExitId": "exit-1",
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND",
+    "safeParams": {
+     "field": "allowedExitIds"
+    }
+   }
+  },
+  {
+   "name": "an allowed exit that does not exist",
+   "after": [],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "DIRECT",
+     "dnsPolicy": "tunnel",
+     "failureMode": "manual",
+     "preferredExitId": null,
+     "allowedExitIds": [
+      "exit-1"
+     ],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 0,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": null
+    }
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND",
+    "safeParams": {
+     "field": "allowedExitIds"
+    }
+   }
+  },
+  {
+   "name": "a copy of a profile that does not exist",
+   "after": [],
+   "command": "profiles.clone",
+   "payload": {
+    "profileId": "p",
+    "displayName": "Copy"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "the removal of a profile that does not exist",
+   "after": [],
+   "command": "profiles.remove",
+   "payload": {
+    "profileId": "p"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "a star for an exit that does not exist",
+   "after": [],
+   "command": "favorites.set",
+   "payload": {
+    "exitId": "exit-1",
+    "favorite": true
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "the removal of an exit that does not exist",
+   "after": [],
+   "command": "exits.remove",
+   "payload": {
+    "exitId": "exit-1"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND"
+   }
+  },
+  {
+   "name": "the address of an exit that nobody has seen",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    }
+   ],
+   "command": "exits.confirmIp",
+   "payload": {
+    "exitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "NO_ADDRESS_SEEN"
+    }
+   }
+  },
+  {
+   "name": "a measurement without an exit",
+   "after": [],
+   "command": "exits.measure",
+   "payload": {},
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "NOTHING_TO_MEASURE"
+    }
+   }
+  },
+  {
+   "name": "a change that nobody reviewed",
+   "after": [],
+   "command": "policy.apply",
+   "payload": {
+    "changeId": "chg-1",
+    "draftHash": "0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND",
+    "safeParams": {
+     "reason": "PREVIEW_EXPIRED"
+    }
+   }
+  },
+  {
+   "name": "the confirmation of nothing",
+   "after": [],
+   "command": "policy.confirm",
+   "payload": {
+    "changeId": "chg-1"
+   },
+   "refusal": {
+    "reasonCode": "NOT_FOUND",
+    "safeParams": {
+     "reason": "NOTHING_TO_CONFIRM"
+    }
+   }
+  },
+  {
+   "name": "a category without a list",
+   "after": [],
+   "command": "filters.setCategory",
+   "payload": {
+    "category": "phishing",
+    "enabled": true
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "LIST_NEEDED"
+    }
+   }
+  },
+  {
+   "name": "a rule that is there already",
+   "after": [
+    {
+     "command": "personalRules.add",
+     "payload": {
+      "domain": "ads.example.org",
+      "includeSubdomains": true
+     }
+    }
+   ],
+   "command": "personalRules.add",
+   "payload": {
+    "domain": "ads.example.org",
+    "includeSubdomains": true
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "ALREADY_THERE"
+    }
+   }
+  },
+  {
+   "name": "advice about exits for a way that takes none",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    }
+   ],
+   "command": "advice.ask",
+   "payload": {
+    "topic": "exits",
+    "profileId": "p",
+    "language": "en"
+   },
+   "refusal": {
+    "reasonCode": "INVALID_REQUEST",
+    "safeParams": {
+     "reason": "ROUTE_HAS_NO_EXIT"
+    }
+   }
+  },
+  {
+   "name": "a profile that is in use and would protect otherwise",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": null
+     },
+     "until": "HOME_ACTIVE"
+    }
+   ],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "HOME_GATEWAY",
+     "dnsPolicy": "gateway",
+     "failureMode": "strict",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 1,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": "$gateway"
+    }
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "PROFILE_IN_USE"
+    }
+   }
+  },
+  {
+   "name": "the removal of the profile that is in use",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": null
+     },
+     "until": "HOME_ACTIVE"
+    }
+   ],
+   "command": "profiles.remove",
+   "payload": {
+    "profileId": "p"
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "PROFILE_IN_USE"
+    }
+   }
+  },
+  {
+   "name": "another exit for a way that takes none",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": null
+     },
+     "until": "HOME_ACTIVE"
+    }
+   ],
+   "command": "connection.switch",
+   "payload": {
+    "exitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "INVALID_REQUEST",
+    "safeParams": {
+     "reason": "ROUTE_HAS_NO_EXIT"
+    }
+   }
+  },
+  {
+   "name": "a pause while the exit is gone and the service looks for it",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": "$exit"
+     },
+     "until": "EXIT_ACTIVE"
+    }
+   ],
+   "exitGone": true,
+   "command": "connection.pause",
+   "payload": {
+    "minutes": 5
+   },
+   "refusal": {
+    "reasonCode": "BUSY"
+   }
+  }
+ ]
+}

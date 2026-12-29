@@ -35,6 +35,7 @@ import common  # noqa: E402 - needs the path above
 from common import PORT, WEB4, WEB6, Failed, NotProvoked, Report, Watchdog, check, difference, port, until  # noqa: E402
 
 SERVICE = "CaveVPNAgent"
+SERVICES = r"HKLM\SYSTEM\CurrentControlSet\Services"
 PROGRAMS = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Cave VPN"
 DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Cave VPN"
 CAVEVPN = PROGRAMS / "cavevpn.exe"
@@ -341,6 +342,11 @@ class Computer:
             "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0,
             "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
 
+    def quiet(self):
+        """What Go prints about a panic shows the first bytes of every argument, and an argument can be a key. The setup has to turn that off."""
+        said = self.sh("reg", "query", f"{SERVICES}\\{SERVICE}", "/v", "Environment", ok=False).stdout
+        check(re.search(r"REG_MULTI_SZ\s+GOTRACEBACK=none\s*$", said), f"the installed service prints everything about a panic: {said.strip()!r}")
+
     def setup(self, what):
         return self.sh(self.package / "cavevpn-setup.exe", what, ok=False, timeout=120)
 
@@ -430,6 +436,7 @@ def install(m):
     check(r.returncode == 0 and "done" in r.stdout, f"the setup ends with {r.returncode}: {r.stdout}{r.stderr}")
     line = m.sh("sc", "qc", SERVICE).stdout
     check(str(PROGRAMS / "cavevpn-agent.exe").lower() in line.lower() and "LocalSystem" in line, f"the service is registered as {line}")
+    m.quiet()
     who = "the person at the screen may use it"
     if not m.answers():
         check("allow ID" in r.stdout, f"the service does not answer: {m.sh('sc', 'queryex', SERVICE, ok=False).stdout}")
@@ -558,15 +565,30 @@ def names(m):
     return f"every name went to the chosen server and none afterwards; {n} lines are the same"
 
 
-@phase("Somebody ends the service by force. Does it come back?", 90, ("install",))
+def passed_on(m):
+    """Nobody can see the environment of the service. So another one with the same value writes its own down, and is gone again."""
+    file, name = m.work / "environment.txt", f"{SERVICE}Test"
+    m.sh("sc", "create", name, "binPath=", f"cmd.exe /c set > {file}")
+    try:
+        m.sh("reg", "add", f"{SERVICES}\\{name}", "/v", "Environment", "/t", "REG_MULTI_SZ", "/d", "GOTRACEBACK=none", "/f")
+        m.sh("sc", "start", name, ok=False)  # it is no real service, so Windows complains that it ended
+        until("the environment", lambda: file.exists() and file.stat().st_size, 40, 0.5)
+    finally:
+        m.sh("sc", "delete", name, ok=False)
+    check("GOTRACEBACK=none" in read_text(file.read_bytes()).splitlines(), "Windows does not pass the environment on to a service")
+    return "Windows passes the environment on to a service"
+
+
+@phase("Somebody ends the service by force. Does it come back?", 120, ("install",))
 def service_killed(m):
+    passed = passed_on(m)
     old = m.pid()
     began = time.time()
     m.sh("taskkill", "/f", "/pid", old)
     until("the next service", lambda: m.pid() not in (0, old), 30, 0.2)
     until("its channel", m.answers, 30, 0.3)
     there = time.time() - began
-    return f"there again after {there:.1f} s: {m.settled()}"
+    return f"there again after {there:.1f} s: {m.settled()}; {passed}"
 
 
 @phase("The network stays closed after a violent end. Does cavevpn open it again?", 200, ("install", "baseline"))
@@ -869,6 +891,7 @@ def install_again(m):
     until("the new service", lambda: m.pid() not in (0, old) and m.answers(), 40, 0.5)
     rest = [x.name for x in PROGRAMS.iterdir() if x.suffix in (".old", ".new")]
     check(not rest, f"left from the update: {rest}")
+    m.quiet()
     m.settled()
     return f"a new service with the same people and {len(m.ask('exits.list')['items'])} exit"
 

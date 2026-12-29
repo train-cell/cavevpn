@@ -313,6 +313,9 @@ func TestParsePF(t *testing.T) {
 	if tk := parseToken("No ALTQ support in kernel\npf enabled\nToken : 13263387436912390051\n"); tk != "13263387436912390051" {
 		t.Errorf("token %q", tk)
 	}
+	if tk := parseToken("4242\n"); tk != "4242" {
+		t.Errorf("the file of an earlier version: %q", tk)
+	}
 	if parseToken("Token : ; rm") != "" {
 		t.Error("only a number is a token")
 	}
