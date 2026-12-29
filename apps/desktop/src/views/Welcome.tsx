@@ -67,12 +67,14 @@ export default function Welcome(): ReactElement {
   const first = useRef(true);
   useEffect(() => {
     keep(DRAFT, { step, way });
+    if (step > 1) app.ui.set({ welcomed: true });
     if (first.current) first.current = false;
     else title.current?.focus();
-  }, [step, way]);
+  }, [app, step, way]);
   const move = (to: number): void => set((s) => ({ ...s, step: Math.max(1, Math.min(4, to)) as 1 }));
   const finish = (): void => {
     keep(DRAFT, null);
+    app.ui.set({ welcomed: true });
     setQuery(app, "");
     go(app, "map");
     void app.actions.call("prefs:onboarding", "preferences.patch", { onboardingDone: true }).then((r) => {

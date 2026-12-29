@@ -12,6 +12,7 @@ import { confirmHint, mismatchText } from "../places/exitText";
 import { lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
+import { FIRST_PROFILES } from "../state/firstProfiles";
 import type { ActionId, Panel } from "../state/panel";
 import { missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
@@ -271,6 +272,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const t = useText(T);
   const lang = useLang();
   const failure = useFailure(CONNECTION);
+  const noProfile = useFailure(FIRST_PROFILES);
   const snapshot = useAgent((s) => s.snapshot);
   const denied = useAgent((s) => s.link === "denied");
   const { operation } = panel;
@@ -307,6 +309,15 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
         }
       >
         {silent(failure.reasonCode) ?? text.next}
+      </Alert>
+    );
+  }
+  // Nothing connects without a profile, so this comes before what the panel says about exits.
+  if (noProfile) {
+    const text = errorText(noProfile, lang);
+    return (
+      <Alert tone="bad" live="alert" title={text.title} actions={<Button onClick={() => app.actions.forget(FIRST_PROFILES)}>{t("again")}</Button>}>
+        {text.next}
       </Alert>
     );
   }

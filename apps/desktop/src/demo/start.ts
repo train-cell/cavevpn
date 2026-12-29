@@ -38,6 +38,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     exits: count === null ? null : manyExits(Number(count), geoIndex.countries("en")),
     gateway: (query.get("gateway") as DemoOptions["gateway"] | null) ?? "none",
     onboarding: query.has("onboarding"),
+    fresh: query.has("fresh"),
     history: query.has("history"),
     stored: query.has("stored"),
     home: query.get("home") === "none" ? null : "city-gr-athens",

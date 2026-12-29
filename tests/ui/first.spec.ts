@@ -1,0 +1,184 @@
+import { readFileSync } from "node:fs";
+import { Cave, expect, test } from "../../apps/desktop/e2e/harness";
+
+const button = (cave: Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
+
+/** A request without the names that only the service knows. */
+const inFlow = (request: { command: string; payload: unknown }): unknown =>
+  JSON.parse(
+    JSON.stringify({ command: request.command, payload: request.payload })
+      .replaceAll('"draft-demo"', '"$handle"')
+      .replaceAll(/"exit-\d+"/g, '"$exit"')
+      .replaceAll(/"chg-\d+"/g, '"$change"')
+      .replaceAll('"draftHash":"demo"', '"draftHash":"$hash"')
+      .replaceAll('"resolverId":"quad9"', '"resolverId":"$provider"'),
+  );
+
+/** What the tests of the engine play against the real one. */
+function flow(name: string): unknown[] {
+  const { requests } = JSON.parse(readFileSync(`${process.cwd()}/../../packages/contracts/v1/flows/${name}.json`, "utf8")) as { requests: { command: string; payload: unknown }[] };
+  return requests.map(({ command, payload }) => ({ command, payload }));
+}
+const sent = async (cave: Cave): Promise<unknown[]> => (await cave.sent()).map(inFlow);
+
+async function toLastStep(cave: Cave, way: "filters" | "wireguard" | "own"): Promise<void> {
+  await expect(cave.page.getByText("Step 1 of 4")).toBeVisible();
+  await button(cave, "Continue").click();
+  await cave.page.locator(`input[value="${way}"]`).check({ force: true });
+  await button(cave, "Continue").click();
+  await expect(cave.page.getByText("Step 3 of 4")).toBeVisible();
+  await expect(cave.page.locator("main")).toContainText("Which permission you will be asked for");
+  await button(cave, "Continue").click();
+}
+async function addFile(cave: Cave): Promise<void> {
+  await button(cave, "Add exit").first().click();
+  const dialog = cave.page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Choose file" }).click();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+}
+/** The clock of the demo stands still. This is longer than any change takes there. */
+const later = (cave: Cave): Promise<void> => cave.advance(3000);
+async function chooseProvider(cave: Cave): Promise<void> {
+  await cave.page.getByLabel("Provider for what is not blocked").selectOption({ label: "Quad9" });
+  await button(cave, "Use this provider").click();
+  await cave.page.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
+  await expect(cave.page.getByRole("dialog")).toHaveCount(0);
+}
+
+// Everything here starts as after an installation: no profile, no exit, nothing chosen.
+test.describe("the first run", () => {
+  test("a WireGuard file connects from the guide, with exactly what the real service accepts", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    await toLastStep(cave, "wireguard");
+    await addFile(cave);
+    await cave.page.locator("main").getByRole("button", { name: "Connect", exact: true }).click();
+    await expect.poll(() => cave.commands()).toContain("connection.connect");
+    await later(cave);
+    await expect(cave.page.getByRole("status", { name: "Result" })).toContainText("External exit active");
+    await button(cave, "Open the map").click();
+    await cave.main.click();
+    await expect.poll(() => cave.commands()).toContain("connection.disconnect");
+    await later(cave);
+    await expect(cave.status).toContainText("VPN is off");
+    expect(await sent(cave)).toEqual(flow("first-connection"));
+  });
+
+  test("without the guide it is one press on Connect after the file", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    await button(cave, "Look around without turning anything on").click();
+    await expect(cave.panel).toContainText("VPN");
+    await expect(cave.main).toHaveText("Add exit");
+    await addFile(cave);
+    await expect(cave.main).toHaveText("Connect");
+    await cave.main.click();
+    await expect.poll(() => cave.commands()).toContain("connection.connect");
+    await later(cave);
+    await expect(cave.status).toContainText("External exit active");
+  });
+
+  test("filters ask first who answers, and then turn on", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    await toLastStep(cave, "filters");
+    await expect(button(cave, "Turn filters on")).toBeDisabled();
+    expect((await cave.commands()).filter((c) => c.startsWith("connection."))).toEqual([]);
+    await chooseProvider(cave);
+    await button(cave, "Turn filters on").click();
+    await expect.poll(() => cave.commands()).toContain("connection.connect");
+    await later(cave);
+    await expect(cave.page.getByRole("status", { name: "Result" })).toContainText("Filters on");
+    // The service is told that the guide is over, and the map goes on with the same profile.
+    await button(cave, "Open the map").click();
+    await expect(cave.panel).toContainText("Local filters");
+    await cave.main.click();
+    await expect.poll(() => cave.commands()).toContain("connection.disconnect");
+    await later(cave);
+    await expect(cave.status).toContainText("VPN is off");
+    expect(await sent(cave)).toEqual(flow("first-filters"));
+  });
+
+  test("filters without a provider lead to the page where one is chosen", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    await button(cave, "Look around without turning anything on").click();
+    await cave.panel.getByRole("button", { name: "Local filters" }).click();
+    await cave.panel.getByRole("button", { name: "Open Filters" }).click();
+    await expect(cave.page.getByLabel("Provider for what is not blocked")).toBeVisible();
+  });
+
+  test("where filters cannot run, the guide says so and nothing offers them", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, platform: "macos-arm64", resolver: "none" });
+    await button(cave, "Continue").click();
+    await expect(cave.page.locator('input[value="filters"]')).toBeDisabled();
+    await expect(cave.page.locator('input[value="wireguard"]')).toBeChecked();
+    await expect(cave.page.locator("main")).toContainText("They do not work on this computer");
+    await button(cave, "Look around without turning anything on").click();
+    await expect(cave.main).toHaveText("Add exit");
+    await expect(cave.panel.getByRole("button", { name: "Local filters" })).toHaveCount(0);
+    expect((await cave.sent()).filter((s) => s.command === "profiles.save")).toHaveLength(1);
+  });
+
+  test("the names of the first profiles are in the language that the person chose", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    await cave.page.getByRole("radio", { name: "Ελληνικά" }).check({ force: true });
+    await expect(button(cave, "Συνέχεια")).toBeVisible();
+    expect(await cave.commands()).not.toContain("profiles.save");
+    await button(cave, "Περιήγηση χωρίς ενεργοποίηση").click();
+    await expect.poll(async () => JSON.stringify((await cave.sent()).filter((s) => s.command === "profiles.save"))).toContain("Τοπικά φίλτρα");
+  });
+
+  test("a refused permission in the last step is explained, and the app stays usable", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, fail: "connection.connect:PERMISSION_DENIED" });
+    await toLastStep(cave, "filters");
+    await chooseProvider(cave);
+    await button(cave, "Turn filters on").click();
+    await expect.poll(() => cave.commands()).toContain("connection.connect");
+    await expect(cave.page.locator("main").getByRole("alert")).toContainText(/permission/i);
+    await button(cave, "Look around without turning anything on").click();
+    await expect(cave.search).toBeVisible();
+    await expect(cave.status).toContainText("VPN is off");
+    expect((await cave.commands()).filter((c) => c === "connection.connect")).toHaveLength(1);
+  });
+
+  test("can be left at every step without turning anything on, and is offered once", async ({ cave }) => {
+    for (const step of [1, 2, 3, 4]) {
+      await cave.open({ lang: "en", fresh: true });
+      for (let at = 1; at < step; at++) await button(cave, "Continue").click();
+      await expect(cave.page.getByText(`Step ${step} of 4`)).toBeVisible();
+      await button(cave, "Look around without turning anything on").click();
+      await expect(cave.status).toContainText("VPN is off");
+      await expect.poll(async () => [...new Set(await cave.commands())].sort()).toEqual(["preferences.patch", "profiles.save"]);
+      expect((await cave.sent()).filter((s) => s.command === "preferences.patch").map((s) => s.payload)).toEqual([{ onboardingDone: true }]);
+    }
+    await cave.open({ lang: "en" });
+    await expect(cave.search).toBeVisible();
+    await expect(cave.page.getByText("Step 1 of 4")).toHaveCount(0);
+  });
+
+  test("profiles that cannot be stored are a problem with a way on, and not a silent button", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, fail: "profiles.save:INTERNAL" });
+    await button(cave, "Look around without turning anything on").click();
+    const problem = cave.panel.getByRole("alert");
+    await expect(problem).toBeVisible();
+    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("profiles.save", null));
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await expect(cave.panel).toContainText("VPN");
+    await expect(problem).toHaveCount(0);
+  });
+});
+
+test.describe("a new profile", () => {
+  test("begins from the safe values, and is the one that is open afterwards", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "profiles");
+    await button(cave, "New profile").click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
+    await dialog.getByLabel("Name").fill("Travel");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(cave.page.locator('.picker__item[aria-current="true"]')).toContainText("Travel");
+    const { profile } = (await cave.sent())[0]!.payload as { profile: Record<string, unknown> };
+    expect(profile["profileId"]).toMatch(/^profile-[0-9a-f]{16}$/);
+    expect(profile).toMatchObject({ displayName: "Travel", revision: 0, routingMode: "DIRECT", lanAccess: false, autoConnect: { onLogin: false, onUntrustedWifi: false } });
+  });
+});
