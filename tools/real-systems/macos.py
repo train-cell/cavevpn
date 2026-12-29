@@ -58,6 +58,10 @@ SILENT = 19
 GONE = 5
 # How often the exit dies in a phase. One time was luck: 2 packets in one run, 9 in the next.
 DEATHS = 5
+# How long the service may take to see that something is all right again. Without a window it looks once a minute (internal/engine/monitor.go).
+LOOKS = 75
+# How long the test waits for a program to end its connection from before the installation. 102 seconds after the installation was the longest so far.
+LEFT = 150
 NAMES = "mDNSResponder"
 AROUND = "OLDER_CONNECTIONS_AROUND"  # what the service says while a connection from before goes around PF
 
@@ -818,20 +822,59 @@ def install(m):
     warns = "Restart the computer once" in d.stdout
     check(d.returncode == (1 if warns else 0) and "does not stop any traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
     check(warns or not m.ways(), f"these go around PF, and doctor does not say it: {m.ways()}, {d.stdout}")
-    late = ""
-    if left:
-        # This machine cannot be started again, as a person is asked to do. So the test waits for their end. What they send later is for every_packet.
-        with contextlib.suppress(Failed):
-            until("the end of the last ways", lambda: not m.ways(), 120, 1)
-            until("the service to notice", lambda: AROUND not in str(m.ask("capabilities.get")), 10, 0.5)
-        rest = m.ways()
-        check(rest or AROUND not in str(m.ask("capabilities.get")), "no way around PF is left, and the service still speaks of one")
-        late = (f"; {', '.join(sorted({w[0] for w in left}))} kept theirs, {'and the service and doctor said so' if warns else 'but not until anybody asked'}, "
-                + (f"and {rest} are still there" if rest else f"and the last ended {time.time() - looks[0][0]:.0f} s after the installation began"))
+    late = f"; {', '.join(sorted({w[0] for w in left}))} kept theirs, {'and the service and doctor said so' if warns else 'but not until anybody asked'}" if left else ""
+    m.installed_at = looks[0][0]
     version = m.sh(CAVEVPN, "version").stdout.strip()
     pf = m.sh("pfctl", "-s", "info", ok=False).stdout
     return (f"version {version}, the channel was there after {took:.1f} s, {who}, PF is {clean_pf_state(pf)[0].lower()}; "
             f"{len(old)} ways around PF from before, {sum(w not in left for w in old)} ended within 20 s: {ends}{late}; {NAMES} {again}, and names work")
+
+
+@phase("Does the service take the file of an exit?", 60)
+def import_exit(m):
+    conf = (m.work / "keys" / "client.conf").read_text()
+    d = m.ask("exits.inspect", {"format": "wireguard", "content": conf})
+    check(not d["problems"], f"the file has problems: {d['problems']}")
+    m.ask("exits.save", {"handle": d["handle"], "label": "Exit", "locationId": None, "locationKind": "unknown", "costNote": None})
+    m.add_profile("manual", "manual")
+    m.add_profile("strict", "strict")
+    return f"{len(m.ask('exits.list')['items'])} exit, and its key is in the store of the service"
+
+
+@phase("A program still has a connection from before the installation. What does the VPN say then, and does that end by itself?", 210, ("import_exit",))
+def left_over(m):
+    """Such a connection goes around PF, and only its program can end it. Which programs keep one is chance, so there may be none to see it with."""
+    old = m.ways()
+    if not old:
+        return "none was left, so nobody saw it this time"
+    who, ports, ended = ", ".join(sorted({w[0] for w in old})), {w[1] for w in old}, []
+    began = time.time()
+    o = m.ask("run", "connection.connect", {"profileId": "manual"})
+    shut = time.time()  # from here on the guard is there
+    check(o["result"] == "ok", f"while {who} has a connection from before, connecting ended with {o['result']} {o.get('reasonCode')}, and the checks say {m.evidence()}")
+    first, block = m.state(), m.evidence().get("block")
+    if m.ways():
+        check(first == "DEGRADED BLOCK_NOT_CONFIRMED" and block == f"unknown {AROUND}", f"{who} has a connection around PF, and the service says {first}, about the guard {block}")
+    m.works()
+
+    def enough(now):
+        if not ended and not m.ways():
+            ended.append(round(time.time() - began, 1))
+        return ended and now.startswith("EXIT_ACTIVE")
+    said = m.watch(began, LEFT, enough)
+    beside = [x for x in m.seen(shut) if port(x) not in ports]
+    m.ask("run", "connection.disconnect", {})
+    m.ask("until", "OFF")
+    check(not beside, f"LEAK: other programs left beside the tunnel meanwhile: {beside[:6]}")
+    late = [t for now, t in said if now.startswith("EXIT_ACTIVE")]
+    if not ended:
+        check(not late, f"{who} still has a connection around PF, and the service says {said}")
+        return f"{who} kept theirs for more than {LEFT} s, and all that time it said {said[-1][0]}; the tunnel worked, 0 packets of others beside it"
+    check(late, f"the last of them ended after {ended[0]} s, and the service still says {said}")
+    check(late[0] > ended[0] - 1.5, f"the last of them ended after {ended[0]} s, and the service said before that all is well: {said}")
+    check(late[0] - ended[0] < LOOKS, f"the last of them ended after {ended[0]} s, and the service said so only after {late[0]} s: {said}")
+    since = began + ended[0] - getattr(m, "installed_at", began)
+    return f"{who}: it said {', '.join(f'{now} after {t} s' for now, t in said)}; the last connection ended after {ended[0]} s, which is {since:.0f} s after the installation began; the tunnel worked, 0 packets of others beside it"
 
 
 @phase("Without a VPN: does the ordinary way work, and does the counter see it?", 90)
@@ -885,17 +928,6 @@ def name_servers(m):
     finally:
         m.sh("scutil", given=f"open\nremove {key}/DNS\nremove {key}/IPv4\nclose\nquit\n", ok=False)
     return "; ".join(said)
-
-
-@phase("Does the service take the file of an exit?", 60, ("baseline",))
-def import_exit(m):
-    conf = (m.work / "keys" / "client.conf").read_text()
-    d = m.ask("exits.inspect", {"format": "wireguard", "content": conf})
-    check(not d["problems"], f"the file has problems: {d['problems']}")
-    m.ask("exits.save", {"handle": d["handle"], "label": "Exit", "locationId": None, "locationKind": "unknown", "costNote": None})
-    m.add_profile("manual", "manual")
-    m.add_profile("strict", "strict")
-    return f"{len(m.ask('exits.list')['items'])} exit, and its key is in the store of the service"
 
 
 @phase("Does macOS refuse strict mode with the true reason, and change nothing?", 60, ("import_exit",))
@@ -1440,7 +1472,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", default="/private/var/tmp/real-systems")
     ap.add_argument("--user", required=True)
-    ap.add_argument("--minutes", type=float, default=13, help="after this no new phase begins, besides the removal")
+    ap.add_argument("--minutes", type=float, default=15, help="after this no new phase begins, besides the removal")
     ap.add_argument("--only", nargs="*", help="some of the phases, besides those that the others need")
     args = ap.parse_args()
     if os.geteuid() != 0:
