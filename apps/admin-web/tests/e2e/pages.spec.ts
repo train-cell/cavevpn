@@ -55,6 +55,22 @@ for (const [theme, width, lang] of [
   });
 }
 
+// Its firewall takes devices from private addresses only. Who leaves the house trusting it would be without it.
+for (const [lang, inside, add] of [
+  ["en", "only inside your home network", "New path"],
+  ["el", "μόνο μέσα στο δίκτυο του σπιτιού", "Νέα διαδρομή"],
+] as const) {
+  test(`says that devices are served inside the house only, ${lang}`, async ({ owner, gateway }) => {
+    await owner.addInitScript((look) => localStorage.setItem("cave-panel-look", JSON.stringify(look)), { lang, theme: "dark" });
+    await owner.goto(`${gateway.url}#/devices`);
+    await owner.reload();
+    await expect(owner.getByRole("main")).toContainText(inside);
+    await owner.goto(`${gateway.url}#/paths`);
+    await owner.getByRole("button", { name: add }).click();
+    await expect(owner.getByRole("dialog")).toContainText(inside);
+  });
+}
+
 test("a page that cannot be loaded leaves the panel standing and comes by itself", async ({ owner }) => {
   await owner.route("**/assets/Devices-*.js", (route) => route.abort());
   await owner.getByRole("link", { name: "Devices" }).click();

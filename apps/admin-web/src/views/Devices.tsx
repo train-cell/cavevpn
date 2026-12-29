@@ -12,7 +12,7 @@ import { useFormat, useText } from "../text/text";
 
 const text = {
   title: ["Συσκευές", "Devices"],
-  about: ["Κάθε συσκευή έχει δικό της κλειδί. Τίποτα δεν περνά πριν συγκρίνεις τους κωδικούς και στις δύο οθόνες.", "Every device has its own key. Nothing passes before you compared the codes on both screens."],
+  about: ["Κάθε συσκευή έχει δικό της κλειδί. Τίποτα δεν περνά πριν συγκρίνεις τους κωδικούς και στις δύο οθόνες. Η πύλη εξυπηρετεί συσκευές μόνο μέσα στο δίκτυο του σπιτιού.", "Every device has its own key. Nothing passes before you compared the codes on both screens. The gateway serves devices only inside your home network."],
   invite: ["Κάλεσε συσκευή", "Invite a device"],
   joined: ["Ενεργές", "Active"],
   waiting: ["Περιμένουν επιβεβαίωση", "Waiting for confirmation"],
