@@ -76,7 +76,7 @@ For the hold until the check is done, the recording happens on the exit server, 
 - Real line speeds. Everything runs in the same kernel.
 - macOS and Windows.
 
-The images have the processor of the computer that builds them. `.github/workflows/linux-lab.yml` runs the same scenarios on a hosted computer with an Intel or AMD processor and Ubuntu 26.04. There every computer of the lab uses that newer kernel.
+The images have the processor of the computer that builds them. `.github/workflows/linux-lab.yml` runs the same scenarios on a hosted computer with an Intel or AMD processor and Ubuntu 26.04, and there also builds the packages and runs their lab. There every computer of the lab uses that newer kernel.
 
 On OrbStack, the networks of the lab show as routes on the host while the lab is up. OrbStack adds them by itself, and they go away with `lab-down`.
 
