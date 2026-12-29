@@ -10,5 +10,5 @@
     "noFallthroughCasesInSwitch": true,
     "paths": { "#start": ["./src/bridge/start.ts"] }
   },
-  "include": ["src", "tests", "e2e", "../../tests/ui", "vite.config.ts", "playwright.config.ts", "tools"]
+  "include": ["src", "tests", "e2e", "../../tests/ui", "vite.config.ts", "playwright.config.ts", "tools", "bench"]
 }
