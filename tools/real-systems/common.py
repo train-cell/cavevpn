@@ -145,6 +145,55 @@ def read_pcapng(data):
         at += size
 
 
+def network(frame):
+    """Sender, receiver, protocol, the rest and whether it is a later piece, or nothing when it is no IP."""
+    ether, p = struct.unpack(">H", frame[12:14])[0], frame[14:]
+    if ether == 0x0800 and len(p) >= 20:
+        src, dst, proto, rest = p[12:16], p[16:20], p[9], p[(p[0] & 15) * 4:]
+        later = struct.unpack(">H", p[6:8])[0] & 0x1FFF  # a later piece has no ports
+    elif ether == 0x86DD and len(p) >= 40:
+        src, dst, proto, rest, later = p[8:24], p[24:40], p[6], p[40:], 0
+        while proto in (0, 43, 60) and len(rest) >= 8:  # multicast membership has an option in front
+            proto, rest = rest[0], rest[(rest[1] + 1) * 8:]
+        if proto == 44 and len(rest) >= 8:
+            proto, later, rest = rest[0], struct.unpack(">H", rest[2:4])[0] >> 3, rest[8:]
+    else:
+        return None
+    return str(ipaddress.ip_address(src)), str(ipaddress.ip_address(dst)), proto, rest, later
+
+
+def by_sender(frames, macs, own, guest):
+    """Splits what our cards sent, and says how much a guest tried: a container behind the address translation (NAT) of this computer.
+
+    "own" are the packets of this computer itself, and whatever nobody can tell. "guest" are those of the container that left over
+    our card. There they have our address and another port, but the numbers inside or the data stay the same. "arrived" came from
+    outside for the container. Our card hands them on, so they look like sent by us. "tried" is when the container sent what.
+    """
+    def inside(proto, rest):
+        return rest[2:12] + rest[13:14] if proto == 6 else rest[2:6] + rest[8:72] if proto == 17 else rest[:2] + rest[6:72]
+    own, seen, tries, flows = {*own}, [], [], set()
+    for at, f in frames:
+        n = network(f) if len(f) >= 14 else None
+        if n and n[0] == guest and n[1] not in own and not ipaddress.ip_address(n[1]).is_multicast:
+            tries.append((at, (n[1], n[2], inside(*n[2:4]))))
+        if f[6:12] in macs:
+            seen.append((at, f, n))
+    tried = {key for _, key in tries}
+    flow = lambda n: (n[1], n[2], n[3][:4])  # noqa: E731
+    for _, f, n in seen:
+        if n and n[2] in (6, 17) and (n[1], n[2], inside(*n[2:4])) in tried:
+            flows.add(flow(n))
+    out = {"own": [], "guest": [], "arrived": [], "tried": tries}
+    for at, f, n in seen:
+        who = "own"
+        if n and n[1] == guest and n[0] not in own:
+            who = "arrived"
+        elif n and (n[0] == guest or (n[1], n[2], inside(*n[2:4])) in tried or flow(n) in flows):
+            who = "guest"
+        out[who].append((at, f))
+    return out
+
+
 HOUSEWORK6 = {131, 132, 133, 135, 136, 143}  # neighbor discovery and multicast membership, as in internal/policy
 
 
@@ -156,21 +205,12 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
     """
     if len(frame) < 14 or frame[6:12] != mac:
         return None
-    ether, p = struct.unpack(">H", frame[12:14])[0], frame[14:]
+    ether, n = struct.unpack(">H", frame[12:14])[0], network(frame)
     if ether == 0x0806:
         return "housework", "arp"
-    if ether == 0x0800 and len(p) >= 20:
-        src, dst, proto, rest = p[12:16], p[16:20], p[9], p[(p[0] & 15) * 4:]
-        later = struct.unpack(">H", p[6:8])[0] & 0x1FFF  # a later piece has no ports
-    elif ether == 0x86DD and len(p) >= 40:
-        src, dst, proto, rest, later = p[8:24], p[24:40], p[6], p[40:], 0
-        while proto in (0, 43, 60) and len(rest) >= 8:  # multicast membership has an option in front
-            proto, rest = rest[0], rest[(rest[1] + 1) * 8:]
-        if proto == 44 and len(rest) >= 8:
-            proto, later, rest = rest[0], struct.unpack(">H", rest[2:4])[0] >> 3, rest[8:]
-    else:
+    if not n:
         return "other", f"ethertype {ether:04x}"
-    src, dst = str(ipaddress.ip_address(src)), str(ipaddress.ip_address(dst))
+    src, dst, proto, rest, later = n
     v6, ports = ether == 0x86DD, struct.unpack(">HH", rest[:4]) if proto in (6, 17) and len(rest) >= 4 and not later else (0, 0)
     name = {1: "icmp", 2: "igmp", 6: "tcp", 17: "udp", 58: "icmp6"}.get(proto, f"protocol {proto}")
     text = f"{name} {src}" + (f":{ports[0]}" if ports[0] else "") + f" > {dst}" + (f":{ports[1]}" if ports[1] else "")

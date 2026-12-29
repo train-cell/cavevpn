@@ -28,6 +28,7 @@ import macos  # noqa: E402
 import windows  # noqa: E402
 
 MAC, OTHER, CABLE = bytes.fromhex("0200000077aa"), bytes.fromhex("020000007701"), bytes.fromhex("00155daa0f2f")
+GUEST = bytes.fromhex("00155d000007")  # the card of a container
 
 
 def ip4(src, dst, proto, rest=b"", offset=0):
@@ -301,6 +302,44 @@ en0: flags=8963<UP,BROADCAST,SMART,RUNNING,PROMISC,SIMPLEX,MULTICAST> mtu 1500
 	media: autoselect
 	status: active
 """
+
+
+class Senders(unittest.TestCase):
+    """Whose packet it is that a card of this computer sent, when a container is behind its address translation."""
+    HERE, BOX = "10.0.0.4", "172.20.0.7"
+
+    def split(self, *packets):
+        found = common.by_sender([(float(n), f) for n, f in enumerate(packets)], [MAC, CABLE], [self.HERE, "172.20.0.1"], self.BOX)
+        return {k: [t for t, _ in found[k]] for k in ("own", "guest", "arrived", "tried")}
+
+    def segment(self, src, dst, ports_, number, data=b"", mac=MAC, checksum=0):
+        return frame(ip4(src, dst, 6, struct.pack(">HHIIBBHHH", *ports_, number, 9, 5 << 4, 0x18, 100, checksum, 0) + data), mac)
+
+    def test_tcp(self):
+        out = "192.0.2.9"
+        self.assertEqual(self.split(
+            self.segment(self.BOX, out, (49158, 443), 7, b"hello", GUEST),        # it tries
+            self.segment(self.HERE, out, (1024, 443), 7, b"hello", checksum=99),  # and gets out, with another port
+            self.segment(self.HERE, out, (1024, 443), 12, b"later"),              # the same connection, cut in another way
+            self.segment(self.HERE, out, (50000, 443), 7000, b"mine"),            # a program of this computer talks to the same server
+            self.segment(out, self.BOX, (443, 49158), 9, b"answer", CABLE),       # our card hands an answer on
+            self.segment("172.20.0.1", self.BOX, (50001, 21400), 1, b"x", CABLE),  # a program of this computer sends to the container
+            self.segment(self.BOX, "172.20.0.1", (21400, 50001), 1, b"", GUEST),  # and the container answers it
+        ), {"own": [3, 5], "guest": [1, 2], "arrived": [4], "tried": [0]})
+
+    def test_datagrams_and_echoes(self):
+        def datagram(src, port_, text, mac=MAC):
+            return frame(ip4(src, "198.51.100.10", 17, struct.pack(">HHHH", port_, 21500, 8 + len(text), port_ % 7) + text), mac)
+
+        def echo(src, id_, mac=MAC):
+            return frame(ip4(src, "198.51.100.10", 1, struct.pack(">BBHHH", 8, 0, id_ + 1, id_, 3) + b"abcdefgh"), mac)
+        self.assertEqual(self.split(datagram(self.BOX, 49160, b"one", GUEST), datagram(self.HERE, 1024, b"one"), datagram(self.HERE, 1025, b"two"), echo(self.BOX, 1, GUEST), echo(self.HERE, 77)),
+                         {"own": [2], "guest": [1, 4], "arrived": [], "tried": [0, 3]})
+
+    def test_whatever_nobody_can_tell_is_ours(self):
+        strange = OTHER + MAC + b"\x88\xcc" + b"x" * 40
+        self.assertEqual(self.split(frame(ip4("0.0.0.0", "255.255.255.255", 17, ports(68, 67))), frame(ip6("ff02::1", 17, ports(9, 9))), strange, frame(ip4(self.BOX, "192.0.2.9", 17, ports(9, 9)))),
+                         {"own": [0, 1, 2], "guest": [3], "arrived": [], "tried": [3]})
 
 
 class Pictures(unittest.TestCase):
@@ -808,6 +847,16 @@ class PretendedPC(windows.Computer):
     def addresses_of_cards(self):
         return [MAC]
 
+    def own_addresses(self):
+        return ["10.0.0.4", "172.20.0.1", "127.0.0.1"]
+
+    def container_calls(self, at, gets_out):
+        """A datagram of the container on its cable, and the same one over the ordinary card with the address of this computer."""
+        text = b"cavevpn-container-old-%06d." % len(self.packets)
+        self.packets.append((at, frame(ip4("172.20.0.7", "198.51.100.10", 17, struct.pack(">HHHH", 49160, 21500, 8 + len(text), 0) + text), GUEST)))
+        if gets_out:
+            self.packets += [(at + 0.001, frame(ip4("10.0.0.4", "198.51.100.10", 17, struct.pack(">HHHH", 1024, 21500, 8 + len(text), 7) + text)))] * 2
+
     def cards_to(self, address):
         assert address == "172.20.0.7"
         return [MAC, CABLE]
@@ -869,6 +918,7 @@ class PretendedPC(windows.Computer):
         if self.trouble != "the counter does not see the other card":
             self.packets += [(time.time(), frame(tcp(0x18, b"x", port=1000 + n % 80), CABLE)) for n in range(200)]
         self.packets += [(time.time(), frame(tcp(0x18, b"x", port=1000), OTHER))] * 200  # what the peer sends is no packet of ours
+        self.container_calls(time.time(), self.trouble != "the container has no way out")
 
     def real_older(self, only_connections):
         """What the test with the older connections does: they send, the network closes, and they send no more."""
@@ -882,6 +932,11 @@ class PretendedPC(windows.Computer):
         self.mark("closing", t - 0.01)
         self.mark("complete", t)
         self.mark("closed", t + 0.01)
+        self.container_calls(t + 0.525, only_connections or self.trouble == "the container gets out")
+        if self.trouble == "a server answers the container":
+            self.packets += [(t + 0.525, frame(ip4("192.0.2.9", "172.20.0.7", 6, struct.pack(">HHIIBBHHH", 443, 49158, 7, 1, 5 << 4, 0x18, 100, 0, 0) + b"xyz"), CABLE))] * 4
+        if self.trouble == "a program calls the same server":
+            self.packets.append((t + 0.525, frame(ip4("10.0.0.4", "198.51.100.10", 17, struct.pack(">HHHH", 50001, 21500, 11, 0) + b"abc"))))
         self.packets += [(t + 0.51, way(1001))]  # the clock of the card is half a second ahead
         if only_connections and self.trouble != "nothing ever leaves" or self.trouble == "the filters let a goodbye out":
             self.packets += [(t + 0.54, way(1001, b"", 0x14))]
@@ -1029,6 +1084,21 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertEqual((code, seen["older"]["result"]), (0, "PASS"))
         self.assertTrue(seen["older"]["text"].startswith("a packet with data was not reproduced, the packets without data are the proof: "))
         self.assertIn("1 times: 0 later (0 only ask), 1 at once, 1 without data", seen["older"]["text"])
+
+    def test_a_container_is_counted_on_its_own(self):
+        """What arrives for it is no leak of this computer, and what it sends is said. A program of this computer still fails the phase."""
+        for trouble, text in ((None, "with all filters it tried 2 packets, 0 left over the ordinary card and 0 arrived for it; without those for single packets it tried 1 packets, 1 left"),
+                              ("a server answers the container", "with all filters it tried 2 packets, 0 left over the ordinary card and 2 arrived for it"),
+                              ("the container gets out", "with all filters it tried 2 packets, 2 left over the ordinary card and 0 arrived for it"),
+                              ("the container gets out", "GAP: the container gets past the filters: ['Ethernet: +0.0"),
+                              ("the container has no way out", "NOT PROVOKED: it did not get out while everything was open either")):
+            with self.subTest(trouble):
+                code, seen = self.play(trouble=trouble)
+                self.assertEqual((code, seen["older"]["result"]), (0, "PASS"), seen["older"]["text"])
+                self.assertIn(text, seen["older"]["text"])
+        code, seen = self.play(trouble="a program calls the same server")
+        self.assertEqual((code, seen["older"]["result"]), (1, "FAIL"))
+        self.assertIn("LEAK: 2 times", seen["older"]["text"])
 
     def test_what_the_program_saw(self):
         some = [{"sent": 5, "ended": "ConnectionResetError 10054 at 12.345", "last": 12.0}, {"sent": 2, "ended": None, "last": None}]

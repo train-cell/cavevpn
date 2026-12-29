@@ -279,9 +279,17 @@ class Computer:
         goodbye = kinds.get("goodbye4", 0) + kinds.get("goodbye6", 0)
         return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]]}
 
-    def lines(self, packets, start, end, zero):
+    def lines(self, packets, start, end, zero, bare=False):
         """Every packet that may be a leak: on which card, when after the moment zero, and how long. The report keeps them all."""
-        return [f"{self.names.get(mac, mac.hex())}: {x}" for mac in self.macs for x in common.lines(packets, mac, start, end, zero, self.exit_at)]
+        return [f"{self.names.get(mac, mac.hex())}: {x}" for mac in self.macs for x in common.lines(packets, mac, start, end, zero, self.exit_at, bare)]
+
+    def own_addresses(self):
+        return [x.split("%")[0] for x in json.loads(self.shell("ConvertTo-Json -Compress @(Get-NetIPAddress | ForEach-Object { $_.IPAddress })"))]
+
+    def by_sender(self, packets, guest):
+        """The packets of the programs on this computer, and what is about a container: what it tried, what of it left over the ordinary card, and what arrived for it."""
+        out = common.by_sender(packets, self.macs, self.own_addresses(), guest)
+        return out.pop("own"), out
 
     def traffic(self, seconds=2.0):
         r = self.sh(sys.executable, Path(common.__file__), "traffic", "--seconds", seconds, "--card", self.card, "--router", self.router, timeout=seconds + 40)
@@ -594,6 +602,7 @@ def recover(m):
 
 
 PEER, SINK = "cavevpn-peer", 21400
+CALLED = f"{WEB4}:21500"  # where the container keeps calling. Nobody is there.
 OLDER = {"rounds": 3, "before it is ended": 0.8, "closed": 3.0, "enough": 50}
 ONTHEWAY = 0.02  # between the filtering platform and the card, and what two clocks may differ
 
@@ -605,7 +614,7 @@ def peer(m):
     m.sh("docker", "rm", "-f", PEER, ok=False)
     try:
         try:
-            at = m.container(PEER, "-sink", f":{SINK}")
+            at = m.container(PEER, "-sink", f":{SINK}", "-call", CALLED)
             until("the peer", lambda: m.reaches(at, SINK), 40, 0.5)
             m.macs = m.cards_to(at)
         except Failed as e:
@@ -662,17 +671,25 @@ def tried(m, at):
             time.sleep(OLDER["closed"] / 2)
         end = time.time()
     time.sleep(0.5)
+    packets, guest = m.by_sender(packets, at)
     got, lines = taken(m), m.lines(packets, began, end, began)
     ours = [x for x in lines if port(x) in who]
     out = {"cards": sorted(m.names[x] for x in m.macs), "connections": sum(w != "udp" for w in who.values()), "of them seen by the peer": got["connections"] - had["connections"],
            "bytes that arrived": got["bytes"] - had["bytes"], "packets on the card": {c: [card(x) for x in ours].count(c) for c in sorted({card(x) for x in ours})},
-           "senders seen": len({port(x) for x in ours}), "examples": lines[:5] + [x for x in lines if common.KEPT in x][:3], "lost by the counter": m.lost}
+           "senders seen": len({port(x) for x in ours}), "examples": lines[:5] + [x for x in lines if common.KEPT in x][:3], "lost by the counter": m.lost,
+           "the container": of_guest(m, guest, began, end, began)}
     m.report.keep("older-open.json", out)
     if out["of them seen by the peer"] < OLDER["enough"] or out["bytes that arrived"] <= 0:
         raise NotProvoked(f"while everything was open, the peer saw too little: {out}")
     if len(ours) < 100 or out["senders seen"] < OLDER["enough"]:
         raise NotProvoked(f"while everything was open, the counter saw too little: {out}")
     return out
+
+
+def of_guest(m, guest, start, end, zero):
+    """What a container did in that time. The counter can see one packet several times, so equal lines count once."""
+    once = lambda some: [*dict.fromkeys(re.sub(r"^(.*?: [+-]\d+\.\d\d)\d* s", r"\1 s", x) for x in m.lines(some, start, end, zero, bare=True))]  # noqa: E731
+    return {"tried": len({key for t, key in guest["tried"] if start <= t <= end}), "left": once(guest["guest"]), "arrived": once(guest["arrived"])}
 
 
 def older_round(m, at, way):
@@ -709,7 +726,7 @@ def older_round(m, at, way):
     said = m.marked()
     apart = sorted(at_ - x["at"] for x in said if x["state"] == "clock" for at_, f in packets if x["id"].encode() in f)
     clock = apart[len(apart) // 2] if apart else 0.0
-    packets = [(at_ - clock, f) for at_, f in packets]
+    packets, guest = m.by_sender([(at_ - clock, f) for at_, f in packets], at)
     zero = mark("complete")
     before = [x for x in m.lines(packets, zero - 1, mark("closing"), zero) if port(x) in who]
     late = [f"{card(x)}: {who.get(port(x), 'of another program')}{x[len(card(x)):]}" for x in m.lines(packets, zero, end, zero)]
@@ -719,7 +736,7 @@ def older_round(m, at, way):
             "connections": len(ways) - ways.count("udp"), "busy": ways.count("busy"), "sending before": len({port(x) for x in before if who[port(x)] in ("busy", "silent")}),
             "packets in the second before": {c: [card(x) for x in before].count(c) for c in sorted({card(x) for x in before})},
             "at once": [x for x in late if seconds(x) <= ONTHEWAY], "late": [x for x in late if seconds(x) > ONTHEWAY],
-            "without data": m.tally(packets, zero, end)["goodbye"], "seconds closed": round(end - zero, 1), "lost by the counter": m.lost,
+            "without data": m.tally(packets, zero, end)["goodbye"], "the container": of_guest(m, guest, zero + ONTHEWAY, end, zero), "seconds closed": round(end - zero, 1), "lost by the counter": m.lost,
             "what the program saw": {w: seen_by([c for c in json.loads(files["out"].read_text(encoding="utf-8")) if c["way"] == w], zero) for w in common.WAYS} if files["out"].exists() else None}
 
 
@@ -744,8 +761,11 @@ def older(m):
                     began = time.time()
                     r = older_round(m, at, way)
                     if not i:
-                        names = [(x["protocol"], x["filter"]) for x in m.dropped(time.time() - began + 5)]
+                        dropped = m.dropped(time.time() - began + 5)
+                        names = [(x["protocol"], x["filter"]) for x in dropped]
                         r["dropped by"] = {f"{n[0]} {n[1]}": names.count(n) for n in sorted(set(names))}
+                        names = [x["filter"] for x in dropped if x["to"] == CALLED or "FORWARD" in x["filter"]]
+                        r["the container was stopped by"] = {n: names.count(n) for n in sorted(set(names))}
                     rounds.append(r)
                     m.report.keep("older.json", rounds)
     finally:
@@ -759,6 +779,15 @@ def older(m):
             f"filters were complete ({asked(full)} of them only ask whether the peer is there), {count(full, 'at once')} within them, {bare(full)} without data; "
             f"without the filters for single packets {len(without)} times: {count(without, 'late')} later ({asked(without)} only ask), {count(without, 'at once')} at once, "
             f"{bare(without)} without data; while it was open, the counter saw {open_['packets on the card']}")
+    # A container is no program of this computer, and what is promised about it stands in ADR 0004. So it is said, and does not fail.
+    theirs = [r["the container"] for r in full], [r["the container"] for r in without], [open_["the container"]]
+    sums = [f"it tried {sum(x['tried'] for x in some)} packets, {sum(len(x['left']) for x in some)} left over the ordinary card and {sum(len(x['arrived']) for x in some)} arrived for it" for some in theirs]
+    text += f"; a container behind the address translation of Windows: while everything was open {sums[2]}; with all filters {sums[0]}; without those for single packets {sums[1]}"
+    if not open_["the container"]["left"]:
+        text += " (NOT PROVOKED: it did not get out while everything was open either)"
+    gap = [x for c in theirs[0] for x in c["left"]]
+    if gap:
+        text += f"; GAP: the container gets past the filters: {gap[:4]}"
     check(count(full, "late") == 0, f"LEAK: {text}: {[x for r in full for x in r['late']][:8]}")
     weak = [r for r in rounds if r["sending before"] < r["busy"] or sum(r["packets in the second before"].values()) < 100 or not r["clock datagrams"] or re.search(r"[1-9]\d* event", r["lost by the counter"] or "")]
     if weak:
