@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
 )
@@ -117,6 +118,7 @@ func TestWhatTheDemoHasToRefuseToo(t *testing.T) {
 				w.gateway()
 				a, known := w.app(ann), names()
 				a.play(c.After, known)
+				synctest.Wait() // a service that has just started may still be busy with itself
 				got := a.try(c.Command, a.filled(c.request, known)).Error
 				if got == nil {
 					t.Fatal("it was accepted")
