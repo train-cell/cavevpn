@@ -1,5 +1,7 @@
 # Updates
 
+Ελληνικά: [docs/el/updates.md](el/updates.md)
+
 Cave VPN never updates itself in secret. It looks for new versions only if the person turned that on, and installs one only when the person asks.
 
 A build without a signing key has no updates. That is the case today: the project has not decided who holds the key.
@@ -15,7 +17,7 @@ Only the public key inside the build. The server, the network and files on the d
 
 The package has to match the size and the checksum in the manifest. It may hold only plain files and folders.
 
-The request says nothing about the computer: no identifier, no version, no cookie. It goes over TLS to public addresses only, also after a redirect.
+The request names only the part and the system, for example `service/linux-x64.json`. It holds no identifier, no version and no cookie. It goes over TLS to public addresses only, also after a redirect.
 
 ## What happens during an installation
 
