@@ -7,8 +7,8 @@ import { readOptions } from "../../src/demo/start";
 import { createStore } from "../../src/lib/store";
 import { Actions } from "../../src/state/actions";
 import { createAgent } from "../../src/state/agent";
-import { compare, comparisonBlock, connectAgain, measure, stopComparison, stopTest } from "../../src/state/comparison";
-import { wayNow } from "../../src/state/speed";
+import { compare, comparisonBlock, connectAgain, measure, resumeNow, stopComparison, stopTest } from "../../src/state/comparison";
+import { wayNow, type Way } from "../../src/state/speed";
 import type { UiState } from "../../src/state/ui";
 import { freezeTime, settle } from "./helpers";
 
@@ -39,9 +39,9 @@ async function passUntil(done: () => boolean, ms = 200_000): Promise<void> {
 }
 const changes = (demo: DemoAgent): Command[] => demo.log.map((l) => l.command).filter((c) => /^(connection\.|speed\.(run|cancel))/.test(c));
 const steps = (app: App): string[] => Object.values(app.ui.get().compare!.steps);
-const stepIs = (app: App, step: "tunnel" | "disconnect" | "direct" | "reconnect", mark: string) => (): boolean => app.ui.get().compare?.steps[step] === mark;
+const stepIs = (app: App, step: "tunnel" | "pause" | "direct" | "resume", mark: string) => (): boolean => app.ui.get().compare?.steps[step] === mark;
 const over = (app: App) => (): boolean => app.ui.get().compare?.state !== "running";
-const WAY = { way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" };
+const WAY: Way = { way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" };
 
 describe("one test", () => {
   it("ends with a result in its place", async () => {
@@ -69,6 +69,13 @@ describe("one test", () => {
     expect(app.agent.store.get().speed.data).toEqual({ running: null, results: before });
     expect(changes(demo)).toEqual(["speed.run", "speed.cancel"]);
   });
+  it("counts as one without a VPN during a pause", async () => {
+    const { app } = await start("scene=PAUSED&speedserver=cloudflare");
+    const test = measure(app);
+    await pass(25_000);
+    expect(await test).toEqual({ kind: "ok" });
+    expect(app.agent.store.get().speed.data?.results).toMatchObject([{ way: "direct", mode: null, exitId: null, profileId: null }]);
+  });
   it("does not wait for ever for a service that went silent", async () => {
     const { app, demo } = await start("scene=OFF&speedserver=cloudflare");
     const test = measure(app);
@@ -81,16 +88,41 @@ describe("one test", () => {
 });
 
 describe("the comparison", () => {
-  it("measures, disconnects, measures and connects the same profile again", async () => {
+  it("measures, pauses, measures and resumes", async () => {
     const { app, demo } = await start();
     void compare(app);
     await passUntil(over(app));
     expect(app.ui.get().compare).toMatchObject({ state: "done", why: null });
     expect(steps(app)).toEqual(["done", "done", "done", "done"]);
-    expect(changes(demo)).toEqual(["speed.run", "connection.disconnect", "speed.run", "connection.connect"]);
-    expect(demo.log.find((l) => l.command === "connection.connect")?.payload).toEqual({ profileId: "prof-exit", exitId: "exit-fra" });
+    expect(changes(demo)).toEqual(["speed.run", "connection.pause", "speed.run", "connection.resume"]);
+    // The shortest pause, so that the service brings the VPN back soon if nobody else does.
+    expect(demo.log.find((l) => l.command === "connection.pause")?.payload).toEqual({ minutes: 5 });
     expect(wayNow(app.agent.store.get())).toEqual(WAY);
     expect(app.agent.store.get().speed.data?.results.map((r) => r.way)).toEqual(["direct", "tunnel"]);
+  });
+
+  it("does not measure before the state says that the VPN is paused", async () => {
+    const { app, demo } = await start();
+    const call = demo.call.bind(demo);
+    // The end of the work is told first and the new state a little later.
+    demo.call = async (command, payload) => {
+      if (command !== "connection.pause") return call(command, payload);
+      clock.after(700, () => void call(command, payload));
+      return { operationId: "op-early", operation: { operationId: "op-early", type: "pause", stage: "done", generation: 2, startedAt: "2026-12-29T10:00:30Z", result: "ok" } } as never;
+    };
+    void compare(app);
+    await passUntil(over(app));
+    expect(steps(app)).toEqual(["done", "done", "done", "done"]);
+    expect(changes(demo)).toEqual(["speed.run", "connection.pause", "speed.run", "connection.resume"]);
+  });
+
+  it("has no active exit in the pause and keeps what was asked for, as the service does", async () => {
+    const { app } = await start();
+    void compare(app);
+    await passUntil(stepIs(app, "direct", "running"));
+    expect(app.agent.store.get().snapshot).toMatchObject({ state: "PAUSED", activeProfileId: null, activeExitId: null, requestedProfileId: WAY.profileId, requestedExitId: WAY.exitId });
+    await passUntil(over(app));
+    expect(app.agent.store.get().snapshot).toMatchObject({ pausedUntil: null, activeExitId: WAY.exitId });
   });
 
   it("touches nothing when the first test fails", async () => {
@@ -102,7 +134,7 @@ describe("the comparison", () => {
     expect(changes(demo)).toEqual(["speed.run"]);
   });
 
-  it("connects again when the test without a VPN fails", async () => {
+  it("resumes when the test in the pause fails", async () => {
     const { app, demo } = await start();
     void compare(app);
     await passUntil(stepIs(app, "direct", "running"));
@@ -113,7 +145,7 @@ describe("the comparison", () => {
     expect(wayNow(app.agent.store.get())).toEqual(WAY);
   });
 
-  it("connects again when the person stops it without a VPN", async () => {
+  it("resumes when the person stops it in the pause", async () => {
     const { app } = await start();
     void compare(app);
     await passUntil(stepIs(app, "direct", "running"));
@@ -125,7 +157,7 @@ describe("the comparison", () => {
     expect(wayNow(app.agent.store.get())).toEqual(WAY);
   });
 
-  it("does not disconnect when the person stops it before", async () => {
+  it("does not pause when the person stops it before", async () => {
     const { app, demo } = await start();
     void compare(app);
     await pass(3000);
@@ -135,63 +167,122 @@ describe("the comparison", () => {
     expect(changes(demo)).toEqual(["speed.run", "speed.cancel"]);
   });
 
-  it("does not disconnect either when the first test was over before it could be stopped", async () => {
+  it("does not pause either when the first test was over before it could be stopped", async () => {
     const { app, demo } = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&fail=speed.cancel:BUSY");
     void compare(app);
     await pass(3000);
     stopComparison(app);
     await passUntil(over(app));
-    expect(app.ui.get().compare).toMatchObject({ steps: { tunnel: "done", disconnect: "skipped" }, why: { kind: "cancelled" } });
-    expect(changes(demo)).not.toContain("connection.disconnect");
+    expect(app.ui.get().compare).toMatchObject({ steps: { tunnel: "done", pause: "skipped" }, why: { kind: "cancelled" } });
+    expect(changes(demo)).not.toContain("connection.pause");
   });
 
-  it("connects again without a second test when it is stopped while it disconnects", async () => {
+  it("resumes without a second test when it is stopped while it pauses", async () => {
     const { app, demo } = await start();
+    app.ui.subscribe(() => {
+      const compared = app.ui.get().compare;
+      if (compared?.steps.pause === "running" && !compared.stopping) stopComparison(app);
+    });
     void compare(app);
-    await passUntil(stepIs(app, "disconnect", "running"));
-    stopComparison(app);
     await passUntil(over(app));
     expect(steps(app)).toEqual(["done", "done", "skipped", "done"]);
-    expect(changes(demo)).toEqual(["speed.run", "connection.disconnect", "connection.connect"]);
+    expect(changes(demo)).toEqual(["speed.run", "connection.pause", "connection.resume"]);
     expect(wayNow(app.agent.store.get())).toEqual(WAY);
   });
 
-  it("says that the VPN is off when it cannot be opened again, and can try once more", async () => {
-    const { app, demo } = await start();
-    void compare(app);
-    await passUntil(stepIs(app, "direct", "running"));
-    demo.setFailure("connection.connect", "BUSY");
-    await passUntil(over(app));
-    expect(steps(app)).toEqual(["done", "done", "done", "failed"]);
-    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "failed", error: { reasonCode: "BUSY" } } });
-    expect(wayNow(app.agent.store.get())?.way).toBe("direct");
-    demo.setFailure("connection.connect", null);
-    const again = connectAgain(app, app.ui.get().compare!.way);
-    await pass(5000);
-    expect(await again).toEqual({ kind: "ok" });
-    expect(wayNow(app.agent.store.get())).toEqual(WAY);
-  });
-
-  it("goes on being connected when it cannot disconnect", async () => {
-    const { app, demo } = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&fail=connection.disconnect:BUSY");
+  it("goes on being connected when it cannot pause", async () => {
+    const { app, demo } = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&fail=connection.pause:CONFLICT");
     void compare(app);
     await passUntil(over(app));
     expect(steps(app)).toEqual(["done", "failed", "skipped", "skipped"]);
-    expect(changes(demo)).not.toContain("connection.connect");
+    expect(app.ui.get().compare?.why).toMatchObject({ kind: "failed", error: { reasonCode: "CONFLICT" } });
+    expect(changes(demo)).not.toContain("connection.resume");
     expect(wayNow(app.agent.store.get())).toEqual(WAY);
   });
 
-  it("leaves a connection alone that somebody else opened meanwhile", async () => {
+  describe("when the VPN does not resume", () => {
+    const stuck = async (): Promise<{ app: App; demo: DemoAgent }> => {
+      const both = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&fail=connection.resume:BUSY");
+      void compare(both.app);
+      await passUntil(over(both.app));
+      return both;
+    };
+    it("says so and stays in the pause", async () => {
+      const { app } = await stuck();
+      expect(steps(app)).toEqual(["done", "done", "done", "failed"]);
+      expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "failed", error: { reasonCode: "BUSY" } } });
+      expect(app.agent.store.get().snapshot?.state).toBe("PAUSED");
+    });
+    it("can be asked once more", async () => {
+      const { app, demo } = await stuck();
+      demo.setFailure("connection.resume", null);
+      const again = resumeNow(app);
+      await pass(5000);
+      expect(await again).toEqual({ kind: "ok" });
+      expect(wayNow(app.agent.store.get())).toEqual(WAY);
+    });
+    it("comes back by itself after five minutes, without a word of the window", async () => {
+      const { app, demo } = await stuck();
+      const before = changes(demo);
+      await passUntil(() => wayNow(app.agent.store.get())?.way === "tunnel", 5 * 60_000);
+      expect(wayNow(app.agent.store.get())).toEqual(WAY);
+      expect(changes(demo)).toEqual(before);
+    });
+    it("is nothing that a new window knows of, and the pause ends without it", async () => {
+      const { demo } = await stuck();
+      const agent = createAgent(demo);
+      agent.start();
+      await settle();
+      expect(agent.store.get().snapshot).toMatchObject({ state: "PAUSED", pausedUntil: expect.any(String) as string });
+      expect(comparisonBlock(agent.store.get())).toBe("paused");
+      await passUntil(() => wayNow(agent.store.get())?.way === "tunnel", 5 * 60_000);
+    });
+  });
+
+  it("connects again where there is no pause to end", async () => {
+    const { app, demo } = await start("scene=OFF&speedserver=cloudflare");
+    const again = connectAgain(app, WAY);
+    await pass(5000);
+    expect(await again).toEqual({ kind: "ok" });
+    expect(changes(demo)).toEqual(["connection.connect"]);
+    expect(wayNow(app.agent.store.get())).toEqual(WAY);
+  });
+
+  it("takes a pause that is over already for what was wished", async () => {
+    const { app } = await start();
+    expect(await resumeNow(app)).toEqual({ kind: "ok" });
+    const off = await start("scene=OFF&speedserver=cloudflare");
+    expect(await resumeNow(off.app)).toMatchObject({ kind: "failed", error: { reasonCode: "CONFLICT", safeParams: { reason: "NOT_PAUSED" } } });
+  });
+
+  it("asks for nothing when the pause ended in the middle of the test, for example after a sleep", async () => {
     const { app, demo } = await start();
     void compare(app);
     await passUntil(stepIs(app, "direct", "running"));
-    demo.show("HOME_ACTIVE");
+    await pass(3000);
+    // What the service does when the time of the pause is over.
+    (demo as unknown as { resume(): void }).resume();
     await passUntil(over(app));
-    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "changed" } });
-    expect(changes(demo)).not.toContain("connection.connect");
+    expect(steps(app)).toEqual(["done", "done", "failed", "done"]);
+    expect(app.ui.get().compare?.why).toMatchObject({ kind: "failed", error: { reasonCode: "SPEED_WAY_CHANGED" } });
+    expect(changes(demo)).not.toContain("connection.resume");
+    expect(wayNow(app.agent.store.get())).toEqual(WAY);
   });
 
-  it("comes back after a short loss of the service and still connects again", async () => {
+  it("leaves a connection alone that somebody else has changed meanwhile", async () => {
+    for (const scene of ["HOME_ACTIVE", "OFF"] as const) {
+      const { app, demo } = await start();
+      void compare(app);
+      await passUntil(stepIs(app, "direct", "running"));
+      demo.show(scene);
+      await passUntil(over(app));
+      expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "changed" }, steps: { resume: "skipped" } });
+      expect(changes(demo)).not.toContain("connection.resume");
+      expect(app.agent.store.get().snapshot?.state).toBe(scene);
+    }
+  });
+
+  it("comes back after a short loss of the service and still resumes", async () => {
     const { app, demo } = await start();
     void compare(app);
     await passUntil(stepIs(app, "direct", "running"));
@@ -218,26 +309,34 @@ describe("the comparison", () => {
     void compare(app);
     void compare(app);
     await passUntil(over(app));
-    expect(changes(demo).filter((c) => c === "connection.disconnect")).toHaveLength(1);
+    expect(changes(demo).filter((c) => c === "connection.pause")).toHaveLength(1);
   });
 
-  it("is not offered where it would open what a rule keeps closed", async () => {
+  it("is not offered where there is nothing to pause", async () => {
     const blocked = async (query: string): Promise<string | null> => comparisonBlock((await start(`speedserver=cloudflare&${query}`)).app.agent.store.get());
     expect(await blocked("scene=EXIT_ACTIVE")).toBeNull();
-    expect(await blocked("scene=EXIT_ACTIVE&managed")).toBe("managed");
     expect(await blocked("scene=OFF")).toBe("off");
     expect(await blocked("scene=LOCAL_FILTERS")).toBe("off");
     expect(await blocked("scene=PAUSED")).toBe("paused");
     expect(await blocked("scene=CONNECTING")).toBe("moving");
     expect(await blocked("scene=BLOCKED")).toBe("unsure");
+    expect(await blocked("scene=EXIT_ACTIVE&managed")).toBe("managed");
   });
-  it("is not offered with a strict profile, and does not start then", async () => {
-    const { app, demo } = await start();
-    demo.elsewhere({ profiles: (all) => all.map((p) => ({ ...p, failureMode: "strict" as const })) });
+  it("is not offered with a profile that cannot be paused, and does not start then", async () => {
+    const { app, demo } = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&managed");
+    const only = (id: string, more: object): void => demo.elsewhere({ profiles: (all) => all.map((p) => ({ ...p, failureMode: "manual" as const, blockWithoutExitIp: false, preset: "none" as const, ...(p.profileId === id ? more : {}) })) });
+    // The last two: a profile that is not in use, and an administrator who allows a pause.
+    for (const [id, more, why] of [["prof-exit", { failureMode: "strict" }, "strict"], ["prof-exit", { preset: "combined" }, "strict"], ["prof-exit", { blockWithoutExitIp: true }, "strict"], ["managed", { failureMode: "strict" }, "managed"], ["managed", { blockWithoutExitIp: true }, "managed"], ["prof-home", { failureMode: "strict" }, null], ["managed", {}, null]] as const) {
+      only(id, more);
+      await settle();
+      expect(comparisonBlock(app.agent.store.get()), `${id} ${JSON.stringify(more)}`).toBe(why);
+    }
+    only("prof-exit", { failureMode: "strict" });
     await settle();
-    expect(comparisonBlock(app.agent.store.get())).toBe("strict");
     await compare(app);
     expect(app.ui.get().compare).toBeNull();
     expect(changes(demo)).toEqual([]);
+    // The service would refuse it as well.
+    await expect(demo.call("connection.pause", { minutes: 5 })).rejects.toMatchObject({ detail: { reasonCode: "CONFLICT", safeParams: { reason: "STRICT_CANNOT_PAUSE" } } });
   });
 });

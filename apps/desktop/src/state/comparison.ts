@@ -1,7 +1,7 @@
 import type { ApiError, Exit, Operation, Profile } from "@cavevpn/contracts";
 import { CONNECTION, type App } from "../app";
 import { clock } from "../lib/clock";
-import { asksStrict } from "./abilities";
+import { cannotPause } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
 import { ACTIVE_STATES, MOVING_STATES } from "./connection";
 import { runningTest, wayKey, wayNow, type Way } from "./speed";
@@ -10,7 +10,7 @@ import { runningTest, wayKey, wayNow, type Way } from "./speed";
 export const TEST = "speed";
 export const STOP_TEST = "speed:cancel";
 
-export const STEPS = ["tunnel", "disconnect", "direct", "reconnect"] as const;
+export const STEPS = ["tunnel", "pause", "direct", "resume"] as const;
 export type Step = (typeof STEPS)[number];
 export type Mark = "waiting" | "running" | "done" | "failed" | "skipped";
 
@@ -19,13 +19,13 @@ type Problem = Pick<ApiError, "reasonCode" | "safeParams">;
 /**
  * A comparison that the person agreed to. It belongs to the window and not to a
  * page, because it goes on while another page is open: in its middle the VPN is
- * off, and somebody has to turn it on again.
+ * paused, and it should not stay so longer than it takes to measure.
  */
 export interface Comparison {
   way: Way;
   steps: Readonly<Record<Step, Mark>>;
   state: "running" | "done" | "stopped";
-  /** The person asked to stop. The connection still comes back first. */
+  /** The person asked to stop. The VPN still comes back first. */
   stopping: boolean;
   /** Why it did not come to its end. */
   why: { kind: "cancelled" | "changed" } | { kind: "failed"; error: Problem } | null;
@@ -43,17 +43,19 @@ export function comparisonBlock(state: Pick<AgentState, "link" | "snapshot" | "p
   if (!ACTIVE_STATES.includes(name)) return "unsure";
   const profiles = state.profiles.data ?? [];
   const active = profiles.find((p) => p.profileId === activeProfileId);
-  // Without its profile nobody can say what it allows, and nobody could connect it again.
+  // Without its profile nobody can say what it allows.
   if (!active) return "unsure";
-  // The administrator asks for a minimum of protection from everybody here, also with a profile of their own.
-  if (profiles.some((p) => p.managed)) return "managed";
-  return asksStrict(active) ? "strict" : null;
+  // What the administrator asks for holds for everybody here, also with a profile of their own.
+  if (profiles.some((p) => p.managed && cannotPause(p))) return "managed";
+  return cannotPause(active) ? "strict" : null;
 }
 
 export type Outcome = { kind: "ok" } | { kind: "cancelled" | "changed" } | { kind: "failed"; error: Problem };
 const failed = (reasonCode: string): Outcome => ({ kind: "failed", error: { reasonCode: reasonCode as ApiError["reasonCode"] } });
 
-/** Longer than a test can take, so that a service that went silent does not keep the person without a VPN. */
+/** The shortest pause there is. It holds a whole test, and the service ends it also without this window. */
+const PAUSE_MINUTES = 5;
+/** Longer than a test can take and shorter than the pause, so that a service that went silent does not use it up. */
 const TEST_MS = 120_000;
 const CHANGE_MS = 90_000;
 const BACK_MS = 30_000;
@@ -112,13 +114,36 @@ async function measureWhenFree(app: App): Promise<Outcome> {
   }
 }
 
-/** Without a VPN, confirmed by the service. */
-const isOff = (app: App): boolean => {
+const isPaused = (app: App): boolean => {
   const state = app.agent.store.get();
-  return isConfirmed(state) && (state.snapshot.state === "OFF" || state.snapshot.state === "LOCAL_FILTERS");
+  return isConfirmed(state) && state.snapshot.state === "PAUSED";
 };
 
-/** The same profile and the same exit as before, asked for as the main button would ask. */
+/** True when the VPN is on in the end. While it opens or checks itself this waits. */
+async function vpnIsBack(app: App): Promise<boolean> {
+  const moves = (state: AgentState): boolean => isConfirmed(state) && MOVING_STATES.includes(state.snapshot.state);
+  await until(app, (state) => !moves(state), CHANGE_MS);
+  return wayNow(app.agent.store.get())?.way === "tunnel";
+}
+
+/** Asks the service for a change of the connection and waits until the state says that it happened. */
+async function change(app: App, command: "connection.pause" | "connection.resume", holds: () => boolean): Promise<Outcome> {
+  const answer = await (command === "connection.pause" ? app.actions.call(CONNECTION, command, { minutes: PAUSE_MINUTES }) : app.actions.call(CONNECTION, command, {}));
+  if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
+  const outcome = await finished(app, answer.value.operation, CHANGE_MS);
+  if (outcome.kind !== "ok") return outcome;
+  // The end of the work and the new state are two messages.
+  return (await until(app, holds, CHANGE_MS)) ? outcome : failed("TIMEOUT");
+}
+
+/** Ends the pause now. The service may have done it a moment earlier, and then there is nothing left to ask for. */
+export async function resumeNow(app: App): Promise<Outcome> {
+  const outcome = await change(app, "connection.resume", () => wayNow(app.agent.store.get())?.way === "tunnel");
+  if (outcome.kind === "ok" || isPaused(app)) return outcome;
+  return (await vpnIsBack(app)) ? { kind: "ok" } : outcome;
+}
+
+/** The same profile and the same exit as before, asked for as the main button would ask. For a VPN that is off or blocked, where there is no pause to end. */
 export async function connectAgain(app: App, { exitId, profileId }: Way): Promise<Outcome> {
   if (profileId === null) return failed("NOT_FOUND");
   const { profiles, exits } = app.agent.store.get();
@@ -131,16 +156,18 @@ export async function connectAgain(app: App, { exitId, profileId }: Way): Promis
 }
 
 /**
- * Measures with the VPN, disconnects, measures without it and connects the same
- * profile again. Whatever happens after it has disconnected, it tries to
- * connect again, because the person agreed to a moment without a VPN and not to
- * more. It leaves a connection alone that somebody else has changed meanwhile.
+ * Measures with the VPN, pauses it, measures without it and resumes it. It is a
+ * pause and not a disconnect, because the service ends a pause by itself: a
+ * window that was closed or a computer that slept leaves nobody without a VPN.
+ * Whatever happens in the pause, this ends it as soon as nothing is measured any
+ * more, because the person agreed to a moment. It leaves a connection alone that
+ * somebody else has changed meanwhile.
  */
 export async function compare(app: App): Promise<void> {
   const { ui, agent } = app;
   const way = wayNow(agent.store.get());
   if (ui.get().compare?.state === "running" || way?.way !== "tunnel" || comparisonBlock(agent.store.get())) return;
-  const put = (change: Partial<Comparison>): void => ui.set((s) => (s.compare ? { compare: { ...s.compare, ...change } } : {}));
+  const put = (part: Partial<Comparison>): void => ui.set((s) => (s.compare ? { compare: { ...s.compare, ...part } } : {}));
   const mark = (step: Step, how: Mark): void => put({ steps: { ...ui.get().compare!.steps, [step]: how } });
   const run = async (step: Step, work: () => Promise<Outcome>): Promise<Outcome> => {
     mark(step, "running");
@@ -155,35 +182,36 @@ export async function compare(app: App): Promise<void> {
     put({ state: outcome.kind === "ok" ? "done" : "stopped", stopping: false, steps: rest, why: outcome.kind === "ok" ? null : outcome });
   };
 
-  ui.set({ compare: { way, steps: { tunnel: "waiting", disconnect: "waiting", direct: "waiting", reconnect: "waiting" }, state: "running", stopping: false, why: null } });
+  ui.set({ compare: { way, steps: { tunnel: "waiting", pause: "waiting", direct: "waiting", resume: "waiting" }, state: "running", stopping: false, why: null } });
 
   const first = await run("tunnel", () => measureWhenFree(app));
   // Nothing has been touched yet, so the connection is as it was.
   if (first.kind !== "ok") return end(first);
   if (stopping()) return end({ kind: "cancelled" });
-  const still = wayNow(agent.store.get());
-  if (!still || wayKey(still) !== wayKey(way)) return end({ kind: "changed" });
+  const same = (): boolean => {
+    const now = wayNow(agent.store.get());
+    return now !== null && wayKey(now) === wayKey(way);
+  };
+  if (!same()) return end({ kind: "changed" });
 
-  const left = await run("disconnect", async () => {
-    const answer = await app.actions.call(CONNECTION, "connection.disconnect", {});
-    if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
-    const outcome = await finished(app, answer.value.operation, CHANGE_MS);
-    if (outcome.kind !== "ok") return outcome;
-    // The end of the work and the new state are two messages.
-    return (await until(app, () => isOff(app), CHANGE_MS)) ? outcome : failed("TIMEOUT");
-  });
-
-  let second: Outcome = left;
-  if (left.kind === "ok") second = stopping() ? { kind: "cancelled" } : await run("direct", () => measureWhenFree(app));
-  // A service that starts again is back in a few seconds, and the VPN is still off then.
+  const paused = await run("pause", () => change(app, "connection.pause", () => isPaused(app)));
+  let second: Outcome = paused;
+  if (paused.kind === "ok") second = stopping() ? { kind: "cancelled" } : await run("direct", () => measureWhenFree(app));
+  // A service that starts again is back in a few seconds, and it may still be in the pause then.
   if (!(await until(app, isConfirmed, BACK_MS))) return end(failed("AGENT_UNREACHABLE"));
-  if (!isOff(app)) return end(left.kind === "ok" ? { kind: "changed" } : left);
+  if (!isPaused(app)) {
+    if (paused.kind !== "ok") return end(paused);
+    // The pause was over before the test was, for example because the computer slept, or somebody ended it.
+    if (!(await vpnIsBack(app)) || !same()) return end({ kind: "changed" });
+    mark("resume", "done");
+    return end(stopping() ? { kind: "cancelled" } : second);
+  }
 
-  const back = await run("reconnect", () => connectAgain(app, way));
+  const back = await run("resume", () => resumeNow(app));
   end(back.kind === "ok" ? (stopping() ? { kind: "cancelled" } : second) : back);
 }
 
-/** Ends the test that runs. When the VPN is already off, it is turned on again before the comparison is over. */
+/** Ends the test that runs. In the pause the VPN is resumed before the comparison is over. */
 export function stopComparison(app: App): void {
   app.ui.set((s) => (s.compare?.state === "running" ? { compare: { ...s.compare, stopping: true } } : {}));
   if (runningTest(app.agent.store.get()) || app.ui.get().compare?.steps.tunnel === "running" || app.ui.get().compare?.steps.direct === "running") void stopTest(app);

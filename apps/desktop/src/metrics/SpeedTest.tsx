@@ -3,12 +3,13 @@ import { ArrowDown, ArrowUp, Check, Cloud, Globe, Minus, Route, Server, Timer, X
 import { Alert, Badge, Button, ChoiceCards, EmptyState, IconButton, Modal, Skeleton, TextField, errorText, reasonText } from "@cavevpn/ui";
 import type { SpeedProgress, SpeedResult } from "@cavevpn/contracts";
 import { CONNECTION, go, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi } from "../app";
-import { clock } from "../lib/clock";
-import { formatBytes, formatMbps, formatMoment, formatMs, formatNumber } from "../lib/format";
+import { clock, endOf } from "../lib/clock";
+import { formatBytes, formatMbps, formatMoment, formatMs, formatNumber, formatTime } from "../lib/format";
 import { texts } from "../lib/text";
 import { SPEED_NUMBERS } from "../lib/topics";
 import { StatusIcon, useStatus } from "../shell/StatusStrip";
-import { STEPS, STOP_TEST, TEST, compare, comparisonBlock, connectAgain, measure, stopComparison, stopTest, type Comparison, type Step } from "../state/comparison";
+import { isConfirmed } from "../state/agent";
+import { STEPS, STOP_TEST, TEST, compare, comparisonBlock, connectAgain, measure, resumeNow, stopComparison, stopTest, type Comparison, type Outcome, type Step } from "../state/comparison";
 import { CLOUDFLARE, columnsOf, differenceOf, endedBadly, finishedPhases, hostOf, newestTest, readServerUrl, runningTest, wayKey, wayNow, whyNotNow, type AddressProblem, type Column, type Difference, type SpeedServer, type Way } from "../state/speed";
 import { FailureOf, Group, Problem } from "../views/parts";
 import { SpeedDial } from "./SpeedDial";
@@ -24,6 +25,7 @@ const T = texts({
   live: ["Μετριέται τώρα", "Measured now"],
   direct: ["Χωρίς VPN", "Without a VPN"],
   through: ["Μέσα από {exit}", "Through {exit}"],
+  pausedWay: ["Το VPN είναι σε παύση", "The VPN is paused"],
   noWay: ["Τίποτα προς το παρόν", "Nothing at the moment"],
   measure: ["Μέτρηση", "Measure"],
   starting: ["Έναρξη…", "Starting…"],
@@ -76,10 +78,11 @@ const T = texts({
   "miss.way": ["Λείπει αυτή η διαδρομή", "This way is missing"],
   "miss.wayText": ["Πάτησε «Μέτρηση» και οι αριθμοί της θα γραφτούν εδώ.", "Press “Measure” and its numbers will be written here."],
   "miss.direct": ["Λείπει η μέτρηση χωρίς VPN", "The measurement without a VPN is missing"],
-  "miss.directText": ["Η σύγκριση την κάνει με ένα πάτημα και μετά σε συνδέει ξανά.", "The comparison makes it with one press and then connects you again."],
+  "miss.directText": ["Η σύγκριση την κάνει με ένα πάτημα και μετά συνεχίζει το VPN.", "The comparison makes it with one press and then resumes the VPN."],
   "miss.directAlone": ["Όταν αποσυνδεθείς, πάτησε «Μέτρηση».", "Once you have disconnected, press “Measure”."],
   "miss.vpn": ["Λείπει η μέτρηση με VPN", "The measurement with a VPN is missing"],
   "miss.vpnText": ["Συνδέσου σε μια έξοδο και πάτησε «Μέτρηση». Κάθε έξοδος έχει τους δικούς της αριθμούς.", "Connect to an exit and press “Measure”. Each exit has numbers of its own."],
+  "miss.vpnPaused": ["Όταν συνεχίσει το VPN, πάτησε «Μέτρηση».", "Once the VPN is on again, press “Measure”."],
   "miss.wait": ["Θα μετρηθεί όταν μπορεί να γίνει μέτρηση.", "It is measured as soon as a measurement is possible."],
   toMap: ["Επιλογή εξόδου", "Choose an exit"],
   toCompare: ["Σύγκριση", "Compare"],
@@ -121,31 +124,33 @@ const P = texts({
 
 const C = texts({
   title: ["Σύγκριση με και χωρίς VPN", "Compare with and without the VPN"],
-  text: ["Τέσσερα βήματα με ένα πάτημα. Ανάμεσα, το VPN κλείνει για περίπου μισό λεπτό.", "Four steps with one press. In between, the VPN is off for about half a minute."],
+  text: ["Τέσσερα βήματα με ένα πάτημα. Ανάμεσα, το VPN μπαίνει σε παύση για περίπου μισό λεπτό.", "Four steps with one press. In between, the VPN is paused for about half a minute."],
   start: ["Σύγκριση", "Compare"],
   steps: ["Βήματα της σύγκρισης", "Steps of the comparison"],
   "step.tunnel": ["Μέτρηση με VPN", "Measure with the VPN"],
-  "step.disconnect": ["Αποσύνδεση", "Disconnect"],
+  "step.pause": ["Παύση του VPN", "Pause the VPN"],
   "step.direct": ["Μέτρηση χωρίς VPN", "Measure without the VPN"],
-  "step.reconnect": ["Σύνδεση ξανά", "Connect again"],
+  "step.resume": ["Συνέχεια του VPN", "Resume the VPN"],
   "mark.waiting": ["περιμένει", "waiting"],
   "mark.running": ["σε εξέλιξη", "in progress"],
   "mark.done": ["έγινε", "done"],
   "mark.failed": ["δεν ολοκληρώθηκε", "not finished"],
   "mark.skipped": ["δεν έγινε", "not done"],
   "not.off": ["Χρειάζεται ανοιχτό VPN. Συνδέσου πρώτα και μετά γύρνα εδώ.", "It needs an open VPN. Connect first, then come back here."],
-  "not.paused": ["Δεν γίνεται στη διάρκεια μιας παύσης. Συνέχισε πρώτα την προστασία.", "It is not possible during a pause. Resume the protection first."],
+  "not.paused": ["Το VPN είναι ήδη σε παύση. Η σύγκριση γίνεται όταν συνεχίσει.", "The VPN is paused already. The comparison is possible once it is on again."],
   "not.moving": ["Η σύνδεση αλλάζει τώρα. Περίμενε να τελειώσει.", "The connection is changing now. Wait until it has finished."],
   "not.unsure": ["Χρειάζεται ανοιχτό VPN που έχει επιβεβαιωθεί.", "It needs an open VPN that has been confirmed."],
-  "not.strict": ["Το προφίλ σου ζητά αυστηρή προστασία, και η σύγκριση θα άφηνε για λίγο την κίνηση χωρίς VPN. Μπορείς να μετρήσεις τώρα με VPN, και χωρίς VPN όταν αποσυνδεθείς εσύ.", "Your profile asks for strict protection, and the comparison would let traffic out without the VPN for a while. You can measure with the VPN now, and without it when you disconnect yourself."],
-  "not.managed": ["Ο διαχειριστής του υπολογιστή έχει ορίσει ελάχιστη προστασία, και η σύγκριση θα άφηνε για λίγο την κίνηση χωρίς VPN.", "The administrator of this computer has set a minimum of protection, and the comparison would let traffic out without the VPN for a while."],
+  "not.strict": ["Το προφίλ σου δεν επιτρέπει παύση, και η σύγκριση χρειάζεται μία. Μπορείς να μετρήσεις τώρα με VPN, και χωρίς VPN όταν αποσυνδεθείς εσύ.", "Your profile allows no pause, and the comparison needs one. You can measure now with the VPN, and without it once you have disconnected yourself."],
+  "not.managed": ["Ο διαχειριστής του υπολογιστή ζητά προστασία που δεν μπαίνει σε παύση, και η σύγκριση χρειάζεται μία.", "The administrator of this computer asks for protection that cannot be paused, and the comparison needs a pause."],
+  backBy: ["Το VPN επιστρέφει μόνο του το αργότερο στις {time}.", "The VPN comes back by itself at {time} at the latest."],
+  pausedNow: ["Το VPN είναι σε παύση και επιστρέφει μόνο του το αργότερο στις {time}.", "The VPN is paused and comes back by itself at {time} at the latest."],
   ask: ["Για λίγο θα μείνεις χωρίς VPN", "You will be without a VPN for a while"],
-  askText: ["Στη μέση της σύγκρισης, για περίπου μισό λεπτό, όλα τα προγράμματα βγαίνουν στο Internet χωρίς VPN και οι ιστοσελίδες βλέπουν τη δική σου IP.", "In the middle of the comparison, for about half a minute, every program reaches the Internet without the VPN and websites see your own IP."],
+  askText: ["Στη μέση της σύγκρισης, για περίπου μισό λεπτό, όλα τα προγράμματα βγαίνουν στο Internet χωρίς VPN και οι ιστοσελίδες βλέπουν τη δική σου IP. Το VPN επιστρέφει μόνο του σε 5 λεπτά το αργότερο, ό,τι κι αν συμβεί, ακόμη κι αν κλείσει η εφαρμογή.", "In the middle of the comparison, for about half a minute, every program reaches the Internet without the VPN and websites see your own IP. The VPN comes back by itself after 5 minutes at the latest, whatever happens, even if the app is closed."],
   "do.tunnel": ["Μέτρηση μέσα από {exit}", "Measure through {exit}"],
-  "do.disconnect": ["Αποσύνδεση του VPN", "Disconnect the VPN"],
+  "do.pause": ["Παύση του VPN", "Pause the VPN"],
   "do.direct": ["Μέτρηση χωρίς VPN", "Measure without the VPN"],
-  "do.reconnect": ["Σύνδεση ξανά στην ίδια έξοδο, με το προφίλ {profile}", "Connect to the same exit again, with the profile {profile}"],
-  cost: ["Διαρκεί περίπου ένα λεπτό και χρησιμοποιεί έως 2 GB δεδομένων. Κράτα την εφαρμογή ανοιχτή μέχρι το τέλος: αν κλείσει στη μέση, μένεις χωρίς VPN.", "It takes about a minute and uses up to 2 GB of data. Keep the app open until the end: if it quits in the middle, you stay without a VPN."],
+  "do.resume": ["Συνέχεια του VPN στην ίδια έξοδο, με το προφίλ {profile}", "Resume the VPN through the same exit, with the profile {profile}"],
+  cost: ["Διαρκεί περίπου ένα λεπτό και χρησιμοποιεί έως 2 GB δεδομένων.", "It takes about a minute and uses up to 2 GB of data."],
   begin: ["Έναρξη σύγκρισης", "Start the comparison"],
   cancel: ["Ακύρωση", "Cancel"],
   close: ["Κλείσιμο", "Close"],
@@ -154,7 +159,8 @@ const C = texts({
   "end.cancelled": ["Η σύγκριση διακόπηκε", "The comparison was stopped"],
   "end.changed": ["Η σύγκριση σταμάτησε, γιατί η σύνδεση άλλαξε από αλλού", "The comparison stopped, because the connection was changed from elsewhere"],
   "end.failed": ["Η σύγκριση δεν ολοκληρώθηκε", "The comparison did not finish"],
-  "end.back": ["Το VPN δεν άνοιξε ξανά", "The VPN did not open again"],
+  "end.back": ["Το VPN δεν συνέχισε αμέσως", "The VPN did not resume at once"],
+  resume: ["Συνέχεια τώρα", "Resume now"],
   again: ["Σύνδεση ξανά", "Connect again"],
   sending: ["Αποστολή…", "Sending…"],
 });
@@ -249,6 +255,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const way = useAgent(wayNow);
   const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s.operations)?.result === "pending" }));
   const results = useAgent((s) => s.speed.data?.results ?? []);
+  const paused = useAgent((s) => s.snapshot?.state === "PAUSED");
   const cancelled = useAgent((s) => newestTest(s.operations)?.result === "cancelled");
   const comparison = useUi((s) => s.compare);
   const starting = usePending(TEST);
@@ -256,18 +263,14 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const failure = useFailure(TEST);
   const failed = useAgent((s) => endedBadly(s, failure));
   const [closed, setClosed] = useState<string | null>(null);
-  const seen = useRef({ down: null as number | null, up: null as number | null });
+  // The dial keeps the last speed of the download while the upload is measured.
+  const last = useAgent((s) => ({ down: s.soFar?.downMbps ?? null, up: s.soFar?.upMbps ?? null }));
 
   const comparing = comparison?.state === "running";
   const step = comparing ? STEPS.find((one) => comparison.steps[one] === "running") : undefined;
-  const between = step === "disconnect" || step === "reconnect";
+  const between = step === "pause" || step === "resume";
   const busy = !between && (running !== null || begun || starting);
   const phase = busy ? (running?.phase ?? "latency") : null;
-
-  // The dial keeps the last speed of the download while the upload is measured.
-  if (!busy || phase === "latency") seen.current = { down: null, up: null };
-  else if (phase === "download") seen.current = { down: running!.mbps ?? seen.current.down, up: null };
-  else seen.current = { ...seen.current, up: running!.mbps ?? seen.current.up };
 
   const key = way ? wayKey(way) : null;
   const shown = busy || between ? null : (results.find((r) => wayKey(r) === key) ?? null);
@@ -343,12 +346,12 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
       <p className="speed__way">
         <span>{t(busy ? "live" : "next")}</span>
         <strong>{way ? (way.way === "direct" ? t("direct") : t("through", { exit: name(way) })) : t("noWay")}</strong>
-        <span>{way?.way === "tunnel" ? t("profile", { name: names.profile(way.profileId) ?? "…" }) : "\u00a0"}</span>
+        <span>{way?.way === "tunnel" ? t("profile", { name: names.profile(way.profileId) ?? "…" }) : way && paused ? t("pausedWay") : "\u00a0"}</span>
       </p>
       <div className="speed__dial">
         <SpeedDial
-          down={busy ? seen.current.down : (shown?.downMbps ?? null)}
-          up={busy ? seen.current.up : (shown?.upMbps ?? null)}
+          down={busy ? last.down : (shown?.downMbps ?? null)}
+          up={busy ? last.up : (shown?.upMbps ?? null)}
           phase={phase}
           value={!running ? null : running.phase === "latency" ? running.latencyMs : running.mbps}
         >
@@ -360,7 +363,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
             className="speed__main"
             data-testid="speed-main"
             variant={busy || comparing ? "secondary" : "primary"}
-            waiting={comparing ? comparison.stopping || step === "reconnect" : !busy && (not !== null || choosing)}
+            waiting={comparing ? comparison.stopping || step === "resume" : !busy && (not !== null || choosing)}
             pending={comparing ? (comparison.stopping ? t("stopping") : null) : stopping ? t("cancelling") : starting ? t("starting") : null}
             onClick={press}
           >
@@ -636,6 +639,7 @@ function Missing({ column, onCompare }: { column: Column; onCompare: () => void 
   const online = useAgent((s) => wayNow(s)?.way === "tunnel");
   const possible = useAgent((s) => whyNotNow(s) === null);
   const block = useAgent(comparisonBlock);
+  const paused = useAgent((s) => s.snapshot?.state === "PAUSED");
   const busy = useUi((s) => s.compare?.state === "running");
   const place = (title: keyof typeof T, text: keyof typeof T, action?: ReactNode): ReactElement => (
     <EmptyState compact title={t(title)} actions={action}>
@@ -644,6 +648,7 @@ function Missing({ column, onCompare }: { column: Column; onCompare: () => void 
   );
   if (column.now) return place("miss.way", "miss.wayText");
   if (!possible) return place(column.way ? "miss.direct" : "miss.vpn", "miss.wait");
+  if (!column.way && paused) return place("miss.vpn", "miss.vpnPaused");
   if (!column.way) return place("miss.vpn", "miss.vpnText", <Button onClick={() => go(app, "map")}>{t("toMap")}</Button>);
   if (online && !block)
     return place("miss.direct", "miss.directText", busy ? null : <Button onClick={onCompare}>{t("toCompare")}</Button>);
@@ -736,6 +741,13 @@ function ServerChoice({ server, onDone }: { server: SpeedServer | null; onDone: 
 
 const MARKS = { waiting: null, running: null, done: Check, failed: X, skipped: Minus } as const;
 
+/** When a pause ends by itself, or null outside of one. */
+function usePauseEnd(): string | null {
+  const lang = useLang();
+  const end = useAgent((s) => (isConfirmed(s) && s.snapshot.state === "PAUSED" ? s.snapshot.pausedUntil : null));
+  return end ? formatTime(endOf(end), lang) : null;
+}
+
 /** With and without the VPN in one go. It always shows its four steps, so that nobody has to guess what it will do. */
 function Compare({ asking, ask }: { asking: boolean; ask: (open: boolean) => void }): ReactElement {
   const app = useApp();
@@ -745,6 +757,7 @@ function Compare({ asking, ask }: { asking: boolean; ask: (open: boolean) => voi
   const testing = useAgent((s) => runningTest(s) !== null || newestTest(s.operations)?.result === "pending");
   const starting = usePending(TEST);
   const running = comparison?.state === "running";
+  const until = usePauseEnd();
   // Somebody else may change the connection while the question is open.
   useEffect(() => {
     if (block) ask(false);
@@ -754,7 +767,7 @@ function Compare({ asking, ask }: { asking: boolean; ask: (open: boolean) => voi
       <div className="row row--between">
         <div className="line__text">
           <h3>{t("title")}</h3>
-          <p className="cv-muted">{t(block && !comparison ? `not.${block}` : "text")}</p>
+          <p className="cv-muted">{running && until ? t("pausedNow", { time: until }) : t(block && !comparison ? `not.${block}` : "text")}</p>
         </div>
         {running || block ? null : (
           <Button waiting={testing || starting} onClick={() => ask(true)}>
@@ -798,7 +811,7 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
   const names = useNames();
   const way = useAgent(wayNow);
   if (!way) return null;
-  const words: Partial<Record<Step, Record<string, string>>> = { tunnel: { exit: names.exit(way.exitId) ?? "…" }, reconnect: { profile: names.profile(way.profileId) ?? "…" } };
+  const words: Partial<Record<Step, Record<string, string>>> = { tunnel: { exit: names.exit(way.exitId) ?? "…" }, resume: { profile: names.profile(way.profileId) ?? "…" } };
   return (
     <Modal
       open
@@ -829,46 +842,56 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
   );
 }
 
-/** Says how it ended and what the connection is now, from the service and not from the plan. */
+/**
+ * Says how it ended and what the connection is now, from the service and not
+ * from the plan. It follows the state, because a pause can end by itself while
+ * somebody reads this.
+ */
 function CompareEnd({ comparison }: { comparison: Comparison }): ReactElement {
   const app = useApp();
   const t = useText(C);
   const lang = useLang();
   const status = useStatus();
   const state = useAgent((s) => s.snapshot?.state);
-  const off = useAgent((s) => wayNow(s)?.way === "direct");
+  const online = useAgent((s) => wayNow(s)?.way === "tunnel");
+  // Off or closed, and no pause that would end.
+  const stuck = useAgent((s) => isConfirmed(s) && ["OFF", "LOCAL_FILTERS", "BLOCKED", "ERROR"].includes(s.snapshot.state));
+  const until = usePauseEnd();
   const pending = usePending(CONNECTION);
   const failure = useFailure(CONNECTION);
-  const { why } = comparison;
-  const text = why?.kind === "failed" ? errorText(why.error, lang) : null;
-  const again = failure ? errorText(failure, lang) : null;
-  const back = comparison.steps.reconnect === "failed";
+  const { why, steps } = comparison;
+  const both = steps.tunnel === "done" && steps.direct === "done";
+  const well = !why || (online && both && steps.resume === "failed");
+  const text = !well && why?.kind === "failed" ? errorText(why.error, lang) : null;
+  const again = !well && failure ? errorText(failure, lang) : null;
   const place = useRef<HTMLDivElement>(null);
   // Whoever is left without a VPN must not have to look for the words that say so.
   useEffect(() => {
     if (why) place.current?.scrollIntoView({ block: "nearest" });
   }, [why]);
+  const close = (): void => {
+    app.actions.forget(TEST, CONNECTION);
+    app.ui.set({ compare: null });
+  };
+  const bring = (work: Promise<Outcome>): void => void work.then((outcome) => outcome.kind === "ok" && close());
   return (
     <div ref={place} className="speed__end">
       <Alert
-        tone={why ? (off || why.kind === "failed" ? "bad" : "wait") : "neutral"}
-        live={why ? "alert" : "status"}
-        title={t(back ? "end.back" : why ? `end.${why.kind}` : "end.done")}
+        tone={well ? "neutral" : online && why.kind !== "failed" ? "wait" : "bad"}
+        live={well ? "status" : "alert"}
+        title={t(well ? "end.done" : steps.resume === "failed" && !online ? "end.back" : `end.${why.kind}`)}
         actions={
           <>
-            {off && why ? (
-              <Button variant="primary" pending={pending ? t("sending") : null} onClick={() => void connectAgain(app, comparison.way).then((outcome) => outcome.kind === "ok" && app.ui.set({ compare: null }))}>
+            {until ? (
+              <Button variant="primary" pending={pending ? t("sending") : null} onClick={() => bring(resumeNow(app))}>
+                {t("resume")}
+              </Button>
+            ) : stuck && why ? (
+              <Button variant="primary" pending={pending ? t("sending") : null} onClick={() => bring(connectAgain(app, comparison.way))}>
                 {t("again")}
               </Button>
             ) : null}
-            <Button
-              onClick={() => {
-                app.actions.forget(TEST, CONNECTION);
-                app.ui.set({ compare: null });
-              }}
-            >
-              {t("close")}
-            </Button>
+            <Button onClick={close}>{t("close")}</Button>
           </>
         }
       >
@@ -886,6 +909,7 @@ function CompareEnd({ comparison }: { comparison: Comparison }): ReactElement {
           <StatusIcon tone={status.tone} state={status.confirmed ? state : undefined} size={16} />
           {t("now", { state: status.title })}
         </p>
+        {until ? <p>{t("backBy", { time: until })}</p> : null}
       </Alert>
     </div>
   );

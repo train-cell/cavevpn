@@ -17,11 +17,11 @@ export const wayKey = ({ way, exitId, profileId }: Way): string => (way === "dir
 
 type State = Pick<AgentState, "link" | "snapshot">;
 
-/** The way right now, or null while there is none that would stay the same during a test. */
+/** The way right now, or null while there is none that would stay the same during a test. In a pause it is the line itself. */
 export function wayNow(state: State): Way | null {
   if (!isConfirmed(state)) return null;
   const { state: name, activeExitId, activeProfileId } = state.snapshot;
-  if (name === "OFF" || name === "LOCAL_FILTERS") return DIRECT;
+  if (name === "OFF" || name === "LOCAL_FILTERS" || name === "PAUSED") return DIRECT;
   return ACTIVE_STATES.includes(name) ? { way: "tunnel", exitId: activeExitId, profileId: activeProfileId } : null;
 }
 
@@ -120,24 +120,28 @@ export function runningTest(state: Pick<AgentState, "link" | "snapshot" | "opera
 }
 
 /**
- * What a running test has already said about its finished phases. The final
- * numbers come only with the result, so these are shown as "so far".
+ * What a running test has said until now. The final numbers come only with the
+ * result, so these are shown as "so far". It is kept from every message, also
+ * from those that no picture was made of.
  */
 export interface SoFar {
   operationId: string;
   phase: SpeedProgress["phase"];
   /** Round trips that were reported while nothing else was on the line. */
   trips: readonly number[];
+  /** The last speed of each direction. */
   downMbps: number | null;
+  upMbps: number | null;
 }
 
 export function follow(before: SoFar | null, { operationId, phase, latencyMs, mbps }: SpeedProgress): SoFar {
-  const old = before?.operationId === operationId ? before : { operationId, phase, trips: [], downMbps: null };
+  const old = before?.operationId === operationId ? before : { operationId, phase, trips: [], downMbps: null, upMbps: null };
   return {
     operationId,
     phase,
     trips: phase === "latency" && latencyMs !== null ? [...old.trips, latencyMs] : old.trips,
     downMbps: phase === "download" ? (mbps ?? old.downMbps) : old.downMbps,
+    upMbps: phase === "upload" ? (mbps ?? old.upMbps) : old.upMbps,
   };
 }
 

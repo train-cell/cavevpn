@@ -13,15 +13,16 @@ const NYC = through("exit-nyc");
 
 describe("the way of a test", () => {
   const at = (name: keyof typeof SCENES) => stateWith(SCENES[name]());
-  it("is the line itself without a VPN, also with local filters", () => {
+  it("is the line itself without a VPN, also with local filters and in a pause", () => {
     expect(wayNow(at("OFF"))).toEqual(DIRECT);
+    expect([wayNow(at("PAUSED")), whyNotNow(at("PAUSED"))]).toEqual([DIRECT, null]);
     expect(wayNow(at("LOCAL_FILTERS"))).toEqual(DIRECT);
   });
   it("is the exit and the profile while a VPN is on", () => {
     expect(wayNow(at("EXIT_ACTIVE"))).toEqual(FRA);
   });
-  it("is nothing during a pause, a change, a block or an error, with the word of the service", () => {
-    expect((["PAUSED", "BLOCKED", "ERROR", "CONNECTING"] as const).map((name) => [wayNow(at(name)), whyNotNow(at(name))])).toEqual([[null, "SPEED_NOT_NOW"], [null, "SPEED_NOT_NOW"], [null, "SPEED_NOT_NOW"], [null, "BUSY"]]);
+  it("is nothing during a change, a block or an error, with the word of the service", () => {
+    expect((["BLOCKED", "ERROR", "CONNECTING"] as const).map((name) => [wayNow(at(name)), whyNotNow(at(name))])).toEqual([[null, "SPEED_NOT_NOW"], [null, "SPEED_NOT_NOW"], [null, "BUSY"]]);
   });
   it("is not taken from a state that nobody confirms", () => {
     const lost = { ...at("OFF"), link: "unreachable" as const };
@@ -90,6 +91,10 @@ describe("a test that runs", () => {
     const so = after({ latencyMs: 40 }, { latencyMs: 90 }, { latencyMs: 44 }, { phase: "download", mbps: 90, latencyMs: 300 }, { phase: "download", mbps: 171 }, { phase: "upload", mbps: 3 });
     expect(finishedPhases(so)).toEqual({ idleMs: 44, downMbps: 171 });
     expect(finishedPhases(after({ latencyMs: 40 }, { latencyMs: 50 }, { phase: "download" }))).toEqual({ idleMs: 45, downMbps: null });
+  });
+  it("keeps the last speed of each direction, also through a message without one", () => {
+    expect(after({ phase: "download", mbps: 171 }, { phase: "upload", mbps: 38 }, { phase: "upload" })).toMatchObject({ downMbps: 171, upMbps: 38 });
+    expect(after({ phase: "upload", mbps: 38 }, { operationId: "op-2" })).toMatchObject({ downMbps: null, upMbps: null });
   });
   it("takes nothing from the test before it", () => {
     expect(finishedPhases(after({ latencyMs: 40 }, { phase: "download", mbps: 90 }, { operationId: "op-2", phase: "upload", mbps: 3 }))).toEqual({ idleMs: null, downMbps: null });

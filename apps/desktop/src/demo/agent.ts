@@ -1,6 +1,6 @@
 import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
-import { asksStrict, strictLacks } from "../state/abilities";
+import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, mismatches } from "../state/connection";
 import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
@@ -388,6 +388,12 @@ export class DemoAgent implements Bridge {
     return { operationId: operation.operationId, operation };
   }
 
+  private resume(): { operationId: string; operation: Operation } {
+    const { requestedProfileId, activeProfileId, requestedExitId, activeExitId } = this.snapshot;
+    this.snapshot = { ...this.snapshot, pausedUntil: null };
+    return this.connect(requestedProfileId ?? activeProfileId ?? "prof-exit", requestedExitId ?? activeExitId, "connect");
+  }
+
   private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {
     this.push({ state: "DISCONNECTING", operation, generation: operation.generation, requestedProfileId: null, requestedExitId: null });
     this.play([() => this.push({ ...demoSnapshot(), ...change, operation: this.over(operation), generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
@@ -604,11 +610,23 @@ export class DemoAgent implements Bridge {
     "connection.cancel": ({ operationId }) => this.cancel(operationId),
     "connection.disconnect": () => this.rest(this.operation("disconnect", "DISCONNECTING")),
     "connection.pause": ({ minutes }) => {
+      const profile = this.profiles.find((p) => p.profileId === this.snapshot.activeProfileId);
+      if (profile && cannotPause(profile)) throw new AgentError({ ...apiError("CONFLICT", false), safeParams: { reason: "STRICT_CANNOT_PAUSE" } });
       this.stop();
-      this.push({ state: "PAUSED", operation: null, pausedUntil: new Date(this.clock.now() + minutes * 60_000).toISOString() });
+      const { activeProfileId, activeExitId } = this.snapshot;
+      const pausedUntil = new Date(this.clock.now() + minutes * 60_000).toISOString();
+      // Nothing carries the traffic now. What comes back afterwards is what was asked for.
+      this.push({ state: "PAUSED", operation: null, pausedUntil, activeProfileId: null, activeExitId: null, requestedProfileId: activeProfileId, requestedExitId: activeExitId });
+      // The service ends a pause by itself, whether a window is open or not.
+      this.clock.after(minutes * 60_000, () => {
+        if (this.snapshot.state === "PAUSED" && this.snapshot.pausedUntil === pausedUntil) this.resume();
+      });
       return this.done("pause");
     },
-    "connection.resume": () => this.connect(this.snapshot.activeProfileId ?? "prof-exit", this.snapshot.activeExitId, "connect"),
+    "connection.resume": () => {
+      if (this.snapshot.state !== "PAUSED") throw new AgentError({ ...apiError("CONFLICT", false), safeParams: { reason: "NOT_PAUSED" } });
+      return this.resume();
+    },
     "policy.preview": ({ kind, profile, rule, removeRuleId, resolverId }) => {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];

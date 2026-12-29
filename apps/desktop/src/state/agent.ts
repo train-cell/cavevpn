@@ -63,7 +63,7 @@ export interface AgentState extends Lists {
   ticks: readonly Tick[];
   /** What the model of the person wrote, by the question it belongs to. */
   answers: Readonly<Record<string, ModelAnswer>>;
-  /** What the speed test that runs has said about its finished phases. */
+  /** What the speed test that runs has said until now. */
   soFar: SoFar | null;
 }
 
