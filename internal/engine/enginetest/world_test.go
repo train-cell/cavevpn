@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -60,6 +61,7 @@ type world struct {
 	handshake func(ctx context.Context, at netip.AddrPort) (time.Duration, error)
 	measured  []string
 	download  func(s filters.Source, etag string) (*filters.List, error)
+	lists     fs.FS // of the package, when a test has its own
 
 	pages   int
 	modules []agentapi.Module
@@ -97,8 +99,12 @@ func (w *world) mono() time.Duration {
 }
 
 func (w *world) options() engine.Options {
+	shipped := w.lists
+	if shipped == nil {
+		shipped = lists.Files
+	}
 	return engine.Options{
-		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: lists.Files, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
+		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: shipped, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
 		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
@@ -190,14 +196,7 @@ func (w *world) restart() { w.t.Helper(); w.stop(); w.start() }
 func (w *world) reboot() {
 	w.t.Helper()
 	w.stop()
-	w.os.set(func(o *fakeOS) {
-		o.c.Tunnel, o.c.Route = "", false
-		if !o.c.Boot {
-			o.c.Guard = nil
-		} else if o.c.Guard != nil {
-			o.c.Guard.Hold = true
-		}
-	})
+	w.os.set((*fakeOS).startAgain)
 	w.boot = "boot-2"
 	w.start()
 }

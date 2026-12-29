@@ -50,6 +50,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Local filters start in about half a second also where IPv6 leads nowhere.
 - A profile that is changed during a pause applies when the pause ends, also after a restart. Before, the pause ended with the old profile, so "strict" was shown and not in force.
 - When a change is not confirmed in time and the connection is lost meanwhile, the connection goes back to the old profile too, not only the stored settings.
+- An exit, a blocked name or an exception that you remove is gone from the copies of the database too, not only from the database. The administrative record is never copied.
 - Local filters notice at every check when the DNS provider is gone. Before, the resolver could conclude the answer from earlier ones, and the check passed.
 - "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
 - Linux: a device you allow on the local network is reachable at once. Before, it only was after the next connection.

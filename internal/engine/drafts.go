@@ -486,7 +486,11 @@ func (e *Engine) exitsRemove(c *call) (*change, *agentapi.Error) {
 			}
 			delete(m.exits, req.ExitID)
 		},
-		after: func() { e.dropSecret(x.SecretRef); e.dropSecret(x.AddressRef) },
+		after: func() {
+			e.dropSecret(x.SecretRef)
+			e.dropSecret(x.AddressRef)
+			e.erased()
+		},
 	}, nil
 }
 
