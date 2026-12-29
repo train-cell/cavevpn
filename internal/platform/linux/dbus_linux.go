@@ -38,17 +38,35 @@ const (
 
 var errNoBus = errors.New("no system bus")
 
+// busLimit is how long the bus may take to greet. The library waits for ever.
+const busLimit = 5 * time.Second
+
+// connectBus gives up when ctx ends or after busLimit. The connection itself
+// does not end with ctx.
+func connectBus(ctx context.Context) (*dbus.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, busLimit)
+	defer cancel()
+	life, end := context.WithCancel(context.WithoutCancel(ctx))
+	inTime := context.AfterFunc(ctx, end)
+	c, err := dbus.ConnectSystemBus(dbus.WithContext(life))
+	if inTime() && err == nil {
+		return c, nil
+	}
+	end() // this closes it
+	return nil, errors.Join(errNoBus, err, ctx.Err())
+}
+
 // system returns the shared connection to the system bus and reconnects after
 // the bus was restarted.
-func (a *Adapter) system() (*dbus.Conn, error) {
+func (a *Adapter) system(ctx context.Context) (*dbus.Conn, error) {
 	a.busMu.Lock()
 	defer a.busMu.Unlock()
 	if a.bus != nil && a.bus.Connected() {
 		return a.bus, nil
 	}
-	c, err := dbus.ConnectSystemBus()
+	c, err := connectBus(ctx)
 	if err != nil {
-		return nil, errors.Join(errNoBus, err)
+		return nil, err
 	}
 	a.bus = c
 	return c, nil
@@ -68,7 +86,7 @@ func findOwner(ctx context.Context, c *dbus.Conn, name string) (ok bool, err err
 // nmProcess is the bus address of the running NetworkManager. A new process gets
 // a new one.
 func (a *Adapter) nmProcess(ctx context.Context) string {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return ""
 	}
@@ -107,7 +125,7 @@ func afOf(a netip.Addr) int32 {
 // setResolved makes our link the one that answers every name. "~." is a
 // routing domain that matches everything, so no other link is asked.
 func (a *Adapter) setResolved(ctx context.Context, link int, servers []netip.Addr) error {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return err
 	}
@@ -154,7 +172,7 @@ func (a *Adapter) setResolved(ctx context.Context, link int, servers []netip.Add
 }
 
 func (a *Adapter) revertResolved(ctx context.Context, link int) {
-	if c, err := a.system(); err == nil && hasOwner(ctx, c, resolvedName) {
+	if c, err := a.system(ctx); err == nil && hasOwner(ctx, c, resolvedName) {
 		o := c.Object(resolvedName, resolvedPath)
 		_ = o.CallWithContext(ctx, resolvedIface+".RevertLink", 0, int32(link)).Err
 		_ = o.CallWithContext(ctx, resolvedIface+".FlushCaches", 0).Err
@@ -164,7 +182,7 @@ func (a *Adapter) revertResolved(ctx context.Context, link int) {
 // resolvedState reads back what resolved uses for a link, and whether another
 // link would catch names before ours.
 func (a *Adapter) resolvedState(ctx context.Context, link int) (servers []netip.Addr, all bool, others []string, err error) {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -315,7 +333,7 @@ func nmAddresses(addrs []netip.Prefix, dns platform.DNS, v6 bool) map[string]dbu
 // nmActivate creates or updates our link through NetworkManager and waits until
 // it is up.
 func (a *Adapter) nmActivate(ctx context.Context, link string, s settings) error {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return err
 	}
@@ -428,7 +446,7 @@ func (a *Adapter) nmRemove(ctx context.Context, link string) error {
 	if link == dnsLink {
 		id = nmDNS
 	}
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		if errors.Is(err, errNoBus) {
 			return nil
@@ -451,7 +469,7 @@ func (a *Adapter) nmRemove(ctx context.Context, link string) error {
 }
 
 func (a *Adapter) nmOwns(ctx context.Context, link string) bool {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil || !hasOwner(ctx, c, nmName) {
 		return false
 	}
@@ -465,7 +483,7 @@ func (a *Adapter) nmOwns(ctx context.Context, link string) bool {
 
 // nmDNSServers returns the servers NetworkManager uses now, best first.
 func (a *Adapter) nmDNSServers(ctx context.Context, link string) (ours []netip.Addr, others bool, err error) {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -523,8 +541,9 @@ func (a *Adapter) findFacts(ctx context.Context) Facts {
 		}
 	}
 
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
+		f.BusSilent = silent(err)
 		return f
 	}
 	var resolved, nm error
