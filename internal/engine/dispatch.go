@@ -59,6 +59,7 @@ type change struct {
 	undo   func()               // it could not be stored
 	audit  string               // kind for the administrative record
 	always bool                 // happens even when nothing can be stored
+	erases bool                 // something a person named is deleted with it
 }
 
 type publisher func(name string, data any)
@@ -385,6 +386,10 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 	e.mu.Unlock()
 	if ch.after != nil {
 		ch.after()
+	}
+	if ch.erases {
+		e.tidyPolicy()
+		e.erased()
 	}
 	return reply
 }

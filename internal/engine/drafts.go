@@ -471,7 +471,11 @@ func (e *Engine) exitsRemove(c *call) (*change, *agentapi.Error) {
 	if e.inUse(req.ExitID) {
 		return nil, because("CONFLICT", "EXIT_IN_USE")
 	}
+	if e.awaited(req.ExitID) {
+		return nil, because("CONFLICT", "WAITS_FOR_CONFIRMATION")
+	}
 	return &change{
+		erases: true,
 		result: contracts.ExitsRemoveResponse{Removed: true, AffectedProfileIDs: affected},
 		bump:   true, events: []string{"exits.changed", "profiles.changed"}, audit: "exit-removed",
 		db: func(tx *storage.Tx) {
@@ -489,7 +493,6 @@ func (e *Engine) exitsRemove(c *call) (*change, *agentapi.Error) {
 		after: func() {
 			e.dropSecret(x.SecretRef)
 			e.dropSecret(x.AddressRef)
-			e.erased()
 		},
 	}, nil
 }

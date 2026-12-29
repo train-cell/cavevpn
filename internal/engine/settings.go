@@ -370,8 +370,10 @@ func (e *Engine) profilesRemove(c *call) (*change, *agentapi.Error) {
 		return nil, refuse(ReasonManaged)
 	case busy:
 		return nil, because("CONFLICT", "PROFILE_IN_USE")
+	case e.awaited(req.ProfileID):
+		return nil, because("CONFLICT", "WAITS_FOR_CONFIRMATION")
 	}
-	return &change{bump: true, events: []string{"profiles.changed", "exits.changed"}, audit: "profile-removed",
+	return &change{bump: true, erases: true, events: []string{"profiles.changed", "exits.changed"}, audit: "profile-removed",
 		db: func(tx *storage.Tx) { tx.DeleteProfile(req.ProfileID) }, apply: func(m *model) { delete(m.profiles, req.ProfileID) }}, nil
 }
 
@@ -716,8 +718,8 @@ func (e *Engine) exceptionsRemove(c *call) (*change, *agentapi.Error) {
 	if !ok || l.Kind != leaseException {
 		return nil, refuse("NOT_FOUND")
 	}
-	ch := &change{bump: true, events: []string{"filters.changed"}, audit: "exception-removed",
-		db: func(tx *storage.Tx) { tx.DeleteLease(l.ID) }, apply: func(m *model) { delete(m.leases, l.ID) }, after: e.erased}
+	ch := &change{bump: true, events: []string{"filters.changed"}, audit: "exception-removed", erases: true,
+		db: func(tx *storage.Tx) { tx.DeleteLease(l.ID) }, apply: func(m *model) { delete(m.leases, l.ID) }}
 	next := slices.DeleteFunc(e.exceptions(), func(x dns.Exception) bool { return x.ID == l.ID })
 	if err := e.applyRules(ch, e.activeLists(), next, e.before); err != nil {
 		return nil, err
