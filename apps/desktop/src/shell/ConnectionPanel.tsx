@@ -9,7 +9,7 @@ import { clock, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
 import { confirmHint, mismatchText } from "../places/exitText";
-import { lastProof, neverAnswered } from "../state/connection";
+import { lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
@@ -89,6 +89,7 @@ export function ConnectionPanel(): ReactElement {
   const lang = useLang();
   const panel = usePanel();
   const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+  const operation = useAgent(newestOperation)?.operationId;
   const now = useProofClock();
   const pending = usePending(CONNECTION);
   const cancelling = usePending("cancel");
@@ -104,7 +105,7 @@ export function ConnectionPanel(): ReactElement {
   );
 
   return (
-    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-testid="panel">
+    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
       <Notice panel={panel} />
       <div className="panel__top">
         <ProfileButton panel={panel} />

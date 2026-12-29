@@ -258,3 +258,97 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
     }
   });
 }
+
+test.describe("window, tray and details speak about the same action", () => {
+  type Cave = import("../../apps/desktop/e2e/harness").Cave;
+  /** Everything on the screen and in the tray that says what is going on, read at one moment. */
+  const seen = (cave: Cave) =>
+    cave.page.evaluate(async () => {
+      const { agent } = window.caveDemo!;
+      const { state, operation } = await agent.call("core.snapshot", {});
+      const text = (selector: string): string | null => document.querySelector(selector)?.textContent ?? null;
+      const tray = agent.tray.at(-1) as { state: string; action: string; exit: string | null };
+      const id = operation?.operationId ?? null;
+      const of = (selector: string): boolean => document.querySelector(selector)?.getAttribute("data-operation") === id;
+      return {
+        state,
+        step: text('[data-testid="operation-stage"]'),
+        progress: text('[data-testid="stage"]'),
+        // The same words and the same ID, or not.
+        same: {
+          title: text('[data-testid="status"]')!.includes(tray.state),
+          action: text('[data-testid="main-action"]') === tray.action,
+          panel: of('[data-testid="panel"]'),
+          details: of(".details [data-operation]") && (text(".details [data-operation]") ?? "").includes(id!),
+        },
+        tray: { state: tray.state, action: tray.action, exit: tray.exit },
+        id,
+      };
+    });
+  const same = { title: true, action: true, panel: true, details: true };
+
+  async function start(cave: Cave, scene: "OFF" | "EXIT_ACTIVE"): Promise<void> {
+    await cave.page.setViewportSize({ width: 1440, height: 900 });
+    await cave.open({ scene, lang: "en" });
+    await cave.page.getByRole("button", { name: "Details" }).click();
+    await expect(cave.page.locator(".details h3").first()).toBeVisible();
+  }
+
+  test("at every step of a connection", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    const steps = [
+      ["CONNECTING", "Checking before the change", "Creating a secure connection"],
+      ["CONNECTING", "Turning the leak block on", "Creating a secure connection"],
+      ["CONNECTING", "Opening the tunnel", "Creating a secure connection"],
+      ["CHECKING", "Checking the exit and DNS", "Checking the exit and DNS"],
+    ] as const;
+    const ids = new Set<string | null>();
+    for (const [state, step, title] of steps) {
+      await expect.poll(() => seen(cave), step).toMatchObject({ state, step, progress: step, same, tray: { state: title, action: "Cancel", exit: null } });
+      ids.add((await seen(cave)).id);
+      await cave.advance(350);
+    }
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "EXIT_ACTIVE", step: "Done", progress: null, same, tray: { state: "External exit active", action: "Disconnect", exit: "Φρανκφούρτη 1" } });
+    ids.add((await seen(cave)).id);
+    expect(ids.size).toBe(1);
+  });
+
+  test("while an attempt is cancelled, and when a change goes back to the connection before it", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    await cave.advance(700);
+    const { id } = await seen(cave);
+    await cave.main.click();
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "DISCONNECTING", step: "Cancelled", progress: null, same, tray: { state: "Disconnecting and checking settings", exit: null } });
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "OFF", step: "Cancelled", same, tray: { state: "VPN is off", action: "Connect", exit: null } });
+
+    await start(cave, "EXIT_ACTIVE");
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "CONNECTING", same, tray: { action: "Cancel", exit: null } });
+    const change = (await seen(cave)).id;
+    await cave.main.click();
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ id: change, state: "EXIT_ACTIVE", step: "Cancelled", same, tray: { state: "External exit active", action: "Disconnect", exit: "Φρανκφούρτη 1" } });
+  });
+
+  test("when the connection is lost, blocked and tried again", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    await cave.advance(2000);
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "EXIT_ACTIVE", same });
+    const { id } = await seen(cave);
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      agent.push({ state: "BLOCKED", activeExitId: null, reasonCode: "TUNNEL_LOST" });
+    });
+    // The action that led here is over. The block is a state and no new action, so nobody invents one.
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "BLOCKED", step: "Done", progress: null, same, tray: { state: "Internet is cut for protection", action: "Try again", exit: null } });
+    await cave.main.click();
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "CONNECTING", step: "Checking before the change", progress: "Checking before the change", same, tray: { action: "Cancel" } });
+    expect((await seen(cave)).id).not.toBe(id);
+  });
+});

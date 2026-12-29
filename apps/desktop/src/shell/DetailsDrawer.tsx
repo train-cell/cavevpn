@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Eye, EyeOff, MessageCircleQuestion, RefreshCw } from "lucide-react";
-import type { Snapshot } from "@cavevpn/contracts";
+import type { Operation, Snapshot } from "@cavevpn/contracts";
 import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
 import { useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { PROTECTS } from "../state/facts";
 import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from "../lib/format";
 import { texts } from "../lib/text";
-import { ACTIVE_STATES } from "../state/connection";
-import type { CheckName, StatusTone } from "../state/status";
+import { ACTIVE_STATES, newestOperation } from "../state/connection";
+import { stageName, type CheckName, type StatusTone } from "../state/status";
 import { AdviceText, useAdvice } from "./Advice";
 import { StatusIcon, useStatus } from "./StatusStrip";
 
@@ -63,7 +63,30 @@ const T = texts({
   malware: ["Κακόβουλα", "Malware"],
   personal: ["Δικοί σου κανόνες", "Your rules"],
   quiet: ["Μέσα στη σήραγγα, χωρίς απάντηση ακόμη", "Inside the tunnel, no answer yet"],
+  operation: ["Τελευταία ενέργεια", "Last action"],
+  what: ["Ενέργεια", "Action"],
+  stage: ["Στάδιο", "Step"],
+  why: ["Αιτία", "Reason"],
+  started: ["Ξεκίνησε", "Started"],
+  code: ["Κωδικός", "ID"],
+  codeText: ["Τον ίδιο κωδικό δείχνει και η εντολή «cavevpn status».", "The command “cavevpn status” shows the same ID."],
   offline: ["Δεν έχω στοιχεία από την υπηρεσία.", "There is no data from the service."],
+});
+
+const ACTIONS = texts<Operation["type"]>({
+  connect: ["Σύνδεση", "Connect"],
+  disconnect: ["Αποσύνδεση", "Disconnect"],
+  switch: ["Αλλαγή εξόδου", "Switch exit"],
+  pause: ["Παύση", "Pause"],
+  resume: ["Συνέχιση", "Resume"],
+  cancel: ["Ακύρωση", "Cancel"],
+  "policy-apply": ["Εφαρμογή αλλαγής", "Apply a change"],
+  "policy-rollback": ["Αναίρεση αλλαγής", "Undo a change"],
+  "filter-update": ["Ενημέρωση φίλτρων", "Update filters"],
+  "gateway-enroll": ["Ένταξη σε πύλη", "Join a gateway"],
+  "update-install": ["Εγκατάσταση ενημέρωσης", "Install an update"],
+  "recovery-restore": ["Ανάκτηση δικτύου", "Restore the network"],
+  "exit-measure": ["Μέτρηση εξόδων", "Measure exits"],
 });
 
 const ORDER: readonly CheckName[] = ["tunnel", "route", "dns", "egressV4", "egressV6", "block"];
@@ -148,7 +171,50 @@ function Details(): ReactElement {
         <h3 id="filters-title">{t("filters")}</h3>
         <p className="cv-muted">{snapshot.filtersActive.length ? snapshot.filtersActive.map((f) => t(f)).join(", ") : t("noFilters")}</p>
       </section>
+      <LastAction />
     </div>
+  );
+}
+
+/** So that somebody who also looks at the console, or asks for help, can tell which change is meant. */
+function LastAction(): ReactElement | null {
+  const t = useText(T);
+  const lang = useLang();
+  const action = useText(ACTIONS);
+  const operation = useAgent(newestOperation);
+  if (!operation) return null;
+  const reason = operation.result === "error" && operation.reasonCode ? reasonText(operation.reasonCode, lang).title : null;
+  return (
+    <section className="stack stack--tight" aria-labelledby="operation-title" data-operation={operation.operationId}>
+      <h3 id="operation-title">{t("operation")}</h3>
+      <dl className="pairs">
+        <div>
+          <dt>{t("what")}</dt>
+          <dd>{action(operation.type)}</dd>
+        </div>
+        <div>
+          <dt>{t("stage")}</dt>
+          <dd data-testid="operation-stage">{stageName(operation.stage, lang)}</dd>
+        </div>
+        {reason ? (
+          <div>
+            <dt>{t("why")}</dt>
+            <dd>{reason}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt>{t("started")}</dt>
+          <dd className="cv-num">{formatClock(operation.startedAt, lang)}</dd>
+        </div>
+        <div>
+          <dt>{t("code")}</dt>
+          <dd>
+            <code>{operation.operationId}</code>
+          </dd>
+        </div>
+      </dl>
+      <p className="cv-field__hint">{t("codeText")}</p>
+    </section>
   );
 }
 

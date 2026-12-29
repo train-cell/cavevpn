@@ -67,11 +67,16 @@ export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "s
 
 const CONNECTION_TYPES: readonly Operation["type"][] = ["connect", "disconnect", "switch", "pause", "resume", "recovery-restore"];
 
-/** The change that is running now, with its newest stage. */
-export function runningOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
+/** What was last asked of the connection, with its newest stage. The console names the same one. */
+export function newestOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
   if (!isConfirmed(state)) return null;
   const own = state.snapshot.operation;
-  const newest = own ? (state.operations[own.operationId] ?? own) : null;
+  return own ? (state.operations[own.operationId] ?? own) : null;
+}
+
+/** The same while it is still running. */
+export function runningOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
+  const newest = newestOperation(state);
   return newest && newest.result === "pending" && CONNECTION_TYPES.includes(newest.type) ? newest : null;
 }
 
