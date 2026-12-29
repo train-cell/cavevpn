@@ -59,7 +59,8 @@ type model struct {
 	confirm          *confirmation
 	answeredBy       string    // system | local | gateway | tunnel
 	filtering        bool      // the lists of this computer decide
-	seen             addresses // of the active exit; it leaves memory with the connection
+	seen             addresses // of the exit seenAt; it leaves memory with the connection
+	seenAt           string
 
 	previews   map[string]*preview
 	logins     map[string]string // the start of the computer each person was seen in

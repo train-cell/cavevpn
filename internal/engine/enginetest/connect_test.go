@@ -598,7 +598,7 @@ func TestTamperedGuard(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		a.until("EXIT_ACTIVE")
 		got := a.states()
-		if !slices.Contains(got, "ERROR BLOCK_NOT_CONFIRMED") {
+		if !slices.Contains(got, "ERROR GUARD_TAMPERED") {
 			t.Errorf("nobody was told: %v", got)
 		}
 		if !w.os.has("guard") {

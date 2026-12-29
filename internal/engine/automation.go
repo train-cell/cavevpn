@@ -129,7 +129,7 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	}
 	op := e.startOp("connect")
 	e.request(t)
-	e.connect(op.OperationID, t)()
+	e.bring(op.OperationID, t, false)()
 }
 
 const confirmTime = 60 * time.Second

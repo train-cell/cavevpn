@@ -85,6 +85,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- With strict protection, a connection that was closed because of a wrong exit address stays closed until the right address is seen. Before, it was opened again when the address service stopped answering, after a restart, or when only the other address family was right.
+- "Blocked" is shown only while applications are really held back. With manual protection it was also shown while they used the tunnel. Now it says that the protection is limited, and why.
+- With strict protection, applications are held back from the moment the connection is lost, also when the next attempt cannot begin, for example because the keys are locked.
+- A question about the exit's address that was interrupted, or got no answer after a change of the network, is asked again soon. It could take 5 minutes, or 30 with the movie profile.
+- With names from the exit, a slow line no longer cuts the connection either. macOS and Windows wait up to three seconds for one answer.
 - A working connection is not cut any more because names are answered late or the DNS provider is silent. The app says that names are late, and the VPN stays on. Only wrong answers or a silent tunnel end it.
 - When an exit dies, the app says that the tunnel brings no answer. After 15 seconds it used to blame DNS.
 - Local filters: when a fast line suddenly gets slow, names keep working. They could stop for 10 seconds and more. A DNS provider that is only slow is no longer accused of false signatures.
