@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/platform"
 )
 
@@ -60,6 +61,7 @@ func (e *Engine) check(ctx context.Context, l *link, plan platform.Plan, address
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer crash.Report()
 			begin := time.Now()
 			do()
 			*took = time.Since(begin)
@@ -158,7 +160,7 @@ func (e *Engine) askNames(ctx context.Context, l *link) error {
 	}
 	errs := make(chan error, len(l.plan.DNS.Servers))
 	for _, s := range l.plan.DNS.Servers {
-		go func() { errs <- e.o.Probe(ctx, s) }()
+		go func() { defer crash.Report(); errs <- e.o.Probe(ctx, s) }()
 	}
 	var err error
 	for range l.plan.DNS.Servers {
@@ -189,6 +191,7 @@ func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer crash.Report()
 			got, err := e.o.Address(ctx, url, fam == "ipv4")
 			switch {
 			case err != nil:
