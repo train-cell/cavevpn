@@ -22,6 +22,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/dns/relay"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
@@ -296,7 +297,7 @@ func (e *Engine) mono() time.Duration { return e.o.Mono() }
 // bg runs work that must be over before Close returns.
 func (e *Engine) bg(f func()) {
 	e.wg.Add(1)
-	go func() { defer e.wg.Done(); f() }()
+	go func() { defer e.wg.Done(); defer crash.Report(); f() }()
 }
 
 func randomKey() []byte {
