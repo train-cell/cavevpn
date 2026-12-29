@@ -178,7 +178,7 @@ func Undo(ctx context.Context) error {
 		if err := systemctl(ctx, append([]string{"restart"}, units(p.Previous.Role)...)...); err != nil {
 			return err
 		}
-	} else if err := Off(ctx); err != nil {
+	} else if err := off(ctx); err != nil {
 		return err
 	}
 	if err := os.Remove(pendingFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -205,8 +205,12 @@ func AfterBoot() error {
 	return os.Remove(pendingFile)
 }
 
-// Off takes the project off the network and stops it. Keys and records stay.
-func Off(ctx context.Context) error {
+// off takes the project off the network and stops it. Keys and records stay.
+//
+// Everything that builds ends first, and only then something is removed. A
+// helper that runs could still have a look at the machine in progress, or a
+// request of the gateway, and put a part back behind the removal.
+func off(ctx context.Context) error {
 	h, err := gatewayhost.LoadHost(gatewayhost.HostFile)
 	if errors.Is(err, gatewayhost.ErrNotSetUp) {
 		return nil
@@ -214,22 +218,17 @@ func Off(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := nethelper.NewClient(nethelper.Socket)
-	err = c.RemoveAll(ctx)
-	c.Close()
-	_ = systemctl(ctx, "disable", guardUnit, helperUnit, gatewayUnit)
-	if e := systemctl(ctx, "stop", gatewayUnit, helperUnit); e != nil {
-		return e
-	}
+	l, err := nethelper.NewLinux(h, nethelper.DefaultFolders)
 	if err != nil {
-		// Without the helper the same steps run here.
-		l, e := nethelper.NewLinux(h, nethelper.DefaultFolders)
-		if e != nil {
-			return e
-		}
-		if e := l.Remove(ctx); e != nil {
-			return e
-		}
+		return err
+	}
+	_ = systemctl(ctx, "disable", guardUnit, helperUnit, gatewayUnit)
+	if err := systemctl(ctx, "stop", gatewayUnit, helperUnit); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx) // half a removal is worse than a late end
+	if err := l.Remove(ctx); err != nil {
+		return err
 	}
 	_ = systemctl(ctx, "stop", "cavevpn-resolver@*.service", "cavevpn-netns@*.service")
 	return os.Remove(gatewayhost.HostFile)
@@ -253,7 +252,7 @@ func Uninstall(ctx context.Context, keep bool) error {
 			return err
 		}
 	}
-	if err := Off(ctx); err != nil {
+	if err := off(ctx); err != nil {
 		return err
 	}
 	if err := os.Remove(pendingFile); err != nil && !errors.Is(err, fs.ErrNotExist) {

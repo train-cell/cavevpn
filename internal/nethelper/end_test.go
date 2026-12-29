@@ -1,0 +1,128 @@
+package nethelper
+
+import (
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/netstate"
+)
+
+// changing are the steps that alter the machine.
+var changing = []string{"base", "rules", "gate", "paths", "resolvers", "exceptions", "tidy", "sync", "put", "drop", "flows", "filter"}
+
+func (m *machine) changed() (out []string) {
+	for _, s := range m.seen() {
+		if slices.Contains(changing, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func within(t *testing.T, c <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(30 * time.Second):
+		t.Fatal(what)
+	}
+}
+
+// A look at the machine is in progress when the helper has to end, and a part
+// is gone, because somebody takes the machine apart. The look must not put it
+// back, neither before the helper has ended nor after.
+func TestNothingIsPutBackOnceTheHelperEnds(t *testing.T) {
+	r := fresh(t)
+	looking, answer := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.m.mu.Lock()
+	r.m.gone = "cavevpn0"
+	r.m.health = func(netstate.Profile) Health {
+		once.Do(func() { close(looking) })
+		<-answer
+		return Health{} // nothing works on a machine without its tunnel
+	}
+	r.m.mu.Unlock()
+	r.poke()
+	within(t, looking, "nobody looks")
+	r.m.forget()
+	ended := make(chan struct{})
+	go func() { r.Stop(); close(ended) }()
+	within(t, r.life.Done(), "the helper does not begin to end")
+	close(answer)
+	within(t, ended, "the helper does not end")
+	if did := r.m.changed(); len(did) != 0 {
+		t.Fatalf("put back after the end had begun: %v", did)
+	}
+}
+
+// What has begun may finish, and the helper has not ended before that.
+func TestTheHelperEndsAfterItsLastStep(t *testing.T) {
+	r := fresh(t)
+	begun, finish := make(chan struct{}), make(chan struct{})
+	r.m.mu.Lock()
+	r.m.onStep = func(name string) {
+		if name == "rules" {
+			close(begun)
+			<-finish
+		}
+	}
+	r.m.mu.Unlock()
+	go r.expireRules() // as its timer does it
+	within(t, begun, "no step")
+	ended := make(chan struct{})
+	go func() { r.Stop(); close(ended) }()
+	within(t, r.life.Done(), "the helper does not begin to end")
+	select {
+	case <-ended:
+		t.Fatal("ended in the middle of a step")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(finish)
+	within(t, ended, "the helper does not end")
+}
+
+// Timers that were set before, and requests that come late.
+func TestNobodyChangesTheMachineAfterTheEnd(t *testing.T) {
+	r := fresh(t)
+	ends := r.c.Now().Add(time.Minute)
+	late := device(1, "home")
+	late.State, late.ExpiresAt = netstate.PeerPending, &ends
+	r.must(r.PutPeer(bg, PeerArgs{Peer: late}))
+	next := r.awayPolicy()
+	r.apply("waiting", next)
+	r.Stop()
+	r.m.forget()
+	r.expire("waiting")
+	r.expireRules()
+	r.dropExpired(bg)
+	r.keepSettings(bg)
+	r.networkChanged(bg)
+	r.m.mu.Lock()
+	r.m.broken, r.m.reset = true, true
+	r.m.mu.Unlock()
+	r.rulesTouched(bg)
+	r.keepSettings(bg)
+	r.checkAll(bg)
+	r.c.advance(time.Hour)
+	_, applied := r.Apply(bg, ApplyArgs{ChangeID: "late", Policy: next, ConfirmWithin: time.Minute})
+	_, confirmed := r.Confirm(bg, "waiting")
+	_, undone := r.Rollback(bg, "waiting")
+	_, filter := r.PutFilter(bg, FilterArgs{Category: "ads", Domains: []string{"late.example.com"}})
+	_, saved := r.SaveExit(ExitSaveArgs{Exit: exit(), PrivateKey: make([]byte, 32)})
+	_, prepared := r.PrepareExit("late")
+	for name, err := range map[string]error{
+		"apply": applied, "confirm": confirmed, "rollback": undone, "filter": filter, "save exit": saved, "prepare exit": prepared,
+		"put": r.PutPeer(bg, PeerArgs{Peer: device(2, "home")}), "revoke": r.RevokePeer(bg, "d1"), "remove": r.RemovePeer(bg, late.ID),
+		"sync": r.SyncPeers(bg, nil), "repair": r.Repair(bg), "reopen": r.Reopen(bg, "home"), "remove exit": r.RemoveExit("ex-1"),
+	} {
+		if Code(err) != "AGENT_UNREACHABLE" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if did := r.m.changed(); len(did) != 0 {
+		t.Errorf("done after the end: %v", did)
+	}
+}

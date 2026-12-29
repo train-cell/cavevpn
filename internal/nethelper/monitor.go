@@ -72,7 +72,9 @@ func (e *Engine) keepSettings(ctx context.Context) {
 	if m, err := e.sys.Machine(); err != nil || !m.SettingsLost {
 		return
 	}
-	e.change.Lock()
+	if e.take() != nil {
+		return
+	}
 	defer e.change.Unlock()
 	e.log.Warn("another program changed kernel settings the gateway needs, they are being put back")
 	if err := e.sys.Base(ctx, e.view()); err != nil {
@@ -88,7 +90,9 @@ func (e *Engine) networkChanged(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	e.change.Lock()
+	if e.take() != nil {
+		return
+	}
 	defer e.change.Unlock()
 	e.mu.Lock()
 	same := slices.Equal(m.OnLink, e.machine.OnLink)
@@ -108,7 +112,9 @@ func (e *Engine) networkChanged(ctx context.Context) {
 // times it stops: fighting another program helps nobody, and devices without
 // rules have no way out anyway.
 func (e *Engine) rulesTouched(ctx context.Context) {
-	e.change.Lock()
+	if e.take() != nil {
+		return
+	}
 	defer e.change.Unlock()
 	v := e.view()
 	if ok, err := e.sys.Intact(ctx, v); err != nil || ok {
@@ -138,7 +144,9 @@ func (e *Engine) rulesTouched(ctx context.Context) {
 // Repair rebuilds the machine from the confirmed state. Devices are closed
 // while it runs.
 func (e *Engine) Repair(ctx context.Context) error {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return err
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	waiting := e.pending != nil
@@ -168,7 +176,7 @@ func (e *Engine) mend(ctx context.Context, gen uint64, list []Health) bool {
 		e.mendWait = 0
 		return false
 	}
-	if e.clock.Mono() < e.nextMend || !e.change.TryLock() {
+	if e.clock.Mono() < e.nextMend || !e.tryTake() {
 		return false
 	}
 	defer e.change.Unlock()
@@ -260,7 +268,7 @@ func (e *Engine) follow(ctx context.Context, gen uint64) (behind, news bool) {
 	if !e.gateWaits() {
 		return false, false
 	}
-	if !e.change.TryLock() {
+	if !e.tryTake() {
 		return true, false // somebody changes something else right now
 	}
 	defer e.change.Unlock()
@@ -394,7 +402,9 @@ func (e *Engine) untilNextExpiry(now time.Time) time.Duration {
 
 // expireRules writes rules and exceptions again without the ones that ended.
 func (e *Engine) expireRules() {
-	e.change.Lock()
+	if e.take() != nil {
+		return
+	}
 	defer e.change.Unlock()
 	ctx := context.Background()
 	now := e.now() // also raises the saved time, which is written below

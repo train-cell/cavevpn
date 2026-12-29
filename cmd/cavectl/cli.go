@@ -185,6 +185,7 @@ var problems = map[string][2]string{
 	"CONFLICT change-over":                  {"The change ended already.", "Η αλλαγή έχει ήδη τελειώσει."},
 	"INVALID_REQUEST backup":                {"This file is not a backup of a gateway, or it is damaged. Nothing was changed.", "Το αρχείο δεν είναι αντίγραφο πύλης ή έχει φθαρεί. Δεν άλλαξε τίποτα."},
 	"SCHEMA_UNSUPPORTED":                    {"This file comes from a newer version. Update this machine first.", "Το αρχείο προέρχεται από νεότερη έκδοση. Ενημέρωσε πρώτα αυτό το μηχάνημα."},
+	"AGENT_UNREACHABLE stopping":            {"The network part of this machine is stopping. Nothing was changed. Try again in a moment.", "Το μέρος του δικτύου σε αυτό το μηχάνημα σταματά. Δεν άλλαξε τίποτα. Δοκίμασε ξανά σε λίγο."},
 	"UPDATE_REJECTED":                       {"The new list is much smaller than the one in force, so the old one stays.", "Η νέα λίστα είναι πολύ μικρότερη από αυτή που ισχύει, οπότε μένει η παλιά."},
 	"NO_SAFE_EXIT":                          {"The exit does not answer. The setup before stays in force.", "Η έξοδος δεν απαντά. Ισχύει η προηγούμενη ρύθμιση."},
 	"DNS_UNAVAILABLE":                       {"The name service does not work. The setup before stays in force.", "Η υπηρεσία ονομάτων δεν λειτουργεί. Ισχύει η προηγούμενη ρύθμιση."},
