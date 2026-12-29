@@ -65,5 +65,19 @@ Then run, with the number in place of ID:
   sudo launchctl kickstart -k system/$LABEL
 EOF
 fi
+
+# It only ever grows, and what it says is about the version before.
+rm -f "$DIR/service.log"
+
+# In an update the service before this one needs a moment to end. Until then
+# launchd refuses another one with the same name.
 launchctl bootout "system/$LABEL" 2>/dev/null || true
-launchctl bootstrap system "$PLIST"
+tries=0
+until launchctl bootstrap system "$PLIST" 2>/dev/null; do
+	tries=$((tries + 1))
+	if [ "$tries" -ge 30 ]; then
+		launchctl bootstrap system "$PLIST" # once more, and this time it says why
+		break
+	fi
+	sleep 1
+done

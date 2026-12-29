@@ -681,14 +681,23 @@ func (a *Adapter) clearDNS(ctx context.Context) error {
 	return err
 }
 
-// stopTunnel closes the link. Its addresses and routes go with it.
+// linkEnds is how long macOS gets to take a closed link away.
+const linkEnds = 3 * time.Second
+
+// stopTunnel closes the link. Its addresses and routes go with it. macOS does
+// that a moment later, and until then the link would look like somebody else's
+// to the next connection.
 func (a *Adapter) stopTunnel() error {
 	w := a.running()
 	if w == nil {
 		return nil
 	}
 	a.setRunning(nil, 0)
-	return w.close()
+	err := w.close()
+	for end := time.Now().Add(linkEnds); a.sys.linkExists(tunnelLink) && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }
 
 // Inspect compares the journal with the system and adds what carries our mark

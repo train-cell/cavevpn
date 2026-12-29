@@ -28,6 +28,7 @@ type mac struct {
 	dns       string
 	link      *fakeWire
 	foreign   bool // somebody else owns our link name
+	lingers   int  // how often a closed link is still seen
 	tokens    int
 	drops     uint64
 	leaky     bool // PF accepts the rules but does not ask them
@@ -148,7 +149,13 @@ func (m *mac) openTunnel(int) (wire, error) {
 	m.link = &fakeWire{m: m}
 	return m.link, nil
 }
-func (m *mac) linkExists(n string) bool        { return n == tunnelLink && (m.link != nil || m.foreign) }
+func (m *mac) linkExists(n string) bool {
+	if m.link == nil && m.lingers > 0 {
+		m.lingers--
+		return n == tunnelLink
+	}
+	return n == tunnelLink && (m.link != nil || m.foreign)
+}
 func (m *mac) card(n string) (uplink, error)   { return uplink{index: 4, mtu: 1500, name: n}, nil }
 func (m *mac) nets() []policy.LocalNet         { return nil }
 func (m *mac) account(n string) (uint32, bool) { return dnsUID, n == DNSAccount && !m.noAccount }
@@ -598,5 +605,24 @@ func TestEveryFamilyNeedsItsOwnAnswer(t *testing.T) {
 		if took := time.Since(began); took > 20*time.Second {
 			t.Errorf("%s: waited %v for a silent server", name, took)
 		}
+	}
+}
+
+// macOS takes a closed link away a moment later. Whoever connects again at once
+// must not be told that the name belongs to another program.
+func TestConnectAgainAtOnce(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	j := journal{}
+	connect(t, a, testPlan(), j)
+	m.lingers = 5
+	if _, err := a.Restore(context.Background(), j.list(), false, j); err != nil {
+		t.Fatal(err)
+	}
+	if len(j) != 0 || m.lingers != 0 {
+		t.Errorf("it says that all is undone while the link is still there: %v, %d", j, m.lingers)
+	}
+	if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+		t.Errorf("connected again: %+v", v.Tunnel)
 	}
 }

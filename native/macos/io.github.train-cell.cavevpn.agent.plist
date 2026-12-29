@@ -18,6 +18,16 @@
 	<string>Interactive</string>
 	<key>Umask</key>
 	<integer>63</integer>
+	<!-- What Go itself prints about a crash can hold a key, see internal/crash. -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>GOTRACEBACK</key>
+		<string>none</string>
+	</dict>
+	<!-- Why the service did not start or where it broke. launchd throws it away
+	     otherwise. With this umask only an administrator can read it. -->
+	<key>StandardErrorPath</key>
+	<string>/Library/Application Support/Cave VPN/service.log</string>
 	<key>HardResourceLimits</key>
 	<dict>
 		<key>Core</key>
