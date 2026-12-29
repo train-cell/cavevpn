@@ -61,6 +61,7 @@ type Adapter struct {
 		checks  map[string]platform.Finding
 	}
 	instance string
+	held     map[pair]time.Time // where containers were found, under mu
 }
 
 var _ platform.Adapter = (*Adapter)(nil)
@@ -374,6 +375,7 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec pl
 	if p.Tunnel != nil {
 		o.Endpoints = append([]netip.AddrPort{p.Tunnel.Endpoint}, old...)
 	}
+	o.Inside = a.insideNow(notInside(p, o.Endpoints))
 	if err := rec.Intend(res); err != nil {
 		return err
 	}
@@ -385,6 +387,9 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec pl
 		return err
 	}
 	a.rememberGuard(&p, o, live)
+	// A container that has just gone is no reason to give up the connection. The
+	// observer comes back to it.
+	_ = a.setInside()
 	if v4, v6 := a.probe(g.Block); v4 == probeOpen || v6 == probeOpen {
 		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonGuardIneffect}}
 	}
@@ -463,17 +468,61 @@ func (a *Adapter) repairRouting() (repaired bool) {
 		}
 		repaired = true
 	}
-	if now, _, err := routesNow(); err == nil && now != want.routes {
+	if now, _, _, err := routesByKind(); err == nil && now != want.routes {
 		if setRoutes(l.Attrs().Index, want.allowed, want.ipv6, want.peerRoutes) != nil {
 			return repaired
 		}
-		if fixed.routes, _, err = routesNow(); err != nil {
+		if fixed.routes, _, _, err = routesByKind(); err != nil {
 			return repaired
 		}
 		repaired = repaired || fixed.routes == want.routes
 	}
 	a.wantRouting(&fixed)
 	return repaired
+}
+
+// setInside gives the networks that the guard leaves open their routes, once
+// there are routes at all.
+func (a *Adapter) setInside() error {
+	a.stateMu.Lock()
+	want, nets := a.state.routing, a.state.opts.Inside
+	a.stateMu.Unlock()
+	if want == nil {
+		return nil
+	}
+	return setInside(nets, want.ipv6)
+}
+
+// followInside keeps guard and routes in step with the networks of containers
+// and virtual machines. The guard comes first in both directions: a link that
+// has just got a real card is closed before anything else happens, and one that
+// is new only gets traffic that is already allowed.
+func (a *Adapter) followInside() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stateMu.Lock()
+	plan, opts := a.state.plan, a.state.opts
+	a.stateMu.Unlock()
+	if plan == nil {
+		return
+	}
+	before := opts.Inside
+	if opts.Inside = a.insideNow(notInside(*plan, opts.Endpoints)); !sameInside(before, opts.Inside) {
+		now := time.Now()
+		live, err := applyGuard(policy.BuildGuard(*plan, now, opts.Endpoints...), opts, now)
+		if err != nil {
+			return // the next message or the closing timer tries again
+		}
+		_ = noteGuard(a.o.RunDir, live)
+		a.rememberGuard(plan, opts, live)
+		closed := func(n insideNet) bool {
+			return !slices.ContainsFunc(opts.Inside, func(m insideNet) bool { return m.index == n.index })
+		}
+		if slices.ContainsFunc(before, closed) {
+			_ = dropWaiting()
+		}
+	}
+	_ = a.setInside()
 }
 
 func (a *Adapter) tunnelWanted() bool {
@@ -636,9 +685,11 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	if err := setRoutes(idx, t.AllowedIPs, f.IPv6, !useNM); err != nil {
 		return err
 	}
-	if routes.Written, _, err = routesNow(); err != nil {
+	now, _, _, err := routesByKind()
+	if err != nil {
 		return err
 	}
+	routes.Written = now + insideMark // those may come later
 	if err := rec.Observed(routes); err != nil {
 		return err
 	}
@@ -653,7 +704,8 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	if err := rec.Observed(rules); err != nil {
 		return err
 	}
-	a.wantRouting(&routing{allowed: t.AllowedIPs, lan: p.LAN, ipv6: f.IPv6, peerRoutes: !useNM, routes: routes.Written, rules: rules.Written})
+	a.wantRouting(&routing{allowed: t.AllowedIPs, lan: p.LAN, ipv6: f.IPv6, peerRoutes: !useNM, routes: now, rules: rules.Written})
+	_ = a.setInside()
 
 	if p.DNS.Manage {
 		dns := platform.Resource{ID: resDNS, Kind: "dns", Written: digest(p.DNS.Servers)}
