@@ -106,7 +106,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
-- Windows: when the network closes, connections that were already open stop with it. Before, a packet of such a connection could still leave after the guard was complete.
+- Windows: when the network closes, the guard also stops single packets of connections that were already open. Before, one of them could still send after the guard was complete.
 - When another program changes the tunnel, the guard stays closed for the exit that it put there. Before, the attempt that brought the chosen exit back let packets go to the other one until the tunnel was right again, also with strict protection. Only a program with administrator rights on the same computer could cause it, nobody on the network. On Linux this was measured. macOS and Windows had the same lines and are changed too, but it was not tried there.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.
 - The amounts of data and of blocked names that a connection shows are complete also on a busy computer, after sleep and when the clock is corrected. Before, what passed until the first reading or around a failed one was missing for as long as the connection lasted.
