@@ -867,7 +867,9 @@ func (e *Engine) rollback(op, id string) func() {
 	}
 }
 
-// lessThan reports whether something could leave with a that b would stop.
+// lessThan reports whether a protects less than b in something that an
+// administrator could set a limit for, or shows the address of the house where b
+// hides it.
 func lessThan(a, b target) bool {
 	opens := func(t target) []string {
 		if !t.profile.LanAccess {
@@ -879,7 +881,7 @@ func lessThan(a, b target) bool {
 	switch {
 	case b.mode() == ModeFilters:
 		return false
-	case a.mode() == ModeFilters, b.strict() && !a.strict(), b.needsIP() && !a.needsIP():
+	case a.mode() == ModeFilters, b.strict() && !a.strict(), b.needsIP() && !a.needsIP(), b.local() && !a.local(), a.mode() == ModeHome && b.mode() != ModeHome:
 		return true
 	}
 	return slices.ContainsFunc(opens(a), func(id string) bool { return !slices.Contains(known, id) })

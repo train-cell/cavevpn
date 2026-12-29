@@ -346,6 +346,7 @@ func TestLessProtectionIsNotKept(t *testing.T) {
 	for name, c := range map[string]struct{ had, tried set }{
 		"strict":                   {set{"failureMode": "strict"}, set{"failureMode": "manual"}},
 		"closed local network":     {nil, atHome(nil)},
+		"names filtered here":      {set{"dnsPolicy": "local-filter"}, set{"dnsPolicy": "tunnel"}},
 		"a VPN, not filters alone": {nil, set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"}},
 	} {
 		for _, how := range []string{"nobody answers", "taken back"} {
