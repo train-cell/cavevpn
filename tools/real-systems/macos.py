@@ -1125,7 +1125,7 @@ def end(m):
         r = subprocess.run(["log", "show", "--style", "compact", "--last", "25m", "--predicate",
                             'process == "cavevpn-agent" OR process == "pfctl" OR eventMessage CONTAINS[c] "cavevpn"'],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-        m.report.keep("system-log.txt", "\n".join(r.stdout.splitlines()[-3000:]))
+        m.report.keep("system-log.txt", "\n".join(r.stdout.splitlines()[-20000:]))
     with contextlib.suppress(Exception):
         m.report.keep("installer-log.txt", "\n".join(Path("/var/log/install.log").read_text(errors="replace").splitlines()[-300:]))
 
