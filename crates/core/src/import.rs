@@ -97,10 +97,13 @@ mod tests {
 
     #[test]
     fn a_profile_becomes_a_request_with_only_its_file_name() {
-        let p = file(
-            "Αθήνα \"1\".conf",
-            "\u{feff}[Interface]\nKey = \"x\"\n".as_bytes(),
-        );
+        // Windows allows no quotation marks in a name.
+        let name = if cfg!(windows) {
+            "Αθήνα '1'.conf"
+        } else {
+            "Αθήνα \"1\".conf"
+        };
+        let p = file(name, "\u{feff}[Interface]\nKey = \"x\"\n".as_bytes());
         let request = request("wireguard", &p).unwrap();
         let v: serde_json::Value = serde_json::from_str(request.text()).unwrap();
         assert_eq!(v["content"], "[Interface]\nKey = \"x\"\n");
