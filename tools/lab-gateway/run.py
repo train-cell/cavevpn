@@ -22,7 +22,7 @@ import threading
 import time
 import traceback
 
-from lab import DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
+from lab import DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -1039,6 +1039,122 @@ def ssh_tunnel(w: World) -> None:
     check("HOST IDENTIFICATION HAS CHANGED" in r or "Host key verification failed" in r, "a changed SSH key of the gateway stops the connection")
 
 
+def confined_ssh(pc: Desktop) -> None:
+    """What the service sees of the home folders, and what the ssh it starts
+    for a person may do."""
+    agent = pc.run("systemctl show -p MainPID --value cavevpn-agent").strip()
+    pc.run("mkdir -p /run/user/1000; echo secret > /run/user/1000/marker; echo secret > /root/marker")
+    inside = lambda cmd: pc.run(f"nsenter -t {agent} -m -- sh -c {shlex.quote(cmd)} 2>&1; true")
+    check(inside(f"cat {pc.HOME}/.ssh/id_ed25519.pub").startswith("ssh-ed25519"), "inside the service a home folder can be read")
+    check("Read-only file system" in inside(f"touch {pc.HOME}/x") and "Read-only file system" in inside(f"echo x >> {pc.HOME}/.ssh/known_hosts"), "and not written, not even by root")
+    look = "cat /root/marker /run/user/1000/marker 2>/dev/null; ls -A /root /run/user 2>/dev/null | grep -v ':$'; true"
+    check(pc.run(look).count("secret") == 2, "outside the service root reads the folders of root and of running sessions")
+    check(inside(look).strip() == "", "inside there is nothing in them")
+
+    def files(pid: str) -> set[str]:
+        return set(pc.run(f"for f in /proc/{pid}/fd/*; do readlink $f; done; true").split("\n")) - {"", "/dev/null"}
+
+    ours, person = files(agent), pc.person("id -u; id -g; id -G").split("\n")
+    child = pc.run(f"pgrep -P {agent} -x ssh").strip()
+    for what, status, open_files in (("the running ssh", pc.run(f"cat /proc/{child}/status"), files(child)), ("a ProxyCommand of that person", inside("cat /tmp/proxy"), set(inside("cat /tmp/proxy-files").split("\n")) - {"", "/dev/null"})):
+        field = {k: v.split() for k, v in (line.split(":", 1) for line in status.splitlines() if ":" in line)}
+        check(field["Uid"] == [person[0]] * 4 and field["Gid"] == [person[1]] * 4 and sorted(field["Groups"]) == sorted(person[2].split()), f"{what} has the user and the groups of the person and no others")
+        check(all(int(field[c][0], 16) == 0 for c in ("CapEff", "CapPrm", "CapAmb", "CapInh")) and field["NoNewPrivs"] == ["1"], "it has no capability and can gain none")
+        shared = open_files & ours
+        check(len(shared) <= 1 and all(f.startswith("pipe:") for f in shared), f"of the files of the service it holds only its own error output: {len(ours)} there, {len(shared)} shared")
+
+
+@test("T02 E08-02 E08-08 desktop")
+def desktop_joins(w: World) -> None:
+    """The desktop's own service as an ordinary person uses it."""
+    lab, p = w.lab, w.panel
+    pc = Desktop(lab.internet.run("ldns-key2ds -n -2 /lab/root.key").strip().replace("\t", " "))
+    try:
+        w.fresh()
+        e = p.ask("POST", "/v1/enrollments", {"name": "Computer", "groupId": "home"})
+        offer = pc.ask("gateway.inspect", {"invite": e["invite"]})["offer"]
+        check(offer["gatewayFingerprint"] == e["gatewayCode"], f"the app shows the code of the gateway: {offer['gatewayFingerprint']}")
+        b = pc.ask("gateway.enroll", {"invite": e["invite"], "label": "Home"})
+        me = {"publicKey": b["devicePublicKey"], "fingerprint": b["deviceFingerprint"]}
+        gateway = {"gatewayId": b["gatewayId"], "gatewayFingerprint": offer["gatewayFingerprint"]}
+        wrong = "0000-1111-2222-3333-4444-5555"
+        r = p.raw("POST", f"/v1/enrollments/{e['device']['id']}/confirm", {**me, "fingerprint": wrong})
+        check(r["status"] >= 400, "the gateway refuses the device when its code differs")
+        check(pc.refuses("gateway.confirm", {**gateway, "gatewayFingerprint": wrong}) != "", "the app refuses the gateway when its code differs")
+        p.ask("POST", f"/v1/enrollments/{e['device']['id']}/confirm", me)
+        until(lambda: "status" in pc.ask("gateway.inspect", {}).get("binding", {}) and pc.refuses("gateway.confirm", gateway) == "", "the app confirms the gateway from inside the tunnel", 40)
+        check(pc.ask("gateway.inspect", {})["binding"]["status"] == "active", "both sides confirmed, the computer is a device of the gateway")
+
+        # Its own SSH, with a key only this person may read.
+        pc.person(f"mkdir -p -m 700 ~/.ssh; ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519")
+        key = pc.person("cat ~/.ssh/id_ed25519.pub").strip()
+        lab.gw.run(f"echo '{key}' >> /srv/owner/.ssh/authorized_keys")
+        target = {"gatewayId": b["gatewayId"], "fingerprint": gateway["gatewayFingerprint"], "sshTarget": "owner@10.83.10.2"}
+        said = pc.refuses("gatewayAdmin.open", target)
+        check("SSH_HOST_UNKNOWN" in said, "a gateway whose SSH key this person never accepted is refused")
+        pc.person("ssh -T -o StrictHostKeyChecking=accept-new owner@10.83.10.2 true")
+        pc.person(f"""cat > ~/.ssh/config <<'X'
+Host gateway-through
+  HostName 10.83.10.2
+  User owner
+  ProxyCommand sh -c 'cat /proc/self/status > /tmp/proxy; for f in /proc/self/fd/*; do readlink $f; done > /tmp/proxy-files; exec nc %h %p'
+Host gateway-locked
+  HostName 10.83.10.2
+  User owner
+  IdentityFile ~/.ssh/locked
+  IdentitiesOnly yes
+X
+chmod 600 ~/.ssh/config; ssh-keygen -q -t ed25519 -N 'a phrase nobody can type here' -f ~/.ssh/locked""")
+        lab.gw.run(f"echo '{pc.person('cat ~/.ssh/locked.pub').strip()}' >> /srv/owner/.ssh/authorized_keys")
+        said = pc.refuses("gatewayAdmin.open", {**target, "sshTarget": "gateway-locked"})
+        check("SSH_LOGIN_REFUSED" in said, "a key with a passphrase cannot be used, and the reason says so")
+        channel = pc.ask("gatewayAdmin.open", {**target, "sshTarget": "gateway-through"})["sessionId"]
+        confined_ssh(pc)
+        send = lambda method, path, **more: pc.ask("gatewayAdmin.request", {"sessionId": channel, "method": method, "path": path, **({} if method == "GET" else {"idempotencyKey": f"lab-{time.monotonic_ns()}"}), **more})
+        check(send("GET", "/v1/devices")["status"] == 401, "the open channel alone may not read anything")
+        begun = send("POST", "/v1/session", body={"password": PASSWORD})
+        check(begun["status"] == 201 and "csrf" not in json.dumps(begun["body"]).lower(), "the person signs in through it, and the app never sees the token")
+        names = [d["name"] for d in send("GET", "/v1/devices")["body"]["devices"]]
+        check("Computer" in names, f"the app reads the devices of the gateway: {names}")
+        pc.ask("gatewayAdmin.close", {"sessionId": channel})
+        check(pc.refuses("gatewayAdmin.open", {**target, "fingerprint": wrong}) != "", "another key behind the same address is refused")
+
+        profile = lambda name, mode: pc.ask("profiles.save", {"profile": {"profileId": name, "displayName": name, "routingMode": mode, "dnsPolicy": "gateway", "failureMode": "strict", "preferredExitId": None, "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0, "gatewayId": b["gatewayId"], "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+        profile("home", "HOME_GATEWAY")
+        o = pc.ask("run", "connection.connect", {"profileId": "home"})
+        check(o["result"] == "ok", f"the app connects: {o.get('reasonCode')}")
+        seen = lambda: pc.person(f"curl -s -m 4 http://{WEB4}/ || echo -", check=False).strip().splitlines()[-1]
+        state = lambda: pc.ask("core.snapshot", {})
+        until(lambda: state()["state"] == "HOME_ACTIVE", "the app says that it goes out through the house", 30)
+        check(seen() == HOME4, f"websites see the house: {HOME4}")
+        check("192.0" not in pc.person("getent ahostsv4 doubleclick.net", check=False) and WEB4 in pc.person("getent ahostsv4 web.example", check=False), "names come from the gateway, filtered")
+        if getattr(w, "group", ""):
+            w.fresh()
+            p.change({"kind": "device.group", "deviceId": e["device"]["id"], "groupId": w.group})
+            begin = time.monotonic()
+            until(lambda: seen() == EXIT4, "the computer leaves through the exit", 20)
+            # The profile asks for the house, so the app does not go on with
+            # another path as if nothing had happened.
+            until(lambda: (state()["state"], state()["reasonCode"]) == ("BLOCKED", "GATEWAY_OTHER_ROUTE"), "the app closes the line and says that the gateway gives another path", 60)
+            note(f"it noticed {time.monotonic() - begin:.0f} s after the change")
+            check(seen() == "-", "websites are not reached meanwhile")
+            profile("away", "GATEWAY_EXIT")
+            o = pc.ask("run", "connection.connect", {"profileId": "away"})
+            check(o["result"] == "ok", f"the profile that fits connects: {o.get('reasonCode')}")
+            until(lambda: state()["state"] == "EXIT_ACTIVE", "the app says that it goes out through the exit", 40)
+            check(seen() == EXIT4, f"websites see the exit: {EXIT4}")
+        w.fresh()
+        begin = time.monotonic()
+        p.ask("POST", f"/v1/devices/{e['device']['id']}/revoke", {})
+        check(seen() == "-", "revoked on the gateway, the computer reaches nothing")
+        until(lambda: state()["state"] not in ("HOME_ACTIVE", "EXIT_ACTIVE"), "the app no longer says that it is protected", 60)
+        note(f"it stopped saying so after {time.monotonic() - begin:.0f} s")
+        until(lambda: state()["state"] == "BLOCKED", "it settles on a closed line", 90)
+        check(seen() == "-", f"and the line stays closed, with the reason {state()['reasonCode']}")
+    finally:
+        docker("rm", "-f", PREFIX + "pc", check=False)
+
+
 @test("speed")
 def speed(w: World) -> None:
     p, gw = w.panel, w.lab.gw
@@ -1114,7 +1230,7 @@ def main() -> int:
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "package_life", "untouched_ubuntu", "untouched_debian", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
         if i > last or o.names and name in skip and name not in o.names:
