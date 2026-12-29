@@ -191,7 +191,7 @@ const ability = (name: string, verified: boolean, requirements: string[] = [], r
   requirements,
 });
 /** The names are those of the real adapters. A Mac cannot load a guard before its network, so it has no strict protection. */
-export const demoCapabilities = (platform: Capabilities["platform"] = "lab"): Capabilities => ({
+export const demoCapabilities = (platform: Capabilities["platform"] = "lab", program: ResolverMode = "bundled"): Capabilities => ({
   schemaVersion: 1,
   platform,
   items: [
@@ -200,7 +200,7 @@ export const demoCapabilities = (platform: Capabilities["platform"] = "lab"): Ca
     ability("hold-until-verified", true),
     platform.startsWith("macos") ? ability("strict-killswitch", false, ["guard-before-network"]) : ability("strict-killswitch", true),
     ability("dns", true),
-    ability("local-filters", true),
+    program === "none" ? { ...ability("local-filters", false, [], "DNS_PROGRAM_MISSING"), supported: false } : ability("local-filters", true),
     ability("ipv4-egress", true),
     ability("ipv6-egress", false, [], "VERIFIER_UNREACHABLE"),
     ability("lan-exceptions", false),

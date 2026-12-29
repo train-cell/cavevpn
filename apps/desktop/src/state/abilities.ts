@@ -32,15 +32,10 @@ export const cannotPause = (profile: Pick<Profile, "routingMode" | "failureMode"
  */
 export const strictLacks = (capabilities: Capabilities | null): readonly string[] | null => lacksFor("strict-killswitch", capabilities);
 
-/**
- * Whether local filters can run here, or null while the service has not said.
- * It takes two answers: what the system allows, and whether the program that
- * answers names is there. The packages for macOS and Windows do not bring it.
- */
-export function canFilter({ capabilities, service }: Pick<AgentState, "capabilities" | "service">): boolean | null {
+/** Whether local filters can run here, or null while the service has not said. The packages for macOS and Windows bring no program that answers names. */
+export function canFilter({ capabilities }: Pick<AgentState, "capabilities">): boolean | null {
   const lacks = lacksFor("local-filters", capabilities.data);
-  if (!lacks || !service.data) return null;
-  return lacks.length === 0 && service.data.service.resolverProgram !== null;
+  return lacks && lacks.length === 0;
 }
 
 function lacksFor(name: string, capabilities: Capabilities | null): readonly string[] | null {

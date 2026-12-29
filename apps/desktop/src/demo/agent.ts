@@ -571,7 +571,7 @@ export class DemoAgent implements Bridge {
       if (this.link !== "ready") throw this.noLink();
       return this.snapshot;
     },
-    "capabilities.get": () => demoCapabilities(this.options.platform),
+    "capabilities.get": () => demoCapabilities(this.options.platform, this.options.resolver),
     "profiles.list": () => ({ items: this.profiles, nextCursor: null }),
     "exits.list": ({ cursor }) => {
       // Pages, as the agent sends them, so that paging is always exercised.

@@ -40,11 +40,28 @@ func (e *Engine) register() {
 	}
 }
 
+// capabilities is what the system allows, and whether the program is there that
+// answers names for the local filters. The adapter sees only the system. An
+// attempt does not ask here: it goes on and says what is missing when it fails.
+func (e *Engine) capabilities(c *call) (any, *agentapi.Error) {
+	all := e.o.Adapter.Capabilities(c.ctx)
+	if e.o.Resolver.Program().State != resolver.ProgramMissing {
+		return all, nil
+	}
+	all.Items = slices.Clone(all.Items)
+	for i := range all.Items {
+		if it := &all.Items[i]; it.Name == "local-filters" && it.Supported {
+			it.Supported, it.ReasonCode = false, opt("DNS_PROGRAM_MISSING")
+		}
+	}
+	return all, nil
+}
+
 // These answers come from the system and may take a moment.
 func (e *Engine) slowReader(name string) reader {
 	switch name {
 	case "capabilities.get":
-		return func(c *call) (any, *agentapi.Error) { return e.o.Adapter.Capabilities(c.ctx), nil }
+		return e.capabilities
 	case "speed.results":
 		return e.speedResults // the first time it reads a file
 	case "recovery.inspect":

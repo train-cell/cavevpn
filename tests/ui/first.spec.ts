@@ -93,6 +93,8 @@ test.describe("the first run", () => {
     await expect(cave.page.locator('input[value="filters"]')).toBeDisabled();
     await expect(cave.page.locator('input[value="wireguard"]')).toBeChecked();
     await expect(cave.page.locator("main")).toContainText("They do not work on this computer");
+    await button(cave, "Continue").click();
+    await expect(cave.page.getByRole("listitem").filter({ hasText: "Local DNS filters" })).toContainText("The program Unbound is missing");
     await button(cave, "Look around without turning anything on").click();
     await expect(cave.main).toHaveText("Add exit");
     await expect(cave.panel.getByRole("button", { name: "Local filters" })).toHaveCount(0);

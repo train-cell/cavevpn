@@ -33,7 +33,7 @@ export const newProfile = (profileId: string, displayName: string, more: Partial
 export const randomProfileId = (): string => `profile-${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 
 /** The first profiles, with the one that is chosen in front. Filters only where they can run. */
-export function firstProfiles(state: Pick<AgentState, "capabilities" | "service">, language: "el" | "en"): Profile[] {
+export function firstProfiles(state: Pick<AgentState, "capabilities">, language: "el" | "en"): Profile[] {
   const t = say(T, language);
   return [newProfile("vpn", t("vpn")), ...(canFilter(state) ? [newProfile("local-filters", t("filters"), { routingMode: "LOCAL_FILTER", dnsPolicy: "local-filter" })] : [])];
 }

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -912,6 +913,41 @@ func TestWhichResolverRuns(t *testing.T) {
 			if got, _ := json.Marshal(a.ask("service.status", set{})["service"].(map[string]any)["resolverProgram"]); string(got) != want {
 				t.Errorf("got %s instead of %s", got, want)
 			}
+		}
+	})
+}
+
+// The system can allow local filters while nothing is there that answers names, as
+// after an installation on macOS or Windows.
+func TestLocalFiltersNeedTheirProgram(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		local := func() map[string]any {
+			for _, it := range a.ask("capabilities.get", set{})["items"].([]any) {
+				if it := it.(map[string]any); it["name"] == "local-filters" {
+					return it
+				} else if it["supported"] != true {
+					t.Errorf("%v has nothing to do with it", it)
+				}
+			}
+			t.Fatal("not named at all")
+			return nil
+		}
+		for state, there := range map[string]bool{resolver.ProgramReady: true, resolver.ProgramChecking: true, resolver.ProgramMissing: false} {
+			w.dns.set(func(d *fakeDNS) { d.program = resolver.Program{State: state} })
+			it := local()
+			if it["supported"] != there || (it["reasonCode"] == "DNS_PROGRAM_MISSING") == there {
+				t.Errorf("%s: %v", state, it)
+			}
+		}
+		// What the system lacks comes first. Installing the program would not help.
+		why := "MISSING_REQUIREMENT"
+		w.os.mu.Lock()
+		w.os.caps["local-filters"] = contracts.CapabilitiesItemsItem{Name: "local-filters", Requirements: []string{"systemd-resolved"}, ReasonCode: &why}
+		w.os.mu.Unlock()
+		w.dns.set(func(d *fakeDNS) { d.program = resolver.Program{State: resolver.ProgramMissing} })
+		if it := local(); it["reasonCode"] != why || !reflect.DeepEqual(it["requirements"], []any{"systemd-resolved"}) {
+			t.Errorf("%v", it)
 		}
 	})
 }

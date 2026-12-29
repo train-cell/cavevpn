@@ -293,6 +293,9 @@ test("the program that answers DNS is named, and what is wrong with it is said w
   for (const resolver of ["bundled", "system", "checking", "broken", "none"] as const) {
     await cave.open({ lang: "en", resolver }, "devices");
     await expect(cave.page.locator("main")).toContainText(says[resolver]);
+    const ability = cave.page.getByRole("row", { name: /Local DNS filters/ });
+    if (resolver === "none") await expect(ability).toContainText("The program Unbound is missing");
+    else await expect(ability).not.toContainText("Unbound");
     await cave.open({ lang: "en", resolver }, "filters");
     await expect(cave.page.getByRole("heading", { name: "Categories" })).toBeVisible();
     const alert = cave.page.locator("main .cv-alert").filter({ hasText: "Unbound" });

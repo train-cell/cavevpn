@@ -222,6 +222,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - With the contrast themes of Windows, small icons such as the one of the search follow the colour of the text beside them. Two of them were hard to see.
 - Trusting one network in place of another shows in the review of a profile and can be applied. Only their number was compared, so there seemed to be no change, and no word that a new network is trusted.
 - A full disk, or storage that can only be read, is said on every page of the app, with what helps. Before, only the empty page of the profiles knew it, and everywhere else a person learned it after filling in a form.
+- macOS and Windows: the list of what this computer can do no longer says yes to local filters while the program Unbound, which they need, is not there. It names the program.
 
 ### Security
 - With several people on one computer, only the person who made a change can keep it or take it back, or the administrator. Before, somebody else could lower a protection that you had just raised. Others are told only that a change waits and until when.

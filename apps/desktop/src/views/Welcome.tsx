@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Check } from "lucide-react";
 import type { Profile } from "@cavevpn/contracts";
-import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, lackText } from "@cavevpn/ui";
+import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, lackText, reasonText } from "@cavevpn/ui";
 import { chosenProfile, go, openDialog, perform, setQuery, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, CONNECTION } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
@@ -170,7 +170,7 @@ function CheckStep(): ReactElement {
               <li key={item.name} className="row row--between">
                 <span className="line__text">
                   {abilityName(item.name, lang)}
-                  {!item.supported && item.requirements?.length ? <span className="cv-muted">{lackText(item.requirements, lang)}</span> : null}
+                  {item.supported ? null : item.requirements?.length ? <span className="cv-muted">{lackText(item.requirements, lang)}</span> : item.reasonCode ? <span className="cv-muted">{reasonText(item.reasonCode, lang).title}</span> : null}
                 </span>
                 <Badge tone={item.supported ? "neutral" : "wait"} icon={item.supported ? <Check size={14} aria-hidden="true" /> : undefined}>
                   {t(item.supported ? "yes" : "no")}
