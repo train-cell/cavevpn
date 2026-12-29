@@ -923,7 +923,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/BackupCheck"}
-              example: {"sameGateway": true, "devices": 2, "unknown": [{"id": "dv-1f0c", "name": "Laptop", "code": "0556-9078-D078-32B5-58DC-054F"}]}
+              example: {"sameGateway": true, "devices": 2, "doubts": [{"code": "0556-9078-D078-32B5-58DC-054F", "file": {"id": "dv-1f0c", "name": "Laptop", "group": "Home", "address": "10.66.168.3"}, "now": {"id": "dv-1f0c", "name": "Guest phone", "group": "Guests", "address": "10.66.168.3"}}], "renamed": []}
         "403": {$ref: "#/components/responses/403"}
         "422": {$ref: "#/components/responses/422"}
         "429": {$ref: "#/components/responses/429"}

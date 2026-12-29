@@ -71,6 +71,7 @@ export const DETAILS: Record<string, Entry> = {
 };
 
 export const CODES: Record<string, Entry> = {
+  PANEL_OTHER_VERSION: [["Η πύλη έχει άλλη έκδοση και αυτός ο πίνακας δεν τη διαβάζει.", "The gateway has another version, which this panel cannot read."], ["Φόρτωσε ξανά τον πίνακα.", "Load the panel again."]],
   PANEL_UNREACHABLE: [["Η πύλη δεν απαντά.", "The gateway does not answer."], ["Έλεγξε ότι είναι ανοιχτή και ότι η σύνδεση SSH μένει ανοιχτή.", "Check that it is on and that the SSH connection is still open."]],
   STALE_REVISION: [["Κάποιος άλλαξε τη ρύθμιση στο μεταξύ.", "Somebody changed the settings in the meantime."], ["Δες την αλλαγή ξανά με τα σημερινά δεδομένα.", "Look at the change again with the present data."]],
   AGENT_UNREACHABLE: DETAILS["helper"]!,

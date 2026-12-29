@@ -36,6 +36,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 NEXT = "0.1.1"
+sys.path.insert(0, str(ROOT / "tools"))
+import release_check  # noqa: E402 - needs the path above
 
 
 def engines_lab():
@@ -136,8 +138,13 @@ def up(packages):
             for file in folder.glob(f"*.{kind}"):
                 if arch in file.name or {"arm64": "aarch64", "amd64": "x86_64"}[arch] in file.name:
                     shutil.copy(file, pc / kind)
-    shutil.copy(HERE / "desktop.sh", WORK / "images")
+    for file in ("desktop.sh", "window.py"):
+        shutil.copy(HERE / file, WORK / "images")
     shutil.copy(ROOT / "apps/desktop/src-tauri/tests/desktop_services.py", WORK / "images")
+    # Those for another kind of processor, if they were built as well.
+    (WORK / "images/other").mkdir()
+    for file in (f for kind in ("deb", "rpm") for f in packages.glob(f"cave-vpn*.{kind}") if not (pc / kind / f.name).exists()):
+        shutil.copy(file, WORK / "images/other")
     for folder in ("bin", "images"):
         shutil.copytree(WORK / folder, pc / folder)
     for file in ("Dockerfile.vm", "vm.py"):
@@ -277,11 +284,80 @@ def open_network(pc):
 class Desktop:
     """The installed app on the screen of one person."""
 
-    def __init__(self, pc, user="1000"):
+    def __init__(self, pc, user="1000", bare=False):
         self.box, self.user, self.folder = pc.box, user, f"/tmp/desktop-{user}"
-        subprocess.run(["docker", "exec", "-d", "-u", user, "-e", f"HOME=/home/{'ada' if user == '1000' else 'bob'}", "-e", "LANG=C.UTF-8",
-                        pc.box, "/opt/images/desktop.sh"], check=True)
+        home = {"HOME": f"/home/{'ada' if user == '1000' else 'bob'}", "LANG": "C.UTF-8", "DISPLAY": f":{user}", "XDG_RUNTIME_DIR": self.folder,
+                "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.folder}/bus"}
+        self.person = ["-u", user, *(x for k, v in home.items() for x in ("-e", f"{k}={v}")), pc.box]
+        subprocess.run(["docker", "exec", "-d", *self.person, "/opt/images/desktop.sh", *(["bare"] if bare else [])], check=True)
+        until("the screen", lambda: sh(self.box, f"ls {self.folder}/ready", ok=False).returncode == 0, 30)
+        self.open()
+
+    def open(self):
+        """Somebody chooses Cave VPN in the menu of programs."""
+        subprocess.run(["docker", "exec", "-d", *self.person, "sh", "-c", f"exec cave-vpn >> {self.folder}/app.log 2>&1"], check=True)
         until("the window", lambda: self.x("search --onlyvisible --name '^Cave VPN$'", ok=False).stdout.strip(), 30)
+
+    def runs(self):
+        return sh(self.box, "pgrep -x cave-vpn", ok=False).stdout.split()
+
+    def close(self):
+        """The cross in the corner of the window."""
+        at = dict(x.split("=") for x in self.x("search --onlyvisible --name '^Cave VPN$' windowactivate --sync getwindowgeometry --shell").stdout.split())
+        # From the window upwards. The older xdotool of Ubuntu counts the frame twice.
+        self.x(f"search --onlyvisible --name '^Cave VPN$' mousemove --window %1 {int(at['WIDTH']) - 11} 0 mousemove_relative -- 0 -11 click 1")
+
+    def crash(self):
+        """The app is gone from one moment to the next, with its window and its tray."""
+        sh(self.box, f"kill -KILL {' '.join(self.runs())}")
+        until("the app to be gone", lambda: not self.runs(), 5)
+
+    def press(self, name):
+        """A button by the name that a screen reader says."""
+        def pressed():
+            r = subprocess.run(["docker", "exec", *self.person, "python3", "/opt/images/window.py", "press", name], capture_output=True, text=True)
+            trouble[:] = [r.stderr[-600:]]
+            return r.returncode == 0
+
+        trouble = []
+        try:
+            until("", pressed, 20)
+        except lab.Failed:
+            raise lab.Failed(f"no button {name!r}: {self.look()['window']} {trouble}") from None
+
+    def look(self):
+        """What the window, the tray and the terminal say now."""
+        r = subprocess.run(["docker", "exec", *self.person, "python3", "/opt/images/window.py", "look"], capture_output=True, text=True, timeout=60)
+        check(r.returncode == 0, f"looking failed: {r.stderr[-600:]}")
+        return json.loads(r.stdout)
+
+    def all_say(self, words=None, seconds=20.0):
+        """Waits until every place there is says this, about the same moment.
+        Without words they only have to say the same."""
+        last = []
+
+        def agreed():
+            last[:] = [self.look()]
+            now = last[0]
+            places = [now["terminal"][0].rstrip("."), (now["window"] or {}).get("state") or "", *((now["tray"] or [""])[:1] if self.has_tray() else [])]
+            return now if now["same"] and all(p.startswith(words or places[0]) for p in places) else None
+
+        try:
+            return until("", agreed, seconds)
+        except lab.Failed as e:
+            raise lab.Failed(f"not every place says {words or 'the same'!r}: {last or e}") from None
+
+    def has_tray(self):
+        return sh(self.box, f"ls {self.folder}/tray.log", ok=False).returncode == 0
+
+    def watch(self):
+        subprocess.run(["docker", "exec", "-d", *self.person, "sh", "-c", f"exec python3 /opt/images/window.py watch > {self.folder}/looks.log 2>&1"], check=True)
+
+    def seen(self):
+        """All looks since then. The last line can be half written."""
+        lines = sh(self.box, f"cat {self.folder}/looks.log").stdout.splitlines()
+        check(len(lines) > 5, f"nobody was watching: {lines}")
+        return [json.loads(x) for x in lines[:-1]]
 
     def x(self, order, ok=True):
         return sh(self.box, f"DISPLAY=:{self.user} xdotool {order}", ok=ok, user=self.user)
@@ -409,6 +485,52 @@ def the_version_before_again(pc, line):
     check(units(pc) == WORKING, f"{units(pc)}")
     r = line.no_leak()
     return f"0 of {r['Frames']} frames leaked, both exits still there, connected again without anybody"
+
+
+SETTINGS = "/var/lib/cavevpn/agent/agent.db"
+
+
+def what_does_not_fit(pc, line):
+    """A package for another processor, and settings that a later version wrote."""
+    connected(pc, line)
+    before = lab.ask("service.status")["service"]
+    other = sh(pc.box, f"ls /opt/images/other/*.{pc.kind}", ok=False).stdout.split()
+    for file in other:
+        r = sh(pc.box, pc.install.format(file=file), ok=False, timeout=200)
+        check(r.returncode != 0, f"{file} was installed")
+    check(lab.ask("service.status")["service"] == before and units(pc) == WORKING, "the refused package changed something")
+    check(lab.seen_as() == "203.0.113.1", "the refused package ended the connection")
+
+    def format_of(version):
+        sh(pc.box, "systemctl stop cavevpn-agent")
+        old = sh(pc.box, f"""python3 -c "
+import sqlite3
+db = sqlite3.connect('file:{SETTINGS}?mode=rw', uri=True)
+print(db.execute('PRAGMA user_version').fetchone()[0])
+db.execute('PRAGMA user_version = {version}')
+db.commit()
+db.execute('PRAGMA wal_checkpoint(TRUNCATE)')" """).stdout.strip()
+        return int(old), sh(pc.box, f"sha256sum {SETTINGS}").stdout
+
+    known, written = format_of(999)
+    sh(pc.box, "systemctl start cavevpn-agent")
+    until("the service", lambda: refused("1000") is None)
+    lab.traffic()
+    now = lab.ask("core.snapshot")
+    check(now["state"] == "BLOCKED" and now["reasonCode"] == "DATABASE_DAMAGED", f"{now}")
+    try:
+        lab.ask("preferences.patch", {"onboardingDone": True})
+        check(False, "a change was accepted that cannot be saved")
+    except lab.Refused as e:
+        check("DATABASE_DAMAGED" in str(e), f"refused with {e}")
+    check(sh(pc.box, f"sha256sum {SETTINGS}").stdout == written, "the settings of the later version were changed")
+    # The version that knows them comes back, and with it everything in them.
+    check(format_of(known)[0] == 999, "the format was written over")
+    sh(pc.box, "systemctl start cavevpn-agent")
+    active_again()
+    r = line.no_leak()
+    return (f"{'a package for another processor is refused' if other else 'no package for another processor was here to try'}, with settings of a later version "
+            f"the network stays closed, nobody writes to them, and they work again afterwards. 0 of {r['Frames']} frames leaked")
 
 
 def what_the_administrator_chose_stays(pc, line):
@@ -681,21 +803,195 @@ def app_connects(pc, line):
     return f"0 of {r['Frames']} frames leaked once the app said it is connected. The tray: {' > '.join(dict.fromkeys(looks))}"
 
 
+LOOK_AROUND = "Look around without turning anything on"
+UNSURE = "I cannot confirm the current protection"
+# The words of the window for the steps of an operation.
+STEPS = {"PREFLIGHT": "Checking before the change", "PREPARING": "Preparing settings", "GUARDED": "Turning the leak block on",
+         "TUNNELING": "Opening the tunnel", "VERIFYING": "Checking the exit and DNS", "COMMITTING": "Finishing",
+         "MONITORING": "Watching", "DISCONNECTING": "Closing the tunnel"}
+
+
+def exit_answers(n, yes):
+    sh(lab.EXITS[n], "sysctl -qw net.ipv6.conf.wg0.keep_addr_on_down=1; ip link set wg0 " + ("up" if yes else "down"))
+
+
+def contradictions(looks, patience=0.5):
+    """Looks in which the window or the tray claims something else than the
+    service, although that has not changed for so long. Not to know is fine.
+    Also says how many looks had something to compare."""
+    bad, compared, since, before = [], 0, 0, None
+    for now in looks:
+        operation = now["operation"] or {}
+        about = (now["code"], now["state"], operation.get("operationId"), operation.get("stage"), operation.get("result"))
+        if about != before or not now["same"]:
+            since, before = now["at"] + now["took"], about if now["same"] else None
+            continue
+        if now["at"] - since < patience:
+            continue
+        said = now["terminal"][0].rstrip(".")
+        window = now["window"] or {}
+        compared += bool(window.get("state") and now["tray"])
+        for place, words in (("window", window.get("state")), ("tray", (now["tray"] or [None])[0])):
+            if words and not words.startswith((said, UNSURE, "Waiting for the service", "Last known")):
+                bad.append(f"the {place} says {words!r} and the service {said!r}")
+        if operation.get("result") == "pending" and (window.get("state") or "").startswith(said) and STEPS[operation["stage"]] not in window["panel"]:
+            bad.append(f"the step is {operation['stage']} and the window shows {window['panel']}")
+    return compared, bad
+
+
+def planted(looks):
+    """The comparison has to notice when one of the places lies. If this list is
+    not empty, "no contradictions" means nothing."""
+    missed = []
+    lies = {
+        "a tray that claims a connection": (lambda n: n["tray"].__setitem__(0, "External exit active"), lambda n: n["state"] in ("CHECKING", "CONNECTING")),
+        "a window that claims a connection": (lambda n: n["window"].__setitem__("state", "External exit active"), lambda n: n["code"] == 1),
+        "a window with another step": (lambda n: n["window"].__setitem__("panel", ["Finishing"]), lambda n: (n["operation"] or {}).get("result") == "pending"),
+    }
+    for name, (lie, where) in lies.items():
+        copy = json.loads(json.dumps(looks))
+        for n in copy:
+            if n["tray"] and (n["window"] or {}).get("state") and where(n):
+                lie(n)
+        if not contradictions(copy)[1]:
+            missed.append(name)
+    return missed
+
+
+def three_places_say_the_same(pc, line):
+    """Window, tray and terminal, while connecting, when active, when the exit
+    dies and without the service. And a window that dies in the middle."""
+    install(pc)
+    lab.prepare()
+    d = Desktop(pc)
+    d.press(LOOK_AROUND)
+    # Only once. After every end the app offers the exit that was used last.
+    d.press("Exit 1")
+    d.watch()
+
+    def connecting():
+        exit_answers(1, False)
+        d.press("Connect")
+        until("the attempt", lambda: lab.ask("core.snapshot")["state"] in ("CONNECTING", "CHECKING"))
+        now = d.all_say()
+        check(now["operation"]["result"] == "pending" and now["operation"]["type"] == "connect", str(now))
+        check(STEPS[now["operation"]["stage"]] in now["window"]["panel"], str(now))
+        return now["operation"]["operationId"]
+
+    def ended(operation, result, seconds):
+        return until(f"{operation} to end with {result}", lambda: lab.ask("operations.get", {"operationId": operation})["result"] == result, seconds)
+
+    try:
+        # What the tray cancels is the operation that the window shows.
+        first = connecting()
+        d.picture(f"{pc.name}-same-connecting")
+        time.sleep(8 * patience)  # the service starts over in this time
+        d.choose("Cancel")
+        ended(first, "cancelled", 10)
+        d.all_say("VPN is off")
+        # The window dies, the service finishes.
+        second = connecting()
+        check(second != first, "the same operation again")
+        d.crash()
+        exit_answers(1, True)
+        ended(second, "ok", 60)
+        d.open()
+        now = d.all_say("External exit active")
+        check(now["operation"]["operationId"] == second, str(now))
+        d.picture(f"{pc.name}-same-active")
+        # Without the service nobody claims anything.
+        line.reset(1)
+        sh(pc.box, "systemctl stop cavevpn-agent")
+        now = d.all_say(UNSURE)
+        check(now["code"] == 1 and now["state"] is None, str(now))
+        time.sleep(2 * patience)
+        sh(pc.box, "systemctl start cavevpn-agent")
+        d.all_say("External exit active", 60)
+        # The exit dies.
+        exit_answers(1, False)
+        sh(pc.box, "(for i in $(seq 1 300); do curl -s -m 1 http://198.51.100.10/ >/dev/null; sleep 0.2; done) >/dev/null 2>&1 &", user="1000")
+        until("the service to notice", lambda: lab.ask("core.snapshot")["state"] != "EXIT_ACTIVE", 90)
+        dead = d.all_say(None, 60)
+        d.picture(f"{pc.name}-same-dead")
+        time.sleep(15 * patience)
+        dead = d.all_say(None, 60)
+        exit_answers(1, True)
+        d.all_say("External exit active", 90)
+        r = line.no_leak()
+        d.press("Disconnect")
+        d.all_say("VPN is off")
+        # The window dies, and the service has to undo.
+        third = connecting()
+        d.crash()
+        ended(third, "error", 180)
+        d.open()
+        undone = d.all_say(None, 60)
+        check(undone["operation"]["operationId"] == third, str(undone))
+        d.picture(f"{pc.name}-same-undone")
+    finally:
+        exit_answers(1, True)
+    stranger = sh(pc.box, "cavevpn status --lang en", ok=False, user="1001")
+    check(stranger.returncode == 3 and stranger.stdout.startswith(UNSURE), f"{stranger.returncode}: {stranger.stdout}")
+    looks = d.seen()
+    compared, bad = contradictions(looks)
+    check(not bad, f"{len(bad)} of {compared} looks: {bad[:4]}")
+    check(not planted(looks), f"the comparison does not notice {planted(looks)}")
+    note = (f"0 contradictions in {compared} looks at all three, 0 of {r['Frames']} frames leaked. Exit dead: {dead['terminal'][0]!r} ({dead['reasonCode']}). "
+            f"Given up: {undone['terminal'][0]!r} ({undone['reasonCode']}). Somebody without access gets code 3")
+    # Nothing was connected, and nothing tries again by itself.
+    check(undone["reasonCode"] == undone["operation"].get("reasonCode", "NO_HANDSHAKE") == "NO_HANDSHAKE", f"only the reason after giving up is wrong. The rest: {note}")
+    return note
+
+
+def without_a_tray(pc, line):
+    """A session with nothing but windows: close, open again, and only one service."""
+    install(pc)
+    lab.prepare()
+    d = Desktop(pc, bare=True)
+    d.press(LOOK_AROUND)
+    d.press("Exit 1")
+    d.press("Connect")
+    before = d.all_say("External exit active", 40)
+    service = "systemctl show cavevpn-agent -p MainPID -p NRestarts; pgrep -x cavevpn-agent"
+    one = sh(pc.box, service).stdout
+    line.reset(1)
+    d.close()
+    # It says once that the connection stays.
+    d.press("OK")
+    until("the app to be gone", lambda: not d.runs(), 10)
+    lab.traffic()
+    check(lab.seen_as() == "203.0.113.1", "closing the window ended the connection")
+    d.open()
+    after = d.all_say("External exit active")
+    check(after["operation"]["operationId"] == before["operation"]["operationId"], f"{before} {after}")
+    app = d.runs()
+    d.open()
+    time.sleep(2)
+    check(d.runs() == app and len(app) == 1, f"{app} became {d.runs()}")
+    check(sh(pc.box, service).stdout == one and one.count("\n") == 3, f"{one} became {sh(pc.box, service).stdout}")
+    r = line.no_leak()
+    d.press("Disconnect")
+    d.all_say("VPN is off")
+    open_network(pc)
+    return f"closed and opened again with 0 of {r['Frames']} frames leaked, the same connection, one app and one service"
+
+
 # Where the window has them, counted from its corner. The pictures show it.
 SKIP_THE_GUIDE, FIRST_EXIT, CONNECT = (559, 758), (180, 248), (1128, 665)
 
 SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the_workshop, upgrade_while_connected,
-             upgrade_that_was_cut_off, the_version_before_again, what_the_administrator_chose_stays,
+             upgrade_that_was_cut_off, the_version_before_again, what_does_not_fit, what_the_administrator_chose_stays,
              restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
              removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
-             own_resolver, unbound_of_ubuntu, somebody_without_access, app_connects]
+             own_resolver, unbound_of_ubuntu, somebody_without_access, app_connects, three_places_say_the_same, without_a_tray]
 # With a kernel of its own. The rest says nothing new there, or needs a screen.
 ON_THE_COMPUTER = {honest_computer, first_installation, own_resolver, unbound_of_ubuntu, removed_while_connected, back_after_a_removal, nothing_stays_when_asked}
 
 
-def test(only, systems):
+def test(only, systems, record=None):
     bad = 0
     for pc in systems:
+        good, before = 0, bad
         for scenario in SCENARIOS:
             name = f"{pc.name}: {scenario.__name__.replace('_', ' ')}"
             if only not in name or (scenario not in ON_THE_COMPUTER if pc is Computer else scenario is unbound_of_ubuntu):
@@ -703,10 +999,14 @@ def test(only, systems):
             began = time.monotonic()
             try:
                 note = scenario(pc, fresh(pc, bare=scenario is first_installation))
+                good += 1
                 print(f"ok    {name} ({time.monotonic() - began:.0f} s): {note}", flush=True)
             except (lab.Failed, subprocess.SubprocessError, KeyError, IndexError, StopIteration) as e:
                 bad += 1
                 print(f"FAIL  {name}: {type(e).__name__} {e}", flush=True)
+        if record and not only:  # a part of the scenarios is no trial of the package
+            digest = sh(pc.box, f"sha256sum {file_of(pc, '0.1.0')}").stdout.split()[0]
+            release_check.record(record, digest, "ubuntu" if pc is Computer else pc.name, "lab", good, bad - before)
     print(f"{bad} failed")
     return bad
 
@@ -717,6 +1017,7 @@ def main():
     actions.add_parser("up").add_argument("packages", type=Path)
     run = actions.add_parser("test")
     run.add_argument("-k", default="")
+    run.add_argument("--record", type=Path, help="adds the result to a file for tools/release_check.py")
     run.add_argument("system", nargs="?", choices=[s.name for s in SYSTEMS])
     actions.add_parser("down")
     options = parser.parse_args()
@@ -725,7 +1026,8 @@ def main():
     elif options.action == "down":
         down()
     else:
-        sys.exit(1 if test(options.k, [s for s in SYSTEMS if options.system in (None, s.name)]) else 0)
+        record = options.record and options.record.resolve()
+        sys.exit(1 if test(options.k, [s for s in SYSTEMS if options.system in (None, s.name)], record) else 0)
 
 
 if __name__ == "__main__":

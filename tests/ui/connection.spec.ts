@@ -19,6 +19,28 @@ test("the same press works with the keyboard alone", async ({ cave }) => {
   expect(await cave.commands()).toEqual(["connection.connect"]);
 });
 
+test("a connection that opens says where it goes, in the panel and on the map, and looks dashed until it is there", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  const legend = cave.page.getByLabel("Legend");
+  await expect(legend).toHaveCount(0);
+  await cave.main.click();
+  await expect(cave.page.getByTestId("stage")).toBeVisible();
+  await expect(cave.panel).toContainText("To: Φρανκφούρτη 1");
+  await expect(legend).toContainText("Preview");
+  await expect(legend).not.toContainText("Active route");
+  await expect(cave.page.locator('[data-tone="ok"][data-testid="fact-exit"]')).toHaveCount(0);
+  await cave.advance(20_000);
+  await expect(cave.status).toContainText("External exit active");
+  await expect(cave.panel).not.toContainText("To:");
+  await expect(legend).toContainText("Active route");
+  await expect(legend).not.toContainText("Preview");
+  // A disconnect goes nowhere.
+  await cave.main.click();
+  await expect(cave.page.getByTestId("stage")).toBeVisible();
+  await expect(cave.panel).not.toContainText("To:");
+  await expect(legend).toHaveCount(0);
+});
+
 test("a pause has a length, says what it opens, and never reads as protected", async ({ cave }) => {
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
   await cave.panel.getByRole("button", { name: "Pause" }).click();
@@ -70,6 +92,31 @@ test("blocked traffic offers a retry and recovery, and never opens the network b
   expect(await cave.commands()).toEqual([]);
 });
 
+test("a block says that it ends by itself only when it does", async ({ cave }) => {
+  const promise = { en: "It goes on by itself when the exit answers.", el: "Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος." };
+  const block = (reasonCode: string) => cave.page.evaluate((code) => window.caveDemo!.agent.push({ state: "BLOCKED", activeExitId: null, requestedExitId: "exit-fra", reasonCode: code }), reasonCode);
+  await cave.page.setViewportSize({ width: 880, height: 632 });
+  for (const lang of ["en", "el"] as const) {
+    await cave.open({ scene: "EXIT_ACTIVE", lang });
+    for (const code of ["NO_HANDSHAKE", "TIMEOUT"]) {
+      await block(code);
+      await expect(cave.panel.getByRole("alert"), code).toContainText(promise[lang]);
+      // Its text leaves the tools of the map free, also in the smallest window.
+      for (const tool of await cave.page.locator(".map__tools button").all()) await tool.click({ trial: true });
+    }
+    await block("NO_SAFE_EXIT");
+    await expect(cave.panel).not.toContainText(promise[lang]);
+    // The exit answers again. Nobody pressed anything.
+    await cave.show("EXIT_ACTIVE");
+    await expect(cave.panel.getByRole("alert")).toHaveCount(0);
+    expect(await cave.commands()).toEqual([]);
+    // Off is off. There nothing happens by itself, also after an attempt without an answer.
+    await cave.show("silent");
+    await expect(cave.panel).toContainText("sudo cavectl exit confirm");
+    await expect(cave.panel).not.toContainText(promise[lang]);
+  }
+});
+
 test("a server that never answered names the missing confirmation first", async ({ cave }) => {
   await cave.open({ scene: "silent", lang: "en" });
   await expect(cave.panel).toContainText("sudo cavectl exit confirm");
@@ -82,6 +129,105 @@ test("the menu bar action does the main action, and opens the window when a choi
   await expect.poll(() => cave.commands()).toEqual(["connection.connect"]);
   const tray = await cave.page.evaluate(() => window.caveDemo!.agent.tray.at(-1));
   expect(JSON.stringify(tray)).toContain("Ακύρωση");
+});
+
+test.describe("the exit that was used last", () => {
+  type Cave = import("../../apps/desktop/e2e/harness").Cave;
+  const tray = (cave: Cave) => cave.page.evaluate(() => window.caveDemo!.agent.tray.at(-1) as { action: string });
+  const connect = (exitId: string) => ({ command: "connection.connect", payload: { profileId: "prof-exit", exitId } });
+
+  /** Several exits, none of them ranked, and a profile that prefers none. Nobody can know which one it should be. */
+  async function open(cave: Cave): Promise<void> {
+    await cave.open({ scene: "OFF", lang: "en" });
+    await cave.page.evaluate(() =>
+      window.caveDemo!.agent.elsewhere({
+        exits: (all) => all.map((e) => ({ ...e, rank: null })),
+        profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, preferredExitId: null } : p)),
+      }),
+    );
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Εξωτερική έξοδος/ }).click();
+    await expect(cave.main).toHaveText("Choose exit");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Choose exit");
+  }
+
+  test("is the choice again after a disconnect, in the window and in the tray", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.main).toHaveText("Disconnect");
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.status).toContainText("VPN is off");
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Connect");
+    await cave.page.evaluate(() => window.caveDemo!.agent.pressTray());
+    await expect.poll(() => cave.sent()).toEqual([connect("exit-sto"), { command: "connection.disconnect", payload: {} }, connect("exit-sto")]);
+    // It is a history, so it is kept nowhere.
+    await cave.advance(10_000);
+    expect(await cave.page.evaluate(() => Object.keys(localStorage).filter((key) => /last|exit/i.test(key)))).toEqual([]);
+  });
+
+  test("is the choice again after a cancelled attempt, until the person picks another one", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await expect(cave.main).toHaveText("Cancel");
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    await cave.pick("Άμστερνταμ");
+    await expect(cave.panel).toContainText("Selected exitΆμστερνταμ");
+    await cave.main.click();
+    expect((await cave.sent()).filter((one) => one.command === "connection.connect")).toEqual([connect("exit-sto"), connect("exit-ams")]);
+  });
+
+  test("is no choice any more when it was removed meanwhile", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.main).toHaveText("Connect");
+    await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: (all) => all.filter((e) => e.exitId !== "exit-sto") }));
+    await expect(cave.main).toHaveText("Choose exit");
+    await expect(cave.panel).not.toContainText("Στοκχόλμη");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Choose exit");
+  });
+
+  test("is no choice for a profile that does not allow it, and comes back with one that does", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    const allow = (ids: string[]) => cave.page.evaluate((allowedExitIds) => window.caveDemo!.agent.elsewhere({ profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, allowedExitIds } : p)) }), ids);
+    await allow(["exit-fra", "exit-ams"]);
+    await expect(cave.main).toHaveText("Choose exit");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Choose exit");
+    await allow(["exit-fra", "exit-sto"]);
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    // Another profile with a gateway of its own cannot use a server.
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Σπίτι/ }).click();
+    await expect(cave.panel).toContainText("Πύλη σπιτιού");
+    expect(await cave.commands()).toEqual(["connection.connect", "connection.cancel"]);
+  });
+
+  test("gives way to a preferred exit that is set afterwards", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, preferredExitId: "exit-ams" } : p)) }));
+    await expect(cave.panel).toContainText("Preferred exitΆμστερνταμ");
+  });
 });
 
 test.describe("the public address", () => {
@@ -159,3 +305,97 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
     }
   });
 }
+
+test.describe("window, tray and details speak about the same action", () => {
+  type Cave = import("../../apps/desktop/e2e/harness").Cave;
+  /** Everything on the screen and in the tray that says what is going on, read at one moment. */
+  const seen = (cave: Cave) =>
+    cave.page.evaluate(async () => {
+      const { agent } = window.caveDemo!;
+      const { state, operation } = await agent.call("core.snapshot", {});
+      const text = (selector: string): string | null => document.querySelector(selector)?.textContent ?? null;
+      const tray = agent.tray.at(-1) as { state: string; action: string; exit: string | null };
+      const id = operation?.operationId ?? null;
+      const of = (selector: string): boolean => document.querySelector(selector)?.getAttribute("data-operation") === id;
+      return {
+        state,
+        step: text('[data-testid="operation-stage"]'),
+        progress: text('[data-testid="stage"]'),
+        // The same words and the same ID, or not.
+        same: {
+          title: text('[data-testid="status"]')!.includes(tray.state),
+          action: text('[data-testid="main-action"]') === tray.action,
+          panel: of('[data-testid="panel"]'),
+          details: of(".details [data-operation]") && (text(".details [data-operation]") ?? "").includes(id!),
+        },
+        tray: { state: tray.state, action: tray.action, exit: tray.exit },
+        id,
+      };
+    });
+  const same = { title: true, action: true, panel: true, details: true };
+
+  async function start(cave: Cave, scene: "OFF" | "EXIT_ACTIVE"): Promise<void> {
+    await cave.page.setViewportSize({ width: 1440, height: 900 });
+    await cave.open({ scene, lang: "en" });
+    await cave.page.getByRole("button", { name: "Details" }).click();
+    await expect(cave.page.locator(".details h3").first()).toBeVisible();
+  }
+
+  test("at every step of a connection", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    const steps = [
+      ["CONNECTING", "Checking before the change", "Creating a secure connection"],
+      ["CONNECTING", "Turning the leak block on", "Creating a secure connection"],
+      ["CONNECTING", "Opening the tunnel", "Creating a secure connection"],
+      ["CHECKING", "Checking the exit and DNS", "Checking the exit and DNS"],
+    ] as const;
+    const ids = new Set<string | null>();
+    for (const [state, step, title] of steps) {
+      await expect.poll(() => seen(cave), step).toMatchObject({ state, step, progress: step, same, tray: { state: title, action: "Cancel", exit: null } });
+      ids.add((await seen(cave)).id);
+      await cave.advance(350);
+    }
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "EXIT_ACTIVE", step: "Done", progress: null, same, tray: { state: "External exit active", action: "Disconnect", exit: "Φρανκφούρτη 1" } });
+    ids.add((await seen(cave)).id);
+    expect(ids.size).toBe(1);
+  });
+
+  test("while an attempt is cancelled, and when a change goes back to the connection before it", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    await cave.advance(700);
+    const { id } = await seen(cave);
+    await cave.main.click();
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "DISCONNECTING", step: "Cancelled", progress: null, same, tray: { state: "Disconnecting and checking settings", exit: null } });
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "OFF", step: "Cancelled", same, tray: { state: "VPN is off", action: "Connect", exit: null } });
+
+    await start(cave, "EXIT_ACTIVE");
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "CONNECTING", same, tray: { action: "Cancel", exit: null } });
+    const change = (await seen(cave)).id;
+    await cave.main.click();
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ id: change, state: "EXIT_ACTIVE", step: "Cancelled", same, tray: { state: "External exit active", action: "Disconnect", exit: "Φρανκφούρτη 1" } });
+  });
+
+  test("when the connection is lost, blocked and tried again", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    await cave.advance(2000);
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "EXIT_ACTIVE", same });
+    const { id } = await seen(cave);
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      agent.push({ state: "BLOCKED", activeExitId: null, reasonCode: "TUNNEL_LOST" });
+    });
+    // The action that led here is over. The block is a state and no new action, so nobody invents one.
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "BLOCKED", step: "Done", progress: null, same, tray: { state: "Internet is cut for protection", action: "Try again", exit: null } });
+    await cave.main.click();
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "CONNECTING", step: "Checking before the change", progress: "Checking before the change", same, tray: { action: "Cancel" } });
+    expect((await seen(cave)).id).not.toBe(id);
+  });
+});

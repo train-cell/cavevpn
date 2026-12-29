@@ -87,7 +87,7 @@ func (t *Tx) Export(gatewayKey string) (Backup, error) {
 
 // envelope carries a hash, so a damaged file is noticed before anything
 // changes. It is no signature: whoever can edit the file can edit the hash.
-// That is why Unknown exists.
+// That is why Doubts exists.
 type envelope struct {
 	SHA256 string          `json:"sha256"`
 	Backup json.RawMessage `json:"backup"`
@@ -136,11 +136,18 @@ func Strict(raw []byte, into any) error {
 	return nil
 }
 
-// Unknown lists the devices of a backup that would get in and whose key no
-// device of this gateway has now. After the loss of the database that is all of
-// them. Otherwise one of them may belong to somebody who could write to the
-// file, so the owner has to know each one.
-func (t *Tx) Unknown(b Backup) ([]BackupDevice, error) {
+// Doubt is a device of a backup that only the owner can judge.
+type Doubt struct {
+	Device BackupDevice
+	Now    *Device // the device that has this key now, nil when none has
+}
+
+// Doubts lists the devices of a backup that would get in and that this gateway
+// does not have now in the same way. After the loss of the database that is all
+// of them. Otherwise somebody who could write to the file may have added a
+// device of their own, or given a key they have the name and the group of
+// another device. The owner has to know each one.
+func (t *Tx) Doubts(b Backup) ([]Doubt, error) {
 	now, err := t.Devices()
 	if err != nil {
 		return nil, err
@@ -149,24 +156,36 @@ func (t *Tx) Unknown(b Backup) ([]BackupDevice, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []BackupDevice{}
+	out := []Doubt{}
 	for _, d := range b.Devices {
-		if !holds(now, d.PublicKey) && !slices.Contains(retired, d.PublicKey) && !slices.Contains(b.RetiredKeys, d.PublicKey) {
-			out = append(out, d)
+		if slices.Contains(retired, d.PublicKey) || slices.Contains(b.RetiredKeys, d.PublicKey) {
+			continue
+		}
+		if has := holder(now, d.PublicKey); !d.same(has) {
+			out = append(out, Doubt{d, has})
 		}
 	}
 	return out, nil
 }
 
-// holds reports whether a confirmed device has this key.
-func holds(list []Device, key string) bool {
-	return slices.ContainsFunc(list, func(d Device) bool { return d.Status == Active && d.PublicKey == key })
+// holder is the confirmed device that has this key, or nil.
+func holder(list []Device, key string) *Device {
+	i := slices.IndexFunc(list, func(d Device) bool { return d.Status == Active && d.PublicKey == key })
+	if i < 0 {
+		return nil
+	}
+	return &list[i]
+}
+
+// same reports whether the backup says nothing new about the holder of its key.
+func (d BackupDevice) same(now *Device) bool {
+	return now != nil && now.ID == d.ID && now.Name == d.Name && now.GroupID == d.GroupID && now.AddressIndex == d.AddressIndex
 }
 
 // Import replaces devices, groups and names with the ones of a backup. Keys
 // that were retired here or there stay retired. On another machine the gateway
 // has another key, so its devices have to be confirmed again: they come back
-// as expired lines the owner can invite from. So does an unknown device whose
+// as expired lines the owner can invite from. So does a device of Doubts whose
 // ID is not in admit. The answer is how many came back that way.
 //
 // The policy is not switched here. It goes through a change like any other.
@@ -221,7 +240,7 @@ func (t *Tx) Import(b Backup, sameGateway bool, admit []string) (expired int, er
 	}
 	for _, d := range b.Devices {
 		status, key, ended := Active, any(d.PublicKey), any(nil)
-		if !sameGateway || slices.Contains(retired, d.PublicKey) || !holds(now, d.PublicKey) && !slices.Contains(admit, d.ID) {
+		if !sameGateway || slices.Contains(retired, d.PublicKey) || !d.same(holder(now, d.PublicKey)) && !slices.Contains(admit, d.ID) {
 			status, key, ended = Expired, nil, t.now.UnixMilli()
 			expired++
 		}

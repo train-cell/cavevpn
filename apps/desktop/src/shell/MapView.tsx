@@ -51,8 +51,11 @@ export function MapView(): ReactElement {
   const exits = useAgent((s) => s.exits.data) ?? EMPTY;
   const activeId = useAgent((s) => (isConfirmed(s) && (s.snapshot.state === "EXIT_ACTIVE" || s.snapshot.state === "DEGRADED") ? s.snapshot.activeExitId : null));
   const homeId = useAgent((s) => s.service.data?.preferences.homeLocationId ?? null);
-  const { exitId, placeId, focus, mode } = useUi((s) => ({ exitId: s.exitId, placeId: s.placeId, focus: s.focus, mode: s.mapMode }));
-  const chosenId = usePanel().chosen?.exitId ?? null;
+  const { picked, placeId, focus, mode } = useUi((s) => ({ picked: s.exitId, placeId: s.placeId, focus: s.focus, mode: s.mapMode }));
+  const { chosen, kind, target } = usePanel();
+  const chosenId = chosen?.exitId ?? null;
+  // While a connection opens, the map marks where it goes. The line stays dashed until it is confirmed.
+  const exitId = picked ?? (kind === "moving" || kind === "permission" ? (target?.exitId ?? null) : null);
 
   // Pins and names need the cities, but the first picture does not wait for them.
   useEffect(() => {
@@ -96,8 +99,8 @@ export function MapView(): ReactElement {
       const country = geoIndex.countryOf(exit.locationId);
       if (country) paint.set(country.code, LAND.exit);
     }
-    const chosen = geoIndex.countryOf(exits.find((e) => e.exitId === (exitId ?? activeId))?.locationId ?? placeId);
-    if (chosen) paint.set(chosen.code, LAND.selected);
+    const country = geoIndex.countryOf(exits.find((e) => e.exitId === (exitId ?? activeId))?.locationId ?? placeId);
+    if (country) paint.set(country.code, LAND.selected);
     return paint;
   }, [exits, exitId, activeId, placeId, cities]);
 
@@ -110,6 +113,15 @@ export function MapView(): ReactElement {
   useEffect(() => {
     if (middle && engine.current && !engine.current.touched) engine.current.centre(middle);
   }, [middle]);
+
+  // A connection that has just been confirmed is shown from end to end.
+  const connected = useRef(activeId);
+  useEffect(() => {
+    if (activeId === connected.current) return;
+    connected.current = activeId;
+    const route = scene.routes.find((r) => r.kind === "active");
+    if (route) engine.current?.reveal(route.from, route.to);
+  }, [activeId, scene]);
 
   const seen = useRef(focus?.seq ?? 0);
   useEffect(() => {

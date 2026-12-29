@@ -1,31 +1,32 @@
-import type { Lang } from "@cavevpn/ui";
+import { localTimes, type Lang } from "@cavevpn/ui";
 
-const cache = new Map<string, Intl.DateTimeFormat | Intl.NumberFormat>();
-function dates(lang: Lang, key: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const id = `${lang}${key}`;
-  let format = cache.get(id) as Intl.DateTimeFormat | undefined;
-  if (!format) cache.set(id, (format = new Intl.DateTimeFormat(lang === "el" ? "el-GR" : "en-GB", options)));
-  return format;
-}
+const cache = new Map<string, Intl.NumberFormat>();
 function numbers(lang: Lang, digits: number): Intl.NumberFormat {
-  const id = `${lang}n${digits}`;
-  let format = cache.get(id) as Intl.NumberFormat | undefined;
+  const id = `${lang}${digits}`;
+  let format = cache.get(id);
   if (!format) cache.set(id, (format = new Intl.NumberFormat(lang === "el" ? "el-GR" : "en-GB", { maximumFractionDigits: digits })));
   return format;
 }
 
 export const formatNumber = (value: number, lang: Lang, digits = 0): string => numbers(lang, digits).format(value);
 
+const CLOCK = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
+const DAY = { day: "numeric", month: "short", year: "numeric" } as const;
+function times(options: Parameters<typeof localTimes>[1]): (at: string | number, lang: Lang) => string {
+  const [el, en] = [localTimes("el-GR", options), localTimes("en-GB", options)];
+  return (at, lang) => (lang === "el" ? el : en)(at);
+}
+
 /** 14:05 */
-export const formatTime = (at: string | number, lang: Lang): string => dates(lang, "t", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
+export const formatTime = times(CLOCK);
 /** 14:05:09 */
-export const formatClock = (at: string | number, lang: Lang): string => dates(lang, "c", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date(at));
+export const formatClock = times({ ...CLOCK, second: "2-digit" });
 /** 29 Dec 2026, 14:05 */
-export const formatDateTime = (at: string | number, lang: Lang): string => dates(lang, "dt", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
-export const formatDate = (at: string | number, lang: Lang): string => dates(lang, "d", { day: "numeric", month: "short", year: "numeric" }).format(new Date(at));
+export const formatDateTime = times({ ...DAY, ...CLOCK });
+export const formatDate = times(DAY);
 
 /** The day is added when it is not today, so an expiry is never ambiguous. */
-export function formatMoment(at: string, now: number, lang: Lang): string {
+export function formatMoment(at: string | number, now: number, lang: Lang): string {
   const same = new Date(at).toDateString() === new Date(now).toDateString();
   return same ? formatTime(at, lang) : formatDateTime(at, lang);
 }

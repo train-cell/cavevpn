@@ -38,10 +38,11 @@ def prepare() -> None:
     sh("ldns-keygen -a ECDSAP256SHA256 . > zsk && ldns-keygen -a ECDSAP256SHA256 -k . > ksk")
     sh("ldns-signzone -f root.signed root.zone $(cat zsk) $(cat ksk) && cat $(cat ksk).key > root.key")
     sh("sed 's/web.example.\\t60\\tIN\\tA\\t.*/web.example.\\t60\\tIN\\tA\\t198.51.100.99/' root.signed > root.forged")
+    sh("sed '/\\tIN\\tSOA\\t/s/ 1 3600 / 2 3600 /' root.signed > root.false && ! cmp -s root.signed root.false")
 
 
 def resolver(kind: str) -> None:
-    zone, name = "root.forged" if kind == "forged" else "root.signed", "wrong.lab.example" if kind == "wrong-name" else "dns.lab.example"
+    zone, name = {"forged": "root.forged", "false-root": "root.false"}.get(kind, "root.signed"), "wrong.lab.example" if kind == "wrong-name" else "dns.lab.example"
     (LAB / "dns.conf").write_text(f"""server:
   directory: "/lab"
   username: ""
@@ -65,6 +66,39 @@ auth-zone:
   for-upstream: no
 """)
     subprocess.run(["sh", "-c", "[ -f /lab/dns.pid ] && kill $(cat /lab/dns.pid); sleep 0.3; unbound -c /lab/dns.conf"], check=True)
+
+
+def quad9() -> None:
+    """The provider of the desktop's own filters, with the addresses and the
+    name it has in the world, here inside the lab."""
+    addresses = ("9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9")
+    for a in addresses:
+        sh(f"ip addr replace {a}/{128 if ':' in a else 32} dev core0" + (" nodad" if ":" in a else ""))
+    sh("openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/CN=dns.quad9.net' -keyout quad9.key -out quad9.csr 2>/dev/null")
+    sh("printf 'subjectAltName=DNS:dns.quad9.net' > ext && openssl x509 -req -in quad9.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile ext -out quad9.pem 2>/dev/null")
+    listen = "".join(f"  interface: {a}@853\n" for a in addresses)
+    (LAB / "quad9.conf").write_text(f"""server:
+  directory: "/lab"
+  username: ""
+  chroot: ""
+  pidfile: "/lab/quad9.pid"
+  use-syslog: no
+{listen}  access-control: 0.0.0.0/0 allow
+  access-control: ::/0 allow
+  tls-service-key: "/lab/quad9.key"
+  tls-service-pem: "/lab/quad9.pem"
+  tls-port: 853
+  module-config: "iterator"
+  local-zone: "example." nodefault
+remote-control:
+  control-enable: no
+auth-zone:
+  name: "."
+  zonefile: "/lab/root.signed"
+  for-downstream: yes
+  for-upstream: no
+""")
+    sh("unbound -c /lab/quad9.conf")
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -146,5 +180,7 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) > 2 and sys.argv[1] == "resolver":
         resolver(sys.argv[2])
+    elif sys.argv[1:] == ["quad9"]:
+        quad9()
     else:
         main()

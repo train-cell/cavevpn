@@ -1,5 +1,6 @@
 import type { Operation, Snapshot } from "@cavevpn/contracts";
 import { STATE_LABELS, reasonText, type Lang } from "@cavevpn/ui";
+import { endOf } from "../lib/clock";
 import { formatTime } from "../lib/format";
 import { say, texts } from "../lib/text";
 import { isConfirmed, type AgentState } from "./agent";
@@ -85,7 +86,7 @@ export function statusOf(state: Pick<AgentState, "link" | "snapshot">, now: numb
   }
   const { snapshot } = state;
   const list = (checks: readonly CheckName[]): string => checks.map((c) => t(c)).join(", ");
-  const title = STATE_LABELS[lang][snapshot.state].replace("{time}", snapshot.pausedUntil ? formatTime(snapshot.pausedUntil, lang) : "…");
+  const title = STATE_LABELS[lang][snapshot.state].replace("{time}", snapshot.pausedUntil ? formatTime(endOf(snapshot.pausedUntil), lang) : "…");
   const reason = snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang) : null;
   const status: Status = { tone: TONES[snapshot.state], title, detail: reason ? `${reason.title}.` : null, confirmed: true };
   const missing = missingChecks(snapshot);

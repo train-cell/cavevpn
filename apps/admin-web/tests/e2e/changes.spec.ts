@@ -71,6 +71,22 @@ test("without an answer the gateway goes back by itself and the group waits for 
   await expect(owner.getByText("The group “Home” is waiting for you")).toHaveCount(0);
 });
 
+test("a silent name service is told and closes nothing", async ({ owner, gateway }) => {
+  await away(owner, gateway);
+  await move(owner, "Away");
+  await apply(owner);
+  await owner.getByRole("button", { name: "Keep the change" }).click();
+  await expect(owner.getByText("The change is in force.")).toBeVisible();
+  await gateway.ask({ do: "provider-silent", on: true });
+  await owner.getByRole("link", { name: "Overview" }).click();
+  const line = owner.getByRole("listitem").filter({ hasText: "The name service does not answer." });
+  await expect(line.first()).toBeVisible({ timeout: 35_000 });
+  await expect(line.first().getByText("Open", { exact: true })).toBeVisible();
+  await expect(owner.getByRole("heading", { name: "Something needs attention" })).toBeVisible();
+  await gateway.ask({ do: "provider-silent", on: false });
+  await expect(line).toHaveCount(0, { timeout: 35_000 });
+});
+
 test("a lost exit closes the line and says what is missing", async ({ owner, gateway }) => {
   await away(owner, gateway);
   await move(owner, "Away");

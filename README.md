@@ -1,89 +1,145 @@
+<div align="center">
+
+<img src="packages/ui/src/brand/app-icon.svg" width="104" alt="">
+
 # Cave VPN
 
-A self-hosted WireGuard VPN with local DNS filtering, a desktop app and an offline globe. You bring the exits: your home gateway, your own server, or a WireGuard profile from a provider you trust.
+**Your own WireGuard VPN. No account, no central server, and a window that shows only what it has checked.**
 
-![The main window with the globe, the places and the checks of the connection, in the demo](docs/images/window.png)
+[![CI](https://github.com/train-cell/cavevpn/actions/workflows/ci.yml/badge.svg)](https://github.com/train-cell/cavevpn/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-2A6480)](LICENSE)
+[![Status: in development](https://img.shields.io/badge/status-in_development-B26A00)](#status)
+[![Linux, macOS, Windows](https://img.shields.io/badge/systems-Linux_%7C_macOS_%7C_Windows-18405C)](#status)
+[![Pull requests welcome](https://img.shields.io/badge/pull_requests-welcome-1F7A5C)](#join-in)
 
-<details>
-<summary>Another page, in light colours</summary>
+**English** · [Ελληνικά](README.el.md)
 
-![The page for DNS filters, in the demo](docs/images/filters.png)
+<img src="docs/images/connect.webp" width="920" alt="Choosing Tokyo on the globe and connecting: the map steps back and the route rises from Athens to Tokyo. The purple line says that it is a simulation.">
 
-</details>
-
-**Start here:** [English](docs/en/quickstart.md) · [Ελληνικά](docs/el/quickstart.md)
-
-| Guide | |
-|---|---|
-| DNS and local filters | [English](docs/en/dns.md) · [Ελληνικά](docs/el/dns.md) |
-| Your own exit server | [English](docs/en/exit.md) · [Ελληνικά](docs/el/exit.md) |
-| A gateway at home | [English](docs/en/gateway.md) · [Ελληνικά](docs/el/gateway.md) |
-| Check it yourself | [English](docs/en/verify.md) · [Ελληνικά](docs/el/verify.md) |
+</div>
 
 > [!WARNING]
-> **Cave VPN is under active development and does not protect you yet.** There is no release. Do not rely on it for privacy or safety until the support table below says a platform is verified.
+> **Cave VPN does not protect you yet.** There is no release. Do not rely on it for privacy or safety until the [status](#status) below says that your system is verified.
 
-## What it is
+## Why
 
-- **Yours.** No account, no central server, no telemetry. Every installation creates its own keys.
-- **Honest about its state.** The app shows "protected" only after it has checked the tunnel, DNS and firewall. A declared country is never presented as proof of where a server is.
-- **Fail-closed.** In strict mode, traffic is blocked before the tunnel starts and stays blocked if it drops.
+With most VPN services you trust one company with everything you do online. With plain WireGuard you trust nobody else, but you are alone with text files, DNS leaks and firewall rules.
 
-It is not a commercial VPN network, an anonymity network or a censorship-circumvention tool.
+Cave VPN is for the place between. You bring the exit: a small server that you rent, your home network, or a WireGuard file from a provider you trust. The app does the difficult part and shows you what it did.
 
-## Status
+## What you get
 
-| Target | Status |
+| | |
 |---|---|
-| Linux (desktop, gateway, exit) | In development, tested in the container lab |
-| macOS arm64 | In development, not verified on a real machine |
-| Windows 11 x64 | In development, not verified on a real machine |
+| **One button** | Connect, disconnect or pause. The map and the list offer the same places, in English and Greek. |
+| **A block that holds** | In strict mode nothing leaves before the tunnel is up, when it drops, after a crash or while the computer starts. |
+| **Proof instead of promises** | Tunnel, DNS, IPv6, address and block are checked one by one. A check that runs out stops being green by itself. |
+| **Filters on your computer** | Ads, trackers, phishing and malware are stopped by name, also without a VPN. "Why blocked?" names the list and the rule. |
+| **A gateway at home, if you want one** | Groups for family, guests and TV, each with its own rules. A device joins with a key that never leaves it. |
+| **A way back** | Every change of protection shows its effect first and is undone if you do not confirm it. `cavevpn recover` works without the app and without the Internet. |
+| **Nothing is sent to us** | There is no address it could go to. Measurements stay on your computer, and the history is off until you turn it on. |
 
-## How it fits together
+<table>
+<tr>
+<td width="33%"><img src="docs/images/window.webp" alt="The main window with an active connection"></td>
+<td width="33%"><img src="docs/images/filters.webp" alt="The page for DNS filters in light colors"></td>
+<td width="33%"><img src="docs/images/metrics.webp" alt="The page with measurements"></td>
+</tr>
+</table>
 
-| Part | Stack | Role |
-|---|---|---|
-| `apps/desktop` | Tauri 2, React, Rust | The app window. Has no network privileges. |
-| `cmd/cavevpn-agent` | Go | Privileged service that owns the tunnel, DNS and firewall. |
-| `cmd/gatewayd`, `cmd/net-helper`, `cmd/cavectl` | Go | Optional home gateway and personal exit server on Linux. |
-| `apps/admin-web` | React | Gateway administration, on loopback only. |
-| `packages/contracts` | JSON Schema | Messages shared by every part. |
+## Look at it in two minutes
 
-What each feature does, where it was proven and where not yet is in the [feature matrix](docs/feature-matrix.md) ([Ελληνικά](docs/el/feature-matrix.md)).
-
-See [the architecture record](docs/adr/0001-architecture.md) for trust boundaries and the threat model.
-
-## Look at it without risk
+You need [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) and Python 3.9 or later. This opens the finished app with made-up data, and nothing on your computer changes:
 
 ```bash
 pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-This opens the finished app with made-up data. It says so on every page, and nothing on your computer changes.
+With [Rust](https://rustup.rs) you can also make a program with an icon of it:
 
-## Build and test
+```bash
+python3 tools/task.py demo-app
+```
 
-You need Go, Rust, Node.js 22+, pnpm and Python 3.9+. The network lab also needs Docker.
+To install the real one, read the quick start in [English](docs/en/quickstart.md) or [Greek](docs/el/quickstart.md).
+
+## Is it for you?
+
+| | A VPN service | Cave VPN |
+|---|---|---|
+| Who runs the exit | A company | You, or a provider you choose |
+| Account and subscription | Usually | None. A rented server or a provider may cost money. |
+| Countries | Many, ready to use | Only where you have an exit |
+| Who shares your address | Many customers | Often nobody, so it hides you less in a crowd |
+| Who sees where you go | The service | Whoever runs your exit |
+| What the app does | Often closed source | All of it is in this repository, with its tests |
+| Checked by outsiders | Some services are | Not yet |
+| Phones | Yes | Only as devices of a home gateway, with the WireGuard app |
+
+It is not an anonymity network, not a tool against censorship, and it does not get around the rules of streaming services.
+
+## Status
+
+| System | State |
+|---|---|
+| Linux on ARM | Real tunnels, firewall, DNS and packages are tested in a lab of containers |
+| Linux on Intel and AMD | Packages are built, a connection has not been tested |
+| macOS on Apple silicon | The window runs. The service has never run on a real Mac |
+| Windows 11 | The service is built and has never run on a real computer |
+
+The [feature matrix](docs/feature-matrix.md) names, for each feature, the test that proves it and the system it ran on.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph computer [Your computer]
+    window["Window<br/>no network rights"] -->|local socket| service["Service<br/>tunnel, DNS, firewall"]
+    service --> filters["Filters<br/>Unbound"]
+  end
+  service ==>|WireGuard| exit["Your exit"] --> internet((Internet))
+  service -.->|"optional: WireGuard"| gateway["Gateway at home"] -.->|WireGuard| exit
+```
+
+The window can only ask. The service decides, writes every step down before it takes it, and reports what it has checked.
+
+| Part | Made with | What it does |
+|---|---|---|
+| `apps/desktop` | Tauri 2, Rust, React, Three.js | The window, the tray and the globe |
+| `cmd/cavevpn-agent` | Go | The service that owns tunnel, DNS and firewall |
+| `cmd/gatewayd`, `cmd/net-helper`, `cmd/cavectl` | Go | The optional home gateway and your own exit server, on Linux |
+| `apps/admin-web` | React | The panel of the gateway, reachable only on the gateway itself |
+| `packages/contracts` | JSON Schema | The messages that all parts share |
+
+Read more in the [architecture record](docs/adr/0001-architecture.md) and in the [map of all documents](docs/README.md).
+
+## Join in
+
+You do not have to write code. These help the most right now:
+
+- **Try it on a computer that we do not have:** Windows 11, an Intel or AMD computer with Linux, or a Mac that you can spare for tests. Use a computer that you do not need.
+- **Use it with a screen reader** or with the keyboard alone and tell us where you got stuck.
+- **Look for a leak.** The lab shows packets on the wire outside the computer, and [this guide](docs/en/verify.md) shows how to repeat every test.
+- **Read a text** in the app or in the documents and tell us what you did not understand.
+- **Take something from the [roadmap](ROADMAP.md)**, such as a second protocol or a browser extension.
+
+[Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+To build and test everything you also need Go, and Docker for the lab. The lab never touches the network of your computer:
 
 ```bash
 python3 tools/task.py doctor
 ```
 
 ```bash
-pnpm install --frozen-lockfile
-```
-
-```bash
 python3 tools/task.py test
 ```
 
-Network tests run only inside the disposable lab. They never touch the network settings of your computer.
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+**Found a security problem?** Please do not open an issue. [SECURITY.md](SECURITY.md) says how to report it privately.
 
 ## License
 
-[Apache License 2.0](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[Apache License 2.0](LICENSE). The licenses of everything that ships with it are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The map is made from [Natural Earth](https://www.naturalearthdata.com).
+
+WireGuard is a registered trademark of Jason A. Donenfeld. This project is not connected with WireGuard or with any VPN service.

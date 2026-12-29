@@ -50,6 +50,47 @@ test("arrows walk through the list with one tab stop", async ({ cave }) => {
   expect(await cave.commands()).toEqual([]);
 });
 
+test("down right after the last letter enters the list that belongs to it", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.mapReady();
+  await cave.search.focus();
+  // The key comes before the list has followed the field, as with a person who types fast.
+  await cave.search.evaluate(async (field: HTMLInputElement) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "tokyo");
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await Promise.resolve();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  await expect(cave.page.locator(first).first()).toContainText("Tokyo");
+  await expect(cave.page.locator(first).first()).toBeFocused();
+});
+
+test("the keyboard keeps its place when the row under it goes away", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.page.getByRole("radio", { name: "Favorites" }).check({ force: true });
+  await cave.search.focus();
+  await cave.page.keyboard.press("ArrowDown");
+  const focused = cave.page.locator("[data-row]:focus");
+  await expect(focused).toContainText("Άμστερνταμ");
+  // Another window removes it.
+  await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: (all) => all.filter((e) => e.exitId !== "exit-ams") }));
+  await expect(cave.row("Άμστερνταμ")).toHaveCount(0);
+  await expect(focused).toContainText("Φρανκφούρτη 1");
+  // And the last one: the list ends, and the field is what is left.
+  await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: (all) => all.filter((e) => !e.favorite) }));
+  await expect(cave.page.locator(first)).toHaveCount(0);
+  await expect(cave.search).toBeFocused();
+  // Nothing of this was a choice.
+  await expect(cave.page.locator(".card-place")).toHaveCount(0);
+
+  // A list that changes while the person is elsewhere takes no focus.
+  await cave.page.getByRole("radio", { name: "All" }).check({ force: true });
+  await cave.main.focus();
+  await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: () => [] }));
+  await expect(cave.main).toHaveText("Add exit");
+  await expect(cave.main).toBeFocused();
+});
+
 test("letters that are still being composed stay whole, and their Enter selects nothing", async ({ cave }) => {
   await cave.open({ lang: "en" });
   await cave.search.focus();
@@ -130,4 +171,23 @@ test("below 1000 pixels the list opens in a drawer and Escape closes it", async 
   await cave.page.keyboard.press("Escape");
   await expect(cave.search).toBeHidden();
   await expect(button).toBeFocused();
+});
+
+test("a country without an exit leads to the two ways of adding one", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.page.getByLabel("Search", { exact: true }).fill("Portugal");
+  await cave.page.locator('.places [data-row]').filter({ hasText: "Portugal" }).first().click();
+  const card = cave.page.locator(".card-place");
+  await expect(card).toContainText("You have no exit here");
+  await card.getByRole("button", { name: "How do I add an exit" }).click();
+  const topic = cave.page.locator("details").filter({ hasText: "How do I add an exit" });
+  await expect(topic).toHaveAttribute("open", "");
+  await expect(topic).toContainText("A server of your own");
+  await expect(topic).toContainText("A WireGuard connection you already have");
+  await expect(topic.locator("summary")).toBeFocused();
+  expect(await cave.commands()).toEqual([]);
+  // The next visit starts with everything closed.
+  await cave.page.evaluate(() => (window.location.hash = "#/map"));
+  await cave.page.evaluate(() => (window.location.hash = "#/help"));
+  await expect(cave.page.locator("details[open]")).toHaveCount(0);
 });

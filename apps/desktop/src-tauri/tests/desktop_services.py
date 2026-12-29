@@ -51,8 +51,13 @@ class Watcher(dbus.service.Object):
 
     @dbus.service.method(WATCHER, in_signature="s", sender_keyword="sender")
     def RegisterStatusNotifierItem(self, service, sender=None):
-        Watcher.items.append(service if not service.startswith("/") else sender)
+        global last_look
+        last_look = None  # of another icon
+        item = str(service if not service.startswith("/") else sender)
+        Watcher.items.append(item)
         say(registered=len(Watcher.items))
+        # Like a real desktop, which takes the icon away when its app is gone.
+        bus.watch_name_owner(item, lambda owner: owner or say(unregistered=item))
 
     @dbus.service.method(WATCHER, in_signature="s")
     def RegisterStatusNotifierHost(self, service):

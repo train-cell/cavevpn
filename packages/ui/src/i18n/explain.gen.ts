@@ -272,6 +272,7 @@ export const LACKING: Texts = {
   "exit-ip-verifier": ["Δεν έχει οριστεί υπηρεσία που επιβεβαιώνει τη δημόσια διεύθυνση", "Όρισέ την στις ρυθμίσεις.", "No service that confirms the public address is set", "Set one in the settings."],
   gateway: ["Κανόνες για άλλες συσκευές εφαρμόζει μόνο η οικιακή πύλη", "Όρισέ τους στην πύλη.", "Only the home gateway applies rules for other devices", "Set them on the gateway."],
   "block-rule": ["Ό,τι δεν περνά από το VPN κόβεται ήδη, οπότε εδώ γίνονται μόνο εξαιρέσεις", "", "Everything outside the VPN is stopped already, so only exceptions can be made here", ""],
+  "no-exit": ["Δεν έχεις προσθέσει ακόμη καμία έξοδο", "Πρόσθεσε μία στις τοποθεσίες.", "You have not added an exit yet", "Add one under Places."],
   "not-allowed": ["Το προφίλ δεν επιτρέπει αυτή την έξοδο", "Διάλεξε άλλη ή άλλαξε το προφίλ.", "The profile does not allow this exit", "Choose another one, or change the profile."],
   disabled: ["Η έξοδος είναι απενεργοποιημένη", "Διάλεξε άλλη.", "The exit is disabled", "Choose another one."],
   expired: ["Η έξοδος έχει λήξει", "Ζήτησε καινούριο αρχείο από τον διαχειριστή της.", "The exit has expired", "Ask whoever runs it for a new file."],

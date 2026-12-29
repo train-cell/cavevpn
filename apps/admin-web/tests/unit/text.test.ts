@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { formats, pick } from "../../src/text/text";
 
 const src = new URL("../../src/", import.meta.url);
@@ -33,5 +33,21 @@ describe("numbers", () => {
     expect(formats("en").bytes(1_540_000)).toBe("1.5 MB");
     expect(formats("el").bytes(1_540_000)).toBe("1,5 MB");
     expect(formats("en").away(0, 61_000)).toBe("1 minute ago");
+  });
+});
+
+describe("times", () => {
+  const zone = process.env["TZ"];
+  afterEach(() => {
+    if (zone === undefined) delete process.env["TZ"];
+    else process.env["TZ"] = zone;
+  });
+
+  it("follow the computer to another zone and tell the hour apart that comes twice", () => {
+    process.env["TZ"] = "Europe/Athens";
+    const f = formats("en");
+    expect([f.time("2026-10-25T00:30:00Z"), f.time("2026-10-25T01:30:00Z"), f.moment("2026-10-25T01:30:00Z"), f.moment("2026-10-25T02:30:00Z")]).toEqual(["03:30 (UTC+3)", "03:30 (UTC+2)", "25 Oct, 03:30 (UTC+2)", "25 Oct, 04:30"]);
+    process.env["TZ"] = "Asia/Tokyo";
+    expect([f.time("2026-10-25T00:30:00Z"), f.moment("2026-10-25T01:30:00Z")]).toEqual(["09:30", "25 Oct, 10:30"]);
   });
 });

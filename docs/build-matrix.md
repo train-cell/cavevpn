@@ -1,58 +1,64 @@
-# Τι χτίζεται, πού και με ποια εργαλεία
+# What is built, where, and with which tools
 
-Τελευταίος έλεγχος: 2026-12-29, σε macOS 26.6 arm64 με OrbStack (πυρήνας Linux 7.2.9).
+Ελληνικά: [docs/el/build-matrix.md](el/build-matrix.md)
 
-Ένα επιτυχημένο build δεν σημαίνει ότι το πρόγραμμα δουλεύει σε εκείνο το λειτουργικό. Τι έχει τρέξει στην πράξη γράφεται στο [adapter-conformance.md](adapter-conformance.md).
+Last check: 2026-12-29, on macOS 26.6 arm64 with OrbStack (Linux kernel 7.2.9).
 
-## Στόχοι
+A successful build does not mean that the program works on that system. What has really run is in [adapter-conformance.md](adapter-conformance.md).
 
-| Στόχος | Εκδόσεις | Χτίζεται από εδώ | Έχει τρέξει | Τι χρειάζεται ακόμη |
+## Targets
+
+The table is about the desktop app and its service. What a gateway or an exit server needs is in [the guide for the gateway](en/gateway.md) and [the one for the exit](en/exit.md).
+
+| Target | Versions | Built from here | Has run | What is still needed |
 |---|---|---|---|---|
-| Linux x86_64 | Ubuntu 24.04, Fedora 44 | Τα προγράμματα Go. Η εφαρμογή χρειάζεται Linux x86_64. | Όχι | Υπολογιστής x86_64 |
-| Linux arm64 | Ubuntu 24.04, Fedora 44 | Τα προγράμματα Go | Ο adapter, στο εργαστήριο | Η εφαρμογή σε πραγματική επιφάνεια εργασίας |
-| macOS arm64 | 14 και νεότερο | Όλα, χωρίς υπογραφή | Η εφαρμογή. Η υπηρεσία όχι. | Mac για δοκιμές, λογαριασμός Apple Developer για υπογραφή |
-| macOS x86_64 | 14 και νεότερο | Όχι | Όχι | Mac με Intel |
-| Windows x64 | 11 | Τα προγράμματα Go. Η εφαρμογή χρειάζεται Windows. | Όχι | Windows 11 x64, πιστοποιητικό υπογραφής, το `wireguard.dll` |
+| Linux x86_64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything, under emulation | Installation, opening the window and removal, under emulation. No connection. | A computer with x86_64 |
+| Linux arm64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything | The packages on Ubuntu 24.04 and Fedora 44, in the lab: installation, connection from the window, update, way back, removal | A computer with a real screen, Wi-Fi and sleep |
+| macOS arm64 | 14 and later | Everything, without a signature | The app. The service has not. | A test Mac, an Apple Developer account for the signature |
+| macOS x86_64 | 14 and later | No | No | A Mac with Intel |
+| Windows x64 | 11 | The Go programs. The app needs Windows. | No | Windows 11 x64, a signing certificate, `wireguard.dll` |
 
-Εικονική μηχανή με Windows ARM64 βοηθά στην ανάπτυξη, αλλά δεν αποδεικνύει τίποτα για το x64. Android και iOS δεν ανήκουν στην πρώτη έκδοση.
+A virtual machine with Windows ARM64 helps with development, but it proves nothing about x64. Android and iOS are not part of the first version.
 
-Έλεγχος του κώδικα Go για όλους τους στόχους:
+To check the Go code for all targets:
 
 ```sh
 for os in linux darwin windows; do GOOS=$os CGO_ENABLED=0 go vet ./...; done
 ```
 
-## Ελάχιστες απαιτήσεις στον υπολογιστή του χρήστη
+## What the computer of the user needs
 
-| Λειτουργικό | Απαίτηση | Αν λείπει |
+| System | Requirement | When it is missing |
 |---|---|---|
-| Linux | Πυρήνας με WireGuard και nftables | Η σύνδεση δεν ξεκινά και εμφανίζεται η αιτία |
-| Linux | systemd-resolved, ή NetworkManager μαζί του | Το DNS εμφανίζεται μη διαθέσιμο. Το `/etc/resolv.conf` δεν αλλάζει ποτέ. |
-| Linux | Ο λογαριασμός `cavevpn-dns` | Χωρίς κράτηση μέχρι τον έλεγχο και χωρίς τοπικά φίλτρα |
-| Linux | Η υπηρεσία `cavevpn-guard` ενεργή | Χωρίς αυστηρή λειτουργία |
-| macOS | Το τυπικό `/etc/pf.conf` | Η σύνδεση δεν ξεκινά |
-| Windows | Το υπογεγραμμένο `wireguard.dll` δίπλα στην υπηρεσία | Η σύνδεση δεν ξεκινά |
+| Linux | A kernel with WireGuard and nftables | The connection does not start and the app shows the reason |
+| Linux | systemd-resolved, or a NetworkManager that manages the DNS | DNS shows as unavailable. Cave VPN never changes `/etc/resolv.conf`. |
+| Linux | The account `cavevpn-dns` | No hold until the check is done, and no local filters |
+| Linux | The service `cavevpn-guard`, enabled | No strict mode |
+| macOS | The stock `/etc/pf.conf` | The connection does not start |
+| macOS | The account `_cavevpndns`, which the installer creates | No hold until the check is done, and no local filters |
+| Windows | The signed `wireguard.dll` next to the service | The connection does not start |
+| Windows | No name resolution rules from the Group Policy | The connection does not start |
 
-## Εργαλεία
+## Tools
 
-Οι ακριβείς εκδόσεις και τα hashes βρίσκονται στα `go.sum`, `Cargo.lock` και `pnpm-lock.yaml`.
+The exact versions and hashes are in `go.sum`, `Cargo.lock` and `pnpm-lock.yaml`.
 
-| Εργαλείο | Έκδοση | Άδεια |
+| Tool | Version | License |
 |---|---|---|
 | Go | 1.27.2 | BSD-3-Clause |
-| Rust | 1.100.1 | MIT ή Apache-2.0 |
-| Node.js, pnpm | 26.14, 12.14 | MIT |
-| TypeScript, React, Vite, Three.js | 5.8, 19.0, 6.1, 0.172 | Apache-2.0 η TypeScript, MIT οι άλλες |
+| Rust | 1.100.1 | MIT or Apache-2.0 |
+| Node.js, pnpm | 26.14 (22 in CI), 12.14 | MIT |
+| TypeScript, React, Vite, Three.js | 5.8, 19.0, 6.1, 0.172 | Apache-2.0 for TypeScript, MIT for the others |
 
-Βιβλιοθήκες των adapters:
+Libraries of the adapters:
 
-| Βιβλιοθήκη | Χρήση | Άδεια |
+| Library | Used for | License |
 |---|---|---|
-| `golang.zx2c4.com/wireguard` και `wgctrl` | WireGuard στο macOS, ρύθμισή του στο Linux | MIT |
-| `golang.zx2c4.com/wireguard/windows` | Οδηγός WireGuard και ρυθμίσεις δικτύου στα Windows | MIT |
-| `github.com/google/nftables` | Φραγή στο Linux | Apache-2.0 |
-| `github.com/vishvananda/netlink`, `github.com/mdlayher/netlink`, `genetlink` | Διαδρομές και συμβάντα στο Linux | Apache-2.0, MIT |
-| `github.com/godbus/dbus` | systemd-resolved και NetworkManager | BSD-2-Clause |
-| `github.com/tailscale/wf` | Φραγή στα Windows | BSD-3-Clause |
-| `github.com/Microsoft/go-winio` | Named pipe στα Windows | MIT |
-| `go4.org/netipx` | Σύνολα διευθύνσεων | BSD-3-Clause |
+| `golang.zx2c4.com/wireguard` and `wgctrl` | WireGuard on macOS, its settings on Linux | MIT |
+| `golang.zx2c4.com/wireguard/windows` | The WireGuard driver and the network settings on Windows | MIT |
+| `github.com/google/nftables` | The guard on Linux | Apache-2.0 |
+| `github.com/vishvananda/netlink`, `github.com/mdlayher/netlink`, `genetlink` | Routes and events on Linux | Apache-2.0, MIT |
+| `github.com/godbus/dbus` | systemd-resolved and NetworkManager | BSD-2-Clause |
+| `github.com/tailscale/wf` | The guard on Windows | BSD-3-Clause |
+| `github.com/Microsoft/go-winio` | The named pipe on Windows | MIT |
+| `go4.org/netipx` | Sets of addresses | BSD-3-Clause |

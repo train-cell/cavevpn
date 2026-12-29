@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -41,6 +42,8 @@ type Engine struct {
 	// change serializes everything that alters the machine.
 	change sync.Mutex
 
+	wrongs sync.Mutex // serializes writing the file about wrong addresses
+
 	// mu guards the fields below. It is never held during slow work.
 	mu       sync.RWMutex
 	st       savedState
@@ -50,7 +53,8 @@ type Engine struct {
 	pending  *pendingChange
 	closed   map[int]bool // slots shut by a running change or missing proof
 	health   map[string]Health
-	seen     map[string]ExitIP // by exit
+	seen     map[string]ExitIP  // by exit
+	verdicts map[string]verdict // by exit, what the seen address means
 	machine  Machine
 	gen      uint64 // grows with every change, so late probes are ignored
 	healthy  bool   // the last full build succeeded
@@ -89,7 +93,7 @@ func New(o Options) (*Engine, error) {
 	}
 	e := &Engine{
 		o: o, sys: o.System, clock: o.Clock, log: o.Log, files: store{o.Dir}, runID: hex.EncodeToString(id),
-		revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{}, seen: map[string]ExitIP{},
+		revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{}, seen: map[string]ExitIP{}, verdicts: map[string]verdict{},
 		watchers: map[chan Event]struct{}{}, timers: map[string]func() bool{}, wake: make(chan struct{}, 1),
 	}
 	e.files.sweep()
@@ -116,6 +120,9 @@ func New(o Options) (*Engine, error) {
 	}
 	for _, r := range gone {
 		e.revoked[r.PublicKey] = r.At
+	}
+	if err := e.loadWrong(); err != nil && !errors.Is(err, errNoFile) {
+		return nil, fmt.Errorf("saved wrong addresses cannot be read: %w", err)
 	}
 	// Revocation wins over everything else that was saved.
 	e.peers = slices.DeleteFunc(e.peers, func(p netstate.Peer) bool { _, no := e.revoked[p.PublicKey]; return no })
@@ -243,15 +250,42 @@ func (e *Engine) build(ctx context.Context) error {
 	return e.openProven(ctx)
 }
 
+// unprovenLocked lists the slots of profiles that promise full protection and
+// cannot prove it right now. It also puts the address result of the exit in use
+// into their health, so a result from before a change can never decide.
+func (e *Engine) unprovenLocked() map[int]bool {
+	out := map[int]bool{}
+	for _, p := range e.running.InUse() {
+		h := e.health[p.ID]
+		h.Address = e.addressLocked(p)
+		if h.ProfileID != "" {
+			e.health[p.ID] = h
+		}
+		if p.Combined && (!h.Local() || h.Address.Code == "EXIT_MISMATCH") {
+			out[p.Slot] = true
+		}
+	}
+	return out
+}
+
+// gateWaits tells whether the gate still has to follow the proofs.
+func (e *Engine) gateWaits() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.healthy && !reflect.DeepEqual(e.unprovenLocked(), e.closed)
+}
+
 // openProven opens every slot except profiles that promise full protection
 // and cannot prove it right now.
 func (e *Engine) openProven(ctx context.Context) error {
 	e.mu.Lock()
-	closed := map[int]bool{}
+	closed := e.unprovenLocked()
 	for _, p := range e.running.InUse() {
 		h := e.health[p.ID]
-		if p.Combined && (!h.Local() || h.Address.Code == "EXIT_MISMATCH") {
-			closed[p.Slot] = true
+		if closed[p.Slot] && !e.closed[p.Slot] {
+			e.log.Warn("combined protection is not proven, so its path is closed", "profile", p.ID, "missing", strings.Join(h.missing(), " "))
+		} else if e.closed[p.Slot] && !closed[p.Slot] {
+			e.log.Info("the path is open again", "profile", p.ID)
 		}
 	}
 	same := reflect.DeepEqual(closed, e.closed)
@@ -423,7 +457,17 @@ func (e *Engine) move(ctx context.Context, from, to netstate.Policy, prove bool)
 	e.mu.Lock()
 	e.running = to
 	e.gen++
+	ask := to.Verifier != "" && to.Verifier != from.Verifier
+	for _, p := range to.InUse() {
+		if d.path[p.Slot] && p.Mode == netstate.ModeExit && to.Verifier != "" {
+			e.askAgainLocked(p.ExitID)
+			ask = true
+		}
+	}
 	e.mu.Unlock()
+	if ask {
+		defer e.poke() // a new exit is asked about at once, and so is a new service
+	}
 	v := e.view()
 	if err := e.sys.Paths(ctx, v); err != nil {
 		return wrap("INTERNAL", "paths", err)

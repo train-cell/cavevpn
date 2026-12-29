@@ -1,82 +1,88 @@
-# ADR-0007 · Πύλη: δικαιώματα, κανάλι διαχείρισης και επιστροφή
+# ADR-0007 · Gateway: rights, administration channel and the way back
 
-Κατάσταση: αποδεκτή. Πρώτη έκδοση 2026-12-28, ξαναγράφτηκε στις 2026-12-29 μαζί με την υλοποίηση.
+Ελληνικά: [docs/el/adr/0007-gateway-channel.md](../el/adr/0007-gateway-channel.md)
 
-## 1. Ποιος κάνει τι
+Status: accepted. First version 2026-12-28, rewritten on 2026-12-29 together with the implementation.
 
-| Πρόγραμμα | Δικαιώματα | Τι κρατά |
+## 1. Who does what
+
+| Program | Rights | What it keeps |
 |---|---|---|
-| `gatewayd` | Χρήστης `cavevpn`, κανένα δικαίωμα δικτύου | Συσκευές, ομάδες, διαδρομές, συνεδρίες, το κλειδί του καναλιού διαχείρισης |
-| `net-helper` | `CAP_NET_ADMIN` και `CAP_SYS_ADMIN` (για τους χώρους δικτύου) | Το ιδιωτικό κλειδί WireGuard, τα κλειδιά των εξόδων και την κατάσταση που εφαρμόστηκε |
-| `cavevpn-resolver@` | Χρήστης `cavevpn-dns`, μόνο η θύρα 53 | Το Unbound μιας διαδρομής, στον δικό της χώρο δικτύου |
-| `cavectl` | root, τρέχει μόνο όταν το καλεί άνθρωπος | Τίποτα |
+| `gatewayd` | User `cavevpn`, no network rights | Devices, groups, paths, sessions, the key of the administration channel |
+| `net-helper` | `CAP_NET_ADMIN` and `CAP_SYS_ADMIN` (for the network namespaces) | The WireGuard private key, the keys of the exits, and the state that was applied |
+| `cavevpn-resolver@` | User `cavevpn-dns`, only port 53 | The Unbound of one path, in the namespace of that path |
+| `cavectl` | root, runs only when a person calls it | Nothing |
 
-Ο `net-helper` δέχεται μια κλειστή λίστα ενεργειών από Unix socket και ελέγχει με `SO_PEERCRED` ποιος μιλά. Δεν δέχεται εντολές, διαδρομές αρχείων ή κανόνες ως κείμενο. Η πρόθεση είναι στη βάση του `gatewayd`. Αλήθεια για το τι ισχύει είναι ό,τι διαβάζει ο `net-helper` από τον πυρήνα. Για ανάκληση αρκεί να την ξέρει ο ένας από τους δύο.
+`net-helper` accepts a closed list of actions from a Unix socket, and checks with `SO_PEERCRED` who is talking. It accepts no commands, file paths or rules as text. The intention is in the database of `gatewayd`. The truth about what is in force is what `net-helper` reads from the kernel. A revocation counts as soon as one of the two knows it.
 
-Η πύλη δεν εγκαθίσταται στον ίδιο υπολογιστή με την εφαρμογή. Θα μοιράζονταν λογαριασμούς και κανόνες δικτύου.
+The gateway is not installed on the same computer as the app. They would share accounts and network rules.
 
-Ο server εξόδου δεν έχει `gatewayd` ούτε πίνακα. Τον διαχειρίζεται μόνο το `cavectl`.
+The exit server has no `gatewayd` and no panel. Only `cavectl` manages it.
 
-## 2. Πού ακούει
+## 2. Where it listens
 
-| Διεύθυνση | Για ποιον |
+| Address | For whom |
 |---|---|
-| `127.0.0.1:7879` και `[::1]:7879` | Browser στην ίδια την πύλη ή πίσω από `ssh -L` |
-| `127.0.0.1:7443`, TLS 1.3 | Η εφαρμογή, πίσω από SSH |
-| `/run/cavevpn-gateway/console.sock` | `cavectl`, μόνο root |
-| Η διεύθυνση της πύλης μέσα στη σήραγγα, θύρα 7880 | Κάθε συσκευή, μόνο για τη δική της κατάσταση |
+| `127.0.0.1:7879` and `[::1]:7879` | A browser on the gateway itself, or behind `ssh -L` |
+| `127.0.0.1:7443` and `[::1]:7443`, TLS 1.3 | The app, behind SSH |
+| `/run/cavevpn-gateway/console.sock` | `cavectl`, root only |
+| The address of the gateway inside the tunnel, port 7880, TCP and UDP | Every device, only for its own state and its own confirmation |
 
-Τίποτα άλλο δεν ακούει. Ο πίνακας δεν έχει ρύθμιση που τον ανοίγει στο τοπικό δίκτυο.
+`gatewayd` listens nowhere else. WireGuard has its UDP port, and the resolvers answer on port 53 inside the tunnel. The panel has no setting that opens it to the local network.
 
-**Browser.** Το `http://localhost` θεωρείται ασφαλές πλαίσιο, οπότε δεν χρειάζεται πιστοποιητικό. Το Safari δεν δέχεται εκεί cookies `Secure`. Ο πίνακας το λέει και προτείνει την εφαρμογή ή άλλον browser. Δεν χαλαρώνουμε το cookie.
+**Browser.** `http://localhost` counts as a secure context, so no certificate is needed. Safari accepts no `Secure` cookies there. The panel says so and suggests the app or another browser. We do not weaken the cookie.
 
-**Εφαρμογή.** Ανοίγει `/usr/bin/ssh -W 127.0.0.1:7443` με το κλειδί SSH που έχει ήδη ο άνθρωπος και δέχεται μόνο το κλειδί καναλιού που επιβεβαίωσε στην εγγραφή. Αν το κλειδί αλλάξει, σταματά. Δεν υπάρχει «συνέχεια ούτως ή άλλως» και τίποτα δεν μπαίνει στα πιστοποιητικά του λειτουργικού. Στα Windows αυτή η διαδρομή δεν υποστηρίζεται ακόμη.
+**App.** It opens `/usr/bin/ssh -W 127.0.0.1:7443` with the SSH key that the person already has, and accepts only the channel key that the person confirmed during the enrollment. If the key changes, it stops. There is no "continue anyway", and nothing goes into the certificates of the operating system. On Windows this way is not supported yet.
 
-**Μέσα στη σήραγγα.** Η συσκευή αναγνωρίζεται από τη διεύθυνσή της, που το WireGuard δένει με το κλειδί της. Οι απαντήσεις υπογράφονται με το κλειδί του καναλιού, ώστε μια έξοδος να μην μπορεί να μιλήσει στη θέση της πύλης.
+**Inside the tunnel.** A device is recognized by its address, which WireGuard ties to its key. The answers to the app are signed with the key of the channel, so an exit cannot speak in place of the gateway. The page for the browser of a device is plain HTTP inside the tunnel and has no signature.
 
-## 3. Διαχειριστής
+## 3. The administrator
 
-- Η πρώτη ρύθμιση και η ανάκτηση ζητούν κωδικό μίας χρήσης από την κονσόλα. Ισχύει 15 λεπτά.
-- Ο κωδικός πρόσβασης αποθηκεύεται με Argon2id (64 MiB, 3 περάσματα, 1 νήμα).
-- Η συνεδρία λήγει μετά από 15 λεπτά χωρίς ενέργεια και το πολύ σε 8 ώρες. Η αυτόματη ανανέωση της οθόνης δεν μετρά ως ενέργεια.
-- Ό,τι μειώνει την προστασία ζητά ξανά τον κωδικό, αν πέρασαν 5 λεπτά από την τελευταία φορά.
-- Η συνεδρία έχει δύο μυστικά και κάθε αίτημα τα χρειάζεται και τα δύο, και για ανάγνωση. Το cookie είναι `HttpOnly`, `Secure`, `SameSite=Strict`, αλλά ο browser το στέλνει σε κάθε θύρα του `localhost`, άρα και σε άλλο πρόγραμμα του υπολογιστή. Το δεύτερο το λέει μόνο η απάντηση σε κωδικό και ο πίνακας το κρατά στο `sessionStorage`, που χωρίζεται ανά θύρα. Άλλη καρτέλα του πίνακα το ζητά από τις ανοιχτές με `BroadcastChannel`. Για τη ροή γεγονότων χρησιμοποιούμε `fetch`, γιατί το `EventSource` δεν στέλνει κεφαλίδες.
-- Οι κωδικοί συγκρίνονται ένας κάθε φορά. Μετά από πέντε λάθη όλοι περιμένουν, κάθε φορά περισσότερο. Η κονσόλα δεν περιμένει ποτέ.
-- Έλεγχος `Host` και `Origin`, αυστηρή CSP, και `If-Match` ώστε δύο οθόνες να μη γράφουν η μία πάνω στην άλλη.
-- Το αντίγραφο ασφαλείας έχει hash για ζημιές και όχι υπογραφή. Συσκευή του αρχείου που η πύλη δεν γνωρίζει εμφανίζεται με όνομα και κωδικό και μπαίνει μόνο με ξεχωριστό «ναι». Αλλιώς επανέρχεται ως ληγμένη.
-- Passkeys δεν υπάρχουν ακόμη.
+- The first setup and the recovery ask for a one-time code from the console. It works for 15 minutes.
+- The password is stored with Argon2id (64 MiB, 3 passes, 1 thread).
+- A session ends after 15 minutes without an action, and after 8 hours at most. The automatic refresh of the screen does not count as an action.
+- Whatever lowers protection asks for the password again, if more than 5 minutes have passed since the last time.
+- A session has two secrets, and every request needs both of them, also for reading. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, but the browser sends it to every port of `localhost`, so also to another program on the computer. The second secret is only in the answer to a password or a one-time code. The panel keeps it in `sessionStorage`, which is separate for each port. Another tab of the panel asks the open ones for it with `BroadcastChannel`. For the stream of events we use `fetch`, because `EventSource` sends no headers.
+- Passwords are compared one at a time. After five wrong ones everybody waits, longer each time, from 15 seconds up to 15 minutes. The console never waits.
+- `Host` and `Origin` are checked, the CSP is strict, and `If-Match` keeps two screens from overwriting each other.
+- A backup has a hash against damage, not a signature. A device in the file that the gateway does not know, or knows with another record, name, group or address, is shown with its code and with what would change. It comes in only after a separate "yes". The groups have the names they have now, not the names in the file. Otherwise the device comes back as expired.
+- There are no passkeys yet.
 
-## 4. Αλλαγές που γυρίζουν πίσω μόνες τους
+## 4. Changes that go back by themselves
 
-Κάθε αλλαγή έχει προεπισκόπηση που ισχύει 5 λεπτά και εφαρμόζεται μία φορά. Αν διακόπτει συνδέσεις ή μειώνει την προστασία, περιμένει 60 δευτερόλεπτα για επιβεβαίωση. Η επιβεβαίωση πρέπει να έρθει από σύνδεση που άνοιξε μετά την εφαρμογή, αλλιώς δεν αποδεικνύει ότι η πύλη είναι ακόμη προσβάσιμη. Τον χρόνο τον κρατά ο `net-helper` σε αρχείο, οπότε η επιστροφή γίνεται και μετά από διακοπή ρεύματος.
+Every change has a preview that counts for 5 minutes and is applied once. If it changes a path, the filters or the DNS provider, or moves a device to another path, it waits 60 seconds for a confirmation, because it could cut somebody off. The rest, such as one more exception, takes effect at once. The confirmation has to come from a connection that was opened after the change was applied. Otherwise it does not prove that the gateway can still be reached. `net-helper` keeps the time itself and notes the open change in a file. If it starts and finds a change that nobody confirmed, it goes back at once, also after a power cut.
 
-Όταν μια διαδρομή προς έξοδο ήταν ανοιχτή και η αλλαγή γυρίσει πίσω, η ομάδα δεν ξαναβγαίνει από το σπίτι μόνη της. Μένει σε αναμονή μέχρι να την ανοίξει ο διαχειριστής.
+If a path to an exit was open and the change goes back by itself, the group does not go out through the house again by itself. It waits until the administrator opens it.
 
-Η πρώτη ρύθμιση περιμένει 5 λεπτά για `cavectl confirm` από νέα σύνδεση SSH. Οι υπηρεσίες ενεργοποιούνται για την εκκίνηση μόνο μετά από αυτό.
+The first setup waits 5 minutes for `cavectl confirm` from a new SSH connection. Only after that are the services enabled for the start of the machine.
 
-## 5. Διαδρομές
+## 5. Paths
 
-Κάθε διαδρομή έχει δικό της χώρο δικτύου, δικό της Unbound και δική της cache. Μια διαδρομή προς έξοδο δεν έχει δρόμο προς το σπίτι, ούτε όταν η έξοδος πέσει. Αν κάποιος σβήσει τη σήραγγα, τον χώρο ή μια διαδρομή, ο `net-helper` τα ξαναφτιάχνει, με αναμονή από 5 δευτερόλεπτα έως 5 λεπτά.
+Every path has a network namespace, an Unbound and a cache of its own. A path to an exit has no way to the house, not even when the exit is down. If somebody deletes the tunnel, the namespace or a route, `net-helper` puts it back, after a wait of 5 seconds up to 5 minutes.
 
-## 6. Unbound της διανομής
+**When full protection closes.** It closes when something was found wrong (filter, route, local Unbound, an answer without a signature, another public address), or when there is no proof that the tunnel to the exit is alive. The proof is the answer of the encrypted provider. If it is late, the check asks again at once. If the second answer is missing too, any packet that comes back from the tunnel counts. `net-helper` sends a question for `localhost` to the DNS of the exit, and looks whether WireGuard has received more bytes. A recent handshake is not enough, because it counts for up to three minutes after the exit has died.
 
-Χρησιμοποιούμε το Unbound του συστήματος, για να παίρνει τις διορθώσεις ασφαλείας της διανομής.
+In a long outage of the provider the path stays open. The filters answer locally and nobody else is asked for names, so no promise is broken. Closing it would cut connections that need no name, and protect nothing. During the outage the check runs every 5 seconds, so that a lost exit shows quickly too. Otherwise it runs every 15 seconds, or every 60 while nobody uses the gateway.
 
-- **Εγκατάσταση.** Το πακέτο της διανομής ξεκινά αμέσως έναν resolver στη θύρα 53, και με το κλασικό `resolvconf` τον κάνει DNS του υπολογιστή από την επόμενη εκκίνησή του. Όταν το `unbound` έρχεται μαζί με το δικό μας πακέτο, εγκαθίσταται κλειστό και μένει κλειστό στις ενημερώσεις του. Αυτό γίνεται μία φορά. Ένα `unbound` που υπήρχε ήδη ή που το ανοίγει ο διαχειριστής δεν το αγγίζουμε. Την εκκίνησή του την κρατά μια προσωρινή συνθήκη στο `/run` και όχι mask, γιατί με mask το σύστημα δεν σημειώνει ότι η υπηρεσία ήταν ενεργή και την ξεκινά στην επόμενη ενημέρωση. Μια μικρή υπηρεσία σβήνει τη συνθήκη και όταν η εγκατάσταση κοπεί στη μέση. Στο Debian με το κλασικό `resolvconf`, το δικό του πακέτο `unbound` γράφει ένα μήνυμα λάθους σε κάθε αλλαγή DNS όσο είναι κλειστό. Το DNS αλλάζει κανονικά.
-- **AppArmor.** Το προφίλ της διανομής επιτρέπει στο `/usr/sbin/unbound` να διαβάζει ρυθμίσεις μόνο σε `/etc/unbound` και `/var/lib/unbound`. Οι δικές μας υπηρεσίες έχουν δικό τους προφίλ, το `cavevpn-resolver`, που επιτρέπει μόνο τα δικά τους αρχεία. Αν δεν φορτωθεί, ισχύει το προφίλ της διανομής, ο resolver δεν ξεκινά και το `cavectl doctor` λέει γιατί.
+## 6. The Unbound of the distribution
 
-## Τι απορρίψαμε
+We use the Unbound of the system, so that it gets the security fixes of the distribution.
 
-| Επιλογή | Λόγος |
+- **Installation.** The package of the distribution starts a resolver on port 53 at once, and with the classic `resolvconf` it makes that one the DNS of the machine from its next start on. When `unbound` arrives together with our package, it is installed switched off and stays off through its updates. This happens once. We do not touch an `unbound` that was there before, or one that the administrator switches on. A temporary condition in `/run` holds back its start. A mask would not do, because then the system does not note that the service was enabled, and starts it at the next update. A small service removes the condition, also when the installation breaks off in the middle. On Debian with the classic `resolvconf`, its own `unbound` package writes an error message at every change of the DNS while it is off. The DNS changes normally.
+- **AppArmor.** The profile of the distribution lets `/usr/sbin/unbound` read settings only in `/etc/unbound` and `/var/lib/unbound`. Our services have a profile of their own, `cavevpn-resolver`, which allows only their own files. If it is not loaded, the profile of the distribution applies, the resolver does not start, and `cavectl doctor` says why.
+
+## What we rejected
+
+| Choice | Reason |
 |---|---|
-| Πίνακας στο τοπικό δίκτυο με δικό του πιστοποιητικό | Μαθαίνει στον άνθρωπο να αγνοεί προειδοποιήσεις |
-| Δική μας αρχή πιστοποίησης στο λειτουργικό | Όποιος πάρει το κλειδί της υποδύεται κάθε ιστότοπο |
-| Προσθήκη στο `/etc/apparmor.d/local/usr.sbin.unbound` | Το αρχείο ανήκει στον διαχειριστή και θα άνοιγε και το δικό του Unbound στα αρχεία μας |
-| Ρυθμίσεις στο `/var/lib/unbound` | Ανήκει σε άλλο πακέτο, που το σβήνει όταν αφαιρεθεί |
-| Επιβεβαίωση αλλαγής από την ίδια σύνδεση | Μια ανοιχτή σύνδεση ζει και όταν οι νέες κόβονται |
+| A panel on the local network with a certificate of its own | It teaches people to ignore warnings |
+| A certificate authority of our own in the operating system | Whoever gets its key can pretend to be any website |
+| An addition to `/etc/apparmor.d/local/usr.sbin.unbound` | The file belongs to the administrator, and would also open their own Unbound to our files |
+| Settings in `/var/lib/unbound` | It belongs to another package, which deletes it when it is removed |
+| Confirming a change over the same connection | An open connection lives on even when new ones are cut |
 
-## Γνωστά όρια
+## Known limits
 
-- Όταν αλλάξει η διαδρομή μιας ομάδας, η εφαρμογή το μαθαίνει σε έως 20 δευτερόλεπτα. Σε αυτό το διάστημα μπορεί να δείχνει την παλιά διαδρομή. Η κίνηση ακολουθεί τη νέα αμέσως.
-- Όσο ο υπολογιστής έχει αυστηρό αποκλεισμό, δεν μπορεί να ολοκληρώσει εγγραφή σε πύλη. Η εφαρμογή ζητά πρώτα αποσύνδεση και δεν ανοίγει εξαίρεση.
-- Ο πάροχος του server εξόδου βλέπει την κίνηση που βγαίνει από αυτόν.
+- When the path of a group changes, the app learns it within 20 seconds. Until then it may show the old path. The traffic follows the new one at once.
+- As long as the computer has a strict block, it cannot finish an enrollment with a gateway. The app asks to disconnect first and opens no exception.
+- The provider of the exit server sees the traffic that leaves it.

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
@@ -47,6 +49,7 @@ type answer struct {
 	addrs     []netip.Addr
 	validated bool
 	records   int
+	refused   bool // there was an answer, and its signatures were false
 }
 
 // ask sends one question to the profile's own resolver.
@@ -77,7 +80,8 @@ func (l *Linux) ask(ctx context.Context, v netstate.View, p netstate.Profile, na
 	}
 	q := dnsmessage.Question{Name: n, Type: kind, Class: dnsmessage.ClassINET}
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: binary.BigEndian.Uint16(id[:]), RecursionDesired: true, AuthenticData: true})
-	if err := errors.Join(b.StartQuestions(), b.Question(q)); err != nil {
+	var more dnsmessage.ResourceHeader // asks for the reason of a failure as well
+	if err := errors.Join(b.StartQuestions(), b.Question(q), b.StartAdditionals(), more.SetEDNS0(1232, 0, false), b.OPTResource(more, dnsmessage.OPTResource{})); err != nil {
 		return answer{}, err
 	}
 	msg, err := b.Finish()
@@ -111,13 +115,22 @@ func (l *Linux) ask(ctx context.Context, v netstate.View, p netstate.Profile, na
 				out.addrs = append(out.addrs, netip.AddrFrom4(a.A))
 			}
 		}
+		if ps.SkipAllAuthorities() == nil {
+			if rest, err := ps.AllAdditionals(); err == nil {
+				out.refused = h.RCode == dnsmessage.RCodeServerFailure && slices.ContainsFunc(rest, falseSignatures)
+			}
+		}
 		return out, nil
 	}
 }
 
-// checkName asks for a name that only an own zone answers.
+// checkName asks for a name that only an own zone answers. A machine with much
+// to do may be late once, which is no reason to cut anybody off.
 func (l *Linux) checkName(ctx context.Context, v netstate.View, p netstate.Profile, name string) bool {
 	a, err := l.ask(ctx, v, p, name, dnsmessage.TypeA)
+	if err != nil {
+		a, err = l.ask(ctx, v, p, name, dnsmessage.TypeA)
+	}
 	return err == nil && len(a.addrs) == 1 && a.addrs[0] == netstate.CheckAddress
 }
 
@@ -138,18 +151,31 @@ func (l *Linux) Probe(ctx context.Context, v netstate.View, p netstate.Profile) 
 		}
 	}
 
+	var said proof
 	h.Upstream = Finding{Status: "unknown", At: now}
 	if h.Resolver.Status == "pass" {
 		// The root's own record is signed and says nothing about anybody. It is
 		// removed from the cache first, so the answer proves a working path now.
 		_, _ = l.command(p.Slot, "flush_type . SOA")
 		begin := time.Now()
-		a, err := l.ask(ctx, v, p, ".", dnsmessage.TypeSOA)
+		said = askProvider(func() (bool, bool, error) {
+			a, err := l.ask(ctx, v, p, ".", dnsmessage.TypeSOA)
+			return a.records > 0 || a.refused, a.validated, err
+		}, func() func() bool {
+			if p.Mode != netstate.ModeExit {
+				return nil
+			}
+			return l.knock(ctx, v, v.Exits[p.ExitID])
+		})
 		switch {
-		case err != nil || a.records == 0:
+		case !said.answered:
 			h.Upstream = failed("DNS_UNAVAILABLE", now)
-		case !a.validated:
+		case !said.validated:
 			h.Upstream = failed("DNS_UNAVAILABLE", now)
+			if p.Mode == netstate.ModeExit {
+				// Names are answered without proof. That is wrong, not only silent.
+				h.Resolver = failed("DNS_UNAVAILABLE", now)
+			}
 		default:
 			h.Upstream = pass(now)
 			h.UpstreamMs = float64(time.Since(begin).Microseconds()) / 1000
@@ -158,11 +184,17 @@ func (l *Linux) Probe(ctx context.Context, v netstate.View, p netstate.Profile) 
 
 	if p.Mode == netstate.ModeExit {
 		// The resolver's only way out is the second tunnel, so its answer is
-		// also proof of the tunnel. Without it, a recent handshake has to do.
+		// also proof of the tunnel. When the provider is silent, any packet that
+		// comes back through the tunnel proves it too. Without either, a recent
+		// handshake only says that it worked a while ago.
+		e := v.Exits[p.ExitID]
 		h.Tunnel = failed("NO_SAFE_EXIT", now)
-		if h.Upstream.Status == "pass" {
+		if said.answered {
+			l.signs.forget(e.ID)
+		}
+		if said.answered || said.alive {
 			h.Tunnel = pass(now)
-		} else if at, err := l.exitHandshake(v.Exits[p.ExitID]); err == nil && now.Sub(at) < handshakeLimit {
+		} else if peer, err := l.exitPeer(e); err == nil && now.Sub(peer.LastHandshakeTime) < handshakeLimit {
 			h.Tunnel = Finding{Status: "unknown", Code: "TIMEOUT", At: now}
 		}
 	}
@@ -170,8 +202,60 @@ func (l *Linux) Probe(ctx context.Context, v netstate.View, p netstate.Profile) 
 	return h
 }
 
-func (l *Linux) exitHandshake(e netstate.Exit) (time.Time, error) {
-	var at time.Time
+// knock puts one question into the second tunnel. It goes to the exit's own
+// resolver, asks for a name every resolver knows by itself, and so says nothing
+// about anybody. The function it returns waits a moment and says whether
+// anything came back. See signs for what counts. It is nil when nothing was sent.
+func (l *Linux) knock(ctx context.Context, v netstate.View, e netstate.Exit) func() bool {
+	before, err := l.exitPeer(e)
+	if err != nil {
+		return nil
+	}
+	var to netip.Addr
+	for _, a := range e.DNS {
+		if !to.IsValid() && (a.Is4() && e.HasV4() || a.Is6() && e.HasV6()) {
+			to = a
+		}
+	}
+	for _, s := range v.Upstream().Servers {
+		// Nobody has to answer there. WireGuard confirms the packet anyway.
+		if a := s.Addr(); !to.IsValid() && (a.Is4() && e.HasV4() || a.Is6() && e.HasV6()) {
+			to = a
+		}
+	}
+	question := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("localhost."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	raw, err := question.Pack()
+	if err != nil || !to.IsValid() {
+		return nil
+	}
+	var c net.Conn
+	if err := inNamespace(e.Slot, func() (err error) {
+		c, err = net.DialUDP("udp", nil, &net.UDPAddr{IP: to.AsSlice(), Port: 53})
+		return err
+	}); err != nil {
+		return nil
+	}
+	if _, err := c.Write(raw); err != nil {
+		c.Close()
+		return nil
+	}
+	return func() bool {
+		defer c.Close() // open until here, so that the answer finds somebody
+		for until := time.Now().Add(time.Second); ; {
+			after, err := l.exitPeer(e)
+			if err != nil {
+				return false
+			}
+			if after.ReceiveBytes > before.ReceiveBytes || time.Now().After(until) || ctx.Err() != nil {
+				return l.signs.heard(e.ID, uint64(before.ReceiveBytes), uint64(after.ReceiveBytes), time.Now())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+}
+
+func (l *Linux) exitPeer(e netstate.Exit) (wgtypes.Peer, error) {
+	var peer wgtypes.Peer
 	err := inNamespace(e.Slot, func() error {
 		c, err := wgctrl.New()
 		if err != nil {
@@ -185,10 +269,10 @@ func (l *Linux) exitHandshake(e netstate.Exit) (time.Time, error) {
 		if len(dev.Peers) != 1 {
 			return errors.New("second tunnel has no peer")
 		}
-		at = dev.Peers[0].LastHandshakeTime
+		peer = dev.Peers[0]
 		return nil
 	})
-	return at, err
+	return peer, err
 }
 
 // Addresses nobody owns, only used to ask the kernel for its decision.

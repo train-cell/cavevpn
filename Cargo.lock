@@ -430,6 +430,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cavevpn-demo-app"
+version = "0.1.0"
+dependencies = [
+ "sys-locale",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "cavevpn-desktop-shell"
 version = "0.1.0"
 dependencies = [
