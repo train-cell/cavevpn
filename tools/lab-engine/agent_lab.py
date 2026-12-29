@@ -8,7 +8,13 @@
 The computers, the provider that counts leaks and the exits come from tools/lab.
 This script makes a copy of that lab with names and addresses of its own, so both
 can run at the same time. Every network in it is internal.
+
+The pretend Internet has a DNS provider with a root zone of its own. The agent
+under test is built with the key of that root in place of the published ones, and
+the computer trusts the authority that signed the provider's certificate. Nothing
+else about the program differs.
 """
+import contextlib
 import json
 import os
 import re
@@ -63,6 +69,56 @@ def ours(text):
     return text.replace('  local-zone: "ok.test." redirect\n', '  local-zone: "ok.test." redirect\n  local-zone: "example.com." static\n')
 
 
+PROVIDER = ["9.9.9.9", "149.112.112.112"]  # the addresses of Quad9, here inside the lab
+ZONE = """. 3600 IN SOA a.root.lab. admin.root.lab. 1 3600 900 86400 60
+. 3600 IN NS a.root.lab.
+a.root.lab. 3600 IN A 9.9.9.9
+www.site.lab. 3600 IN A 198.51.100.10
+doubleclick.net. 3600 IN A 198.51.100.10
+cdn.site.lab. 3600 IN CNAME ad.doubleclick.net.
+ad.doubleclick.net. 3600 IN A 198.51.100.10
+"""
+
+
+def provider():
+    """Keys, certificate and signed root zone of the DNS provider."""
+    d = WORK / "images" / "dns"
+    d.mkdir(parents=True)
+    (d / "root").write_text(ZONE)
+    (d / "unbound.conf").write_text("server:\n" + "".join(f"  interface: {a}@853\n" for a in PROVIDER) +
+        """  access-control: 0.0.0.0/0 allow
+  tls-service-key: "/tmp/dns/key.pem"
+  tls-service-pem: "/tmp/dns/cert.pem"
+  chroot: ""
+  username: ""
+  pidfile: ""
+  do-daemonize: no
+  use-syslog: no
+  module-config: "iterator"
+  local-zone: "invalid." nodefault
+remote-control:
+  control-enable: no
+auth-zone:
+  name: "."
+  zonefile: "/tmp/dns/root.signed"
+  for-downstream: yes
+  for-upstream: yes
+  fallback-enabled: no
+""")
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--name", "cveng-keys", "-v", f"{d}:/w", "-w", "/w", "cveng-go:dev", "sh", "-ec",
+                    "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.signed root $k; mv $k.ds anchor; "
+                    "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 "
+                    "-subj '/CN=lab authority' -addext 'subjectAltName=DNS:dns.quad9.net' 2>/dev/null; chmod 644 *.pem"], check=True)
+    return (d / "anchor").read_text().strip()
+
+
+def go_build(*jobs):
+    arch = subprocess.run(["docker", "version", "--format", "{{.Server.Arch}}"], capture_output=True, text=True, check=True).stdout.strip()
+    env = {**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}
+    for name, package in jobs:
+        subprocess.run(["go", "build", "-trimpath", "-overlay", str(WORK / "overlay.json"), "-o", str(WORK / "bin" / name), package], cwd=ROOT, env=env, check=True)
+
+
 def build():
     shutil.rmtree(WORK, ignore_errors=True)
     lab = ROOT / "tools/lab"
@@ -71,24 +127,40 @@ def build():
         to.parent.mkdir(parents=True, exist_ok=True)
         to.write_text(ours(src.read_text()).replace("../../native/linux", str(ROOT / "native/linux")))
         to.chmod(src.stat().st_mode)
+    (WORK / "src").mkdir()
+    (WORK / "bin").mkdir()
     overlay = {}
     for src in (lab / "cvlab").glob("*.go"):
-        to = WORK / "src" / src.name
-        to.parent.mkdir(exist_ok=True)
-        to.write_text(ours(src.read_text()))
-        overlay[str(src)] = str(to)
+        overlay[str(src)] = str(WORK / "src" / src.name)
+        (WORK / "src" / src.name).write_text(ours(src.read_text()))
+    overlay_root(overlay, provider())
     (WORK / "overlay.json").write_text(json.dumps({"Replace": overlay}))
-    out = WORK / "bin"
-    out.mkdir()
-    arch = subprocess.run(["docker", "version", "--format", "{{.Server.Arch}}"], capture_output=True, text=True, check=True).stdout.strip()
-    env = {**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}
-    for args in (["-overlay", str(WORK / "overlay.json"), "-o", str(out / "cvlab"), "./tools/lab/cvlab"],
-                 ["-o", str(out / "cavevpn-guard"), "./native/linux/cavevpn-guard"],
-                 ["-o", str(out / "cavevpn-agent"), "./cmd/cavevpn-agent"],
-                 ["-o", str(out / "ask"), "./tools/lab-engine/ask"]):
-        subprocess.run(["go", "build", "-trimpath", *args], cwd=ROOT, env=env, check=True)
-    shutil.copy(ROOT / "native/linux/cavevpn-guard.service", out)
-    shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", out)
+    go_build(("cvlab", "./tools/lab/cvlab"), ("cavevpn-guard", "./native/linux/cavevpn-guard"),
+             ("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"))
+    shutil.copy(ROOT / "native/linux/cavevpn-guard.service", WORK / "bin")
+    shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", WORK / "bin")
+
+
+def overlay_root(overlay, anchor):
+    """The one difference to the product: whose DNS root is trusted."""
+    src = ROOT / "internal/resolver/config.go"
+    text, n = re.subn(r"var rootKeys = \[\]string\{.*?\n\}", "var rootKeys = []string{\n\t" + json.dumps(anchor.replace("\t", " ")) + ",\n}",
+                      src.read_text(), flags=re.S)
+    check(n == 1, "the trust anchors are somewhere else now")
+    to = WORK / "src" / "resolver_config.go"
+    to.write_text(text)
+    overlay[str(src)] = str(to)
+
+
+def start_provider():
+    routes = "; ".join(f"ip route replace {a}/32 via 10.81.20.10" for a in PROVIDER)
+    sh(ISP, routes)
+    for e in EXITS.values():
+        sh(e, routes)
+    sh("cveng-inet", "rm -rf /tmp/dns && cp -r /opt/images/dns /tmp/dns; " + "; ".join(f"ip addr replace {a}/32 dev lo" for a in PROVIDER))
+    subprocess.run(["docker", "exec", "-d", "cveng-inet", "unbound", "-c", "/tmp/dns/unbound.conf"], check=True)
+    # The image has no list of authorities, so this one is the whole list.
+    sh(PC, "mkdir -p /etc/ssl/certs /usr/lib/ssl && cp /opt/images/dns/cert.pem /etc/ssl/certs/ca-certificates.crt && cp /opt/images/dns/cert.pem /usr/lib/ssl/cert.pem")
 
 
 def install():
@@ -103,6 +175,7 @@ def up():
     build()
     subprocess.run([*COMPOSE, "up", "-d", "--build", *SERVICES], check=True)
     until("the network", lambda: sh(PC, "ip -4 route show default | grep -q . && ip -6 route show default | grep -q .", ok=False).returncode == 0, 60)
+    start_provider()
     install()
 
 
@@ -228,17 +301,259 @@ def connects(line):
     return f"connected in {took:.2f} s with the app's round trips, {r['Transport']} tunnel packets, 0 leaks, {len(s['checks'])} checks passed"
 
 
-SCENARIOS = [connects]
+def address_of(name, user="1000"):
+    """What an ordinary program of this computer gets for a name."""
+    return sh(PC, f"getent ahostsv4 {name} | awk 'NR==1 {{print $1}}'", ok=False, user=user).stdout.strip()
 
 
-def test(only):
+def names_are_filtered():
+    until("the right name", lambda: address_of("www.site.lab") == "198.51.100.10", 10)
+    for bad in ("doubleclick.net", "cdn.site.lab"):  # on the list, and hidden behind an alias
+        check(address_of(bad) == "", f"{bad} was not blocked: {address_of(bad)}")
+
+
+def filters_on():
+    ask("run", "connection.connect", {"profileId": "filters"})
+    return ask("until", "LOCAL_FILTERS")
+
+
+def local_filters(line):
+    """Names are filtered on this computer, without a VPN."""
+    began = time.monotonic()
+    s = filters_on()
+    took = time.monotonic() - began
+    names_are_filtered()
+    program = ask("service.status")["service"]["resolverProgram"]
+    check(program == {"origin": "system", "version": sh(PC, "unbound -V | awk 'NR==1 {print $2}'").stdout.strip()}, f"it says {program}")
+    d = sh(PC, "cavevpn doctor --lang en").stdout
+    check(f"Unbound {program['version']}, the one of the system. It is running now." in d, f"doctor says {d}")
+    line.reset()
+    traffic()
+    kinds = line.report()["ByKind"]
+    check("dns" not in kinds, f"names left without encryption: {kinds}")
+    check(kinds.get("ipv4", 0) > 0, "without a VPN ordinary traffic should pass")
+    why = ask("dns.explain", {"name": "doubleclick.net"})
+    disconnect()
+    check(ours_left() == "", f"left behind: {ours_left()}")
+    check(sh(PC, "pgrep -u cavevpn-dns", ok=False).stdout == "", "the resolver still runs")
+    return f"on in {took:.2f} s, checks {s['checks']}, 0 plain DNS packets, explained as {why['reasonCode'] if 'reasonCode' in why else sorted(why)}"
+
+
+def own_unbound(line):
+    """The Unbound that a package brings is used before the one of the system."""
+    own = "/usr/libexec/cavevpn/unbound"
+    sh(PC, f"install -m 755 /usr/sbin/unbound {own} && systemctl restart cavevpn-agent")
+    try:
+        filters_on()
+        names_are_filtered()
+        runs = sh(PC, "readlink /proc/$(pgrep -o -x -u cavevpn-dns unbound)/exe").stdout.strip()
+        check(runs == own, f"{runs} runs")
+        d = sh(PC, "cavevpn doctor --lang en").stdout
+        check("the one that comes with Cave VPN. It is running now." in d, f"doctor says {d}")
+        disconnect()
+    finally:
+        sh(PC, f"rm {own}; systemctl restart cavevpn-agent")
+    # A file that others may change is not trusted with a way past the guard.
+    sh(PC, f"install -m 777 /usr/sbin/unbound {own} && systemctl restart cavevpn-agent")
+    try:
+        program = ask("service.status")["service"]["resolverProgram"]
+        check(program["origin"] == "system", f"it trusts {program}")
+    finally:
+        sh(PC, f"rm {own}; systemctl restart cavevpn-agent")
+    return "our own first, then the one of the system, and never one that others may change"
+
+
+def filters_with_tunnel(line):
+    """The same behind the exit: the provider sees the exit, the line sees nothing."""
+    connect("both")
+    names_are_filtered()
+    check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+    line.reset(1)
+    traffic()
+    r = line.no_leak()
+    disconnect()
+    return f"0 leaks in {r['Frames']} frames"
+
+
+def resolver_dies(line):
+    """Somebody kills the resolver, then the relay. Names come back by themselves."""
+    connect("both")
+    names_are_filtered()
+    line.reset(1)
+    out = []
+    for what in ("unbound", "cavevpn-agent dns-relay"):
+        sh(PC, f"pkill -9 -u cavevpn-dns -f '{what}'")
+        began = time.monotonic()
+        until("names after " + what, lambda: address_of("www.site.lab") == "198.51.100.10", 20)
+        out.append(f"{what.split()[-1]} back after {time.monotonic() - began:.2f} s")
+        check(address_of("doubleclick.net") == "", "the filter is gone")
+    traffic()
+    line.no_leak()
+    ask("until", "EXIT_ACTIVE")
+    disconnect()
+    return ", ".join(out) + ", 0 leaks"
+
+
+def agent_dies(line):
+    """The agent is killed while it filters names behind the exit."""
+    connect("both")
+    line.reset(1)
+    old = pid()
+    sh(PC, f"kill -9 {old}")
+    began = time.monotonic()
+    until("the next agent", lambda: pid() not in (0, old), 20)
+    until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 20)
+    ask("until", "EXIT_ACTIVE")
+    took = time.monotonic() - began
+    names_are_filtered()
+    traffic()
+    line.no_leak()
+    n = sh(PC, "pgrep -c -u cavevpn-dns").stdout.strip()
+    check(n == "2", f"{n} programs of the resolver run")
+    disconnect()
+    return f"protected again after {took:.2f} s, 0 leaks"
+
+
+def provider_gone(line):
+    """The DNS provider does not answer. The reason is named, and nobody else is asked."""
+    sh("cveng-inet", "pkill -STOP unbound")
+    try:
+        began = time.monotonic()
+        ask("connection.connect", {"profileId": "filters"})
+        until("the reason", lambda: ask("core.snapshot")["reasonCode"] == "DNS_UNAVAILABLE", 20)
+        took = time.monotonic() - began
+        line.reset()
+        check(address_of("www.site.lab") == "", "the name came from somebody else")
+        check(ask("core.snapshot")["state"] == "CONNECTING", "it does not go on trying")
+    finally:
+        sh("cveng-inet", "pkill -CONT unbound")
+    ask("until", "LOCAL_FILTERS")
+    names_are_filtered()
+    disconnect()
+    return f"named after {took:.1f} s, on by itself when the provider is back"
+
+
+@contextlib.contextmanager
+def other_dns(at):
+    """Another DNS program of this computer. Its answers are easy to recognise."""
+    conf = f"""server:
+  interface: {at}
+  access-control: ::/0 allow
+  access-control: 0.0.0.0/0 allow
+  do-daemonize: yes
+  username: ""
+  chroot: ""
+  pidfile: /tmp/other.pid
+  use-syslog: no
+  logfile: /tmp/other.log
+  log-queries: yes
+  local-zone: "." redirect
+  local-data: ". A 192.0.2.66"
+"""
+    sh(PC, f"rm -f /tmp/other.*; cat > /tmp/other.conf <<'E'\n{conf}E\nunbound -c /tmp/other.conf")
+    try:
+        yield lambda: sh(PC, "grep -c ' IN$' /tmp/other.log", ok=False).stdout.strip()
+        check(sh(PC, f"dig +short +time=2 +tries=1 @{at} mine.lab", ok=False).stdout.strip() == "192.0.2.66", "the other program was disturbed")
+    finally:
+        sh(PC, "kill $(cat /tmp/other.pid)", ok=False)
+
+
+def port_taken(line):
+    """Another DNS program holds our address. It keeps working, and the reason is named."""
+    with other_dns("127.0.77.1") as asked:
+        o = ask("run", "connection.connect", {"profileId": "filters"})
+        check(o["reasonCode"] == "DNS_PORT_IN_USE", f"it says {o}")
+        check(ours_left() == "", f"left behind: {ours_left()}")
+        check(asked() == "0", f"it was asked {asked()} times")
+    return "DNS_PORT_IN_USE, nothing changed"
+
+
+def dns_neighbour(line):
+    """Another DNS program uses ::1. We work beside it, and no question ends there."""
+    def beside(asked):
+        names_are_filtered()
+        for n in range(30):
+            check(address_of(f"n{n}.site.lab") != "192.0.2.66", "the other program answered")
+        check(asked() == "0", f"the other program was asked {asked()} times")
+        check("::1" not in sh(PC, "resolvectl dns cavevpn-dns").stdout.split(), "the system is told about an address that is not ours")
+
+    with other_dns("::1") as asked:
+        filters_on()
+        beside(asked)
+        disconnect()
+    # It can also come later, while our service stands still.
+    filters_on()
+    sh(PC, "systemctl stop cavevpn-agent")
+    with other_dns("::1") as asked:
+        address_of("www.site.lab")
+        check(asked() == "0", "it was asked while the service stood still")
+        sh(PC, "systemctl start cavevpn-agent")
+        ask("until", "LOCAL_FILTERS")
+        beside(asked)
+        disconnect()
+    return "30 names each time, none of them asked there"
+
+
+def measures(line):
+    """A real handshake with each exit, without a tunnel."""
+    ids = {e["label"]: e["exitId"] for e in ask("exits.list")["items"]}
+    sh(EXITS[2], "ip link set wg0 down")
+    try:
+        ask("run", "exits.measure", {"exitIds": list(ids.values())})
+    finally:
+        sh(EXITS[2], "ip link set wg0 up; ip -6 addr add fd81:0:202::1/64 dev wg0 nodad 2>/dev/null; true")
+    seen = {e["label"]: e for e in ask("exits.list")["items"]}
+    check(ours_left() == "", "measuring left something behind")
+    check(seen["Exit 1"]["health"] == "up" and seen["Exit 2"]["health"] == "down" and seen["Exit 1"]["rttMs"], f"{seen}")
+    return f"Exit 1 answers after {seen['Exit 1']['rttMs']} ms, Exit 2 is down"
+
+
+def console_tool(line):
+    """doctor and recover after the service was stopped, in both languages."""
+    connect()
+    fine = sh(PC, "cavevpn doctor --lang en", ok=False)
+    check(fine.returncode == 0, f"doctor ends with {fine.returncode}: {fine.stdout}")
+    sh(PC, "systemctl stop cavevpn-agent")
+    line.reset(1)
+    traffic()
+    line.no_leak()
+    d = sh(PC, "LANG=el_GR.UTF-8 cavevpn doctor", ok=False)
+    check(d.returncode == 1 and "δεν λειτουργεί" in d.stdout and "sudo cavevpn recover" in d.stdout, f"{d.returncode}: {d.stdout}")
+    for secret in ("203.0.113", "10.81.", "fd81"):
+        check(secret not in d.stdout, f"an address in {d.stdout}")
+    json.loads(sh(PC, "cavevpn doctor --json", ok=False).stdout)
+    no = sh(PC, "echo n | cavevpn recover --lang en", ok=False)
+    check(no.returncode == 1 and ours_left() != "", f"{no.returncode}: {no.stdout}")
+    stranger = sh(PC, "cavevpn recover --yes", ok=False, user="1000")
+    check(stranger.returncode == 3 and ours_left() != "", f"{stranger.returncode}: {stranger.stdout}")
+    yes = sh(PC, "echo y | cavevpn recover --lang en", ok=False)
+    check(yes.returncode == 0 and ours_left() == "", f"{yes.returncode}: {yes.stdout} left {ours_left()}")
+    check(seen_as() not in (None, "203.0.113.1"), f"the network is not back: {seen_as()}")
+    check(sh(PC, "cavevpn recover --yes", ok=False).returncode == 0, "a second run fails")
+    sh(PC, "systemctl start cavevpn-agent")
+    ask("until", "OFF")
+    check(ours_left() == "", "the next start put the guard back")
+    return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
+
+
+SCENARIOS = [connects, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+
+
+def prepare():
     ids = {e["label"] for e in ask("exits.list")["items"]}
     for n in EXITS:
         if f"Exit {n}" not in ids:
             add_exit(n)
+    ask("resolver.setUpstream", {"resolverId": "quad9-secured"})
     have = {p["profileId"] for p in ask("profiles.list")["items"]}
-    if "strict" not in have:
-        add_profile("strict")
+    for name, change in {"strict": {}, "both": {"dnsPolicy": "local-filter"},
+                         "filters": {"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter", "failureMode": "manual"}}.items():
+        if name not in have:
+            add_profile(name, **change)
+
+
+def test(only):
+    prepare()
     line, bad = Line(), 0
     for f in SCENARIOS:
         if only and only not in f.__name__:
@@ -249,6 +564,7 @@ def test(only):
             bad += 1
             print(f"FAIL {f.__name__}: {e}", flush=True)
             print(sh(PC, "journalctl -u cavevpn-agent --no-pager -n 15 -o cat", ok=False).stdout)
+            ask("run", "connection.disconnect", {})
     return bad
 
 
@@ -267,12 +583,10 @@ def main():
 
 
 def build_agent_again():
-    build_dir = WORK / "bin"
-    arch = subprocess.run(["docker", "version", "--format", "{{.Server.Arch}}"], capture_output=True, text=True, check=True).stdout.strip()
-    env = {**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}
-    for name, src in (("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask")):
-        subprocess.run(["go", "build", "-trimpath", "-o", str(build_dir / name), src], cwd=ROOT, env=env, check=True)
-    shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", build_dir)
+    # The copy with the other root key has to follow the source.
+    overlay_root({}, (WORK / "images" / "dns" / "anchor").read_text().strip())
+    go_build(("cavevpn-agent", "./cmd/cavevpn-agent"), ("ask", "./tools/lab-engine/ask"))
+    shutil.copy(ROOT / "cmd/cavevpn-agent/cavevpn-agent.service", WORK / "bin")
     install()
 
 

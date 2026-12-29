@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -435,6 +436,78 @@ func TestPortSurvivesTheRelay(t *testing.T) {
 	apply(t, p, set)
 	if a := ask(t, "udp", s.Addrs[0], question(1, "bad.example.", 1, false, false), 3*time.Second); a == nil || !isBlocked(t, a) {
 		t.Fatal("the new relay does not filter")
+	}
+}
+
+// Another DNS program on the second address keeps it, and we do not claim it. On
+// the first address nothing can work, so nothing is taken at all.
+func TestAddressOfAnotherProgram(t *testing.T) {
+	v4, v6 := netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()
+	for name, c := range map[string]struct {
+		network string
+		taken   netip.Addr
+		want    []netip.Addr
+	}{
+		"second, udp": {"udp", v6, []netip.Addr{v4}},
+		"second, tcp": {"tcp", v6, []netip.Addr{v4}},
+		"first, udp":  {"udp", v4, nil},
+		"first, tcp":  {"tcp", v4, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var port uint16
+			if c.network == "udp" {
+				o, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(c.taken, 0)))
+				if err != nil {
+					t.Skip("no such address here")
+				}
+				defer o.Close()
+				port = o.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+			} else {
+				o, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(netip.AddrPortFrom(c.taken, 0)))
+				if err != nil {
+					t.Skip("no such address here")
+				}
+				defer o.Close()
+				port = o.Addr().(*net.TCPAddr).AddrPort().Port()
+			}
+			s, err := Bind(port, v4, v6)
+			if c.want == nil {
+				if !errors.Is(err, ErrPortInUse) {
+					t.Fatalf("got %v", err)
+				}
+				if s, err := Bind(port, v6); err != nil || len(s.Addrs) != 1 {
+					t.Fatalf("the other address is not free: %v", err)
+				} else {
+					s.Close()
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var got []netip.Addr
+			for _, a := range s.Addrs {
+				got = append(got, a.Addr())
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("we claim %v", got)
+			}
+			// Half an address would be worse than none.
+			other := map[string]string{"udp": "tcp", "tcp": "udp"}[c.network]
+			at := netip.AddrPortFrom(c.taken, port).String()
+			if other == "udp" {
+				p, err := net.ListenPacket("udp", at)
+				if err != nil {
+					t.Fatalf("a socket stayed behind: %v", err)
+				}
+				p.Close()
+			} else if l, err := net.Listen("tcp", at); err != nil {
+				t.Fatalf("a socket stayed behind: %v", err)
+			} else {
+				l.Close()
+			}
+		})
 	}
 }
 

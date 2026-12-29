@@ -77,6 +77,11 @@ func TestDeriveState(t *testing.T) {
 		{"blocked and proven", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: good}, StateBlocked, ReasonTunnel},
 		{"blocked, proof too old", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: map[string]proof{CheckBlock: at(pass, time.Hour)}}, StateError, ReasonTunnel},
 		{"blocked, but nobody can tell without a network", facts{phase: phaseBlocked, reason: ReasonOffline, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateError, ReasonOffline},
+		{"just started, no network to try the guard with", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateRecovering, ReasonOffline},
+		{"just started, nobody has looked", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second}, StateRecovering, ReasonOffline},
+		{"just started, the guard holds", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: good}, StateBlocked, ReasonOffline},
+		{"just started, the guard is gone", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: map[string]proof{CheckBlock: at(failed, 0)}}, StateError, ReasonOffline},
+		{"started a while ago, still nobody can tell", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateError, ReasonOffline},
 		{"refused", facts{phase: phaseFailed, reason: "PERMISSION_DENIED"}, StateError, "PERMISSION_DENIED"},
 
 		{"address confirmed", edit(func(f *facts) { f.exitIP = ipVerified }), StateExit, ""},

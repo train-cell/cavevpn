@@ -131,6 +131,9 @@ func (c Config) render(anchors []string) (string, error) {
 	p("  do-daemonize: no\n  use-syslog: no\n  verbosity: 0\n  log-queries: no\n  log-replies: no\n  log-local-actions: no\n  log-servfail: no\n  val-log-level: 0")
 	p("  hide-identity: yes\n  hide-version: yes\n  num-threads: 1\n  msg-cache-size: 8m\n  rrset-cache-size: 16m\n  key-cache-size: 4m\n  neg-cache-size: 1m")
 	p("  edns-buffer-size: 1232\n  max-udp-size: 1232\n  outgoing-num-tcp: 32\n  incoming-num-tcp: 64\n  ede: yes\n  harden-dnssec-stripped: yes\n  val-permissive-mode: no")
+	// Many homes have an IPv6 address that leads nowhere, and trying it first costs
+	// seconds. Where there is no IPv4 that shows at once, and IPv6 is used.
+	p("  prefer-ip4: yes")
 	// A connection that was lost must not silence the provider for minutes.
 	p("  infra-host-ttl: 60\n  infra-keep-probing: yes")
 	modules := "validator iterator"
@@ -146,6 +149,9 @@ func (c Config) render(anchors []string) (string, error) {
 			return "", errors.New("resolver: unusable certificate path")
 		}
 		p(`  tls-cert-bundle: "%s"`, c.CABundle)
+	} else {
+		// Without one of the two, Unbound trusts nobody and answers nothing.
+		p("  tls-system-cert: yes")
 	}
 	// Answers to the built-in check, see dns.CheckAllowed.
 	p("  local-zone: \"check.cavevpn.invalid.\" static")
