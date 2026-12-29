@@ -713,6 +713,7 @@ func TestCounters(t *testing.T) {
 		t.Errorf("without a tunnel there is nothing to count: %+v", c)
 	}
 	connect(t, a, testPlan(), journal{})
+	started := 0
 	m.drops = 5
 	c, _ = a.ReadCounters(context.Background())
 	if *c.FirewallDrops != 5 || *c.RxBytes != 7 || *c.TxBytes != 9 || !*c.InterfaceUp {
@@ -724,6 +725,21 @@ func TestCounters(t *testing.T) {
 	m.drops = 1 // PF starts again at zero with new rules
 	if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 6 {
 		t.Errorf("the count went backwards: %d", *c.FirewallDrops)
+	}
+
+	// The engine asks every 3 seconds for as long as the tunnel is up.
+	started, m.drops = len(m.log), 4
+	for range 5 {
+		if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 6 || *c.RxBytes != 7 {
+			t.Errorf("%+v", c)
+		}
+	}
+	if len(m.log) != started {
+		t.Errorf("reading the counters started %v", m.log[started:])
+	}
+	a.looked = a.looked.Add(-countEvery)
+	if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 9 {
+		t.Errorf("an old number stays: %d", *c.FirewallDrops)
 	}
 }
 

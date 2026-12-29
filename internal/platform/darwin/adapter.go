@@ -121,6 +121,8 @@ type Adapter struct {
 	plan     *platform.Plan
 	old      []netip.AddrPort  // exits before this one that the guard still lets the tunnel reach
 	drops    map[string]uint64 // counted before the last reload of the rules
+	stopped  uint64            // what the guard had stopped in all, when somebody last looked
+	looked   time.Time         // when that was, or zero if the number is old
 	noted    string            // the digest of the rules this run has loaded
 	expiry   *time.Timer
 	card     int
@@ -595,6 +597,34 @@ func (a *Adapter) keepCounts(ctx context.Context) {
 	for k, v := range now {
 		a.drops[k] += v
 	}
+	a.looked = time.Time{}
+}
+
+// countEvery is how old the number of stopped packets may be. The engine reads the
+// counters every 3 seconds for the bytes of the tunnel, which cost nothing. This
+// number needs a program each time, and starting one wakes the computer about 50 times.
+const countEvery = 15 * time.Second
+
+// stoppedPackets says how many packets the guard has stopped, or nil if PF does not say.
+func (a *Adapter) stoppedPackets(ctx context.Context) *uint64 {
+	before := func() uint64 { return a.drops[policy.CounterGuard] + a.drops[policy.CounterDNS] }
+	a.stateMu.Lock()
+	n, kept, known := a.stopped, before(), !a.looked.IsZero() && time.Since(a.looked) < countEvery
+	a.stateMu.Unlock()
+	if known {
+		return &n
+	}
+	live := a.liveCounts(ctx)
+	if live == nil {
+		return nil
+	}
+	n = kept + live[policy.CounterGuard] + live[policy.CounterDNS]
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if before() == kept { // otherwise the rules were loaded again in between
+		a.stopped, a.looked = n, time.Now()
+	}
+	return &n
 }
 
 func (a *Adapter) liveCounts(ctx context.Context) map[string]uint64 {
@@ -913,12 +943,7 @@ func (a *Adapter) ReadCounters(ctx context.Context) (agentapi.Counters, error) {
 			}
 		}
 	}
-	if live := a.liveCounts(ctx); live != nil {
-		a.stateMu.Lock()
-		n := live[policy.CounterGuard] + live[policy.CounterDNS] + a.drops[policy.CounterGuard] + a.drops[policy.CounterDNS]
-		a.stateMu.Unlock()
-		c.FirewallDrops = &n
-	}
+	c.FirewallDrops = a.stoppedPackets(ctx)
 	index := 0
 	if up {
 		index = w.index()

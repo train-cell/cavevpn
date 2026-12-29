@@ -51,6 +51,7 @@ func finding(status, reason string) platform.Finding {
 func (a *Adapter) keepChecks(v platform.Verification) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
+	a.looked = time.Time{} // the check itself sent packets into the guard, and a new connection counts from here
 	a.checks = map[string]platform.Finding{"tunnel": v.Tunnel, "route": v.Route, "dns": v.DNS, "block": v.Block,
 		"egressV4": v.EgressV4, "egressV6": v.EgressV6}
 }
