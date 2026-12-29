@@ -382,7 +382,7 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	e.mu.Lock()
 	old := e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
-	n := old
+	n := copyOf(old)
 	// Only the fields that were sent change. null clears one.
 	if json.Unmarshal(c.raw, &n) != nil {
 		return nil, refuse("INVALID_REQUEST")
@@ -405,6 +405,15 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 		}
 	}
 	return e.setPreferences(c.who.UID, old, n)
+}
+
+// copyOf is p with values of its own. JSON is read into the place that a pointer
+// names. Without a copy that would be the value in use, and a change would take
+// effect before anybody had looked at it, also one that is refused.
+func copyOf(p contracts.Preferences) (out contracts.Preferences) {
+	b, _ := json.Marshal(p) // plain data, cannot fail
+	_ = json.Unmarshal(b, &out)
+	return out
 }
 
 // ownPreferences belong to one account. Nobody else sees or uses them. Whoever
