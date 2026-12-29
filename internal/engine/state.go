@@ -238,7 +238,7 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	// beside the tunnel. It is the one thing nobody may believe without one.
 	if guard := f.proofs[CheckBlock]; f.mode != ModeFilters && guard.unseen(now) {
 		return StateChecking, ReasonOffline
-	} else if f.mode != ModeFilters && guard.fresh(now) && (guard.status == failed || guard.status == unknown) {
+	} else if f.mode != ModeFilters && guard.now(now) == failed {
 		return StateError, orElse(guard.reason, ReasonBlock)
 	}
 	// A check the profile does not depend on still has to be named when it
@@ -246,7 +246,8 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	optional := ""
 	for _, c := range checkOrder {
 		p := f.proofs[c]
-		if !slices.Contains(f.required, c) && (p.now(now) == failed || p.now(now) == unknown && p.fresh(now) && p.reason != "") {
+		unproven := c == CheckBlock && f.mode != ModeFilters // the tunnel works, and nobody can tell what goes beside it
+		if !slices.Contains(f.required, c) && (p.now(now) == failed || p.now(now) == unknown && p.fresh(now) && (p.reason != "" || unproven)) {
 			optional = orElse(p.reason, checkReason[c])
 			break
 		}

@@ -71,6 +71,9 @@ func (e *Engine) planChecks() {
 	if e.hub.Watched() {
 		gap = watchedGap
 	}
+	if n := e.co.unproven; e.co.cur != nil && 0 < n && n <= quickLooks {
+		gap = time.Duration(n) * unprovenGap
+	}
 	e.co.nextCheck = e.mono() + gap
 	e.planAddress()
 }
@@ -227,9 +230,6 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		e.adopt(m, l, f)
 	})
 	e.planChecks()
-	if 0 < c.unproven && c.unproven < 4 {
-		c.nextCheck = e.mono() + unprovenGap
-	}
 	switch {
 	case !late:
 		c.lateSince, c.quietSince = 0, 0

@@ -117,7 +117,7 @@ export function isBroken(snapshot: Snapshot): boolean {
 
 /** The tunnel works, and nobody can tell whether something goes beside it. A guard that is known not to hold is another matter. */
 export const isUpUnproven = (snapshot: Snapshot): boolean =>
-  snapshot.state === "ERROR" && snapshot.reasonCode === "BLOCK_NOT_CONFIRMED" && snapshot.activeProfileId !== null && snapshot.checks.block === "unknown" && snapshot.checks.tunnel === "pass" && !isBroken(snapshot);
+  (snapshot.state === "DEGRADED" || snapshot.state === "ERROR") && snapshot.reasonCode === "BLOCK_NOT_CONFIRMED" && snapshot.activeProfileId !== null && snapshot.checks.block === "unknown" && snapshot.checks.tunnel === "pass" && !isBroken(snapshot);
 
 export const MOVING_STATES: readonly Snapshot["state"][] = ["CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING"];
 

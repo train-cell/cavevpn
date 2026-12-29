@@ -20,7 +20,8 @@ const (
 	attemptLimit = 30 * time.Second
 	tunnelLimit  = 15 * time.Second
 	secondLook   = time.Second      // before one failed check counts
-	unprovenGap  = 3 * time.Second  // to the next look at a guard that was not seen at work
+	unprovenGap  = 3 * time.Second  // to the next look at a guard that was not seen at work, and longer every time
+	quickLooks   = 4                // until it is looked at like everything else
 	renewTries   = 3                // times that a guard is set again at once
 	renewGap     = 30 * time.Second // after them, doubled every time
 	renewRest    = 10 * time.Minute
@@ -561,7 +562,10 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	e.mu.Unlock()
 	c.cur, c.last, c.back, c.was, c.tries, c.retryAt, c.lateSince, c.quietSince = l, l, nil, true, 0, 0, 0, 0
 	c.want = &l.target
-	c.addressFail, c.owed, c.asked = 0, false, false
+	c.addressFail, c.owed, c.asked, c.unproven = 0, false, false, 0
+	if !l.strict() && l.mode() != ModeFilters && f.proofs[CheckBlock].status != pass {
+		c.unproven = 1
+	}
 	e.askNext(l, f.ip)
 	e.settle()
 	if !l.local() {

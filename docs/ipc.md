@@ -194,10 +194,11 @@ A guard that is on record already can be closed without another line in the jour
 | The tunnel or its routes are lost | `BLOCKED` | `BLOCKED` where the system has `hold-until-verified`, otherwise `DEGRADED` |
 | Wrong answers about names, and the tunnel works | `BLOCKED` | `DEGRADED`: applications use the tunnel, and nothing leaves beside it |
 | The exit has a wrong address | `BLOCKED` with `EXIT_MISMATCH` | `ERROR` with `EXIT_MISMATCH`, and the connection stays |
-| The guard does not hold, or nobody can tell whether it does | `ERROR` | `ERROR` with `BLOCK_NOT_CONFIRMED`, and the connection stays |
+| The guard does not hold | `ERROR` | `ERROR` with `BLOCK_NOT_CONFIRMED`, and the connection stays |
+| Nobody can tell whether the guard holds, and the tunnel works | `ERROR` | `DEGRADED` with `BLOCK_NOT_CONFIRMED`, and the connection stays |
 | The guard is in place, and without a network there is nothing to try it with (`FLOW_NOT_OBSERVED`) | `CHECKING` with the reason | `CHECKING` with `NO_NETWORK` |
 
-When a look shows that the guard is missing, the agent sets it again at once and looks a second time after a second, so what another program took away is back within a minute. Only what is still wrong then is said, and the next look follows after three seconds. When a look does not see the guard at work in a profile that is not strict, the last proof counts until that next look.
+When a look shows that the guard is missing, the agent sets it again at once and looks a second time after a second, so what another program took away is back within a minute. Only what is still wrong then is said, and the next looks follow after three seconds, six, nine and twelve. When a look does not see the guard at work in a profile that is not strict, the last proof counts until that next look.
 
 In a profile that is not strict the guard is set again three times at once. After that the time in between doubles, from 30 seconds up to about an hour, because another program does not let it stay, and on macOS every time ends the connections of the other programs. The state is `ERROR` meanwhile. With a strict profile there is no such limit.
 

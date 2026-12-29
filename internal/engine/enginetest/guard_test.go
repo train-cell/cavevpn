@@ -72,11 +72,14 @@ func TestGuardWithoutAProof(t *testing.T) {
 					n := w.os.count("Guard") + w.os.count("Hold")
 					time.Sleep(2 * time.Minute)
 					for range 3 {
-						s := a.snap()
-						if s.State != "ERROR" {
+						s, want := a.snap(), "ERROR"
+						if mode == "manual" && b.Status == "unknown" {
+							want = "DEGRADED" // it may hold, and the tunnel works
+						}
+						if string(s.State) != want {
 							t.Errorf("it says %s", say(s))
 						}
-						if mode == "manual" && (say(s) != "ERROR BLOCK_NOT_CONFIRMED" || s.Checks.Tunnel != "pass" || w.os.now() == "closed") {
+						if mode == "manual" && (say(s) != want+" BLOCK_NOT_CONFIRMED" || s.Checks.Tunnel != "pass" || w.os.now() == "closed") {
 							t.Errorf("it says %s, tunnel %s, applications reach %q", say(s), s.Checks.Tunnel, w.os.now())
 						}
 						if s.Checks.EgressV6 == "unsupported" {
@@ -114,7 +117,7 @@ func TestLooksThatMissTheGuard(t *testing.T) {
 	}{
 		{"unknown", 1, nil},
 		{"unknown", 2, nil},
-		{"unknown", 5, []string{"ERROR BLOCK_NOT_CONFIRMED", "EXIT_ACTIVE"}},
+		{"unknown", 5, []string{"DEGRADED BLOCK_NOT_CONFIRMED", "EXIT_ACTIVE"}},
 		{"fail", 1, nil},
 		{"fail", 3, []string{"ERROR BLOCK_NOT_CONFIRMED", "EXIT_ACTIVE"}},
 	} {
@@ -138,14 +141,41 @@ func TestLooksThatMissTheGuard(t *testing.T) {
 			n, wrong := len(a.states()), time.Duration(0)
 			for range 1800 {
 				time.Sleep(100 * time.Millisecond)
-				if a.snap().State == "ERROR" {
+				if s := a.snap().State; s == "ERROR" || s == "DEGRADED" {
 					wrong += 100 * time.Millisecond
 				}
 			}
-			if s := a.states()[n:]; !slices.Equal(s, c.want) || wrong > 6*time.Second {
+			if s := a.states()[n:]; !slices.Equal(s, c.want) || wrong > 8*time.Second {
 				t.Errorf("%s, %d looks: states %v, wrong for %v", c.status, c.missed, s, wrong)
 			}
 		})
+	}
+}
+
+// On a Mac a connection from before the installation goes around the guard until
+// it ends. The person hears about it and not about a missing network, and it is
+// over soon after the connection.
+func TestOlderConnectionThatGoesAroundTheGuard(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		for _, over := range []time.Duration{3 * time.Second, 21 * time.Second, 10 * time.Minute} {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": mode})
+				w.os.set(func(o *fakeOS) {
+					o.broken["block"] = platform.Finding{Status: "unknown", ReasonCode: "OLDER_CONNECTIONS_AROUND"}
+				})
+				time.AfterFunc(over, func() { w.os.set(func(o *fakeOS) { delete(o.broken, "block") }) })
+				a.connect("p1")
+				began := time.Now()
+				a.within(over+40*time.Second, "EXIT_ACTIVE")
+				if d := time.Since(began); mode == "manual" && over < time.Minute && d > over+12*time.Second {
+					t.Errorf("over after %v, and said after %v", over, d)
+				}
+				if s := a.states(); slices.ContainsFunc(s, func(s string) bool { return strings.HasSuffix(s, "NO_NETWORK") }) ||
+					mode == "manual" && !slices.Contains(s, "DEGRADED BLOCK_NOT_CONFIRMED") {
+					t.Errorf("%s, over after %v: states %v", mode, over, s)
+				}
+			})
+		}
 	}
 }
 

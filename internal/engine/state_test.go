@@ -74,7 +74,12 @@ func TestDeriveState(t *testing.T) {
 		{"nobody can tell about the guard of a manual profile", edit(func(f *facts) {
 			f.required = []string{CheckTunnel, CheckRoute}
 			f.proofs = with(CheckBlock, at(unknown, 0))
-		}), StateError, ReasonBlock},
+		}), StateDegraded, ReasonBlock},
+		{"nor about the address, which has to be right", edit(func(f *facts) {
+			f.required = []string{CheckTunnel, CheckRoute}
+			f.proofs = with(CheckBlock, at(unknown, 0))
+			f.exitIPNeeded = true
+		}), StateError, ReasonVerifier},
 		{"without a network there is nothing to try that guard with", edit(func(f *facts) {
 			f.required = []string{CheckTunnel, CheckRoute}
 			f.proofs = with(CheckBlock, proof{status: unknown, detail: ReasonUnseen, at: now, ttl: time.Minute})

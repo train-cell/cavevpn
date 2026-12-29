@@ -158,7 +158,7 @@ func (f findings) judge() *failure {
 		if !slices.Contains(f.required, c) || p.status == pass || p.status == unsupported && (c == CheckV4 || c == CheckV6) {
 			continue
 		}
-		if c == CheckBlock && p.status == unknown {
+		if c == CheckBlock && p.status == unknown && (p.detail == ReasonUnseen || p.detail == "") {
 			return broken(ReasonOffline, p.detail)
 		}
 		if c == CheckDNS {
