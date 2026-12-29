@@ -126,7 +126,7 @@ You do not have to write code. These help the most right now:
 - **Read a text** in the app or in the documents and tell us what you did not understand.
 - **Take something from the [roadmap](ROADMAP.md)**, such as a second protocol or a browser extension.
 
-[Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+[Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md). You can write in English or in Greek.
 
 To build and test everything you also need Go and Rust, and Docker for the lab. The lab changes no DNS, firewall or VPN setting of your computer. On Linux it needs [two commands first](docs/en/verify.md#on-a-linux-computer):
 

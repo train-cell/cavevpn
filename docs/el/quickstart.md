@@ -107,7 +107,7 @@ sudo cavevpn doctor     # τι ισχύει τώρα
 sudo cavevpn recover    # ρωτά και μετά επαναφέρει το δίκτυο
 ```
 
-Στα Windows, σε τερματικό με δικαιώματα διαχειριστή: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` και `recover`. Σε πύλη ή server εξόδου: `sudo cavectl doctor`. [Περισσότερα](../ipc.md#when-nobody-answers)
+Στα Windows, σε τερματικό με δικαιώματα διαχειριστή: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` και `recover`. Σε πύλη ή server εξόδου: `sudo cavectl doctor`. [Περισσότερα, στα αγγλικά](../ipc.md#when-nobody-answers)
 
 ## Αφαίρεση
 
