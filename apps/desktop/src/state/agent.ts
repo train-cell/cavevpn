@@ -41,6 +41,8 @@ export interface Tick {
   handshakeAgeSeconds: number | null;
 }
 
+export type ModelAnswer = Extract<AgentEvent, { event: "advice.answered" }>["data"];
+
 export interface AgentState extends Lists {
   link: LinkState;
   /** The line that lets this account use the service, exactly as it came. Only while the link is "denied". */
@@ -51,6 +53,8 @@ export interface AgentState extends Lists {
   operations: Readonly<Record<string, Operation>>;
   settled: { changeId: string; outcome: "confirmed" | "rolled-back" } | null;
   ticks: readonly Tick[];
+  /** What the model of the person wrote, by the question it belongs to. */
+  answers: Readonly<Record<string, ModelAnswer>>;
 }
 
 const empty = <T>(): Loadable<T> => ({ data: null, error: null, loading: false, at: null });
@@ -68,6 +72,7 @@ export function isConfirmed(state: Pick<AgentState, "link" | "snapshot">): state
 
 const KEEP_TICKS = 120;
 const KEEP_OPERATIONS = 30;
+const KEEP_ANSWERS = 4;
 
 async function allPages<T>(page: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
   const items: T[] = [];
@@ -101,6 +106,7 @@ export function createAgent(bridge: Bridge): Agent {
     operations: {},
     settled: null,
     ticks: [],
+    answers: {},
     exits: empty(),
     profiles: empty(),
     filters: empty(),
@@ -216,6 +222,10 @@ export function createAgent(bridge: Bridge): Agent {
         break;
       case "updates.changed":
         patch("service", (service) => ({ ...service, updates: [...service.updates.filter((u) => u.channel !== event.data.channel), event.data] }));
+        break;
+      case "advice.answered":
+        // It may come before the answer to the question, or long after it. Whoever asked knows which one is theirs.
+        store.set((s) => ({ answers: Object.fromEntries([...Object.entries(s.answers).slice(-KEEP_ANSWERS + 1), [event.data.adviceId, event.data]]) }));
         break;
       case "recovery.needed":
         store.set((s) => ({ recovery: { ...s.recovery, data: event.data, error: null, at: clock().now() } }));

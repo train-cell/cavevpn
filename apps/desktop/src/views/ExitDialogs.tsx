@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type React
 import { FileUp } from "lucide-react";
 import type { Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
 import { Alert, Button, ChoiceCards, Fingerprint, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
-import { go, openDialog, useAgent, useApp, useFailure, useLang, usePending, useText } from "../app";
+import { go, openDialog, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { EXIT_SERVER } from "../lib/commands";
 import { texts } from "../lib/text";
@@ -11,10 +11,17 @@ import { exitKind } from "../places/exitText";
 import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import type { Dialog } from "../state/ui";
+import { AdviceText, useAdvice } from "../shell/Advice";
 import { CommandLine, FailureOf } from "./parts";
 
 const T = texts({
   add: ["Προσθήκη εξόδου", "Add exit"],
+  compareTitle: ["Σύγκριση εξόδων", "Compare exits"],
+  compareFor: ["Όσες δέχεται το προφίλ «{name}». Το κείμενο δεν επιλέγει έξοδο, αυτό το κάνεις εσύ στη λίστα.", "Those that the profile “{name}” accepts. The text selects no exit, you do that in the list."],
+  compareAll: ["Όλες οι έξοδοι. Το κείμενο δεν επιλέγει έξοδο, αυτό το κάνεις εσύ στη λίστα.", "All exits. The text selects no exit, you do that in the list."],
+  comparing: ["Σύγκριση…", "Comparing…"],
+  compareOld: ["Οι έξοδοι άλλαξαν στο μεταξύ, οπότε το κείμενο δεν ισχύει πια.", "The exits have changed meanwhile, so the text no longer holds."],
+  compareAgain: ["Νέα σύγκριση", "Compare again"],
   edit: ["Επεξεργασία εξόδου", "Edit exit"],
   remove: ["Αφαίρεση εξόδου", "Remove exit"],
   close: ["Κλείσιμο", "Close"],
@@ -137,6 +144,7 @@ export default function ExitDialogs({ dialog }: { dialog: Dialog }): ReactElemen
   const app = useApp();
   const close = useCallback(() => openDialog(app, null), [app]);
   if (dialog.kind === "exit-add") return <AddDialog dialog={dialog} onClose={close} />;
+  if (dialog.kind === "exit-compare") return <CompareDialog onClose={close} />;
   if (dialog.kind === "exit-edit") return <EditDialog exitId={dialog.exitId} onClose={close} />;
   return <RemoveDialog exitId={dialog.exitId} onClose={close} />;
 }
@@ -419,6 +427,47 @@ function DetailFields({ value, onChange, tried }: { value: Details; onChange: (n
       ) : null}
       <TextField label={t("cost")} hint={t("costHint")} value={value.costNote} maxLength={80} onChange={(e) => onChange({ ...value, costNote: e.target.value })} />
     </div>
+  );
+}
+
+/** The exits in words. The service lists only those that the profile accepts, best first. */
+function CompareDialog({ onClose }: { onClose: () => void }): ReactElement {
+  const t = useText(T);
+  const { profile } = usePanel();
+  const direct = profile?.routingMode === "DIRECT" ? profile : null;
+  const about = useAgent((s) => (s.exits.data ?? []).map((e) => [e.exitId, e.enabled, e.health, e.rttMs, e.exitIpStatus, e.families.join("+"), e.validUntil, e.exitId === s.snapshot?.activeExitId].join(" ")).join("|"));
+  const { ask, drop, text, old, asking } = useAdvice("exits", `${direct?.profileId ?? ""}|${direct?.revision ?? ""}|${about}`, direct?.profileId ?? null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) void ask();
+    first.current = false;
+  }, [ask]);
+  useEffect(() => drop, [drop]);
+  return (
+    <Modal
+      open
+      title={t("compareTitle")}
+      closeLabel={t("close")}
+      onClose={onClose}
+      footer={
+        <>
+          {old ? (
+            <Button variant="primary" onClick={() => void ask()}>
+              {t("compareAgain")}
+            </Button>
+          ) : null}
+          <Button onClick={onClose}>{t("close")}</Button>
+        </>
+      }
+    >
+      <div className="stack stack--tight">
+        <p className="cv-muted">{direct ? t("compareFor", { name: direct.displayName }) : t("compareAll")}</p>
+        <div role="status" data-testid="advice" className="stack stack--tight">
+          {text ? <AdviceText key={text.adviceId} advice={text} /> : old ? <p>{t("compareOld")}</p> : asking ? <Skeleton rows={3} label={t("comparing")} /> : null}
+        </div>
+        <FailureOf name="advice:exits" />
+      </div>
+    </Modal>
   );
 }
 

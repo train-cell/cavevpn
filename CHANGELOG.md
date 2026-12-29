@@ -49,6 +49,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Admin panel of the gateway in Greek and English: where each group goes out, devices and invitations, paths and exits, filters and exceptions, local access, activity, settings and backups. Every change shows its effect first and waits for a confirmation with the gateway's own countdown. It works by keyboard and screen reader, in light, dark and high contrast colours.
 - Linux: one package for Ubuntu and Debian and one for Fedora, with the app, its service, the guard and the resolver. An update keeps the connection, and a removal gives the network back first, or stops and says why.
 - Linux: a resolver of our own, Unbound 1.26.3 with OpenSSL 3.5.10, built from Debian's sources. The packages do not touch the DNS service of the system. Its security updates come with Cave VPN.
+- "Explain this" says in plain words what the state of the connection means, and "Compare exits" how the exits of a profile differ. Both texts come from fixed rules on this computer.
+- Optional: a model that you already run on this computer may write its own explanation below that text. It is off at first, it gets only codes and numbers, its text is marked as its own, and nothing in it can be pressed. Cave VPN does not download a model.
+- Measuring, comparing and adding exits is possible in small windows too, from the list of places.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 
 ### Changed

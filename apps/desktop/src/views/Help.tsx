@@ -79,6 +79,11 @@ const TOPICS: Texts[] = [
     b: ["Μια τηλεόραση που χρησιμοποιεί μόνο το DNS της πύλης παίρνει φίλτρα, αλλά κρατά την οικιακή IP.", "A TV that uses only the DNS of the gateway gets the filters but keeps the home IP."],
   },
   {
+    title: ["Εξηγήσεις και μοντέλο σε αυτόν τον υπολογιστή", "Explanations and a model on this computer"],
+    a: ["Το «Εξήγησέ το» στις Λεπτομέρειες λέει τι σημαίνει η κατάσταση και το «Σύγκριση εξόδων» πώς διαφέρουν οι έξοδοι. Τα κείμενα βγαίνουν από σταθερούς κανόνες, χωρίς Internet και χωρίς μοντέλο.", "“Explain this” in Details says what the state means, and “Compare exits” how the exits differ. The texts come from fixed rules, without the Internet and without a model."],
+    b: ["Αν τρέχεις ήδη δικό σου μοντέλο εδώ, μπορείς να δηλώσεις τη διεύθυνση και το όνομά του στις Ρυθμίσεις. Παίρνει μόνο κωδικούς και αριθμούς. Το κείμενό του εμφανίζεται χωριστά, μπορεί να κάνει λάθος και δεν αλλάζει ούτε επιλέγει τίποτα.", "If you already run a model of your own here, you can give its address and name in Settings. It gets only codes and numbers. Its text is shown apart, it may be wrong, and it changes and selects nothing."],
+  },
+  {
     title: ["Παύση και αυτόματη σύνδεση", "Pause and automatic connection"],
     a: ["Παύση για 5, 15 ή 30 λεπτά υπάρχει μόνο σε προφίλ όπου έχεις επιλέξει «Απόφαση δική μου». Όσο διαρκεί, η κίνηση βγαίνει χωρίς VPN. Μετά από ύπνο ή επανεκκίνηση η παύση ακυρώνεται.", "A pause of 5, 15 or 30 minutes exists only in profiles where you have chosen “I decide”. While it lasts, traffic leaves without the VPN. After sleep or a restart the pause is cancelled."],
     b: ["Η αυτόματη σύνδεση σε άγνωστο Wi-Fi ρυθμίζεται σε κάθε προφίλ. Μέχρι να την ανοίξεις δεν γίνεται τίποτα μόνο του.", "Automatic connection on unknown Wi-Fi is set in each profile. Until you turn it on, nothing happens by itself."],
