@@ -404,18 +404,16 @@ def cmd_test_contracts(_args):
 
 
 def cmd_test_ui(_args):
-    rc = 0
-    if (ROOT / "package.json").exists():
-        r = run(["pnpm", "-r", "test"])
+    """Unit tests first, then the finished pages in a real browser."""
+    rc = run(["pnpm", "-r", "test"]).returncode
+    for name, r, dt in run_parallel([
+        ("desktop pages", ["pnpm", "--filter", "@cavevpn/desktop", "test:e2e"]),
+        ("admin pages", ["pnpm", "--filter", "@cavevpn/admin-web", "test:e2e"]),
+    ]):
+        if r.returncode != 0:
+            print((r.stdout + r.stderr).strip()[-6000:])
+        print(f"  [{('OK  ' if r.returncode == 0 else 'FAIL')}] {name} ({dt:.0f} s)")
         rc = rc or r.returncode
-    e2e = ROOT / "apps" / "desktop" / "tests" / "e2e-visual.mjs"
-    if e2e.exists() and (ROOT / "apps" / "desktop" / "dist").exists():
-        r2 = run(["node", str(e2e)])
-        rc = rc or r2.returncode
-    admin_e2e = ROOT / "apps" / "admin-web" / "tests" / "e2e-admin.mjs"
-    if admin_e2e.exists() and (ROOT / "apps" / "admin-web" / "dist").exists():
-        r3 = run(["node", str(admin_e2e)])
-        rc = rc or r3.returncode
     return rc
 
 
