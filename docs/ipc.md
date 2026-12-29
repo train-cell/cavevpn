@@ -64,6 +64,7 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 | Linux, macOS | `sudo cavevpn doctor` | `sudo cavevpn recover` |
 | Windows, in a terminal with administrator rights | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" recover` |
 
+- `cavevpn status` needs no administrator. It says what the service does right now, in the words of the app, with the exit, the operation and the reason. It ends with 0 when the service answered, 1 when it did not, and 3 when this person may not use it. `--json` prints the [snapshot](../packages/contracts/v1/snapshot.schema.json), or nothing without an answer.
 - `doctor` only reads. It ends with 0 when nothing is wrong, 1 when something needs attention, 2 for a wrong command line and 3 when it may not look. `--json` prints the [recovery report](../packages/contracts/v1/recovery-report.schema.json).
 - `recover` lists what it will undo, warns that traffic then leaves without the VPN, and asks. `--yes` skips the question. It may run again without harm.
 - `--lang el` and `--lang en` choose the language. Otherwise it follows the system.
@@ -82,13 +83,30 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 - **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
 - **Fingerprints.** Every part shows a public key through [`internal/fingerprint`](../internal/fingerprint/fingerprint.go), so the text is the same on both sides.
 
+## Advice
+
+`advice.ask` explains the state, or compares the exits that a profile accepts. `rules` holds the text of fixed rules. It is always there.
+
+A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then.
+
+- The address is `http://` with a loopback address, not a name, and an optional port. Everything else is refused.
+- With a model, `waiting` is `true` and `advice.answered` brings its text once, or a reason code. The model may take longer than an answer on this channel. While one question is open, another one gets `BUSY`.
+- `text` is plain text. Show it as text, next to `rules`, with the name in `model`. It changes nothing and proves nothing.
+- Both texts call the exits by number. `exitIds` says which exit has which number, so the app can show the names. The model never learns them.
+
+## A profile of the administrator
+
+A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it. `profiles.save` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
+
+It is also a lower limit. While it exists, no profile with less protection can be saved, previewed or connected. The answer is `POLICY_MANAGED`, and `safeParams.field` names the first setting that is below the limit. Disconnecting stays possible.
+
 ## Modules inside the agent
 
 The engine owns the socket, revisions, idempotency and connection state. Other features register handlers through [`internal/agentapi`](../internal/agentapi/agentapi.go).
 
 | Commands | Owner |
 |---|---|
-| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
+| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `advice.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
 | `gateway.*`, `gatewayAdmin.*` | Gateway client module |
 | `metrics.*`, `history.*`, `diagnostics.*` | Telemetry module |
 | `updates.*` | Updates module |
@@ -219,6 +237,10 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `UNKNOWN_COMMAND` | Η υπηρεσία δεν γνωρίζει αυτή την εντολή. | The service does not know this command. |
 | `GUARD_ACTIVE` | Όσο ισχύει η προστασία, οι άλλες έξοδοι δεν είναι προσβάσιμες. Αποσυνδέσου για να τις συγκρίνεις. | While protection is active, other exits cannot be reached. Disconnect to compare them. |
 | `TOO_SOON` | Η τελευταία μέτρηση έγινε πριν από λίγο. Περίμενε λίγο. | The last measurement was a moment ago. Wait a little. |
+| `MODEL_OFF` | Δεν έχεις ορίσει μοντέλο σε αυτόν τον υπολογιστή. Οι κανόνες απαντούν και χωρίς αυτό. | You did not set a model on this computer. The rules answer without one. |
+| `MODEL_UNREACHABLE` | Το μοντέλο δεν απάντησε. Έλεγξε ότι λειτουργεί και ότι η διεύθυνση και το όνομα είναι σωστά. | The model did not answer. Check that it runs and that the address and the name are right. |
+| `MODEL_TOO_SLOW` | Το μοντέλο άργησε πάρα πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο. | The model took too long. Try again, or choose a smaller model. |
+| `MODEL_ANSWER_UNUSABLE` | Η απάντηση του μοντέλου δεν ταιριάζει με όσα ισχύουν, οπότε δεν εμφανίζεται. | The answer of the model does not fit the facts, so it is not shown. |
 | `NOTHING_TO_MEASURE` | Δεν υπάρχει έξοδος για μέτρηση. | There is no exit to measure. |
 | `ALREADY_THERE` | Υπάρχει ήδη. | It is there already. |
 | `TOO_MANY` | Οι κανόνες είναι πάρα πολλοί. Αφαίρεσε κάποιους. | There are too many rules. Remove some. |

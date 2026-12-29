@@ -808,7 +808,7 @@ pub struct MetricSummarySeriesItem {
     #[serde(rename = "unit")]
     pub unit: String,
     #[serde(rename = "labels")]
-    pub labels: serde_json::Map<String, serde_json::Value>,
+    pub labels: MetricSummarySeriesItemLabels,
     #[serde(rename = "points")]
     pub points: Vec<MetricSummarySeriesItemPointsItem>,
     #[serde(rename = "sampleCount")]
@@ -817,6 +817,86 @@ pub struct MetricSummarySeriesItem {
     pub available: bool,
     #[serde(rename = "reasonCode")]
     pub reason_code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetricSummarySeriesItemLabels {
+    #[serde(rename = "direction", default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<MetricSummarySeriesItemLabelsDirection>,
+    #[serde(rename = "leg", default, skip_serializing_if = "Option::is_none")]
+    pub leg: Option<MetricSummarySeriesItemLabelsLeg>,
+    #[serde(rename = "family", default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<MetricSummarySeriesItemLabelsFamily>,
+    #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<MetricSummarySeriesItemLabelsOutcome>,
+    #[serde(rename = "check", default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<MetricSummarySeriesItemLabelsCheck>,
+    #[serde(rename = "cause", default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<MetricSummarySeriesItemLabelsCause>,
+    #[serde(rename = "process", default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<MetricSummarySeriesItemLabelsProcess>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsCause {
+    #[serde(rename = "dns")]
+    Dns,
+    #[serde(rename = "exit")]
+    Exit,
+    #[serde(rename = "other")]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsCheck {
+    #[serde(rename = "tunnel")]
+    Tunnel,
+    #[serde(rename = "dns")]
+    Dns,
+    #[serde(rename = "egress")]
+    Egress,
+    #[serde(rename = "block")]
+    Block,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsDirection {
+    #[serde(rename = "rx")]
+    Rx,
+    #[serde(rename = "tx")]
+    Tx,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsFamily {
+    #[serde(rename = "v4")]
+    V4,
+    #[serde(rename = "v6")]
+    V6,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsLeg {
+    #[serde(rename = "local")]
+    Local,
+    #[serde(rename = "exit")]
+    Exit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsOutcome {
+    #[serde(rename = "ok")]
+    Ok,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(rename = "timeout")]
+    Timeout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricSummarySeriesItemLabelsProcess {
+    #[serde(rename = "agent")]
+    Agent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -971,6 +1051,10 @@ pub struct Preferences {
     pub resolver_id: Option<String>,
     #[serde(rename = "exitIpVerifierUrl")]
     pub exit_ip_verifier_url: Option<String>,
+    #[serde(rename = "localModelUrl")]
+    pub local_model_url: Option<String>,
+    #[serde(rename = "localModelName")]
+    pub local_model_name: Option<String>,
     #[serde(rename = "onboardingDone")]
     pub onboarding_done: bool,
     #[serde(rename = "notifications")]

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -163,8 +164,12 @@ func find(t *testing.T, s contracts.MetricSummary, name string, labels map[strin
 	t.Helper()
 	for _, item := range s.Series {
 		fits := item.Name == name
+		var has map[string]any
+		if b, err := json.Marshal(item.Labels); err != nil || json.Unmarshal(b, &has) != nil {
+			t.Fatal(err)
+		}
 		for k, v := range labels {
-			fits = fits && item.Labels[k] == v
+			fits = fits && has[k] == v
 		}
 		if fits {
 			return item
@@ -213,6 +218,10 @@ func TestTheDictionaryIsTheOneOfTheContract(t *testing.T) {
 	seen := map[string]bool{}
 	for _, s := range Catalog {
 		seen[s.Metric.Name] = true
+		var sent map[string]string
+		if b, err := json.Marshal(labelsOf(s.Labels)); err != nil || json.Unmarshal(b, &sent) != nil || !maps.Equal(sent, s.Labels) && len(s.Labels)+len(sent) > 0 {
+			t.Errorf("%s is sent with the labels %v instead of %v", s.Metric.Name, sent, s.Labels)
+		}
 		if !slices.Contains(metric.Properties.Name.Enum, s.Metric.Name) {
 			t.Errorf("%s is not in the contract", s.Metric.Name)
 		}
