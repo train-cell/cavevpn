@@ -3,11 +3,13 @@ package windows
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // An update changes the entry of the service. Zero is no type, and Windows then
@@ -15,6 +17,25 @@ import (
 func TestAnUpdateNamesTheType(t *testing.T) {
 	if got := entry().ServiceType; got != windows.SERVICE_WIN32_OWN_PROCESS {
 		t.Errorf("type %#x", got)
+	}
+}
+
+// The report of a broken Go program can hold keys. tools/real-systems/windows.py
+// looks at the installed service, and whether Windows passes this on.
+func TestTheServiceKeepsQuietAboutACrash(t *testing.T) {
+	const name = `Software\Cave VPN test of the service`
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, name, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { k.Close(); _ = registry.DeleteKey(registry.CURRENT_USER, name) }()
+	for range 2 { // an update does it again
+		if err := quiet(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, kind, err := k.GetStringsValue("Environment"); err != nil || kind != registry.MULTI_SZ || !slices.Equal(got, []string{"GOTRACEBACK=none"}) {
+		t.Errorf("the environment is %q, type %d, %v", got, kind, err)
 	}
 }
 

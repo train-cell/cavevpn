@@ -12,6 +12,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
@@ -21,6 +22,7 @@ import (
 const (
 	// ServiceName is how Windows knows the agent.
 	ServiceName = "CaveVPNAgent"
+	serviceKey  = `SYSTEM\CurrentControlSet\Services\` + ServiceName
 	// PipeName is where the app reaches the agent.
 	PipeName = `\\.\pipe\cavevpn-agent`
 
@@ -167,6 +169,15 @@ func Install(program string) error {
 		return err
 	}
 	defer s.Close()
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, serviceKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	err = quiet(k)
+	k.Close()
+	if err != nil {
+		return err
+	}
 	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
 		{Type: mgr.ServiceRestart, Delay: time.Second}, {Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 		{Type: mgr.ServiceRestart, Delay: 30 * time.Second}}, 24*60*60); err != nil {
@@ -185,6 +196,13 @@ func Install(program string) error {
 	}
 	return windows.SetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		nil, nil, acl, nil)
+}
+
+// quiet sets the environment of the service. What Go itself prints about a crash
+// can hold a key, see internal/crash. Only the environment turns that off, the
+// program cannot do it for itself.
+func quiet(service registry.Key) error {
+	return service.SetStringsValue("Environment", []string{"GOTRACEBACK=none"})
 }
 
 // entry is what Windows notes about the service. The type is the default for a

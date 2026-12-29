@@ -278,9 +278,13 @@ func parseLabels(out string) map[string]uint64 {
 	return sum
 }
 
-// parseToken reads the reference that "pfctl -E" hands out. PF stays on until
-// every reference is given back, so somebody else's use is never cut off.
+// parseToken reads the reference that "pfctl -E" hands out, or the number alone,
+// as earlier versions kept it. PF stays on until every reference is given back,
+// so somebody else's use is never cut off.
 func parseToken(out string) string {
+	if out = strings.TrimSpace(out); isNumber(out) {
+		return out
+	}
 	for _, l := range strings.Split(out, "\n") {
 		if name, value, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(name) == "Token" {
 			if t := strings.TrimSpace(value); isNumber(t) {
