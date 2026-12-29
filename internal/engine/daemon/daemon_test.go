@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -195,8 +196,9 @@ func TestUsers(t *testing.T) {
 	if u, err := Users(dir); err != nil || !slices.Equal(u, []string{"1000", "1001", "S-1-5-21-1-2-3-1001"}) {
 		t.Errorf("%v %v", u, err)
 	}
-	if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o700 {
-		t.Errorf("the folder is open: %v %v", st.Mode(), err)
+	// Windows keeps rights in another place, and Go answers 0777 there.
+	if st, err := os.Stat(dir); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
+		t.Errorf("the folder is open: %v %v", st, err)
 	}
 }
 
