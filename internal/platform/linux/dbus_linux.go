@@ -326,6 +326,9 @@ func (a *Adapter) nmActivate(ctx context.Context, link string, s settings) error
 	if dev, active := a.nmActiveDevice(ctx, c, link, s); active {
 		err := c.Object(nmName, dev).CallWithContext(ctx, nmDev+".Reapply", 0, s, uint64(0), uint32(0)).Err
 		if err == nil {
+			err = a.nmKeep(ctx, c, s)
+		}
+		if err == nil {
 			return nil
 		}
 		if err := a.nmRemove(ctx, link); err != nil {
@@ -388,6 +391,19 @@ func (a *Adapter) nmActivate(ctx context.Context, link string, s settings) error
 			}
 		}
 	}
+}
+
+// nmKeep puts the settings into the profile as well. Reapply changes only the
+// running link, and NetworkManager would bring the earlier exit back from the
+// profile when it is started again.
+func (a *Adapter) nmKeep(ctx context.Context, c *dbus.Conn, s settings) error {
+	var conn dbus.ObjectPath
+	if err := c.Object(nmName, nmPath+"/Settings").CallWithContext(ctx, nmName+".Settings.GetConnectionByUuid", 0,
+		s["connection"]["uuid"].Value()).Store(&conn); err != nil {
+		return err
+	}
+	const inMemory, noReapply = 0x2, 0x40
+	return c.Object(nmName, conn).CallWithContext(ctx, nmConn+".Update2", 0, s, uint32(inMemory|noReapply), map[string]dbus.Variant{}).Err
 }
 
 // nmActiveDevice finds our running link if it was made from the same profile.
