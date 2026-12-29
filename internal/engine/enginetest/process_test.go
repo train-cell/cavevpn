@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -47,6 +48,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "dns-relay" {
 		os.Exit(relay.Main(os.Args[2:], os.Stdin, os.Stdout))
 	}
+	// Go notes every file that a test opens. That note has no room either while a
+	// test makes the disk full, and then everything counts as failed. Without it the
+	// result of this package is not kept for the next time, and that is all.
+	flag.Parse()
+	_ = flag.Set("test.testlogfile", "")
 	os.Exit(m.Run())
 }
 
