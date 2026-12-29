@@ -770,6 +770,7 @@ class PretendedPC(windows.Computer):
         self.arrived = 0
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
+        self.docker, self.asked = "STOPPED" if "docker" in (args.trouble or "") else "RUNNING", []
 
     def send(self, *packets):
         self.packets += [(time.time(), frame(p)) for p in packets]
@@ -884,6 +885,13 @@ class PretendedPC(windows.Computer):
                 windows.PROGRAMS.mkdir(exist_ok=True)
                 self.start()
             return 0, "done"
+        if tool == "sc" and cmd[2] == "docker":
+            if cmd[1] == "start":
+                if self.trouble == "docker is switched off" and ("config", "start=", "demand") not in self.asked:
+                    return 1058, "it is disabled"
+                self.docker = "START_PENDING"
+            self.asked.append((cmd[1], *cmd[3:]))
+            return 0, f"        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : 1  {self.docker} \n        WIN32_EXIT_CODE    : 1077  (0x435)\n"
         if tool == "sc":
             if cmd[1] == "queryex":
                 return 0, f"        PID                : {self.live}"
@@ -902,8 +910,18 @@ class PretendedPC(windows.Computer):
         elif tool == "netsh":
             (self.work / "events.xml").write_text(EVENTS.replace("70123", "66") if self.trouble == "another firewall stopped it" else EVENTS, encoding="utf-8")
         elif tool == "docker":
+            if cmd[1] == "version":
+                if self.docker == "START_PENDING" and self.trouble != "docker never answers":
+                    self.docker = "RUNNING"
+                    return 1, "not yet"
+            if self.docker != "RUNNING":
+                return 1, "failed to connect to the docker API"
+            if cmd[1:3] == ["image", "inspect"] and self.trouble == "the image is not there":
+                return 1, "no such image"
+            if cmd[1] == "pull":
+                self.asked.append("pull")
             if cmd[1] == "run" and "-sink" in cmd and self.trouble == "no containers here":
-                return 1, "the docker service is not running"
+                return 1, "no space left"
             if cmd[1] == "logs":
                 return 0, json.dumps({"connections": self.arrived, "open": 0, "bytes": self.arrived * 100, "datagrams": 0})
             return 0, "172.20.0.7"
@@ -1007,13 +1025,30 @@ class RehearsalOnWindows(unittest.TestCase):
                                      ("the filters let a goodbye out", "older", "LEAK: the filters let packets"),
                                      ("nothing ever leaves", "older", "NOT PROVOKED: nothing left"), ("nobody was sending", "older", "NOT PROVOKED: the counter hardly saw"),
                                      ("too few connections", "older", "NOT PROVOKED: only 12 connections"), ("no containers here", "older", "NOT PROVOKED: there is no peer"),
+                                     ("docker never answers", "older", "docker did not answer within 0.2 s; its service was STOPPED, exit code 1077 and is START_PENDING, exit code 1077; the service docker is START_PENDING"),
                                      ("the peer sees nobody", "older", "NOT PROVOKED: while everything was open, the peer saw too little"),
                                      ("the counter does not see the other card", "older", "NOT PROVOKED: while everything was open, the counter saw too little"),
                                      ("it never ends to look", "install", "still says RECOVERING")):
-            with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
+            with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)), \
+                    mock.patch.object(windows.Computer.start_docker, "__defaults__", (0.2, 0.01)):
                 code, seen = self.play(trouble=trouble)
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
+
+    def test_the_service_of_the_containers_is_started(self):
+        """It is on every hosted machine, and on some of them it does not run. Its card and its routes are there before the first picture."""
+        for trouble, asked in (("docker is stopped", [("queryex",), ("queryex",), ("start",), ("queryex",)]),
+                               ("docker is switched off", [("queryex",), ("queryex",), ("config", "start=", "demand"), ("queryex",), ("start",), ("queryex",)]),
+                               ("the image is not there", [("queryex",), "pull"])):
+            seen, picture = [], PretendedPC.picture
+
+            def look(m, *a, **k):
+                seen.append((m.docker, m.asked[:]))
+                return picture(m, *a, **k)
+            with self.subTest(trouble), mock.patch.object(windows.Computer.start_docker, "__defaults__", (5, 0.01)), mock.patch.object(PretendedPC, "picture", look):
+                code, phases = self.play(trouble=trouble)
+                self.assertEqual({n: p["text"] for n, p in phases.items() if p["result"] == "FAIL"}, {})
+                self.assertEqual((seen[0][0], seen[-1][1]), ("RUNNING", asked))
 
 
 class TheWatchdog(unittest.TestCase):

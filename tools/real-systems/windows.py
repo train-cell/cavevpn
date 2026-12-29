@@ -129,6 +129,7 @@ def open_the_network():
 class Computer:
     lost = None  # what pktmon says about packets it could not keep
     names = {}  # which card a hardware address belongs to
+    no_docker = ""  # why there are no containers
 
     def __init__(self, args):
         self.args = args
@@ -192,8 +193,37 @@ class Computer:
         build = int(self.shell("[Environment]::OSVersion.Version.Build"))
         return f"mcr.microsoft.com/windows/nanoserver:ltsc{2025 if build >= 26100 else 2022}"
 
+    def docker_service(self):
+        """What Windows says about the service of the containers, for example STOPPED."""
+        said = self.sh("sc", "queryex", "docker", ok=False).stdout
+        state, code = (re.search(rf"{what}\s*: (.+)", said) for what in ("STATE", "WIN32_EXIT_CODE"))
+        return f"{state[1].split()[-1]}, exit code {code[1].split()[0] if code else '?'}" if state else "not installed"
+
+    def start_docker(self, seconds=90, gap=2):
+        """The service of the containers is on every hosted machine, but does not always run.
+        Starting it puts a switch, a card and routes on the computer. So it is over before the first picture, and not somewhere between two of them."""
+        began, first = time.monotonic(), self.docker_service()
+
+        def answers():
+            with contextlib.suppress(Failed, OSError):
+                if self.sh("docker", "version", ok=False, timeout=20).returncode == 0:
+                    return True
+            if "STOPPED" in self.docker_service() and self.sh("sc", "start", "docker", ok=False).returncode == 1058:  # it is switched off
+                self.sh("sc", "config", "docker", "start=", "demand", ok=False)
+            return False
+        with contextlib.suppress(Failed):
+            until("docker", answers, seconds, gap)
+            self.macs = self.addresses_of_cards()
+            self.report.note(f"the service of the containers was {first} and answers after {time.monotonic() - began:.0f} s")
+            return
+        self.no_docker = f"docker did not answer within {seconds} s; its service was {first} and is {self.docker_service()}"
+        self.report.note(self.no_docker)
+
     def container(self, name, *more, options=()):
         """Runs the exit program in a container, which is a computer of its own behind a virtual switch. Returns its address."""
+        check(not self.no_docker, self.no_docker)
+        if self.sh("docker", "image", "inspect", self.image(), ok=False).returncode:
+            self.sh("docker", "pull", "-q", self.image(), timeout=240)
         self.sh("docker", "run", "-d", "--name", name, "--user", "ContainerAdministrator", "-e", "GITHUB_ACTIONS=true", "-e", "RUNNER_ENVIRONMENT=github-hosted", "-v", f"{self.tools}:C:\\tools:ro",
                 *options, self.image(), "C:\\tools\\exit.exe", *more, timeout=240)
         return self.sh("docker", "inspect", "-f", "{{.NetworkSettings.Networks.nat.IPAddress}}", name).stdout.strip()
@@ -413,7 +443,7 @@ def baseline(m):
     return f"counted on {m.card_name}: {s['kinds']}"
 
 
-@phase("Does the service take the file of an exit?", 280, ("install",))
+@phase("Does the service take the file of an exit?", 400, ("install",))
 def import_exit(m):
     keys = m.work / "keys"
     if m.driver:
@@ -580,7 +610,7 @@ def peer(m):
             m.macs = m.cards_to(at)
         except Failed as e:
             m.report.keep("peer.txt", "\n".join(r.stdout + r.stderr for r in (m.sh("docker", "logs", PEER, ok=False), m.sh("docker", "ps", "-a", ok=False), m.sh("docker", "info", ok=False))))
-            raise NotProvoked(f"there is no peer of our own: {e}") from None
+            raise NotProvoked(f"there is no peer of our own: {e}; the service docker is {m.docker_service()}") from None
         yield at
     finally:
         m.macs = usual
@@ -814,6 +844,7 @@ def run(args):
     m = Computer(args)
     m.report.note(f"{m.shell('(Get-CimInstance Win32_OperatingSystem).Caption + [char]32 + [Environment]::OSVersion.Version')}, card {m.card_name}, "
                   f"driver {'there' if m.driver else 'not there'}, commit {os.environ.get('GITHUB_SHA', '?')}")
+    m.start_docker()
     done, started = set(), time.monotonic()
     try:
         for name, what, limit, needs, driver, f in PHASES:
