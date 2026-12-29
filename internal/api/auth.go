@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,10 @@ var oneHash = make(chan struct{}, 1)
 
 func argon(password string, salt []byte, t, m uint32, p uint8) []byte {
 	oneHash <- struct{}{}
-	defer func() { <-oneHash }()
+	defer func() {
+		debug.FreeOSMemory() // or the machine misses these 64 MiB for minutes
+		<-oneHash
+	}()
 	return argon2.IDKey([]byte(password), salt, t, m, p, argonKey)
 }
 

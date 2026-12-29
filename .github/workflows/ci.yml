@@ -37,6 +37,7 @@ jobs:
       - name: A pull request from a stranger can gain nothing here
         run: |
           python3 tests/ci_check_test.py
+          python3 tests/release_check_test.py
           python3 tools/ci_check.py
       - name: The documents point at things that exist
         run: python3 tools/docs_check.py

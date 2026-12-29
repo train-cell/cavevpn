@@ -26,7 +26,7 @@ func TestOnlyAProgramOnThisComputer(t *testing.T) {
 			t.Errorf("%q is accepted", s)
 		}
 	}
-	for s, want := range map[string]bool{"qwen3:4b": true, "org/model-7B.gguf@q4": true, "": false, "a b": false, "a\nb": false, "../x": false, "<b>": false, strings.Repeat("a", 101): false} {
+	for s, want := range map[string]bool{"qwen3:4b": true, "org/model-7B.gguf:q4": true, "": false, "a b": false, "a\nb": false, "../x": false, "<b>": false, strings.Repeat("a", 101): false} {
 		if ValidName(s) != want {
 			t.Errorf("name %q", s)
 		}

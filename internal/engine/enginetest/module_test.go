@@ -12,6 +12,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 // module is a part that somebody else wrote.
@@ -46,6 +47,45 @@ func (m *module) ObserveProbe(p agentapi.Probe) {
 	m.mu.Lock()
 	m.probes = append(m.probes, p)
 	m.mu.Unlock()
+}
+
+// With local filters nobody at the exit answers for one family alone. The check
+// passes all the same, and the few milliseconds it takes are the work of this
+// computer. As a round trip that number would be false.
+func TestACheckWithoutAnAnswerIsNoRoundTrip(t *testing.T) {
+	in(t, func(w *world) {
+		m := &module{name: "m"}
+		w.modules = append(w.modules, m)
+		a, _ := w.ready(nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		count := func(check string) (n int) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			for _, p := range m.probes {
+				if p.Check == check {
+					n++
+				}
+			}
+			return n
+		}
+		look := func() { a.ask("health.run", set{"checks": []string{"egressV4"}}) }
+		n := count("egressV4")
+		look()
+		if count("egressV4") != n+1 {
+			t.Fatal("an answered check is not counted, so this proves nothing")
+		}
+		w.os.set(func(o *fakeOS) {
+			o.broken["egressV4"] = platform.Finding{Status: "pass", ReasonCode: "FAMILY_NOT_ANSWERED"}
+		})
+		tunnel := count("tunnel")
+		look()
+		if count("egressV4") != n+1 || count("tunnel") != tunnel+1 {
+			t.Errorf("%d round trips instead of %d", count("egressV4"), n+1)
+		}
+		if s := a.snap(); s.Checks.EgressV4 != "pass" {
+			t.Errorf("the check itself says %s", s.Checks.EgressV4)
+		}
+	})
 }
 
 func TestModulesSeeWhatHappens(t *testing.T) {

@@ -38,6 +38,8 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 - Say why in the body when the diff does not make it obvious. Add user-visible changes to `CHANGELOG.md` under "Unreleased".
 - By contributing you agree that your work is licensed under Apache-2.0.
 
+How a release is made is in [RELEASING.md](RELEASING.md).
+
 ## Hard Engineering Rules
 - **No fabricated passes**: Never hardcode `Verify() -> true` or mark platform targets verified without running on that platform.
 - **No weakening security defaults**: Keep CSP strict (no `unsafe-eval`, no remote script/style/font CDNs), keep `gatewayd` loopback-only, and keep WireGuard config hook rejection (`PreUp`/`PostUp`) enabled.

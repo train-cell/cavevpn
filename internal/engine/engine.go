@@ -22,6 +22,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/dns/relay"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
@@ -111,8 +112,7 @@ type Engine struct {
 	erasing atomic.Bool // eraseCopies is about to begin
 	calls   calls
 	drafts  drafts
-	asking  atomic.Bool // one question for the local model at a time
-	model   consent     // ends that question when the setting changes
+	models  modelUses
 
 	abilities abilities
 
@@ -296,7 +296,7 @@ func (e *Engine) mono() time.Duration { return e.o.Mono() }
 // bg runs work that must be over before Close returns.
 func (e *Engine) bg(f func()) {
 	e.wg.Add(1)
-	go func() { defer e.wg.Done(); f() }()
+	go func() { defer e.wg.Done(); defer crash.Report(); f() }()
 }
 
 func randomKey() []byte {
