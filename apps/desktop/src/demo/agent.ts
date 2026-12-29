@@ -353,7 +353,8 @@ export class DemoAgent implements Bridge {
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
     if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
-    const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
+    const viaGateway = profile.routingMode === "HOME_GATEWAY" || profile.routingMode === "GATEWAY_EXIT";
+    const requested = { requestedProfileId: profileId, requestedExitId: viaGateway ? null : (target?.exitId ?? null), desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
     const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
     const generation = operation.generation;
     this.before = ACTIVE_STATES.includes(this.snapshot.state) ? this.snapshot : null;
@@ -378,7 +379,7 @@ export class DemoAgent implements Bridge {
             streamId: this.snapshot.streamId,
             sequence: this.snapshot.sequence,
             activeProfileId: profileId,
-            activeExitId: target!.exitId,
+            activeExitId: viaGateway ? null : target!.exitId,
             exitIp: { status: target!.exitIpStatus === "verified" ? "verified" : target!.exitIpStatus === "observed" ? "observed" : "not-configured", checkedAt: at(from) },
             evidence: done.evidence.map((e) => (e.status === "pass" ? { ...e, checkedAt: at(from), expiresAt: at(from + 90) } : e)),
           });

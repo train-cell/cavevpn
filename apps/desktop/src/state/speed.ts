@@ -5,14 +5,17 @@ import { ACTIVE_STATES, MOVING_STATES } from "./connection";
 
 export type SpeedServer = NonNullable<Preferences["speedServer"]>;
 
-/** The way that every program takes: straight to the Internet, or through one exit with one profile. */
+/** The way that every program takes: straight to the Internet, or through one exit or gateway with one profile. */
 export interface Way {
   way: SpeedResult["way"];
+  /** A profile can go through the gateway to the house, and later through the same gateway to an exit. */
+  mode: SpeedResult["mode"];
+  /** None when a gateway carries the traffic. The gateway chooses what comes after it. */
   exitId: string | null;
   profileId: string | null;
 }
 
-export const DIRECT: Way = { way: "direct", exitId: null, profileId: null };
+export const DIRECT: Way = { way: "direct", mode: null, exitId: null, profileId: null };
 export const wayKey = ({ way, exitId, profileId }: Way): string => (way === "direct" ? "direct" : `${exitId ?? ""}/${profileId ?? ""}`);
 
 type State = Pick<AgentState, "link" | "snapshot">;
@@ -20,9 +23,11 @@ type State = Pick<AgentState, "link" | "snapshot">;
 /** The way right now, or null while there is none that would stay the same during a test. In a pause it is the line itself. */
 export function wayNow(state: State): Way | null {
   if (!isConfirmed(state)) return null;
-  const { state: name, activeExitId, activeProfileId } = state.snapshot;
+  const { state: name, activeExitId, activeProfileId, desired } = state.snapshot;
   if (name === "OFF" || name === "LOCAL_FILTERS" || name === "PAUSED") return DIRECT;
-  return ACTIVE_STATES.includes(name) ? { way: "tunnel", exitId: activeExitId, profileId: activeProfileId } : null;
+  if (!ACTIVE_STATES.includes(name)) return null;
+  const viaGateway = name === "HOME_ACTIVE" || (name === "DEGRADED" && desired === "HOME_GATEWAY") ? "HOME_GATEWAY" : "GATEWAY_EXIT";
+  return { way: "tunnel", mode: activeExitId === null ? viaGateway : "DIRECT", exitId: activeExitId, profileId: activeProfileId };
 }
 
 /** Why nothing can be measured now. The service would refuse with the same word. */

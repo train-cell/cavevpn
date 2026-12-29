@@ -297,6 +297,26 @@ test.describe("the results beside each other", () => {
     });
   }
 
+  test("have the name of the gateway where a gateway carries the traffic", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway" }, "metrics");
+    const home = cave.page.getByTestId("speed-HOME_GATEWAY");
+    await expect(home.getByRole("heading")).toHaveText("Gateway “Home”");
+    await expect(home.locator(".cv-badge")).toHaveText("In use");
+    await expect(stage(cave)).toContainText("Will be measuredGateway “Home”");
+    await expect(cave.page.locator("main")).not.toContainText("no longer exists");
+    await pressCompare(cave);
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog.getByRole("listitem").first()).toHaveText("Measure with the VPN: Gateway “Home”");
+    // The house has one address, with this VPN and without it.
+    await expect(dialog).not.toContainText("belong to the same person");
+    await button(cave, "Start the comparison").click();
+    await passUntil(cave, comparison(cave).getByText("The comparison is complete"));
+    await expect(cave.page.getByTestId("speed-says")).toContainText("Without a VPN");
+    // Without its name it is still the gateway and not an exit that is gone.
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", speedpast: "gateway" }, "metrics");
+    await expect(home.getByRole("heading")).toHaveText("Home gateway");
+  });
+
   test("stand side by side from 960 pixels and one below the other on a narrow window", async ({ cave }) => {
     for (const [width, height, beside] of [[960, 672, true], [1100, 732, true], [1440, 932, true], [390, 844, false]] as const) {
       await cave.page.setViewportSize({ width, height });
@@ -343,7 +363,7 @@ test.describe("the comparison with and without the VPN", () => {
     const dialog = cave.page.getByRole("dialog");
     await expect(dialog).toContainText("for about half a minute, every program reaches the Internet without the VPN");
     await expect(dialog).toContainText("The VPN comes back by itself after 5 minutes at the latest, even if the app is closed. If it cannot connect then, traffic stops. Only after a restart of the computer you connect yourself.");
-    await expect(dialog.getByRole("listitem")).toHaveText(["Measure through Frankfurt 1", "Pause the VPN", "Measure without the VPN", "Resume the VPN through the same exit, with the profile External exit"]);
+    await expect(dialog.getByRole("listitem")).toHaveText(["Measure with the VPN: Frankfurt 1", "Pause the VPN", "Measure without the VPN", "Resume the VPN as before, with the profile External exit"]);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await pass(cave, 5000);
     expect(await cave.commands()).toEqual([]);
@@ -685,6 +705,8 @@ test.describe("for everybody", () => {
       await scan("a way is missing");
       await cave.open({ ...look, scene: "PAUSED", speedpast: "many" }, "metrics");
       await scan("paused, many results");
+      await cave.open({ ...look, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway" }, "metrics");
+      await scan("a gateway, and another network");
       await cave.open({ ...look, speedend: "busy" }, "metrics");
       await pressCompare(cave);
       await scan("question");

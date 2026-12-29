@@ -41,7 +41,7 @@ const changes = (demo: DemoAgent): Command[] => demo.log.map((l) => l.command).f
 const steps = (app: App): string[] => Object.values(app.ui.get().compare!.steps);
 const stepIs = (app: App, step: "tunnel" | "pause" | "direct" | "resume", mark: string) => (): boolean => app.ui.get().compare?.steps[step] === mark;
 const over = (app: App) => (): boolean => app.ui.get().compare?.state !== "running";
-const WAY: Way = { way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" };
+const WAY: Way = { way: "tunnel", mode: "DIRECT", exitId: "exit-fra", profileId: "prof-exit" };
 
 describe("one test", () => {
   it("ends with a result in its place", async () => {
@@ -237,6 +237,18 @@ describe("the comparison", () => {
       expect(comparisonBlock(agent.store.get())).toBe("paused");
       await passUntil(() => wayNow(agent.store.get())?.way === "tunnel", 5 * 60_000);
     });
+  });
+
+  it("goes through a gateway and back, although no exit has a name there", async () => {
+    const { app, demo } = await start("scene=HOME_ACTIVE&speedserver=cloudflare&gateway=active");
+    const before = wayNow(app.agent.store.get());
+    expect(before).toMatchObject({ mode: "HOME_GATEWAY", exitId: null });
+    void compare(app);
+    await passUntil(over(app));
+    expect(app.ui.get().compare).toMatchObject({ state: "done", why: null });
+    expect(wayNow(app.agent.store.get())).toEqual(before);
+    expect(app.agent.store.get().speed.data?.results.map((r) => [r.way, r.mode, r.exitId])).toEqual([["direct", null, null], ["tunnel", "HOME_GATEWAY", null]]);
+    expect(changes(demo)).toEqual(["speed.run", "connection.pause", "speed.run", "connection.resume"]);
   });
 
   it("connects again where there is no pause to end", async () => {

@@ -7,9 +7,11 @@ import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, fol
 import { loaded, stateWith } from "./helpers";
 
 const NOW = Date.parse("2026-12-29T10:00:00Z");
-const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", exitId, profileId });
+const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", mode: "DIRECT", exitId, profileId });
 const FRA = through("exit-fra");
 const NYC = through("exit-nyc");
+const HOME: Way = { way: "tunnel", mode: "HOME_GATEWAY", exitId: null, profileId: "prof-home" };
+const BEYOND: Way = { ...HOME, mode: "GATEWAY_EXIT" };
 
 describe("the way of a test", () => {
   const at = (name: keyof typeof SCENES) => stateWith(SCENES[name]());
@@ -20,6 +22,14 @@ describe("the way of a test", () => {
   });
   it("is the exit and the profile while a VPN is on", () => {
     expect(wayNow(at("EXIT_ACTIVE"))).toEqual(FRA);
+  });
+  it("has no exit through a gateway, and still says where it leads", () => {
+    expect(wayNow(at("HOME_ACTIVE"))).toEqual(HOME);
+    const beyond = { ...SCENES.EXIT_ACTIVE(), activeProfileId: "prof-home", activeExitId: null, desired: "GATEWAY_EXIT" as const };
+    expect(wayNow(stateWith(beyond))).toEqual(BEYOND);
+    // A check that fails does not change the way.
+    expect(wayNow(stateWith({ ...beyond, state: "DEGRADED" }))).toEqual(BEYOND);
+    expect(wayNow(stateWith({ ...SCENES.HOME_ACTIVE(), state: "DEGRADED" }))).toEqual(HOME);
   });
   it("is nothing during a change, a block or an error, with the word of the service", () => {
     expect((["BLOCKED", "ERROR", "CONNECTING"] as const).map((name) => [wayNow(at(name)), whyNotNow(at(name))])).toEqual([[null, "SPEED_NOT_NOW"], [null, "SPEED_NOT_NOW"], [null, "BUSY"]]);

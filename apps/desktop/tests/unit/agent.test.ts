@@ -69,8 +69,8 @@ describe("the picture of the agent", () => {
 
   describe("a speed test", () => {
     const running = { operationId: "op-1", phase: "download" as const, percent: 30, mbps: 90, latencyMs: 60, bytesUsed: 1000 };
-    const past = [resultOf({ way: "direct", exitId: null, profileId: null }, -900)];
-    const own = resultOf({ way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" }, 0);
+    const past = [resultOf({ way: "direct", mode: null, exitId: null, profileId: null }, -900)];
+    const own = resultOf({ way: "tunnel", mode: "DIRECT", exitId: "exit-fra", profileId: "prof-exit" }, 0);
     const started = async () => {
       const agent = createAgent(bridge);
       bridge.answers["speed.results"] = () => ({ running: null, results: past });

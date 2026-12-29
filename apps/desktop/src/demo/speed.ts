@@ -1,13 +1,13 @@
 import { AgentError, type AgentEvent, type Operation, type Preferences, type SpeedProgress, type SpeedResult } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
-import { wayKey, type Way } from "../state/speed";
+import { DIRECT, wayKey, type Way } from "../state/speed";
 import type { DemoClock } from "./clock";
 import { at } from "./data";
 
 /** How the tests of the demo end. */
 export type SpeedEnd = "ok" | "busy" | "failed" | "limit" | "changed" | "offline" | "partial";
 /** What was measured before the window opened. */
-export type SpeedPast = "none" | "direct" | "tunnel" | "both" | "many" | "old" | "elsewhere" | "partial";
+export type SpeedPast = "none" | "direct" | "tunnel" | "both" | "many" | "old" | "elsewhere" | "partial" | "gateway";
 export type SpeedChoice = "none" | "cloudflare" | "librespeed";
 
 export const SERVERS: Record<SpeedChoice, Preferences["speedServer"]> = {
@@ -28,9 +28,10 @@ const EXITS: Record<string, Line> = {
   "exit-ams": { down: 168.9, up: 37.2, ms: 47.9 },
   "exit-sto": { down: 151.4, up: 35.5, ms: 65.7 },
   "exit-nyc": { down: 96.8, up: 27.1, ms: 119.4 },
-  "exit-home": { down: 41.7, up: 40.9, ms: 26.3 },
 };
-const lineOf = (way: Way): Line => (way.way === "direct" ? LINE : (EXITS[way.exitId ?? ""] ?? { down: 88.2, up: 24.4, ms: 138.5 }));
+/** At home the traffic goes out where it would have gone out anyway. */
+const HOME: Line = { down: 203.9, up: 42.6, ms: 16.8 };
+const lineOf = (way: Way): Line => (way.way === "direct" ? LINE : way.mode === "HOME_GATEWAY" ? HOME : (EXITS[way.exitId ?? ""] ?? { down: 88.2, up: 24.4, ms: 138.5 }));
 
 const LATENCY_MS = 1600;
 const DIRECTION_MS = 10_000;
@@ -44,7 +45,7 @@ export function resultOf(way: Way, seconds: number, more: Partial<SpeedResult> =
     resultId: `speed-demo-${wayKey(way)}-${seconds}`,
     at: at(seconds),
     way: way.way,
-    mode: way.way === "direct" ? null : way.exitId === "exit-home" ? "HOME_GATEWAY" : "DIRECT",
+    mode: way.mode,
     exitId: way.exitId,
     profileId: way.profileId,
     serverKind: "cloudflare",
@@ -62,8 +63,9 @@ export function resultOf(way: Way, seconds: number, more: Partial<SpeedResult> =
   };
 }
 
-const DIRECT: Way = { way: "direct", exitId: null, profileId: null };
-const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", exitId, profileId });
+const through = (exitId: string, profileId = "prof-exit"): Way => ({ way: "tunnel", mode: "DIRECT", exitId, profileId });
+/** The gateway chooses what comes after it, so its ways have no exit here. */
+const viaGateway = (mode: "HOME_GATEWAY" | "GATEWAY_EXIT"): Way => ({ way: "tunnel", mode, exitId: null, profileId: "prof-home" });
 const PAST: Record<SpeedPast, () => SpeedResult[]> = {
   none: () => [],
   direct: () => [resultOf(DIRECT, -900)],
@@ -72,6 +74,8 @@ const PAST: Record<SpeedPast, () => SpeedResult[]> = {
   many: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -900), resultOf(through("exit-nyc"), -5400), resultOf(through("exit-ams", "prof-movie"), -7200), resultOf(through("exit-removed"), -9000)],
   old: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -26 * 3600)],
   elsewhere: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -900, { networkId: "net-1" })],
+  // At home over the gateway, and without it three days ago at the office.
+  gateway: () => [resultOf(viaGateway("HOME_GATEWAY"), -600), resultOf(DIRECT, -3 * 86_400, { networkId: "net-1" })],
   partial: () => [resultOf(through("exit-fra"), -600, { upMbps: null, upLoadedMs: null, reasonCode: "SPEED_SERVER_FAILED" }), resultOf(DIRECT, -900)],
 };
 
