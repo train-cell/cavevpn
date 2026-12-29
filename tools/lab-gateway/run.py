@@ -433,7 +433,17 @@ def exit_server(w: World) -> None:
     check("not the fingerprint" in r and not ex.ok("ip link show cavevpn0"), "another fingerprint is refused")
 
     # The owner names a wrong port. New connections are refused, the open one
-    # stays, and the server comes back by itself.
+    # stays, and the server comes back by itself. Meanwhile somebody without
+    # rights holds a lock on everything of ours that they can open, all the time.
+    ex.write("/run/lab-grab.sh", """while :; do
+  for f in /usr/bin/cavectl $(find /run /var/lib /etc /usr/lib/cavevpn /var/log -iname '*cavevpn*' 2>/dev/null); do
+    flock -n "$f" sh -c 'echo "$0" >> /tmp/grabbed; exec sleep 1000' "$f" 2>/dev/null &
+  done
+  sleep 0.1
+done
+""")
+    ex.run("systemd-run -q --unit=lab-grab --uid=nobody sh /run/lab-grab.sh")
+    until(lambda: ex.ok("grep -q cavectl /tmp/grabbed"), "somebody holds our program", 20)
     stay = lab.admin.spawn(f"ssh -tt -o StrictHostKeyChecking=accept-new owner@{EXIT4} 'sudo cavectl exit init --device-key {k.public} --yes --expect-fingerprint {k.code()} --ssh-port 2222 --confirm-within 30s --resolver-file /etc/lab/dns.json; while :; do echo alive; sleep 1; done'")
     until(lambda: ex.ok("ip link show cavevpn0") and ex.ok("test -e /srv/owner/cavevpn-exit.json"), "the exit starts", 60)
     begin = time.monotonic()
@@ -447,6 +457,8 @@ def exit_server(w: World) -> None:
     until(lambda: w.ssh(EXIT4, "echo in", check=False).strip().endswith("in"), "SSH works again by itself", 60)
     note(f"without confirmation SSH was back {time.monotonic() - begin:.0f} s after the setup")
     stay.kill()
+    ex.run("systemctl stop lab-grab; rm -f /tmp/grabbed /run/lab-grab.sh")
+    note("nobody without rights could hold that up")
     until(lambda: not ex.ok("ip link show cavevpn0") and not ex.ok("systemctl is-active -q cavevpn-net-helper"), "everything is gone", 20)
     check(not ex.ok("nft list table inet cavevpn"), "its rules are gone too")
     as_before(ex, w.exit_before, "the server is back in its earlier state, sysctl included")
