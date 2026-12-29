@@ -294,6 +294,9 @@ importers:
         specifier: 0.475.0
         version: 0.475.0(react@19.0.0)
     devDependencies:
+      '@types/node':
+        specifier: 22.19.3
+        version: 22.19.3
       '@types/react':
         specifier: 19.0.10
         version: 19.0.10
