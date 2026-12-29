@@ -96,10 +96,21 @@ build_windows_x64_bundle() {
   cp "$pkgroot/cavevpn-agent.exe" "$pkgroot/cavevpn.exe"
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$pkgroot/"
   cat > "$pkgroot/MISSING.txt" <<'EOF'
-Put these beside cavevpn-agent.exe before running "cavevpn-setup install":
+Put these beside cavevpn-setup.exe before running "cavevpn-setup install":
   wireguard.dll   the signed amd64 driver from the WireGuard project
   unbound.exe     the resolver from NLnet Labs
 Without them the service starts but refuses to connect.
+
+The setup copies the programs to "Cave VPN" in the program folder of Windows,
+where only administrators can change them. The service runs only from there, and
+this folder is not needed afterwards. To add one of the two files later, or to
+install a newer version, run the setup again from the folder with the new files.
+"cavevpn-setup uninstall" removes the service, its rules and the programs.
+Profiles and keys stay.
+
+Nothing here is signed yet. The setup cannot tell whether somebody changed a
+file in this folder before you ran it, so compare the checksum of the archive
+and unpack it only when you install.
 This package has never run on a real Windows computer.
 EOF
 

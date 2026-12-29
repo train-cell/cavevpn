@@ -558,9 +558,12 @@ func (e *Engine) Status() contracts.ServiceStatus {
 	return s
 }
 
-// ClearAudit empties the administrative record.
-func (e *Engine) ClearAudit(context.Context) error {
-	return e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil })
+// ClearAudit empties the administrative record, and the files that held it.
+func (e *Engine) ClearAudit(ctx context.Context) error {
+	if err := e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil }); err != nil {
+		return err
+	}
+	return e.db.Scrub(ctx)
 }
 
 // FilterAge is the age of the oldest downloaded list in use. It is false when
