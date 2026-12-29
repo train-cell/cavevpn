@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -382,6 +383,70 @@ func TestLessProtectionIsNotKept(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The exit dies while less protection is tried, or the computer starts again in
+// the middle. The profile says strict afterwards, and so it is.
+func TestLessProtectionThatIsInterrupted(t *testing.T) {
+	for name, c := range map[string]struct {
+		dead bool
+		wait time.Duration
+	}{
+		"the exit dies":                     {true, 70 * time.Second},
+		"the exit dies, and nobody waited":  {true, 10 * time.Second},
+		"the computer starts in the middle": {false, 10 * time.Second},
+	} {
+		for _, clean := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, stopped in order: %v", name, clean), func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": "strict"})
+					a.connect("p1")
+					pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "manual"})})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					if c.dead {
+						w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+						w.os.emit(platform.EventTunnelLost)
+					}
+					w.refuse(noWay, "Prepare")
+					time.Sleep(c.wait)
+					if c.wait > time.Minute && (a.snap().State != "BLOCKED" || !w.os.has("boot")) {
+						t.Errorf("nobody confirmed it, and it says %s, next start closed: %v", say(a.snap()), w.os.has("boot"))
+					}
+					if !clean {
+						w.crash()
+					}
+					w.reboot()
+					a = w.app(ann)
+					time.Sleep(20 * time.Second)
+					if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" || a.mode("p1") != "strict" {
+						t.Errorf("after the start it says %s, applications reach %q, and the profile is %s", say(s), w.os.now(), a.mode("p1"))
+					}
+					w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+					w.refuse(nil)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+				})
+			})
+		}
+	}
+}
+
+// Another provider of names is tried and not confirmed. The one from before
+// comes back or nothing does.
+func TestProviderThatIsNotConfirmed(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"dnsPolicy": "local-filter"})
+		a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		pv := a.ask("policy.preview", set{"kind": "resolver", "resolverId": "cloudflare-1111"})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.refuse(noWay, "Prepare")
+		time.Sleep(70 * time.Second)
+		if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" {
+			t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+		}
+		w.refuse(nil)
+		a.within(3*time.Minute, "EXIT_ACTIVE")
+	})
 }
 
 // Somebody tries more protection and does not confirm it. When the way back is

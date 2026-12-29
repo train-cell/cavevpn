@@ -58,12 +58,15 @@ func (e *Engine) recover() {
 		gone = gone && !(guard && s.State == "owned")
 	}
 	foreign, gone = foreign && err == nil, gone || err != nil
+	t, lost := e.targetOf(want)
+	if lost == "" && t.strict() {
+		want.Strict = true // less was only tried, and nobody confirmed it
+	}
 	if !want.Strict {
 		// A manual connection that may still run is not interrupted. After a pause
 		// there is none, and nothing gets out until it is back.
 		gone = err == nil && (gone || !linked)
 	}
-	t, lost := e.targetOf(want)
 	if lost != "" && e.db == nil {
 		lost = ReasonDatabase
 	}
