@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -101,5 +102,77 @@ func (e *Engine) listen() {
 		m.f.set(CheckTunnel, proof{status: pending, wall: e.now(), at: e.mono(), ttl: localTTL})
 		m.f.reason = ReasonSilent
 	})
+	e.co.silence = true
 	e.recheck("", false)
+}
+
+const (
+	lateGap  = 2 * time.Second  // between looks at first, while names are not answered
+	lateFast = 30 * time.Second // and for how long
+	// deadLimit is longer than a living exit can stay silent. Without an answer
+	// WireGuard asks for a new handshake after 15 seconds, and gets one.
+	deadLimit = 20 * time.Second
+)
+
+// received is how much the tunnel has brought so far.
+func (e *Engine) received(ctx context.Context) (n uint64, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, blockLimit)
+	defer cancel()
+	r, err := ask(ctx, e, e.o.Adapter.ReadCounters)
+	if err != nil || r.RxBytes == nil {
+		return 0, false
+	}
+	return *r.RxBytes, true
+}
+
+// unanswered reports whether a check failed only because no name was answered.
+// A wrong answer is something else.
+func unanswered(f *failure) bool {
+	return f != nil && f.reason == ReasonDNS && (f.detail == "DNS_NO_ANSWER" || f.detail == "DNS_PROVIDER_UNREACHABLE")
+}
+
+// withoutNames decides what it means that no name was answered. The last
+// handshake counts for minutes and does not tell a dead exit from a slow line,
+// but the counters do. A connection that works is not cut because answers are
+// late: that would not make them faster, and would end everything else as well.
+// Nothing gets out beside the tunnel in the meantime.
+//
+// began and before are the time and the counter when the check began. It
+// returns a failure only when the tunnel itself is silent.
+func (e *Engine) withoutNames(ctx context.Context, l *link, f findings, bad *failure, silence bool, began time.Duration, before uint64, counted bool) *failure {
+	c := &e.co
+	now, ok := e.received(ctx)
+	quiet := counted && ok && now == before
+	since := began
+	if silence {
+		since -= silenceLimit // that long the counters had stood still already
+	}
+	if quiet && (c.quietSince == 0 || now != c.quietAt || since < c.quietSince) {
+		c.quietSince, c.quietAt = since, now // it may have moved between two checks as well
+	}
+	p := proof{status: failed, detail: "NO_HANDSHAKE", wall: e.now(), at: e.mono(), ttl: localTTL}
+	if quiet && e.mono()-c.quietSince >= deadLimit {
+		f.proofs[CheckTunnel] = p
+		return broken(ReasonTunnel, p.detail)
+	}
+	if c.lateSince == 0 {
+		c.lateSince = began
+	}
+	e.planChecks()
+	if quiet || e.mono()-c.lateSince < lateFast {
+		c.nextCheck = e.mono() + lateGap
+	}
+	if quiet {
+		e.update(func(m *model) {
+			p.status, p.detail = pending, ""
+			m.f.set(CheckTunnel, p)
+			m.f.reason = ReasonSilent
+		})
+		return nil
+	}
+	p.detail, p.reason = bad.detail, bad.detail
+	f.proofs[CheckDNS] = p
+	f.required = slices.DeleteFunc(slices.Clone(f.required), func(c string) bool { return c == CheckDNS })
+	e.update(func(m *model) { e.adopt(m, l, f) })
+	return nil
 }

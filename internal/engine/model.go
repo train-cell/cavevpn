@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/ipc"
@@ -24,6 +25,7 @@ type exit struct {
 // confirmation is an applied change that waits for a person to say it works.
 type confirmation struct {
 	id       string
+	by       string        // the account that made it
 	deadline time.Duration // running time
 	wall     time.Time
 }
@@ -32,8 +34,8 @@ type confirmation struct {
 type model struct {
 	revision   int64
 	generation uint64
-	prefs      contracts.Preferences // what everybody shares, without a local model
-	ownModels  map[string]localModel // by account
+	prefs      contracts.Preferences     // what everybody shares, without a local model
+	own        map[string]ownPreferences // by account
 	exits      map[string]*exit
 	profiles   map[string]*storage.Profile
 	leases     map[string]storage.Lease
@@ -85,8 +87,8 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 	if raw, ok := st.Settings["preferences"]; ok {
 		_ = json.Unmarshal(raw, &m.prefs)
 	}
-	m.prefs.LocalModelURL, m.prefs.LocalModelName = nil, nil
-	_ = json.Unmarshal(st.Settings["local-models"], &m.ownModels)
+	m.prefs = shared(m.prefs)
+	_ = json.Unmarshal(st.Settings["own-preferences"], &m.own)
 	for _, x := range st.Exits {
 		m.exits[x.ExitID] = &exit{Exit: x, health: unknown, ip: ipNotConfigured}
 	}
@@ -167,8 +169,19 @@ func (m *model) putOp(o contracts.Operation) {
 type view struct {
 	snap  contracts.Snapshot
 	body  []byte
+	maker string        // who made the change that waits
+	plain []byte        // body for those who cannot answer that change
 	same  []byte        // body without the countdown, to notice real changes
 	until time.Duration // running time at which it changes by itself
+}
+
+// of is the answer for one person. A change that waits is shown only to those
+// who can answer it.
+func (v *view) of(who agentapi.Caller) []byte {
+	if v.plain != nil && !mine(v.maker, who) {
+		return v.plain
+	}
+	return v.body
 }
 
 const forever = time.Duration(1<<63 - 1)
@@ -233,6 +246,7 @@ func (e *Engine) refresh() {
 	v.body = encodeSnapshot(s)
 	v.same = v.body
 	if s.PendingConfirmation != nil {
+		v.maker, v.plain = e.m.confirm.by, encodeSnapshot(unasked(s))
 		c := *s.PendingConfirmation
 		c.RemainingSeconds = 0
 		t := s
@@ -249,8 +263,13 @@ func (e *Engine) refresh() {
 	if old != nil && string(old.same) == string(v.same) {
 		return
 	}
-	e.hub.Publish(ipc.Event{Name: "connection.state", Revision: s.Revision, Generation: s.Generation, OperationID: e.m.op, Data: v.body, Snapshot: true, Terminal: true})
+	e.hub.Publish(ipc.Event{Name: "connection.state", Revision: s.Revision, Generation: s.Generation, OperationID: e.m.op, For: v.of, Snapshot: true, Terminal: true})
 	e.tell(nil, "connection.state", s)
+}
+
+func unasked(s contracts.Snapshot) contracts.Snapshot {
+	s.PendingConfirmation = nil
+	return s
 }
 
 func encodeSnapshot(s contracts.Snapshot) []byte {
@@ -280,6 +299,13 @@ func (e *Engine) update(f func(m *model)) {
 // not for that account.
 type personal func(uid string) any
 
+// only is an event for some of the people. The modules hear it as well: they
+// are part of the service and belong to nobody.
+type only struct {
+	to   func(agentapi.Caller) bool
+	data any
+}
+
 // publish sends an event. The caller holds mu, which keeps events in order.
 // from is the module that sent it, which does not need to hear it again.
 func (e *Engine) publish(from *feed, name string, data any) {
@@ -288,8 +314,8 @@ func (e *Engine) publish(from *feed, name string, data any) {
 		return
 	}
 	if own, ok := data.(personal); ok {
-		e.hub.Publish(ipc.Event{Name: name, Revision: e.m.revision, Generation: int64(e.m.generation), Terminal: ev.Terminal, For: func(uid string) []byte {
-			d := own(uid)
+		e.hub.Publish(ipc.Event{Name: name, Revision: e.m.revision, Generation: int64(e.m.generation), Terminal: ev.Terminal, For: func(who agentapi.Caller) []byte {
+			d := own(who.UID)
 			if d == nil {
 				return nil
 			}
@@ -298,6 +324,10 @@ func (e *Engine) publish(from *feed, name string, data any) {
 		}})
 		e.tell(from, name, nil) // that it happened; a module is nobody's account
 		return
+	}
+	var to func(agentapi.Caller) bool
+	if some, ok := data.(only); ok {
+		to, data = some.to, some.data
 	}
 	if data == nil {
 		data = struct{}{}
@@ -310,6 +340,15 @@ func (e *Engine) publish(from *feed, name string, data any) {
 	if o, ok := data.(contracts.Operation); ok {
 		op = o.OperationID
 	}
-	e.hub.Publish(ipc.Event{Name: name, Revision: e.m.revision, Generation: int64(e.m.generation), OperationID: op, Data: b, Terminal: ev.Terminal, Latest: name == "metrics.tick"})
+	out := ipc.Event{Name: name, Revision: e.m.revision, Generation: int64(e.m.generation), OperationID: op, Data: b, Terminal: ev.Terminal, Latest: name == "metrics.tick"}
+	if to != nil {
+		out.For = func(who agentapi.Caller) []byte {
+			if to(who) {
+				return b
+			}
+			return nil
+		}
+	}
+	e.hub.Publish(out)
 	e.tell(from, name, data)
 }

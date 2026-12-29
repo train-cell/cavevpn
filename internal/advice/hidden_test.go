@@ -41,7 +41,7 @@ func TestNothingHidesALinkOrACommand(t *testing.T) {
 func TestANameOfAModelIsNoAddress(t *testing.T) {
 	for s, want := range map[string]bool{
 		"qwen3:8b": true, "library/llama-3.2_1b": true, "org/model.Q4_K_M.gguf": true, "a": true,
-		"": false, "http://127.0.0.1": false, "x://y": false, "somebody@office": false, "a+b": false, "two words": false, "-x": false, "a\nb": false, "μοντέλο": false,
+		"": false, "http://127.0.0.1": false, "x://y": false, "model@q4": true, "org/model:7b@q4_K_M": true, "somebody@office.example": false, "model@q4.1": false, "a+b": false, "two words": false, "-x": false, "a\nb": false, "μοντέλο": false,
 	} {
 		if ValidName(s) != want {
 			t.Errorf("%q: %v", s, !want)
