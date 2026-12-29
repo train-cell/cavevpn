@@ -1,0 +1,270 @@
+package engine
+
+import (
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/dns"
+	"github.com/train-cell/cavevpn/internal/ipc"
+	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/storage"
+)
+
+// exit is a stored exit with what was found out about it since the start.
+type exit struct {
+	storage.Exit
+	health    string // up | down | unknown
+	checkedAt time.Time
+	samples   []time.Duration
+	ip        string // status of its public address when it was last used
+}
+
+// confirmation is an applied change that waits for a person to say it works.
+type confirmation struct {
+	id       string
+	deadline time.Duration // running time
+	wall     time.Time
+}
+
+// model is everything an answer can be made from without waiting.
+type model struct {
+	revision   int64
+	generation uint64
+	prefs      contracts.Preferences
+	exits      map[string]*exit
+	profiles   map[string]*storage.Profile
+	leases     map[string]storage.Lease
+	personal   map[string]storage.PersonalRule
+	policy     storage.PolicyRevision
+	ops        map[string]contracts.Operation
+	opOrder    []string
+
+	f                facts
+	desired          string
+	activeProfile    string
+	activeExit       string
+	requestedProfile string
+	requestedExit    string
+	op               string // the operation the window shows
+	pausedUntil      time.Time
+	link             target // of the active connection
+	dnsTrouble       string // why the local resolver could not start
+	frozen           bool   // somebody else changed what we set; a person decides
+	confirm          *confirmation
+	answeredBy       string    // system | local | gateway | tunnel
+	filtering        bool      // the lists of this computer decide
+	seen             addresses // of the active exit; it leaves memory with the connection
+
+	previews   map[string]*preview
+	logins     map[string]string // the start of the computer each person was seen in
+	measuredAt time.Duration
+
+	network      platform.NetworkInfo
+	networkKnown bool
+	networks     []platform.NetworkInfo // seen since the start, newest last
+	storage      string                 // ok | full | read-only
+}
+
+var defaultPreferences = contracts.Preferences{
+	Language: "system", Theme: "system", ReducedMotion: "system", CloseToTray: true, AuditLog: true, Notifications: true,
+}
+
+func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, boot string) {
+	*m = model{
+		prefs: defaultPreferences, exits: map[string]*exit{}, profiles: map[string]*storage.Profile{},
+		leases: map[string]storage.Lease{}, personal: map[string]storage.PersonalRule{}, policy: st.LastPolicy,
+		ops: map[string]contracts.Operation{}, desired: ModeOff, answeredBy: "system", storage: "ok",
+		f: facts{exitIP: ipNotConfigured}, previews: map[string]*preview{}, logins: map[string]string{},
+	}
+	_ = json.Unmarshal(st.Settings["logins"], &m.logins)
+	_ = json.Unmarshal(st.Settings["revision"], &m.revision)
+	if raw, ok := st.Settings["preferences"]; ok {
+		_ = json.Unmarshal(raw, &m.prefs)
+	}
+	for _, x := range st.Exits {
+		m.exits[x.ExitID] = &exit{Exit: x, health: unknown, ip: ipNotConfigured}
+	}
+	for _, p := range st.Profiles {
+		m.profiles[p.ProfileID] = &p
+	}
+	for _, l := range st.Leases {
+		m.leases[l.ID] = l // the coordinator removes those that ended
+	}
+	for _, r := range st.Personal {
+		m.personal[r.ID] = r
+	}
+	for _, o := range st.Operations {
+		if o.Result == "pending" {
+			// The process that did this is gone. What it left on the system is a
+			// question for the journal.
+			o.Result, o.Stage, o.ReasonCode, o.FinishedAt = "error", "failed", ptr(ReasonInterrupted), ptr(stamp(now))
+		}
+		m.putOp(o)
+	}
+}
+
+// leaseLeft is how long a lease still counts. It follows the clock and the
+// running time, whichever ends first: a clock that was set back must not make
+// an exception last longer. When neither can be trusted the lease is over.
+func leaseLeft(l storage.Lease, now time.Time, mono time.Duration, boot string) time.Duration {
+	if now.Before(l.CreatedAt.Add(-time.Minute)) {
+		return 0
+	}
+	left := l.ExpiresAt.Sub(now)
+	if l.Boot == boot {
+		left = min(left, l.ExpiresAt.Sub(l.CreatedAt)-(mono-l.Mono))
+	}
+	return max(left, 0)
+}
+
+const keptOps = 64
+
+func (m *model) putOp(o contracts.Operation) {
+	if _, ok := m.ops[o.OperationID]; !ok {
+		m.opOrder = append(m.opOrder, o.OperationID)
+	}
+	m.ops[o.OperationID] = o
+	for i := 0; len(m.opOrder) > keptOps && i < len(m.opOrder); {
+		id := m.opOrder[i]
+		if m.ops[id].Result == "pending" {
+			i++
+			continue
+		}
+		delete(m.ops, id)
+		m.opOrder = slices.Delete(m.opOrder, i, i+1)
+	}
+}
+
+// view is a finished answer to core.snapshot.
+type view struct {
+	snap  contracts.Snapshot
+	body  []byte
+	same  []byte        // body without the countdown, to notice real changes
+	until time.Duration // running time at which it changes by itself
+}
+
+const forever = time.Duration(1<<63 - 1)
+
+func (m *model) snapshot(now time.Time, mono time.Duration) (contracts.Snapshot, time.Duration) {
+	state, reason := derive(m.f, mono)
+	s := contracts.Snapshot{
+		SchemaVersion: contracts.SupportedSchemaVersion, Revision: m.revision, Generation: int64(m.generation),
+		State: state, Desired: m.desired, ReasonCode: opt(reason),
+		ActiveProfileID: opt(m.activeProfile), ActiveExitID: opt(m.activeExit),
+		RequestedProfileID: opt(m.requestedProfile), RequestedExitID: opt(m.requestedExit),
+		Evidence: []contracts.SnapshotEvidenceItem{}, FiltersActive: []string{},
+		ExitIP:      contracts.SnapshotExitIP{Status: orElse(m.f.exitIP, ipNotConfigured)},
+		PausedUntil: optStamp(m.pausedUntil),
+	}
+	until := forever
+	status := func(c string) string { return m.f.proofs[c].now(mono) }
+	s.Checks = contracts.SnapshotChecks{Tunnel: status(CheckTunnel), DNS: status(CheckDNS), EgressV4: status(CheckV4), EgressV6: status(CheckV6), Block: status(CheckBlock)}
+	for _, c := range append(slices.Clone(checkOrder), CheckExitIP) {
+		p, ok := m.f.proofs[c]
+		if !ok {
+			continue
+		}
+		it := contracts.SnapshotEvidenceItem{Check: c, Status: p.now(mono), ReasonCode: opt(p.detail)}
+		if !p.wall.IsZero() {
+			it.CheckedAt, it.ExpiresAt = ptr(stamp(p.wall)), ptr(stamp(p.wall.Add(p.ttl)))
+		}
+		if c == CheckExitIP {
+			s.ExitIP.CheckedAt = it.CheckedAt
+		}
+		if p.fresh(mono) {
+			until = min(until, p.at+p.ttl)
+		}
+		s.Evidence = append(s.Evidence, it)
+	}
+	if o, ok := m.ops[m.op]; ok {
+		s.Operation = &o
+	}
+	if c := m.confirm; c != nil {
+		left := max(c.deadline-mono, 0)
+		s.PendingConfirmation = &contracts.SnapshotPendingConfirmation{ChangeID: c.id, ExpiresAt: stamp(c.wall), RemainingSeconds: int64((left + time.Second - 1) / time.Second)}
+	}
+	return s, until
+}
+
+// refresh rebuilds the snapshot and tells everybody when something a person
+// can see is different. The caller holds mu.
+func (e *Engine) refresh() {
+	mono := e.mono()
+	s, until := e.m.snapshot(e.now(), mono)
+	if e.m.filtering && slices.Contains([]string{StateLocalFilters, StateExit, StateHome, StateDegraded}, s.State) {
+		for _, c := range dns.Order {
+			if e.lib.Usable(c) && e.lib.Record(c).Enabled || c == dns.Personal && len(e.m.personal) > 0 && e.lib.Record(c).Enabled {
+				s.FiltersActive = append(s.FiltersActive, c)
+			}
+		}
+	}
+	v := &view{snap: s, until: until}
+	v.body = encodeSnapshot(s)
+	v.same = v.body
+	if s.PendingConfirmation != nil {
+		c := *s.PendingConfirmation
+		c.RemainingSeconds = 0
+		t := s
+		t.PendingConfirmation = &c
+		v.same = encodeSnapshot(t)
+	}
+	old := e.view.Swap(v)
+	if e.expiry != nil {
+		e.expiry.Stop()
+	}
+	if until != forever && e.ctx.Err() == nil {
+		e.expiry = time.AfterFunc(until-mono, func() { e.update(func(*model) {}) })
+	}
+	if old != nil && string(old.same) == string(v.same) {
+		return
+	}
+	e.hub.Publish(ipc.Event{Name: "connection.state", Revision: s.Revision, Generation: s.Generation, OperationID: e.m.op, Data: v.body, Snapshot: true, Terminal: true})
+	e.tell(nil, "connection.state", s)
+}
+
+func encodeSnapshot(s contracts.Snapshot) []byte {
+	b, _ := json.Marshal(s) // plain data, cannot fail
+	return ipc.SnapshotBody(b)
+}
+
+// current returns a snapshot that is true at this moment.
+func (e *Engine) current() *view {
+	v := e.view.Load()
+	if v.snap.PendingConfirmation == nil && e.mono() < v.until {
+		return v
+	}
+	e.update(func(*model) {})
+	return e.view.Load()
+}
+
+// update changes the model and publishes the result as one step.
+func (e *Engine) update(f func(m *model)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	f(&e.m)
+	e.refresh()
+}
+
+// publish sends an event. The caller holds mu, which keeps events in order.
+// from is the module that sent it, which does not need to hear it again.
+func (e *Engine) publish(from *feed, name string, data any) {
+	ev, ok := e.reg.Events[name]
+	if !ok {
+		return
+	}
+	if data == nil {
+		data = struct{}{}
+	}
+	b, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	op := ""
+	if o, ok := data.(contracts.Operation); ok {
+		op = o.OperationID
+	}
+	e.hub.Publish(ipc.Event{Name: name, Revision: e.m.revision, Generation: int64(e.m.generation), OperationID: op, Data: b, Terminal: ev.Terminal, Latest: name == "metrics.tick"})
+	e.tell(from, name, data)
+}

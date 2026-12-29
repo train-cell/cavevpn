@@ -1,0 +1,313 @@
+package enginetest
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/engine"
+	"github.com/train-cell/cavevpn/internal/platform"
+)
+
+// nowhere looks for text in everything the agent wrote.
+func (w *world) nowhere(secrets ...string) {
+	w.t.Helper()
+	n := 0
+	_ = filepath.WalkDir(w.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			w.t.Error(err)
+		}
+		n += len(b)
+		for _, s := range secrets {
+			if bytes.Contains(b, []byte(s)) {
+				w.t.Errorf("%q is in %s", s, filepath.Base(p))
+			}
+		}
+		return nil
+	})
+	if n == 0 {
+		w.t.Error("no files to look at")
+	}
+}
+
+func TestRestartOfTheAgent(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, x := w.ready(set{"failureMode": mode})
+			a.connect("p1")
+			w.restart()
+			a = w.app(ann)
+			if s := a.until("EXIT_ACTIVE"); *s.ActiveExitID != x {
+				t.Error("another exit")
+			}
+			if slices.Contains(w.os.flows()[1:], "open") {
+				t.Errorf("%s: a gap: %q", mode, w.os.flows())
+			}
+		})
+	}
+}
+
+func TestRestartOfTheComputer(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		w.reboot()
+		a = w.app(ann)
+		a.until("OFF")
+		if w.os.has("dns") || w.os.now() != "open" {
+			t.Error("something is left of a manual connection")
+		}
+	})
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		w.reboot()
+		a = w.app(ann)
+		a.until("EXIT_ACTIVE")
+		if slices.Contains(w.os.flows()[1:], "open") {
+			t.Errorf("a gap: %q", w.os.flows())
+		}
+	})
+}
+
+func TestPauseEndsWithTheAgent(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		a.op(a.ask("connection.pause", set{"minutes": 30}))
+		w.restart()
+		w.app(ann).until("EXIT_ACTIVE")
+	})
+}
+
+// Another program changed what we had set. That is never overwritten.
+func TestForeignChange(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		w.stop()
+		w.os.set(func(o *fakeOS) { o.c.Foreign["dns"], o.c.DNS = true, []string{"192.0.2.53"} })
+		w.start()
+		a = w.app(ann)
+		a.watch(true)
+		a.until("BLOCKED RESTORE_CONFLICT")
+		r := a.ask("recovery.inspect", set{})
+		if r["needed"] != true || !slices.Contains(r["conflicts"].([]any), any("dns")) {
+			t.Errorf("report %v", r)
+		}
+		a.refused("connection.connect", set{"profileId": "p1"}, "RESTORE_CONFLICT")
+		time.Sleep(10 * time.Minute)
+		w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+		time.Sleep(10 * time.Minute)
+		if !slices.Equal(w.os.c.DNS, []string{"192.0.2.53"}) || !w.os.has("guard") {
+			t.Error("the change was overwritten, or the guard is gone")
+		}
+		// Only what is ours goes, until the person says otherwise.
+		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "error", "RESTORE_CONFLICT")
+		if !slices.Equal(w.os.c.DNS, []string{"192.0.2.53"}) {
+			t.Error("the change was overwritten")
+		}
+		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": true})), "ok", "")
+		a.until("OFF")
+		a.wantOp(a.connect("p1"), "ok", "")
+	})
+}
+
+func TestDamagedJournal(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		w.stop()
+		if err := os.WriteFile(w.file(engine.JournalFile), []byte("this is not a journal\nat all\nreally\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w.start()
+		a = w.app(ann)
+		a.until("ERROR RECOVERY_RECORD_DAMAGED")
+		if !w.os.has("guard") {
+			t.Error("the guard was taken away without asking")
+		}
+		r := a.ask("recovery.inspect", set{})
+		if r["needed"] != true || r["guardActive"] != true || len(r["ownedResources"].([]any)) != 5 {
+			t.Errorf("report %v", r)
+		}
+		a.refused("connection.connect", set{"profileId": "p1"}, "INTERNAL", "RECOVERY_RECORD_DAMAGED")
+		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "ok", "")
+		a.until("OFF")
+		if w.os.now() != "open" || w.os.has("boot") {
+			t.Error("the network is not back")
+		}
+		if old, _ := filepath.Glob(w.file(engine.JournalFile + ".damaged-*")); len(old) != 1 {
+			t.Error("the damaged file was not kept")
+		}
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.restart()
+		w.app(ann).until("EXIT_ACTIVE")
+	})
+}
+
+func TestMissingJournalWithAGuard(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		w.stop()
+		if err := os.Remove(w.file(engine.JournalFile)); err != nil {
+			t.Fatal(err)
+		}
+		w.start()
+		a = w.app(ann)
+		a.until("ERROR RECOVERY_RECORD_MISSING")
+		if !w.os.has("guard") {
+			t.Error("the guard was taken away without asking")
+		}
+		a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "ok", "")
+		a.until("OFF")
+	})
+}
+
+// A damaged database is never replaced. The network can still be put back.
+func TestDamagedDatabase(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		w.stop()
+		junk := bytes.Repeat([]byte("damaged "), 4096)
+		if err := os.WriteFile(w.file(engine.DatabaseFile), junk, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(w.file(engine.DatabaseFile + "-wal"))
+		w.start()
+		a = w.app(ann)
+		s := a.snap()
+		for !strings.HasSuffix(say(s), "DATABASE_DAMAGED") {
+			time.Sleep(time.Second)
+			s = a.snap()
+		}
+		if !w.os.has("guard") {
+			t.Error("the guard was taken away")
+		}
+		a.refused("favorites.set", set{"exitId": "exit-1", "favorite": true}, "NOT_FOUND")
+		a.refused("preferences.patch", set{"theme": "dark"}, "INTERNAL", "DATABASE_DAMAGED")
+		if st := a.ask("service.status", set{})["service"].(map[string]any); st["storage"] != "read-only" {
+			t.Errorf("status %v", st)
+		}
+		a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+		a.until("OFF")
+		if w.os.now() != "open" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		if b, _ := os.ReadFile(w.file(engine.DatabaseFile)); !bytes.Equal(b, junk) {
+			t.Error("the damaged file was changed")
+		}
+		if _, err := os.Stat(w.file(engine.BackupFile)); err != nil {
+			t.Error("there is no copy to go back to")
+		}
+	})
+}
+
+// A fault that ends the agent in every attempt does not repeat for ever.
+func TestAgentDiesInEveryAttempt(t *testing.T) {
+	for mode, want := range map[string]string{"strict": "BLOCKED INTERRUPTED", "manual": "OFF INTERRUPTED"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			a.connect("p1")
+			dying := func() {
+				w.os.hook(func(ctx context.Context, step string) error {
+					if step == "Activate" {
+						<-ctx.Done() // the process ends in the middle
+					}
+					return nil
+				})
+			}
+			dying()
+			starts := 0
+			for ; starts < 10; starts++ {
+				n := w.os.count("Activate")
+				w.crash()
+				time.Sleep(5 * time.Second)
+				if w.os.count("Activate") == n {
+					break
+				}
+			}
+			if starts != 3 {
+				t.Errorf("%s: %d starts tried it", mode, starts)
+			}
+			a = w.app(ann)
+			a.until(want)
+			w.os.hook(nil)
+			a.wantOp(a.connect("p1"), "ok", "")
+		})
+	}
+}
+
+// Losing the network again and again is not a crash.
+func TestFailuresAreNotCountedAsCrashes(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		for i := range 5 {
+			w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+			w.os.move(platform.NetworkInfo{ID: "net-" + string(rune('a'+i)), Kind: "wifi"})
+			a.within(5*time.Minute, "BLOCKED TUNNEL_LOST")
+			time.Sleep(3 * time.Minute)
+		}
+		w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+		w.restart()
+		w.app(ann).until("EXIT_ACTIVE")
+	})
+}
+
+// The agent dies after the tunnel was built and before applications may use
+// it. They still may not after the next start, until it was checked again.
+func TestHoldSurvivesTheAgent(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		w.os.hook(func(ctx context.Context, step string) error {
+			if step == "Guard" {
+				<-ctx.Done()
+			}
+			return nil
+		})
+		a.ask("connection.connect", set{"profileId": "p1"})
+		time.Sleep(2 * time.Second)
+		opened := ""
+		w.os.hook(func(_ context.Context, step string) error {
+			if step == "Verify" {
+				opened += w.os.now() + " "
+			}
+			return nil
+		})
+		w.restart()
+		w.app(ann).until("EXIT_ACTIVE")
+		if strings.Contains(opened, "tunnel") || slices.Contains(w.os.flows()[1:], "open") {
+			t.Errorf("open before the checks: %q %q", opened, w.os.flows())
+		}
+	})
+}
+
+func TestStoredExitOfAStrictProfileIsGone(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		a.refused("exits.remove", set{"exitId": x}, "CONFLICT", "EXIT_IN_USE")
+		a.refused("profiles.remove", set{"profileId": "p1"}, "CONFLICT", "PROFILE_IN_USE")
+	})
+}
+
+func (w *world) report(a *app) contracts.RecoveryReport {
+	w.t.Helper()
+	var r contracts.RecoveryReport
+	into(w.t, a.ask("recovery.inspect", set{}), &r)
+	return r
+}
