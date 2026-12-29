@@ -472,7 +472,7 @@ class PretendedMac(macos.Mac):
         self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
-        self.log = "2026-12-30T00:00:00Z cavevpn-agent: from before\n"
+        self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
 
     def tied(self, card, v6=False):
         return "ENETUNREACH" if self.on and self.broken == "the usual two halves" else "yes"
@@ -511,6 +511,22 @@ class PretendedMac(macos.Mac):
 
     def logged(self):
         return self.log
+
+    def number(self, write=None):
+        self.file = write or self.file
+        return self.file.split()[-1] if self.file else ""
+
+    def references(self):
+        return [*self.needed]
+
+    def needs(self, on):
+        """The service takes a place in PF when it has none, and gives it back."""
+        if not on and self.broken != "the place stays taken":
+            self.needed, self.file = [x for x in self.needed if x != self.number()], ""
+        elif on and self.number() not in self.needed and not (self.file and self.broken == "it believes an old number"):
+            self.next_port += 1
+            self.needed.append(f"{self.next_port}")
+            self.file = f"Token : {self.next_port}"
 
     def picture(self, keep=None):
         usual = {p: ["as always"] for p in ("routes IPv6", "cards", "names", "network settings")}
@@ -640,7 +656,15 @@ class PretendedMac(macos.Mac):
         elif tool == "pfctl" and cmd[-1] == "Anchors":
             return 0, macos.ANCHOR if self.anchor else ""
         elif tool == "pfctl" and "-E" in cmd:
+            self.needed.append("77")
             return 0, "Token : 77\n"
+        elif tool == "pfctl" and "-X" in cmd:
+            if cmd[-1] not in self.needed:
+                return 1, "pf: token invalid"
+            self.needed.remove(cmd[-1])
+        elif tool == "sh" and "pfctl -E" in line:
+            self.needed.append("78")
+            self.file = "Token : 78"
         elif tool == "killall":
             assert cmd[1:] == ["-HUP", "mDNSResponder"]
         elif tool == "pfctl":
@@ -694,6 +718,7 @@ class PretendedMac(macos.Mac):
             if wish.get("profileId") == "strict":
                 return 1, json.dumps({"reasonCode": "PROFILE_UNSUPPORTED", "params": {"missing": ["guard-before-network"]}})
             self.on = self.guard = what == "connection.connect"
+            self.needs(self.on)
             return 0, json.dumps({"result": "ok", "reasonCode": None})
         state, reason = ("EXIT_ACTIVE", None) if self.on else ("OFF", None)
         if self.on and not self.tunnel() and self.broken != "the state":
@@ -763,7 +788,7 @@ class Rehearsal(unittest.TestCase):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""
         code, seen = self.play("dscacheutil")
         self.assertEqual(code, 1)
-        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "strict", "older", "without_guard", "at_rest", "network_moves", "recover", "every_packet", "uninstall"})
+        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "strict", "older", "without_guard", "at_rest", "reference", "network_moves", "recover", "every_packet", "uninstall"})
         self.assertIn("names do not go through the tunnel", seen["connected"]["text"])
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
 
@@ -794,6 +819,8 @@ class Rehearsal(unittest.TestCase):
                                     ("the log shows an argument", "crash", "the log does not say why the service ended"),
                                     ("the log is empty", "crash", "the log does not say why the service ended"),
                                     ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
+                                    ("it believes an old number", "reference", "with a number from before a restart (1234567890123456789) the service has [] in PF"),
+                                    ("the place stays taken", "reference", "after disconnecting"),
                                     ("the usual two halves", "connected", "such a socket finds no way while the tunnel is up")):
             with self.subTest(broken, text=text), mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(5))), None) or (_ for _ in ()).throw(common.Failed(f"timed out waiting for {what}"))):
                 code, seen = self.play(broken)

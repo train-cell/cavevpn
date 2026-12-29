@@ -548,6 +548,18 @@ class Mac:
             return Path(f"{HOME}/service.log").read_text(errors="replace")
         return ""
 
+    def number(self, write=None):
+        """The file in which the service keeps its reference to PF: the number in it. The folder is there since the first connection."""
+        file = Path(f"{HOME}/guard/pf-reference")
+        if write:
+            file.write_text(write)
+        found = re.search(r"(\d+)\s*$", file.read_text()) if file.exists() else None
+        return found[1] if found else ""
+
+    def references(self):
+        """The numbers of everybody who needs PF."""
+        return re.findall(r"^\s*\d+\s+\S.*?\s+(\d{6,})\s", self.sh("pfctl", "-s", "References").stdout, re.M)
+
     @staticmethod
     def exists(path):
         return Path(path).exists()
@@ -1114,6 +1126,38 @@ def crash(m):
     loud = [x[:80] for x in new.splitlines() if re.search(r"goroutine \d|0x[0-9a-f]{2}|\.go:\d", x)]
     check(not loud, f"the log shows where and with what it broke: {loud[:5]}")
     return f"the log says {new.splitlines()[-1]!r} and shows no argument; connected again, 0 packets beside the tunnel"
+
+
+@phase("PF stays on while somebody needs it. Does the service keep a place of its own there, and give it back?", 60, ("import_exit",))
+def reference(m):
+    """Another program has PF on. Once our file names a number from before a restart, and once the service was killed before it could load a rule."""
+    before = m.picture()
+    r = m.sh("pfctl", "-E")
+    token = re.search(r"Token : (\d+)", r.stdout + r.stderr)
+    check(token, "PF gave the test no reference")
+    try:
+        others = m.references()
+        old = "1234567890123456789"
+        refused = m.sh("pfctl", "-X", old, ok=False).returncode
+        for what in ("from before a restart", "taken before the service was killed"):
+            m.connect()  # so that the folder is there, also when this phase runs alone
+            m.disconnect()
+            if what.startswith("from"):
+                m.number(write=f"Token : {old}\n")
+            else:
+                m.sh("/bin/sh", "-c", 'pfctl -E > "$0" 2>&1', f"{HOME}/guard/pf-reference")  # as the service does it
+                old = ""
+            had = m.number()
+            m.connect()
+            mine = [x for x in m.references() if x not in others]
+            check(len(mine) == 1 and mine[0] == m.number() and mine[0] != old, f"with a number {what} ({had}) the service has {mine} in PF, and its file says {m.number()!r}")
+            m.disconnect()
+            left = [x for x in m.references() if x not in others]
+            check(not left and not m.number(), f"with a number {what}, PF still counts {left} after disconnecting, and the file says {m.number()!r}")
+    finally:
+        m.sh("pfctl", "-X", token[1], ok=False)
+    n = m.same_as(before)
+    return f"beside another program it took one of its own both times and gave it back; PF answers {refused} to a number that it does not know; {n} lines are the same afterwards"
 
 
 @phase("The network card goes away and comes back, as when a laptop changes its network.", 240, ("import_exit",))
