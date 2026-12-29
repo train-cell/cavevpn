@@ -162,7 +162,16 @@ class WhatWasSent(unittest.TestCase):
             whole = frame((kind, p[:at] + b"\0\0" + p[at + 2:]))
             seen = [f for _, f in common.read_pcapng(capture_ng([(1, long(whole[:80], 14 + len(p) + 2900))]))]
             self.assertIn(common.classify(seen[0], MAC)[0], ("tcp4", "tcp6"))
-            self.assertEqual(common.tcp_data(seen[0], seen[0][34 if at == 2 else 54:]), 3000)
+            self.assertIn(", PSH+ACK, 3000 bytes of data, number 1", common.lines([(1, seen[0])], MAC, 0, 2, 0)[0])
+
+    def test_lines(self):
+        """What may be a leak is kept with its time and length, and without what it says."""
+        hello, alert = tcp(0x18, b"\x17\x03\x03\0\x09top secret"), tcp(0x19, b"\x15\x03\x03\0\x02\1\0")
+        seen = common.lines([(9.5, frame(tcp(2))), (10.25, frame(hello)), (10.5, frame(alert)), (10.75, frame(tcp(0x14))), (11, frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(1, 51820)))),
+                             (11.5, frame(ip4("172.31.77.2", "9.9.9.9", 17, ports(1, 443)))), (12, frame(hello, OTHER)), (99, frame(hello))], MAC, 10, 20, 10)
+        self.assertEqual(seen, ["+0.2500 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 69 bytes on the wire, PSH+ACK, 15 bytes of data, number 1, TLS data",
+                                "+0.5000 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 61 bytes on the wire, FIN+PSH+ACK, 7 bytes of data, number 1, TLS alert",
+                                "+1.5000 s udp 172.31.77.2:1 > 9.9.9.9:443, 42 bytes on the wire"])
 
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))

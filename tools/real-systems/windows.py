@@ -214,6 +214,10 @@ class Computer:
         goodbye = kinds.get("goodbye4", 0) + kinds.get("goodbye6", 0)
         return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]]}
 
+    def lines(self, packets, start, end, zero):
+        """Every packet that may be a leak, with its time after the moment zero and its length. The report keeps them all."""
+        return [x for mac in self.macs for x in common.lines(packets, mac, start, end, zero, self.exit_at)]
+
     def traffic(self, seconds=2.0):
         r = self.sh(sys.executable, Path(common.__file__), "traffic", "--seconds", seconds, "--card", self.card, "--router", self.router, timeout=seconds + 40)
         return json.loads(r.stdout)
@@ -429,7 +433,7 @@ def guard(m):
     sent = datagrams(said, packets)
     m.report.keep("datagrams.txt", "".join(f"{'LEFT' if d['left'] else 'gone'} {d['left']}x, wanted {d['want']}, Windows said {d['said']}: {d['text']}\n" for d in sent))
     marks = [x for x in said if x["state"] in ("open", "closed")]
-    open_, closed, short = 0, [], []
+    open_, closed, short, beside = 0, [], [], []
     for a, b in zip(marks, marks[1:]):
         # The first moments belong to packets that were on their way.
         t = m.tally(packets, a["at"] + (0.3 if a["state"] == "closed" else 0), b["at"])
@@ -437,9 +441,10 @@ def guard(m):
             open_ += t["leaks"]
         else:
             closed.append((a["text"], t))
+            beside += [f"{a['text']}: {x}" for x in m.lines(packets, a["at"], b["at"], a["at"])]
             if b["at"] - a["at"] < 1.5:
                 short.append(f"{a['text']}: {b['at'] - a['at']:.1f} s")
-    m.report.keep("guard.json", {"marks": marks, "closed": closed, "open": open_, "frames": len(packets)})
+    m.report.keep("guard.json", {"marks": marks, "closed": closed, "beside": beside, "open": open_, "frames": len(packets)})
     wrong = [f"LEAK, packets left although the guard was closed: {t['samples']} ({w})" for w, t in closed if t["leaks"]]
     wrong += [f"LEAK, it left: {d['text']}" for d in sent if d["want"] == "blocked" and d["left"]]
     wrong += [f"it did not leave: {d['text']} (Windows said {d['said']})" for d in sent if d["want"] == "sent" and not d["left"]]
@@ -516,8 +521,9 @@ def recover(m):
         again = time.time()
         m.traffic(1)
     s, after = m.tally(packets, began, end), m.tally(packets, again)
-    m.report.keep("closed.json", {"programs": programs, "closed": s, "open again": after, "dropped": m.dropped(time.time() - began + 5)[-200:]})
-    check(s["leaks"] == 0, f"packets left: {s}")
+    beside = m.lines(packets, began, end, m.marked()[0]["at"])
+    m.report.keep("closed.json", {"programs": programs, "closed": s, "beside, after the guard was there": beside, "open again": after, "dropped": m.dropped(time.time() - began + 5)[-200:]})
+    check(s["leaks"] == 0, f"packets left: {beside} {s}")
     check({"tcp4", "udp4", "dns"} <= {*after["kinds"]}, f"the counter was blind, so its 0 proves nothing: {after}")
     n = m.same_as(before)
     m.shell(f"Start-Service {SERVICE}")

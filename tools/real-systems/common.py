@@ -195,6 +195,27 @@ def tcp_data(frame, rest):
     return whole - (len(frame) - 14 - len(rest)) - (rest[12] >> 4) * 4
 
 
+TLS = {20: "change cipher", 21: "alert", 22: "handshake", 23: "data"}
+
+
+def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
+    """Every packet of its own that may be a leak: when, what and how long. What it says is nobody's business, only which kind of TLS it is."""
+    out = []
+    for at, f in frames:
+        c = classify(f, mac, exit_at) if start <= at <= end else None
+        if not c or c[0] in ("transport", "housework", "other") or c[0].startswith("goodbye"):
+            continue
+        text = f"{at - zero:+.4f} s {c[1]}, {getattr(f, 'size', 0) or len(f)} bytes on the wire"
+        rest = f[54:] if f[12:14] == b"\x86\xdd" else f[14 + (f[14] & 15) * 4:]
+        if c[1].startswith("tcp ") and len(rest) >= 20:
+            n, data = tcp_data(f, rest), rest[(rest[12] >> 4) * 4:]
+            text += f", {tcp_flags(rest[13])}, {n} bytes of data, number {struct.unpack('>I', rest[4:8])[0]}"
+            if len(data) >= 3 and data[0] in TLS and data[1] == 3:
+                text += f", TLS {TLS[data[0]]}"
+        out.append(text)
+    return out
+
+
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):
     """How many packets of each kind left in that time, and examples of the leaks."""
     kinds, samples = {}, {}
