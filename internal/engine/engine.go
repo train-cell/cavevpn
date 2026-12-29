@@ -41,7 +41,7 @@ type Resolver interface {
 	Check(ctx context.Context) error
 	CheckFilter(ctx context.Context) error
 	Totals(ctx context.Context) (relay.Totals, bool)
-	Addrs() []netip.AddrPort
+	Reserve() ([]netip.AddrPort, error)
 	Running() bool
 	Changed() <-chan struct{}
 	Stop()

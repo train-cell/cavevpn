@@ -146,6 +146,9 @@ func (c Config) render(anchors []string) (string, error) {
 			return "", errors.New("resolver: unusable certificate path")
 		}
 		p(`  tls-cert-bundle: "%s"`, c.CABundle)
+	} else {
+		// Without one of the two, Unbound trusts nobody and answers nothing.
+		p("  tls-system-cert: yes")
 	}
 	// Answers to the built-in check, see dns.CheckAllowed.
 	p("  local-zone: \"check.cavevpn.invalid.\" static")

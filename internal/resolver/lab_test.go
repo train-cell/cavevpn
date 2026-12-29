@@ -283,6 +283,7 @@ func TestReasonsAreToldApart(t *testing.T) {
 	}{
 		{"certificate for another name", wrongName, nil, ErrUntrusted},
 		{"certificate nobody vouches for", good, func(o *Options) { o.CABundle, o.roots = wrongName.ca, wrongName.pool }, ErrUntrusted},
+		{"no list of certificate authorities", good, func(o *Options) { o.CABundle, o.roots = "", wrongName.pool }, ErrUntrusted},
 		{"signed with another key", good, func(o *Options) { o.anchors = []string{wrongName.anchor} }, ErrValidation},
 		{"nobody there", &provider{Provider: Provider{ID: "x", Addrs: addrs("10.81.0.250"), TLSName: "dns.provider.test"}, pool: good.pool, ca: good.ca, anchor: good.anchor}, nil, ErrUnreachable},
 	} {
@@ -299,6 +300,38 @@ func TestReasonsAreToldApart(t *testing.T) {
 			}
 			s.Stop()
 		})
+	}
+}
+
+// A computer has its own list of certificate authorities, and a resolver that is
+// given none has to use that one.
+func TestSystemCertificatesCount(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, func(o *Options) { o.CABundle = "" })
+	if err := s.Start(short(t, 10*time.Second), p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(short(t, 8*time.Second)); err == nil {
+		t.Fatal("a certificate nobody vouches for was accepted")
+	}
+	s.Stop()
+	b, err := os.ReadFile(p.ca)
+	if err == nil {
+		err = os.WriteFile("/usr/local/share/ca-certificates/lab.crt", b, 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		os.Remove("/usr/local/share/ca-certificates/lab.crt")
+		run(t, "/", "update-ca-certificates", "--fresh")
+	}()
+	run(t, "/", "update-ca-certificates")
+	if err := s.Start(short(t, 10*time.Second), p.Provider, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(short(t, 8*time.Second)); err != nil {
+		t.Fatalf("the system vouches for it: %v", err)
 	}
 }
 
