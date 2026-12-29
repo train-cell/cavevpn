@@ -134,6 +134,18 @@ func get(t *testing.T, dial func(context.Context, string, string) (net.Conn, err
 
 // A computer made of a second IP stack joins the network, first without and then
 // with a tunnel. No card, route or socket of this computer is involved.
+// The address in the loop cannot be reached here, so this only shows that it goes on
+// and that it calls nobody else.
+func TestCallsOnlyWhereNobodyIs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	for _, to := range []string{"192.0.2.1:9", "8.8.8.8:53", "localhost:9", "198.51.100.10"} {
+		if err := callOut(ctx, to, time.Millisecond); err == nil {
+			t.Errorf("it calls %s", to)
+		}
+	}
+}
+
 func TestTheOtherComputer(t *testing.T) {
 	here, there := newCable()
 	at := netip.AddrPortFrom(exitV4, 51820)

@@ -33,6 +33,13 @@ sudo installer -pkg dist/cavevpn_*_macos-arm64_unsigned.pkg -target /
 
 **Cave VPN** is then in your applications. In a terminal, `cavevpn status` says what the service does.
 
+Restart the Mac once after the installation. A program that was open before can have a connection that goes around the VPN. In our runs most programs ended theirs within a few seconds, and the last ones after about half a minute. While one is left, `cavevpn doctor` says so and asks for the restart.
+
+The service also does two things to macOS itself, and both begin before you connect:
+
+- **An empty entry in the firewall of macOS (PF).** It is there whenever the service runs. It stops nothing and does not switch the firewall on. While it is there, macOS sends every new connection through the firewall, where the VPN can stop it. The name of the entry stays until the next restart, also after you have removed Cave VPN.
+- **A restart of `mDNSResponder`,** the program of macOS that looks up names. It can keep connections that go around the VPN. When the entry appears for the first time after a start of the Mac, the service asks the program to close them, and restarts it if that is not enough. For a moment names may not be found. If macOS does not allow it, the app asks you to restart the Mac once.
+
 If the Internet stays cut:
 
 ```bash

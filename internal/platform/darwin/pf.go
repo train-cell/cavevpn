@@ -5,8 +5,8 @@
 // already evaluates, so nobody's rules are replaced. Names go through the
 // SystemConfiguration store.
 //
-// This code compiles and its decisions are tested, but it has not been run
-// against a real system yet.
+// It has run on a hosted virtual Mac with macOS 26. What happened there, and what
+// is still open, is in docs/adr/0002-macos-path.md.
 package darwin
 
 import (

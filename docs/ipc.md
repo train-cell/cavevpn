@@ -135,8 +135,10 @@ A name that is not answered does not say why. The counters of the tunnel do, so 
 | What it finds | State | The connection |
 |---|---|---|
 | Names are late or the DNS provider does not answer, and the tunnel still brings something | `DEGRADED` with `DNS_NO_ANSWER` or `DNS_PROVIDER_UNREACHABLE` | stays as it is |
-| Nothing at all comes back | after 10 seconds `CHECKING` with `TUNNEL_SILENT`, after 20 seconds `TUNNEL_LOST` | is made again, or blocked |
+| Nothing at all comes back | after 10 seconds `CHECKING` with `TUNNEL_SILENT`, after 20 seconds and a check `TUNNEL_LOST` | is made again, or blocked |
 | Answers are wrong: false signatures, another server in place of the provider, a filter that does not filter | `DNS_UNAVAILABLE` | is made again, or blocked |
+
+The seconds count from the last answer. The agent reads the counters every 3 seconds, so `TUNNEL_SILENT` shows after 10 to 16 seconds, and up to 3 more on a busy computer. Then the tunnel is checked twice. On a hosted Mac `TUNNEL_LOST` came 27 to 32 seconds after the exit had died.
 
 A living exit answers a handshake within that time, also when it is slow. While the connection is tried again, the silence stays the reason until something comes back. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
 
@@ -311,6 +313,8 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `ROUTE_OUTSIDE_TUNNEL` | Μια διαδρομή περνά έξω από τη σήραγγα. Αποσύνδεσε άλλα VPN. | A route goes outside the tunnel. Disconnect other VPNs. |
 | `GUARD_MISSING` | Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση. | The rule that stops other traffic is missing. |
 | `GUARD_CHANGED` | Κάποιος άλλαξε τον κανόνα που σταματά την υπόλοιπη κίνηση. | Somebody changed the rule that stops other traffic. |
+| `NAME_SERVICE_SILENT` | Το macOS δεν βρίσκει ονόματα από τότε που ξεκίνησε ξανά η υπηρεσία ονομάτων του. Κάνε επανεκκίνηση του υπολογιστή. | macOS has found no names since its name service was started again. Restart the computer. |
+| `OLDER_CONNECTIONS_AROUND` | Κάποιες συνδέσεις του macOS, παλιότερες από το Cave VPN, περνούν δίπλα από την προστασία. Κάνε μία επανεκκίνηση του υπολογιστή. | Some connections of macOS that are older than Cave VPN go around the protection. Restart the computer once. |
 | `GUARD_INEFFECTIVE` | Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση. Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά. | The rule is there, but it does not stop traffic. Close other firewalls and try again. |
 | `GUARD_NOT_CONFIRMED` | Το σύστημα δεν είπε τι έγιναν τα δοκιμαστικά πακέτα, οπότε δεν είναι βέβαιο ότι ο κανόνας τα σταμάτησε. Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά. | The system did not say what became of the test packets, so it is not certain that the rule stopped them. Close other firewalls and try again. |
 | `GUARD_TAMPERED` | Κάποιος αφαίρεσε τον κανόνα προστασίας. Μπήκε ξανά. | Somebody removed the protection rule. It is back. |

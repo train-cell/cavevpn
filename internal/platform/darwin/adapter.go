@@ -52,6 +52,8 @@ const (
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
 	reasonNoAnswer       = "FAMILY_NOT_ANSWERED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
+	reasonOldWays        = "OLDER_CONNECTIONS_AROUND"
+	reasonNameless       = "NAME_SERVICE_SILENT"
 
 	// macOS starts its network without waiting for a service, so the time between
 	// the start of the computer and the start of the agent stays open.
@@ -93,6 +95,7 @@ type host interface {
 	openTunnel(mtu int) (wire, error)
 	linkExists(name string) bool
 	card(name string) (uplink, error)
+	cardUp(index int) bool
 	nets() []policy.LocalNet
 	account(name string) (uint32, bool)
 	admin() bool
@@ -118,14 +121,20 @@ type Adapter struct {
 	mu     sync.Mutex // one change at a time
 	tunnel wire
 
+	patience patience
+
 	stateMu  sync.Mutex
 	plan     *platform.Plan
 	old      []netip.AddrPort  // exits before this one that the guard still lets the tunnel reach
 	drops    map[string]uint64 // counted before the last reload of the rules
+	stopped  uint64            // what the guard had stopped in all, when somebody last looked
+	looked   time.Time         // when that was, or zero if the number is old
 	noted    string            // the digest of the rules this run has loaded
 	expiry   *time.Timer
 	card     int
 	wanted   bool
+	around   bool // connections from before our anchor still go around PF
+	nameless bool // the name service has not answered since it was started again
 	checks   map[string]platform.Finding
 	instance string
 }
@@ -141,7 +150,7 @@ func newAdapter(o Options, h host) *Adapter {
 	}
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	return &Adapter{dir: o.StateDir, sys: h, drops: map[string]uint64{}, instance: hex.EncodeToString(b)}
+	return &Adapter{dir: o.StateDir, sys: h, patience: usualPatience, drops: map[string]uint64{}, instance: hex.EncodeToString(b)}
 }
 
 func missing(what ...string) error {
@@ -193,10 +202,10 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 	}
 	return contracts.Capabilities{SchemaVersion: 1, Platform: "macos-" + arch(), Items: []contracts.CapabilitiesItemsItem{
 		a.capability("wireguard", tunnel, up, "tunnel"),
-		a.capability("firewall-guard", tunnel, guarded, "block"),
+		noting(a.capability("firewall-guard", tunnel, guarded, "block"), a.stillAround(ctx), reasonOldWays),
 		a.capability("hold-until-verified", hold, guarded, "block"),
 		a.capability("strict-killswitch", append(slices.Clone(tunnel), missingBoot), false, ""),
-		a.capability("dns", tunnel, up, "dns"),
+		noting(a.capability("dns", tunnel, up, "dns"), a.stillNameless(ctx), reasonNameless),
 		a.capability("local-filters", append(slices.Clone(tunnel), account...), a.dnsPresent(ctx), "dns"),
 		a.capability("ipv4-egress", tunnel, up, "egressV4"),
 		a.capability("ipv6-egress", tunnel, up, "egressV6"),
@@ -210,6 +219,15 @@ func arch() string {
 		return "x64"
 	}
 	return runtime.GOARCH
+}
+
+// noting adds what is wrong with a thing that is there, also while nothing is connected
+// and nobody checks it.
+func noting(it contracts.CapabilitiesItemsItem, wrong bool, reason string) contracts.CapabilitiesItemsItem {
+	if wrong && it.ReasonCode == nil {
+		it.ReasonCode, it.Verified = &reason, false
+	}
+	return it
 }
 
 func (a *Adapter) capability(name string, miss []string, configured bool, check string) contracts.CapabilitiesItemsItem {
@@ -428,6 +446,36 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 	return rec.Observed(res)
 }
 
+// reserve puts our anchor into PF before anything has to be closed.
+//
+// A program that uses Apple's network library can have a network stack of its own.
+// What that sends goes straight to the card, and PF never sees it. macOS gives no
+// program such a way any more as soon as PF has an anchor that is not Apple's, and
+// an empty one is enough. So our anchor has to be there early. It stops nothing and
+// does not switch PF on.
+func (a *Adapter) reserve(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Not with listing, which says nothing about an error: the guard of the last run
+	// may be in there, and it must stay.
+	out, err := a.sys.run(ctx, "", pfctl, "-a", anchor, "-s", "rules")
+	if err != nil || strings.TrimSpace(out) != "" {
+		a.seeOldWays(ctx)
+		return err
+	}
+	// PF keeps the name until the next start of the computer, so this is the first
+	// time only when it is not there.
+	names, err := a.sys.run(ctx, "", pfctl, "-v", "-s", "Anchors")
+	first := err == nil && !slices.Contains(strings.Fields(names), anchor)
+	_, err = a.sys.run(ctx, "", pfctl, "-a", anchor, "-f", "-")
+	if err == nil && first {
+		a.endOldWays(ctx)
+	} else {
+		a.seeOldWays(ctx)
+	}
+	return err
+}
+
 const (
 	digestFile = "guard"
 	tokenFile  = "pf-reference"
@@ -576,6 +624,34 @@ func (a *Adapter) keepCounts(ctx context.Context) {
 	for k, v := range now {
 		a.drops[k] += v
 	}
+	a.looked = time.Time{}
+}
+
+// countEvery is how old the number of stopped packets may be. The engine reads the
+// counters every 3 seconds for the bytes of the tunnel, which cost nothing. This
+// number needs a program each time, and starting one wakes the computer about 50 times.
+const countEvery = 15 * time.Second
+
+// stoppedPackets says how many packets the guard has stopped, or nil if PF does not say.
+func (a *Adapter) stoppedPackets(ctx context.Context) *uint64 {
+	before := func() uint64 { return a.drops[policy.CounterGuard] + a.drops[policy.CounterDNS] }
+	a.stateMu.Lock()
+	n, kept, known := a.stopped, before(), !a.looked.IsZero() && time.Since(a.looked) < countEvery
+	a.stateMu.Unlock()
+	if known {
+		return &n
+	}
+	live := a.liveCounts(ctx)
+	if live == nil {
+		return nil
+	}
+	n = kept + live[policy.CounterGuard] + live[policy.CounterDNS]
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if before() == kept { // otherwise the rules were loaded again in between
+		a.stopped, a.looked = n, time.Now()
+	}
+	return &n
 }
 
 func (a *Adapter) liveCounts(ctx context.Context) map[string]uint64 {
@@ -654,13 +730,19 @@ func (a *Adapter) activate(ctx context.Context, p platform.Plan, rec platform.Re
 			return err
 		}
 	}
-	for _, r := range tunnelRoutes(p) {
+	routes := tunnelRoutes(p)
+	if out, err := a.sys.run(ctx, "", netstat, "-rn"); err != nil {
+		return err
+	} else if halfTaken(out, routes) {
+		return errForeignRoute
+	}
+	for _, r := range routes {
 		// The exit code says little: "add" also fails when the route is already
 		// ours. What counts is where the packets would go.
 		_, _ = a.sys.run(ctx, "", routeCmd, routeArgs("add", r)...)
-		if a.linkFor(ctx, sample(r)) != tunnelLink {
-			return errForeignRoute // another VPN uses the same halves
-		}
+	}
+	if out, _ := a.sys.run(ctx, "", netstat, "-rn"); !a.leadIntoTunnel(ctx, routes, out) {
+		return errForeignRoute // another VPN uses one of them
 	}
 	// Last, so that the first answer of the exit finds everything in place.
 	if err := w.configure(t, up.index); err != nil {
@@ -888,12 +970,7 @@ func (a *Adapter) ReadCounters(ctx context.Context) (agentapi.Counters, error) {
 			}
 		}
 	}
-	if live := a.liveCounts(ctx); live != nil {
-		a.stateMu.Lock()
-		n := live[policy.CounterGuard] + live[policy.CounterDNS] + a.drops[policy.CounterGuard] + a.drops[policy.CounterDNS]
-		a.stateMu.Unlock()
-		c.FirewallDrops = &n
-	}
+	c.FirewallDrops = a.stoppedPackets(ctx)
 	index := 0
 	if up {
 		index = w.index()

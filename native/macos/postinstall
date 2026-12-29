@@ -66,6 +66,14 @@ Then run, with the number in place of ID:
 EOF
 fi
 
+cat <<EOF
+Restart the Mac once when it suits you. A program that is open now can have a
+connection that goes around the VPN.
+The service keeps an empty entry in the firewall of macOS, also while the VPN is
+off. The first time after a start of the Mac it may restart mDNSResponder, which
+looks up names, to close connections of that program that go around the VPN.
+EOF
+
 # It only ever grows, and what it says is about the version before.
 rm -f "$DIR/service.log"
 

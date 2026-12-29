@@ -14,7 +14,7 @@ The table is about the desktop app and its service. What a gateway or an exit se
 |---|---|---|---|---|
 | Linux x86_64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything, under emulation. A hosted computer builds and tries it as well | The network lab, and the packages on Ubuntu 24.04 and Fedora 44: installation, connection, update, way back, removal | A computer with a real screen, Wi-Fi and sleep |
 | Linux arm64 | Ubuntu 22.04 and later, Debian 12 and later, Fedora 44 | Everything | The packages on Ubuntu 24.04 and Fedora 44, in the lab: installation, connection from the window, update, way back, removal | A computer with a real screen, Wi-Fi and sleep |
-| macOS arm64 | 14 and later | Everything, without a signature | The installer, the service and its tunnel, on a hosted virtual Mac with macOS 26. [What is open there](en/verify.md#what-these-checks-do-not-show) | A test Mac, an Apple Developer account for the signature |
+| macOS arm64 | 14 and later | Everything, without a signature | The installer, the service and its tunnel, on a hosted virtual Mac with macOS 26. [What has not been tried there](en/verify.md#what-these-checks-do-not-show) | A test Mac, an Apple Developer account for the signature |
 | macOS x86_64 | 14 and later | No | No | A Mac with Intel |
 | Windows x64 | 11 | The Go programs. The app needs Windows. | The setup and the guard, on a hosted Windows Server 2025. A tunnel never, and nothing on Windows 11 | Windows 11 x64, a signing certificate, `wireguard.dll` |
 

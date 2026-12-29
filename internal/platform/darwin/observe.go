@@ -54,6 +54,7 @@ type observer struct {
 // Observe streams system changes until ctx ends. There is no suspend event:
 // macOS tells it only to programs that join its power management.
 func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
+	_ = a.reserve(ctx) // without it the anchor comes with the first guard
 	key, err := local.NetworkKey(filepath.Join(a.dir, keyFile))
 	if err != nil {
 		return nil, fail(err)
@@ -136,11 +137,25 @@ func (o *observer) slow(ctx context.Context) {
 }
 
 func (o *observer) checkTunnel(ctx context.Context) {
-	lost := o.a.running() != nil && !o.a.sys.linkExists(tunnelLink)
+	card := o.a.uplinkUp()
+	lost := o.a.running() != nil && (!card || !o.a.sys.linkExists(tunnelLink))
 	if lost && !o.lost {
 		o.send(ctx, platform.EventTunnelLost)
 	}
 	o.lost = lost
+	if lost && !card {
+		o.a.followUplink(ctx) // perhaps another card reaches the exit
+	}
+}
+
+// uplinkUp reports whether the card is there over which the tunnel sends. Without it
+// nothing leaves, so nothing is missing an answer either, and the engine would call
+// the connection alive for as long as nobody checks it.
+func (a *Adapter) uplinkUp() bool {
+	a.stateMu.Lock()
+	card, up := a.card, a.tunnel != nil
+	a.stateMu.Unlock()
+	return !up || card == 0 || a.sys.cardUp(card)
 }
 
 // checkSilence notices an exit that stopped answering: traffic that only goes
