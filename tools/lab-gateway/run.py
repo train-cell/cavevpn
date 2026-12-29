@@ -2023,6 +2023,56 @@ chmod 600 ~/.ssh/config; ssh-keygen -q -t ed25519 -N 'a phrase nobody can type h
         docker("rm", "-f", PREFIX + "pc", check=False)
 
 
+@test("E08-08 desktop")
+def window_connects(w: World) -> None:
+    """The requests that the window sends for a connection through a gateway,
+    and no others, from a real service to a real gateway. The tests of the
+    window compare the same file with what it really sends."""
+    p = w.panel
+    asked = json.loads((HERE.parents[1] / "packages/contracts/v1/flows/home-gateway.json").read_text())["requests"]
+    pc = Desktop(w.lab.internet.run("ldns-key2ds -n -2 /lab/root.key").strip().replace("\t", " "))
+    try:
+        w.fresh()
+        e = p.ask("POST", "/v1/enrollments", {"name": "Window", "groupId": "home"})
+        offer = pc.ask("gateway.inspect", {"invite": e["invite"]})["offer"]
+        b = pc.ask("gateway.enroll", {"invite": e["invite"], "label": "Home"})
+        p.ask("POST", f"/v1/enrollments/{e['device']['id']}/confirm", {"publicKey": b["devicePublicKey"], "fingerprint": b["deviceFingerprint"]})
+        gateway = {"gatewayId": b["gatewayId"], "gatewayFingerprint": offer["gatewayFingerprint"]}
+        until(lambda: pc.refuses("gateway.confirm", gateway) == "", "the computer is a device of the gateway", 40)
+        known = {"$profile": "profile-0123456789abcdef", "$gateway": b["gatewayId"]}
+        seen = lambda: pc.person(f"curl -s -m 4 http://{WEB4}/ || echo -", check=False).strip().splitlines()[-1]
+        state = lambda: pc.ask("core.snapshot", {})["state"]
+        where = {"HOME_ACTIVE": ("the house", HOME4), "EXIT_ACTIVE": ("the exit of the gateway", EXIT4)}
+        met = []
+        for r in asked:
+            text = json.dumps(r["payload"])
+            for name, value in known.items():
+                text = text.replace(json.dumps(name), json.dumps(value))
+            check("$" not in text, f"the window asks for {r['command']}")
+            if r["command"] == "policy.preview":
+                # The person chose the other way in the window, and the gateway has to give it.
+                w.fresh()
+                p.change({"kind": "device.group", "deviceId": e["device"]["id"], "groupId": w.group})
+                # The service does not ask the gateway again so soon after its last word. A
+                # connection before that is refused with GATEWAY_OTHER_ROUTE.
+                time.sleep(21)
+            if "until" not in r:
+                pc.ask(r["command"], json.loads(text))
+                continue
+            o = pc.ask("run", r["command"], json.loads(text))
+            check(o["result"] == "ok", f"it is done: {o.get('reasonCode')}")
+            until(lambda: state() == r["until"], f"the state is {r['until']}", 40)
+            met.append(r["until"])
+            if r["until"] in where:
+                name, address = where[r["until"]]
+                check(seen() == address, f"a website sees {name}: {address}")
+                s = pc.ask("core.snapshot", {})
+                check(s["activeExitId"] is None and s["activeProfileId"] == known["$profile"], "the service names the profile and no exit of this computer")
+        check(met == ["HOME_ACTIVE", "OFF", "EXIT_ACTIVE", "OFF"], "both ways were connected and ended")
+    finally:
+        docker("rm", "-f", PREFIX + "pc", check=False)
+
+
 @test("speed")
 def speed(w: World) -> None:
     p, gw = w.panel, w.lab.gw
@@ -2127,7 +2177,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
