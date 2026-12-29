@@ -89,7 +89,7 @@ Green appears only while the proof is fresh. If the service stops answering, gre
 
 You choose in **Profiles**, under **If protection is lost**.
 
-- **I decide.** Blocks when the tunnel drops, until you disconnect. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. After a restart of the computer it is off.
+- **I decide.** Blocks when the tunnel drops, until you disconnect. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. When it ends, everything is closed until the connection is back, or until you disconnect. After a restart of the computer it is off.
 - **Block**, the strict mode. Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. Two gaps remain. If the power fails in the moment after you press connect, before the block is on the disk, the next start is open until the service has connected again. And a Docker container with an address of its own on the real network card (`macvlan`, `ipvlan`) goes past it. **Combined protection** adds the filters and cannot be weakened.
 
 macOS cannot keep the strict promise while it starts, so the app does not offer it there. On Windows nobody has checked yet whether programs in WSL 2, Hyper-V or Windows Sandbox are stopped too, so do not count on it.

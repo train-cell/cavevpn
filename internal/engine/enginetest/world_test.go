@@ -141,7 +141,11 @@ func (w *world) options() engine.Options {
 			w.tell(map[bool]string{true: "address", false: "address6"}[v4], aboutAddress(a, err))
 			return a, err
 		},
-		Lookup: func(_ context.Context, host string, names []netip.Addr) ([]netip.Addr, error) {
+		Lookup: func(ctx context.Context, host string, names []netip.Addr) ([]netip.Addr, error) {
+			if len(names) > 0 && !w.answersHeld(names) {
+				<-ctx.Done() // nobody is there who could answer
+				return nil, ctx.Err()
+			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			// The system asks like an application, so a guard that is closed stops it.
