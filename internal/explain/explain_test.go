@@ -110,7 +110,7 @@ func TestNothingMissingWithoutText(t *testing.T) {
 	// Words from the same lines that name something else.
 	skip := regexp.MustCompile(`^(missing|field|rule|rule\.source|rule\.action)$`)
 	found := map[string]bool{}
-	for _, pattern := range []string{"../engine/*.go", "../exits/*.go", "../platform/linux/*.go", "../platform/darwin/*.go", "../platform/windows/*.go"} {
+	for _, pattern := range []string{"../engine/*.go", "../exits/*.go", "../secrets/*.go", "../platform/linux/*.go", "../platform/darwin/*.go", "../platform/windows/*.go"} {
 		files, _ := filepath.Glob(pattern)
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {
