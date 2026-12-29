@@ -80,7 +80,7 @@ func (e *Engine) operationsGet(c *call) (any, *agentapi.Error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	o, ok := e.m.ops[req.OperationID]
-	if !ok {
+	if !ok || e.m.others(req.OperationID, c.who) {
 		return nil, refuse("NOT_FOUND")
 	}
 	return o, nil
@@ -248,6 +248,7 @@ func (e *Engine) connectionCancel(c *call) (*change, *agentapi.Error) {
 	}
 	e.mu.Lock()
 	o, ok := e.m.ops[req.OperationID]
+	ok = ok && !e.m.others(req.OperationID, c.who)
 	stop := e.jobs.background[req.OperationID]
 	ending := e.jobs.next != nil && slices.Contains([]string{"disconnect", "recovery-restore"}, e.m.ops[e.jobs.next.op].Type)
 	e.mu.Unlock()

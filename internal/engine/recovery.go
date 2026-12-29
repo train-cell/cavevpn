@@ -275,7 +275,7 @@ func (e *Engine) report(ctx context.Context) (contracts.RecoveryReport, *agentap
 	e.mu.Lock()
 	phase, frozen := e.m.f.phase, e.m.frozen
 	for _, id := range e.m.opOrder {
-		if o := e.m.ops[id]; o.Result == "pending" {
+		if o := e.m.ops[id]; o.Result == "pending" && e.m.private[id] == "" { // a measurement changes nothing
 			r.PendingOperations = append(r.PendingOperations, o)
 		}
 	}

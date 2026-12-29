@@ -96,6 +96,7 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 - A result can miss single numbers. They are `null`, and `reasonCode` says why the first of them is missing.
 - `speed.cancel` stops the test of the own account. Choosing another server does that too.
 - `speed.results` gives the running test and the last result of each way, newest first. An account sees only its own.
+- `operation.progress` of a speed test and of `exits.measure` goes only to the account that asked, and nobody else can read or cancel these operations. All others belong to the computer, and everybody hears of them. Another account can only tell from `BUSY` that a test runs.
 - To compare with and without the VPN, a window uses `connection.pause` and `connection.resume` around a test. The pause ends by itself when nobody is there any more. If the connection cannot come back then, traffic stops.
 
 ## Advice

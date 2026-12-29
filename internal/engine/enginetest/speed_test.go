@@ -369,9 +369,34 @@ func TestSpeedIsPersonal(t *testing.T) {
 		if r := b.speeds(); len(r.Results) != 0 || len(b.speedNews()) != 0 {
 			t.Errorf("somebody else sees %+v and heard %d times of it", r, len(b.speedNews()))
 		}
-		for _, ev := range b.events("operation.progress") {
-			if strings.Contains(string(ev), speedHost) {
-				t.Errorf("the server is named to everybody: %s", ev)
+		if told := b.events("operation.progress"); len(told) != 0 {
+			t.Errorf("somebody else hears that a test runs: %s", told)
+		}
+		id := o["operationId"]
+		b.refused("operations.get", set{"operationId": id}, "NOT_FOUND", "")
+		b.refused("connection.cancel", set{"operationId": id}, "NOT_FOUND", "")
+	})
+}
+
+// The same goes for a comparison of exits. A connection belongs to the computer,
+// so that is told to everybody.
+func TestWhoHearsOfAnOperation(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		b := w.app(bob)
+		b.watch(true)
+		a.wantOp(a.op(a.ask("exits.measure", set{})), "ok", "")
+		if told := b.events("operation.progress"); len(told) != 0 {
+			t.Errorf("somebody else hears that exits are compared: %s", told)
+		}
+		a.connect("p1")
+		told := b.events("operation.progress")
+		if len(told) == 0 {
+			t.Error("nobody else hears that the computer connects")
+		}
+		for _, ev := range told {
+			if !strings.Contains(string(ev), `"type":"connect"`) {
+				t.Errorf("somebody else hears %s", ev)
 			}
 		}
 	})

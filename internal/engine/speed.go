@@ -98,7 +98,7 @@ func (e *Engine) speedRun(c *call) (*change, *agentapi.Error) {
 	end := func() { e.speed.running, e.speed.owner = nil, "" }
 	// Taken here, so that a second request finds it running.
 	e.speed.running, e.speed.owner = &contracts.SpeedProgress{OperationID: id, Phase: speed.Latency}, uid
-	return &change{op: &op,
+	return &change{op: &op, private: true,
 		undo: func() { e.mu.Lock(); defer e.mu.Unlock(); end() },
 		after: func() {
 			e.background(id, func(ctx context.Context) string {

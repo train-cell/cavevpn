@@ -80,7 +80,7 @@ func (e *Engine) endLocked(id, result, reason string) {
 	}
 	endOp(&o, result, reason, e.now())
 	e.m.putOp(o)
-	e.publish(nil, "operation.progress", o)
+	e.tellOp(nil, o)
 	e.bg(func() { e.keepOp(o) })
 }
 

@@ -1099,7 +1099,7 @@ func (e *Engine) startOp(kind string) contracts.Operation {
 		m.op = op.OperationID
 		m.generation = max(m.generation, uint64(op.Generation))
 		m.putOp(op)
-		e.publish(nil, "operation.progress", op)
+		e.tellOp(nil, op)
 	})
 	return op
 }
