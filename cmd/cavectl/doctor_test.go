@@ -4,8 +4,10 @@ package main
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 
+	"github.com/train-cell/cavevpn/internal/nethelper"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -34,6 +36,20 @@ func TestConfined(t *testing.T) {
 	} {
 		if ours, theirs := confined(profiles); ours != want[0] || theirs != want[1] {
 			t.Errorf("%q: %q and %q, want %q", profiles, ours, theirs, want)
+		}
+	}
+}
+
+func TestDamagedFilesAreNamed(t *testing.T) {
+	for _, greek := range []bool{false, true} {
+		r := &report{c: &cli{greek: greek}}
+		r.c.checkSetAside(r, nethelper.Status{})
+		if len(r.list) != 0 {
+			t.Fatalf("a whole machine has %+v", r.list)
+		}
+		r.c.checkSetAside(r, nethelper.Status{SetAside: []string{"wrong-addresses.damaged-20261229-120000"}})
+		if len(r.list) != 1 || r.list[0].Status != "warning" || !strings.Contains(r.list[0].Text, "/var/lib/cavevpn-net/wrong-addresses.damaged-20261229-120000") || strings.Contains(r.list[0].Text+r.list[0].Fix, "%") {
+			t.Errorf("%+v", r.list)
 		}
 	}
 }

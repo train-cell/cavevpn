@@ -79,9 +79,15 @@ func TestNobodyWaitsBehindACrowd(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 	g.result(false)
-	begin := time.Now()
-	if away := g.enter(); away <= 0 || time.Since(begin) > 10*time.Millisecond {
-		t.Errorf("behind a wrong guess: %v after %v", away, time.Since(begin))
+	third := make(chan time.Duration, 1)
+	go func() { third <- g.enter() }()
+	select {
+	case away := <-third: // while the first one is still inside
+		if away <= 0 {
+			t.Errorf("behind a wrong guess: %v", away)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("waits behind a wrong guess")
 	}
 	g.leave()
 	if away := <-second; away != 0 {

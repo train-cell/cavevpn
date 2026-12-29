@@ -687,11 +687,26 @@ def packets_waiting_for_the_router(pc, line):
     return "0 leaks after the router answered"
 
 
+def keep_trying(cmd, **how):
+    """Test traffic that goes on until `enough` ends it. A fixed time would run
+    out before the moment that counts when the computer is busy."""
+    at = cmd.index(CV)
+    return subprocess.Popen(cmd[:2] + ["-i"] + cmd[2:at] + [CV, "traffic", "-until-closed", "-for", "90s"] + cmd[at + 1:],
+                            stdin=subprocess.PIPE, text=True, **how)
+
+
+def enough(app, more=1.5):
+    """What the traffic did, after it had a little more time."""
+    time.sleep(more)
+    out = app.communicate(timeout=30)[0]
+    return json.loads(out) if out else None
+
+
 def held_until_checked(pc, line):
     """Applications try all the time and get nothing out until the second call."""
     pc.remove()
     pc.put(pc.plan())
-    app = subprocess.Popen(as_user(pc, PERSON, CV, "traffic", "-for", "6s"), stdout=subprocess.PIPE, text=True)
+    app = keep_trying(as_user(pc, PERSON, CV), stdout=subprocess.PIPE)
     p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
     time.sleep(1.5)
     line.reset(E1)
@@ -703,7 +718,7 @@ def held_until_checked(pc, line):
     check(res["OK"], f"{res}")
     all_pass(res)
     line.no_leak(transport=True)
-    tries = json.loads(app.communicate(timeout=30)[0])
+    tries = enough(app)
     held = Exit.between(res["HeldAt"], res["ReleaseAt"])
     after = Exit.between(res["ReleaseAt"])
     check(held["Applications"] == 0, f"applications got through during the hold: {held}")
@@ -721,17 +736,18 @@ def held_on_a_running_tunnel(pc, line):
     pc.connect(pc.plan())
     down = subprocess.Popen(as_user(pc, PERSON, "curl", "-s", "-m", "20", "--limit-rate", "8M", "-o", "/dev/null", "-w", "%{size_download}", f"http://{WEB4}/blob"),
                             stdout=subprocess.PIPE, text=True)
-    app = subprocess.Popen(as_user(pc, PERSON, CV, "traffic", "-for", "5s", "-quiet"))
+    app = keep_trying(as_user(pc, PERSON, CV, "-quiet"))
     time.sleep(1)
     before = Exit.now()
     res = pc.drive("held", "-for", "2")
-    held = Exit.between(res["HeldAt"], res["ReleaseAt"])
+    enough(app, 0.5)
+    held, after = Exit.between(res["HeldAt"], res["ReleaseAt"]), Exit.between(res["ReleaseAt"])
     earlier = Exit.between(before - 500_000_000, before)
     check(earlier["Applications"] > 50, f"nothing was running before the hold: {earlier}")
     late = (held["Last"] - res["HeldAt"]) / 1e6 if held["Applications"] else 0
     check(held["Applications"] == 0, f"{held['Applications']} packets during the hold, the last after {late:.2f} ms: {held['Samples']}")
+    check(after["Applications"] > 20, f"the applications had stopped trying, so the count proves nothing: {after}")
     size = down.communicate(timeout=30)[0]
-    app.wait(20)
     check(size == str(64 << 20), f"the download did not go on after the hold: {size}")
     return "0 application packets during the hold, the open download finished afterwards"
 
@@ -1123,7 +1139,7 @@ def containers_wait(pc, line):
     pc.remove()
     with Boxes(pc) as boxes:
         pc.put(pc.plan())
-        app = subprocess.Popen(["docker", "exec", pc.box, "ip", "netns", "exec", "job", CV, "traffic", "-for", "6s", "-router", "172.30.7.1"], stdout=subprocess.PIPE, text=True)
+        app = keep_trying(["docker", "exec", pc.box, "ip", "netns", "exec", "job", CV, "-router", "172.30.7.1"], stdout=subprocess.PIPE)
         time.sleep(0.5)
         p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
         until("the hold", lambda: sh(pc.box, "nft list chain inet cavevpn leaving", ok=False).returncode == 0)
@@ -1132,7 +1148,7 @@ def containers_wait(pc, line):
         res = json.loads(p.communicate(timeout=30)[0])
         check(res["OK"], f"{res}")
         line.no_leak()
-        tries = json.loads(app.communicate(timeout=30)[0])
+        tries = enough(app)
         line.no_leak(transport=True)
         held, after = Exit.between(res["HeldAt"], res["ReleaseAt"]), Exit.between(res["ReleaseAt"])
         check(held["Applications"] == 0, f"a container got through during the check: {held}")

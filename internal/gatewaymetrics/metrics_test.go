@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -76,6 +77,9 @@ func TestUnknownIsNotZero(t *testing.T) {
 }
 
 func TestHistoryExistsOnlyWhenAsked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway runs only on Linux, and Windows does not delete a database in use")
+	}
 	dir := t.TempDir()
 	r, err := New(dir, false, func() time.Time { return at(400) })
 	if err != nil {

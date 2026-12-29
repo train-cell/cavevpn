@@ -71,37 +71,11 @@ build_linux_desktop() {
   mv "$stage"/*.deb "$stage"/*.rpm "$DIST/"
 }
 
-# The app and its background service in one installer. Nothing is installed or
-# started here. Without an Apple certificate macOS warns before it opens it.
+# The app and its background service in one installer.
 build_macos_pkg() {
-  local stage root id=io.github.train-cell.cavevpn
-  stage="$(mktemp -d)"
-  trap 'rm -rf "$stage"' RETURN
-  root="$stage/root"
-  local home="$root/Library/Application Support/Cave VPN"
-  mkdir -p "$root/Applications" "$home/bin" "$home/doc" "$root/Library/LaunchDaemons" "$stage/scripts"
-
   echo "Building the macOS app and its service..."
   service_knows_its_version
-  "$ROOT/scripts/desktop/bundle.sh" "$root/Applications" app
-  (cd "$ROOT" && GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$SERVICE_FLAGS" -o "$home/bin/cavevpn-agent" ./cmd/cavevpn-agent)
-  install -m 755 "$ROOT/native/macos/uninstall" "$home/bin/uninstall"
-  install -m 644 "$ROOT/native/macos/$id.agent.plist" "$root/Library/LaunchDaemons/"
-  install -m 755 "$ROOT/native/macos/postinstall" "$stage/scripts/postinstall"
-  cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$home/doc/"
-  # Unbound for macOS is not built yet, so filters without a VPN do not work there.
-  if [ -n "${CAVEVPN_MACOS_UNBOUND:-}" ]; then
-    install -m 755 "$CAVEVPN_MACOS_UNBOUND" "$home/bin/unbound"
-  else
-    echo "note: this package has no unbound (set CAVEVPN_MACOS_UNBOUND), local filters will say so" >&2
-  fi
-
-  # Otherwise the installer would follow a copy of the app that was moved.
-  pkgbuild --quiet --analyze --root "$root" "$stage/parts.plist"
-  plutil -replace 0.BundleIsRelocatable -bool NO "$stage/parts.plist"
-  pkgbuild --quiet --root "$root" --component-plist "$stage/parts.plist" --scripts "$stage/scripts" \
-    --ownership recommended --identifier "$id" --version "$VERSION" --install-location / \
-    "$DIST/cavevpn_${VERSION}_macos-arm64_unsigned.pkg"
+  "$ROOT/scripts/desktop/macos-pkg.sh" "$DIST/cavevpn_${VERSION}_macos-arm64_unsigned.pkg" "$VERSION"
 }
 
 # The service part only. The window has to be built on Windows itself with

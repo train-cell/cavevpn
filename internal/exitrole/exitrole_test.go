@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -50,6 +51,9 @@ func TestSameKeyKeepsItsPlace(t *testing.T) {
 	}
 	if _, err := r.Add(host(), server, "abc", "", now); !errors.Is(err, ErrBadKey) {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the rest needs Unix permissions, and an exit server runs only on Linux")
 	}
 	path := filepath.Join(t.TempDir(), "devices.json")
 	if err := r.Save(path); err != nil {

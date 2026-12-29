@@ -133,8 +133,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Turning movement off, in the app or in the system, also ends a flight of the map that is under way. It went on to its end before.
 - A word of a newer service that this app has no text for no longer empties the window. A plain sentence stands in its place.
 - Full protection on a gateway no longer closes because one answer of the encrypted name service was late or lost. It asks again at once. When the name service is down for longer, open connections go on and only new names do not open. The path still closes when the exit itself does not answer.
+- Gateway: right after the first start, a question about filters, groups or devices waits until the network part has answered. Before, the panel could say that a group or a profile does not exist. When nothing answers, it says so and offers to try again.
+- Gateway: the panel keeps getting news from the network part when the first exchange with it after a start failed.
 - Gateway: which address websites see is now remembered for each exit. After full protection moved to another exit, the new one counted as right because the old one was, for up to five minutes. Now it is asked about at once, and a wrong address of the old exit no longer closes the new one.
 - Gateway: a wrong address stays wrong until the right one is seen, also after a restart of the gateway, and also when only the other address family answers. Before, a restart opened the path if the checking service was silent just then.
+- Gateway: a path that has to close closes as soon as the wrong address is known. It no longer waits for the question about the next exit or for a slow disk, a broken profile no longer stops the questions about another one, and a full disk only delays the list that a restart reads.
+- Gateway: an open panel hears at once when a path closes or opens later than the proof for it, for example because a device was being added. It could show the old state for up to 15 seconds.
+- Gateway: a path is called closed only when the kernel has closed it. When the kernel refuses, the panel says that it is unknown and the gateway tries again.
+- Gateway: the panel shows the wrong address of an exit for as long as it counts, also when only the other address family answers.
+- Gateway: a damaged list of wrong addresses does not stop the network part. It is kept under another name, every exit counts as wrong until its address is seen right, and `cavectl doctor` says so. A checksum also notices damage that leaves the list readable.
+- Gateway: the package needs Unbound 1.16 or newer. Ubuntu 24.04 and Debian 13 have it.
 - Gateway: full protection closes also when a check finds something missing in the moment in which something else is being changed. Before, the path could stay open until the next check found something new.
 - Gateway: a DNS provider whose answers have false signatures closes the path of full protection. It was treated like one that does not answer. No false name was ever accepted.
 - A group that leaves an exit and returns to it within a minute no longer loses its connection twice for 15 seconds. The tunnel of before was still alive and fought with the new one for the session.

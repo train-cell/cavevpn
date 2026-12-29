@@ -1,5 +1,6 @@
 #!/bin/sh
-# Takes back what postinstall and the agent did. Running it again is safe.
+# Takes back what the package, postinstall and the agent did. Running it again is
+# safe.
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -13,8 +14,14 @@ if [ "$(id -u)" != 0 ]; then
 	exit 5
 fi
 
-# The agent first, because it would repair its rules.
+# The agent first, because it would repair its rules. It needs a moment to end,
+# and as long as it is there nobody else can undo what it did.
 launchctl bootout "system/$LABEL" 2>/dev/null || true
+tries=0
+while launchctl print "system/$LABEL" >/dev/null 2>&1 && [ "$tries" -lt 30 ]; do
+	tries=$((tries + 1))
+	sleep 1
+done
 
 # While the program is still here: rules, resolver entry and tunnel. If this
 # fails, everything stays in place, so that it can be tried again.
@@ -23,9 +30,12 @@ if [ -x "$DIR/bin/cavevpn" ]; then
 fi
 
 rm -f "/Library/LaunchDaemons/$LABEL.plist" "$LINK"
-rm -rf "$DIR/bin"
+rm -rf "$DIR/bin" "$DIR/doc" "$DIR/service.log" /var/run/cavevpn "/Applications/Cave VPN.app"
 if dscl . -read "/Users/$NAME" UniqueID >/dev/null 2>&1; then dscl . -delete "/Users/$NAME"; fi
 if dscl . -read "/Groups/$NAME" PrimaryGroupID >/dev/null 2>&1; then dscl . -delete "/Groups/$NAME"; fi
+
+# The note of the system about the installed package.
+pkgutil --forget io.github.train-cell.cavevpn >/dev/null 2>&1 || true
 
 # Profiles and keys belong to the person. Only an explicit wish removes them.
 if [ "${1:-}" = "--with-data" ]; then
