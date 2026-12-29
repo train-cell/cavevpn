@@ -10,12 +10,12 @@ English: [docs/adapter-conformance.md](../adapter-conformance.md)
 |---|---|---|---|
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Επαληθευμένο στο εργαστήριο** με Ubuntu 24.04 και Fedora 44 | Πραγματικός υπολογιστής με Wi-Fi, αναστολή, μπαταρία |
 | Linux x86_64 | ο ίδιος | Υλοποιημένο, όχι δοκιμασμένο | Υπολογιστής x86_64 |
-| macOS | `internal/platform/darwin` | Υλοποιημένο, όχι δοκιμασμένο | Mac για δοκιμές |
-| Windows | `internal/platform/windows`, `native/windows` | Υλοποιημένο, όχι δοκιμασμένο | Windows 11 x64 και το υπογεγραμμένο `wireguard.dll` |
+| macOS | `internal/platform/darwin` | Έχει τρέξει σε εικονικό Mac του GitHub με macOS 26, με ανοικτά σφάλματα | Mac για δοκιμές |
+| Windows | `internal/platform/windows`, `native/windows` | Η φραγή έχει τρέξει σε Windows Server 2025 του GitHub, η σήραγγα ποτέ | Windows 11 x64 και το υπογεγραμμένο `wireguard.dll` |
 
 ## Δυνατότητες
 
-Για το Linux ο πίνακας λέει τι έχει δείξει το εργαστήριο. Για το macOS και τα Windows λέει τι κάνει ο κώδικας, που δεν έχει τρέξει ακόμη εκεί.
+Για το Linux ο πίνακας λέει τι έχει δείξει το εργαστήριο. Για το macOS και τα Windows λέει τι κάνει ο κώδικας. Μόνο ένα μέρος του έχει φανεί σε πραγματικό σύστημα, και το [τι δεν δείχνουν αυτοί οι έλεγχοι](verify.md#τι-δεν-δείχνουν-αυτοί-οι-έλεγχοι) γράφει τα κενά.
 
 | Δυνατότητα | Linux | macOS | Windows |
 |---|---|---|---|

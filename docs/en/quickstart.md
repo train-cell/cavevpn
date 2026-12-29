@@ -25,7 +25,7 @@ python3 tools/task.py demo-app
 |---|---|
 | Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-arm64` or `linux-desktop-x64`, then `sudo apt install ./cave-vpn_*.deb` |
 | Fedora | The same script, then `sudo dnf install ./cave-vpn-*.rpm` |
-| macOS, Windows | Can be built, never tried on a real computer. Do not install it on one you need. |
+| macOS, Windows | Can be built, tried only on hosted test machines, with [open faults and gaps](verify.md#what-these-checks-do-not-show). Do not install it on a computer you need. |
 
 Only the person who installed it may use the app. Anybody else sees the line that an administrator has to run for them.
 
