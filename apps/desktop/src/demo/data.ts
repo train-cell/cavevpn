@@ -110,8 +110,15 @@ export const demoRules = (): ResponseOf<"service.status">["rules"] => [
   { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false },
 ];
 
-export const demoUpdates = (): UpdateStatus[] =>
-  (["app", "service", "atlas", "filters"] as const).map((channel) => ({ channel, currentVersion: channel === "atlas" ? "5.1.2" : "0.1.0", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: null, sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" }));
+export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
+export const demoUpdates = (mode: UpdateMode): UpdateStatus[] =>
+  (["app", "service", "atlas", "filters"] as const).map((channel) => {
+    const base: UpdateStatus = { channel, currentVersion: channel === "atlas" ? "5.1.2" : "0.1.0", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: "CONSENT_REQUIRED", sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" };
+    if (mode === "nokey") return { ...base, reasonCode: "SIGNING_KEY_MISSING" };
+    if (mode === "system") return { ...base, reasonCode: "NOT_MANAGED_HERE" };
+    if (mode === "ready" && channel === "service") return { ...base, state: "ready", availableVersion: "0.2.0", signatureOk: true, reasonCode: null, lastCheckedAt: at(-60) };
+    return mode === "off" ? base : { ...base, state: "idle", reasonCode: null };
+  });
 
 const category = (name: FilterCategory["category"], more: Partial<FilterCategory>): FilterCategory => ({
   category: name,

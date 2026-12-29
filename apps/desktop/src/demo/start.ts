@@ -41,6 +41,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     home: query.get("home") === "none" ? null : "city-gr-athens",
     recovery: query.has("recovery"),
     file: (query.get("file") as DemoOptions["file"] | null) ?? "good",
+    updates: (query.get("updates") as DemoOptions["updates"] | null) ?? "off",
     look,
   };
 }

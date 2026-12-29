@@ -1,14 +1,12 @@
 import { useState, type ReactElement } from "react";
 import { LifeBuoy } from "lucide-react";
-import type { Preferences, UpdateStatus } from "@cavevpn/contracts";
-import { Badge, Button, Modal, Segmented, Switch, TextField, reasonText, type Tone } from "@cavevpn/ui";
-import { go, useAgent, useApp, useLang, usePending, useReady, useText, useUi } from "../app";
-import { formatDateTime } from "../lib/format";
+import type { Preferences } from "@cavevpn/contracts";
+import { Button, Segmented, Switch, TextField } from "@cavevpn/ui";
+import { go, useAgent, useApp, usePending, useReady, useText, useUi } from "../app";
 import { texts } from "../lib/text";
 import { PlaceField } from "../places/PlaceField";
-import { ACTIVE_STATES } from "../state/connection";
-import { isConfirmed } from "../state/agent";
 import { FailureOf, Group, Loaded } from "./parts";
+import { Updates } from "./Updates";
 
 const T = texts({
   look: ["Εμφάνιση", "Appearance"],
@@ -43,32 +41,8 @@ const T = texts({
   badUrl: ["Γράψε μια πλήρη διεύθυνση που αρχίζει με https://.", "Write a full address that starts with https://."],
   save: ["Αποθήκευση", "Save"],
   saving: ["Αποθήκευση…", "Saving…"],
-  updates: ["Ενημερώσεις", "Updates"],
-  updatesText: ["Κάθε πακέτο ελέγχεται με υπογραφή πριν εγκατασταθεί.", "Every package is checked by its signature before it is installed."],
   check: ["Έλεγχος για νέες εκδόσεις", "Check for new versions"],
   checkHint: ["Ρωτά μόνο τη δημόσια πηγή του έργου. Κλειστό σημαίνει καμία κλήση.", "Asks only the public source of the project. Off means no call at all."],
-  "ch.app": ["Εφαρμογή", "App"],
-  "ch.service": ["Υπηρεσία δικτύου", "Network service"],
-  "ch.atlas": ["Χάρτης", "Map"],
-  "ch.filters": ["Λίστες φίλτρων", "Filter lists"],
-  version: ["Έκδοση {v}", "Version {v}"],
-  "u.disabled": ["Κλειστός έλεγχος", "Checks are off"],
-  "u.idle": ["Χωρίς νέα έκδοση", "No new version"],
-  "u.checking": ["Έλεγχος…", "Checking…"],
-  "u.available": ["Διαθέσιμη {v}", "{v} is available"],
-  "u.verifying": ["Έλεγχος υπογραφής…", "Checking the signature…"],
-  "u.ready": ["Έτοιμη για εγκατάσταση {v}", "{v} is ready to install"],
-  "u.installing": ["Εγκατάσταση…", "Installing…"],
-  "u.rejected": ["Απορρίφθηκε", "Rejected"],
-  "u.rolled-back": ["Επέστρεψε η προηγούμενη έκδοση", "The earlier version is back"],
-  checkNow: ["Έλεγχος τώρα", "Check now"],
-  verify: ["Λήψη και έλεγχος", "Download and check"],
-  install: ["Εγκατάσταση", "Install"],
-  source: ["Πηγή: {url}", "Source: {url}"],
-  checkedAt: ["Τελευταίος έλεγχος {when}", "Last checked {when}"],
-  installTitle: ["Εγκατάσταση έκδοσης {v}", "Install version {v}"],
-  installText: ["Η υπογραφή ελέγχθηκε και είναι σωστή. Αν κάτι πάει στραβά, επιστρέφει η προηγούμενη έκδοση.", "The signature was checked and is right. If something goes wrong, the earlier version comes back."],
-  installDrops: ["Για την εγκατάσταση θα κλείσει η ενεργή σύνδεση. Όσο ισχύει αυστηρό προφίλ, το Internet μένει κλειστό μέχρι να τελειώσει.", "The active connection will close for the installation. With a strict profile the Internet stays off until it is done."],
   recovery: ["Ανάκτηση", "Recovery"],
   recoveryText: ["Αν το δίκτυο δεν λειτουργεί, δες ποιες ρυθμίσεις ανήκουν στο Cave VPN και επανάφερέ τες.", "If the network does not work, see which settings belong to Cave VPN and restore them."],
   open: ["Άνοιγμα ανάκτησης", "Open recovery"],
@@ -89,7 +63,7 @@ export default function Settings(): ReactElement {
         {(service) => (
           <>
             <General preferences={service.preferences} />
-            <Updates updates={service.updates} enabled={service.preferences.updateChecks} />
+            <Updates updates={service.updates} toggle={<Toggle name="updateChecks" label={t("check")} hint={t("checkHint")} value={service.preferences.updateChecks} />} />
           </>
         )}
       </Loaded>
@@ -226,95 +200,5 @@ function Verifier({ saved }: { saved: string | null }): ReactElement {
       ) : null}
       <FailureOf name="prefs:verifier" />
     </form>
-  );
-}
-
-function Updates({ updates, enabled }: { updates: readonly UpdateStatus[]; enabled: boolean }): ReactElement {
-  const t = useText(T);
-  const order = ["app", "service", "atlas", "filters"] as const;
-  return (
-    <Group title={t("updates")} text={t("updatesText")}>
-      <div className="lines">
-        <Toggle name="updateChecks" label={t("check")} hint={t("checkHint")} value={enabled} />
-        {order.map((channel) => {
-          const update = updates.find((u) => u.channel === channel);
-          return update ? <UpdateLine key={channel} update={update} /> : null;
-        })}
-      </div>
-    </Group>
-  );
-}
-
-function UpdateLine({ update }: { update: UpdateStatus }): ReactElement {
-  const app = useApp();
-  const t = useText(T);
-  const lang = useLang();
-  const ready = useReady();
-  const [installing, setInstalling] = useState(false);
-  const connected = useAgent((s) => isConfirmed(s) && ACTIVE_STATES.includes(s.snapshot.state));
-  const name = `update:${update.channel}`;
-  const pending = usePending(name);
-  const { state, channel, availableVersion } = update;
-  const tone: Tone = state === "rejected" ? "bad" : state === "available" || state === "ready" ? "info" : state === "rolled-back" ? "wait" : "neutral";
-  const put = (next: UpdateStatus): void => app.agent.patch("service", (s) => ({ ...s, updates: s.updates.map((u) => (u.channel === channel ? next : u)) }));
-  // Only a package with a good signature gets a button that installs it.
-  const canInstall = state === "ready" && update.signatureOk === true && availableVersion !== null;
-  return (
-    <div className="stack stack--tight" data-testid={`update-${channel}`}>
-      <div className="row row--between">
-        <div>
-          <p>
-            <strong>{t(`ch.${channel}`)}</strong> <span className="cv-muted">{t("version", { v: update.currentVersion })}</span>
-          </p>
-          <Badge tone={tone}>{t(`u.${state}`, { v: availableVersion ?? "" })}</Badge>
-        </div>
-        {canInstall ? (
-          <Button variant="primary" disabled={!ready} onClick={() => setInstalling(true)}>
-            {t("install")}
-          </Button>
-        ) : state === "available" ? (
-          <Button disabled={!ready} pending={pending ? t("u.verifying") : null} onClick={() => void app.actions.call(name, "updates.verify", { channel }).then((r) => r.ok && put(r.value))}>
-            {t("verify")}
-          </Button>
-        ) : state === "disabled" || state === "checking" || state === "verifying" || state === "installing" ? null : (
-          <Button disabled={!ready} pending={pending ? t("u.checking") : null} onClick={() => void app.actions.call(name, "updates.check", { channel }).then((r) => r.ok && put(r.value))}>
-            {t("checkNow")}
-          </Button>
-        )}
-      </div>
-      {update.reasonCode ? <p className="cv-muted">{reasonText(update.reasonCode, lang).title}. {reasonText(update.reasonCode, lang).next}</p> : null}
-      {update.sourceUrl || update.lastCheckedAt ? (
-        <p className="cv-field__hint">
-          {update.sourceUrl ? t("source", { url: update.sourceUrl }) : ""} {update.lastCheckedAt ? t("checkedAt", { when: formatDateTime(update.lastCheckedAt, lang) }) : ""}
-        </p>
-      ) : null}
-      <FailureOf name={name} />
-      {installing && availableVersion ? (
-        <Modal
-          open
-          title={t("installTitle", { v: availableVersion })}
-          closeLabel={t("close")}
-          onClose={() => setInstalling(false)}
-          footer={
-            <>
-              <Button onClick={() => setInstalling(false)}>{t("cancel")}</Button>
-              <Button
-                variant="primary"
-                pending={pending ? t("u.installing") : null}
-                onClick={() => void app.actions.call(name, "updates.install", { channel, version: availableVersion, allowDisconnect: update.requiresDisconnect && connected }).then((r) => r.ok && setInstalling(false))}
-              >
-                {t("install")}
-              </Button>
-            </>
-          }
-        >
-          <div className="stack stack--tight">
-            <p>{t("installText")}</p>
-            {update.requiresDisconnect && connected ? <p>{t("installDrops")}</p> : null}
-            <FailureOf name={name} />
-          </div>
-        </Modal>
-      ) : null}
-    </div>
   );
 }
