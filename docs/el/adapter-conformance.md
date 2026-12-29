@@ -55,7 +55,7 @@ English: [docs/adapter-conformance.md](../adapter-conformance.md)
 
 Το εργαστήριο περιγράφεται στο [lab-topology.md](lab-topology.md). Κάθε σενάριο τρέχει με συνεχή κίνηση και μετρά πακέτα από την πλευρά του παρόχου.
 
-Τελευταίο πλήρες τρέξιμο: 2026-12-29, commit `39d329f`, πυρήνας 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. Πέρασαν 127 από τις 127 δοκιμές. Κάθε σενάριο τρέχει στα `ubuntu`, `ubuntu-nm` και `fedora`, εκτός από το `bare_computer`.
+Τελευταίο πλήρες τρέξιμο: 2026-12-29, commit `56eb38d`, πυρήνας 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. Πέρασαν 126 από τις 127 δοκιμές. Στο `recover_after_a_restart` σε `ubuntu-nm` ο υπολογιστής δεν είχε πάρει ακόμη διεύθυνση όταν τελείωσε το χρονικό όριο του εργαστηρίου. Το σενάριο πέρασε μετά 20 στις 20 φορές και το όριο είναι πλέον μεγαλύτερο. Κάθε σενάριο τρέχει στα `ubuntu`, `ubuntu-nm` και `fedora`, εκτός από το `bare_computer`.
 
 ```sh
 python3 tools/lab/run_lab_tests.py
@@ -79,7 +79,7 @@ python3 tools/lab/run_lab_tests.py
 | Τοπική εξαίρεση που λήγει | `lan_exception` | 3 από 3 |
 | Τοπικά φίλτρα χωρίς σήραγγα | `local_filters_only` | 3 από 3 |
 | Άλλο firewall στον ίδιο υπολογιστή | `foreign_firewall`, `strict_reverse_path` | 6 από 6 |
-| Επαναφορά χωρίς δίκτυο και χωρίς ημερολόγιο | `recover_without_a_journal`, `recover_after_a_restart`, `recover_beside_foreign_changes` | 9 από 9 |
+| Επαναφορά χωρίς δίκτυο και χωρίς ημερολόγιο | `recover_without_a_journal`, `recover_after_a_restart`, `recover_beside_foreign_changes` | 8 από 9 |
 | Συμβάντα του συστήματος | `observe_events` | 3 από 3 |
 | Πλήρης αφαίρεση | `remove_everything` | 3 από 3 |
 | Υπολογιστής χωρίς διαχειριστή DNS | `bare_computer` | 1 από 1 |

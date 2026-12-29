@@ -55,7 +55,7 @@ On Linux, containers and virtual machines reach the Internet through the tunnel.
 
 The lab is described in [lab-topology.md](lab-topology.md). Every scenario runs with constant traffic and counts packets from the side of the provider.
 
-Last full run: 2026-12-29, commit `39d329f`, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 127 of 127 tests passed. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
+Last full run: 2026-12-29, commit `56eb38d`, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 126 of 127 tests passed. In `recover_after_a_restart` on `ubuntu-nm` the computer had no address yet when the time limit of the lab ran out. The scenario then passed 20 times out of 20, and the limit is longer now. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
 
 ```sh
 python3 tools/lab/run_lab_tests.py
@@ -79,7 +79,7 @@ python3 tools/lab/run_lab_tests.py
 | A local exception that ends | `lan_exception` | 3 of 3 |
 | Local filters without a tunnel | `local_filters_only` | 3 of 3 |
 | Another firewall on the same computer | `foreign_firewall`, `strict_reverse_path` | 6 of 6 |
-| Recovery without a network and without the journal | `recover_without_a_journal`, `recover_after_a_restart`, `recover_beside_foreign_changes` | 9 of 9 |
+| Recovery without a network and without the journal | `recover_without_a_journal`, `recover_after_a_restart`, `recover_beside_foreign_changes` | 8 of 9 |
 | Events of the system | `observe_events` | 3 of 3 |
 | Complete removal | `remove_everything` | 3 of 3 |
 | A computer without a DNS manager | `bare_computer` | 1 of 1 |
