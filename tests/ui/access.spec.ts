@@ -36,6 +36,8 @@ test("axe finds nothing in the administration of the gateway", async ({ cave }) 
   await dialog.getByRole("checkbox").check({ force: true });
   await dialog.getByRole("button", { name: "Έγκριση" }).click();
   await expect(dialog.getByLabel("Δημόσιο κλειδί της συσκευής")).toHaveAttribute("aria-invalid", "true");
+  // The button comes back a moment after the mistakes are named.
+  await expect(dialog.locator("[aria-busy='true'], [data-waiting], :disabled")).toHaveCount(0);
   await scan(cave, "approval with two mistakes");
   await cave.page.keyboard.press("Escape");
   await cave.advance(5 * 60_000 + 1000);
