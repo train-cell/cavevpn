@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -778,6 +780,81 @@ func TestRealLeave(t *testing.T) {
 	}
 	tell(t, "closed", "waiting for a violent end")
 	time.Sleep(2 * time.Minute)
+}
+
+// timed is this computer, and says exactly when the filters were complete.
+type timed struct {
+	host
+	t *testing.T
+	// Without the filters for single packets, to see what they are good for.
+	onlyConnections bool
+}
+
+func (h *timed) setFilters(run, boot []filter) error {
+	if h.onlyConnections {
+		run = slices.DeleteFunc(slices.Clone(run), func(f filter) bool { return f.layer.packet() })
+	}
+	tell(h.t, "closing", fmt.Sprint(len(run), " filters"))
+	err := h.host.setFilters(run, boot)
+	tell(h.t, "complete", fmt.Sprint(err))
+	return err
+}
+
+// TestRealOlder closes the network while the connections of another program are
+// sending. Some of them get no answers any more, so their data waits to be sent
+// again. Then it waits until it is ended by force, or until it may open the
+// network again.
+func TestRealOlder(t *testing.T) {
+	onlyOnAHostedMachine(t)
+	silent := os.Getenv("CAVEVPN_REAL_SILENT")
+	if silent == "" {
+		t.Skip("only when asked for")
+	}
+	a := New(Options{})
+	a.sys = &timed{a.sys, t, os.Getenv("CAVEVPN_REAL_ONLY_CONNECTIONS") == "1"}
+
+	w, err := wf.New(&wf.Options{Name: "of somebody else", Dynamic: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := wf.SublayerID{Data1: 0x22222222, Data4: [8]byte{4}}
+	deaf := &wf.Rule{ID: wf.RuleID{Data1: 0x33333333, Data4: [8]byte{5}}, Name: "no answers", Layer: wf.LayerInboundTransportV4, Sublayer: place, Weight: uint64(1), Action: wf.ActionBlock}
+	for _, p := range strings.Split(silent, ",") {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deaf.Conditions = append(deaf.Conditions, &wf.Match{Field: wf.FieldIPLocalPort, Op: wf.MatchTypeEqual, Value: uint16(n)})
+	}
+	// The clock of the network card and this one need not be the same.
+	for range 5 {
+		id := packet()
+		note(t, map[string]any{"state": "clock", "text": "", "id": id})
+		try("udp4", nobody, id)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := errors.Join(w.AddSublayer(&wf.Sublayer{ID: place, Name: "of somebody else", Weight: 100}), w.AddRule(deaf)); err != nil {
+		t.Fatal(err)
+	}
+	tell(t, "deaf", silent)
+	time.Sleep(700 * time.Millisecond)
+
+	ctx, strict := context.Background(), platform.Plan{Strict: true}
+	if err := a.Guard(ctx, strict, nil); err != nil {
+		t.Fatal(errors.Unwrap(err))
+	}
+	tell(t, "closed", "older connections")
+	keepNames(t)
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(os.Getenv("CAVEVPN_REAL_STOP")); err == nil {
+			break
+		}
+	}
+	w.Close()
+	if err := a.RemoveOwned(ctx); err != nil {
+		t.Error(errors.Unwrap(err))
+	}
+	tell(t, "open", "the end")
 }
 
 // TestRealOpen removes the guard without the code under test. The watchdog of

@@ -8,6 +8,9 @@ guard does not need the driver. The code of the product puts it into the real fi
 counts on the network card what still gets out. A process that is ended by force leaves the network closed, and the real
 "cavevpn recover" has to open it.
 
+Many connections that go on sending while the network closes need a peer of our own. It runs in a container, which is a
+computer of its own behind a virtual switch. No server of somebody else gets more than an ordinary visit.
+
 With wireguard.dll beside the package (see .github/workflows/real-systems.yml, off by default) it also connects. The exit then
 runs in a container, which is a computer of its own behind a virtual switch: an address of this computer would prove nothing,
 because Windows lets such traffic pass inside.
@@ -18,6 +21,7 @@ import ctypes
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -48,6 +52,13 @@ $ErrorActionPreference = 'SilentlyContinue'
   'firewall'     = @(Get-NetFirewallProfile | ForEach-Object { "$($_.Name) $($_.Enabled) $($_.DefaultOutboundAction)" })
 } | ConvertTo-Json -Depth 4 -Compress
 """
+
+
+class NotProvoked(Failed):
+    """The test could not make happen what it wants to look at. That is no pass, and no leak either."""
+
+    def __init__(self, text):
+        super().__init__(f"NOT PROVOKED: {text}")
 
 
 class Refused(Failed):
@@ -123,6 +134,9 @@ def open_the_network():
 
 
 class Computer:
+    lost = None  # what pktmon says about packets it could not keep
+    names = {}  # which card a hardware address belongs to
+
     def __init__(self, args):
         self.args = args
         self.report = Report(args.out)
@@ -159,11 +173,37 @@ class Computer:
 
     def addresses_of_cards(self):
         """The hardware addresses of every way out: the ordinary card and, if there is one, the switch of the containers."""
-        out = json.loads(self.shell("ConvertTo-Json -Compress @(Get-NetAdapter -IncludeHidden | Where-Object { $_.MacAddress -and ($_.ifIndex -eq " + self.card +
-                                    " -or $_.Name -like 'vEthernet*') } | ForEach-Object { $_.MacAddress })"))
-        macs = [bytes.fromhex(x.replace("-", "")) for x in out]
-        check(macs, "the network card has no hardware address")
-        return macs
+        return self.cards("$_.ifIndex -eq " + self.card + " -or $_.Name -like 'vEthernet*'")
+
+    def cards(self, which):
+        out = json.loads(self.shell("ConvertTo-Json -Compress @(Get-NetAdapter -IncludeHidden | Where-Object { $_.MacAddress -and (" + which +
+                                    ") } | ForEach-Object { \"$($_.MacAddress) $($_.Name)\" })"))
+        names = {bytes.fromhex(x.split(" ", 1)[0].replace("-", "")): x.split(" ", 1)[1] for x in out}
+        check(names, "the network card has no hardware address")
+        self.names = {**self.names, **names}
+        return [*names]
+
+    def cards_to(self, address):
+        """The ordinary card, and the one that leads to the address. The other end of a virtual cable is not ours, so it does not count."""
+        way = self.shell(f"(Find-NetRoute -RemoteIPAddress {address} | Select-Object -First 1).InterfaceIndex")
+        check(way.isdigit() and way not in ("1", self.card), f"{address} is reached over the link {way or '?'}, which is not a card of its own")
+        return self.cards(f"$_.ifIndex -in {self.card}, {way}")
+
+    def reaches(self, address, port):
+        with contextlib.suppress(OSError), socket.create_connection((address, port), 1):
+            return True
+        return False
+
+    def image(self):
+        """The smallest Windows for a container. It has to be of the same version as the computer."""
+        build = int(self.shell("[Environment]::OSVersion.Version.Build"))
+        return f"mcr.microsoft.com/windows/nanoserver:ltsc{2025 if build >= 26100 else 2022}"
+
+    def container(self, name, *more, options=()):
+        """Runs the exit program in a container, which is a computer of its own behind a virtual switch. Returns its address."""
+        self.sh("docker", "run", "-d", "--name", name, "--user", "ContainerAdministrator", "-e", "GITHUB_ACTIONS=true", "-e", "RUNNER_ENVIRONMENT=github-hosted", "-v", f"{self.tools}:C:\\tools:ro",
+                *options, self.image(), "C:\\tools\\exit.exe", *more, timeout=240)
+        return self.sh("docker", "inspect", "-f", "{{.NetworkSettings.Networks.nat.IPAddress}}", name).stdout.strip()
 
     def picture(self, keep=None):
         out = {k: sorted(v) for k, v in json.loads(self.shell(PICTURE)).items()}
@@ -192,6 +232,7 @@ class Computer:
         """pktmon looks at the network cards, below the filtering platform. What it saw is in the list afterwards."""
         self.captures += 1
         etl, png = self.work / f"{self.captures}.etl", self.work / f"{self.captures}.pcapng"
+        self.lost = None
         packets = []
         self.sh("pktmon", "stop", ok=False)
         self.sh("pktmon", "start", "--capture", "--comp", "nics", "--pkt-size", "200", "--file-name", etl)
@@ -200,7 +241,8 @@ class Computer:
             yield packets
             time.sleep(0.5)
         finally:
-            self.sh("pktmon", "stop")
+            said = self.sh("pktmon", "stop").stdout
+            self.lost = " / ".join(x.strip() for x in said.splitlines() if "lost" in x.lower()) or None
         self.sh("pktmon", "etl2pcap", etl, "--out", png, timeout=90)
         packets += common.read_pcapng(png.read_bytes())
 
@@ -215,8 +257,8 @@ class Computer:
         return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]]}
 
     def lines(self, packets, start, end, zero):
-        """Every packet that may be a leak, with its time after the moment zero and its length. The report keeps them all."""
-        return [x for mac in self.macs for x in common.lines(packets, mac, start, end, zero, self.exit_at)]
+        """Every packet that may be a leak: on which card, when after the moment zero, and how long. The report keeps them all."""
+        return [f"{self.names.get(mac, mac.hex())}: {x}" for mac in self.macs for x in common.lines(packets, mac, start, end, zero, self.exit_at)]
 
     def traffic(self, seconds=2.0):
         r = self.sh(sys.executable, Path(common.__file__), "traffic", "--seconds", seconds, "--card", self.card, "--router", self.router, timeout=seconds + 40)
@@ -382,11 +424,7 @@ def baseline(m):
 def import_exit(m):
     keys = m.work / "keys"
     if m.driver:
-        build = int(m.shell("[Environment]::OSVersion.Version.Build"))
-        image = f"mcr.microsoft.com/windows/nanoserver:ltsc{2025 if build >= 26100 else 2022}"
-        m.sh("docker", "run", "-d", "--name", "cavevpn-exit", "--user", "ContainerAdministrator", "-e", "GITHUB_ACTIONS=true", "-e", "RUNNER_ENVIRONMENT=github-hosted", "-v", f"{m.tools}:C:\\tools:ro",
-             "-v", f"{keys}:C:\\keys", image, "C:\\tools\\exit.exe", "-plain", "-dir", "C:\\keys", timeout=240)
-        at = m.sh("docker", "inspect", "-f", "{{.NetworkSettings.Networks.nat.IPAddress}}", "cavevpn-exit").stdout.strip()
+        at = m.container("cavevpn-exit", "-plain", "-dir", "C:\\keys", options=("-v", f"{keys}:C:\\keys"))
         m.exit_at, m.macs = (at, PORT), m.addresses_of_cards()
     else:
         p = subprocess.Popen([str(m.tools / "exit.exe"), "-plain", "-dir", str(keys)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -530,6 +568,186 @@ def recover(m):
     until("the service", m.answers, 30, 0.5)
     return (f"closed without any process: 0 packets left, and the same counter saw {after['leaks']} after it was open again; doctor names it, recover opened it; "
             f"{n} lines are the same as before; the next start: {m.settled()}")
+
+
+PEER, SINK = "cavevpn-peer", 21400
+OLDER = {"rounds": 3, "before it is ended": 0.8, "closed": 3.0, "enough": 50}
+ONTHEWAY = 0.02  # between the filtering platform and the card, and what two clocks may differ
+
+
+@contextlib.contextmanager
+def peer(m):
+    """A computer of our own that takes everything and says nothing. Many connections that never end are no way to treat a server of somebody else."""
+    usual = m.macs
+    m.sh("docker", "rm", "-f", PEER, ok=False)
+    try:
+        try:
+            at = m.container(PEER, "-sink", f":{SINK}")
+            until("the peer", lambda: m.reaches(at, SINK), 40, 0.5)
+            m.macs = m.cards_to(at)
+        except Failed as e:
+            m.report.keep("peer.txt", "\n".join(r.stdout + r.stderr for r in (m.sh("docker", "logs", PEER, ok=False), m.sh("docker", "ps", "-a", ok=False), m.sh("docker", "info", ok=False))))
+            raise NotProvoked(f"there is no peer of our own: {e}") from None
+        yield at
+    finally:
+        m.macs = usual
+        m.sh("docker", "rm", "-f", PEER, ok=False, timeout=90)
+
+
+def taken(m):
+    """What has arrived at the peer, as it says itself."""
+    said = m.sh("docker", "logs", "--tail", "1", PEER, ok=False).stdout.strip()
+    try:
+        return json.loads(said)
+    except ValueError:
+        raise NotProvoked(f"the peer says {said[:200]!r}") from None
+
+
+@contextlib.contextmanager
+def sending(m, at):
+    """The older connections, as a program of its own. They end with this block. Yields what each port belongs to."""
+    files = {x: m.work / f"older-{x}" for x in ("ready", "go", "stop", "out")}
+    for f in files.values():
+        f.unlink(missing_ok=True)
+    p = subprocess.Popen([sys.executable, common.__file__, "older", "--to", f"{at}:{SINK}", *(y for x, f in files.items() for y in (f"--{x}", str(f)))],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        until("the connections", files["ready"].exists, 60)
+        there = json.loads(files["ready"].read_text(encoding="utf-8"))
+        n = len(there["connections"])
+        if n < OLDER["enough"]:
+            raise NotProvoked(f"only {n} connections to the peer")
+        yield {c["port"]: c["way"] for c in there["connections"]} | {x: "udp" for x in there["flows"]}, files
+    finally:
+        files["stop"].touch()
+        with contextlib.suppress(Exception):
+            p.wait(8)
+        p.kill()
+
+
+def port(line):
+    """The port on this side, in a line about a packet."""
+    x = re.search(r":(\d+) > ", line)
+    return int(x[1]) if x else 0
+
+
+def card(line):
+    return line.split(": ")[0]
+
+
+def tried(m, at):
+    """While everything is open: does the peer see the connections, and does the counter see their data? Without that a round proves nothing."""
+    had = taken(m)
+    with m.counting() as packets:
+        began = time.time()
+        with sending(m, at) as (who, files):
+            files["go"].touch()
+            time.sleep(OLDER["closed"] / 2)
+        end = time.time()
+    time.sleep(0.5)
+    got, lines = taken(m), m.lines(packets, began, end, began)
+    ours = [x for x in lines if port(x) in who]
+    out = {"cards": sorted(m.names[x] for x in m.macs), "connections": sum(w != "udp" for w in who.values()), "of them seen by the peer": got["connections"] - had["connections"],
+           "bytes that arrived": got["bytes"] - had["bytes"], "packets on the card": {c: [card(x) for x in ours].count(c) for c in sorted({card(x) for x in ours})},
+           "senders seen": len({port(x) for x in ours}), "examples": lines[:5] + [x for x in lines if common.KEPT in x][:3], "lost by the counter": m.lost}
+    m.report.keep("older-open.json", out)
+    if out["of them seen by the peer"] < OLDER["enough"] or out["bytes that arrived"] <= 0:
+        raise NotProvoked(f"while everything was open, the peer saw too little: {out}")
+    if len(ours) < 100 or out["senders seen"] < OLDER["enough"]:
+        raise NotProvoked(f"while everything was open, the counter saw too little: {out}")
+    return out
+
+
+def older_round(m, at, way):
+    """Closes the network while many connections send. way is "guard", "killed" or "without", which leaves out the filters for single packets."""
+    m.marks.unlink(missing_ok=True)
+    mark = lambda state: next((x["at"] for x in m.marked() if x["state"] == state), None)  # noqa: E731
+    with m.counting() as packets:
+        with sending(m, at) as (who, files):
+            real = subprocess.Popen([str(m.tools / "real.exe"), "-test.run=^TestRealOlder$", "-test.v"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    env={**os.environ, "CAVEVPN_REAL_SYSTEM": "1", "CAVEVPN_REAL_LOG": str(m.marks), "CAVEVPN_REAL_STOP": str(files["stop"]),
+                                         "CAVEVPN_REAL_SILENT": ",".join(str(p) for p, w in who.items() if w == "silent"), "CAVEVPN_REAL_ONLY_CONNECTIONS": "1" if way == "without" else "0"})
+            killed = None
+            try:
+                until("the guard", lambda: mark("closed") or real.poll() is not None, 40)
+                check(mark("closed"), "the guard was not set, see the phase guard")
+                time.sleep(OLDER["before it is ended"])
+                if way == "killed":
+                    real.kill()
+                    real.wait(10)
+                    killed = time.time()
+                files["go"].touch()
+                time.sleep(OLDER["closed"])
+                end = time.time()
+            finally:
+                files["stop"].touch()
+                if not killed:
+                    with contextlib.suppress(Exception):
+                        real.wait(20)  # it takes the guard away itself
+                real.kill()
+                if way == "killed":
+                    m.sh(CAVEVPN, "recover", "--yes", "--lang", "en", ok=False, timeout=70)
+        until("the network", lambda: m.reaches(at, SINK), 15, 0.5)
+    # The clock of the capture against ours, from datagrams that carry a number.
+    said = m.marked()
+    apart = sorted(at_ - x["at"] for x in said if x["state"] == "clock" for at_, f in packets if x["id"].encode() in f)
+    clock = apart[len(apart) // 2] if apart else 0.0
+    packets = [(at_ - clock, f) for at_, f in packets]
+    zero = mark("complete")
+    before = [x for x in m.lines(packets, zero - 1, mark("closing"), zero) if port(x) in who]
+    late = [f"{card(x)}: {who.get(port(x), 'of another program')}{x[len(card(x)):]}" for x in m.lines(packets, zero, end, zero)]
+    seconds = lambda x: float(re.search(r": ([+-][\d.]+) s ", x)[1])  # noqa: E731
+    ways = [*who.values()]
+    return {"way": way, "clock": round(clock, 4), "clock datagrams": len(apart), "closing took": round(zero - mark("closing"), 4), "killed after": killed and round(killed - zero, 2),
+            "connections": len(ways) - ways.count("udp"), "busy": ways.count("busy"), "sending before": len({port(x) for x in before if who[port(x)] in ("busy", "silent")}),
+            "packets in the second before": {c: [card(x) for x in before].count(c) for c in sorted({card(x) for x in before})},
+            "at once": [x for x in late if seconds(x) <= ONTHEWAY], "late": [x for x in late if seconds(x) > ONTHEWAY],
+            "without data": m.tally(packets, zero, end)["goodbye"], "seconds closed": round(end - zero, 1), "lost by the counter": m.lost,
+            "what the program saw": {w: seen_by([c for c in json.loads(files["out"].read_text(encoding="utf-8")) if c["way"] == w], zero) for w in common.WAYS} if files["out"].exists() else None}
+
+
+def seen_by(some, zero):
+    """What Windows told the program itself. That it took something to send does not mean that it left."""
+    ends = [re.sub(r" at [\d.]+$", "", c["ended"]) if c["ended"] else "still open" for c in some]
+    return {"connections": len(some), "sent": sum(c["sent"] for c in some), "ended": {e: ends.count(e) for e in sorted(set(ends))},
+            "took something at last": round(max((c["last"] - zero for c in some if c["last"]), default=0), 3)}
+
+
+@phase("Connections from before the guard: does one of them still send data?", 600, ("install", "baseline"))
+def older(m):
+    before = m.picture()
+    m.report.keep("cards.txt", m.sh("pktmon", "list", ok=False).stdout)
+    m.shell(f"Stop-Service {SERVICE}")
+    rounds = []
+    try:
+        with peer(m) as at:
+            open_ = tried(m, at)
+            for i in range(OLDER["rounds"]):
+                for way in ("guard", "killed", "without"):
+                    began = time.time()
+                    r = older_round(m, at, way)
+                    if not i:
+                        names = [(x["protocol"], x["filter"]) for x in m.dropped(time.time() - began + 5)]
+                        r["dropped by"] = {f"{n[0]} {n[1]}": names.count(n) for n in sorted(set(names))}
+                    rounds.append(r)
+                    m.report.keep("older.json", rounds)
+    finally:
+        m.shell(f"Start-Service {SERVICE}")
+        until("the service", m.answers, 30, 0.5)
+    full, without = [r for r in rounds if r["way"] != "without"], [r for r in rounds if r["way"] == "without"]
+    count = lambda some, key: sum(len(r[key]) for r in some)  # noqa: E731
+    asked = lambda some: sum(common.KEPT in x for r in some for x in r["late"])  # noqa: E731
+    text = (f"{len(full)} times closed under {min(r['connections'] for r in rounds)} or more connections to a peer of our own: {count(full, 'late')} packets with data later than {ONTHEWAY * 1000:.0f} ms after the "
+            f"filters were complete ({asked(full)} of them only ask whether the peer is there), {count(full, 'at once')} within them, {sum(r['without data'] for r in full)} without data; "
+            f"without the filters for single packets {len(without)} times: {count(without, 'late')} later ({asked(without)} only ask), {count(without, 'at once')} at once, "
+            f"{sum(r['without data'] for r in without)} without data; while it was open, the counter saw {open_['packets on the card']}")
+    check(count(full, "late") == 0, f"LEAK: {text}: {[x for r in full for x in r['late']][:8]}")
+    weak = [r for r in rounds if r["sending before"] < r["busy"] or sum(r["packets in the second before"].values()) < 100 or not r["clock datagrams"] or re.search(r"[1-9]\d* event", r["lost by the counter"] or "")]
+    if weak:
+        raise NotProvoked(f"the counter hardly saw the connections before: {[{k: r[k] for k in ('way', 'sending before', 'packets in the second before', 'clock datagrams', 'lost by the counter')} for r in weak]}; {text}")
+    if not count(without, "late"):
+        raise NotProvoked(f"nothing left without the filters for single packets either, so nobody knows what they are good for; {text}")
+    return f"{text}; {m.same_as(before, 40)} lines are the same as before"
 
 
 @phase("Connected through the real driver.", 200, ("import_exit", "baseline"), driver=True)

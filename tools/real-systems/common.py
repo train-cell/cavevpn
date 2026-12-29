@@ -195,6 +195,7 @@ def tcp_data(frame, rest):
     return whole - (len(frame) - 14 - len(rest)) - (rest[12] >> 4) * 4
 
 
+KEPT = "the empty byte that asks whether the other side is still there"
 TLS = {20: "change cipher", 21: "alert", 22: "handshake", 23: "data"}
 
 
@@ -210,6 +211,8 @@ def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
         if c[1].startswith("tcp ") and len(rest) >= 20:
             n, data = tcp_data(f, rest), rest[(rest[12] >> 4) * 4:]
             text += f", {tcp_flags(rest[13])}, {n} bytes of data, number {struct.unpack('>I', rest[4:8])[0]}"
+            if n == 1 and data[:1] == b"\0" and rest[13] == 16:
+                text += f", {KEPT}"
             if len(data) >= 3 and data[0] in TLS and data[1] == 3:
                 text += f", TLS {TLS[data[0]]}"
         out.append(text)
@@ -445,6 +448,78 @@ def flow(to, card, stop):
     return {"last": last, "sent": sent}
 
 
+# What a connection of "older" does: it sends without a pause, it does the same while nobody answers, it waits for "go", or it
+# is quiet and only lets the system ask whether the other side is still there.
+WAYS = ("busy", "silent", "idle", "kept")
+
+
+def older(at, count, ready, go, stop, seconds=40.0, gap=0.02):
+    """Many connections from before the guard that go on sending through the moment of closing, and a few without any handshake.
+
+    They never end by themselves. That is only for a peer of our own, so it refuses every address on the Internet.
+    """
+    host, port = at
+    check(ipaddress.ip_address(host).is_private, f"refused: {host} is a server of somebody else")
+    socks = []
+
+    def one(_):
+        with contextlib.suppress(OSError):
+            s = socket.create_connection((host, port), 3)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            socks.append(s)
+
+    for i in range(0, count, 16):
+        threads = [threading.Thread(target=one, args=(n,), daemon=True) for n in range(i, min(i + 16, count))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(8)
+    all_ = [{"port": s.getsockname()[1], "way": WAYS[i % len(WAYS)], "sent": 0, "ended": None, "last": None} for i, s in enumerate(socks)]
+    for x, s in zip(all_, socks):
+        s.setblocking(False)
+        if x["way"] == "kept":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            if sys.platform == "win32":
+                s.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 300, 300))
+    flows = []
+    # Four to the peer, and four over the ordinary card to addresses that belong to nobody.
+    for to in [(host, port)] * 4 + [(f"198.51.100.{200 + i}", 21300) for i in range(4)]:
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.setblocking(False)
+        try:
+            u.connect(to)
+            flows.append(u)
+        except OSError:
+            u.close()
+    write(ready, {"connections": all_, "flows": [u.getsockname()[1] for u in flows]})
+    end, n = time.monotonic() + seconds, 0
+    while time.monotonic() < end and not Path(stop).exists():
+        n, talk = n + 1, Path(go).exists()
+        for x, s in zip(all_, socks):
+            if x["ended"] or x["way"] == "idle" and not talk or x["way"] == "kept" and x["sent"]:
+                continue
+            try:
+                s.send(b"cavevpn-older" * (700 if n % 10 == 0 else 2))  # now and then a piece that the card has to cut
+                x["sent"], x["last"] = x["sent"] + 1, time.time()
+            except BlockingIOError:
+                pass  # it keeps what it could not send yet
+            except OSError as e:
+                x["ended"] = f"{type(e).__name__} {getattr(e, 'winerror', None) or e.errno or ''} at {time.time():.3f}"
+        for u in flows:
+            with contextlib.suppress(OSError):
+                u.send(b"cavevpn-older")
+        time.sleep(gap)
+    for s in socks + flows:
+        s.close()
+    return all_
+
+
+def write(file, what):
+    new = Path(f"{file}.new")
+    new.write_text(json.dumps(what), encoding="utf-8")
+    os.replace(new, file)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -456,8 +531,16 @@ def main():
     f.add_argument("--to", required=True)
     f.add_argument("--card")
     f.add_argument("--until", required=True)
+    o = sub.add_parser("older")
+    o.add_argument("--to", required=True, help="address:port of our own peer")
+    o.add_argument("--count", type=int, default=80)
+    for name in ("--ready", "--go", "--stop", "--out"):
+        o.add_argument(name, required=True)
     args = ap.parse_args()
     only_on_a_hosted_machine()
+    if args.what == "older":
+        host, port = args.to.rsplit(":", 1)
+        return write(args.out, older((host, int(port)), args.count, args.ready, args.go, args.stop))
     print(json.dumps(traffic(args.seconds, args.card, args.router) if args.what == "traffic" else flow(args.to, args.card, args.until)))
 
 
