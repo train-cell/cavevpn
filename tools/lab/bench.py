@@ -35,6 +35,27 @@ def steps(pc):
     return {k: spread(v) for k, v in json.loads(r.stdout).items()}
 
 
+def waiting_for_the_disk(pc):
+    """Milliseconds until the tunnel is verified, with the journal and the other
+    files on the disk and in memory. The difference is what a crash-safe record
+    costs. They take turns, so that a busy moment hits both."""
+    pc.put(pc.plan(1))
+    folders = "/var/lib/cvlab /var/lib/cavevpn"
+    seen = {"on_disk": [], "in_memory": []}
+    for i in range(4):
+        for way in sorted(seen, reverse=bool(i % 2)):
+            if way == "in_memory":
+                sh(pc.box, f"set -e; for d in {folders}; do cp -a $d /tmp/keep; mount -t tmpfs none $d; "
+                           "cp -a /tmp/keep/. $d/; rm -rf /tmp/keep; done")
+            try:
+                r = sh(pc.box, f"{CV} bench -n {CONNECTS // 3}", timeout=300)
+            finally:
+                if way == "in_memory":
+                    sh(pc.box, f"umount {folders}")
+            seen[way] += json.loads(r.stdout)["until_verified"]
+    return {k: spread(v) for k, v in seen.items()}
+
+
 def switch_gap(pc):
     """The longest pause between answered packets when the exit changes, with one
     packet every 2 ms, and how many got no answer."""
@@ -126,7 +147,7 @@ def main(computers, path):
         pc.remove()
         got = out["computers"][kind] = {}
         out["kernel"] = sh(pc.box, "uname -r").stdout.strip()
-        for f in (steps, switch_gap, throughput, idle):
+        for f in (steps, waiting_for_the_disk, switch_gap, throughput, idle):
             try:
                 got[f.__name__] = f(pc)
             except (Failed, subprocess.SubprocessError, ValueError, KeyError) as e:
