@@ -196,6 +196,27 @@ func (a *Adapter) useKey(t *platform.Tunnel) error {
 	return a.wg.ConfigureDevice(tunnelLink, wgtypes.Config{PrivateKey: &key})
 }
 
+// dropOthers leaves only the chosen exit on the link. NetworkManager removes what
+// it has set before, and adds the chosen exit beside one that another program has
+// put there. It comes last, because the handshake with the chosen one has begun
+// by now and has to go on.
+func (a *Adapter) dropOthers(t *platform.Tunnel) error {
+	d, err := a.device()
+	if err != nil {
+		return err
+	}
+	var others []wgtypes.PeerConfig
+	for _, p := range d.Peers {
+		if !bytes.Equal(p.PublicKey[:], t.PublicKey) {
+			others = append(others, wgtypes.PeerConfig{PublicKey: p.PublicKey, Remove: true})
+		}
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	return a.wg.ConfigureDevice(tunnelLink, wgtypes.Config{Peers: others})
+}
+
 // dropStaged discards packets of applications that WireGuard still keeps for an
 // exit it has no session with. They were accepted before the hold and would
 // leave with the first handshake, before anybody checked the tunnel. Taking the

@@ -686,6 +686,11 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 		if useNM, err = a.nmLink(ctx, tunnelLink, &netlink.Wireguard{}, nmSettings(p, mtu, f.IPv6), f); err != nil {
 			return err
 		}
+		if useNM {
+			if err := a.dropOthers(t); err != nil {
+				return err
+			}
+		}
 	}
 	if !useNM {
 		if _, err := a.ensureTunnelLink(t, outer, f.IPv6); err != nil {
