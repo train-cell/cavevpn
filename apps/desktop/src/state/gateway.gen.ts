@@ -451,12 +451,27 @@ export type Restored = {
 export type BackupCheck = {
   sameGateway: boolean;
   devices: number;
-  /** Devices whose key this gateway does not have now. They come back as expired unless the owner names them. */
-  unknown: Array<{
-    id: string;
-    name: string;
+  /** Devices whose key this gateway does not have now, or has with another entry, name, group or address. They come back as expired unless the owner names them. */
+  doubts: Array<{
     code: string;
+    file: DeviceFact;
+    /** Null when no device has the key now. */
+    now: DeviceFact | null;
   }>;
+  /** Groups and profiles that exist now and would get another name. */
+  renamed: Array<{
+    kind: "group" | "profile";
+    now: string;
+    file: string;
+  }>;
+};
+
+export type DeviceFact = {
+  id: string;
+  name: string;
+  /** The name the group has now, when it exists now. */
+  group: string;
+  address: string;
 };
 
 export type SelfCode = {

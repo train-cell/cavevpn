@@ -132,7 +132,7 @@ sudo cavectl backup --out gateway.json
 sudo cavectl restore gateway.json
 ```
 
-The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own. Restoring names each device the gateway does not know now and asks about it. Say yes only when each code matches the one on the device.
+The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own, or give it the name and the group of another one. Restoring names each device the gateway does not know now, and each one that would come back with another name, group or address, with both. Then it asks once. Say yes only when each code matches the one on the device. With an old backup it is normal to see devices you renamed or moved since.
 
 ## Update and remove
 
