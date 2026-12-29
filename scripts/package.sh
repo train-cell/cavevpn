@@ -183,13 +183,25 @@ esac
 )
 
 python3 - "$DIST" <<'PY'
-import hashlib, json, sys
+import hashlib, json, re, sys
 from pathlib import Path
 d = Path(sys.argv[1])
+# By the start of the name: the system and what the package needs from it.
+kinds = {
+    "cave-vpn": ("linux", "WebKitGTK 4.1, systemd 249, nftables 1.0.2"),
+    "cavevpn-gateway": ("linux", "systemd 249, nftables 1.0.2, Unbound 1.13"),
+    "cavevpn-windows": ("windows", "Windows service, no app"),
+    "cavevpn": ("macos", "WebKit of macOS, launchd"),
+}
 pkgs = []
 for f in sorted([f for kind in ("*.tar.gz", "*.deb", "*.rpm", "*.pkg") for f in d.glob(kind)]):
-    h = hashlib.sha256(f.read_bytes()).hexdigest()
-    pkgs.append({"file": f"dist/{f.name}", "bytes": f.stat().st_size, "sha256": h})
+    system, runtime = next(v for k, v in kinds.items() if re.match(k + r"[_-]", f.name))
+    machine = re.search(r"arm64|aarch64|amd64|x86_64|x64", f.name)[0]
+    pkgs.append({
+        "file": f"dist/{f.name}", "bytes": f.stat().st_size, "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
+        "os": system, "architecture": "arm64" if machine in ("arm64", "aarch64") else "x64", "runtime": runtime,
+        "signingState": "unsigned",  # nothing in this script signs
+    })
 (d / "packages.json").write_text(json.dumps({"schemaVersion": 1, "packages": pkgs}, indent=2) + "\n", encoding="utf-8")
 PY
 
