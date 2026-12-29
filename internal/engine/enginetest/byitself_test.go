@@ -198,6 +198,22 @@ func TestRuleThatCannotBegin(t *testing.T) {
 	}
 }
 
+// Two profiles protect on unknown Wi-Fi. The one that stays closed when it does
+// not work goes first, whichever is older.
+func TestStrictRuleGoesFirst(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "manual", "autoConnect": alone(false, true)})
+		time.Sleep(time.Second)
+		a.addProfile("p2", set{"failureMode": "strict", "autoConnect": alone(false, true)})
+		w.refuse(noWay, "Prepare")
+		w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+		time.Sleep(3 * time.Minute)
+		if s := a.snap(); s.State != "BLOCKED" || val(s.RequestedProfileID) != "p2" || w.os.now() != "closed" {
+			t.Errorf("it says %s with %q, and applications reach %q", say(s), val(s.RequestedProfileID), w.os.now())
+		}
+	})
+}
+
 // A person who presses "connect" sees what happens. When nothing was changed
 // yet, the network stays as it was. The same goes for a profile that is not
 // strict, whoever starts it.

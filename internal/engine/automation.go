@@ -113,8 +113,16 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	if !idle || len(found) == 0 {
 		return
 	}
+	// Nobody is there who could choose. The one that stays closed when it does not
+	// work goes first.
+	last := func(p *storage.Profile) int {
+		if (target{profile: p.Profile}).strict() {
+			return 0
+		}
+		return 1
+	}
 	slices.SortFunc(found, func(a, b *storage.Profile) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ProfileID, b.ProfileID))
+		return cmp.Or(cmp.Compare(last(a), last(b)), a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ProfileID, b.ProfileID))
 	})
 	p := found[0]
 	t, err := e.aim(p, "", false)
