@@ -18,6 +18,27 @@ const panel = (snapshot: Snapshot | null, more: { profileId?: string; exitId?: s
     now: DEMO_START,
   });
 
+describe("a check that passed with a note", () => {
+  const facts = (snapshot: Snapshot) => Object.fromEntries(factsOf({ link: "ready", snapshot }, demoExits()[0]!, DEMO_START, "en").map((f) => [f.id, [f.tone, f.value]]));
+  const noted = (...checks: string[]): Snapshot => ({ ...SCENES.EXIT_ACTIVE(), evidence: SCENES.EXIT_ACTIVE().evidence.map((e) => (checks.includes(e.check) ? { ...e, reasonCode: "FLOW_NOT_OBSERVED" } : e)) });
+
+  it("is green only without the note", () => {
+    expect(facts(SCENES.EXIT_ACTIVE())["ipv6"]).toEqual(["ok", "Through the exit"]);
+    expect(facts(SCENES.quiet())["ipv6"]).toEqual(["neutral", "Inside the tunnel, no answer yet"]);
+    for (const [check, id] of [["dns", "dns"], ["block", "block"]] as const) expect(facts(noted(check))[id]?.[0], check).toBe("neutral");
+  });
+  it("leaves the state as it is, because nothing leaks", () => {
+    expect(statusOf({ link: "ready", snapshot: SCENES.quiet() }, DEMO_START, "en")).toEqual(statusOf({ link: "ready", snapshot: SCENES.EXIT_ACTIVE() }, DEMO_START, "en"));
+  });
+  it("shows the exit as proven when one family answered, and not when none did", () => {
+    expect(facts(noted("egressV6"))["exit"]?.[0]).toBe("ok");
+    expect(facts(noted("egressV4"))["exit"]?.[0]).toBe("ok");
+    expect(facts(noted("egressV4", "egressV6"))["exit"]?.[0]).toBe("neutral");
+    const onlyV4 = noted("egressV4");
+    expect(facts({ ...onlyV4, checks: { ...onlyV4.checks, egressV6: "unsupported" } })["exit"]?.[0]).toBe("neutral");
+  });
+});
+
 describe("the connection panel", () => {
   it("offers to add an exit, and the filters apart from it, when there is no exit", () => {
     const p = panel(SCENES.OFF(), { exits: [] });
