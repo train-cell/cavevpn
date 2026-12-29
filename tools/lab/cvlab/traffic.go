@@ -43,6 +43,7 @@ func traffic(args []string) error {
 	card := fs.String("card", "eth0", "network card to bind to")
 	quiet := fs.Bool("quiet", false, "print nothing")
 	forever := fs.Bool("forever", false, "do not stop")
+	listen := fs.Bool("until-closed", false, "stop when standard input is closed, or after the time of -for")
 	_ = fs.Parse(args)
 
 	ctx, cancel := context.WithTimeout(context.Background(), *d)
@@ -50,6 +51,14 @@ func traffic(args []string) error {
 		ctx, cancel = context.WithCancel(context.Background())
 	}
 	defer cancel()
+	if *listen {
+		// A test that waits for something else cannot know beforehand how long
+		// that takes, least of all on a busy computer.
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			cancel()
+		}()
+	}
 	kinds := map[string]func(context.Context, string) error{}
 	for _, dev := range []string{"", *card} {
 		tag := ""
