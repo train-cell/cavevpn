@@ -130,6 +130,7 @@ type Adapter struct {
 	stopped  uint64            // what the guard had stopped in all, when somebody last looked
 	looked   time.Time         // when that was, or zero if the number is old
 	noted    string            // the digest of the rules this run has loaded
+	repairs  repairs           // mu holds it
 	expiry   *time.Timer
 	card     int
 	wanted   bool
@@ -641,7 +642,44 @@ func (a *Adapter) repairGuard(ctx context.Context, force bool) (repaired bool) {
 	if l := a.listing(ctx); !force && l != "" && rulesDigest(l) == a.note() && !a.disabled(ctx) {
 		return false
 	}
+	// While everything is closed nobody has a connection to lose, and without the
+	// guard traffic would leave. A strict profile is not offered on macOS.
+	if !force && !p.Hold && !a.repairs.may(time.Now()) {
+		return false
+	}
 	return a.setGuard(ctx, *p, noJournal{}) == nil
+}
+
+const (
+	repairTries = 3                // times that the guard is set again at once
+	repairGap   = 30 * time.Second // after them, doubled every time
+	repairRest  = 10 * time.Minute
+)
+
+// repairs limits how often the guard is set again when another program keeps
+// changing it. Every time ends the connections of all programs. After three
+// times it is no mishap any more, and the time in between doubles, up to about an
+// hour. A guard that stayed for ten minutes longer than that starts anew. The
+// engine does the same, see mayRenew there.
+type repairs struct {
+	done int
+	last time.Time
+}
+
+func (r *repairs) may(now time.Time) bool {
+	gap := time.Duration(0)
+	if more := r.done - repairTries; more >= 0 {
+		gap = repairGap << min(more, 7)
+	}
+	since := now.Sub(r.last)
+	if r.done > 0 && since < gap {
+		return false
+	}
+	if since > gap+repairRest {
+		r.done = 0
+	}
+	r.done, r.last = r.done+1, now
+	return true
 }
 
 // disabled reports whether somebody turned PF off. The rules stay loaded then,

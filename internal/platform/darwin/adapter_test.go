@@ -1245,6 +1245,63 @@ func TestAHalfLoadedGuardIsSetAgain(t *testing.T) {
 	}
 }
 
+// Another program that changes our rules again and again would cost everybody
+// their connections with every look.
+func TestTheGuardIsNotSetAgainForEver(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		plan func(*platform.Plan)
+		want int
+	}{
+		"the person decides":   {func(*platform.Plan) {}, repairTries},
+		"everything is closed": {func(p *platform.Plan) { p.Hold = true }, 20},
+	} {
+		m, p := newMac(), testPlan()
+		c.plan(&p)
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		if err := a.Guard(ctx, p, nil); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for range 20 {
+			m.anchor = "pass quick all label \"" + labelPrefix + "other\"\n"
+			if a.repairGuard(ctx, false) {
+				n++
+			}
+		}
+		if n != c.want {
+			t.Errorf("%s: set again %d times, want %d", name, n, c.want)
+		}
+		if !a.repairGuard(ctx, true) {
+			t.Errorf("%s: an exception that has ended stays open", name)
+		}
+	}
+}
+
+func TestTheTimeBetweenRepairsGrows(t *testing.T) {
+	r, began := repairs{}, time.Now()
+	var at []time.Duration
+	for d := time.Duration(0); d < 4*time.Hour; d += slowCheck {
+		if r.may(began.Add(d)) {
+			at = append(at, d)
+		}
+	}
+	want := []time.Duration{0, 15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, 64 * time.Minute, 128 * time.Minute, 192 * time.Minute}
+	if !slices.Equal(at, want) {
+		t.Errorf("set again after %v, want %v", at, want)
+	}
+	// It has stayed for long enough, so the next time is a mishap again.
+	late := began.Add(6 * time.Hour)
+	for i := range repairTries {
+		if !r.may(late.Add(time.Duration(i) * slowCheck)) {
+			t.Errorf("after a quiet time the repair %d has to wait", i+1)
+		}
+	}
+	if r.may(late.Add(repairTries * slowCheck)) {
+		t.Error("the fourth does not wait")
+	}
+}
+
 // A full disk keeps the note about the rules from being written. The rules are
 // loaded all the same, and a change by somebody else is still noticed.
 func TestGuardWithoutItsNote(t *testing.T) {
