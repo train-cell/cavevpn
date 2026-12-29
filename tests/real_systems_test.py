@@ -515,6 +515,8 @@ class PretendedPC(windows.Computer):
         seen += self.packets
 
     def traffic(self, seconds=2.0):
+        if self.trouble == "the counter goes blind" and self.guard:
+            self.send = lambda *_: None
         if self.guard or self.on:
             self.send(*([ip4("10.0.0.4", self.exit_at[0], 17, ports(9, common.PORT))] if self.on else []), *([tcp(2)] if self.leaky else []))
         else:
@@ -640,7 +642,7 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertIn("packets left", seen["guard"]["text"])
 
     def test_no_trouble_is_overlooked(self):
-        for trouble, where, text in (("it never ends to look", "install", "still says RECOVERING"),):
+        for trouble, where, text in (("the counter goes blind", "recover", "blind"), ("it never ends to look", "install", "still says RECOVERING")):
             with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
                 code, seen = self.play(trouble=trouble)
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
