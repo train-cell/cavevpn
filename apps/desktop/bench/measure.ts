@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -17,7 +16,8 @@ export interface Numbers {
   drag: { frameMs: number[]; workMs: number[]; longTasksMs: number[]; seconds: number };
   idle: Quiet;
   hidden: Quiet;
-  memory: { minutes: number; viewChanges: number; samples: Memory[] };
+  /** A file that is loaded after every page has been open once is loaded for nothing. */
+  memory: { samples: Memory[]; loads: string[] };
 }
 export interface Quiet {
   seconds: number;
@@ -29,13 +29,16 @@ export interface Quiet {
   busyMs: number;
 }
 export interface Memory {
-  minute: number;
+  /** Changes of view before it, or the rest that followed them. */
+  when: string;
   heapMB: number;
+  /** Living objects of the engine, such as elements and styles. The heap around them may keep free room. */
+  objectsMB: number;
   nodes: number;
   listeners: number;
-  /** Memory of the page and of the graphics process, as the system counts it. */
-  pageMB: number | null;
-  graphicsMB: number | null;
+  /** What the page and the graphics process hold for themselves. */
+  pageMB: number;
+  graphicsMB: number;
 }
 export interface Options {
   url: string;
@@ -44,8 +47,11 @@ export interface Options {
   starts: number;
   quietSeconds: number;
   dragSeconds: number;
-  /** 0 changes the page 50 times without a pause. */
+  /** Changes the view without haste for so long. 0 changes it quickly, as often as `changes` says. */
   minutes: number;
+  changes?: number[];
+  /** Quiet time before a last look at the memory. Browsers give room back only then. */
+  restSeconds?: number;
   only?: ReadonlySet<string>;
   /** Harm that runs in the page, to prove that the budget notices it. */
   spoil?: () => void;
@@ -232,24 +238,42 @@ async function search(page: Page): Promise<number[]> {
   }, WORDS);
 }
 
-const rss = (pid: number | undefined): number | null => {
-  if (!pid || process.platform === "win32") return null;
-  try {
-    return Number(execFileSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" })) / 1024;
-  } catch {
-    return null;
-  }
-};
+/**
+ * What each process holds for itself, from Chromium's own books. The size that
+ * `ps` prints also counts what processes share, so it says little about a page.
+ */
+async function processes(whole: CDPSession): Promise<{ pageMB: number; graphicsMB: number; objectsMB: number }> {
+  type Dump = { pid: number; args?: { dumps?: { process_totals?: { private_footprint_bytes?: string }; allocators?: Record<string, { attrs?: { size?: { value: string } } }> } } };
+  const events: Dump[] = [];
+  const collect = ({ value }: { value: object[] }): void => void events.push(...(value as Dump[]));
+  whole.on("Tracing.dataCollected", collect);
+  const complete = new Promise((done) => whole.once("Tracing.tracingComplete", done));
+  await whole.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["disabled-by-default-memory-infra"], excludedCategories: ["*"], memoryDumpConfig: { triggers: [] } } } as never);
+  await whole.send("Tracing.requestMemoryDump", { levelOfDetail: "detailed" });
+  await whole.send("Tracing.end");
+  await complete;
+  whole.off("Tracing.dataCollected", collect);
+  const mb = (hex: string | undefined): number => parseInt(hex ?? "", 16) / 1048576;
+  const { processInfo } = await whole.send("SystemInfo.getProcessInfo");
+  const own = (type: string): { pid: number; size: number }[] =>
+    processInfo
+      .filter((p) => p.type === type)
+      .map((p) => ({ pid: p.id, size: mb(events.find((e) => e.pid === p.id && e.args?.dumps?.process_totals)?.args!.dumps!.process_totals!.private_footprint_bytes) }))
+      .sort((a, b) => b.size - a.size);
+  const [page, graphics] = [own("renderer")[0], own("GPU")[0]];
+  const objects = events.find((e) => e.pid === page?.pid && e.args?.dumps?.allocators?.["blink_gc/main/allocated_objects"])?.args!.dumps!.allocators!["blink_gc/main/allocated_objects"];
+  return { pageMB: page?.size ?? NaN, graphicsMB: graphics?.size ?? NaN, objectsMB: mb(objects?.attrs?.size?.value) };
+}
 
-async function memory(browser: Browser, url: string, minutes: number, spoil?: () => void): Promise<Numbers["memory"]> {
+async function memory(browser: Browser, url: string, { minutes, changes = [50], restSeconds = 0, spoil }: Options): Promise<Numbers["memory"]> {
   const { page, tools, close } = await open(browser, url, spoil);
   const whole = await browser.newBrowserCDPSession();
   await settle(page);
-  const sample = async (minute: number): Promise<Memory> => {
+  const samples: Memory[] = [];
+  const sample = async (when: string): Promise<void> => {
     await tools.send("HeapProfiler.collectGarbage");
-    const [{ usedSize }, counters, { processInfo }] = [await tools.send("Runtime.getHeapUsage"), await tools.send("Memory.getDOMCounters"), await whole.send("SystemInfo.getProcessInfo")];
-    const pages = processInfo.filter((p) => p.type === "renderer").map((p) => rss(p.id) ?? 0);
-    return { minute, heapMB: usedSize / 1048576, nodes: counters.nodes, listeners: counters.jsEventListeners, pageMB: pages.length ? Math.max(...pages) : null, graphicsMB: rss(processInfo.find((p) => p.type === "GPU")?.id) };
+    const [{ usedSize }, counters] = [await tools.send("Runtime.getHeapUsage"), await tools.send("Memory.getDOMCounters")];
+    samples.push({ when, heapMB: usedSize / 1048576, nodes: counters.nodes, listeners: counters.jsEventListeners, ...(await processes(whole)) });
   };
   const buttons = page.locator("nav button");
   const count = await buttons.count();
@@ -259,21 +283,27 @@ async function memory(browser: Browser, url: string, minutes: number, spoil?: ()
     await buttons.nth(viewChanges % 2 ? 0 : 1 + ((viewChanges / 2) % (count - 1))).click();
     viewChanges++;
   };
+  const restOnMap = async (seconds: number): Promise<void> => {
+    await buttons.first().click();
+    await page.waitForTimeout(seconds * 1000);
+  };
   // The first visit to a page loads its code. That is no leak.
   for (let i = 0; i < count * 2; i++) {
     await change();
     await page.waitForTimeout(150);
   }
+  await restOnMap(3);
   viewChanges = 0;
-  const samples = [await sample(0)];
-  if (minutes === 0) {
-    for (let i = 0; i < 50; i++) {
+  const loads: string[] = [];
+  page.on("request", (request) => loads.push(new URL(request.url()).pathname));
+  await sample("0");
+  for (const mark of minutes ? [] : changes) {
+    while (viewChanges < mark) {
       await change();
       await page.waitForTimeout(60);
     }
-    await buttons.first().click();
-    await settle(page);
-    samples.push(await sample(0));
+    await restOnMap(3);
+    await sample(`${mark}`);
   }
   for (let minute = 1; minute <= minutes; minute++) {
     const until = Date.now() + 60_000;
@@ -281,15 +311,19 @@ async function memory(browser: Browser, url: string, minutes: number, spoil?: ()
       await change();
       await page.waitForTimeout(3000);
     }
-    samples.push(await sample(minute));
+    await sample(`${viewChanges}`);
+  }
+  if (restSeconds) {
+    await restOnMap(restSeconds);
+    await sample(`${restSeconds} s of rest`);
   }
   await whole.detach();
   await close();
-  return { minutes, viewChanges, samples };
+  return { samples, loads };
 }
 
 export async function measure(browser: Browser, options: Options): Promise<Partial<Numbers> & { graphics: string }> {
-  const { url, query, starts, quietSeconds, dragSeconds, minutes, only, spoil } = options;
+  const { url, query, starts, quietSeconds, dragSeconds, only, spoil } = options;
   const wants = (part: keyof Numbers): boolean => !only || only.has(part);
   const plain = `${url}?${query}`;
   const main = await open(browser, plain, spoil);
@@ -337,7 +371,7 @@ export async function measure(browser: Browser, options: Options): Promise<Parti
     };
     out.search = { ms: await times(plain), manyMs: await times(`${plain}&exits=1000`) };
   }
-  if (wants("memory")) out.memory = await memory(browser, plain, minutes, spoil);
+  if (wants("memory")) out.memory = await memory(browser, plain, options);
   return out;
 }
 
@@ -372,6 +406,8 @@ export function broken(n: Partial<Numbers>): string[] {
   if (n.memory) {
     const [first, last] = [n.memory.samples[0]!, n.memory.samples.at(-1)!];
     most("script memory gained in MB", last.heapMB - first.heapMB, 3);
+    most("living objects of the engine gained in MB", last.objectsMB - first.objectsMB, 0.8);
+    most("files loaded again by changing the view", n.memory.loads.length, 0);
     most("page elements gained", last.nodes - first.nodes, 50);
     most("event listeners gained", last.listeners - first.listeners, 5);
   }
@@ -381,7 +417,6 @@ export function broken(n: Partial<Numbers>): string[] {
 /** One line for each question, so that two builds can be read side by side. */
 export function lines(n: Partial<Numbers>): [name: string, value: string][] {
   const ms = (value: number): string => `${value.toFixed(value < 10 ? 1 : 0)} ms`;
-  const mb = (value: number | null): string => (value === null ? "unknown" : `${value.toFixed(1)} MB`);
   const out: [string, string][] = [];
   if (n.start) {
     out.push(["first useful screen, median", ms(quantile(n.start.usefulMs, 0.5))], ["first useful screen, worst", ms(quantile(n.start.usefulMs, 1))]);
@@ -396,10 +431,16 @@ export function lines(n: Partial<Numbers>): [name: string, value: string][] {
   }
   for (const [name, q] of [["idle", n.idle], ["hidden", n.hidden]] as const) if (q) out.push([`${name} ${q.seconds} s, frames / draws`, `${q.frames} / ${q.draws}`], [`${name}, processor each second`, ms(q.busyMs)]);
   if (n.memory) {
-    const [first, last] = [n.memory.samples[0]!, n.memory.samples.at(-1)!];
-    const span = `${n.memory.viewChanges} view changes${n.memory.minutes ? ` in ${n.memory.minutes} min` : ""}`;
-    out.push([`script memory over ${span}`, `${mb(first.heapMB)} to ${mb(last.heapMB)}`], ["page elements", `${first.nodes} to ${last.nodes}`], ["event listeners", `${first.listeners} to ${last.listeners}`]);
-    out.push(["page process", `${mb(first.pageMB)} to ${mb(last.pageMB)}`], ["graphics process", `${mb(first.graphicsMB)} to ${mb(last.graphicsMB)}`]);
+    const { samples, loads } = n.memory;
+    const row = (name: string, value: (one: Memory) => string): void => void out.push([name, samples.map(value).join(" / ")]);
+    row("memory below, after so many view changes", (one) => one.when);
+    row("script memory in MB", (one) => one.heapMB.toFixed(1));
+    row("living objects of the engine in MB", (one) => one.objectsMB.toFixed(1));
+    row("page elements", (one) => `${one.nodes}`);
+    row("event listeners", (one) => `${one.listeners}`);
+    row("page process, own memory in MB", (one) => one.pageMB.toFixed(0));
+    row("graphics process, own memory in MB", (one) => one.graphicsMB.toFixed(0));
+    out.push(["files loaded again by changing the view", loads.length ? `${loads.length} (${[...new Set(loads)].join(", ")})` : "0"]);
   }
   return out;
 }

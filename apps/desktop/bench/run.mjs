@@ -6,7 +6,8 @@
 //   node bench/run.mjs new=build/demo old=/path/to/the/old/dist
 //   node bench/run.mjs new=build/demo --minutes 10 --only memory
 //
-// Options: --starts 10  --quiet 10  --drag 3  --minutes 0  --only start,search,drag,idle,hidden,memory
+// Options: --starts 10  --quiet 10  --drag 3  --minutes 0  --changes 50,100,200  --rest 30
+//          --only start,search,drag,idle,hidden,memory
 //          --query "scene=EXIT_ACTIVE&lang=el"  --headed  --json file
 import { writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
@@ -17,7 +18,7 @@ import { lines, measure, serve } from "./measure.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { starts: { type: "string", default: "10" }, quiet: { type: "string", default: "10" }, drag: { type: "string", default: "3" }, minutes: { type: "string", default: "0" }, only: { type: "string" }, query: { type: "string", default: "scene=EXIT_ACTIVE&lang=el" }, headed: { type: "boolean", default: false }, json: { type: "string" } },
+  options: { starts: { type: "string", default: "10" }, quiet: { type: "string", default: "10" }, drag: { type: "string", default: "3" }, minutes: { type: "string", default: "0" }, changes: { type: "string", default: "50,100,200" }, rest: { type: "string", default: "30" }, only: { type: "string" }, query: { type: "string", default: "scene=EXIT_ACTIVE&lang=el" }, headed: { type: "boolean", default: false }, json: { type: "string" } },
 });
 const builds = (positionals.length ? positionals : ["new=build/demo"]).map((text) => {
   const at = text.indexOf("=");
@@ -33,7 +34,7 @@ for (const { label, folder } of builds) {
   const browser = await chromium.launch({ channel: "chromium", headless: !values.headed, args });
   try {
     const before = load();
-    const numbers = await measure(browser, { url, query: values.query, starts: Number(values.starts), quietSeconds: Number(values.quiet), dragSeconds: Number(values.drag), minutes: Number(values.minutes), ...(values.only ? { only: new Set(values.only.split(",")) } : {}) });
+    const numbers = await measure(browser, { url, query: values.query, starts: Number(values.starts), quietSeconds: Number(values.quiet), dragSeconds: Number(values.drag), minutes: Number(values.minutes), changes: values.changes.split(",").map(Number), restSeconds: Number(values.rest), ...(values.only ? { only: new Set(values.only.split(",")) } : {}) });
     results[label] = { ...numbers, load: [before, load()] };
   } finally {
     await browser.close();
