@@ -37,7 +37,7 @@ Then build and install. The first time it takes long, because it also builds the
 |---|---|
 | Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-x64` for Intel and AMD, or `linux-desktop-arm64` for ARM, then `sudo apt install ./dist/cave-vpn_*.deb` |
 | Fedora | The same script, then `sudo dnf install ./dist/cave-vpn-*.rpm` |
-| macOS, Windows | Can be built, tried only on hosted test machines, with [open faults and gaps](verify.md#what-these-checks-do-not-show). Do not install it on a computer you need. |
+| macOS, Windows | Not ready. [A page for testers](testers.md) says how to build, install and remove it. Do not install it on a computer you need. |
 
 So far the packages have run in our lab, on Ubuntu 24.04 and Fedora 44, with ARM as well as with Intel or AMD. Nobody has tried them on Ubuntu 22.04, on Debian or on a computer that somebody uses every day.
 
@@ -116,7 +116,7 @@ sudo apt remove cave-vpn    # keeps your settings and exits
 sudo apt purge cave-vpn     # deletes them too
 ```
 
-On Fedora: `sudo dnf remove cave-vpn`, and delete `/var/lib/cavevpn` yourself if you want the settings gone. The connection ends first and the network is given back. If that is not possible, the removal stops and says what to do. Other VPNs and your own firewall rules are not touched.
+On macOS and Windows: [the page for testers](testers.md). On Fedora: `sudo dnf remove cave-vpn`, and delete `/var/lib/cavevpn` yourself if you want the settings gone. The connection ends first and the network is given back. If that is not possible, the removal stops and says what to do. Other VPNs and your own firewall rules are not touched.
 
 ## Check it yourself
 

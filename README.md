@@ -120,7 +120,7 @@ Read more in the [architecture record](docs/adr/0001-architecture.md) and in the
 
 You do not have to write code. These help the most right now:
 
-- **Try it on a computer that we do not have:** Windows 11, an Intel or AMD computer with Linux, or a Mac that you can spare for tests. Use a computer that you do not need.
+- **Try it on a computer that we do not have:** Windows 11, an Intel or AMD computer with Linux, or a Mac that you can spare for tests. Use a computer that you do not need. For Mac and Windows [there is a page](docs/en/testers.md) from the build to the removal.
 - **Use it with a screen reader** or with the keyboard alone and tell us where you got stuck.
 - **Look for a leak.** The lab shows packets on the wire outside the computer, and [this guide](docs/en/verify.md) shows how to repeat every test.
 - **Read a text** in the app or in the documents and tell us what you did not understand.
