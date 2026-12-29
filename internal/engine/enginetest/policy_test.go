@@ -531,6 +531,44 @@ func TestLocalNetworkOfAnotherPlaceWhileBlocked(t *testing.T) {
 	})
 }
 
+// Somebody asks for another exit just while the guard is adapted to the next
+// network, and that exit cannot be reached. The connection stays, and what was
+// open at home is closed all the same.
+func TestLocalNetworkOfAnotherPlaceIsForgotten(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		for _, wait := range []time.Duration{0, 50 * time.Millisecond, 500 * time.Millisecond} {
+			in(t, func(w *world) {
+				a, _ := w.ready(atHome(set{"failureMode": mode}))
+				spare := a.addExit("Spare", elsewhere)
+				a.connect("p1")
+				if len(w.lan()) == 0 {
+					t.Fatal("nothing is open at home, so this test proves nothing")
+				}
+				w.os.hook(func(ctx context.Context, step string) error {
+					switch step {
+					case "Guard", "Hold": // some systems need a moment for that
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-time.After(100 * time.Millisecond):
+						}
+					case "Prepare":
+						return noWay
+					}
+					return nil
+				})
+				w.os.move(platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"})
+				time.Sleep(wait)
+				a.ask("connection.switch", set{"exitId": spare})
+				time.Sleep(5 * time.Second)
+				if got := w.lan(); len(got) != 0 {
+					t.Errorf("%s, asked after %v: on a network nobody trusts, still reachable outside the tunnel: %v", mode, wait, got)
+				}
+			})
+		}
+	}
+}
+
 // Taking a permission back works in every state, and it does not wait for
 // anything that is going on.
 func TestPermissionIsTakenBackAtAnyTime(t *testing.T) {

@@ -113,11 +113,13 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	defer done()
 	if reason != "" {
 		e.update(func(m *model) { m.f.proofs, m.f.reason = nil, reason })
-		if f := e.renewGuard(ctx, l, true); f != nil && !f.interrupted {
-			e.lost(l, f, nil)
-			return findings{}
-		}
 		address = address || e.asksAddress(l)
+	}
+	// Something newer may have ended this the last time. Then the guard still
+	// lets out what was allowed on the network before.
+	if f := e.renewGuard(ctx, l, reason != ""); f != nil && !f.interrupted {
+		e.lost(l, f, nil)
+		return findings{}
 	}
 	// Many things can end this before the address was asked for. Then the next
 	// check does it.
