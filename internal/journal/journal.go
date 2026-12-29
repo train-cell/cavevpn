@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -398,6 +399,10 @@ func (j *Journal) content() (out []byte, err error) {
 	return out, nil
 }
 
+// closeFirst says that a file can only take the place of another when nobody has
+// either of them open. Windows is like that.
+var closeFirst = runtime.GOOS == "windows"
+
 // compact rewrites the log so it holds only what still matters.
 func (j *Journal) compact() error {
 	out, err := j.content()
@@ -412,6 +417,9 @@ func (j *Journal) compact() error {
 	if _, err = f.Write(out); err == nil {
 		err = flushFile(f)
 	}
+	if err == nil && closeFirst {
+		return j.exchange(f, tmp, int64(len(out)))
+	}
 	if err == nil {
 		err = os.Rename(tmp, j.path)
 	}
@@ -424,6 +432,34 @@ func (j *Journal) compact() error {
 	j.f.Close()
 	j.f, j.size, j.saved = f, int64(len(out)), j.wrong
 	return nil
+}
+
+// exchange is the end of compact where both files have to be closed first. The
+// name leads to a whole log at every moment. If the new one cannot take the
+// place, because another program reads the old one, the old one goes on.
+func (j *Journal) exchange(f *os.File, tmp string, size int64) error {
+	err := errors.Join(f.Close(), j.f.Close())
+	if err == nil {
+		err = os.Rename(tmp, j.path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		size = j.size
+	}
+	var open error
+	if j.f, open = os.OpenFile(j.path, os.O_RDWR, 0o600); open == nil {
+		_, open = j.f.Seek(size, io.SeekStart)
+	}
+	if open != nil {
+		// Writing at an unknown place would be worse than writing nothing.
+		_ = j.f.Close()
+		j.f = nil
+		return errors.Join(err, open)
+	}
+	if err == nil {
+		j.size, j.saved = size, j.wrong
+	}
+	return err
 }
 
 // startOver records on a full disk that nothing is wanted any more. Making a
