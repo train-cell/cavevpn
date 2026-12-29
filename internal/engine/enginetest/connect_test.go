@@ -277,6 +277,63 @@ func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 	}
 }
 
+// Something takes the tunnel away while everything is closed because the exit is
+// dead, or only its routes or its DNS. Nobody can look through what is not there,
+// so it has to be made again, or the exit could come back unnoticed.
+func TestTunnelTakenAwayWhileBlocked(t *testing.T) {
+	for name, gone := range map[string][]string{"all of it": {"dns", "route", "tunnel"}, "the tunnel": {"tunnel"}, "the routes": {"route"}, "the DNS": {"dns"}} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict"})
+				w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+				a.wantOp(a.connect("p1"), "error", "NO_HANDSHAKE")
+				a.until("BLOCKED NO_HANDSHAKE")
+				attempts := w.os.count("Prepare")
+				w.os.set(func(o *fakeOS) {
+					for _, id := range gone {
+						o.remove(id)
+					}
+				})
+				w.os.emit(platform.EventTunnelLost)
+				for range 10 {
+					time.Sleep(time.Minute)
+					a.until("BLOCKED NO_HANDSHAKE")
+				}
+				if n := w.os.count("Prepare") - attempts; n != 0 {
+					t.Errorf("%d new attempts although nobody answers", n)
+				}
+				w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+				a.within(2*time.Minute, "EXIT_ACTIVE")
+				if slices.Contains(w.os.flows()[1:], "open") {
+					t.Errorf("a gap: %q", w.os.flows())
+				}
+			})
+		})
+	}
+}
+
+// The same with the wrong exit. It is made again behind the closed guard, and
+// only the right address opens it.
+func TestTunnelTakenAwayFromAWrongExit(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		w.says("198.51.100.99", nil)
+		a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+		closed := len(w.os.flows())
+		w.os.set(func(o *fakeOS) { o.remove("tunnel"); o.remove("route"); o.remove("dns") })
+		time.Sleep(5 * time.Minute)
+		if s := a.until("BLOCKED EXIT_MISMATCH"); w.os.now() != "closed" || s.Checks.Block != "pass" {
+			t.Errorf("applications reach %q, block %s", w.os.now(), s.Checks.Block)
+		}
+		if f := w.os.flows()[closed:]; len(f) != 0 {
+			t.Errorf("applications reached %q", f)
+		}
+		w.says("198.51.100.7", nil)
+		a.within(3*time.Minute, "EXIT_ACTIVE")
+	})
+}
+
 // "Lost, it reconnects by itself" is only said while that is what happens. A
 // first attempt has lost nothing, and after the last one nothing is promised.
 func TestLostIsOnlySaidWhileItReconnects(t *testing.T) {
