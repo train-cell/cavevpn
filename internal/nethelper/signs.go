@@ -1,9 +1,32 @@
 package nethelper
 
 import (
+	"encoding/binary"
 	"sync"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
+
+// falseSignatures finds the reason a resolver gives when answers did arrive and
+// their signatures were false. Such a provider is not silent, it is wrong. A
+// missing key is not in the list, because silence may be the reason for it.
+func falseSignatures(r dnsmessage.Resource) bool {
+	o, ok := r.Body.(*dnsmessage.OPTResource)
+	if !ok {
+		return false
+	}
+	for _, x := range o.Options {
+		if x.Code != 15 || len(x.Data) < 2 {
+			continue
+		}
+		switch binary.BigEndian.Uint16(x.Data) {
+		case 6, 7, 8, 10, 12: // false, expired, not valid yet, removed, no proof of absence
+			return true
+		}
+	}
+	return false
+}
 
 // proof is what two questions to the provider showed.
 type proof struct {

@@ -38,10 +38,11 @@ def prepare() -> None:
     sh("ldns-keygen -a ECDSAP256SHA256 . > zsk && ldns-keygen -a ECDSAP256SHA256 -k . > ksk")
     sh("ldns-signzone -f root.signed root.zone $(cat zsk) $(cat ksk) && cat $(cat ksk).key > root.key")
     sh("sed 's/web.example.\\t60\\tIN\\tA\\t.*/web.example.\\t60\\tIN\\tA\\t198.51.100.99/' root.signed > root.forged")
+    sh("sed '/\\tIN\\tSOA\\t/s/ 1 3600 / 2 3600 /' root.signed > root.false && ! cmp -s root.signed root.false")
 
 
 def resolver(kind: str) -> None:
-    zone, name = "root.forged" if kind == "forged" else "root.signed", "wrong.lab.example" if kind == "wrong-name" else "dns.lab.example"
+    zone, name = {"forged": "root.forged", "false-root": "root.false"}.get(kind, "root.signed"), "wrong.lab.example" if kind == "wrong-name" else "dns.lab.example"
     (LAB / "dns.conf").write_text(f"""server:
   directory: "/lab"
   username: ""

@@ -21,6 +21,7 @@ const (
 	filePending = "pending.json"
 	filePeers   = "peers.json"
 	fileRevoked = "revoked.json"
+	fileWrong   = "wrong-addresses.json"
 	unfinished  = ".new-*"
 )
 

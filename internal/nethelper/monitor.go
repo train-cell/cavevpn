@@ -235,12 +235,14 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		// Nobody is cut off for it, so it has to be seen soon when the exit goes too.
 		next = checkBroken
 	}
-	if !changed {
+	if !changed && !e.gateWaits() {
 		return next
 	}
 	// A profile that promises everything closes when proof is missing and
 	// opens again when it returns.
-	if e.change.TryLock() {
+	if !e.change.TryLock() {
+		next = time.Second // somebody changes something else, the gate comes right after
+	} else {
 		err := error(nil)
 		e.mu.RLock()
 		waiting, same := e.pending != nil, e.gen == gen
@@ -295,13 +297,7 @@ func (e *Engine) probe(ctx context.Context, v netstate.View, p netstate.Profile)
 	defer cancel()
 	h := e.sys.Probe(short, v, p)
 	e.mu.RLock()
-	h.Address = e.health[p.ID].Address
-	e.mu.RUnlock()
-	if h.Address.Status == "" {
-		h.Address.Status = "unknown"
-	}
-	h.ProfileID = p.ID
-	e.mu.RLock()
+	h.ProfileID, h.Address = p.ID, e.addressLocked(p)
 	h.Gate = gate(e.closed[p.Slot])
 	e.mu.RUnlock()
 	return h
