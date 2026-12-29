@@ -39,6 +39,11 @@ func ListenConsole(path string) (net.Listener, error) {
 	return rootOnly{l}, nil
 }
 
+// ListenDatagrams opens the same address for single messages.
+func ListenDatagrams(ctx context.Context, address string) (net.PacketConn, error) {
+	return (&net.ListenConfig{Control: freebind}).ListenPacket(ctx, "udp", address)
+}
+
 // ListenInside opens an address of the tunnel, also before the tunnel exists.
 func ListenInside(ctx context.Context, address string) (net.Listener, error) {
 	return (&net.ListenConfig{Control: freebind}).Listen(ctx, "tcp", address)

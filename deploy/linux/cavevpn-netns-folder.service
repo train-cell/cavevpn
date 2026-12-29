@@ -1,0 +1,19 @@
+[Unit]
+Description=Cave VPN shared folder for network namespaces
+Documentation=man:ip-netns(8)
+Before=cavevpn-net-helper.service
+
+[Service]
+Type=oneshot
+# A named namespace is a mount in this folder. Sharing the folder makes the
+# ones created later visible to programs that are already running, also where
+# mounts are not shared by themselves. "ip netns" does the same on first use.
+# It needs a unit of its own: the helper lives in its own view of the file
+# system, and so does every command its unit runs.
+ExecStart=/bin/sh -c 'mkdir -p -m 755 /run/netns && { mountpoint -q /run/netns || mount --bind /run/netns /run/netns; } && mount --make-shared /run/netns'
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
