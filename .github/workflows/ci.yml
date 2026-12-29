@@ -34,6 +34,12 @@ jobs:
         run: python3 tools/contract_check.py
       - name: Every feature that is called verified names its test
         run: python3 tools/feature_matrix.py --check
+      - name: A pull request from a stranger can gain nothing here
+        run: |
+          python3 tests/ci_check_test.py
+          python3 tools/ci_check.py
+      - name: The documents point at things that exist
+        run: python3 tools/docs_check.py
       - name: Secret, personal-path & leak scan (E13-05)
         run: python3 tools/secret_scan.py
       - name: Test the licence rules
@@ -133,21 +139,6 @@ jobs:
           pnpm --filter @cavevpn/desktop run build:demo
           pnpm --filter @cavevpn/desktop exec playwright test --project=chromium access connection globe pages places release states
 
-  untrusted-pr-isolation-check:
-    name: Verify Untrusted PR Isolation
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Confirm zero signing or publish credentials exposed on PR
-        run: |
-          if [ -n "${APPLE_DEVELOPER_ID:-}" ] || [ -n "${WINDOWS_SIGN_CERT:-}" ] || [ -n "${RELEASE_SIGN_KEY:-}" ]; then
-            echo "FAIL: signing secret exposed in pull_request context!" >&2
-            exit 1
-          fi
-          echo "OK: pull_request job runs unprivileged with zero signing secrets."
-
   package-unsigned-dryrun:
     name: Unsigned Local Package Build (Non-PR Only)
     if: github.event_name != 'pull_request'
@@ -168,5 +159,5 @@ jobs:
           corepack prepare pnpm@12.14.0 --activate
           pnpm install --frozen-lockfile
           pnpm -r build
-          sh scripts/package.sh linux-x64
+          bash scripts/package.sh linux-x64
           python3 tools/secret_scan.py --packages dist

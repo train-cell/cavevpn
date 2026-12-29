@@ -68,6 +68,7 @@ var TerminalEvents = map[string]bool{
 	"operation.progress":  false,
 	"exits.changed":       false,
 	"profiles.changed":    false,
+	"networks.changed":    false,
 	"filters.changed":     false,
 	"preferences.changed": false,
 	"policy.pending":      true,
@@ -591,6 +592,9 @@ type MetricsTickEvent struct {
 	RxBytes             *int64   `json:"rxBytes"`
 	TxBytes             *int64   `json:"txBytes"`
 	HandshakeAgeSeconds *float64 `json:"handshakeAgeSeconds"`
+}
+
+type NetworksChangedEvent struct {
 }
 
 type NetworksListRequest struct {

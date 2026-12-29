@@ -536,8 +536,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 					return
 				default:
 					if f := e.waitWith(next); f != nil {
-						e.revertPolicy(rev, back)
-						e.finish(op.OperationID, "error", f.exact())
+						e.finishAfter(e.revertPolicy(rev, back), op.OperationID, "error", f.exact())
 						return
 					}
 				}
@@ -551,18 +550,18 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 			e.later(func() {
 				_ = e.lanChanged()
 				if e.co.cur == nil {
-					e.revertPolicy(rev, back)
-					e.finish(op.OperationID, "error", ReasonBlock)
+					e.finishAfter(e.revertPolicy(rev, back), op.OperationID, "error", ReasonBlock)
 					return
 				}
 				_ = e.lead() // before the person tries it
-				e.finish(op.OperationID, "ok", "")
 				e.watch(rev.ID)
+				e.finish(op.OperationID, "ok", "")
 			})
 		}
 	default:
 		ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: e.reconnect(op.OperationID, next, &hooks{
-			ok: func() { e.watch(rev.ID) }, failed: func() { e.revertPolicy(rev, back) },
+			ok:     func() <-chan struct{} { e.watch(rev.ID); return nil },
+			failed: func() <-chan struct{} { return e.revertPolicy(rev, back) },
 		})}
 	}
 	return ch, nil
@@ -618,8 +617,10 @@ func (e *Engine) watch(id string) {
 }
 
 // revertPolicy takes the stored part of a change back.
-func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) {
+func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-chan struct{}) {
+	done := make(chan struct{})
 	e.bg(func() {
+		defer close(done)
 		e.writeMu.Lock()
 		defer e.writeMu.Unlock()
 		ch, _, err := e.enact(back)
@@ -648,6 +649,7 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) {
 			e.publish(nil, "policy.settled", contracts.PolicySettledEvent{ChangeID: rev.ID, Outcome: policyReverted})
 		})
 	})
+	return done
 }
 
 // unconfirmed runs when nobody said in time that the change works.
@@ -672,7 +674,7 @@ func (e *Engine) rollback(op, id string) func() {
 			e.finish(op, "error", "NOT_FOUND")
 			return
 		}
-		e.revertPolicy(rev, d.Reverse)
+		stored := e.revertPolicy(rev, d.Reverse)
 		c := &e.co
 		var t target
 		if c.want != nil {
@@ -689,31 +691,32 @@ func (e *Engine) rollback(op, id string) func() {
 			}
 			e.mu.Unlock()
 			if f := e.lanChanged(); f != nil {
-				e.finish(op, "error", f.exact())
+				e.finishAfter(stored, op, "error", f.exact())
 				return
 			}
-			e.finish(op, "ok", "")
+			e.finishAfter(stored, op, "ok", "")
 			return
 		case c.want == nil:
-			e.finish(op, "ok", "")
+			e.finishAfter(stored, op, "ok", "")
 			return
 		case d.Reverse.Resolver != nil && t.local():
 			t.resolver = *d.Reverse.Resolver
 		case d.Reverse.Profile != nil && d.Reverse.Profile.ProfileID == t.profile.ProfileID:
 			t.profile, t.exit = d.Reverse.Profile.Profile, d.Exit
 		default:
-			e.finish(op, "ok", "")
+			e.finishAfter(stored, op, "ok", "")
 			return
 		}
 		if c.pauseEnd != 0 {
 			if f := e.waitWith(t); f != nil {
-				e.finish(op, "error", f.exact())
+				e.finishAfter(stored, op, "error", f.exact())
 				return
 			}
-			e.finish(op, "ok", "")
+			e.finishAfter(stored, op, "ok", "")
 			return
 		}
-		e.connect(op, t)()
+		end := func() <-chan struct{} { return stored }
+		e.reconnect(op, t, &hooks{ok: end, failed: end})()
 	}
 }
 

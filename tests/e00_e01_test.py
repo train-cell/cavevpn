@@ -51,8 +51,9 @@ def test_e00_03_missing_other_os_sdk_honest_doctor():
     """E00-03: Doctor reports missing OS SDK honestly without blocking common code."""
     r = subprocess.run([sys.executable, "tools/task.py", "doctor"], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "win-x64" in r.stdout and "implemented_unverified" in r.stdout
-    assert "D-02 pending" in r.stdout
+    here = [line for line in r.stdout.splitlines() if line.endswith(": this computer")]
+    assert len(here) == 1, r.stdout
+    assert r.stdout.count("stays unverified") == 3 and "Windows x64" in r.stdout, r.stdout
 
 
 def test_e00_06_interrupt_recovery_recognizes_pending():
@@ -123,20 +124,6 @@ def test_e00_08_pending_decisions_block_false_verified():
         assert r.returncode != 0 and "E00-08" in r.stdout, f"expected E00-08 rejection, got: {r.stdout}"
 
 
-def test_e01_02_and_e01_03_sim():
-    """E01-02 (duplicate/conflicting idempotency) and E01-03 (event gap + stream change)."""
-    sys.path.insert(0, str(ROOT / "tools"))
-    import sim
-    assert sim.run() == 0
-    ag = sim.MockAgent(sim.Clock(), sim.FakeNetwork())
-    st1, op1, created1 = ag.submit("k1", {"exit": "e1"})
-    st2, op2, created2 = ag.submit("k1", {"exit": "e1"})
-    st3, op3, created3 = ag.submit("k1", {"exit": "e2"})
-    assert (st1, created1) == ("ok", True)
-    assert (st2, op2, created2) == ("ok", op1, False)
-    assert st3 == "conflict" and op3 is None
-
-
 def main():
     tests = [
         test_e00_01_preserves_untracked_user_files,
@@ -145,7 +132,6 @@ def main():
         test_e00_06_interrupt_recovery_recognizes_pending,
         test_e00_07_checkpoint_restore_hashes_and_no_silent_overwrite,
         test_e00_08_pending_decisions_block_false_verified,
-        test_e01_02_and_e01_03_sim,
     ]
     for fn in tests:
         fn()

@@ -19,6 +19,10 @@ var errForeignRoutes = errors.New("our routing table holds routes of something e
 
 const lastMetric = 4278198272
 
+// insideMetric marks the routes to networks within this computer. A route of the
+// tunnel to the same network comes first.
+const insideMetric = 20
+
 var (
 	everything4 = netip.MustParsePrefix("0.0.0.0/0")
 	everything6 = netip.MustParsePrefix("::/0")
@@ -229,7 +233,7 @@ func setRoutes(link int, allowed []netip.Prefix, ipv6, peerRoutes bool) error {
 		return err
 	}
 	for _, r := range have {
-		if r.Protocol == ruleProtocol && !want[routeKey(r)] {
+		if r.Protocol == ruleProtocol && r.Priority != insideMetric && !want[routeKey(r)] {
 			if err := netlink.RouteDel(&r); err != nil && !errors.Is(err, unix.ESRCH) {
 				return err
 			}
@@ -237,6 +241,61 @@ func setRoutes(link int, allowed []netip.Prefix, ipv6, peerRoutes bool) error {
 	}
 	return nil
 }
+
+// setInside names the networks of containers and virtual machines together with
+// their link. The main table has them too, but there a more specific route from
+// a DHCP server would win and pull the traffic out.
+//
+// Only what differs is touched. Every change of a route wakes the observer, and
+// one that cannot be made must not keep it busy.
+func setInside(nets []insideNet, ipv6 bool) error {
+	have, err := tableRoutes()
+	if err != nil {
+		return err
+	}
+	live := map[string]bool{}
+	for _, r := range have {
+		if r.Protocol == ruleProtocol && r.Priority == insideMetric {
+			live[insideKey(r)] = true
+		}
+	}
+	want := map[string]bool{}
+	var failed error
+	for _, n := range nets {
+		for _, i := range n.routes {
+			if i.to.Addr().Is6() && !ipv6 {
+				continue
+			}
+			r := netlink.Route{Table: routeTable, Protocol: ruleProtocol, Dst: ipnet(i.to), LinkIndex: n.index, Family: famOf(i.to), Priority: insideMetric}
+			if i.to.Addr().Is4() {
+				r.Scope = netlink.SCOPE_LINK
+			}
+			if i.src.IsValid() {
+				r.Src = i.src.AsSlice()
+			}
+			k := insideKey(r)
+			want[k] = true
+			if live[k] {
+				continue
+			}
+			// A link can go away in the meantime. Its message leads here again, and
+			// the others must not wait for that.
+			if err := netlink.RouteReplace(&r); err != nil {
+				failed = errors.Join(failed, fmt.Errorf("route inside: %w", err))
+			}
+		}
+	}
+	for _, r := range have {
+		if r.Protocol == ruleProtocol && r.Priority == insideMetric && !want[insideKey(r)] {
+			if err := netlink.RouteDel(&r); err != nil && !errors.Is(err, unix.ESRCH) {
+				failed = errors.Join(failed, err)
+			}
+		}
+	}
+	return failed
+}
+
+func insideKey(r netlink.Route) string { return routeKey(r) + " " + r.Src.String() }
 
 func routeKey(r netlink.Route) string {
 	dst := ""
@@ -276,19 +335,38 @@ func removeRoutes() error {
 	return nil
 }
 
+// insideMark stands for all routes to networks within this computer. They come
+// and go with containers, long after a connection was recorded.
+var insideMark = "," + entryMarks([]string{"inside"})
+
 // routesNow describes our own routes, independent of the link number.
 func routesNow() (string, int, error) {
+	marks, inside, count, err := routesByKind()
+	if inside {
+		marks += insideMark
+	}
+	return marks, count, err
+}
+
+// routesByKind keeps the routes that the tunnel needs apart from the others.
+func routesByKind() (tunnel string, inside bool, count int, err error) {
 	rs, err := tableRoutes()
 	if err != nil {
-		return "", 0, err
+		return "", false, 0, err
 	}
 	var keys []string
 	for _, r := range rs {
-		if r.Protocol == ruleProtocol {
+		if r.Protocol != ruleProtocol {
+			continue
+		}
+		count++
+		if r.Priority == insideMetric {
+			inside = true
+		} else {
 			keys = append(keys, fmt.Sprint(r.Family, r.Dst, r.Type, r.Priority))
 		}
 	}
-	return entryMarks(keys), len(keys), nil
+	return entryMarks(keys), inside, count, nil
 }
 
 // uplink is the link that reaches the rest of the world without the tunnel.

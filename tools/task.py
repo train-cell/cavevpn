@@ -6,8 +6,9 @@ Usage: python3 tools/task.py <action> [args]
 Actions:
   doctor          Read-only check of toolchains, OS support, and isolated lab
   bootstrap       Reproducible workspace prep and locked asset verification
-  demo            Synthetic-only demo (no privileged IPC, no real traffic)
-  dev             Development mode against isolated lab store
+  demo            The finished app with made-up data: no service, no traffic, always marked as a demo
+  dev             The app with live reload and made-up data
+  bench           Measure the finished app in a browser
   test            Run Rust, Go, contract, registry and unit tests
   test-ui         Run UI, visual, accessibility and atlas tests
   test-contracts  Run schema, fixture, and cross-language contract checks
@@ -118,9 +119,9 @@ def cmd_doctor(_args):
         ("git", ["git", "--version"], "Install git (local inspection only)"),
         ("rustc", ["rustc", "--version"], "Install Rust toolchain"),
         ("cargo", ["cargo", "--version"], "Install Cargo"),
-        ("go", ["go", "version"], "Install Go 1.24+"),
+        ("go", ["go", "version"], "Install the Go version named in go.mod"),
         ("node", ["node", "--version"], "Install Node.js 22+"),
-        ("pnpm", ["pnpm", "--version"], "Install pnpm 10+"),
+        ("pnpm", ["pnpm", "--version"], "Run: corepack enable"),
         ("docker", ["docker", "version", "--format", "{{.Client.Version}}"], "Install Docker/OrbStack for isolated lab"),
     ]
     missing_req = 0
@@ -150,11 +151,14 @@ def cmd_doctor(_args):
                         capture_output=True, text=True)
     print(f"  [{'OK  ' if hg.returncode == 0 else 'FAIL'}] hostgrd : {(hg.stdout or hg.stderr).strip()}")
 
-    # Optional OS SDKs (honest reporting per E00-03)
-    xcode = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True)
-    print(f"  [INFO] apple-sdk: {xcode.stdout.strip() if xcode.returncode == 0 else 'missing'} (Xcode/Developer ID: absent, D-02 pending)")
-    print("  [INFO] win-x64  : runner missing (D-04 pending -> implemented_unverified)")
-    print("  [INFO] lin-x64  : host desktop runner missing (D-04 pending; Docker lab available)")
+    # What this computer cannot prove (E00-03). Shared code can be worked on anywhere.
+    here = f"{platform.system().lower()}-{platform.machine().lower()}".replace("aarch64", "arm64").replace("amd64", "x86_64")
+    for name, title in (("linux-x86_64", "Linux x86_64"), ("linux-arm64", "Linux arm64"), ("darwin-arm64", "macOS arm64"), ("windows-x86_64", "Windows x64")):
+        note = "this computer" if name == here else "not this computer: what is built for it here stays unverified"
+        print(f"  [INFO] {title:12s}: {note}")
+    if platform.system() == "Darwin":
+        xcode = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True)
+        print(f"  [INFO] Apple tools : {xcode.stdout.strip() if xcode.returncode == 0 else 'missing, run: xcode-select --install'}")
     return 0 if missing_req == 0 and hg.returncode == 0 else 1
 
 
@@ -434,6 +438,9 @@ def cmd_test(_args):
         ("go", ["go", "test", "./..."]),
         ("licences", [sys.executable, "tests/licences_test.py"]),
         ("features", [sys.executable, "tools/feature_matrix.py", "--check"]),
+        ("documents", [sys.executable, "tools/docs_check.py"]),
+        ("workflows", [sys.executable, "tools/ci_check.py"]),
+        ("workflow rules", [sys.executable, "tests/ci_check_test.py"]),
     ]
     if has_registry():
         steps.append(("registry", [sys.executable, "tools/validate_registry.py"]))
@@ -452,21 +459,29 @@ def cmd_test(_args):
     return rc
 
 
+DESKTOP = ["pnpm", "--filter", "@cavevpn/desktop"]
+
+
 def cmd_demo(_args):
-    print("================================================================")
-    print("  CAVE VPN · SIMULATION / DEMO MODE (NO REAL VPN, NO REAL IPC)  ")
-    print("================================================================")
-    sys.path.insert(0, str(ROOT / "tools"))
-    import sim
-    return sim.run()
+    """The same pages as the app, with a scripted service inside the page."""
+    built = run([*DESKTOP, "build:demo"], capture=True)
+    if built.returncode != 0:
+        print((built.stdout + built.stderr).strip()[-4000:])
+        return built.returncode
+    print("demo: made-up data only, nothing on this computer changes. Stop it with Ctrl+C.")
+    return run([*DESKTOP, "preview:demo", "--host", "127.0.0.1", "--open"]).returncode
 
 
 def cmd_dev(_args):
-    if (ROOT / "apps" / "desktop" / "package.json").exists():
-        env = dict(os.environ, CAVEVPN_DATA_DIR=str(ROOT / "tmp" / "dev-store"), CAVEVPN_MODE="dev-lab")
-        return run(["pnpm", "--filter", "@cavevpn/desktop", "dev"], env=env).returncode
-    print("dev: desktop app not yet scaffolded (scheduled in M3)")
-    return 1
+    return run([*DESKTOP, "dev:demo", "--host", "127.0.0.1"]).returncode
+
+
+def cmd_bench(_args):
+    built = run([*DESKTOP, "build:demo"], capture=True)
+    if built.returncode != 0:
+        print((built.stdout + built.stderr).strip()[-4000:])
+        return built.returncode
+    return run(["node", "bench/run.mjs", "build/demo"], cwd=ROOT / "apps" / "desktop").returncode
 
 
 def cmd_lab(action):
@@ -500,13 +515,16 @@ def cmd_package(args):
 def cmd_verify(_args):
     results = []
     checks = [
-        ("validate-registry", [sys.executable, "tools/validate_registry.py"], "exit 0, 88 tasks + 93 edges valid"),
+        ("features", [sys.executable, "tools/feature_matrix.py", "--check"], "every verified feature names a test that exists"),
+        ("documents", [sys.executable, "tools/docs_check.py"], "every link, path and command in the documents exists"),
+        ("workflows", [sys.executable, "tools/ci_check.py"], "a pull request of a stranger gains nothing"),
         ("contracts", [sys.executable, "tools/task.py", "test-contracts"], "exit 0, 0 drift, E01-01 + corrupted fixture fail"),
         ("rust-tests", ["cargo", "test", "--workspace"], "all Rust workspace tests pass"),
         ("go-tests", ["go", "test", "./..."], "all Go packages pass"),
         ("host-guard", [sys.executable, "tests/lab/host_guard.py"], "0 host collisions"),
     ]
-    if (ROOT / "tests" / "e00_e01_test.py").exists():
+    if has_registry():
+        checks.insert(0, ("validate-registry", [sys.executable, "tools/validate_registry.py"], "exit 0, 88 tasks + 93 edges valid"))
         checks.append(("e00-e01", [sys.executable, "tests/e00_e01_test.py"], "E00-01..08 & E01-01..06 pass"))
     if (ROOT / "tools" / "secret_scan.py").exists():
         checks.append(("secret-scan", [sys.executable, "tools/secret_scan.py"], "0 secrets, 0 personal paths"))
@@ -543,11 +561,12 @@ def cmd_verify(_args):
         })
         print(f"  [{'PASS' if ok else 'FAIL'}] {name:20s} ({dt}s) {summary_line[:120]}")
 
-    doc = json.loads((ROOT / ".project" / "tasks.json").read_text(encoding="utf-8"))
+    doc = json.loads((ROOT / ".project" / "tasks.json").read_text(encoding="utf-8")) if has_registry() else {"tasks": [], "edgeCases": []}
     tc = Counter(t["status"] for t in doc["tasks"])
     ec = Counter(e["status"] for e in doc["edgeCases"])
-    ckpts = sorted(d.name for d in CKPT.glob("cp-*") if d.is_dir())
-    rev = ckpts[-1] if ckpts else "none"
+    rev = run(["git", "rev-parse", "--short", "HEAD"], capture=True).stdout.strip() or "none"
+    if run(["git", "status", "--porcelain"], capture=True).stdout.strip():
+        rev += " with local changes"
     report = {
         "schemaVersion": 1,
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -568,8 +587,8 @@ def cmd_verify(_args):
         f"- Environment: `{report['environment']}`",
         f"- Revision: `{report['revision']}`",
         f"- Local checks: **{'PASS' if all_ok else 'FAIL'}**",
-        f"- Project complete (88/88 verified): **{'YES' if report['allTasksVerified'] else 'NO'}** (`{dict(tc)}`)",
-        f"- Edge cases (93 total): `{dict(ec)}`",
+        *([f"- Project complete (88/88 verified): **{'YES' if report['allTasksVerified'] else 'NO'}** (`{dict(tc)}`)",
+           f"- Edge cases (93 total): `{dict(ec)}`"] if has_registry() else []),
         "",
         "| Check | Exit | Duration | Observed |",
         "|---|---:|---:|---|",
@@ -599,6 +618,7 @@ def main():
         "test-contracts": cmd_test_contracts,
         "demo": cmd_demo,
         "dev": cmd_dev,
+        "bench": cmd_bench,
         "lab-up": lambda _a: cmd_lab("up"),
         "lab-test": lambda _a: cmd_lab("test"),
         "lab-down": lambda _a: cmd_lab("down"),
@@ -606,8 +626,11 @@ def main():
         "verify": cmd_verify,
     }
     fn = handlers.get(action)
+    if action in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
     if fn is None:
-        print(f"unknown action: {action}")
+        print(f"unknown action: {action}. Run without an action to see them all.")
         return 2
     return fn(args)
 

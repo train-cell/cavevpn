@@ -104,9 +104,9 @@ func signedRoot(t testing.TB, dir string) (file, anchor string) {
 type provider struct {
 	Provider
 	addr6  netip.Addr // the same server
-	pool   *x509.CertPool
 	ca     string
 	anchor string
+	conf   string
 	cmd    *exec.Cmd
 }
 
@@ -160,15 +160,14 @@ auth-zone:
   for-upstream: yes
   fallback-enabled: no
 `, addr, dir, file, addr6)
-	pool := x509.NewCertPool()
-	pool.AppendCertsFromPEM(cert)
 	if err := errors.Join(os.WriteFile(filepath.Join(dir, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}), 0o600),
 		os.WriteFile(filepath.Join(dir, "cert.pem"), cert, 0o644), os.WriteFile(ca, cert, 0o644),
 		os.WriteFile(filepath.Join(dir, "p.conf"), []byte(conf), 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	p := &provider{Provider: Provider{ID: addr.String(), Addrs: []netip.Addr{addr}, TLSName: "dns.provider.test"}, addr6: addr6, pool: pool, ca: ca, anchor: anchor}
-	p.start(t, filepath.Join(dir, "p.conf"))
+	p := &provider{Provider: Provider{ID: addr.String(), Addrs: []netip.Addr{addr}, TLSName: "dns.provider.test"}, addr6: addr6, ca: ca, anchor: anchor}
+	p.conf = filepath.Join(dir, "p.conf")
+	p.start(t, p.conf)
 	return p
 }
 
@@ -205,7 +204,7 @@ func service(t testing.TB, p *provider, change func(*Options)) *Service {
 		t.Fatal(err)
 	}
 	o := Options{Unbound: "/usr/sbin/unbound", RelayCommand: []string{filepath.Join(d, "agent"), "dns-relay"}, Account: a, Dir: filepath.Join(d, "run"),
-		CABundle: p.ca, roots: p.pool, anchors: []string{p.anchor}, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53}
+		CABundle: p.ca, anchors: []string{p.anchor}, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53}
 	if change != nil {
 		change(&o)
 	}
@@ -287,10 +286,10 @@ func TestReasonsAreToldApart(t *testing.T) {
 		want error
 	}{
 		{"certificate for another name", wrongName, nil, ErrUntrusted},
-		{"certificate nobody vouches for", good, func(o *Options) { o.CABundle, o.roots = wrongName.ca, wrongName.pool }, ErrUntrusted},
-		{"no list of certificate authorities", good, func(o *Options) { o.CABundle, o.roots = "", wrongName.pool }, ErrUntrusted},
+		{"certificate nobody vouches for", good, func(o *Options) { o.CABundle = wrongName.ca }, ErrUntrusted},
+		{"no list of certificate authorities", good, func(o *Options) { o.CABundle = "" }, ErrUntrusted},
 		{"signed with another key", good, func(o *Options) { o.anchors = []string{wrongName.anchor} }, ErrValidation},
-		{"nobody there", &provider{Provider: Provider{ID: "x", Addrs: addrs("10.81.0.250"), TLSName: "dns.provider.test"}, pool: good.pool, ca: good.ca, anchor: good.anchor}, nil, ErrUnreachable},
+		{"nobody there", &provider{Provider: Provider{ID: "x", Addrs: addrs("10.81.0.250"), TLSName: "dns.provider.test"}, ca: good.ca, anchor: good.anchor}, nil, ErrUnreachable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := service(t, tc.p, tc.opt)
@@ -518,6 +517,44 @@ func TestCheckIsNeverAnsweredFromTheCache(t *testing.T) {
 
 // Two providers never share a cache, and names keep resolving while one
 // replaces the other.
+func TestNamesComeBackRightAfterFalseSignatures(t *testing.T) {
+	p, other := startProvider(t, "dns.provider.test"), startProvider(t, "dns.provider.test")
+	s := service(t, p, nil)
+	ctx := short(t, 30*time.Second)
+	zone := func(conf string) (string, string) {
+		b, err := os.ReadFile(conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, _ := strings.Cut(string(b), "zonefile: ")
+		file, _, _ := strings.Cut(rest, "\n")
+		return string(b), file
+	}
+	text, right := zone(p.conf)
+	_, wrong := zone(other.conf)
+	forged := p.conf + ".forged"
+	if err := os.WriteFile(forged, []byte(strings.Replace(text, right, wrong, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.kill()
+	p.start(t, forged)
+	if err := s.Start(ctx, p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(ctx); !errors.Is(err, ErrValidation) {
+		t.Fatalf("false signatures: %v", err)
+	}
+	p.kill()
+	p.start(t, p.conf)
+	// Unbound alone would go on refusing for a minute.
+	if err := s.Check(ctx); err != nil {
+		t.Errorf("the true provider is back: %v", err)
+	}
+	if r := lookup(t, s, "www.site.lab", 1); !r.Authentic {
+		t.Errorf("got %+v", r)
+	}
+}
+
 func TestSwitchHasNoGapAndNoSharedCache(t *testing.T) {
 	a, b := startProvider(t, "dns.provider.test"), startProvider(t, "dns.provider.test")
 	pem1, _ := os.ReadFile(a.ca)
@@ -528,7 +565,6 @@ func TestSwitchHasNoGapAndNoSharedCache(t *testing.T) {
 	}
 	s := service(t, a, func(o *Options) {
 		o.CABundle, o.anchors = both, []string{a.anchor, b.anchor}
-		o.roots.AppendCertsFromPEM(pem2)
 	})
 	ctx := short(t, 30*time.Second)
 	if err := errors.Join(s.Start(ctx, a.Provider, false), s.Check(ctx)); err != nil {

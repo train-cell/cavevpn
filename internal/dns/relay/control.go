@@ -82,6 +82,9 @@ func Main(args []string, in io.Reader, out io.Writer) int {
 		return 3
 	}
 	debug.SetTraceback("none")
+	if len(args) > 0 && args[0] == lookRole {
+		return codeBase + int(look(args[1:]))
+	}
 	runtime.GOMAXPROCS(min(4, runtime.NumCPU()))
 	s := newServer()
 	for _, a := range args {

@@ -407,13 +407,13 @@ func (e *Engine) changeProvider(ch *change, old, n contracts.Preferences) *agent
 	t.resolver = *n.ResolverID
 	op := e.newOp("policy-apply")
 	ch.op = &op
-	ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: e.reconnect(op.OperationID, t, &hooks{failed: func() { e.keepPreference(old) }})}
+	ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: e.reconnect(op.OperationID, t, &hooks{failed: func() <-chan struct{} { return e.keepPreference(old) }})}
 	return nil
 }
 
 // keepPreference puts the DNS provider back after the new one did not work.
-func (e *Engine) keepPreference(old contracts.Preferences) {
-	e.amend("preferences.changed", func(m *model) (any, func(*storage.Tx)) {
+func (e *Engine) keepPreference(old contracts.Preferences) (stored <-chan struct{}) {
+	return e.amend("preferences.changed", func(m *model) (any, func(*storage.Tx)) {
 		m.prefs.ResolverID = old.ResolverID
 		p := m.prefs
 		return p, func(tx *storage.Tx) { tx.PutSetting("preferences", p) }
@@ -422,8 +422,10 @@ func (e *Engine) keepPreference(old contracts.Preferences) {
 
 // amend is a change the agent makes by itself: the way back from something that
 // did not work, or the end of something that was limited in time.
-func (e *Engine) amend(event string, f func(m *model) (data any, db func(*storage.Tx))) {
+func (e *Engine) amend(event string, f func(m *model) (data any, db func(*storage.Tx))) (stored <-chan struct{}) {
+	done := make(chan struct{})
 	e.bg(func() { // the coordinator must not wait for a request that waits for it
+		defer close(done)
 		e.writeMu.Lock()
 		defer e.writeMu.Unlock()
 		e.mu.Lock()
@@ -441,6 +443,7 @@ func (e *Engine) amend(event string, f func(m *model) (data any, db func(*storag
 			return nil
 		})
 	})
+	return done
 }
 
 func (e *Engine) resolverSetUpstream(c *call) (*change, *agentapi.Error) {

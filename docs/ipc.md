@@ -44,6 +44,8 @@ A subscriber sends the same command again with `"visible": false` when its windo
 
 If a sequence number is missing, or `streamId` changes, drop what you have and ask for a new snapshot. The agent keeps a bounded queue for each subscriber. It may merge `metrics.tick`. It never drops an event marked `terminal`: if a subscriber cannot keep up, the agent closes the connection instead.
 
+`networks.changed` says that the computer is on another network now, with the VPN on or off. Rules for the local network belong to one network, so read `service.status` again, and `networks.list` if you show it.
+
 ## Errors
 
 An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAction`. It never carries text from the operating system. The app translates the codes. [Reason codes](#reason-codes) lists all of them with a text in Greek and English.
@@ -357,6 +359,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `SIGNING_KEY_MISSING` | Αυτή η έκδοση δεν έχει κλειδί για ενημερώσεις, οπότε είναι κλειστές. | This build has no key for updates, so they are off. |
 | `CONSENT_REQUIRED` | Η αναζήτηση ενημερώσεων είναι κλειστή. Άνοιξέ την στις ρυθμίσεις. | Looking for updates is turned off. Turn it on in the settings. |
 | `NOT_MANAGED_HERE` | Αυτό το μέρος το ενημερώνει το σύστημα. Χρησιμοποίησε τον διαχειριστή πακέτων. | The system updates this part. Use its package manager. |
+| `VERSION_UNKNOWN` | Αυτή η υπηρεσία δεν ξέρει την έκδοσή της, οπότε δεν δέχεται ενημερώσεις. Εγκατάστησε μια κανονική έκδοση. | This service does not know its version, so it takes no updates. Install a released version. |
 | `SOURCE_UNREACHABLE` | Η πηγή των ενημερώσεων δεν απαντά. Δοκίμασε αργότερα. | The source of the updates does not answer. Try later. |
 | `SIGNATURE_INVALID` | Η ενημέρωση δεν είναι υπογεγραμμένη από το έργο. Δεν έγινε δεκτή. | The update is not signed by the project. It was refused. |
 | `MANIFEST_INVALID` | Η περιγραφή της ενημέρωσης δεν διαβάζεται. Δεν έγινε δεκτή. | The description of the update cannot be read. It was refused. |

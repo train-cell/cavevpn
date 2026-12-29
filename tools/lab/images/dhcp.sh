@@ -20,7 +20,7 @@ set -eu
   # Routes that are more specific than any tunnel. The default route has to be
   # repeated, because clients then ignore the ordinary router option.
   [ "$1" = hostile ] &&
-    echo "dhcp-option-force=tag:n10,option:classless-static-route,0.0.0.0/0,10.82.10.254,198.51.100.0/25,10.82.10.254,203.0.113.0/24,10.82.10.254"
+    echo "dhcp-option-force=tag:n10,option:classless-static-route,0.0.0.0/0,10.82.10.254,198.51.100.0/25,10.82.10.254,203.0.113.0/24,10.82.10.254,172.30.7.0/25,10.82.10.254"
   true
 } > /etc/dnsmasq.conf
 pkill -x dnsmasq || true

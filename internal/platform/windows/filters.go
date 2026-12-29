@@ -112,6 +112,9 @@ func renderFilters(g policy.Guard, link uint64, base uint64, now time.Time) []fi
 		}
 	}
 	for _, r := range g.Rules {
+		if r.Link == policy.LinkInside {
+			continue // no link is recognised as one here
+		}
 		if r.Link == policy.LinkLoopback || !r.Until.IsZero() && !now.Before(r.Until) || r.Link == policy.LinkTunnel && link == 0 {
 			continue
 		}

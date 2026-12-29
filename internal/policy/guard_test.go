@@ -3,6 +3,7 @@ package policy
 import (
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -410,5 +411,46 @@ func TestCoversFamily(t *testing.T) {
 	}
 	if CoversFamily(split, true) {
 		t.Error("2000::/3 is not all of IPv6")
+	}
+}
+
+// Containers are neither outside nor inside the tunnel. What goes to them never
+// leaves the computer, so no setting closes it, and none of it opens anything
+// else.
+func TestContainersOfThisComputer(t *testing.T) {
+	strict := fullPlan()
+	manual, held, blocked, filters, own := strict, strict, strict, strict, strict
+	manual.Strict, held.Hold, blocked.Tunnel = false, true, nil
+	filters.Tunnel, filters.Strict, filters.DNS.Servers = nil, false, []netip.Addr{a("127.0.0.1")}
+	own.DNS.Servers = []netip.Addr{a("127.0.0.1")}
+	for name, p := range map[string]platform.Plan{"manual": manual, "strict": strict, "held": held, "no tunnel": blocked, "filters": filters} {
+		g := BuildGuard(p, now)
+		for _, pk := range []Packet{
+			{Protocol: "tcp", Remote: a("172.17.0.2"), RemotePort: 5432},
+			{Protocol: "udp", Remote: a("172.17.0.2"), RemotePort: 53},                     // a resolver in a container
+			{Protocol: "udp", Remote: a("255.255.255.255"), LocalPort: 67, RemotePort: 68}, // addresses for virtual machines
+			{Protocol: "icmpv6", ICMPType: 134, Remote: a("ff02::1")},
+		} {
+			pk.Link = LinkInside
+			if ok, rule := g.Decide(pk, now); !ok {
+				t.Errorf("%s: %+v is stopped by %s", name, pk, rule)
+			}
+			// The same packet on a link that is not known to end here.
+			pk.Link = LinkOutside
+			if ok, rule := g.Decide(pk, now); ok && name != "filters" {
+				t.Errorf("%s: %+v leaves the computer because of %s", name, pk, rule)
+			}
+		}
+	}
+	if g := BuildGuard(strict, now); !slices.Equal(g.Names, strict.DNS.Servers) {
+		t.Errorf("containers are sent to %v for names", g.Names)
+	}
+	for name, p := range map[string]platform.Plan{"a resolver that answers this computer only": own, "no tunnel": blocked, "filters": filters} {
+		if g := BuildGuard(p, now); len(g.Names) != 0 {
+			t.Errorf("%s: containers are sent to %v for names", name, g.Names)
+		}
+	}
+	if boot := BootGuard(); len(boot.Names) != 0 {
+		t.Error("the stored guard names a server")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -216,8 +217,15 @@ func TestSwitchHasNoGap(t *testing.T) {
 			return nil
 		})
 		a.wantOp(a.op(a.ask("connection.switch", set{"exitId": x})), "error", "PROFILE_UNSUPPORTED")
-		if s := a.until("EXIT_ACTIVE"); *s.ActiveExitID != y || s.RequestedExitID != nil || len(w.os.flows()) != flow {
-			t.Errorf("the working connection was touched: %q", w.os.flows())
+		s := a.until("EXIT_ACTIVE")
+		if *s.ActiveExitID != y {
+			t.Errorf("active is %s", *s.ActiveExitID)
+		}
+		if s.RequestedExitID != nil {
+			t.Errorf("the refused exit is still asked for: %s", *s.RequestedExitID)
+		}
+		if got := w.os.flows(); len(got) != flow {
+			t.Errorf("the working connection was touched: %d changes, then %q", flow, got)
 		}
 	})
 }
@@ -266,6 +274,27 @@ func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 }
 
 // A tunnel that ends unexpectedly leaves traffic stopped, also in manual mode.
+// Between two attempts the agent waits longer and longer. A person who asks for
+// a check does not have to.
+func TestCheckDoesNotWaitForTheNextAttempt(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		a.until("BLOCKED TUNNEL_LOST")
+		n := w.os.count("Prepare")
+		for end := n + 4; w.os.count("Prepare") < end; {
+			_ = nap(20)
+		}
+		a.until("BLOCKED TUNNEL_LOST")
+		_ = nap(40)
+		w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+		a.ask("health.run", set{"checks": []string{"tunnel"}, "revealExitIp": false})
+		a.within(2*time.Second, "EXIT_ACTIVE")
+	})
+}
+
 func TestLostTunnel(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
@@ -585,6 +614,38 @@ func TestClosingTheWindowChangesNothing(t *testing.T) {
 
 // An exit is known by name and was never used. While the old tunnel is still
 // up, the name can be looked up through it.
+// A hostile network answers with an address of its own when the name of an exit
+// is looked up. Nobody there has the key of the exit, so no tunnel comes up.
+// Strict protection stays closed and says that the exit does not answer. A name
+// can be asked for again only after the person has disconnected.
+func TestForgedAddressOfAnExit(t *testing.T) {
+	in(t, func(w *world) {
+		w.start()
+		a := w.app(ann)
+		x := a.addExit("By name", "exit.example.org:51820")
+		a.addProfile("p1", set{"failureMode": "strict", "preferredExitId": x})
+		answer := func(ip string) {
+			w.mu.Lock()
+			w.lookup["exit.example.org"] = []netip.Addr{addr(ip)}
+			w.mu.Unlock()
+		}
+		answer("192.0.2.66")
+		w.os.set(func(o *fakeOS) { o.dead["192.0.2.66:51820"] = true })
+		a.ask("connection.connect", set{"profileId": "p1"})
+		a.until("BLOCKED TUNNEL_LOST") // after all attempts, not only the first one
+		if flow := w.os.flows(); slices.Contains(flow[1:], "open") || w.os.now() != "closed" {
+			t.Errorf("applications reached %q", flow)
+		}
+		answer("203.0.113.2")
+		a.op(a.ask("connection.disconnect", set{}))
+		a.ask("connection.connect", set{"profileId": "p1"})
+		a.until("EXIT_ACTIVE")
+		if w.os.now() != "tunnel "+berlin {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+	})
+}
+
 func TestSwitchToAnExitKnownByName(t *testing.T) {
 	for _, mode := range []string{"manual", "strict"} {
 		in(t, func(w *world) {
