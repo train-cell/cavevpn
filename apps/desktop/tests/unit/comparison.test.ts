@@ -337,6 +337,18 @@ describe("the comparison", () => {
     });
   });
 
+  it("says that traffic is stopped when nobody answers after the pause, and follows the service back", async () => {
+    const { app, demo } = await start("scene=EXIT_ACTIVE&speedserver=cloudflare&pauseend=away");
+    void compare(app);
+    await passUntil(over(app));
+    expect(steps(app)).toEqual(["done", "done", "done", "failed"]);
+    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "failed", error: { reasonCode: "TUNNEL_LOST" } } });
+    expect(app.agent.store.get().snapshot?.state).toBe("BLOCKED");
+    demo.answerAgain();
+    await passUntil(() => wayNow(app.agent.store.get())?.way === "tunnel");
+    expect(wayNow(app.agent.store.get())).toEqual(WAY);
+  });
+
   it("goes through a gateway and back, although no exit has a name there", async () => {
     const { app, demo } = await start("scene=HOME_ACTIVE&speedserver=cloudflare&gateway=active");
     const before = wayNow(app.agent.store.get());

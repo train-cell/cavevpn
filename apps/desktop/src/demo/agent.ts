@@ -48,6 +48,8 @@ export interface DemoOptions {
   speedPast: SpeedPast;
   /** How a speed test ends. */
   speedEnd: SpeedEnd;
+  /** Whether the exit answers when a pause ends, or only after `answerAgain`. */
+  pauseEnd: "back" | "away";
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
@@ -248,6 +250,11 @@ export class DemoAgent implements Bridge {
     this.network = networkId;
     this.emit("networks.changed", {});
   }
+  /** The exit that was away at the end of a pause is there again, and the service, which never stopped trying, connects. */
+  answerAgain(): void {
+    this.options.pauseEnd = "back";
+    if (this.snapshot.state === "BLOCKED") this.resume();
+  }
   emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
     const { streamId, sequence, revision, generation } = this.snapshot;
     const message = { schemaVersion: 1, streamId, sequence, revision, generation, operationId: null, ...more, event, data: this.named(structuredClone(data)) } as unknown as AgentEvent;
@@ -399,7 +406,22 @@ export class DemoAgent implements Bridge {
   private resume(): { operationId: string; operation: Operation } {
     const { requestedProfileId, activeProfileId, requestedExitId, activeExitId } = this.snapshot;
     this.snapshot = { ...this.snapshot, pausedUntil: null };
+    if (this.options.pauseEnd === "away") return this.closed(this.operation("resume"));
     return this.connect(requestedProfileId ?? activeProfileId ?? "prof-exit", requestedExitId ?? activeExitId, "connect");
+  }
+
+  /** Nobody answers after a pause. Traffic stops, and the service goes on trying. */
+  private closed(operation: Operation): { operationId: string; operation: Operation } {
+    const { generation } = operation;
+    const { requestedProfileId, requestedExitId } = this.snapshot;
+    this.push({ state: "CONNECTING", operation, generation, reasonCode: null });
+    this.play([
+      () => {
+        const over: Operation = { ...this.over(operation), stage: "failed", result: "error", reasonCode: "TUNNEL_LOST" };
+        this.push({ ...SCENES.lost(), activeProfileId: null, requestedProfileId, requestedExitId, operation: over, generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence });
+      },
+    ]);
+    return { operationId: operation.operationId, operation };
   }
 
   private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {

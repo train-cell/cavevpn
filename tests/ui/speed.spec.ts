@@ -537,6 +537,24 @@ test.describe("the comparison with and without the VPN", () => {
     await expect(comparison(cave)).toContainText("State now: External exit active");
   });
 
+  test("says that the Internet is cut when nobody answers after the pause", async ({ cave }) => {
+    await cave.open({ ...READY, pauseend: "away" }, "metrics");
+    await pressCompare(cave);
+    await button(cave, "Start the comparison").click();
+    const alert = comparison(cave).getByRole("alert");
+    await passUntil(cave, alert);
+    await expect(alert).toContainText("The VPN did not resume at once");
+    await expect(alert).toContainText("State now: Internet is cut for protection");
+    await expect(alert).not.toContainText("comes back by itself");
+    await expect(alert.getByRole("button")).toHaveText(["Connect again", "Close"]);
+    // The service goes on trying. When it succeeds, nothing is wrong any more.
+    await cave.page.evaluate(() => window.caveDemo!.agent.answerAgain());
+    await pass(cave, 5000, 400);
+    await expect(cave.status).toContainText("External exit active");
+    await expect(comparison(cave)).toContainText("The comparison is complete");
+    await expect(alert).toHaveCount(0);
+  });
+
   /** A comparison that stays in the pause, because the service refuses to end it. */
   const leftPaused = async (cave: Cave): Promise<Locator> => {
     await cave.open({ ...READY, fail: "connection.resume:BUSY" }, "metrics");

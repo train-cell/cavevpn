@@ -54,6 +54,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     speedServer: (query.get("speedserver") as DemoOptions["speedServer"] | null) ?? "none",
     speedPast: (query.get("speedpast") as DemoOptions["speedPast"] | null) ?? "none",
     speedEnd: (query.get("speedend") as DemoOptions["speedEnd"] | null) ?? "ok",
+    pauseEnd: query.get("pauseend") === "away" ? "away" : "back",
     look,
   };
 }
