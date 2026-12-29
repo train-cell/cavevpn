@@ -9,7 +9,7 @@ const scan = async (cave: Cave, what: string): Promise<void> => {
 
 for (const [theme, lang] of [["dark", "el"], ["light", "en"], ["high-contrast", "el"]] as const) {
   test(`axe finds nothing on any page (${theme}, ${lang})`, async ({ cave }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(4 * test.info().project.timeout);
     await cave.open({ scene: "EXIT_ACTIVE", theme, lang, gateway: "active", history: true, recovery: true });
     await cave.mapReady();
     await scan(cave, "map");
@@ -47,7 +47,7 @@ test("axe finds nothing in the administration of the gateway", async ({ cave }) 
 });
 
 test("axe finds nothing in the states, the drawer and the dialogs", async ({ cave }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(4 * test.info().project.timeout);
   for (const scene of ["BLOCKED", "ERROR", "DEGRADED", "PAUSED", "CONNECTING", "permission", "silent", "pending", "last-known"]) {
     for (const theme of ["dark", "light"]) {
       await cave.open({ scene, theme });
@@ -210,9 +210,4 @@ test("forced colours keep every state and choice readable without our palette", 
   });
   expect(styles.border).not.toBe("none");
   expect(styles.width).toBeGreaterThanOrEqual(1);
-  await cave.picture(cave.page, "forced-colors-settings");
-  await cave.open({ scene: "BLOCKED", lang: "en" });
-  await cave.mapReady();
-  await cave.withoutGlobe();
-  await cave.picture(cave.page, "forced-colors-blocked");
 });

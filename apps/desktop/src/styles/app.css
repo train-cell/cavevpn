@@ -525,7 +525,7 @@
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 200ms linear;
+  transition: opacity 100ms linear;
 }
 
 .map[data-ready] {
@@ -676,10 +676,17 @@
   pointer-events: none;
 }
 
+/* No scrolling here: it would cut off the menus, which open upwards and out of the panel. */
 .scene__dock > * {
   max-height: 100%;
-  overflow-y: auto;
   pointer-events: auto;
+}
+
+/* Lower than any window of the app. A panel without its top would be worse than a short menu. */
+@media (max-height: 420px) {
+  .scene__dock > * {
+    overflow-y: auto;
+  }
 }
 
 .panel {
@@ -865,6 +872,27 @@
 @media (max-width: 860px) {
   .scene__map {
     --dock: 239px;
+  }
+}
+
+/* On a medium window the names need the room more than the button does. */
+@container dock (max-width: 720px) and (min-width: 661px) {
+  .panel__main {
+    min-width: 128px;
+    padding-inline: 14px;
+  }
+
+  .panel__actions .cv-menu > .cv-button {
+    padding-inline: 10px;
+  }
+
+  .panel__pick,
+  .panel__place {
+    padding-inline: 10px;
+  }
+
+  .panel__pick {
+    margin-left: -10px;
   }
 }
 

@@ -3,7 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 import { AgentError, type AgentEvent, type Bridge, type Command, type LinkState, type RequestOf, type ResponseOf } from "@cavevpn/contracts";
 import { apiError, toApiError } from "./errors";
 
-const LINKS: readonly LinkState[] = ["connecting", "ready", "unreachable", "incompatible"];
+const LINKS: readonly LinkState[] = ["connecting", "ready", "unreachable", "incompatible", "denied"];
+
+/**
+ * The state alone, or together with the line that lets this account in.
+ * Anything unexpected means that nothing is confirmed. A command with a line
+ * break or another invisible character could run something that nobody saw.
+ */
+export function readLink(payload: unknown): [state: LinkState, command: string | null] {
+  const { state, command } = typeof payload === "object" && payload !== null ? (payload as { state?: unknown; command?: unknown }) : { state: payload, command: null };
+  const known = LINKS.find((link) => link === state) ?? "unreachable";
+  const visible = typeof command === "string" && command.trim() !== "" && command.length <= 1000 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command);
+  return [known, known === "denied" && visible ? command : null];
+}
 
 /** The agent answers within two seconds. A little more covers the shell. */
 const ANSWER_LIMIT = 6000;
@@ -48,10 +60,7 @@ export function createTauriBridge(): Bridge {
     call: <C extends Command>(command: C, payload: RequestOf<C>) => ask<ResponseOf<C>>("agent_call", { command, payload }),
     onEvent: (listener) => on<AgentEvent>("agent://event", listener),
     onLink: (listener) => {
-      const off = on<LinkState>("agent://link", (state) => {
-        // Anything unexpected means that nothing is confirmed.
-        listener(LINKS.includes(state) ? state : "unreachable");
-      });
+      const off = on<unknown>("agent://link", (payload) => listener(...readLink(payload)));
       if (!isTauri()) queueMicrotask(() => listener("unreachable"));
       return off;
     },

@@ -58,6 +58,7 @@ const T = texts({
   phishing: ["Phishing", "Phishing"],
   malware: ["Κακόβουλα", "Malware"],
   personal: ["Δικοί σου κανόνες", "Your rules"],
+  quiet: ["Μέσα στη σήραγγα, χωρίς απάντηση ακόμη", "Inside the tunnel, no answer yet"],
   offline: ["Δεν έχω στοιχεία από την υπηρεσία.", "There is no data from the service."],
 });
 
@@ -78,13 +79,14 @@ export function DetailsDrawer(): ReactElement | null {
   );
 }
 
-function Line({ label, tone, value, note }: { label: string; tone: StatusTone; value: string; note?: string | null }): ReactElement {
+function Line({ label, tone, value, note, why }: { label: string; tone: StatusTone; value: string; note?: string | null; why?: string | null }): ReactElement {
   return (
     <li className="proof">
       <StatusIcon tone={tone} size={18} />
       <div>
         <p className="proof__label">{label}</p>
         <p className="proof__value cv-num">{[value, note].filter(Boolean).join(" · ")}</p>
+        {why ? <p className="proof__value">{why}</p> : null}
       </div>
     </li>
   );
@@ -114,7 +116,12 @@ function Details(): ReactElement {
     const value = proof?.status ?? (name in snapshot.checks ? snapshot.checks[name as keyof Snapshot["checks"]] : "unknown");
     const old = value === "pass" && proof?.expiresAt ? Date.parse(proof.expiresAt) < now : false;
     const note = proof?.checkedAt ? `${formatClock(proof.checkedAt, lang)} · ${formatAge(proof.checkedAt, now, lang)}` : value === "unsupported" ? null : t("never");
-    return <Line key={name} label={t(name as keyof typeof T)} tone={old ? "warn" : value === "pass" && !PROTECTS.has(snapshot.state) ? "neutral" : TONE[value]} value={old ? t("expired") : proof?.reasonCode ? reasonText(proof.reasonCode, lang).title : t(value)} note={note} />;
+    const reason = proof?.reasonCode ? reasonText(proof.reasonCode, lang) : null;
+    const label = t(name as keyof typeof T);
+    if (old) return <Line key={name} label={label} tone="warn" value={t("expired")} note={note} />;
+    // It passed and still has something to say, so it is not green and both are shown.
+    if (value === "pass" && reason) return <Line key={name} label={label} tone="neutral" value={t(name === "egressV4" || name === "egressV6" ? "quiet" : "pass")} note={note} why={`${reason.title}. ${reason.next}`.trim()} />;
+    return <Line key={name} label={label} tone={value === "pass" && !PROTECTS.has(snapshot.state) ? "neutral" : TONE[value]} value={reason ? reason.title : t(value)} note={note} />;
   };
   return (
     <div className="stack">

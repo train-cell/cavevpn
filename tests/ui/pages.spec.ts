@@ -101,6 +101,59 @@ test.describe("changes with a preview", () => {
   });
 });
 
+test("the program that answers DNS is named, and what is wrong with it is said where it matters", async ({ cave }) => {
+  const says = { bundled: "Unbound 1.26.3, from Cave VPN", system: "Unbound 1.19.2, from the system", checking: "has not answered yet", broken: "Local filters cannot run", none: "Local filters need it" };
+  const warns = { bundled: null, system: null, checking: null, broken: "Unbound does not work", none: "The program Unbound is missing" };
+  for (const resolver of ["bundled", "system", "checking", "broken", "none"] as const) {
+    await cave.open({ lang: "en", resolver }, "devices");
+    await expect(cave.page.locator("main")).toContainText(says[resolver]);
+    await cave.open({ lang: "en", resolver }, "filters");
+    await expect(cave.page.getByRole("heading", { name: "Categories" })).toBeVisible();
+    const alert = cave.page.locator("main .cv-alert").filter({ hasText: "Unbound" });
+    if (warns[resolver]) await expect(alert).toContainText(warns[resolver]);
+    else await expect(alert).toHaveCount(0);
+  }
+  await cave.open({ lang: "en", resolver: "broken" }, "filters");
+  await cave.page.getByRole("button", { name: "Recovery steps" }).click();
+  await expect(cave.page).toHaveURL(/#\/recovery$/);
+});
+
+test.describe("a computer without strict protection", () => {
+  const mac = { lang: "en", platform: "macos-arm64" } as const;
+  const why = "macOS cannot close the network before it opens";
+
+  test("offers neither strict nor combined protection, and says why", async ({ cave }) => {
+    await cave.open(mac, "profiles");
+    await expect(cave.page.getByRole("radio", { name: "Combined protection" })).toBeDisabled();
+    await expect(cave.page.getByRole("radio", { name: "Block", exact: true })).toBeDisabled();
+    await expect(cave.page.locator("main")).toContainText(why);
+    await cave.open({ lang: "en" }, "profiles");
+    await expect(cave.page.getByRole("radio", { name: "Combined protection" })).toBeEnabled();
+    await expect(cave.page.getByRole("radio", { name: "Block", exact: true })).toBeEnabled();
+    await expect(cave.page.locator("main")).not.toContainText(why);
+  });
+
+  test("says it before connecting with a profile that came from elsewhere, and never weakens it", async ({ cave }) => {
+    await cave.open(mac);
+    await cave.panel.locator(".panel__pick").click();
+    await cave.page.getByRole("menuitem", { name: /Ταινία/ }).or(cave.page.getByRole("menuitemradio", { name: /Ταινία/ })).click();
+    await expect(cave.main).toBeDisabled();
+    await expect(cave.panel).toContainText("The profile asks for strict protection");
+    await expect(cave.panel).toContainText(why);
+    await cave.panel.getByRole("button", { name: "Open the profile" }).click();
+    // The same profile is open, it still asks for strict protection, and only the person can change that.
+    await expect(cave.page.getByLabel("Name", { exact: true })).toHaveValue("Ταινία");
+    await expect(cave.page.getByRole("radio", { name: "Block", exact: true })).toBeChecked();
+    await cave.page.getByLabel("Name", { exact: true }).fill("Movies");
+    await cave.page.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(cave.page.getByRole("radio", { name: "I decide" })).toBeFocused();
+    expect(await cave.commands()).toEqual([]);
+    await cave.page.getByRole("radio", { name: "I decide" }).check({ force: true });
+    await cave.page.getByRole("button", { name: "Check", exact: true }).click();
+    await expect.poll(() => cave.commands()).toContain("policy.preview");
+  });
+});
+
 test.describe("the gateway administrator", () => {
   test("signs in, and the password stays nowhere", async ({ cave }) => {
     await cave.open({ lang: "en", gateway: "active" }, "devices");

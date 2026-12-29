@@ -1,4 +1,5 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
+import { asksStrict, strictLacks } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
 import { ACTIVE_STATES, carryingExit, defaultExit, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
 import { waitsForPermission } from "./status";
@@ -34,12 +35,16 @@ export interface Panel {
   activeProfile: Profile | null;
   operation: Operation | null;
   mismatches: Mismatch[];
+  /** What this computer lacks for the profile. With such a profile nothing starts, and nothing weaker takes its place. */
+  lacks: readonly string[];
+  /** The profile in force keeps the Internet closed until its protection is back. */
+  strict: boolean;
   /** Pause is offered only when the profile itself allows traffic without the VPN. */
   canPause: boolean;
 }
 
 export interface PanelInput {
-  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles">;
+  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities">;
   /** What the person picked, by ID. */
   profile: Profile | null;
   exitId: string | null;
@@ -71,8 +76,13 @@ export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
     activeProfile,
     operation: runningOperation(agent),
     mismatches: profile && chosen ? mismatches(chosen, profile, now) : [],
+    // Before the service has said what it can do, it refuses by itself.
+    lacks: asksStrict(profile) ? (strictLacks(agent.capabilities.data) ?? []) : [],
+    strict: asksStrict(snapshot ? byId(agent.profiles.data, "profileId", snapshot.requestedProfileId ?? snapshot.activeProfileId) : null),
     canPause: snapshot !== null && ACTIVE_STATES.includes(snapshot.state) && activeProfile?.failureMode === "manual" && activeProfile.preset !== "combined",
   };
+
+  const fits = base.mismatches.length === 0 && base.lacks.length === 0;
 
   if (!snapshot) {
     return agent.link === "connecting" || agent.link === "ready"
@@ -80,16 +90,24 @@ export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
       : { ...base, kind: "offline", main: { action: "retry-link", enabled: true }, others: ["recovery"] };
   }
 
+  // After a restart the service first looks whether the block still holds. To
+  // cancel that would leave the Internet closed, so the way out is to disconnect.
+  const recovering: Panel = { ...base, kind: "moving", main: { action: "disconnect", enabled: true }, others: ["recovery"] };
+  if (snapshot.state === "RECOVERING" && base.operation?.type === "connect") return recovering;
+
   if (base.operation) {
     const stoppable = base.operation.type !== "disconnect" && base.operation.type !== "recovery-restore" && base.operation.stage !== "COMMITTING";
     return { ...base, kind: waitsForPermission(base.operation) ? "permission" : "moving", main: { action: stoppable ? "cancel" : "wait", enabled: stoppable } };
   }
 
   switch (snapshot.state) {
+    case "RECOVERING":
+      return recovering;
     case "CONNECTING":
     case "CHECKING":
+      // The service works on its own here, for example after standby. Nobody has to wait for it to be able to leave.
+      return { ...base, kind: "moving", main: { action: "disconnect", enabled: true } };
     case "DISCONNECTING":
-    case "RECOVERING":
       return { ...base, kind: "moving", main: { action: "wait", enabled: false } };
     case "BLOCKED":
       return { ...base, kind: "blocked", main: { action: "retry", enabled: Boolean(snapshot.requestedProfileId ?? snapshot.activeProfileId ?? profile) }, others: ["recovery", "disconnect"] };
@@ -103,9 +121,9 @@ export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
       const otherProfile = profile !== null && snapshot.activeProfileId !== null && profile.profileId !== snapshot.activeProfileId;
       const otherExit = chosen !== null && exitId !== null && chosen.exitId !== snapshot.activeExitId;
       const change: Panel = { ...base, kind: "change", canPause: false };
-      if (otherProfile && !tunnel) return { ...change, main: { action: "apply-profile", enabled: true }, others: ["clear-selection"] };
+      if (otherProfile && !tunnel) return { ...change, main: { action: "apply-profile", enabled: fits }, others: ["clear-selection"] };
       if (otherExit || (otherProfile && chosen)) {
-        return { ...change, main: { action: otherProfile ? "apply-profile" : "switch", enabled: base.mismatches.length === 0 }, others: ["clear-selection"] };
+        return { ...change, main: { action: otherProfile ? "apply-profile" : "switch", enabled: fits }, others: ["clear-selection"] };
       }
       if (otherProfile) return { ...change, main: { action: "choose-exit", enabled: true }, others: ["clear-selection"] };
       return { ...base, kind: "active", main: { action: "disconnect", enabled: true } };
@@ -123,5 +141,5 @@ export function panelOf({ agent, profile, exitId, now }: PanelInput): Panel {
   if (exits.length === 0) return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : ["enable-filters"] };
   if (!profile || !chosen) return { ...base, kind: "choose", main: { action: "choose-exit", enabled: true }, others };
   const unverified = profile.blockWithoutExitIp === true && chosen.exitIpStatus === "not-configured";
-  return { ...base, main: { action: unverified ? "connect-unverified" : "connect", enabled: base.mismatches.length === 0 }, others };
+  return { ...base, main: { action: unverified ? "connect-unverified" : "connect", enabled: fits }, others };
 }
