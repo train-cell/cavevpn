@@ -33,6 +33,8 @@ It is not a commercial VPN network, an anonymity network or a censorship-circumv
 | `apps/admin-web` | React | Gateway administration, on loopback only. |
 | `packages/contracts` | JSON Schema | Messages shared by every part. |
 
+What each feature does, where it was proven and where not yet is in the [feature matrix](docs/feature-matrix.md) ([Ελληνικά](docs/el/feature-matrix.md)).
+
 See [the architecture record](docs/adr/0001-architecture.md) for trust boundaries and the threat model.
 
 ## Build and test

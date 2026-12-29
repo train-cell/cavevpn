@@ -433,6 +433,7 @@ def cmd_test(_args):
         ("rust", ["cargo", "test", "--workspace", "--quiet"]),
         ("go", ["go", "test", "./..."]),
         ("licences", [sys.executable, "tests/licences_test.py"]),
+        ("features", [sys.executable, "tools/feature_matrix.py", "--check"]),
     ]
     if has_registry():
         steps.append(("registry", [sys.executable, "tools/validate_registry.py"]))
