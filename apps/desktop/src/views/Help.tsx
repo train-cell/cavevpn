@@ -1,10 +1,11 @@
-import { useDeferredValue, useState, type ReactElement, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import type { HelpTopic } from "@cavevpn/contracts";
 import { Button, EmptyState, TextField } from "@cavevpn/ui";
 import { normalizeName } from "@cavevpn/atlas";
-import { useApp, useLang, useText } from "../app";
+import { useApp, useLang, useText, useUi } from "../app";
 import { EXIT_SERVER } from "../lib/commands";
+import { HOW_TO_ADD } from "../lib/topics";
 import { texts, type Texts } from "../lib/text";
 import { FailureOf, Group } from "./parts";
 import { RecoveryCommands } from "./RecoveryCommands";
@@ -48,9 +49,10 @@ const TOPICS: Texts[] = [
     c: ["«Το Internet έχει διακοπεί για προστασία» είναι επιβεβαιωμένος αποκλεισμός. «Δεν επιβεβαιώθηκε προστασία» σημαίνει ότι δεν ξέρουμε, άρα η κίνηση μπορεί να είναι εκτεθειμένη.", "“Internet is cut for protection” is a confirmed block. “Protection not confirmed” means that nobody knows, so traffic may be exposed."],
   },
   {
-    title: ["Πώς αποκτώ άλλη IP", "How to get another IP"],
-    a: ["Χρειάζεσαι έναν υπολογιστή σε άλλο δίκτυο: έναν server που νοικιάζεις, το σπίτι ενός φίλου ή μια σύνδεση WireGuard που ήδη έχεις. Ο χάρτης δείχνει όλες τις χώρες, αλλά έξοδος υπάρχει μόνο όπου έχεις προσθέσει εσύ.", "You need a computer on another network: a server you rent, a friend's home or a WireGuard connection you already have. The map shows every country, but there is an exit only where you have added one."],
-    b: ["Στον server τρέχει το cavectl. Ο οδηγός προσθήκης εξόδου σου δίνει την ακριβή εντολή.", "The server runs cavectl. The add exit guide gives you the exact command."],
+    title: [HOW_TO_ADD, "How do I add an exit"],
+    a: ["Για να βλέπουν οι ιστοσελίδες άλλη IP χρειάζεσαι μια έξοδο σε άλλο δίκτυο. Ο χάρτης δείχνει όλες τις χώρες, αλλά έξοδος υπάρχει μόνο όπου έχεις προσθέσει εσύ. Υπάρχουν δύο δρόμοι.", "For websites to see another IP you need an exit on another network. The map shows every country, but there is an exit only where you have added one. There are two ways."],
+    b: ["Δικός σου server: ένας υπολογιστής με Linux που νοικιάζεις ή που έχεις σε άλλο σπίτι. Εκεί τρέχει το cavectl, και η «Προσθήκη εξόδου» σου δίνει την ακριβή εντολή. Ο server μπορεί να έχει κόστος.", "A server of your own: a computer with Linux that you rent or that you have in another home. It runs cavectl, and “Add exit” gives you the exact command. The server may cost money."],
+    c: ["Υπάρχουσα σύνδεση WireGuard: αν σου έχει δώσει κάποιος ένα αρχείο .conf, διάλεξέ το στην «Προσθήκη εξόδου». Βλέπεις τι περιέχει πριν αποθηκευτεί, και δεν συνδέεται τίποτα μόνο του.", "A WireGuard connection you already have: if somebody gave you a .conf file, choose it in “Add exit”. You see what it holds before it is saved, and nothing connects by itself."],
   },
   {
     title: ["Ο δικός μου server δεν απαντά", "My own server does not answer"],
@@ -110,6 +112,16 @@ export default function Help(): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const [text, setText] = useState("");
+  const wanted = useUi((s) => s.topic);
+  const sentTo = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const topic = sentTo.current;
+    if (!topic) return;
+    app.ui.set({ topic: null });
+    topic.open = true;
+    topic.scrollIntoView({ block: "center" });
+    topic.querySelector("summary")?.focus();
+  }, [app, wanted]);
   const query = normalizeName(useDeferredValue(text));
   const at = lang === "el" ? 0 : 1;
   const found = TOPICS.filter((topic) => !query || query.split(" ").every((word) => Object.values(topic).some((both) => normalizeName(both.join(" ")).includes(word))));
@@ -135,7 +147,7 @@ export default function Help(): ReactElement {
               {found.map((topic) => {
                 const { title, ...rest } = topic;
                 return (
-                  <details key={title![1]} open={query !== "" && found.length <= 2}>
+                  <details key={title![1]} ref={wanted === title![0] ? sentTo : undefined} open={query !== "" && found.length <= 2}>
                     <summary>{title![at]}</summary>
                     <div>
                       {Object.values(rest).map((both) => (

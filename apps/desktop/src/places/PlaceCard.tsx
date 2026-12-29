@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { CircleHelp, Pencil, Plus, Trash2, X } from "lucide-react";
 import { formatCoordinates, placeName } from "@cavevpn/atlas";
 import { Badge, Button, IconButton } from "@cavevpn/ui";
 import { openDialog, useAgent, useApp, useLang, useText, useUi } from "../app";
@@ -7,6 +7,7 @@ import { geoIndex } from "../atlas/assets";
 import { clock } from "../lib/clock";
 import { formatAge, formatDate, formatMs } from "../lib/format";
 import { texts } from "../lib/text";
+import { HOW_TO_ADD } from "../lib/topics";
 import { neverAnswered } from "../state/connection";
 import { confirmHint, exitKind, healthText, placeKind } from "./exitText";
 
@@ -14,6 +15,7 @@ const T = texts({
   close: ["Κλείσιμο", "Close"],
   none: ["Δεν έχεις έξοδο εδώ. Χρειάζεται δεύτερο δίκτυο εξόδου, για παράδειγμα ένας δικός σου server.", "You have no exit here. You need a second network to exit from, for example a server of your own."],
   add: ["Προσθήκη εξόδου", "Add exit"],
+  how: [HOW_TO_ADD, "How do I add an exit"],
   here: ["{n} {n|έξοδος|έξοδοι} στη χώρα", "{n} {n|exit|exits} in this country"],
   edit: ["Επεξεργασία", "Edit"],
   remove: ["Αφαίρεση", "Remove"],
@@ -87,6 +89,9 @@ export function PlaceCard(): ReactElement | null {
               <div className="card-place__actions">
                 <Button icon={<Plus size={16} aria-hidden="true" />} onClick={() => openDialog(app, { kind: "exit-add", locationId: place.id })}>
                   {t("add")}
+                </Button>
+                <Button variant="quiet" icon={<CircleHelp size={16} aria-hidden="true" />} onClick={() => app.ui.set({ view: "help", topic: HOW_TO_ADD, places: false })}>
+                  {t("how")}
                 </Button>
               </div>
             </>
