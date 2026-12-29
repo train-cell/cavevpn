@@ -483,13 +483,16 @@ def baseline(m):
     m.plug_in()
     m.start_exit()
     m.listen()
-    until("the other computer over IPv6", lambda: m.seen_as(WEB6), 20, 0.5)  # a new address waits a moment
+    # Until macOS has asked whether somebody else has the new address, it may answer
+    # with another one, and the next connection can fail.
+    until("the new IPv6 address", lambda: "tentative" not in m.sh("ifconfig", NEAR).stdout, 20, 0.3)
+    until("the other computer over IPv6", lambda: m.seen_as(WEB6) == f"outside {OUTSIDE6}", 20, 0.5)
     m.usual = m.picture(keep="before")
     empty = [part for part in ("routes IPv4", "routes IPv6", "cards", "names", "network settings") if not m.usual.get(part)]
     check(not empty, f"the pictures of the system are empty, so comparing them proves nothing: {empty}")
     began = time.time()
     seen = {"IPv4": m.seen_as(EXIT), "IPv6": m.seen_as(WEB6)}
-    check(seen == {"IPv4": f"outside {OUTSIDE4}", "IPv6": f"outside {OUTSIDE6}"}, f"the other computer saw {seen}")
+    check(seen == {"IPv4": f"outside {OUTSIDE4}", "IPv6": f"outside {OUTSIDE6}"}, f"the other computer saw {seen}, and the counter {m.sent(began)}")
     check(m.address_of("github.com"), "names do not work on this machine even without a VPN")
     check(not m.address_of(m.new_name()), "the test name exists outside the tunnel, so it would prove nothing")
     t = m.traffic(2)
