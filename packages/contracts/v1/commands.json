@@ -3284,7 +3284,11 @@
             "managedByOther": false,
             "resolver": "stopped",
             "secretStore": "ready",
-            "storage": "ok"
+            "storage": "ok",
+            "resolverProgram": {
+              "origin": "bundled",
+              "version": "1.26.3"
+            }
           },
           "preferences": {
             "language": "system",
