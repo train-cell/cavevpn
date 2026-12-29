@@ -40,6 +40,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Local filters start in about half a second also where IPv6 leads nowhere.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 
+### Security
+- Windows: the setup copies the programs to the program folder of Windows and the service runs only from there. Before, a service with every right ran from the folder it was unpacked in, where any program of the person could exchange it.
+
 ### Removed
 - `cavevpn-linux-agent` and the old adapters, which ran `wg`, `ip`, `nft`, `pfctl` and a Windows helper as separate programs.
 - The Windows helper that reported a guard without adding a single filter.
