@@ -9,6 +9,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/sha256"
@@ -78,6 +79,10 @@ type Server struct {
 	Panel   fs.FS         // the admin panel, nil when it is not installed
 	Key     crypto.Signer // of the admin channel, for answers inside the tunnel
 	Log     *slog.Logger
+	// Patience is how long questions wait for the first answer of the network
+	// helper, counted from the first question. Without a helper only the first
+	// ones are slow. Zero means five seconds.
+	Patience time.Duration
 
 	running chan struct{}
 	closing chan struct{}
@@ -106,13 +111,8 @@ func (s *Server) Prepare() {
 	}
 }
 
-// firstWait is how long questions wait for the first answer of the network
-// helper, counted from the first question. Without a helper only the first ones
-// are slow. While somebody waits, the helper is tried every retryWait.
-const (
-	firstWait = 5 * time.Second
-	retryWait = 250 * time.Millisecond
-)
+// While a question waits for the helper, it is tried this often.
+const retryWait = 250 * time.Millisecond
 
 // errNoPolicy is what a question gets after that. Asking again helps.
 var errNoPolicy = refuse("AGENT_UNREACHABLE", "helper")
@@ -133,7 +133,7 @@ func (s *Server) await(ctx context.Context) bool {
 		return false // the policy was there, so something else is wrong
 	default:
 	}
-	s.waitOn.Do(func() { s.patient = time.Now().Add(firstWait) })
+	s.waitOn.Do(func() { s.patient = time.Now().Add(cmp.Or(s.Patience, 5*time.Second)) })
 	for time.Now().Before(s.patient) {
 		select {
 		case s.asked <- struct{}{}:

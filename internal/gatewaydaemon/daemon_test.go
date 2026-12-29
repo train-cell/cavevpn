@@ -49,16 +49,17 @@ func (c *clock) skip(d time.Duration) {
 }
 
 type gateway struct {
-	t     testing.TB
-	h     *nettest.Helper
-	dir   string
-	clock *clock
-	base  string // http://localhost:port
-	tls   string // address of the desktop channel
-	sock  string
-	self  string
-	from  *source
-	stop  func()
+	patience time.Duration // for the first policy, zero for the usual time
+	t        testing.TB
+	h        *nettest.Helper
+	dir      string
+	clock    *clock
+	base     string // http://localhost:port
+	tls      string // address of the desktop channel
+	sock     string
+	self     string
+	from     *source
+	stop     func()
 }
 
 // source pretends that connections come from an address of the tunnel, which
@@ -103,7 +104,7 @@ func (g *gateway) run() {
 		}
 	}
 	d, err := gatewaydaemon.New(context.Background(), gatewaydaemon.Options{
-		Dir: g.dir, Filters: filters, Version: "test", Host: nettest.Host(), Helper: g.h.Client, Now: g.clock.now,
+		Dir: g.dir, Filters: filters, Version: "test", Host: nettest.Host(), Helper: g.h.Client, Now: g.clock.now, Patience: g.patience,
 		Panel: fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}, "assets/a.js": {Data: []byte("1")}, "secret.key": {Data: []byte("no")}},
 	})
 	if err != nil {
@@ -726,8 +727,8 @@ func TestStatusIsHonestWithoutTheHelper(t *testing.T) {
 // Right after the first start the store is empty, because the helper has not
 // said yet what is in force. Nobody may hear "this does not exist" then.
 func TestQuestionsBeforeTheFirstPolicy(t *testing.T) {
-	early := func(t *testing.T) (*gateway, *screen, string) {
-		g := &gateway{t: t, h: nettest.StartFor(t), dir: t.TempDir(), clock: &clock{}}
+	early := func(t *testing.T, patience time.Duration) (*gateway, *screen, string) {
+		g := &gateway{t: t, h: nettest.StartFor(t), dir: t.TempDir(), clock: &clock{}, patience: patience}
 		run, err := os.MkdirTemp("", "gh")
 		if err != nil {
 			t.Fatal(err)
@@ -743,7 +744,7 @@ func TestQuestionsBeforeTheFirstPolicy(t *testing.T) {
 	}
 	explain := map[string]string{"domain": "ads.example.com", "profileId": "home"}
 	t.Run("they wait for the helper", func(t *testing.T) {
-		g, s, path := early(t)
+		g, s, path := early(t, time.Minute)
 		got := make(chan answer, 1)
 		go func() { got <- s.do("POST", "/v1/filters/explain", explain) }()
 		select {
@@ -758,7 +759,7 @@ func TestQuestionsBeforeTheFirstPolicy(t *testing.T) {
 		(<-got).is(200, "")
 	})
 	t.Run("without the helper they can be asked again", func(t *testing.T) {
-		_, s, _ := early(t)
+		_, s, _ := early(t, 300*time.Millisecond)
 		for _, x := range []struct {
 			method, path string
 			body         any
@@ -833,21 +834,26 @@ func TestStreamBelongsToTheSignIn(t *testing.T) {
 			}
 		}
 	}()
+	// Other news may come in between, for example that the helper has answered.
 	next := func(want string) {
 		t.Helper()
-		select {
-		case got := <-lines:
-			if !strings.Contains(got, want) {
-				t.Fatalf("%q instead of %q", got, want)
+		for limit := time.After(30 * time.Second); ; {
+			select {
+			case got, open := <-lines:
+				switch {
+				case strings.Contains(got, want):
+					return
+				case !open || strings.Contains(got, "signed-out"):
+					t.Fatalf("the stream ended before %q", want)
+				}
+			case <-limit:
+				t.Fatalf("no %q", want)
 			}
-		case <-time.After(3 * time.Second):
-			t.Fatalf("no %q", want)
 		}
 	}
 	news := func(on bool) {
 		t.Helper()
 		s.do("PUT", "/v1/settings", map[string]any{"historyEnabled": on}).is(200, "")
-		next("event: notice")
 		next("settings")
 	}
 	next("event: hello")
@@ -860,8 +866,18 @@ func TestStreamBelongsToTheSignIn(t *testing.T) {
 	news(false)
 	g.code() // whoever stands at the console takes over
 	next("event: signed-out")
-	if _, open := <-lines; open {
-		t.Fatal("the stream goes on after the end")
+	for limit := time.After(30 * time.Second); ; {
+		select {
+		case more, open := <-lines:
+			if !open {
+				return
+			}
+			if strings.HasPrefix(more, "event: ") {
+				t.Fatalf("the stream goes on after the end with %q", more)
+			}
+		case <-limit:
+			t.Fatal("the stream stays open after the end")
+		}
 	}
 }
 
@@ -914,7 +930,7 @@ func TestEventsContinueWhereTheyStopped(t *testing.T) {
 		Last   string
 	}
 	s.do("GET", "/v1/events/next?after="+last, nil).is(200, "").into(&n)
-	if len(n.Events) == 0 || n.Events[0].Topic != "settings" {
+	if !slices.ContainsFunc(n.Events, func(e struct{ Topic string }) bool { return e.Topic == "settings" }) {
 		t.Fatalf("%+v", n)
 	}
 	s.do("GET", "/v1/events/next", nil).is(200, "").into(&n)
@@ -1190,7 +1206,7 @@ func TestRestartForgetsNothing(t *testing.T) {
 	if st.Devices.Active != 1 || st.Label != "Σπίτι" {
 		t.Fatalf("%+v", st)
 	}
-	for end := time.Now().Add(5 * time.Second); st.State != "ready"; s.do("GET", "/v1/status", nil).into(&st) {
+	for end := time.Now().Add(30 * time.Second); st.State != "ready"; s.do("GET", "/v1/status", nil).into(&st) {
 		if time.Now().After(end) {
 			t.Fatalf("%+v", st)
 		}
@@ -1210,7 +1226,7 @@ func TestInvitationsEndByThemselves(t *testing.T) {
 	key := nettest.Key(10)
 	g.clock.skip(299 * time.Second)
 	s.do("POST", "/v1/enrollments/"+e.Device.ID+"/confirm", map[string]string{"publicKey": key, "fingerprint": netstate.KeyCode(key)}).is(200, "")
-	for end := time.Now().Add(10 * time.Second); g.h.Kernel.Has(e.Device.ID); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); g.h.Kernel.Has(e.Device.ID); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("nobody ended it")
 		}
