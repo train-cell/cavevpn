@@ -49,4 +49,11 @@ for wanted, (old, new) in BAD.items():
     assert old in GOOD, wanted
     found = problems("bad", GOOD.replace(old, new, 1))
     assert any(wanted in p for p in found), (wanted, found)
+# A new file with browser tests must not be forgotten. The pictures belong to one
+# kind of computer, so they stay out.
+
+line = next(x for x in (ROOT / ".github/workflows/ci.yml").read_text().splitlines() if "@cavevpn/desktop exec playwright test" in x)
+for spec in (ROOT / "tests/ui").glob("*.spec.ts"):
+    name = spec.name.split(".")[0]
+    assert name == "visual" or f" {name}" in line, f"{spec.name} does not run in the workflow"
 print(f"ci_check_test ok ({len(BAD)} broken workflows refused)")
