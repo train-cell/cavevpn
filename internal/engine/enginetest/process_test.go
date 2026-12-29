@@ -108,11 +108,13 @@ func agentProcess(dir, die string) {
 		Download: func(context.Context, filters.Source, string, time.Time) (*filters.List, error) {
 			return nil, &filters.Error{Reason: filters.ReasonUnreachable}
 		},
-		Address: func(context.Context, string, bool) (netip.Addr, error) {
+		Address: func(context.Context, string, bool, []netip.Addr) (netip.Addr, error) {
 			return netip.Addr{}, errors.New("no answer")
 		},
-		Lookup: func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("no such host") },
-		Probe:  func(context.Context, netip.Addr) error { return nil },
+		Lookup: func(context.Context, string, []netip.Addr) ([]netip.Addr, error) {
+			return nil, errors.New("no such host")
+		},
+		Probe: func(context.Context, netip.Addr) error { return nil },
 	}
 	o.Boot = os.Getenv("CAVEVPN_TEST_BOOT")
 	if p := os.Getenv("CAVEVPN_TEST_UNBOUND"); p != "" {

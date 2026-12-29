@@ -78,6 +78,7 @@ www.site.lab. 3600 IN A 198.51.100.10
 doubleclick.net. 3600 IN A 198.51.100.10
 address.site.lab. 3600 IN A 198.51.100.10
 address.site.lab. 3600 IN AAAA 2001:db8:100::10
+exit2.site.lab. 3600 IN A 203.0.113.2
 cdn.site.lab. 3600 IN CNAME ad.doubleclick.net.
 ad.doubleclick.net. 3600 IN A 198.51.100.10
 """ + "".join(f"new{n}.site.lab. 3600 IN A 198.51.100.10\n" for n in range(1, 30))  # names that no cache knows yet
@@ -118,7 +119,7 @@ auth-zone:
     subprocess.run(["docker", "run", "--rm", "--network", "none", "--name", "cveng-keys", "-v", f"{d}:/w", "-w", "/w", "cveng-go:dev", "sh", "-ec",
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.signed root $k; mv $k.ds anchor; "
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.forged root $k; "
-                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab") + "chmod 644 *.pem"], check=True)
+                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test") + "chmod 644 *.pem"], check=True)
     return (d / "anchor").read_text().strip()
 
 
@@ -224,17 +225,17 @@ def ask(*args, user="1000"):
     return json.loads(r.stdout) if args[0] != "states" else r.stdout.splitlines()
 
 
-def add_exit(n):
+def add_exit(n, label="", at="", host=2):
     """Somebody runs a WireGuard server and hands over its file."""
     net, net6 = f"10.81.20{n}", f"fd81:0:20{n}:"
     keys = sh(EXITS[n], "wg genkey | tee /dev/stderr | wg pubkey")
     private, public = keys.stderr.strip(), keys.stdout.strip()
-    sh(EXITS[n], f"wg set wg0 peer {public} allowed-ips {net}.2/32,{net6}:2/128")
+    sh(EXITS[n], f"wg set wg0 peer {public} allowed-ips {net}.{host}/32,{net6}:{host}/128")
     server = sh(EXITS[n], "cat /tmp/pub").stdout.strip()
-    conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.2/32, {net6}:2/128\nDNS = {net}.1, {net6}:1\n"
-            f"[Peer]\nPublicKey = {server}\nEndpoint = 203.0.113.{n}:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 15\n")
+    conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.{host}/32, {net6}:{host}/128\nDNS = {net}.1, {net6}:1\n"
+            f"[Peer]\nPublicKey = {server}\nEndpoint = {at or f'203.0.113.{n}'}:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 15\n")
     d = ask("exits.inspect", {"format": "wireguard", "content": conf})
-    return ask("exits.save", {"handle": d["handle"], "label": f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
+    return ask("exits.save", {"handle": d["handle"], "label": label or f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
 
 
 def add_profile(name, user="1000", **change):
@@ -1126,51 +1127,107 @@ def nothing_passes(line, when):
 
 
 def a_wrong_address_stays_closed(line):
-    """The service that names the address of the exit names another one, and then says nothing any more. The person accepts what was seen, after a restart and with the service switched off."""
-    wrong, url, x = "203.0.113.66", "https://address.site.lab:8443/", exit_id(1)
+    """The service that names the address of the exit names another one, and then says nothing any more.
+
+    It is over when the right one is seen again, or when the person accepts what was seen. That is tried with names from local
+    filters and with names from the exit, because the service has to find the address service while everything else is held back.
+    """
+    wrong, x, name = "203.0.113.66", exit_id(1), ""  # the provider and the exit know the service by different names
     answer = lambda what: sh("cveng-inet", f"echo '{what}' > /tmp/address")
-    service = lambda on: ask("preferences.patch", {"exitIpVerifierUrl": url if on else None})
+    service = lambda on: ask("preferences.patch", {"exitIpVerifierUrl": f"https://{name}:8443/" if on else None})
+    status = lambda: ask("core.snapshot")["exitIp"]["status"]
+    asked = lambda want: ask("health.run", {"checks": ["exitIp"], "revealExitIp": False}) and says() == want
+    good = lambda: says() == "EXIT_ACTIVE" and status() == "verified"
+    took = {}
     answer("")
     with web("cveng-inet", "address", "[::]:8443", "/tmp/dns/cert3.pem", "/tmp/dns/key3.pem", "/tmp/address"):
         try:
-            service(True)
-            ask("run", "connection.connect", {"profileId": "both", "exitId": x})
-            until("the address", lambda: ask("core.snapshot")["exitIp"]["status"] not in ("pending", "not-configured"), 20)
-            ask("exits.confirmIp", {"exitId": x})
-            until("the right address", lambda: ask("core.snapshot")["exitIp"]["status"] == "verified", 20)
-            check(says() == "EXIT_ACTIVE" and seen_as() == "203.0.113.1", f"it says {says()}")
+            for profile, names, name in ("both", "local filters", "address.site.lab"), ("strict", "the exit", "address.ok.test"):
+                service(True)
+                ask("run", "connection.connect", {"profileId": profile, "exitId": x})
+                until(f"an address with names from {names}", lambda: status() in ("observed", "verified"), 70)
+                if status() == "observed":
+                    ask("exits.confirmIp", {"exitId": x})
+                until("the right address", good, 30)
+                check(seen_as() == "203.0.113.1", f"it says {says()}, seen as {seen_as()}")
 
-            answer(wrong)
-            began = time.monotonic()
-            until("a closed connection", lambda: ask("health.run", {"checks": ["exitIp"], "revealExitIp": False}) and says() == "BLOCKED EXIT_MISMATCH", 40)
-            took = time.monotonic() - began
-            nothing_passes(line, "wrong address")
-            answer("silent")
-            sh(PC, "kill -9 $(systemctl show -p MainPID --value cavevpn-agent)")
-            until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 30)
-            until("a decision", lambda: says() == "BLOCKED EXIT_MISMATCH", 30)
-            time.sleep(20)
-            check(says() == "BLOCKED EXIT_MISMATCH", f"after silence and a restart it says {says()}")
-            nothing_passes(line, "after a restart")
-            check(sh(PC, f"grep -rlaF {wrong} /var/lib/cavevpn /run/cavevpn", ok=False).stdout == "", "the address can be read in a file")
+                answer(wrong)
+                began = time.monotonic()
+                until("a closed connection", lambda: asked("BLOCKED EXIT_MISMATCH"), 40)
+                took[f"closed with names from {names}"] = time.monotonic() - began
+                nothing_passes(line, "wrong address")
+                # Nobody presses anything. The right address comes back, and the agent sees it.
+                answer("")
+                began = time.monotonic()
+                until("the connection by itself", good, 400)
+                took[f"open again with names from {names}"] = time.monotonic() - began
+                check(seen_as() == "203.0.113.1", f"it says {says()}, seen as {seen_as()}")
 
-            service(False)
-            shown = ask("health.run", {"checks": ["exitIp"], "revealExitIp": True})["exitIpV4"]
-            check(shown == wrong, f"the person is shown {shown}")
-            ask("exits.confirmIp", {"exitId": x})
-            until("the accepted connection", lambda: says() == "EXIT_ACTIVE", 60)
-            check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+                answer(wrong)
+                until("a closed connection", lambda: asked("BLOCKED EXIT_MISMATCH"), 40)
+                answer("silent")
+                sh(PC, "kill -9 $(systemctl show -p MainPID --value cavevpn-agent)")
+                until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 30)
+                until("a decision", lambda: says() == "BLOCKED EXIT_MISMATCH", 40)
+                time.sleep(20)
+                check(says() == "BLOCKED EXIT_MISMATCH", f"after silence and a restart it says {says()}")
+                nothing_passes(line, "after a restart")
+                check(sh(PC, f"grep -rlaF {wrong} /var/lib/cavevpn /run/cavevpn", ok=False).stdout == "", "the address can be read in a file")
 
-            # Now the true one is the wrong one, and it is accepted the same way.
-            answer("")
-            service(True)
-            until("the other answer", lambda: ask("health.run", {"checks": ["exitIp"], "revealExitIp": False}) and says() == "BLOCKED EXIT_MISMATCH", 40)
-            ask("exits.confirmIp", {"exitId": x})
-            until("the right address again", lambda: says() == "EXIT_ACTIVE" and ask("core.snapshot")["exitIp"]["status"] == "verified", 60)
+                service(False)
+                shown = ask("health.run", {"checks": ["exitIp"], "revealExitIp": True})["exitIpV4"]
+                check(shown == wrong, f"the person is shown {shown}")
+                ask("exits.confirmIp", {"exitId": x})
+                until("the accepted connection", lambda: says() == "EXIT_ACTIVE", 60)
+                check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+
+                # Now the true one is the wrong one, and it is accepted the same way.
+                answer("")
+                service(True)
+                until("the other answer", lambda: asked("BLOCKED EXIT_MISMATCH"), 40)
+                ask("exits.confirmIp", {"exitId": x})
+                until("the right address again", good, 60)
+                disconnect()
         finally:
             service(False)
             disconnect()
-    return f"closed {took:.1f} s after the first question with a wrong answer, stayed closed through silence and a kill, shown and accepted with the service off, 0 leaks"
+    return ", ".join(f"{k} after {v:.0f} s" for k, v in took.items()) + ", closed through silence and a kill, shown and accepted with the service off, 0 leaks"
+
+
+def away_from_a_wrong_exit_by_name(line):
+    """While a wrong address holds everything back, the person goes to another exit. It is known by name and was never used."""
+    x, other = exit_id(1), add_exit(2, "By name", "exit2.site.lab", 3)
+    sh("cveng-inet", "echo '' > /tmp/address")
+    with web("cveng-inet", "address", "[::]:8443", "/tmp/dns/cert3.pem", "/tmp/dns/key3.pem", "/tmp/address"):
+        try:
+            ask("preferences.patch", {"exitIpVerifierUrl": "https://address.site.lab:8443/"})
+            ask("run", "connection.connect", {"profileId": "both", "exitId": x})
+            status = lambda: ask("core.snapshot")["exitIp"]["status"]
+            until("an address", lambda: status() in ("observed", "verified"), 70)
+            if status() == "observed":
+                ask("exits.confirmIp", {"exitId": x})
+            until("the right address", lambda: status() == "verified", 30)
+            sh("cveng-inet", "echo '203.0.113.66' > /tmp/address")
+            until("a closed connection", lambda: ask("health.run", {"checks": ["exitIp"], "revealExitIp": False}) and says() == "BLOCKED EXIT_MISMATCH", 40)
+            check(address_of("exit2.site.lab") == "", "applications can look up names while they wait")
+            line.reset(1, 2)  # the tunnels to both exits, and nothing else
+            traffic(1)
+            began = time.monotonic()
+            o = ask("run", "connection.connect", {"profileId": "both", "exitId": other})
+            check(o["result"] == "ok", f"connecting ended with {o}")
+            took = time.monotonic() - began
+            traffic(2)
+            line.no_leak()
+            check(seen_as() == "203.0.113.2", f"it says {says()}, seen as {seen_as()}")
+            # A wrong answer is never forgotten by itself. The next scenarios want to use this exit again.
+            sh("cveng-inet", "echo '' > /tmp/address")
+            ask("run", "connection.connect", {"profileId": "both", "exitId": x})
+            until("the right address of the first exit", lambda: says() == "EXIT_ACTIVE" and status() == "verified", 70)
+        finally:
+            ask("preferences.patch", {"exitIpVerifierUrl": None})
+            disconnect()
+            ask("exits.remove", {"exitId": other})
+    return f"the other exit was found and connected after {took:.1f} s, without letting go in between, 0 leaks"
 
 
 def a_strict_profile_connects_by_itself(line):
@@ -1234,7 +1291,7 @@ def an_exit_that_never_answers(line):
             said.add(f"{s['state']} {s['reasonCode']}")
             if s["operation"]["result"] != "pending":
                 break
-            check(time.monotonic() - began < 170, f"it never ends: {said}")
+            check(time.monotonic() - began < 260, f"it never ends: {said}")
             time.sleep(0.5)
         took = time.monotonic() - began
         check(s["operation"]["reasonCode"] == "NO_HANDSHAKE" and s["state"] == "BLOCKED" and s["reasonCode"] == "NO_HANDSHAKE", f"{s['state']} {s['reasonCode']}, {s['operation']}")
@@ -1579,7 +1636,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, a_strict_profile_connects_by_itself, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():

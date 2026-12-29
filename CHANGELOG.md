@@ -108,6 +108,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 - With strict protection, a connection that was closed because of a wrong exit address stays closed until the right address is seen. Before, it was opened again when the address service stopped answering, after a restart, or when only the other address family was right.
 - A profile with strict protection that connects by itself closes everything before it tries, and stays closed with the reason when it cannot connect. It goes on as soon as the network is there. Before, it could end with an open network and nobody to see it, for example when the Wi-Fi came some minutes after signing in.
+- A connection that was closed because of a wrong exit address opens again by itself when the right one is seen. The service asks the name servers of the connection itself now. Before, it asked through the system, which had to wait together with the applications, so no answer came and it stayed closed until somebody acted.
+- An exit address that was wrong once and is accepted later counts as right at once.
+- While a wrong exit address holds everything back, you can go to another exit that is given by name. Before, its name could not be looked up until you disconnected.
 - A wrong exit address can be seen and accepted also after a restart, and while the address service is off or silent. Before, the app offered a way out that was refused.
 - With a full disk, a strict connection is still closed when the exit has a wrong address, and the next start no longer closes the network again after you disconnected. If that cannot be recorded, disconnecting says so.
 - An answer about the exit address that found no room on the disk is written as soon as there is some.

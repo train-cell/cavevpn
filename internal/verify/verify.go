@@ -4,6 +4,7 @@
 package verify
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -16,6 +17,10 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/train-cell/cavevpn/internal/dns"
 )
 
 // ErrUnreachable means there was no usable answer. It says nothing about the
@@ -28,9 +33,7 @@ const maxAnswer = 1024
 // system.
 type Client struct {
 	Roots *x509.CertPool
-	// Resolver finds the address of the service. nil uses the system, which
-	// asks through the tunnel once it is set up.
-	Resolver *net.Resolver
+	port  uint16 // of the name servers, for tests
 }
 
 // ValidURL accepts what a person may enter: HTTPS, a host, and nothing that
@@ -42,7 +45,12 @@ func ValidURL(s string) bool {
 
 // Address asks over one IP family. An answer over IPv4 proves nothing about
 // IPv6, so each family needs its own question.
-func (c Client) Address(ctx context.Context, address string, v4 bool) (netip.Addr, error) {
+//
+// names are the name servers of the connection. They are asked from here and not
+// through the system: while applications have to wait, so does the program that
+// looks up names for them, and then nobody could ever see the right address
+// again. Without any the system is asked.
+func (c Client) Address(ctx context.Context, address string, v4 bool, names []netip.Addr) (netip.Addr, error) {
 	if !ValidURL(address) {
 		return netip.Addr{}, ErrUnreachable
 	}
@@ -50,10 +58,9 @@ func (c Client) Address(ctx context.Context, address string, v4 bool) (netip.Add
 	if v4 {
 		network = "tcp4"
 	}
-	d := net.Dialer{Resolver: c.Resolver}
 	t := &http.Transport{
 		// No proxy: the question must take the same way as other traffic.
-		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return d.DialContext(ctx, network, addr) },
+		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return c.dial(ctx, network, addr, names) },
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: c.Roots},
 		TLSHandshakeTimeout: 5 * time.Second,
 		DisableKeepAlives:   true, // an old connection could still use the old way out
@@ -81,6 +88,33 @@ func (c Client) Address(ctx context.Context, address string, v4 bool) (netip.Add
 		return netip.Addr{}, ErrUnreachable
 	}
 	return parse(b, v4)
+}
+
+func (c Client) dial(ctx context.Context, network, addr string, names []netip.Addr) (net.Conn, error) {
+	var d net.Dialer
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := netip.ParseAddr(host); err == nil || len(names) == 0 {
+		return d.DialContext(ctx, network, addr)
+	}
+	kind := dnsmessage.TypeAAAA
+	if network == "tcp4" {
+		kind = dnsmessage.TypeA
+	}
+	servers := make([]netip.AddrPort, len(names))
+	for i, n := range names {
+		servers[i] = netip.AddrPortFrom(n, cmp.Or(c.port, 53))
+	}
+	err = ErrUnreachable
+	for _, a := range dns.Addresses(ctx, servers, host, kind) {
+		var conn net.Conn
+		if conn, err = d.DialContext(ctx, network, net.JoinHostPort(a.String(), port)); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, err
 }
 
 // parse reads {"ip": "…"} or a bare address. The family must be the one that
