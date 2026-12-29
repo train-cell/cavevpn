@@ -778,3 +778,81 @@ test.describe("a profile of the administrator", () => {
     await expect(cave.status).toContainText("External exit active");
   });
 });
+
+/** What is chosen and in force, read from the service and not from the page. */
+const inForce = (cave: import("../../apps/desktop/e2e/harness").Cave): Promise<unknown> =>
+  cave.page.evaluate(async () => {
+    const { agent } = window.caveDemo!;
+    const [snapshot, profiles, exits] = await Promise.all([agent.call("core.snapshot", {}), agent.call("profiles.list", {}), agent.call("exits.list", {})]);
+    return { state: snapshot.state, profile: snapshot.activeProfileId, exit: snapshot.activeExitId, checks: snapshot.checks, profiles, exits };
+  });
+
+test.describe("a video service that refuses VPN connections", () => {
+  test("changes nothing by itself, and the help says what the person can do", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" });
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Ταινία/ }).click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.status).toContainText("External exit active");
+    const before = await inForce(cave);
+    const sent = await cave.commands();
+
+    // The refusal is on the page of the service, which this app does not see. The person comes back for help.
+    await cave.page.evaluate(() => (window.location.hash = "#/help"));
+    await cave.page.getByLabel("Search help").fill("streaming");
+    const topic = cave.page.locator("details").filter({ hasText: "Movies and streaming services" });
+    await expect(topic).toContainText("A service may refuse VPN connections");
+    await expect(topic).toContainText("choose another exit of yours, or disconnect");
+    await expect(topic).toContainText("does not go around such limits");
+    await expect(topic.getByRole("button")).toHaveCount(0);
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await cave.page.getByRole("button", { name: /^Ταινία/ }).click();
+    await expect(cave.page.getByRole("main")).toContainText("If a service refuses VPN connections, nothing changes by itself");
+    for (let minute = 0; minute < 10; minute++) await cave.advance(60_000);
+    expect(await inForce(cave)).toEqual(before);
+    expect(await cave.commands()).toEqual(sent);
+
+    // Another exit is one press of the person, and the profile stays.
+    await cave.page.evaluate(() => (window.location.hash = "#/map"));
+    await cave.pick("Στοκχόλμη");
+    expect(await cave.commands()).toEqual(sent);
+    await cave.main.click();
+    await cave.advance(10_000);
+    expect(await inForce(cave)).toMatchObject({ state: "EXIT_ACTIVE", profile: "prof-movie", exit: "exit-sto" });
+  });
+});
+
+test.describe("casting to a TV", () => {
+  test("needs one rule for one device, and the way in to the rest of the network stays closed", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    const before = await inForce(cave);
+    await button(cave, "New rule").click();
+    const dialog = cave.page.getByRole("dialog");
+    const service = dialog.getByLabel("Service", { exact: true });
+    await expect(dialog).not.toContainText("the control of this TV");
+    await service.selectOption({ label: "Casting to a TV" });
+    await expect(service).toHaveAccessibleDescription("Opens only the control of this TV. It usually fetches the video itself, with the home IP and without the VPN of this computer.");
+    await expect(dialog.getByLabel("Duration")).toHaveValue("60");
+    await dialog.getByLabel("To", { exact: true }).fill("192.168.1.60");
+    await dialog.getByLabel("Reason").fill("TV");
+    await dialog.getByRole("button", { name: "Check" }).click();
+    await cave.page.getByRole("dialog").getByRole("button", { name: /Apply/ }).click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.preview", "policy.apply"]);
+    expect((await cave.sent())[0]!.payload).toMatchObject({ rule: { destination: "192.168.1.60", service: "cast", minutes: 60 } });
+    expect(await inForce(cave)).toEqual(before);
+  });
+
+  test("the help says what the VPN covers, and does not send anybody to the general permission", async ({ cave }) => {
+    for (const [lang, title, own, mirror, not, rule] of [
+      ["en", "TV, printer and casting", "The VPN of this computer does not cover it, and the service sees the home IP.", "With screen mirroring the video comes to this computer first, through its exit.", "Casting does not need “Access to the local network” of the profile", "add a rule in Firewall"],
+      ["el", "Τηλεόραση, εκτυπωτής και casting", "Το VPN αυτού του υπολογιστή δεν την καλύπτει και η υπηρεσία βλέπει την οικιακή IP.", "Με αντιγραφή οθόνης το βίντεο έρχεται πρώτα σε αυτόν τον υπολογιστή, από την έξοδό του.", "Το casting δεν χρειάζεται την «Πρόσβαση στο τοπικό δίκτυο» του προφίλ", "πρόσθεσε κανόνα στο Firewall"],
+    ] as const) {
+      await cave.open({ scene: "EXIT_ACTIVE", lang }, "help");
+      const topic = cave.page.locator("details").filter({ hasText: title });
+      await topic.locator("summary").click();
+      for (const text of [own, mirror, not, rule]) await expect(topic, lang).toContainText(text);
+      expect(await cave.commands()).toEqual([]);
+    }
+  });
+});

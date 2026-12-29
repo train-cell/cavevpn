@@ -48,6 +48,7 @@ const T = texts({
   againTitle: ["Προσθήκη κανόνα σε αυτό το δίκτυο", "Add the rule on this network"],
   againText: ["Ο παλιός κανόνας μένει στη λίστα χωρίς να ανοίγει τίποτα, μέχρι να τον αφαιρέσεις.", "The old rule stays in the list, where it opens nothing, until you remove it."],
   here: ["Ο κανόνας θα ισχύει μόνο στο δίκτυο που είσαι τώρα. Το Wi-Fi και το καλώδιο του ίδιου σπιτιού είναι δύο διαφορετικά δίκτυα.", "The rule will apply only on the network you are on now. Wi-Fi and cable in the same home are two different networks."],
+  castHint: ["Ανοίγει μόνο τον χειρισμό αυτής της τηλεόρασης. Το βίντεο το παίρνει συνήθως η ίδια, με την οικιακή IP και χωρίς το VPN αυτού του υπολογιστή.", "Opens only the control of this TV. It usually fetches the video itself, with the home IP and without the VPN of this computer."],
   opens: ["Ο κανόνας επιτρέπει σε αυτόν τον υπολογιστή μία υπηρεσία του τοπικού δικτύου. Για ό,τι δεν επιτρέπεις εδώ ισχύει το προφίλ.", "The rule lets this computer use one service on the local network. The profile decides about everything that you do not allow here."],
   always: ["Μέχρι να αφαιρεθεί", "Until removed"],
   until: ["Έως {when}", "Until {when}"],
@@ -286,7 +287,7 @@ function NewRule({ from, busy, failure, onCheck, onClose }: { from?: Rule; busy:
           {t("opens")} {t("here")} {from ? t("againText") : ""}
         </p>
         <TextField label={t("destination")} hint={t("destinationHint")} value={draft.destination} error={tried ? errors.destination : null} onChange={(e) => set({ destination: e.target.value })} />
-        <SelectField label={t("service")} value={draft.service} onChange={(e) => set({ service: e.target.value as RuleDraft["service"] })}>
+        <SelectField label={t("service")} hint={draft.service === "cast" ? t("castHint") : undefined} value={draft.service} onChange={(e) => set({ service: e.target.value as RuleDraft["service"] })}>
           {SERVICES.map((s) => (
             <option key={s} value={s}>
               {serviceText(s, lang)}
