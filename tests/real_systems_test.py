@@ -428,6 +428,7 @@ class PretendedMac(macos.Mac):
         self.exit_process, self.beside, self.taps, self.shut, self.shut_since = None, [], {}, [], 0
         self.anchor, self.asked, self.by_hand, self.states, self.next_port, self.named, self.hup = False, "", "", False, 50000, 193, False
         self.installed = self.loaded = self.on = self.guard = self.card_down = False
+        self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
 
@@ -437,6 +438,9 @@ class PretendedMac(macos.Mac):
     def ways(self):
         """macOS ends those of the others when our anchor appears, and the service those of the name service."""
         names = [["mDNSResponder", 61778, "17.248.245.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
+        if self.patient and self.broken in ("a program takes its time", "nobody says it", "doctor does not say it"):
+            self.patient -= self.live != 0  # it ends by itself some time after the service is there
+            names.append(["parsecd", 56032, "54.69.185.163.443"])
         return names + [["apple", p["port"], p["to"]] for p in self.beside if p["own"] and not self.anchor]
 
     def process(self, name):
@@ -570,6 +574,8 @@ class PretendedMac(macos.Mac):
             if cmd[1] == "recover":
                 self.on = self.guard = False
             if cmd[1] == "doctor":
+                if self.live and self.patient > 1 and self.broken == "a program takes its time":
+                    return 1, "The service is running. Cave VPN does not stop any traffic. Restart the computer once."
                 return (0, "The service is running. Cave VPN does not stop any traffic.") if self.live else (1, "It is not running. Cave VPN stops traffic")
             return 0, "Blocked"
         elif tool == "uninstall":
@@ -648,7 +654,9 @@ class PretendedMac(macos.Mac):
         if args[0] == "until" and args[1] != state:
             return 1, f"it never got there: {state}"
         return 0, json.dumps({"state": state, "reasonCode": reason, "checks": {"tunnel": "pass"}, "evidence": [], "problems": [], "handle": "h",
-                              "items": [{"name": "wireguard", "supported": True}, {"name": "strict-killswitch", "supported": False, "requirements": ["guard-before-network"]}]})
+                              "items": [{"name": "wireguard", "supported": True},
+                                        {"name": "firewall-guard", "supported": True, "reasonCode": macos.AROUND if self.patient and self.broken in ("a program takes its time", "doctor does not say it") else None},
+                                        {"name": "strict-killswitch", "supported": False, "requirements": ["guard-before-network"]}]})
 
 
 class Rehearsal(unittest.TestCase):
@@ -686,6 +694,22 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual((code, seen["uninstall"]["result"]), (1, "FAIL"))
         self.assertIn("our anchor is still there and not empty, rules: block drop out quick all", seen["uninstall"]["text"])
 
+    def test_a_program_keeps_its_way(self):
+        """The service cannot end the connection of another program. It has to say so until the program does."""
+        with mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(40))), None) or (_ for _ in ()).throw(common.Failed(what))):
+            code, seen = self.play("a program takes its time")
+        self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
+        self.assertRegex(seen["install"]["text"], r"5 ways around PF from before, 4 ended within 20 s: .*; parsecd kept theirs, and the service and doctor said so, and the last ended \d+ s after")
+
+    def test_without_an_installation_the_packets_are_counted_all_the_same(self):
+        code, seen = self.play("the name service keeps its ways")
+        self.assertEqual((code, seen["install"]["result"], seen["every_packet"]["result"], seen["uninstall"]["result"]), (1, "FAIL", "PASS", "PASS"))
+
+    def test_when_the_service_moved_on(self):
+        self.assertEqual(macos.moved_on([("CHECKING TUNNEL_LOST", 0.1)]), 0.1)
+        self.assertEqual(macos.moved_on([("EXIT_ACTIVE", 0.0), ("BLOCKED", 3.0)]), 3.0)
+        self.assertEqual(macos.moved_on([("EXIT_ACTIVE", 0.0)]), float("inf"))
+
     def test_a_failure_does_not_stop_the_rest(self):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""
         code, seen = self.play("dscacheutil")
@@ -699,7 +723,7 @@ class Rehearsal(unittest.TestCase):
         """What the phases find, and what they say when they could not find anything."""
         code, seen = self.play()
         self.assertIn("older programs still send {'en0': 1, 'feth77': 2} and new ones {'en0': 1, 'feth77': 2}; mDNSResponder had 1 ways of its own, and after a HUP 1 of them were left", seen["own_stack"]["text"])
-        self.assertRegex(seen["install"]["text"], r"4 ways around PF from before, all ended: \{'mDNSResponder': \[[\d.]+\], 'apple': \[.*\]\}; mDNSResponder was started again, and names work")
+        self.assertRegex(seen["install"]["text"], r"4 ways around PF from before, 4 ended within 20 s: \{'mDNSResponder': \[[\d.]+\], 'apple': \[.*\]\}; mDNSResponder was started again, and names work")
         self.assertIn('{"new programs, everything stopped": {}, "with a state from before": 4}; 5 times connected over older connections, and each time the exit died: [0, 0, 0, 0, 0] packets of anybody',
                       seen["older"]["text"])
         self.assertIn("5 deaths, 0 packets of anybody beside the tunnel", seen["exit_dies"]["text"])
@@ -707,6 +731,8 @@ class Rehearsal(unittest.TestCase):
         self.assertRegex(seen["every_packet"]["text"], r"^1\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
         for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
                                     ("the name service keeps its ways", "install", "these still go around PF after the installation: [['mDNSResponder', 61778"),
+                                    ("nobody says it", "install", "these go around PF, and the service does not say it: [['parsecd'"),
+                                    ("doctor does not say it", "install", "these go around PF, and doctor does not say it: [['parsecd'"),
                                     ("the anchor is not enough", "older", "LEAK, programs that started after the service"),
                                     ("a state lets nothing through", "older", "NOT PROVOKED: a state from before"),
                                     ("states stay", "older", "although no state is left"), ("the guard forgets the states", "older", "LEAK: "),

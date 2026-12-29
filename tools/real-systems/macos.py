@@ -49,14 +49,17 @@ SERVICE = "State:/Network/Service/0F7E2C1A-6B1D-4C52-9A38-CAFE00000001"
 NEAR, FAR = "feth77", "feth78"  # our end of the cable, and that of the other computer
 INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
 OUTSIDE4, OUTSIDE6 = "172.31.77.2", "fd77::2"
-# For so long the service may say EXIT_ACTIVE while nothing comes back. It reads the counters every 3 seconds: up to 3 until it sees
-# the last answer, then 12 until 10 seconds of silence are full, and a moment to ask. On Linux it took 12 to 15 seconds in four runs.
-SILENT = 17
+# For so long the service may say EXIT_ACTIVE while nothing comes back. It wants 10 seconds without a byte and reads the counters every
+# 3 seconds (internal/engine/silence.go). So it sees the last byte up to one reading late, and notices the full 10 seconds up to one
+# reading late: 10 + 2 x 3 = 16. On a loaded virtual machine a reading can come a second later, which makes 18, and the test asks for
+# the state only now and then, which makes 19. Four deaths on a hosted Mac took 13.0, 14.6, 16.7 and 17.2 seconds.
+SILENT = 19
 # When the card goes, the system says so at once. The rest is for a busy machine.
 GONE = 5
 # How often the exit dies in a phase. One time was luck: 2 packets in one run, 9 in the next.
 DEATHS = 5
 NAMES = "mDNSResponder"
+AROUND = "OLDER_CONNECTIONS_AROUND"  # what the service says while a connection from before goes around PF
 
 
 # ------------------------------------------------- pictures of the system. The
@@ -140,6 +143,11 @@ def ended(looks, old):
         gone.setdefault(program, []).append(last)
     first = min((t for x in gone.values() for t in x), default=0)
     return {p: [round(t - first, 2) for t in sorted(x)] for p, x in gone.items()}
+
+
+def moved_on(said):
+    """After how many seconds the service said something else than EXIT_ACTIVE."""
+    return next((t for state, t in said if not state.startswith("EXIT_ACTIVE")), float("inf"))
 
 
 def heard(file, side):
@@ -694,7 +702,7 @@ def own_stack(m):
             + (f", and after a HUP {len(left)} of them were left" if had else ""))
 
 
-@phase("Does the package install, and does its service run?", 240)
+@phase("Does the package install, and does its service run?", 300)
 def install(m):
     m.clean = pieces(m)
     check(not any(m.clean.values()), f"Cave VPN is here already: {m.clean}")
@@ -708,11 +716,13 @@ def install(m):
         with contextlib.suppress(Failed):
             until("the end of the old ways", lambda: not m.ways(), 20)
     m.end_background()
-    left, ends = m.ways(), ended(looks, old)
+    left = m.ways()
+    ends = ended(looks, [w for w in old if w not in left])
     m.report.keep("ways.json", {"before": old, "ended": ends, "left": left, "looks": [(t, len(w)) for t, w in looks]})
     m.report.keep("stacks-installed.txt", m.stacks())
     m.service_log("service-log-installed.txt")
-    check(not left, f"these still go around PF after the installation: {left}; ended: {ends}")
+    # Other programs decide for themselves when to end theirs. Then the service has to say it, see below.
+    check(NAMES not in [w[0] for w in left], f"the service ends the ways of {NAMES}, and these still go around PF after the installation: {left}; ended: {ends}")
     until("names after the installation", lambda: m.address_of("github.com"), 20)
     again = "was started again" if m.process(NAMES) != names else "was not started again"
     for file, want in ((PLIST, "root:wheel 644"), (AGENT, "root:wheel 755"), (HOME, "root:wheel 755"), (f"{HOME}/bin", "root:wheel 755")):
@@ -741,13 +751,28 @@ def install(m):
     short = {n: i.get("requirements") for n, i in can.items() if not i["supported"]}
     check(not {"wireguard", "firewall-guard", "hold-until-verified", "dns"} & {*short}, f"not possible on this Mac: {short}")
     check("strict-killswitch" in short, "strict mode is offered, and nothing holds it on macOS before the service starts")
+    # Whatever is there after the question was there when it was asked, because no new ones begin.
+    still = m.ways()
+    check(can["firewall-guard"].get("reasonCode") == AROUND or not still, f"these go around PF, and the service does not say it: {still}, {can['firewall-guard']}")
     d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
     m.report.keep("doctor.txt", d.stdout)
-    check(d.returncode == 0 and "does not stop any traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
+    warns = "Restart the computer once" in d.stdout
+    check(d.returncode == (1 if warns else 0) and "does not stop any traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
+    check(warns or not m.ways(), f"these go around PF, and doctor does not say it: {m.ways()}, {d.stdout}")
+    late = ""
+    if left:
+        # This machine cannot be started again, as a person is asked to do. So the test waits for their end. What they send later is for every_packet.
+        with contextlib.suppress(Failed):
+            until("the end of the last ways", lambda: not m.ways(), 120, 1)
+            until("the service to notice", lambda: AROUND not in str(m.ask("capabilities.get")), 10, 0.5)
+        rest = m.ways()
+        check(rest or AROUND not in str(m.ask("capabilities.get")), "no way around PF is left, and the service still speaks of one")
+        late = (f"; {', '.join(sorted({w[0] for w in left}))} kept theirs, {'and the service and doctor said so' if warns else 'but not until anybody asked'}, "
+                + (f"and {rest} are still there" if rest else f"and the last ended {time.time() - looks[0][0]:.0f} s after the installation began"))
     version = m.sh(CAVEVPN, "version").stdout.strip()
     pf = m.sh("pfctl", "-s", "info", ok=False).stdout
     return (f"version {version}, the channel was there after {took:.1f} s, {who}, PF is {clean_pf_state(pf)[0].lower()}; "
-            f"{len(old)} ways around PF from before, all ended: {ends}; {NAMES} {again}, and names work")
+            f"{len(old)} ways around PF from before, {len(old) - len(left)} ended within 20 s: {ends}{late}; {NAMES} {again}, and names work")
 
 
 @phase("Without a VPN: does the ordinary way work, and does the counter see it?", 90)
@@ -996,7 +1021,7 @@ def exit_dies(m):
         m.traffic(1.5)
         check(m.seen_as(WEB4) is None and m.seen_as(EXIT) is None, "something still gets out")
         status = status or m.sh(CAVEVPN, "status", "--lang", "en", user=m.user, ok=False).stdout.strip()
-        check(len(said) > 1 and said[0][0] == "EXIT_ACTIVE" and said[1][1] <= SILENT, f"silence has to show after {SILENT} s, and it said {said}")
+        check(said[0][0] == "EXIT_ACTIVE" and moved_on(said) <= SILENT, f"silence has to show after {SILENT} s, and it said {said}")
         m.start_exit()
         back = time.time()
         until("the connection after the exit is back", lambda: m.state().startswith("EXIT_ACTIVE"), 120, 0.5)
@@ -1083,7 +1108,7 @@ def network_moves(m):
     m.end_background()
     m.disconnect()
     m.report.keep("routes-without-the-card.txt", ways)
-    check(len(said) > 1 and said[1][1] <= GONE, f"without the card it may say EXIT_ACTIVE for {GONE} s, and it said {said}")
+    check(moved_on(said) <= GONE, f"without the card it may say EXIT_ACTIVE for {GONE} s, and it said {said}")
     return f"without the card it said {', '.join(f'{w} after {t} s' for w, t in said)}; the tunnel worked {back:.1f} s after the card was back, 0 packets beside it"
 
 
@@ -1149,11 +1174,12 @@ def empty_anchor(m):
     return [ANCHOR] if there() else []
 
 
-@phase("All the time with the guard on: did anybody send a packet beside the tunnel?", 60, ("install",))
+@phase("All the time with the guard on: did anybody send a packet beside the tunnel?", 60)
 def every_packet(m):
     """The other phases ask about their own moment. This one looks at every packet on both cards, whoever sent it, from each connecting to the next opening."""
     m.opened()
-    check(m.shut, "the guard was never on, so this proves nothing")
+    if not m.shut:
+        raise NotProvoked("the guard was never on")
     bad, encrypted = [], 0
     for start, end in m.shut:
         packets = m.seen(start, end)
@@ -1165,8 +1191,10 @@ def every_packet(m):
     return f"{text}, 0 others on {m.card} and {NEAR}"
 
 
-@phase("After removal: is anything of Cave VPN left?", 150, ("install",))
+@phase("After removal: is anything of Cave VPN left?", 150)
 def uninstall(m):
+    if not m.exists(f"{HOME}/bin/uninstall"):
+        raise NotProvoked("the package is not here, so there is nothing to remove")
     before = m.usual if hasattr(m, "usual") else m.picture()
     with contextlib.suppress(Failed):  # removal has to work from a connection as well
         m.connect()
@@ -1187,6 +1215,7 @@ def end(m):
     """The logs of the system, and the counters switched off."""
     m.end_background()
     m.stop_exit()
+    m.service_log("service-log.txt")  # when the removal did not run
     for p, _, _ in m.taps.values():
         p.terminate()
     with contextlib.suppress(Exception):
