@@ -11,6 +11,7 @@ would prove nothing.
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import pathlib
@@ -48,6 +49,14 @@ def note(text: str) -> None:
 def check(ok: object, text: str) -> None:
     if not ok:
         raise Failed(text)
+    note(text)
+
+
+def as_before(m: Machine, before: str, text: str, but=lambda s: s) -> None:
+    """What belongs to others is as it was. If not, the difference is shown."""
+    now = rules_of_others(m)
+    if but(now) != but(before):
+        raise Failed(f"{text}\n" + "\n".join(x for x in difflib.unified_diff(but(before).splitlines(), but(now).splitlines(), "before", "now", n=0, lineterm="")))
     note(text)
 
 
@@ -113,6 +122,60 @@ class Client:
         said = self.ask(name)
         found = re.findall(r"\sA\s+([\d.]+)\s*$", said, re.M)
         return found[0] if found else re.search(r"status: (\w+)", said + "status: SILENT").group(1)
+
+
+class Download:
+    """One connection that brings something every 20 ms. It is never opened
+    again, so it stands still for good once something has cut it."""
+
+    WATCH = """
+import os, time
+size = lambda: os.stat("/tmp/one").st_size
+last, since, longest = size(), time.monotonic(), 0
+while not os.path.exists("/tmp/one-end"):
+    time.sleep(0.02)
+    n, now = size(), time.monotonic()
+    if n != last:
+        longest, last, since = max(longest, now - since), n, now
+print(longest)
+"""
+
+    def __init__(self, m: Machine) -> None:
+        self.m = m
+        m.run(f"rm -f /tmp/one /tmp/one-end; systemd-run -q --unit=lab-flow-one sh -c 'exec curl -s -N http://{WEB4}/stream > /tmp/one'")
+        until(lambda: self.size() > 20_000, "a download runs")
+        self.watch = m.spawn("python3 -c '" + self.WATCH + "'")
+
+    def size(self) -> int:
+        return int(self.m.run("stat -c %s /tmp/one 2>/dev/null || echo 0"))
+
+    def goes_on(self, text: str) -> None:
+        """Waits for new data of the same connection, for as long as TCP itself
+        would try. How long the pause was is a number and no condition."""
+        try:
+            before = self.size()
+            until(lambda: self.size() > before + 20_000 or not self.m.ok("systemctl is-active -q lab-flow-one"), f"{text}: it stands still", 120)
+            if not self.m.ok("systemctl is-active -q lab-flow-one"):
+                raise Failed(f"{text}: somebody ended the connection")
+            self.m.run("touch /tmp/one-end")
+            note(f"{text}, longest pause {float(self.watch.communicate(timeout=30)[0]) * 1000:.0f} ms")
+        finally:
+            self.watch.kill()
+            self.m.run("systemctl stop lab-flow-one; systemctl reset-failed lab-flow-one; touch /tmp/one-end", check=False)
+
+
+class Restless:
+    """An address comes and goes all the time, as on a machine with containers.
+    The helper looks at everything after each change."""
+
+    def __init__(self, m: Machine) -> None:
+        self.m = m
+        m.run("systemd-run -q --unit=lab-restless sh -c 'while :; do ip addr add 10.83.99.9/32 dev lo; sleep 0.05; ip addr del 10.83.99.9/32 dev lo; sleep 0.05; done'; sleep 1")
+
+    def __enter__(self) -> None: ...
+
+    def __exit__(self, *_: object) -> None:
+        self.m.run("systemctl stop lab-restless; ip addr del 10.83.99.9/32 dev lo 2>/dev/null; true", check=False)
 
 
 def read_invite(text: str) -> dict:
@@ -219,7 +282,7 @@ def install_twice(w: World) -> None:
     check(fingerprint(gw) == first, "after a second setup and a second installation the active policy is byte for byte the same")
     # What the machine needs to forward is allowed to differ until uninstall.
     same = lambda s: re.sub(r"net\..*\n", "", s)
-    check(same(rules_of_others(gw)) == same(before), "a firewall table, a tunnel, rules and routes of somebody else are untouched")
+    as_before(gw, before, "a firewall table, a tunnel, rules and routes of somebody else are untouched", same)
     check(gw.run("ls /etc/nftables.conf /etc/sysctl.d /etc/systemd/network 2>/dev/null | sort", check=False) == files, "no system configuration file was added")
     w.before = before
     w.panel.p.kill()
@@ -385,7 +448,16 @@ def exit_server(w: World) -> None:
     note(f"without confirmation SSH was back {time.monotonic() - begin:.0f} s after the setup")
     stay.kill()
     until(lambda: not ex.ok("ip link show cavevpn0") and not ex.ok("systemctl is-active -q cavevpn-net-helper"), "everything is gone", 20)
-    check(rules_of_others(ex) == w.exit_before and not ex.ok("nft list table inet cavevpn"), "the server is back in its earlier state, sysctl included")
+    check(not ex.ok("nft list table inet cavevpn"), "its rules are gone too")
+    as_before(ex, w.exit_before, "the server is back in its earlier state, sysctl included")
+
+    # The owner repeats the command, and at that moment the machine goes back.
+    again = f"sudo cavectl exit init --device-key {k.public} --yes --expect-fingerprint {k.code()} --resolver-file /etc/lab/dns.json --out /tmp/again.json --confirm-within 60s"
+    said = w.ssh(EXIT4, f"{again} --ssh-port 2222 && sudo rm /tmp/again.json && sudo systemctl start --no-block cavevpn-setup-undo.service && sleep 0.1 && {again}", check=False)
+    waiting = json.loads(ex.run("cat /var/lib/cavevpn-setup/pending.json 2>/dev/null || echo '{}'"))
+    check(waiting.get("previous", "") is None and w.ssh(EXIT4, "echo in", check=False).strip().endswith("in"), f"a setup that meets the way back waits for it, and takes nothing over from the wrong one {'' if 'previous' in waiting else said[-300:]}".strip())
+    w.ssh(EXIT4, "sudo cavectl undo && sudo rm /tmp/again.json")
+    as_before(ex, w.exit_before, "and it can be undone as well")
     ex.run("rm -f /srv/owner/cavevpn-exit.json")
 
     # The real one, typed by a person.
@@ -426,7 +498,11 @@ def exit_confirmation_needs_a_new_connection(w: World) -> None:
     check("older than the change" in r, "a second session over the old connection is refused")
     r = w.ssh(EXIT4, "sudo cavectl exit confirm", check=False)
     check("Confirmed" in r, "a really new connection is accepted")
-    lab.admin.run("ssh -o ControlPath=/tmp/mux -O exit x 2>/dev/null; ip link set wg0 up; ip route replace default dev wg0; ip -6 route replace default dev wg0; true")
+    lab.admin.run("ssh -o ControlPath=/tmp/mux -O exit x 2>/dev/null; true")
+    # Connected anew: a link that was down has lost its IPv6 address.
+    f = w.exit_file
+    w.direct.connect(f["endpoint"], f["exitPublicKey"], f["deviceAddresses"], f["tunnelDns"], f["mtu"])
+    until(lambda: w.direct.sees() == EXIT4 and w.direct.sees(6) == EXIT6, "the computer is connected again, with both families")
     second = json.loads(ex.run("cat /tmp/second.json"))
     check(second["deviceAddresses"] == w.exit_file["deviceAddresses"] and second["exitPublicKey"] == w.exit_file["exitPublicKey"], "running init again keeps the key of the server and the place of the computer")
 
@@ -435,11 +511,14 @@ def exit_confirmation_needs_a_new_connection(w: World) -> None:
 def exit_restart(w: World) -> None:
     ex = w.lab.exit
     ex.run("rm -f /tmp/second.json")
+    download = Download(w.direct.m)
+    ex.write("/tmp/cavevpn.deb", w.deb)
+    ex.run("dpkg -i /tmp/cavevpn.deb", timeout=120)
+    download.goes_on("a download through the server went on while its package was installed again")
     ex.restart()
-    # The container system gives the server another network card, and the router
-    # in front of it believes in the old one for some seconds, above all with IPv6.
+    began = time.monotonic()
     until(lambda: w.direct.sees() == EXIT4 and w.direct.sees(6) == EXIT6, "the computer is connected again after a restart of the server, with both families", 60)
-    note("after a restart the server serves the same computer without help, with both families")
+    note(f"after a restart the server serves the same computer without help, with both families, {time.monotonic() - began:.0f} s after it was up")
 
 
 @test("P09-03 T03")
@@ -1579,30 +1658,33 @@ def package_life(w: World) -> None:
         phone.join(p, "Phone")
         check(phone.sees() == HOME4, f"version {old_version} is set up and a device is online")
         identity = p.ask("GET", "/v1/identity")["code"]
-        phone.m.run(f"rm -f /tmp/flow; systemd-run -q --unit=lab-flow-up sh -c 'curl -s -N http://{WEB4}/stream > /tmp/flow'; sleep 1")
-        watch = phone.m.spawn("a=0; g=0; m=0; i=0; while [ $i -lt 200 ]; do b=$(stat -c %s /tmp/flow); if [ $b = $a ]; then g=$((g+1)); [ $g -gt $m ] && m=$g; else g=0; fi; a=$b; i=$((i+1)); sleep 0.05; done; echo longest $m; pgrep -x curl >/dev/null && echo alive")
+        download = Download(phone.m)
         m.write("/tmp/new.deb", new)
         m.run("dpkg -i /tmp/new.deb", timeout=120)
         now = m.run("cavectl version").split()[-1]
         check(now != old_version and m.ok(f"dpkg --compare-versions '{now}' gt '{old_version}'"), f"upgraded from {old_version} to {now}")
-        said = watch.communicate(timeout=60)[0].decode()
-        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
-        check("alive" in said, f"the download that was running went on through the upgrade, longest pause {gap} ms")
+        download.goes_on("the download that was running went on through the upgrade")
+        # A packet has to come in the short moment in which the machine is built.
+        download = Download(phone.m)
+        for _ in range(10):
+            m.run("systemctl reset-failed cavevpn-net-helper cavevpn-netns-folder; systemctl restart cavevpn-net-helper")
+        download.goes_on("a download went on through ten starts of the helper in a row")
         p.p.kill()
         p = w.sign_in(m)
         check(p.ask("GET", "/v1/identity")["code"] == identity and [d["status"] for d in p.ask("GET", "/v1/devices")["devices"]] == ["active"] and phone.sees() == HOME4, "after the upgrade the identity, the device and the connection are the same")
         until(lambda: m.ok("cavectl doctor"), "healthy after the upgrade", 40)
-        check(same(rules_of_others(m)) == same(before), "things of others survived installation, setup and upgrade")
+        as_before(m, before, "things of others survived installation, setup and upgrade", same)
         p.p.kill()
         m.run("dpkg -r cavevpn-gateway", timeout=120)
-        check(phone.sees() == "-" and rules_of_others(m) == before, "after removing the package the tunnel is gone, and everything else is exactly as before the setup")
+        check(phone.sees() == "-", "after removing the package the tunnel is gone")
+        as_before(m, before, "everything else is exactly as before the setup")
         m.run("dpkg -i /tmp/new.deb && cavectl setup --yes --resolver-file /etc/lab/dns.json --lan-interface lan0", timeout=120)
         until(lambda: phone.sees() == HOME4, "the same device is online after installing and setting up again", 30)
         note("remove keeps the keys: after a new installation and setup the same device is online without joining again")
         m.run("dpkg --purge cavevpn-gateway", timeout=120)
         left = m.run(LEFT, check=False).strip()
         check(left == "", f"after purge nothing of the project is on the machine {left}")
-        check(rules_of_others(m) == before, "things of others survived removal and purge")
+        as_before(m, before, "things of others survived removal and purge")
         m.run("useradd --system --user-group --comment 'of somebody else' cavevpn-dns")
         account = "getent passwd cavevpn-dns; getent group cavevpn-dns; true"
         theirs = m.run(account)
@@ -1988,13 +2070,15 @@ def uninstall(w: World) -> None:
     check(w.direct.sees() == "-" and k.public not in ex.run("wg show cavevpn0 peers"), "a removed computer is offline at once")
     r = w.ssh(EXIT4, f"sudo cavectl exit add --device-key {k.public} --yes --expect-fingerprint {k.code()} --out again.json", check=False)
     check("never works again" in r, "its key is refused afterwards")
-    w.ssh(EXIT4, "sudo cavectl uninstall --yes")
-    check(rules_of_others(ex) == w.exit_before, "after uninstalling, the exit server is exactly as it was before, foreign rules and settings included")
+    with Restless(ex):
+        w.ssh(EXIT4, "sudo cavectl uninstall --yes")
+    as_before(ex, w.exit_before, "after uninstalling, the exit server is exactly as it was before, foreign rules and settings included")
     # The package stays until apt removes it, and with it the list of the accounts it made.
     left = ex.run("ls -d /etc/cavevpn /var/lib/cavevpn* 2>/dev/null | grep -v cavevpn-package; ip -br link | grep cavevpn; nft list tables | grep cavevpn; ip netns; ip rule | grep 177; systemctl list-units --all --no-legend 'cavevpn*' | grep -v slice; ls /etc/systemd/system/multi-user.target.wants | grep cavevpn; true", check=False).strip()
     check(left == "", "nothing of the project is left on it")
-    gw.run("cavectl uninstall --yes")
-    check(rules_of_others(gw) == w.before, "the gateway machine is as it was before too")
+    with Restless(gw):
+        gw.run("cavectl uninstall --yes")
+    as_before(gw, w.before, "the gateway machine is as it was before too")
     check(gw.run("ls -d /etc/cavevpn /var/lib/cavevpn* 2>/dev/null | grep -v cavevpn-package; ip -br link | grep cavevpn; ip netns; true", check=False).strip() == "", "nothing of the project is left on it either")
     check(gw.run("cavectl uninstall --yes; echo $?").strip().endswith("0"), "a second uninstall is no error")
     ex.run("rm /srv/owner/cavevpn-exit.json")  # the owner's own copy of the file for the app
