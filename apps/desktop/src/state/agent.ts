@@ -65,6 +65,8 @@ export interface AgentState extends Lists {
   answers: Readonly<Record<string, ModelAnswer>>;
   /** What the speed test that runs has said until now. */
   soFar: SoFar | null;
+  /** The speed tests that this window asked for, or that the service told this account alone. */
+  ownTests: readonly string[];
 }
 
 const empty = <T>(): Loadable<T> => ({ data: null, error: null, loading: false, at: null });
@@ -103,6 +105,8 @@ export interface Agent {
   /** Asks for a full snapshot again. Used by "try again" and after a gap. */
   resync(): Promise<boolean>;
   load(...names: ListName[]): Promise<void>;
+  /** Remembers a speed test as one of this account. */
+  ownTest(operationId: string): void;
   /** Puts an answer into a list without waiting for the next event. */
   patch<N extends ListName>(name: N, change: (data: NonNullable<Lists[N]["data"]>) => NonNullable<Lists[N]["data"]>): void;
 }
@@ -119,6 +123,7 @@ export function createAgent(bridge: Bridge): Agent {
     ticks: [],
     answers: {},
     soFar: null,
+    ownTests: [],
     exits: empty(),
     profiles: empty(),
     filters: empty(),
@@ -154,7 +159,11 @@ export function createAgent(bridge: Bridge): Agent {
     networks: async () => (await bridge.call("networks.list", {})).items,
     gateway: () => bridge.call("gateway.inspect", {}),
     recovery: () => bridge.call("recovery.inspect", {}),
-    speed: () => bridge.call("speed.results", {}),
+    speed: async () => {
+      const answer = await bridge.call("speed.results", {});
+      if (answer.running) ownTest(answer.running.operationId);
+      return answer;
+    },
   };
 
   // A late answer to an old question must not replace a newer one.
@@ -184,6 +193,10 @@ export function createAgent(bridge: Bridge): Agent {
       const others = Object.entries(s.operations).filter(([id]) => id !== operation.operationId);
       return { operations: Object.fromEntries([...others.slice(-KEEP_OPERATIONS + 1), [operation.operationId, operation]]) };
     });
+  }
+
+  function ownTest(operationId: string): void {
+    store.set((s) => (s.ownTests.includes(operationId) ? {} : { ownTests: [...s.ownTests.slice(-KEEP_OPERATIONS + 1), operationId] }));
   }
 
   function acceptSnapshot(next: Snapshot): void {
@@ -255,6 +268,7 @@ export function createAgent(bridge: Bridge): Agent {
         break;
       case "speed.changed": {
         const { running, result } = event.data;
+        if (running) ownTest(running.operationId);
         store.set((s) => ({ soFar: running && follow(s.soFar, running) }));
         // One alone would look like the only one, so it waits for the others when they were not read yet.
         const unread = store.get().speed.data === null;
@@ -319,6 +333,7 @@ export function createAgent(bridge: Bridge): Agent {
     load,
     patch,
     resync,
+    ownTest,
     start() {
       // Listeners first, so that nothing is missed between the two steps.
       const stops = [bridge.onEvent(onEvent), bridge.onLink(onLink)];

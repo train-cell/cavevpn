@@ -4,6 +4,7 @@ import { apiError } from "../../src/bridge/errors";
 import { readLink } from "../../src/bridge/tauri";
 import type { DemoClock } from "../../src/demo/clock";
 import { SCENES, demoExits, demoSnapshot } from "../../src/demo/data";
+import { newestTest } from "../../src/state/speed";
 import { resultOf } from "../../src/demo/speed";
 import { Actions } from "../../src/state/actions";
 import { createAgent, isConfirmed } from "../../src/state/agent";
@@ -104,6 +105,23 @@ describe("the picture of the agent", () => {
       expect(agent.store.get().speed.data?.results).toEqual([own, ...past]);
       await settle();
       expect(agent.store.get().speed.data?.results).toEqual([own]);
+    });
+    it("takes only what this account was told alone for a test of its own", async () => {
+      const agent = await started();
+      const work = (operationId: string) => ({ operationId, type: "speed-test", stage: "PREFLIGHT", generation: 1, startedAt: "2026-12-29T10:00:00Z", result: "pending" });
+      bridge.emit("operation.progress", work("op-9"));
+      expect(agent.store.get().operations["op-9"]).toBeDefined();
+      expect(newestTest(agent.store.get())).toBeNull();
+      bridge.emit("operation.progress", work("op-1"));
+      bridge.emit("speed.changed", { running, result: null });
+      expect(newestTest(agent.store.get())?.operationId).toBe("op-1");
+      // A window that opens in the middle of a test learns it from the answer.
+      bridge.answers["speed.results"] = () => ({ running: { ...running, operationId: "op-9" }, results: past });
+      const other = createAgent(bridge);
+      other.start();
+      await other.load("speed");
+      bridge.emit("operation.progress", work("op-9"));
+      expect(newestTest(other.store.get())?.operationId).toBe("op-9");
     });
     it("does not go on in the window when the service is gone", async () => {
       const agent = await started();

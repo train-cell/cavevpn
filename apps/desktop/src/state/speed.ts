@@ -114,9 +114,14 @@ export function shareOf(mbps: number | null): number {
   return (step - 1 + (mbps - from) / (to - from)) / (STOPS.length - 1);
 }
 
-export const newestTest = (operations: AgentState["operations"]): Operation | null =>
+/**
+ * The newest test of this account. Work of the service is told to everybody who
+ * may use it, so the type alone says nothing: a test of somebody else could not
+ * be cancelled here, and its end is not news for this person.
+ */
+export const newestTest = ({ operations, ownTests }: Pick<AgentState, "operations" | "ownTests">): Operation | null =>
   Object.values(operations)
-    .filter((o) => o.type === "speed-test")
+    .filter((o) => o.type === "speed-test" && ownTests.includes(o.operationId))
     .reduce<Operation | null>((newest, o) => (newest && Date.parse(newest.startedAt) > Date.parse(o.startedAt) ? newest : o), null);
 
 /** A test that runs now. A late answer about one that has ended does not bring it back. */
@@ -188,8 +193,8 @@ export function readServerUrl(text: string): { url: string } | { problem: Addres
 export const hostOf = (server: SpeedServer): string => new URL(server.url).host;
 
 /** What the newest test ended with, when that was not a result. */
-export function endedBadly(state: Pick<AgentState, "operations">, failure: ApiError | null): Pick<ApiError, "reasonCode" | "safeParams"> | null {
+export function endedBadly(state: Pick<AgentState, "operations" | "ownTests">, failure: ApiError | null): Pick<ApiError, "reasonCode" | "safeParams"> | null {
   if (failure) return failure;
-  const last = newestTest(state.operations);
+  const last = newestTest(state);
   return last?.result === "error" ? { reasonCode: (last.reasonCode ?? "INTERNAL") as ApiError["reasonCode"] } : null;
 }

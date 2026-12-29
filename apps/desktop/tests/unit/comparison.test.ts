@@ -8,7 +8,7 @@ import { createStore } from "../../src/lib/store";
 import { Actions } from "../../src/state/actions";
 import { createAgent } from "../../src/state/agent";
 import { compare, comparisonBlock, connectAgain, measure, resumeNow, stopComparison, stopTest } from "../../src/state/comparison";
-import { wayNow, type Way } from "../../src/state/speed";
+import { endedBadly, newestTest, wayNow, type Way } from "../../src/state/speed";
 import type { UiState } from "../../src/state/ui";
 import { freezeTime, settle } from "./helpers";
 
@@ -84,6 +84,17 @@ describe("one test", () => {
     (demo.speed as unknown as { test: { stop: () => void } }).test.stop();
     await pass(121_000);
     expect(await test).toMatchObject({ kind: "failed", error: { reasonCode: "TIMEOUT" } });
+  });
+});
+
+describe("a service that somebody else uses too", () => {
+  it("does not take the news of the other test for its own", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(2000, true, "cancelled");
+    await settle();
+    expect(newestTest(app.agent.store.get())).toBeNull();
+    await pass(3000);
+    expect([newestTest(app.agent.store.get()), endedBadly(app.agent.store.get(), null)]).toEqual([null, null]);
   });
 });
 

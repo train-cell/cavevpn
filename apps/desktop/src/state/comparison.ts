@@ -99,6 +99,7 @@ export async function measure(app: App): Promise<Outcome> {
   const answer = await app.actions.call(TEST, "speed.run", {});
   if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
   const { operation } = answer.value;
+  app.agent.ownTest(operation.operationId);
   // The answer may come before the first event. Then the operation is known from here.
   app.agent.store.set((s) => (s.operations[operation.operationId] ? {} : { operations: { ...s.operations, [operation.operationId]: operation } }));
   return finished(app, operation, TEST_MS);

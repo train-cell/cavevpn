@@ -103,6 +103,8 @@ export class DemoSpeed {
   private results: SpeedResult[];
   private test: { operation: Operation; way: Way; since: number; progress: SpeedProgress; stop: () => void } | null = null;
   private count = 0;
+  /** A test of another account. The service does one at a time. */
+  private stranger: Operation | null = null;
 
   constructor(
     private readonly host: Host,
@@ -119,11 +121,26 @@ export class DemoSpeed {
     this.results = [];
   }
 
+  /**
+   * Somebody else who uses this computer measures for a while. "told" says so to
+   * everybody, as a service did that sent the news of its work to every account.
+   */
+  someoneElse(ms: number, told = false, result: "ok" | "cancelled" = "ok"): void {
+    const operation = this.host.operation();
+    this.stranger = operation;
+    const tell = (one: Operation): void => void (told && this.host.emit("operation.progress", one, { operationId: one.operationId }));
+    tell(operation);
+    this.host.clock.after(ms, () => {
+      this.stranger = null;
+      tell(this.host.over(operation, result));
+    });
+  }
+
   run(): { operationId: string; operation: Operation } {
     if (!this.host.server()) throw refusal("SPEED_NO_SERVER");
     const why = this.host.why();
     if (why === "SPEED_NOT_NOW") throw refusal(why);
-    if (why || this.test) throw new AgentError(apiError("BUSY"));
+    if (why || this.test || this.stranger) throw new AgentError(apiError("BUSY"));
     if (this.end.how === "offline") throw refusal("NO_NETWORK");
     const operation = this.host.operation();
     const { operationId } = operation;

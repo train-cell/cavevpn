@@ -263,10 +263,10 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const lang = useLang();
   const names = useNames();
   const way = useAgent(wayNow);
-  const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s.operations)?.result === "pending" }));
+  const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s)?.result === "pending" }));
   const results = useAgent((s) => s.speed.data?.results ?? []);
   const paused = useAgent((s) => s.snapshot?.state === "PAUSED");
-  const cancelled = useAgent((s) => newestTest(s.operations)?.result === "cancelled");
+  const cancelled = useAgent((s) => newestTest(s)?.result === "cancelled");
   const comparison = useUi((s) => s.compare);
   const starting = usePending(TEST);
   const stopping = usePending(STOP_TEST);
@@ -284,7 +284,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
 
   const key = way ? wayKey(way) : null;
   const shown = busy || between ? null : (results.find((r) => wayKey(r) === key) ?? null);
-  const testId = useAgent((s) => newestTest(s.operations)?.operationId ?? "none");
+  const testId = useAgent((s) => newestTest(s)?.operationId ?? "none");
   const problem = !busy && !comparison && failed && closed !== testId ? failed : null;
   const reason = not && not !== "AGENT_UNREACHABLE" ? reasonText(not, lang) : null;
 
@@ -763,7 +763,7 @@ function Compare({ asking, ask }: { asking: boolean; ask: (open: boolean) => voi
   const t = useText(C);
   const comparison = useUi((s) => s.compare);
   const block = useAgent(comparisonBlock);
-  const testing = useAgent((s) => runningTest(s) !== null || newestTest(s.operations)?.result === "pending");
+  const testing = useAgent((s) => runningTest(s) !== null || newestTest(s)?.result === "pending");
   const starting = usePending(TEST);
   const running = comparison?.state === "running";
   const until = usePauseEnd();

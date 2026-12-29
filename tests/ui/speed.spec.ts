@@ -195,6 +195,24 @@ test.describe("a speed test", () => {
     await expect(alert).toHaveCount(0);
   });
 
+  test("of another account is not shown as one of this window", async ({ cave }) => {
+    await cave.open({ ...READY, speedpast: "both" }, "metrics");
+    await cave.page.evaluate(() => window.caveDemo!.agent.speed.someoneElse(9000, true, "cancelled"));
+    await cave.advance(1000);
+    await expect(main(cave)).toHaveText("Measure");
+    await expect(stage(cave)).toContainText("Will be measured");
+    await expect(cave.page.getByRole("progressbar")).toHaveCount(0);
+    await expect(frankfurt(cave)).toContainText("174.3 Mbps");
+    // The service does one test at a time, and says no more than that.
+    await main(cave).click();
+    await expect(stage(cave).getByRole("alert")).toContainText("Something else is in progress");
+    await pass(cave, 10_000);
+    await expect(stage(cave)).not.toContainText("cancelled");
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(frankfurt(cave)).toContainText("12:00");
+  });
+
   test("ends without a result when the connection changes under it", async ({ cave }) => {
     await cave.open({ ...READY }, "metrics");
     await main(cave).click();

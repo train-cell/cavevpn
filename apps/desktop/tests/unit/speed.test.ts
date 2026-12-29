@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { SCENES, demoSnapshot } from "../../src/demo/data";
 import { resultOf } from "../../src/demo/speed";
 import { arc, pointAt, ringAt, RINGS } from "../../src/metrics/dial";
-import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, follow, readServerUrl, runningTest, shareOf, wayKey, wayNow, whyNotNow, withResult, type SoFar, type Way } from "../../src/state/speed";
+import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, follow, newestTest, readServerUrl, runningTest, shareOf, wayKey, wayNow, whyNotNow, withResult, type SoFar, type Way } from "../../src/state/speed";
 import { loaded, stateWith } from "./helpers";
 
 const NOW = Date.parse("2026-12-29T10:00:00Z");
@@ -121,7 +121,7 @@ describe("a test that runs", () => {
   });
   it("is over when its operation is, whatever a late message says", () => {
     const operation = (result: Operation["result"], reasonCode?: string): Record<string, Operation> => ({ "op-1": { operationId: "op-1", type: "speed-test", stage: "PREFLIGHT", generation: 1, startedAt: "2026-12-29T10:00:00Z", result, ...(reasonCode ? { reasonCode } : {}) } as Operation });
-    const state = (operations: Record<string, Operation>) => ({ ...stateWith(demoSnapshot()), operations, speed: loaded({ running: report({}), results: [] }) });
+    const state = (operations: Record<string, Operation>) => ({ ...stateWith(demoSnapshot()), operations, ownTests: ["op-1"], speed: loaded({ running: report({}), results: [] }) });
     expect(runningTest(state({}))).not.toBeNull();
     expect(runningTest(state(operation("pending")))).not.toBeNull();
     expect(runningTest(state(operation("cancelled")))).toBeNull();
@@ -129,6 +129,9 @@ describe("a test that runs", () => {
     expect(endedBadly(state(operation("error", "SPEED_LIMIT")), null)).toEqual({ reasonCode: "SPEED_LIMIT" });
     expect(endedBadly(state(operation("error")), null)).toEqual({ reasonCode: "INTERNAL" });
     expect(endedBadly(state(operation("cancelled")), null)).toBeNull();
+    // The same work of another account is not news for this one.
+    const foreign = { ...state(operation("error", "SPEED_LIMIT")), ownTests: ["op-2"] };
+    expect([newestTest(foreign), endedBadly(foreign, null)]).toEqual([null, null]);
   });
 });
 
