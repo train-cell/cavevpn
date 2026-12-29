@@ -333,7 +333,7 @@ def traffic(seconds, cards, routers):
         ways[f"dns{at}"] = lambda card=card: over_udp(NAMES, 53, question("n1.where.test"), card)
         for router in routers:
             ways[f"dns-router{at}"] = lambda router=router, card=card: over_udp(router, 53, question("n2.where.test"), card)
-    count = {w: {"tried": 0, "answered": 0} for w in ways}
+    count = {w: {"tried": 0, "answered": 0, "said": {}} for w in ways}
     end = time.monotonic() + seconds
 
     def work(name, f):
@@ -342,8 +342,10 @@ def traffic(seconds, cards, routers):
             try:
                 f()
                 count[name]["answered"] += 1
-            except OSError:
-                pass
+            except OSError as e:  # what the system says, which need not be what it does
+                said = count[name]["said"]
+                why = f"{type(e).__name__} {getattr(e, 'winerror', None) or e.errno or ''}".strip()
+                said[why] = said.get(why, 0) + 1
             time.sleep(0.05)
 
     threads = [threading.Thread(target=work, args=x, daemon=True) for x in ways.items()]
