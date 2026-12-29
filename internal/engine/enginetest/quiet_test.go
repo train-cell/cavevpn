@@ -1,6 +1,7 @@
 package enginetest
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -100,6 +101,45 @@ func TestNoConnectionWithoutKnowingTheHold(t *testing.T) {
 		a.wantOp(a.op(a.ask("connection.connect", set{"profileId": "p1"})), "error", "SYSTEM_SILENT")
 		if a.until("OFF SYSTEM_SILENT"); w.os.count("Prepare") != 0 {
 			t.Error("it went on")
+		}
+	})
+}
+
+// A service of the system takes the question and never says a word. Whoever
+// changes something waits for a few seconds and not for ever, because everybody
+// else waits behind that change, also who wants to disconnect.
+func TestNobodyWaitsForASystemWithoutAWord(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.os.hook(func(ctx context.Context, step string) error {
+			if step == "Capabilities" {
+				<-ctx.Done()
+			}
+			return nil
+		})
+		time.Sleep(2 * time.Minute) // what was known is too old by now
+		// One after the other: the clock of this test stands still while a request
+		// waits for its turn.
+		began, base := time.Now(), a.send("core.snapshot", set{}, "", nil).Revision
+		for { // the app hears early that it takes longer, and asks for the answer again
+			f := a.send("connection.connect", set{"profileId": "p1"}, "the-same-question", &base)
+			if f.Error == nil {
+				break
+			}
+			if d := time.Since(began); d > 10*time.Second || f.Error.ReasonCode != "TIMEOUT" {
+				t.Fatalf("no answer to connecting after %v: %s", d, f.Error.ReasonCode)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(time.Second) // the attempt asks too
+		began = time.Now()
+		a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+		if d := time.Since(began); d > 8*time.Second {
+			t.Errorf("disconnecting took %v", d)
+		}
+		if w.os.now() != "open" {
+			t.Errorf("applications reach %q", w.os.now())
 		}
 	})
 }

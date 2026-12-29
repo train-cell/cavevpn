@@ -196,7 +196,8 @@ func (o *fakeOS) move(n platform.NetworkInfo) {
 	o.emit(platform.EventNetworkChanged)
 }
 
-func (o *fakeOS) Capabilities(context.Context) contracts.Capabilities {
+func (o *fakeOS) Capabilities(ctx context.Context) contracts.Capabilities {
+	_ = o.step(ctx, "Capabilities")
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	c := contracts.Capabilities{SchemaVersion: 1, Platform: "linux-x64", Items: []contracts.CapabilitiesItemsItem{}}
