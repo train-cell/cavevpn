@@ -33,7 +33,7 @@ case "${1:-}" in
     [ -f "$OUT/summary.md" ] || { echo "nothing was tested"; exit 0; }
     cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
     cat "$OUT/log.txt"
-    for f in "$OUT"/failed-*.txt "$OUT"/watchdog-fired.txt "$OUT"/guard.txt "$OUT"/datagrams.txt "$OUT"/dropped.json "$OUT"/closed.json "$OUT"/names.txt; do
+    for f in "$OUT"/failed-*.txt "$OUT"/watchdog-fired.txt "$OUT"/guard.txt "$OUT"/datagrams.txt "$OUT"/dropped.json "$OUT"/closed.json "$OUT"/no-list.txt "$OUT"/state-sample.txt "$OUT"/names.txt; do
       [ -f "$f" ] || continue
       echo "::group::${f##*/}"
       cat "$f"

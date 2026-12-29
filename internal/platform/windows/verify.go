@@ -19,7 +19,7 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 		return v, err
 	}
 	defer func() { a.keepChecks(v) }()
-	v.Block = a.checkBlock(p)
+	v.Block = a.checkBlock(ctx, p)
 	if p.Tunnel == nil {
 		none := finding("unsupported", reasonNotApplicable)
 		v.Tunnel, v.Route, v.EgressV4, v.EgressV6 = none, none, none, none
@@ -55,7 +55,7 @@ func (a *Adapter) keepChecks(v platform.Verification) {
 	a.checks = map[string]platform.Finding{"tunnel": v.Tunnel, "dns": v.DNS, "block": v.Block, "egressV4": v.EgressV4, "egressV6": v.EgressV6}
 }
 
-func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
+func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Finding {
 	g := policy.BuildGuard(p, time.Now())
 	if g.Empty() {
 		return finding("unsupported", reasonNotApplicable)
@@ -72,20 +72,31 @@ func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
 		return finding("pass", "")
 	}
 	// The filters can be listed and still not decide, so try it.
-	seen := false
-	for _, v6 := range []bool{false, true} {
-		up, err := a.sys.uplink(v6)
-		if err != nil {
-			continue
-		}
-		switch err := a.sys.probe(up.index, v6); {
-		case err == nil:
-			return finding("fail", reasonGuardIneffect)
-		case errors.Is(err, errBlocked):
-			seen = true
+	said := []error{errNoWay, errNoWay}
+	var wg sync.WaitGroup
+	for i, v6 := range []bool{false, true} {
+		if up, err := a.sys.uplink(v6); err == nil {
+			wg.Go(func() { said[i] = a.sys.probe(ctx, up.index, v6) })
 		}
 	}
-	if !seen {
+	wg.Wait()
+	var blocked, left, unclear bool
+	for _, err := range said {
+		switch {
+		case err == nil:
+			left = true
+		case errors.Is(err, errBlocked):
+			blocked = true
+		case !errors.Is(err, errNoWay):
+			unclear = true
+		}
+	}
+	switch {
+	case left:
+		return finding("fail", reasonGuardIneffect)
+	case unclear:
+		return finding("unknown", reasonNotConfirmed)
+	case !blocked:
 		return finding("unknown", reasonNotObserved)
 	}
 	return finding("pass", "")

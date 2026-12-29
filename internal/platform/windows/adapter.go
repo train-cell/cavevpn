@@ -38,6 +38,7 @@ const (
 	reasonGuardChanged   = "GUARD_CHANGED"
 	reasonGuardIneffect  = "GUARD_INEFFECTIVE"
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
+	reasonNotConfirmed   = "GUARD_NOT_CONFIRMED"
 	reasonNoAnswer       = "FAMILY_NOT_ANSWERED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
 )
@@ -61,7 +62,7 @@ var kinds = map[string]string{resGuard: "firewall", resBoot: "firewall", resLink
 var (
 	errForeignLink    = errors.New("a link with our name belongs to something else")
 	errForeignFilters = errors.New("another program uses our sublayer")
-	errBlocked        = errors.New("the firewall refused the packet")
+	errBlocked        = errors.New("our filters stopped the packets")
 )
 
 // uplink is the network card that reaches the Internet.
@@ -113,7 +114,7 @@ type host interface {
 	nets() []policy.LocalNet
 	routesTo(link uint64, to netip.Addr) bool
 	bypass(link uint64) []netip.Prefix
-	probe(card uint32, v6 bool) error // errBlocked when the firewall stopped it
+	probe(ctx context.Context, card uint32, v6 bool) error // what stops says
 	ask(ctx context.Context, server netip.Addr) bool
 	network(u uplink) (kind, name, router string, secured *bool)
 	battery() *bool
