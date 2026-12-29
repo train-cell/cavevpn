@@ -781,6 +781,134 @@ func TestEveryOrderOfEvents(t *testing.T) {
 	}
 }
 
+// The same while steps of the machine and the disk fail now and then. In no
+// moment may people hear "closed" while the device gets out. And when nothing
+// fails any more, two looks bring the path to where the last real answers say,
+// every open window shows it, and a restart finds it there.
+func TestEveryOrderOfFailures(t *testing.T) {
+	other := map[string]string{"ex-1": "ex-2", "ex-2": "ex-1"}
+	for number := range uint64(2) {
+		r := rand.New(rand.NewPCG(number, 7))
+		f := fullProtection(t)
+		f.silent()
+		f.later()
+		disk, w, k := f.files, f.window(), 0
+		wrong := map[string]*[2]bool{"ex-1": {}, "ex-2": {}}
+		var steps []string
+		wants := func(when, path, said string) {
+			t.Helper()
+			t.Fatalf("seed %d, %s: path %s, people hear %s, a window shows %s, it should be %s and %s, after\n%s", number, when, f.m.path("d1"), f.said(), w.shows(), path, said, strings.Join(steps[max(0, len(steps)-12):], "\n"))
+		}
+		honest := func(when string) {
+			t.Helper()
+			if f.said() == "closed" && f.m.path("d1") == open {
+				wants(when, shut, "closed")
+			}
+		}
+		inUse := func() string { p := f.view().Policy; return p.ProfileByID("away").ExitID }
+		settled := func(when string) {
+			t.Helper()
+			path, said := open, "open"
+			if x := wrong[inUse()]; x[0] || x[1] {
+				path, said = shut, "closed"
+			}
+			if f.m.path("d1") != path || f.said() != said || w.shows() != said {
+				wants(when, path, said)
+			}
+		}
+		restart := func() {
+			f.restart()
+			w = f.window()
+		}
+		for range 50 {
+			step := []string{"answer", "answer", "answer", "button", "button", "restart", "move", "move and back", "move and nobody confirms",
+				"build again", "fail", "fail", "full disk", "works again"}[r.IntN(14)]
+			f.silent()
+			switch step {
+			case "answer", "button":
+				x := inUse()
+				var a [2]netip.Addr
+				for i, both := range [][2]netip.Addr{{right4[x], other4}, {right6[x], other6}} {
+					if n := r.IntN(3); n < 2 {
+						a[i] = both[n]
+					}
+				}
+				asked := false // a broken machine asks nobody
+				f.says(a[0], a[1])
+				f.m.mu.Lock()
+				say := f.m.outside
+				f.m.outside = func() (ExitIP, error) { asked = true; return say() }
+				f.m.mu.Unlock()
+				if step == "answer" {
+					f.later()
+				} else {
+					_, _ = f.CheckAddress(bg, "away")
+				}
+				for i, other := range []netip.Addr{other4, other6} {
+					if asked && a[i].IsValid() {
+						wrong[x][i] = a[i] == other
+					}
+				}
+				step += fmt.Sprint(" ", x, " ", a, ", asked ", asked)
+			case "restart":
+				f.files = disk
+				f.checkAll(bg) // the disk works again, and one look has passed
+				restart()
+			case "build again":
+				_ = f.Repair(bg)
+			case "fail":
+				at := []string{"gate", "gate", "rules", "paths", "resolvers", "sync", "tidy"}[r.IntN(7)]
+				f.fails(at, errBoom)
+				step += " " + at
+			case "full disk":
+				f.files.dir = filepath.Join(f.dir, "gone")
+			case "works again":
+				f.files = disk
+				f.works()
+			default:
+				k++
+				p, id := f.view().Policy.Clone(), fmt.Sprint("m", k)
+				p.Revision++
+				away := p.ProfileByID("away")
+				away.ExitID = other[away.ExitID]
+				_, err := f.Apply(bg, ApplyArgs{ChangeID: id, Policy: p, ConfirmWithin: time.Minute})
+				honest("while a change waits")
+				switch {
+				case err != nil:
+				case step == "move":
+					_, err = f.Confirm(bg, id)
+				case step == "move and back":
+					_, err = f.Rollback(bg, id)
+				default:
+					f.c.advance(time.Minute)
+				}
+				step += fmt.Sprint(" ", err)
+			}
+			steps = append(steps, fmt.Sprintf("%s: %s, %s", step, f.m.path("d1"), f.said()))
+			honest("right after")
+			if r.IntN(3) > 0 {
+				continue
+			}
+			f.files = disk
+			f.works()
+			f.silent()
+			for range 2 {
+				if !f.healthy {
+					f.must(f.Repair(bg)) // what the background does then
+				}
+				f.checkAll(bg)
+				f.c.advance(time.Second)
+			}
+			settled("nothing fails any more")
+			if r.IntN(3) == 0 {
+				restart()
+				steps = append(steps, "restart")
+				settled("after a restart")
+			}
+		}
+	}
+}
+
 // Checks, buttons, changes and repairs at the same time. One exit is always
 // wrong and was seen so, the other is always right. In no moment may the
 // device have a way out through the wrong one.
