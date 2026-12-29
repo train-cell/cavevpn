@@ -364,6 +364,8 @@ func (e *Engine) peek() {
 		c.nextCheck = e.mono() + quietGap
 		if c.want != nil && !e.frozen() && e.couldTry(ctx, *c.want) {
 			e.again() // filters stop nothing, so no guard is there to look at
+		} else if c.want != nil && !e.frozen() && e.unguarded(ctx, *c.want) {
+			e.close(*c.want, nil)
 		}
 		return
 	}
@@ -467,6 +469,18 @@ func (e *Engine) mend(ctx context.Context, l *link) {
 	if e.fasten(*e.co.guard) == nil {
 		_ = e.proveBlock(ctx, l, *e.co.guard)
 	}
+}
+
+// unguarded reports whether the guard of an earlier run is gone. That one was
+// left in place because its tunnel still worked, and nobody else watches it.
+func (e *Engine) unguarded(ctx context.Context, t target) bool {
+	if t.mode() == ModeFilters {
+		return false
+	}
+	states, err := adapterCalls{e}.Inspect(ctx, e.jn().Resources())
+	return err == nil && !slices.ContainsFunc(states, func(s platform.ResourceState) bool {
+		return s.Resource.Kind == "firewall" && s.State != "missing"
+	})
 }
 
 // couldTry reports whether what stopped the last attempt before it began is

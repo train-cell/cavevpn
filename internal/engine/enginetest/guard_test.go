@@ -258,6 +258,36 @@ func TestStrictWithoutItsGuardAtTheStart(t *testing.T) {
 	}
 }
 
+// The service starts again and cannot read the keys. The tunnel and the guard of
+// a manual connection still work, so they stay. When the guard goes, everything
+// is closed until the keys are there.
+func TestManualGuardThatThisRunDidNotSet(t *testing.T) {
+	in(t, func(w *world) {
+		lock := func(state string) {
+			w.secrets.mu.Lock()
+			w.secrets.state = state
+			w.secrets.mu.Unlock()
+		}
+		a, _ := w.ready(nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.stop()
+		lock("locked")
+		w.start()
+		a = w.app(ann)
+		time.Sleep(time.Hour)
+		if s := say(a.snap()); s != "ERROR SECRET_STORE_LOCKED" || !w.os.has("tunnel") || !w.os.has("guard") {
+			t.Errorf("it says %s, and this is there: %+v", s, w.os.c)
+		}
+		w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+		time.Sleep(70 * time.Second)
+		if s := say(a.snap()); s != "BLOCKED SECRET_STORE_LOCKED" || w.os.now() != "closed" {
+			t.Errorf("a minute after the guard was removed it says %s, and applications reach %q", s, w.os.now())
+		}
+		lock("ready")
+		a.within(3*time.Minute, "EXIT_ACTIVE")
+	})
+}
+
 // Between two attempts the guard is watched as well.
 func TestRemovedGuardWhileAttemptsGoOn(t *testing.T) {
 	in(t, func(w *world) {
