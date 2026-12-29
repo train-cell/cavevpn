@@ -1,5 +1,5 @@
-# Cave VPN on a real macOS: the package is installed, connects, is broken on
-# purpose and is removed again. docs/lab-topology.md says what that proves.
+# Cave VPN on a real macOS and a real Windows: the package is installed, is broken
+# on purpose and is removed again. docs/lab-topology.md says what that proves.
 #
 # Each machine is thrown away afterwards, so its network, firewall and DNS may be
 # changed. The scripts refuse to run anywhere else. Never for a pull request:
@@ -8,6 +8,11 @@ name: real-systems
 
 on:
   workflow_dispatch:
+    inputs:
+      wireguard_driver:
+        description: Fetch the signed WireGuard driver from its maker, so that Windows can connect
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -126,5 +131,85 @@ jobs:
         if: ${{ always() }}
         with:
           name: macos-app
+          path: ${{ runner.temp }}/results
+          retention-days: 14
+
+  # As for a person: it is put together elsewhere and only unpacked on Windows.
+  windows-package:
+    name: Windows, the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b # v4.0.3
+        with:
+          node-version: "22"
+      - name: Build what a person downloads
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+          pnpm install --frozen-lockfile
+          scripts/package.sh windows-x64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-package
+          path: dist/cavevpn-windows_*_x64-service-unsigned.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    name: Windows, the service and its guard
+    needs: windows-package
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@3041bf56c941b39c61721a86cd11f3bb1338122a # v5.2.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/real-systems/go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-package
+          path: ${{ runner.temp }}/download
+      - name: Build the test programs
+        run: tools/real-systems/windows.sh build
+      # Off unless somebody asks for it when starting the run by hand. The hash is
+      # the one that the WireGuard project itself pins in the sources of its app
+      # for Windows, golang.zx2c4.com/wireguard/windows v1.1.1, build.bat.
+      - name: Fetch the signed WireGuard driver (off by default)
+        if: ${{ inputs.wireguard_driver }}
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'wireguard-nt.zip'
+          Invoke-WebRequest 'https://download.wireguard.com/wireguard-nt/wireguard-nt-1.1.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'dceb30a9bc4be48cce0f74160fc88a585a2c2627366e8f846fc6658f9038dace') { throw 'this is not the file whose hash is pinned' }
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP 'driver')
+      - name: Install, refuse, close, open and remove
+        timeout-minutes: 19
+        run: tools/real-systems/windows.sh run "$(cygpath -u "$RUNNER_TEMP")"/download/*.tar.gz $(find "$(cygpath -u "$RUNNER_TEMP")/driver" -path '*amd64/wireguard.dll' 2>/dev/null)
+      - name: What was seen
+        if: ${{ always() }}
+        run: tools/real-systems/windows.sh show
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: windows
           path: ${{ runner.temp }}/results
           retention-days: 14
