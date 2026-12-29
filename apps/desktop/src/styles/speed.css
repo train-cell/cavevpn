@@ -607,7 +607,7 @@
 /* A smaller page: the dial above, the results side by side as long as they fit. */
 @container page (max-width: 999px) {
   .speed__foot {
-    min-height: 3.375rem;
+    min-height: 4.5rem;
   }
 }
 

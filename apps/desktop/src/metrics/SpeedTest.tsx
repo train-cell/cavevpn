@@ -105,8 +105,7 @@ const T = texts({
   "no.server": ["Η διαφορά δεν γράφεται, γιατί οι μετρήσεις έγιναν σε άλλον server.", "No difference is shown, because the measurements used different servers."],
   "no.network": ["Η διαφορά δεν γράφεται, γιατί οι μετρήσεις έγιναν σε άλλο δίκτυο.", "No difference is shown, because the measurements were made on different networks."],
   "no.unknown-network": ["Η διαφορά δεν γράφεται, γιατί δεν είναι γνωστό αν οι μετρήσεις έγιναν στο ίδιο δίκτυο.", "No difference is shown, because it is not known whether the measurements were made on the same network."],
-  memory: ["Τα αποτελέσματα μένουν στη μνήμη αυτού του υπολογιστή, ένα για κάθε διαδρομή.", "The results stay in the memory of this computer, one for each way."],
-  stored: ["Τα αποτελέσματα αποθηκεύονται σε αυτόν τον υπολογιστή μαζί με το ιστορικό, ένα για κάθε διαδρομή.", "The results are stored on this computer with the history, one for each way."],
+  kept: ["Μένει ένα αποτέλεσμα για κάθε διαδρομή, έως 7 ημέρες: αποθηκευμένο σε αυτόν τον υπολογιστή αν το ιστορικό ήταν ανοιχτό όταν μετρήθηκε, αλλιώς στη μνήμη του.", "One result is kept for each way, for up to 7 days: stored on this computer if the history was on when it was measured, otherwise in its memory."],
 });
 
 const P = texts({
@@ -501,7 +500,6 @@ function Announcer({ running }: { running: SpeedProgress | null }): ReactElement
 function Results({ results, onCompare }: { results: readonly SpeedResult[]; onCompare: () => void }): ReactElement {
   const t = useText(T);
   const way = useAgent(wayNow);
-  const stored = useAgent((s) => s.service.data?.preferences.historyEnabled === true);
   const network = useAgent(networkNow);
   const testing = useAgent((s) => runningTest(s) !== null);
   const soFar = useAgent((s) => finishedPhases(s.soFar));
@@ -526,7 +524,7 @@ function Results({ results, onCompare }: { results: readonly SpeedResult[]; onCo
       <p className="speed__foot">
         {some ? `${t("compared")} ` : ""}
         {typeof why === "string" ? `${t(`no.${why}`)} ` : ""}
-        {t(stored ? "stored" : "memory")}
+        {t("kept")}
       </p>
     </section>
   );

@@ -430,9 +430,15 @@ test.describe("the results beside each other", () => {
     expect(await cave.commands()).toEqual([]);
   });
 
+  test("say where they are kept, and it is true for old ones too after the history was turned on or off", async ({ cave }) => {
+    for (const history of [true, null] as const) {
+      await cave.open({ ...READY, speedpast: "both", history }, "metrics");
+      await expect(cave.page.locator(".speed__foot")).toContainText("stored on this computer if the history was on when it was measured, otherwise in its memory.");
+    }
+  });
+
   test("go away with the history", async ({ cave }) => {
     await cave.open({ ...READY, speedpast: "both", history: true }, "metrics");
-    await expect(cave.page.locator(".speed__foot")).toContainText("stored on this computer");
     await button(cave, "Delete history").click();
     await cave.page.getByRole("dialog").getByRole("button", { name: /Delete/ }).click();
     await expect(cave.page.locator(".speed__cards")).not.toContainText("Mbps");
