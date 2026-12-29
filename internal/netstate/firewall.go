@@ -429,7 +429,7 @@ func (v View) leave(w *writer, p Profile) {
 			}
 			w.line(2, `%s saddr { %s } %s daddr %s %s dport %d accept comment "rule %s"`, fam, strings.Join(src, ", "), fam, r.Destination, r.Service.Protocol, r.Service.Port, r.ID)
 		}
-		v.refusePrivate(w)
+		v.refusePrivate(w, p.Mode)
 		w.line(2, `oifname "%s" accept`, h.WANIface)
 	case ModeExit:
 		e := v.Exits[p.ExitID]
@@ -442,20 +442,26 @@ func (v View) leave(w *writer, p Profile) {
 		if !e.HasV6() {
 			w.line(2, "meta nfproto ipv6 counter name drop_other goto refuse")
 		}
-		v.refusePrivate(w)
+		v.refusePrivate(w, p.Mode)
 		w.line(2, "accept")
 	}
 	w.line(2, "counter name drop_other goto refuse")
 }
 
-func (v View) refusePrivate(w *writer) {
+func (v View) refusePrivate(w *writer, mode Mode) {
 	w.line(2, "ip daddr @private4 counter name drop_private goto refuse")
 	w.line(2, "ip6 daddr @private6 counter name drop_private goto refuse")
 	w.line(2, "ip daddr @onlink4 counter name drop_private goto refuse")
 	w.line(2, "ip6 daddr @onlink6 counter name drop_private goto refuse")
 	// Names go through the filter or not at all. Lookups hidden inside HTTPS
-	// cannot be told apart from browsing and still pass.
-	w.line(2, "meta l4proto { tcp, udp } th dport { 53, 853 } counter name drop_dns goto refuse")
+	// cannot be told apart from browsing and still pass. An exit server only
+	// serves the owner's own computers and gateways. They filter names before
+	// they ask, and their encrypted lookups come this way.
+	ports := "{ 53, 853 }"
+	if mode == ModeServer {
+		ports = "53"
+	}
+	w.line(2, "meta l4proto { tcp, udp } th dport %s counter name drop_dns goto refuse", ports)
 }
 
 func (v View) groupMembers(group string) (v4, v6 []string) {
