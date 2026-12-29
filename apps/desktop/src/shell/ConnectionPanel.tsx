@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { ChevronsUpDown, Clock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
 import type { Operation } from "@cavevpn/contracts";
-import { Alert, Button, Menu, reasonText, type Lang } from "@cavevpn/ui";
+import { Alert, Button, Menu, errorText, reasonText, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { clock, useTicker } from "../lib/clock";
@@ -239,7 +239,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const moving = panel.kind === "moving" || panel.kind === "permission";
   useTicker(moving || panel.kind === "paused");
   if (failure) {
-    const text = reasonText(failure.reasonCode, lang);
+    const text = errorText(failure, lang);
     return (
       <Alert
         tone="bad"

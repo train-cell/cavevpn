@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Check } from "lucide-react";
-import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, reasonText } from "@cavevpn/ui";
+import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, reasonText } from "@cavevpn/ui";
 import { chosenProfile, go, openDialog, perform, setQuery, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, CONNECTION } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
@@ -220,8 +220,8 @@ function TestStep({ way }: { way: Way }): ReactElement {
         ) : null}
       </div>
       {failure ? (
-        <Alert tone="bad" live="alert" title={reasonText(failure.reasonCode, lang).title}>
-          {reasonText(failure.reasonCode, lang).next}
+        <Alert tone="bad" live="alert" title={errorText(failure, lang).title}>
+          {errorText(failure, lang).next}
         </Alert>
       ) : null}
       <div className="box" role="status" aria-label={t("result")}>

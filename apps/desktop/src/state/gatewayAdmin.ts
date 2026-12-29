@@ -89,12 +89,16 @@ export function refusal(error: { safeParams?: Record<string, unknown> } | null):
   return error?.safeParams?.["gateway"] === true ? (text(error.safeParams["detail"]) ?? "") : null;
 }
 
+/** Both the gateway and the service end a session. The service closes the channel, the gateway forgets who signed in. */
+export const sessionIsOver = (error: Parameters<typeof refusal>[0]): boolean => refusal(error) === "sign-in" || error?.safeParams?.["reason"] === "ADMIN_SESSION_OVER";
+
 /**
  * One call to the gateway. A refusal keeps the reason and the word that the
  * gateway sent. The number of the HTTP status is too coarse to explain anything.
+ * Everything but reading needs a key. Pass one to repeat the same wish.
  */
-export async function askGateway(agent: Pick<Agent, "bridge">, sessionId: string, call: Call, idempotencyKey?: string): Promise<Record<string, unknown>> {
-  const { status, body } = await agent.bridge.call("gatewayAdmin.request", { sessionId, ...call, ...(idempotencyKey ? { idempotencyKey } : {}) });
+export async function askGateway(agent: Pick<Agent, "bridge">, sessionId: string, call: Call, idempotencyKey = newKey()): Promise<Record<string, unknown>> {
+  const { status, body } = await agent.bridge.call("gatewayAdmin.request", { sessionId, ...call, ...(call.method === "GET" ? {} : { idempotencyKey }) });
   if (status >= 200 && status < 300) return body;
   const problem = body as Partial<Record<keyof Api.Problem, unknown>>;
   const known = text(problem.reasonCode) ? toApiError(problem) : apiError("INTERNAL");

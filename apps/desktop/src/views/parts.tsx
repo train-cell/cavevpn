@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowRight, Copy } from "lucide-react";
 import type { ApiError, ChangePreview, RequestOf } from "@cavevpn/contracts";
-import { Alert, Badge, Button, IconButton, Modal, Skeleton, hasReason, reasonText, useToast, type Lang } from "@cavevpn/ui";
+import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, useToast, type Lang } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatTime } from "../lib/format";
@@ -43,14 +43,14 @@ export function Loaded<N extends ListName>({ name, children, rows }: { name: N; 
   }, [app, name, ready]);
   const data = list.data as NonNullable<Lists[N]["data"]> | null;
   if (data === null) {
-    if (list.error || !ready) return <Problem code={list.error?.reasonCode ?? "AGENT_UNREACHABLE"} onRetry={() => void (ready ? app.agent.load(name) : app.actions.run("link", () => app.agent.resync()))} />;
+    if (list.error || !ready) return <Problem error={list.error ?? NO_SERVICE} onRetry={() => void (ready ? app.agent.load(name) : app.actions.run("link", () => app.agent.resync()))} />;
     return <Skeleton label={t("loading")} {...(rows ? { rows } : {})} />;
   }
   return (
     <>
       {!ready || list.error ? (
         <Alert tone="neutral" title={list.at ? t("stale", { age: formatAge(new Date(list.at).toISOString(), clock().now(), lang) }) : t("offline")} actions={<Button onClick={() => void app.actions.run("link", () => app.agent.resync())}>{t("again")}</Button>}>
-          {ready && list.error ? reasonText(list.error.reasonCode, lang).title : t("offline")}
+          {ready && list.error ? errorText(list.error, lang).title : t("offline")}
         </Alert>
       ) : null}
       {children(data)}
@@ -58,9 +58,11 @@ export function Loaded<N extends ListName>({ name, children, rows }: { name: N; 
   );
 }
 
-export function Problem({ code, onRetry, children }: { code: string; onRetry?: () => void; children?: ReactNode }): ReactElement {
+export const NO_SERVICE = { reasonCode: "AGENT_UNREACHABLE" } as const;
+
+export function Problem({ error, onRetry, children }: { error: Pick<ApiError, "reasonCode" | "safeParams">; onRetry?: () => void; children?: ReactNode }): ReactElement {
   const t = useText(T);
-  const text = reasonText(code, useLang());
+  const text = errorText(error, useLang());
   return (
     <Alert tone="bad" live="alert" title={text.title} actions={onRetry ? <Button onClick={onRetry}>{t("again")}</Button> : undefined}>
       {text.next}
@@ -72,10 +74,7 @@ export function Problem({ code, onRetry, children }: { code: string; onRetry?: (
 /** Shows the last problem of a named action and nothing when there is none. */
 export function FailureOf({ name }: { name: string }): ReactElement | null {
   const failure = useFailure(name);
-  if (!failure) return null;
-  // A refused update says exactly what did not fit.
-  const exact = failure.reasonCode === "UPDATE_REJECTED" ? failure.safeParams?.["reason"] : null;
-  return <Problem code={typeof exact === "string" && hasReason(exact) ? exact : failure.reasonCode} />;
+  return failure ? <Problem error={failure} /> : null;
 }
 
 export function Group({ title, text, actions, wide = false, children }: { title: string; text?: ReactNode; actions?: ReactNode; /** For tables, which need the whole line. */ wide?: boolean; children: ReactNode }): ReactElement {
@@ -287,7 +286,7 @@ export function ReviewDialog({ change, onApplied }: { change: PolicyChange; onAp
       <div className="stack stack--tight">
         <Diff preview={preview} />
         <p className="cv-muted cv-num">{expired ? t("expired") : t("until", { time: formatTime(preview.expiresAt, lang) })}</p>
-        {change.failure ? <Problem code={change.failure.reasonCode} /> : null}
+        {change.failure ? <Problem error={change.failure} /> : null}
       </div>
     </Modal>
   );

@@ -42,6 +42,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     recovery: query.has("recovery"),
     file: (query.get("file") as DemoOptions["file"] | null) ?? "good",
     updates: (query.get("updates") as DemoOptions["updates"] | null) ?? "off",
+    platform: (query.get("platform") as DemoOptions["platform"] | null) ?? "lab",
     look,
   };
 }
