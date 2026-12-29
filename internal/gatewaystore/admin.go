@@ -148,6 +148,14 @@ func (t *Tx) UseSession(token string, touch bool) (Session, error) {
 	return s, nil
 }
 
+// SignedIn reports whether a sign-in still has a session. Its token changes
+// each time the password is given again, the sign-in does not.
+func (t *Tx) SignedIn(login string) (bool, error) {
+	var n int
+	err := t.one("SELECT count(*) FROM admin_sessions WHERE login = ? AND seen_at > ? AND expires_at > ?", []any{login, t.now.Add(-SessionIdle).UnixMilli(), t.now.UnixMilli()}, &n)
+	return n > 0, err
+}
+
 // EndSession signs one screen out.
 func (t *Tx) EndSession(token string) error {
 	_, err := t.exec("DELETE FROM admin_sessions WHERE token_hash = ?", digest(token))

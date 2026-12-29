@@ -23,8 +23,10 @@ type Sockets struct {
 }
 
 // Bind takes UDP and TCP on every address. The first address is required. The
-// others may be missing on this computer, for example without IPv6, but must
-// not belong to another program.
+// others are left out when this computer does not have them, for example without
+// IPv6, or when another DNS program answers there. Whoever tells the system
+// where to ask must use Addrs and nothing else: questions to an address that is
+// left out would go around the filters.
 func Bind(port uint16, addrs ...netip.Addr) (*Sockets, error) {
 	s := &Sockets{}
 	for i, a := range addrs {
@@ -47,11 +49,10 @@ func Bind(port uint16, addrs ...netip.Addr) (*Sockets, error) {
 		switch {
 		case err == nil:
 			s.Addrs, s.udp, s.tcp = append(s.Addrs, ap), append(s.udp, u), append(s.tcp, t)
+		case i > 0:
 		case inUse(err):
-			s.Close()
 			return nil, ErrPortInUse
-		case i == 0:
-			s.Close()
+		default:
 			return nil, err
 		}
 	}

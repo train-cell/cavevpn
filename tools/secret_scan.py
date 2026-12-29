@@ -46,7 +46,6 @@ ALLOWLIST_SUBSTRINGS = [
     "validate_registry.py",
     "e2e-visual.mjs",
     "e2e-admin.mjs",
-    "docs/baseline.md",
 ]
 
 

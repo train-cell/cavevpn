@@ -29,7 +29,7 @@ func thisComputer() computer {
 		transport: socket,
 		dial:      func() (net.Conn, error) { return net.Dial("unix", socket.Path) },
 		resolver: resolver.Options{
-			Unbound: ours(filepath.Join(filepath.Dir(self), "unbound")), Account: account, CABundle: "/etc/ssl/cert.pem",
+			Unbound: ours(filepath.Join(filepath.Dir(self), "unbound")), Bundled: true, Account: account, CABundle: "/etc/ssl/cert.pem",
 			// The system answers on no other loopback address.
 			Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}, Port: 53,
 		},

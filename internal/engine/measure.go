@@ -19,6 +19,9 @@ const (
 	measureSamples = 3
 	measureAtOnce  = 4
 	measureLimit   = 3 * time.Second // for one handshake
+	// WireGuard drops a handshake that follows another one of the same key within
+	// 20 ms, and would only be asked again five seconds later.
+	measurePause = 100 * time.Millisecond
 )
 
 // exitsMeasure times a real handshake with the exits a person wants to compare.
@@ -105,7 +108,14 @@ func (e *Engine) measureOne(ctx context.Context, id string) {
 		return
 	}
 	var samples []time.Duration
-	for range measureSamples {
+	for i := range measureSamples {
+		if i > 0 {
+			select {
+			case <-time.After(measurePause):
+			case <-ctx.Done():
+				return
+			}
+		}
 		c, cancel := context.WithTimeout(ctx, measureLimit)
 		d, err := e.o.Handshake(c, s, at)
 		cancel()

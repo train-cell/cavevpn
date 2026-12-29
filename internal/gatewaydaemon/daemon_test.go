@@ -657,6 +657,58 @@ func TestExplainFollowsTheOrderOfTheResolver(t *testing.T) {
 	}
 }
 
+// The password changes the token of a session, but the screen behind it is the
+// same one. Its stream has to go on, and it has to end at once when the
+// sign-in is really over.
+func TestStreamBelongsToTheSignIn(t *testing.T) {
+	g := start(t)
+	s := g.owner()
+	res, err := s.c.Get(g.base + "/v1/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		for r := bufio.NewScanner(res.Body); r.Scan(); {
+			if strings.HasPrefix(r.Text(), "event: ") || strings.HasPrefix(r.Text(), "data: {\"") {
+				lines <- r.Text()
+			}
+		}
+	}()
+	next := func(want string) {
+		t.Helper()
+		select {
+		case got := <-lines:
+			if !strings.Contains(got, want) {
+				t.Fatalf("%q instead of %q", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no %q", want)
+		}
+	}
+	news := func(on bool) {
+		t.Helper()
+		s.do("PUT", "/v1/settings", map[string]any{"historyEnabled": on}).is(200, "")
+		next("event: notice")
+		next("settings")
+	}
+	next("event: hello")
+	s.session(s.do("POST", "/v1/session/password", map[string]string{"password": password}))
+	news(true)
+	const other = "a different long password"
+	var v struct{ CSRFToken string }
+	s.do("PUT", "/v1/session/password", map[string]string{"current": password, "next": other}).is(200, "").into(&v)
+	s.csrf = v.CSRFToken
+	news(false)
+	g.code() // whoever stands at the console takes over
+	next("event: signed-out")
+	if _, open := <-lines; open {
+		t.Fatal("the stream goes on after the end")
+	}
+}
+
 func TestEventsContinueWhereTheyStopped(t *testing.T) {
 	g := start(t)
 	s := g.owner()

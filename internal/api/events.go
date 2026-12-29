@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -66,6 +65,15 @@ func (b *Bus) Publish(topic string) {
 	if len(b.ring) > backlog {
 		b.ring = append(b.ring[:0:0], b.ring[len(b.ring)-backlog:]...)
 	}
+	close(b.wake)
+	b.wake = make(chan struct{})
+}
+
+// Wake lets every open stream look again whether its reader may still read. It
+// follows each step that ends sessions.
+func (b *Bus) Wake() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	close(b.wake)
 	b.wake = make(chan struct{})
 }
@@ -166,13 +174,13 @@ func (s *Server) stream(c *call) (any, error) {
 			return nil, nil
 		case <-wake:
 		case <-beat.C:
-			if !s.still(c) {
-				send("event: signed-out\ndata: {}\n\n")
-				return nil, nil
-			}
 			if !send(": \n\n") {
 				return nil, nil
 			}
+		}
+		if !s.still(c) {
+			send("event: signed-out\ndata: {}\n\n")
+			return nil, nil
 		}
 		list, _, wake = s.Events.After(last)
 	}
@@ -190,8 +198,9 @@ func (s *Server) still(c *call) bool {
 	if c.session == nil {
 		return true
 	}
-	err := s.Store.Do(c.client, func(t *gatewaystore.Tx) error { _, err := t.UseSession(c.token, false); return err })
-	return !errors.Is(err, gatewaystore.ErrNotFound)
+	in := false
+	err := s.Store.Do(c.client, func(t *gatewaystore.Tx) (err error) { in, err = t.SignedIn(c.session.Login); return err })
+	return in || err != nil // a store that is busy for a moment signs nobody out
 }
 
 // next is the same for a reader that can only ask and wait, like the desktop

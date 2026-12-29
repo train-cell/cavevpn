@@ -103,6 +103,7 @@ func signedRoot(t testing.TB, dir string) (file, anchor string) {
 
 type provider struct {
 	Provider
+	addr6  netip.Addr // the same server
 	pool   *x509.CertPool
 	ca     string
 	anchor string
@@ -116,8 +117,10 @@ func startProvider(t testing.TB, certName string) *provider {
 	t.Helper()
 	needLab(t)
 	dir := t.TempDir()
-	addr := netip.AddrFrom4([4]byte{10, 81, 0, byte(10 + nextAddr.Add(1))})
+	n := byte(10 + nextAddr.Add(1))
+	addr, addr6 := netip.AddrFrom4([4]byte{10, 81, 0, n}), netip.AddrFrom16([16]byte{0xfd, 0x81, 15: n})
 	run(t, dir, "ip", "addr", "replace", addr.String()+"/32", "dev", "lo")
+	run(t, dir, "ip", "addr", "replace", addr6.String()+"/128", "dev", "lo", "nodad")
 	file, anchor := signedRoot(t, dir)
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -135,7 +138,9 @@ func startProvider(t testing.TB, certName string) *provider {
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	conf := fmt.Sprintf(`server:
   interface: %[1]s@853
+  interface: %[4]s@853
   access-control: 0.0.0.0/0 allow
+  access-control: ::/0 allow
   tls-service-key: "%[2]s/key.pem"
   tls-service-pem: "%[2]s/cert.pem"
   chroot: ""
@@ -154,7 +159,7 @@ auth-zone:
   for-downstream: yes
   for-upstream: yes
   fallback-enabled: no
-`, addr, dir, file)
+`, addr, dir, file, addr6)
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(cert)
 	if err := errors.Join(os.WriteFile(filepath.Join(dir, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}), 0o600),
@@ -162,7 +167,7 @@ auth-zone:
 		os.WriteFile(filepath.Join(dir, "p.conf"), []byte(conf), 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	p := &provider{Provider: Provider{ID: addr.String(), Addrs: []netip.Addr{addr}, TLSName: "dns.provider.test"}, pool: pool, ca: ca, anchor: anchor}
+	p := &provider{Provider: Provider{ID: addr.String(), Addrs: []netip.Addr{addr}, TLSName: "dns.provider.test"}, addr6: addr6, pool: pool, ca: ca, anchor: anchor}
 	p.start(t, filepath.Join(dir, "p.conf"))
 	return p
 }
@@ -283,6 +288,7 @@ func TestReasonsAreToldApart(t *testing.T) {
 	}{
 		{"certificate for another name", wrongName, nil, ErrUntrusted},
 		{"certificate nobody vouches for", good, func(o *Options) { o.CABundle, o.roots = wrongName.ca, wrongName.pool }, ErrUntrusted},
+		{"no list of certificate authorities", good, func(o *Options) { o.CABundle, o.roots = "", wrongName.pool }, ErrUntrusted},
 		{"signed with another key", good, func(o *Options) { o.anchors = []string{wrongName.anchor} }, ErrValidation},
 		{"nobody there", &provider{Provider: Provider{ID: "x", Addrs: addrs("10.81.0.250"), TLSName: "dns.provider.test"}, pool: good.pool, ca: good.ca, anchor: good.anchor}, nil, ErrUnreachable},
 	} {
@@ -298,6 +304,76 @@ func TestReasonsAreToldApart(t *testing.T) {
 				t.Fatal("an address was delivered anyway")
 			}
 			s.Stop()
+		})
+	}
+}
+
+// A computer has its own list of certificate authorities, and a resolver that is
+// given none has to use that one.
+func TestSystemCertificatesCount(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	s := service(t, p, func(o *Options) { o.CABundle = "" })
+	if err := s.Start(short(t, 10*time.Second), p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(short(t, 8*time.Second)); err == nil {
+		t.Fatal("a certificate nobody vouches for was accepted")
+	}
+	s.Stop()
+	b, err := os.ReadFile(p.ca)
+	if err == nil {
+		err = os.WriteFile("/usr/local/share/ca-certificates/lab.crt", b, 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		os.Remove("/usr/local/share/ca-certificates/lab.crt")
+		run(t, "/", "update-ca-certificates", "--fresh")
+	}()
+	run(t, "/", "update-ca-certificates")
+	if err := s.Start(short(t, 10*time.Second), p.Provider, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Check(short(t, 8*time.Second)); err != nil {
+		t.Fatalf("the system vouches for it: %v", err)
+	}
+}
+
+// Homes have addresses that lead nowhere. Names must not wait for them.
+func TestOneFamilyIsEnough(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	run(t, "", "sh", "-ec", "ip link add cvnull type dummy; ip link set cvnull up; ip route add 10.81.9.0/24 dev cvnull; ip -6 route add fd81:9::/64 dev cvnull; ip route add unreachable 10.81.8.0/24")
+	t.Cleanup(func() { run(t, "", "sh", "-c", "ip link del cvnull; ip route del unreachable 10.81.8.0/24") })
+	for name, c := range map[string]struct {
+		addrs []netip.Addr
+		limit time.Duration
+	}{
+		"IPv6 leads nowhere":   {[]netip.Addr{p.Addrs[0], netip.MustParseAddr("fd81:9::1"), netip.MustParseAddr("fd81:9::2")}, 1500 * time.Millisecond},
+		"there is no IPv4":     {[]netip.Addr{netip.MustParseAddr("10.81.8.1"), p.addr6}, 1500 * time.Millisecond},
+		"one server is silent": {[]netip.Addr{p.Addrs[0], netip.MustParseAddr("10.81.9.1")}, 8 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := service(t, p, nil)
+			to := p.Provider
+			to.Addrs = c.addrs
+			var worst time.Duration
+			for range 6 { // Unbound picks a server at random
+				began := time.Now()
+				if err := s.Start(short(t, 10*time.Second), to, true); err != nil {
+					t.Fatal(err)
+				}
+				for s.Check(short(t, 5*time.Second)) != nil {
+					if time.Since(began) > 20*time.Second {
+						t.Fatal("names never work")
+					}
+				}
+				worst = max(worst, time.Since(began))
+			}
+			t.Logf("at most %v", worst)
+			if worst > c.limit {
+				t.Errorf("names worked only after %v", worst)
+			}
 		})
 	}
 }

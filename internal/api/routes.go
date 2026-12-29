@@ -568,6 +568,6 @@ func (s *Server) restore(c *call) (any, error) {
 		return nil, err
 	}
 	s.Events.Publish(TopicIdentity)
-	s.Events.Publish(TopicSettings)
+	s.Events.Publish(TopicSettings) // wakes the screens it has signed out, too
 	return map[string]any{"preview": p, "sameGateway": same, "devices": len(b.Devices)}, nil
 }
