@@ -1810,7 +1810,7 @@ def somebody_changes_the_tunnel(line):
     programs.start()
     try:
         began = time.monotonic()
-        sh(PC, f"wg set cavevpn0 private-key /run/other.key peer {chosen} remove peer {other} endpoint 203.0.113.2:51820 allowed-ips 0.0.0.0/0,::/0")
+        sh(PC, f"cat /run/other.key | wg set cavevpn0 private-key /dev/stdin peer {chosen} remove peer {other} endpoint 203.0.113.2:51820 allowed-ips 0.0.0.0/0,::/0")
         before = 0
         while says() == "EXIT_ACTIVE":
             before = foreign()
