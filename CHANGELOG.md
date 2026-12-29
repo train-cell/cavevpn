@@ -118,6 +118,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The package of the gateway now names the desktop app's package correctly as one it cannot share a machine with.
 - An exit can no longer open a connection to this computer. Before, it reached every program that listens on all addresses, such as a development server or a shared folder, also when the local network could not. This holds in every profile, for IPv4 and IPv6, and covers containers, virtual machines and the local network behind the computer. Answers still come in, and so do the messages that find the right packet size.
 - Windows: the setup copies the programs to the program folder of Windows and the service runs only from there. Before, a service with every right ran from the folder it was unpacked in, where any program of the person could exchange it.
+- Windows: `cavevpn status`, `doctor` and `recover` believe only a service that the system owns. Before, another program could take its name while it was not running and answer in its place. The app already checked this.
 
 ### Removed
 - `install-gateway.sh` and `install-exit.sh`. `cavectl setup` and `cavectl exit init` replace them.
