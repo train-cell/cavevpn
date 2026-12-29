@@ -829,6 +829,31 @@ def switch_exit(pc, line):
     return f"longest gap {max(gaps):.0f} ms, 0 leaks in {r['Frames']} frames, old exit closed afterwards"
 
 
+def distant_exit(pc, line):
+    """The exit is 40 ms away, as on a real line. Every connection and every
+    change needs one handshake. A second one while the first is under way makes
+    the answer to the first useless, and WireGuard asks again only after 5 s."""
+    pc.remove()
+    pc.put(pc.plan(1), "a.json")
+    pc.put(pc.plan(2), "b.json")
+    card = sh("cvplt-isp", "ip -o -4 addr | awk '/10.82.20.254/{print $2}'").stdout.strip()
+    sh("cvplt-isp", f"tc qdisc add dev {card} root netem delay 40ms")
+    try:
+        subprocess.run(["docker", "exec", "-d", "cvplt-isp", "tcpdump", "--immediate-mode", "-i", card, "-U", "-w", "/tmp/distant", "udp port 51820"], check=True)
+        until("the capture", lambda: sh("cvplt-isp", "test -s /tmp/distant", ok=False).returncode == 0)
+        r = sh(pc.box, f"{CV} bench -n 10 -plan /etc/cvlab/a.json -switch-to /etc/cvlab/b.json", ok=False, timeout=200)
+        sh("cvplt-isp", "sleep 0.3; pkill tcpdump; sleep 0.2")
+        # The exits still look for computers of earlier scenarios. Those do not count.
+        asked = int(sh("cvplt-isp", "tcpdump -r /tmp/distant -nn 'src net 10.82.10 and udp[8:4] = 0x01000000' 2>/dev/null | wc -l").stdout)
+    finally:
+        sh("cvplt-isp", f"tc qdisc del dev {card} root; pkill tcpdump; rm -f /tmp/distant", ok=False)
+    check(r.returncode == 0, f"a connection failed after {asked} handshakes: {r.stderr[-700:]}")
+    ms = json.loads(r.stdout)
+    first, change = max(ms["until_verified"]), max(ms["switch_until_verified"])
+    check(asked == 20, f"{asked} handshakes for 10 connections and 10 changes, the slowest took {first:.0f} and {change:.0f} ms")
+    return f"10 connections and 10 changes with one handshake each, the slowest took {first:.0f} and {change:.0f} ms"
+
+
 def smaller_mtu(pc, line):
     """The network card gets a smaller MTU while connected."""
     pc.connect(pc.plan())
@@ -1448,7 +1473,7 @@ SCENARIOS = [leak_test_can_fail, connect_and_verify, same_plan_twice, exit_disap
              ipv6_only_network, exit_without_ipv6, change_network, foreign_firewall, lan_exception, local_filters_only, tunnel_lost_then_filters, packets_waiting_for_the_router,
              held_until_checked, held_on_a_running_tunnel, held_packets_queued_earlier, hold_survives_a_crash, held_local_resolver, hold_needs_the_account,
              exit_starts_a_connection, exit_reaches_through, containers, containers_wait, containers_come_and_go, containers_beside_real_networks,
-             switch_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
+             switch_exit, distant_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
              recover_without_a_journal, recover_after_a_restart, recover_beside_foreign_changes, observe_events, remove_everything]
 
 
