@@ -69,6 +69,7 @@ var table = []Entry{
 	{"FAMILY_NOT_ANSWERED", Checks, Text{"Περνά από τη σήραγγα. Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων.", ""}, Text{"It goes through the tunnel. The exit has not answered for this address family yet.", ""}},
 	{"FLOW_NOT_OBSERVED", Checks, Text{"Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος.", ""}, Text{"There was no network to make the check with.", ""}},
 	{"NOT_APPLICABLE", Checks, Text{"Αυτός ο έλεγχος δεν αφορά το προφίλ.", ""}, Text{"This check does not concern the profile.", ""}},
+	{"SYSTEM_SILENT", Checks, Text{"Το σύστημα δεν απάντησε εγκαίρως, οπότε δεν είναι γνωστό αν υπάρχουν όλα όσα χρειάζονται.", "Περίμενε λίγο και δοκίμασε ξανά."}, Text{"The system did not answer in time, so it is not known whether everything needed is there.", "Wait a moment and try again."}},
 	{"MISSING_REQUIREMENT", Checks, Text{"Λείπει κάτι από το σύστημα.", "Δες τη λίστα με όσα χρειάζονται."}, Text{"The system lacks something.", "See the list of what is needed."}},
 
 	{"DNS_PROVIDER_NOT_CHOSEN", Details, Text{"Δεν έχεις διαλέξει πάροχο DNS.", "Διάλεξε έναν στα φίλτρα."}, Text{"You did not choose a DNS provider.", "Choose one under filters."}},

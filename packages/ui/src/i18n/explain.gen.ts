@@ -68,6 +68,7 @@ export const EXPLAINED: Texts = {
   FAMILY_NOT_ANSWERED: ["Περνά από τη σήραγγα", "Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων.", "It goes through the tunnel", "The exit has not answered for this address family yet."],
   FLOW_NOT_OBSERVED: ["Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος", "", "There was no network to make the check with", ""],
   NOT_APPLICABLE: ["Αυτός ο έλεγχος δεν αφορά το προφίλ", "", "This check does not concern the profile", ""],
+  SYSTEM_SILENT: ["Το σύστημα δεν απάντησε εγκαίρως, οπότε δεν είναι γνωστό αν υπάρχουν όλα όσα χρειάζονται", "Περίμενε λίγο και δοκίμασε ξανά.", "The system did not answer in time, so it is not known whether everything needed is there", "Wait a moment and try again."],
   MISSING_REQUIREMENT: ["Λείπει κάτι από το σύστημα", "Δες τη λίστα με όσα χρειάζονται.", "The system lacks something", "See the list of what is needed."],
   DNS_PROVIDER_NOT_CHOSEN: ["Δεν έχεις διαλέξει πάροχο DNS", "Διάλεξε έναν στα φίλτρα.", "You did not choose a DNS provider", "Choose one under filters."],
   EXIT_HAS_NO_DNS: ["Αυτή η έξοδος δεν δίνει DNS", "Χρησιμοποίησε προφίλ με τοπικά φίλτρα.", "This exit offers no DNS", "Use a profile with local filters."],

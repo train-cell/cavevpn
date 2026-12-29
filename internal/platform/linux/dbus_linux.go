@@ -55,9 +55,14 @@ func (a *Adapter) system() (*dbus.Conn, error) {
 }
 
 func hasOwner(ctx context.Context, c *dbus.Conn, name string) bool {
-	var ok bool
-	err := c.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&ok)
-	return err == nil && ok
+	ok, _ := findOwner(ctx, c, name)
+	return ok
+}
+
+// findOwner tells "nobody is there" from "nobody answered".
+func findOwner(ctx context.Context, c *dbus.Conn, name string) (ok bool, err error) {
+	err = c.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&ok)
+	return err == nil && ok, err
 }
 
 // nmProcess is the bus address of the running NetworkManager. A new process gets
@@ -506,17 +511,20 @@ func (a *Adapter) findFacts(ctx context.Context) Facts {
 	if err != nil {
 		return f
 	}
-	f.Resolved = hasOwner(ctx, c, resolvedName)
-	if hasOwner(ctx, c, nmName) {
-		f.NM = true
+	var resolved, nm error
+	f.Resolved, resolved = findOwner(ctx, c, resolvedName)
+	if f.NM, nm = findOwner(ctx, c, nmName); f.NM {
 		f.NMVersion, _ = property[string](ctx, c.Object(nmName, nmPath), nmName, "Version")
 		f.NMWireGuard = atLeast(f.NMVersion, 1, 20)
 		f.NMDNSMode, _ = property[string](ctx, c.Object(nmName, nmPath+"/DnsManager"), nmDNSIf, "Mode")
 		f.NMResolvConf, _ = property[string](ctx, c.Object(nmName, nmPath+"/DnsManager"), nmDNSIf, "RcManager")
 	}
 	var state string
-	if c.Object(systemdName, systemdPath).CallWithContext(ctx, systemdName+".Manager.GetUnitFileState", 0, GuardUnit).Store(&state) == nil {
+	unit := c.Object(systemdName, systemdPath).CallWithContext(ctx, systemdName+".Manager.GetUnitFileState", 0, GuardUnit).Store(&state)
+	if unit == nil {
 		f.BootUnit = state == "enabled" || state == "static"
 	}
+	// A service that says no is an answer. Nothing within the time is none.
+	f.BusSilent = ctx.Err() != nil || slices.ContainsFunc([]error{resolved, nm, unit}, silent)
 	return f
 }

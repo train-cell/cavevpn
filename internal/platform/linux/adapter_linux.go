@@ -126,7 +126,9 @@ func (a *Adapter) factsNow(ctx context.Context, fresh bool) (Facts, Choice) {
 	if fresh || time.Since(at) > 5*time.Second {
 		f = a.findFacts(ctx)
 		a.stateMu.Lock()
-		a.state.facts, a.state.factsAt = f, time.Now()
+		if a.state.facts, a.state.factsAt = f, time.Now(); f.BusSilent {
+			a.state.factsAt = time.Time{} // ask again the next time
+		}
 		a.stateMu.Unlock()
 	}
 	return f, Choose(f)
@@ -184,17 +186,17 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 		noDNS = append([]string{"administrator-rights"}, noDNS...)
 	}
 	return contracts.Capabilities{SchemaVersion: 1, Platform: plat, Items: []contracts.CapabilitiesItemsItem{
-		a.capability("wireguard", c.MissingTunnel, tunnelUp, "tunnel"),
-		a.capability("firewall-guard", c.MissingTunnel, live.Ours, "block"),
-		a.capability("hold-until-verified", append(slices.Clone(c.MissingTunnel), c.MissingAccount...), live.Ours, "block"),
-		a.capability("strict-killswitch", c.MissingStrict, armed && live.Ours, "block"),
-		a.capability("hostile-routes", c.MissingTunnel, tunnelUp, "route"),
-		a.capability("dns", noDNS, tunnelUp && len(noDNS) == 0, "dns"),
-		a.capability("local-filters", append(slices.Clone(noDNS), c.MissingAccount...), fileLink(dnsLink), "dns"),
-		a.capability("ipv4-egress", c.MissingTunnel, tunnelUp, "egressV4"),
-		a.capability("ipv6-egress", noV6, tunnelUp && f.IPv6, "egressV6"),
-		a.capability("lan-exceptions", c.MissingTunnel, len(live.Leases) > 0, ""),
-		a.capability("traffic-counters", c.MissingTunnel, tunnelUp, ""),
+		a.capability(c, "wireguard", c.MissingTunnel, tunnelUp, "tunnel"),
+		a.capability(c, "firewall-guard", c.MissingTunnel, live.Ours, "block"),
+		a.capability(c, "hold-until-verified", append(slices.Clone(c.MissingTunnel), c.MissingAccount...), live.Ours, "block"),
+		a.capability(c, "strict-killswitch", c.MissingStrict, armed && live.Ours, "block"),
+		a.capability(c, "hostile-routes", c.MissingTunnel, tunnelUp, "route"),
+		a.capability(c, "dns", noDNS, tunnelUp && len(noDNS) == 0, "dns"),
+		a.capability(c, "local-filters", append(slices.Clone(noDNS), c.MissingAccount...), fileLink(dnsLink), "dns"),
+		a.capability(c, "ipv4-egress", c.MissingTunnel, tunnelUp, "egressV4"),
+		a.capability(c, "ipv6-egress", noV6, tunnelUp && f.IPv6, "egressV6"),
+		a.capability(c, "lan-exceptions", c.MissingTunnel, len(live.Leases) > 0, ""),
+		a.capability(c, "traffic-counters", c.MissingTunnel, tunnelUp, ""),
 	}}
 }
 
@@ -203,10 +205,11 @@ func fileLink(name string) bool {
 	return err == nil && l != nil
 }
 
-func (a *Adapter) capability(name string, miss []string, configured bool, check string) contracts.CapabilitiesItemsItem {
-	it := contracts.CapabilitiesItemsItem{Name: name, Supported: len(miss) == 0, Configured: configured, Requirements: miss}
+func (a *Adapter) capability(c Choice, name string, miss []string, configured bool, check string) contracts.CapabilitiesItemsItem {
+	it := contracts.CapabilitiesItemsItem{Name: name, Supported: len(miss) == 0, Configured: configured}
 	if len(miss) > 0 {
-		r := ReasonMissing
+		var r string
+		r, it.Requirements = c.why(miss)
 		it.ReasonCode = &r
 	}
 	a.stateMu.Lock()
@@ -231,11 +234,11 @@ func (a *Adapter) Prepare(ctx context.Context, p platform.Plan, _ platform.Recor
 	f, c := a.factsNow(ctx, true)
 	switch {
 	case p.Strict && len(c.MissingStrict) > 0:
-		return missing(c.MissingStrict)
+		return c.lacks(c.MissingStrict)
 	case p.Tunnel != nil && len(c.MissingTunnel) > 0, !f.Netfilter:
-		return missing(c.MissingTunnel)
+		return c.lacks(c.MissingTunnel)
 	case p.DNS.Manage && len(c.MissingDNS) > 0:
-		return missing(c.MissingDNS)
+		return c.lacks(c.MissingDNS)
 	}
 	if err := checkAccount(p, c); err != nil {
 		return err
@@ -284,7 +287,7 @@ func (a *Adapter) Prepare(ctx context.Context, p platform.Plan, _ platform.Recor
 func checkAccount(p platform.Plan, c Choice) error {
 	local := p.DNS.Manage && slices.ContainsFunc(p.DNS.Servers, netip.Addr.IsLoopback)
 	if (p.Hold || local) && len(c.MissingAccount) > 0 {
-		return missing(c.MissingAccount)
+		return c.lacks(c.MissingAccount)
 	}
 	return nil
 }
@@ -330,7 +333,7 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 	defer a.mu.Unlock()
 	f, c := a.factsNow(ctx, false)
 	if p.Strict && len(c.MissingStrict) > 0 {
-		return missing(c.MissingStrict)
+		return c.lacks(c.MissingStrict)
 	}
 	if err := checkAccount(p, c); err != nil {
 		return err
@@ -588,7 +591,7 @@ func (a *Adapter) Activate(ctx context.Context, p platform.Plan, rec platform.Re
 	defer a.mu.Unlock()
 	f, c := a.factsNow(ctx, false)
 	if p.DNS.Manage && len(c.MissingDNS) > 0 {
-		return missing(c.MissingDNS)
+		return c.lacks(c.MissingDNS)
 	}
 	if err := checkAccount(p, c); err != nil {
 		return err

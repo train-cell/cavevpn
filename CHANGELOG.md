@@ -107,6 +107,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Linux: when the services of a busy computer do not answer in time, the app no longer says that something is missing. The connection is tried again, and if that does not help, the app says that nobody could tell.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.
 - The amounts of data and of blocked names that a connection shows are complete also on a busy computer, after sleep and when the clock is corrected. Before, what passed until the first reading or around a failed one was missing for as long as the connection lasted.
 - When an exit is measured while you accept its address, the measurement is kept.

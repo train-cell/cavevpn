@@ -53,6 +53,7 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 - `safeParams.reason` narrows a code down, for example `CONFLICT` with the reason `EXIT_IN_USE`. Show the text of the reason when there is one.
 - An answer to a line that could not be read carries the `requestId` `-`, and the connection closes.
 - `TIMEOUT` with `retryable` means there is no answer yet. The work may still go on. Send the same request again with the same `idempotencyKey`: it is not done twice, and the answer is there once it is finished.
+- `SYSTEM_SILENT` is not `PROFILE_UNSUPPORTED`: the services of the system did not say in time whether everything needed is there. A connection is tried again a few times before it ends with that reason, and nothing was changed.
 - `CONFLICT` with the reason `OUTCOME_UNKNOWN` means the agent stopped while it worked on that key, so it cannot say what happened. Read the state, and use a new key if the change is still wanted. The agent never repeats such a request by itself.
 
 ## When nobody answers
@@ -302,6 +303,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `FAMILY_NOT_ANSWERED` | Περνά από τη σήραγγα. Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων. | It goes through the tunnel. The exit has not answered for this address family yet. |
 | `FLOW_NOT_OBSERVED` | Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος. | There was no network to make the check with. |
 | `NOT_APPLICABLE` | Αυτός ο έλεγχος δεν αφορά το προφίλ. | This check does not concern the profile. |
+| `SYSTEM_SILENT` | Το σύστημα δεν απάντησε εγκαίρως, οπότε δεν είναι γνωστό αν υπάρχουν όλα όσα χρειάζονται. Περίμενε λίγο και δοκίμασε ξανά. | The system did not answer in time, so it is not known whether everything needed is there. Wait a moment and try again. |
 | `MISSING_REQUIREMENT` | Λείπει κάτι από το σύστημα. Δες τη λίστα με όσα χρειάζονται. | The system lacks something. See the list of what is needed. |
 
 ### Details of an error

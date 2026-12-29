@@ -202,7 +202,11 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 		return []*link{l}, nil
 	}
 
-	l.canHold = e.can(ctx, "hold-until-verified")
+	wait, _ := e.ability(ctx, "hold-until-verified")
+	if unsure(wait) { // without it a strict profile would be less than it says
+		return nil, broken("TIMEOUT", ReasonSystem)
+	}
+	l.canHold = wait.Supported
 	l.hold = l.canHold && (t.strict() || t.needsIP())
 	if t.needsIP() && !l.hold {
 		return nil, broken("PROFILE_UNSUPPORTED", "HOLD_UNAVAILABLE")
@@ -387,22 +391,31 @@ func (e *Engine) ability(ctx context.Context, name string) (contracts.Capabiliti
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.items == nil || e.mono()-a.at > abilityTime {
-		a.items, a.at = map[string]contracts.CapabilitiesItemsItem{}, e.mono()
+		items, answered := map[string]contracts.CapabilitiesItemsItem{}, true
 		for _, it := range e.o.Adapter.Capabilities(ctx).Items {
-			a.items[it.Name] = it
+			items[it.Name] = it
+			answered = answered && !unsure(it)
 		}
+		if !answered { // worth nothing in a minute, or in a second
+			it, ok := items[name]
+			return it, ok
+		}
+		a.items, a.at = items, e.mono()
 	}
 	it, ok := a.items[name]
 	return it, ok
 }
 
-func (e *Engine) can(ctx context.Context, name string) bool {
-	it, ok := e.ability(ctx, name)
-	return ok && it.Supported
+// ReasonSystem is about something that may be there: the system did not say.
+const ReasonSystem = "SYSTEM_SILENT"
+
+func unsure(it contracts.CapabilitiesItemsItem) bool {
+	return !it.Supported && val(it.ReasonCode) == ReasonSystem
 }
 
 // lacks names what the system is missing for a target, so a person can install
-// it. Something the adapter does not mention is left for it to decide.
+// it. Something the adapter does not mention is left for it to decide, and so is
+// what the system did not say in time: an attempt asks again, more than once.
 func (e *Engine) lacks(ctx context.Context, t target) []string {
 	need := []string{"dns"}
 	if t.mode() != ModeFilters {
@@ -421,7 +434,7 @@ func (e *Engine) lacks(ctx context.Context, t target) []string {
 	var out []string
 	for _, n := range need {
 		it, ok := e.ability(ctx, n)
-		if ok && it.Supported || !ok && n != "hold-until-verified" {
+		if ok && it.Supported || !ok && n != "hold-until-verified" || unsure(it) {
 			continue
 		}
 		if len(it.Requirements) == 0 {

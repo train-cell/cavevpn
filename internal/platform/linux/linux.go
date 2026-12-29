@@ -6,6 +6,7 @@
 package linux
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -84,6 +86,7 @@ const (
 	ReasonDNSUnavailable  = "DNS_UNAVAILABLE"
 	ReasonFamilyBlocked   = "FAMILY_BLOCKED"
 	ReasonMissing         = "MISSING_REQUIREMENT"
+	ReasonSilent          = "SYSTEM_SILENT"
 	ReasonNotApplicable   = "NOT_APPLICABLE"
 	ReasonFlowNotObserved = "FLOW_NOT_OBSERVED"
 	ReasonNoAnswer        = "FAMILY_NOT_ANSWERED"
@@ -105,6 +108,7 @@ type Facts struct {
 	NMResolvConf  string  // its resolv.conf handling
 	RestrictedRPF bool    // the uplink checks where a sender would be reached
 	DNSAccount    *uint32 // user number of the local resolver, nil when it does not exist
+	BusSilent     bool    // the services of the system did not answer, so their facts are not known
 }
 
 // ResolvConf says who /etc/resolv.conf belongs to.
@@ -163,6 +167,8 @@ type Choice struct {
 	// MissingAccount is set when the resolver has no account of its own, so its
 	// packets cannot be told apart from those of other programs.
 	MissingAccount []string
+	// Unsure is what may be there although it is named above: nobody answered.
+	Unsure []string
 }
 
 // Choose picks one manager per link. NetworkManager wins where it runs, because
@@ -198,7 +204,48 @@ func Choose(f Facts) Choice {
 	default:
 		c.MissingDNS = []string{"systemd-resolved"}
 	}
+	if f.BusSilent {
+		c.Unsure = append(slices.Clone(c.MissingDNS), GuardUnit)
+	}
 	return c
+}
+
+// silent reports whether a service was asked and did not answer. One that says
+// no has answered.
+func silent(err error) bool {
+	var d dbus.Error
+	if errors.As(err, &d) {
+		return d.Name == "org.freedesktop.DBus.Error.NoReply" || strings.HasPrefix(d.Name, "org.freedesktop.DBus.Error.Time")
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// certain is the part of what is missing that is known to be missing.
+func (c Choice) certain(what []string) []string {
+	var out []string
+	for _, w := range what {
+		if !slices.Contains(c.Unsure, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// why is what stands next to an ability that this machine does not have for now.
+func (c Choice) why(missing []string) (reason string, requirements []string) {
+	if certain := c.certain(missing); len(certain) > 0 {
+		return ReasonMissing, certain
+	}
+	return ReasonSilent, nil
+}
+
+// lacks says that a plan cannot work here. When everything that seems to be
+// missing may be there after all, it says that instead, and to try again.
+func (c Choice) lacks(what []string) *agentapi.Error {
+	if reason, certain := c.why(what); reason == ReasonMissing {
+		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": certain}}
+	}
+	return &agentapi.Error{Code: "TIMEOUT", Retryable: true, Params: map[string]any{"reason": ReasonSilent}}
 }
 
 // powerSupply is one entry below /sys/class/power_supply.
