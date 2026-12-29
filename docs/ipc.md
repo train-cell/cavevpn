@@ -133,6 +133,13 @@ Switching the address service off, or connecting with `allowUnverifiedExitIp`, d
 
 On a system without `hold-until-verified` a question about the address would let applications out as well. After a wrong answer the agent starts no attempt there by itself, only when the person asks for one.
 
+### A strict profile that connects by itself
+
+With `autoConnect` nobody may be there who sees that it did not work. A strict profile therefore closes everything before its first attempt, and stays `BLOCKED` with the reason when it cannot connect: no network yet, a wrong address, keys that are locked, a setting that is missing. It tries again when the network changes, and also by itself after a while. Where even the guard cannot be set, the state is `ERROR`.
+
+- When a person asks for the connection and nothing was changed yet, a failure still ends with `OFF` and the reason. The same goes for a profile that is not strict.
+- `connection.disconnect` always opens the network again, and the profile stays off until the computer changes network. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
+
 ### When the disk is full
 
 A guard that is on record already can be closed without another line in the journal. Disconnecting and recovery work, and that nothing is wanted any more is recorded by making the journal shorter, which needs no room. If not even that works, the network is open, but the operation ends with `error` and `STORAGE_FULL`: the next start would connect again.

@@ -50,6 +50,7 @@ func (e *Engine) automate(evs []platform.Event, moved bool) {
 	for _, ev := range evs {
 		switch ev.Kind {
 		case platform.EventNetworkChanged, platform.EventPowerChanged, platform.EventResume:
+			e.retryRule()
 			e.startRule(untrusted(e.network(), e.co.nameless))
 			return
 		}
@@ -100,7 +101,7 @@ func untrusted(n platform.NetworkInfo, nameless bool) func(*storage.Profile) boo
 func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	c := &e.co
 	e.mu.Lock()
-	idle := c.want == nil && c.op == "" && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && (e.m.f.phase == phaseIdle || e.m.f.phase == phaseFailed) && e.jn() != nil
+	idle := c.want == nil && c.op == "" && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && (e.m.f.phase == phaseIdle || e.m.f.phase == phaseFailed || c.rule != "") && e.jn() != nil
 	n := e.m.network
 	var found []*storage.Profile
 	for _, p := range e.m.profiles {
@@ -117,6 +118,10 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	})
 	p := found[0]
 	t, err := e.aim(p, "", false)
+	if err != nil && t.strict() {
+		e.refused(t, err.Code)
+		return
+	}
 	if err != nil {
 		e.idle(&failure{reason: err.Code})
 		return
@@ -130,6 +135,39 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	op := e.startOp("connect")
 	e.request(t)
 	e.bring(op.OperationID, t, false)()
+}
+
+// byItself closes everything before a strict profile tries to connect without
+// anybody having asked. Nobody is there who would see that it does not work, so
+// it ends closed and not open, and nothing gets out while it tries.
+func (e *Engine) byItself(op string, t target) {
+	e.co.was = true
+	e.update(func(m *model) { m.f.phase, m.f.mode = phaseConnecting, t.mode() })
+	_ = e.intend(op, t) // the attempt says it when this does not work
+	e.secure(t, true)
+}
+
+// refused is the same when something is missing and no attempt can begin.
+func (e *Engine) refused(t target, reason string) {
+	c := &e.co
+	if c.rule == t.profile.ProfileID && e.reason() == reason {
+		return // nothing has changed since the last time
+	}
+	op := e.startOp("connect").OperationID
+	e.replaceOp(op)
+	e.request(t)
+	e.byItself(op, t)
+	c.rule = t.profile.ProfileID
+	e.stay(t, false, reason, func() {})
+	e.settle()
+	e.settled("error", reason)
+}
+
+// retryRule tries again what a rule wanted and could not begin.
+func (e *Engine) retryRule() {
+	if id := e.co.rule; id != "" {
+		e.startRule(func(p *storage.Profile) bool { return p.ProfileID == id })
+	}
 }
 
 const confirmTime = 60 * time.Second
