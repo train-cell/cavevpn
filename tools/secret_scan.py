@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository and package archive secret/PII/fixture leak scanner (P13-01, E13-05).
+"""Repository and package archive secret/PII/fixture leak scanner.
 
 Scans tracked source files, docs, reports, and (with --packages DIR) every file
 inside generated .tar.gz, .deb and .pkg packages for:
@@ -24,7 +24,6 @@ SKIP_DIRS = {
     ".git", "node_modules", "target", ".project", "dist", "reports",
     "__pycache__", ".vite", ".claude",
 }
-SKIP_FILES = {"PLAN.md", "COMPETITOR_RESEARCH.el.md", "STATUS.md"}
 TEXT_EXTS = {
     ".go", ".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".py", ".sh", ".ps1",
     ".json", ".yaml", ".yml", ".toml", ".md", ".txt", ".conf", ".service",
@@ -43,7 +42,6 @@ PATTERNS = [
 # Allowed synthetic example placeholder paths / self-patterns
 ALLOWLIST_SUBSTRINGS = [
     "secret_scan.py",
-    "validate_registry.py",
     "e2e-visual.mjs",
     "e2e-admin.mjs",
 ]
@@ -64,14 +62,22 @@ def scan_text(rel: str, text: str, in_package: bool = False):
     return findings
 
 
+def workspace_files():
+    """Everything that a commit could take along. What git ignores can never get out that way."""
+    r = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout:
+        return [ROOT / name for name in sorted(r.stdout.split("\0")) if name]
+    return sorted(ROOT.rglob("*"))
+
+
 def scan_workspace():
     findings = []
-    for p in sorted(ROOT.rglob("*")):
+    for p in workspace_files():
         if not p.is_file():
             continue
         rel = p.relative_to(ROOT).as_posix()
         parts = set(p.relative_to(ROOT).parts)
-        if parts & SKIP_DIRS or p.name in SKIP_FILES:
+        if parts & SKIP_DIRS:
             continue
         if p.suffix.lower() not in TEXT_EXTS:
             continue
