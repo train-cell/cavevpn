@@ -137,6 +137,37 @@ test("reduced motion jumps to the place without a flight", async ({ cave }) => {
   expect(await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.moving)).toBe(false);
 });
 
+/**
+ * The ring around a sign, seen without colours: how much its brightness stands
+ * out from what is inside of it, or 0 where nothing is drawn. The label is on the right
+ * and the route goes down, so only the upper left quarter is read.
+ */
+const ring = (cave: Cave, point: Point, radius: number): Promise<number> =>
+  cave.page.evaluate(
+    ([place, r]) => {
+      const canvas = [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].at(-1)!;
+      const copy = document.createElement("canvas");
+      [copy.width, copy.height] = [canvas.width, canvas.height];
+      const context = copy.getContext("2d", { willReadFrequently: true })!;
+      context.drawImage(canvas, 0, 0);
+      const { x, y } = [...window.caveDemo!.maps][0]!.locate(place as [number, number]);
+      const ratio = canvas.width / canvas.getBoundingClientRect().width;
+      const light = (distance: number, angle: number): number | null => {
+        const [red, green, blue, alpha] = context.getImageData(Math.round((x + distance * Math.cos(angle)) * ratio), Math.round((y + distance * Math.sin(angle)) * ratio), 1, 1).data as unknown as [number, number, number, number];
+        const part = (v: number): number => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+        return alpha < 200 ? null : 0.2126 * part(red) + 0.7152 * part(green) + 0.0722 * part(blue);
+      };
+      return Math.min(
+        ...[1.05, 1.15, 1.25, 1.35, 1.45].map((turn) => {
+          // The edges are soft, so the best of a few pixels counts.
+          const seen = (from: number): number[] => [0, 0.5, 1, 1.5, 2].flatMap((more) => light(r + from + more, turn * Math.PI) ?? []);
+          return Math.max(0, ...seen(3).flatMap((line) => seen(1).map((gap) => (Math.max(line, gap) + 0.05) / (Math.min(line, gap) + 0.05))));
+        }),
+      );
+    },
+    [point, radius] as const,
+  );
+
 for (const from of ["the app", "the system"] as const) {
   test(`a new theme and reduced motion from ${from} arrive while the camera is on its way`, async ({ cave }) => {
     const system = from === "the system";
@@ -149,7 +180,7 @@ for (const from of ["the app", "the system"] as const) {
     if (system) await cave.page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
     await cave.open({ scene: "OFF", lang: "en", ...(system ? { motion: null } : { theme: "dark" }) });
     /** Another window of this person changed the settings. */
-    const settings = (look: { theme?: "light" | "system"; reducedMotion?: "on" | "system" }): Promise<void> =>
+    const settings = (look: { theme?: "light" | "high-contrast" | "system"; reducedMotion?: "on" | "system" }): Promise<void> =>
       cave.page.evaluate(async (changes) => {
         const { agent } = window.caveDemo!;
         agent.emit("preferences.changed", { ...(await agent.call("service.status", {})).preferences, ...changes });
@@ -179,8 +210,11 @@ for (const from of ["the app", "the system"] as const) {
     await (system ? cave.page.emulateMedia({ colorScheme: "light" }) : settings({ theme: "light" }));
     await expect(cave.page.locator("html")).toHaveAttribute("data-theme", "light");
     expect((await flight()).moving).toBe(true);
+    await (system ? cave.page.emulateMedia({ contrast: "more" }) : settings({ theme: "high-contrast" }));
+    await expect(cave.page.locator("html")).toHaveAttribute("data-theme", "high-contrast");
+    expect((await flight()).moving).toBe(true);
     // Reduced motion ends it at once, at the place that was chosen.
-    await (system ? cave.page.emulateMedia({ reducedMotion: "reduce" }) : settings({ theme: "light", reducedMotion: "on" }));
+    await (system ? cave.page.emulateMedia({ reducedMotion: "reduce" }) : settings({ theme: "high-contrast", reducedMotion: "on" }));
     await expect(cave.page.locator("html")).toHaveAttribute("data-motion", "off");
     await expect.poll(async () => (await flight()).moving).toBe(false);
     expect((await flight()).lat).toBeCloseTo(end, 1);
@@ -194,9 +228,32 @@ for (const from of ["the app", "the system"] as const) {
     await expect(cave.panel).toContainText("Selected exitΣτοκχόλμη");
     await expect(cave.status).toContainText("VPN is off");
     await expect(cave.status.locator("svg").first()).toBeVisible();
+    const bar = await cave.page.locator(".place--selected").first().evaluate((el) => {
+      const { content, width, display } = getComputedStyle(el, "::before");
+      return { drawn: content !== "none" && display !== "none", width: parseFloat(width) };
+    });
+    expect(bar).toEqual({ drawn: true, width: 3 });
+    expect(await ring(cave, STOCKHOLM, 8)).toBeGreaterThan(3);
+    expect(await ring(cave, REYKJAVIK, 8)).toBe(0);
     expect(await cave.commands()).toEqual([]);
   });
 }
+
+test("a ring marks the chosen exit in every theme, alone and inside a group", async ({ cave }) => {
+  for (const theme of ["dark", "light", "high-contrast"] as const) {
+    // From far away Frankfurt shares its sign with Amsterdam. The connection goes there.
+    await cave.open({ scene: "CONNECTING", theme });
+    await cave.mapReady();
+    expect(await ring(cave, FRANKFURT, 11), theme).toBeGreaterThan(3);
+    expect(await ring(cave, REYKJAVIK, 8), theme).toBe(0);
+    await cave.open({ theme });
+    await cave.mapReady();
+    expect(await ring(cave, FRANKFURT, 11), `${theme}, nothing chosen`).toBeLessThan(1.5);
+    await cave.pick("Στοκχόλμη");
+    await cave.mapReady();
+    expect(await ring(cave, STOCKHOLM, 8), theme).toBeGreaterThan(3);
+  }
+});
 
 test("the system setting for reduced motion counts too", async ({ cave }) => {
   await cave.page.emulateMedia({ reducedMotion: "reduce" });
