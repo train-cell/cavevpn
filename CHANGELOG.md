@@ -106,6 +106,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- The filter lists that come with the app say what they are: small lists collected for this project, and test entries for phishing and malware that protect from nothing. Before, they named other projects as their source. The entries are the same.
 - The guides now lead from the source code to an installed app and to a working exit server. They name the commands, the tools and the folder of the packages, and a page for testers covers macOS and Windows. They no longer say that a home gateway can be reached from outside, that filters without a VPN work on macOS and Windows, or that every key is stored encrypted.
 - In Greek, the help opens the Greek guides for a gateway and an exit.
 - `scripts/package.sh` without a target shows its usage. Before, it emptied `dist` and built every package.

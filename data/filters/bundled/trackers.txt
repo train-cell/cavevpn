@@ -1,5 +1,5 @@
-# Cave VPN Bundled Filter Snapshot — Category: trackers
-# Source: curated-permissive-trackers-baseline (CC0-1.0 / public-domain baseline; opt-in online HaGeZi Multi Normal/Pro)
+# Cave VPN starter list, category: trackers
+# Collected by hand for this project, CC0-1.0. Nothing was copied from another list.
 # Updated: 2026-12-28
 google-analytics.com
 ssl.google-analytics.com
