@@ -24,6 +24,8 @@ The other way is the Network Extension (`NEPacketTunnelProvider`). It needs an A
 ## Limits
 
 - **Strict mode is not supported.** macOS opens the network without waiting for any service, so the time between the start of the computer and the start of the service would stay open. The adapter says so and refuses such a profile. After a crash of the service the guard stays.
+- **Connections that are older than the service. This is open.** In two runs on a hosted Mac a few packets of such connections left beside the tunnel while the exit was dead. According to the source of the kernel, programs that use Apple's network library can send to the card without passing PF. macOS stops giving out such ways when PF has an anchor that is not Apple's. So the service puts its anchor there when it starts, still empty. A way that exists already stays. That this explains the packets is not proven yet.
+- **An empty anchor stays after removal.** PF keeps the name `com.apple/000.cavevpn` until the next start of the computer, without any rule in it.
 - Another program that runs as administrator gets through during the hold.
 - A TCP packet that belongs to no connection reaches the kernel, which drops it. No connection opens.
 - A UDP answer in fragments needs the line `scrub-anchor "com.apple/*"` of the stock `/etc/pf.conf`. Without it the answer is blocked. IPv6 fragments are always blocked.
@@ -34,7 +36,9 @@ The other way is the Network Extension (`NEPacketTunnelProvider`). It needs an A
 
 ## What has been checked
 
-The code builds. The PF rules are compared with the shared policy on 300,000 random packets that leave and 360,000 that arrive. Of the arriving ones, the test skips those that cannot exist. The tunnel has carried packets inside the memory of a test. **It has never run on a real Mac.** That needs a test Mac whose network may be changed.
+The code builds. The PF rules are compared with the shared policy on 300,000 random packets that leave and 360,000 that arrive. Of the arriving ones, the test skips those that cannot exist. The tunnel has carried packets inside the memory of a test.
+
+The service and its tunnel have run twice on a hosted virtual Mac with macOS 26.7.3. A crash of the service, a card that goes away and comes back, an update and `cavevpn recover` left no packet beside the tunnel. A dead exit did, see the limits. The exit of these runs had a route of its own. An ordinary Mac with one card has none, and there the routes of that time would most likely have kept the tunnel from coming up. They have been changed since, and the change has not run on a real system yet. **A Mac on a desk, sleep and Wi-Fi are not tried.**
 
 ## Sources
 
