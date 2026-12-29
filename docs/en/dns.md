@@ -8,7 +8,7 @@ Every program asks for a name before it opens a page. With local filters on, Cav
 
 - **The provider.** Quad9, Mullvad DNS or Cloudflare. Nothing changes before you choose one. The provider sees the names you look up and the address they come from: your own without a VPN, the one of the exit with it.
 - **The lists.** Ads, trackers, phishing, malware and your own names. Small starter lists for ads and trackers come with the app. The files for phishing and malware are only placeholders, so download a list for these two.
-- **Exceptions.** A name on a list for ads or trackers can be allowed for up to 24 hours. Names on a list for phishing or malware cannot.
+- **Exceptions.** A name on a list for ads or trackers can be allowed for up to 24 hours. Names on a list for phishing or malware cannot. An exception ends on time also when the clock is set back or the computer starts with an old one. After a sudden loss of power it can last up to a minute longer.
 
 "Why is it blocked?" shows which list and which rule stopped a name. It looks at the lists on your computer and asks nobody.
 

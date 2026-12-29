@@ -652,7 +652,7 @@ func (e *Engine) exceptionsList(*call) (any, *agentapi.Error) {
 	defer e.mu.Unlock()
 	out := contracts.ExceptionsListResponse{Items: []contracts.Exception{}}
 	for _, l := range e.m.leases {
-		if d, ok := readException(l); ok && leaseLeft(l, e.now(), e.mono(), e.o.Boot) > 0 {
+		if d, ok := readException(l); ok && leaseLeft(l, e.now(), e.mono()) > 0 {
 			out.Items = append(out.Items, showException(l, d))
 		}
 	}
