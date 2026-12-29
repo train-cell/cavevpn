@@ -46,7 +46,7 @@ jobs:
         run: |
           python3 tests/lab/test_host_guard.py
           python3 tests/lab/host_guard.py
-      - name: Secret, personal-path & leak scan (E13-05)
+      - name: Secret, personal-path & leak scan
         run: python3 tools/secret_scan.py
       - name: Test the licence rules
         run: python3 tests/licences_test.py
