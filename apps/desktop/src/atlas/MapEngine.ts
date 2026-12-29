@@ -1,4 +1,4 @@
-import type { LonLat } from "@cavevpn/atlas";
+import { RAD, angularDistance, greatCircle, type LonLat } from "@cavevpn/atlas";
 import { MAP_PALETTE, PALETTE, globeDiameter, type ThemeName } from "@cavevpn/ui";
 import { loadCoarse, loadFine, loadPicker, loadRelief } from "./assets";
 import { CameraController, DRAG_THRESHOLD, MAX_ZOOM, type Projection } from "./CameraController";
@@ -60,6 +60,8 @@ export class MapEngine {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private held: LonLat | null = null;
   private pressed: { x: number; y: number; dragged: boolean } | null = null;
+  /** Something draws itself, such as a new route. */
+  private drawing = false;
   private pinch: { distance: number; zoom: number } | null = null;
   private trail: { t: number; lon: number; lat: number }[] = [];
   private gestureZoom = 1;
@@ -107,7 +109,8 @@ export class MapEngine {
     let more = false;
     if (this.camera.projection === "globe") more = this.globe?.render(this.camera, ratio, now, this.camera.still) ?? false;
     else this.flat?.render(this.camera, ratio, moving || this.pressed !== null);
-    this.signs.render(this.camera, ratio);
+    more = this.signs.render(this.camera, ratio, now) || more;
+    this.drawing = more;
     this.events.onCentre(this.camera.centre);
     if (more || this.camera.moving) this.invalidate();
     else if (moving && this.camera.projection === "flat") this.invalidate();
@@ -133,7 +136,7 @@ export class MapEngine {
   }
 
   setScene(scene: MarkerScene): void {
-    this.signs.setScene(scene);
+    this.signs.setScene(scene, performance.now());
     this.invalidate();
   }
 
@@ -184,6 +187,7 @@ export class MapEngine {
       this.globe.setGeometry(pack);
       this.globe.setLand(this.land);
       this.use("globe");
+      this.camera.arrive(performance.now());
       performance.mark("cave:globe");
       void this.refine();
       return true;
@@ -263,6 +267,24 @@ export class MapEngine {
     const wide = Math.max(size, 2.5);
     const zoom = Math.min(6, Math.max(1, 0.36 / Math.sin(Math.min(1.4, (wide * Math.PI) / 180))));
     this.camera.moveTo(point, zoom, performance.now());
+  }
+
+  /** Steps back so that a new connection can be seen from end to end. Stays when it can be already. */
+  reveal(from: LonLat, to: LonLat): void {
+    if (this.pointers.size > 0) return;
+    const { width, height } = this.camera.frame;
+    const inside = [from, to].every((point) => {
+      const { x, y, facing } = this.camera.project(point);
+      return facing > 0.12 && x > 24 && y > 24 && x < width - 24 && y < height - 24;
+    });
+    if (inside) return;
+    const line = greatCircle(from, to);
+    const half = angularDistance(from, to) / 2;
+    const zoom = Math.max(1, Math.min(this.camera.zoom, 0.7 / Math.sin(Math.min(90, Math.max(half, 5)) * RAD)));
+    const [lon, lat] = line[Math.floor(line.length / 2)]!;
+    // Seen from right above, an arc is a straight line. From nearer the equator it rises.
+    const aside = Math.min(26, half * 0.62, Math.max(0, 78 - half));
+    this.camera.moveTo([lon, lat - (lat < 0 ? -aside : aside)], zoom, performance.now());
   }
 
   centre(point: LonLat): void {
@@ -456,7 +478,7 @@ export class MapEngine {
 
   /** Everything has arrived and is drawn, and nothing moves. */
   get settled(): boolean {
-    return (this.status === "globe" || this.status === "flat") && this.coming === 0 && this.request === 0 && !this.camera.moving;
+    return (this.status === "globe" || this.status === "flat") && this.coming === 0 && this.request === 0 && !this.camera.moving && !this.drawing;
   }
 
   dispose(): void {

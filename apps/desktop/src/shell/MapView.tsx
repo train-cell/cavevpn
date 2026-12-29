@@ -114,6 +114,15 @@ export function MapView(): ReactElement {
     if (middle && engine.current && !engine.current.touched) engine.current.centre(middle);
   }, [middle]);
 
+  // A connection that has just been confirmed is shown from end to end.
+  const connected = useRef(activeId);
+  useEffect(() => {
+    if (activeId === connected.current) return;
+    connected.current = activeId;
+    const route = scene.routes.find((r) => r.kind === "active");
+    if (route) engine.current?.reveal(route.from, route.to);
+  }, [activeId, scene]);
+
   const seen = useRef(focus?.seq ?? 0);
   useEffect(() => {
     if (!focus || focus.seq === seen.current) return;

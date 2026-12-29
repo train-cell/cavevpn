@@ -74,6 +74,29 @@ describe("the camera", () => {
     expect(camera.moving).toBe(false);
   });
 
+  it("turns the last bit of the way to its first picture, and not at all without motion", () => {
+    camera.set([23, 38]);
+    camera.arrive(0);
+    expect(camera.moving).toBe(true);
+    expect(run()).toBeLessThanOrEqual(730);
+    expect(camera.centre).toEqual([23, 38]);
+    camera.still = true;
+    camera.arrive(0);
+    expect([camera.moving, camera.centre]).toEqual([false, [23, 38]]);
+  });
+
+  it("sees a point above the ground beyond the edge, until the Earth is in the way", () => {
+    camera.set([0, 0]);
+    const ground = camera.projectAbove([95, 0], 0);
+    const high = camera.projectAbove([95, 0], 0.3);
+    expect([ground.seen, high.seen]).toEqual([false, true]);
+    expect(high.x).toBeGreaterThan(ground.x);
+    expect(camera.projectAbove([170, 0], 0.3).seen).toBe(false);
+    camera.projection = "flat";
+    expect(camera.projectAbove([95, 0], 0.3)).toMatchObject({ x: camera.project([95, 0]).x, seen: true });
+    camera.projection = "globe";
+  });
+
   it("jumps when motion is off", () => {
     camera.still = true;
     camera.moveTo([100, 20], 3, 0);
