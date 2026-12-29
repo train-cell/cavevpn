@@ -41,6 +41,8 @@ type coordinator struct {
 	// theirs says that somebody else changed the guard. Then a person decides
 	// about it, and until then nobody touches it.
 	theirs bool
+	// futile is what is wrong with the guard although it was set again.
+	futile string
 
 	op      string // running operation
 	then    *hooks // what depends on how it ends

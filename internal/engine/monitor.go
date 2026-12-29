@@ -135,10 +135,11 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	bad := f.judge()
 	if !l.strict() && l.mode() != ModeFilters && !c.theirs && f.proofs[CheckBlock].status != pass && !interrupted(ctx) {
 		// The tunnel can work without its guard, and nobody has to lose it for that.
-		// Setting the guard again helps when another program took it away.
-		if f.proofs[CheckBlock].status == failed {
-			_ = e.renewGuard(ctx, l, true)
-		}
+		// Setting the guard again helps when another program took it away. When it
+		// did not help it is not repeated, as every time can cost the other programs
+		// their connections.
+		p := f.proofs[CheckBlock]
+		again := p.status == failed && p.detail != c.futile && e.renewGuard(ctx, l, true) == nil
 		if bad == nil { // otherwise everything is looked at again below
 			ip := f.ip
 			if f = e.look(ctx, l); f.ip.status == "" {
@@ -148,7 +149,13 @@ func (e *Engine) recheck(reason string, address bool) findings {
 				return f
 			}
 			bad = f.judge()
+			if now := f.proofs[CheckBlock]; again && now.status == failed {
+				c.futile = now.detail
+			}
 		}
+	}
+	if f.proofs[CheckBlock].status == pass {
+		c.futile = ""
 	}
 	// What was wrong before and still is needs no second look.
 	if still := known && c.names.wrong() != ""; bad != nil && !still && !interrupted(ctx) {

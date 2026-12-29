@@ -228,7 +228,7 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	// A profile that is not strict goes on without a proof that nothing leaves
 	// beside the tunnel. It is the one thing nobody may believe without one.
 	if guard := f.proofs[CheckBlock]; f.mode != ModeFilters && (guard.now(now) == failed || guard.now(now) == unknown && guard.fresh(now)) {
-		return StateError, ReasonBlock
+		return StateError, orElse(guard.reason, ReasonBlock)
 	}
 	// A check the profile does not depend on still has to be named when it
 	// found something.

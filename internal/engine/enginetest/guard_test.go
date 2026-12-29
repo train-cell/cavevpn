@@ -17,17 +17,19 @@ import (
 )
 
 func TestRemovedGuardLeavesATrace(t *testing.T) {
-	in(t, func(w *world) {
-		a, _ := w.ready(set{"failureMode": "strict"})
-		a.wantOp(a.connect("p1"), "ok", "")
-		a.until("EXIT_ACTIVE")
-		n := len(a.states())
-		w.os.emit(platform.EventGuardTampered)
-		time.Sleep(time.Second)
-		if s := a.states()[n:]; !slices.Equal(s, []string{"ERROR GUARD_TAMPERED", "EXIT_ACTIVE"}) {
-			t.Errorf("states %v", s)
-		}
-	})
+	for _, mode := range []string{"strict", "manual"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			n := len(a.states())
+			w.os.emit(platform.EventGuardTampered)
+			time.Sleep(time.Second)
+			if s := a.states()[n:]; !slices.Equal(s, []string{"ERROR GUARD_TAMPERED", "EXIT_ACTIVE"}) {
+				t.Errorf("%s: states %v", mode, s)
+			}
+		})
+	}
 }
 
 // Another program takes the guard away, and the system says nothing about it.
@@ -66,6 +68,7 @@ func TestGuardWithoutAProof(t *testing.T) {
 					a.wantOp(a.connect("p1"), "ok", "")
 					a.until("EXIT_ACTIVE")
 					w.os.set(func(o *fakeOS) { o.broken["block"] = b })
+					n := w.os.count("Guard") + w.os.count("Hold")
 					time.Sleep(2 * time.Minute)
 					for range 3 {
 						s := a.snap()
@@ -80,8 +83,24 @@ func TestGuardWithoutAProof(t *testing.T) {
 						}
 						time.Sleep(20 * time.Minute)
 					}
+					if n = w.os.count("Guard") + w.os.count("Hold") - n; mode == "manual" && n > 1 {
+						// It helps no more than the first time, and on a Mac it costs
+						// every program its connections.
+						t.Errorf("the guard was set %d times", n)
+					}
 					w.os.set(func(o *fakeOS) { delete(o.broken, "block") })
 					a.within(2*time.Minute, "EXIT_ACTIVE")
+					w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+					time.Sleep(2 * time.Minute)
+					if s := say(a.snap()); s != "EXIT_ACTIVE" || !w.os.has("guard") {
+						t.Errorf("gone afterwards: it says %s, guard %v", s, w.os.has("guard"))
+					}
+					n = w.os.count("Guard")
+					w.os.set(func(o *fakeOS) { o.broken["block"] = b })
+					time.Sleep(2 * time.Minute)
+					if n = w.os.count("Guard") - n; mode == "manual" && b.Status == "fail" && n != 1 {
+						t.Errorf("wrong once more: the guard was set %d times", n)
+					}
 				})
 			})
 		}
