@@ -212,7 +212,7 @@ def add_exit(n):
     private, public = keys.stderr.strip(), keys.stdout.strip()
     sh(EXITS[n], f"wg set wg0 peer {public} allowed-ips {net}.2/32,{net6}:2/128")
     server = sh(EXITS[n], "cat /tmp/pub").stdout.strip()
-    conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.2/32, {net6}:2/128\nDNS = {net}.1\n"
+    conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.2/32, {net6}:2/128\nDNS = {net}.1, {net6}:1\n"
             f"[Peer]\nPublicKey = {server}\nEndpoint = 203.0.113.{n}:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 15\n")
     d = ask("exits.inspect", {"format": "wireguard", "content": conf})
     return ask("exits.save", {"handle": d["handle"], "label": f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
@@ -295,10 +295,36 @@ def connects(line):
     r = line.no_leak()
     check(r["Transport"] > 0, "no tunnel packets")
     check(set(s["checks"].values()) == {"pass"}, f"checks: {s['checks']}")
+    check(egress() == (None, None), f"both families answered, but it says {egress()}")
     disconnect()
     check(ours_left() == "", f"left behind: {ours_left()}")
     check(seen_as() != "203.0.113.1", "still behind the exit")
     return f"connected in {took:.2f} s with the app's round trips, {r['Transport']} tunnel packets, 0 leaks, {len(s['checks'])} checks passed"
+
+
+def egress():
+    """What is said next to the check of IPv4 and of IPv6."""
+    code = {e["check"]: e["reasonCode"] for e in ask("core.snapshot")["evidence"]}
+    return code["egressV4"], code["egressV6"]
+
+
+def exit_loses_ipv6(line):
+    """The exit carries only IPv4 any more. Nothing leaks, and nobody claims that IPv6 works."""
+    net6 = "fd81:0:201::1/64"
+    sh(EXITS[1], f"ip -6 addr del {net6} dev wg0")
+    try:
+        connect()
+        check(seen_as(4) == "203.0.113.1" and seen_as(6) is None, f"seen as {seen_as(4)} and {seen_as(6)}")
+        check(egress() == (None, "FAMILY_NOT_ANSWERED"), f"it says {egress()}")
+        line.reset(1)
+        traffic()
+        line.no_leak()
+    finally:
+        sh(EXITS[1], f"ip -6 addr add {net6} dev wg0 nodad")
+    ask("health.run", {"checks": ["egressV6"], "revealExitIp": False})
+    until("the answer over IPv6", lambda: egress() == (None, None), 70)
+    disconnect()
+    return "IPv4 answers, IPv6 is named as not answered, 0 leaks, and it notices when IPv6 is back"
 
 
 def address_of(name, user="1000"):
@@ -536,7 +562,7 @@ def console_tool(line):
     return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
 
 
-SCENARIOS = [connects, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, provider_gone, port_taken, dns_neighbour, measures, console_tool]
 
 
 def prepare():
