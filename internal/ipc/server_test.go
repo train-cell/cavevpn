@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -287,10 +288,12 @@ func TestSlowReader(t *testing.T) {
 	waitFor(t, func() bool { return e.hub.Subscribers() == 2 })
 	blob := []byte(`{"x":"` + strings.Repeat("z", 32<<10) + `"}`)
 	got := make(chan int64, 1)
+	var read atomic.Int64
 	go func() {
 		var last int64
 		for ev := range good.Events {
 			last = ev.Sequence
+			read.Store(last)
 			if ev.Event == "policy.settled" {
 				break
 			}
@@ -299,6 +302,9 @@ func TestSlowReader(t *testing.T) {
 	}()
 	const sent = 400
 	for i := 0; i < sent; i++ {
+		// The good client sets the pace. On a busy machine it would otherwise fall
+		// behind as well, and be thrown out for a good reason.
+		waitFor(t, func() bool { return int64(i)-read.Load() < maxQueuedEvents/4 })
 		start := time.Now()
 		e.hub.Publish(Event{Name: "connection.state", Terminal: true, Data: blob})
 		if d := time.Since(start); d > 500*time.Millisecond {
@@ -310,7 +316,10 @@ func TestSlowReader(t *testing.T) {
 	if last := <-got; last != sent+1 {
 		t.Fatalf("the good client got %d of %d events", last, sent+1)
 	}
-	waitFor(t, func() bool { return e.hub.Subscribers() == 1 })
+	// By now, and not only when a write to it has taken too long.
+	if n := e.hub.Subscribers(); n != 1 {
+		t.Fatalf("%d clients are left, so the stuck one still gets events", n)
+	}
 }
 
 func TestSocketTakeover(t *testing.T) {

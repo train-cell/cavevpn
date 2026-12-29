@@ -441,6 +441,7 @@ def cmd_test(_args):
         ("documents", [sys.executable, "tools/docs_check.py"]),
         ("workflows", [sys.executable, "tools/ci_check.py"]),
         ("workflow rules", [sys.executable, "tests/ci_check_test.py"]),
+        ("release rules", [sys.executable, "tests/release_check_test.py"]),
     ]
     if has_registry():
         steps.append(("registry", [sys.executable, "tools/validate_registry.py"]))

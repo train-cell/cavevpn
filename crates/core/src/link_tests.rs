@@ -94,6 +94,8 @@ struct Bench {
     client: Client,
     seen: Arc<Seen>,
     dials: mpsc::UnboundedReceiver<DuplexStream>,
+    /// How many milliseconds the next channels take to open.
+    slow: Arc<AtomicU64>,
 }
 
 impl Bench {
@@ -105,9 +107,12 @@ impl Bench {
     fn refusing(refusals: u64) -> Self {
         let (tx, dials) = mpsc::unbounded_channel();
         let left = Arc::new(AtomicU64::new(refusals));
+        let slow = Arc::new(AtomicU64::new(0));
+        let pause = slow.clone();
         let dial: Dial = Box::new(move || {
-            let (tx, left) = (tx.clone(), left.clone());
+            let (tx, left, pause) = (tx.clone(), left.clone(), pause.clone());
             Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(pause.load(Ordering::Relaxed))).await;
                 if left.load(Ordering::Relaxed) > 0 {
                     left.fetch_sub(1, Ordering::Relaxed);
                     return Err(io::ErrorKind::NotFound.into());
@@ -124,6 +129,7 @@ impl Bench {
             client,
             seen,
             dials,
+            slow,
         }
     }
 
@@ -250,6 +256,28 @@ async fn a_change_survives_a_broken_channel_with_the_same_key() {
     assert_eq!(again["expectedRevision"], sent["expectedRevision"]);
     a.ok(&again, 6, json!({"operationId":"op-1"})).await;
     change.await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_that_waited_too_long_is_not_sent_again() {
+    let mut b = Bench::new();
+    let mut a = b.agent().await;
+    a.greet("s", 1, 5).await;
+    let change = b.call("connection.connect", json!({"profileId":"p"}));
+    assert_eq!(a.next().await["command"], "connection.connect");
+    // Its time runs out while the next channel opens, when nobody looks.
+    b.slow.store(1500, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    drop(a);
+    let mut a = b.agent().await;
+    a.greet("s2", 1, 6).await;
+    assert_eq!(code(change.await.unwrap()), Code::AgentUnreachable);
+    // The next thing the agent hears is something else.
+    let question = b.call("exits.list", json!({}));
+    let heard = a.next().await;
+    assert_eq!(heard["command"], "exits.list");
+    a.ok(&heard, 6, json!({"items": []})).await;
+    question.await.unwrap().unwrap();
 }
 
 #[tokio::test(start_paused = true)]

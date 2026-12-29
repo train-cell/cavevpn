@@ -392,6 +392,25 @@ export class MapEngine {
       this.camera.zoomAt((this.gestureZoom * event.scale) / this.camera.zoom, at.x, at.y);
     });
     window.addEventListener("resize", () => this.measure(), { signal });
+    this.watchDensity();
+  }
+
+  /**
+   * A window that goes to a screen with another density keeps its size. WebKit
+   * then sends no "resize" and the observer is silent, so the Earth would stay
+   * blurred until the next change. The query covers a little more than the
+   * present value, because browsers round values such as 4/3 in their own way.
+   */
+  private watchDensity(): void {
+    const ratio = window.devicePixelRatio || 1;
+    window.matchMedia(`(min-resolution: ${ratio - 0.01}dppx) and (max-resolution: ${ratio + 0.01}dppx)`).addEventListener(
+      "change",
+      () => {
+        this.measure();
+        this.watchDensity();
+      },
+      { once: true, signal: this.off.signal },
+    );
   }
 
   private spread(): number {

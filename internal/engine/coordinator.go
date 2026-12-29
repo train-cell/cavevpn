@@ -9,6 +9,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/backoff"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
@@ -48,8 +49,13 @@ type coordinator struct {
 
 	nextCheck   time.Duration
 	nextFlow    time.Duration
+	silence     bool          // the next check is because nothing comes back
+	lateSince   time.Duration // since when no name is answered, 0 when they are
+	quietSince  time.Duration // since when the tunnel brings nothing in such checks
+	quietAt     uint64        // and what it had brought until then
 	nextAddress time.Duration
 	addressFail int
+	nextSpent   time.Duration // when to note again how much of the exceptions is used up
 	portal      bool          // the network had a sign-in page
 	nameBy      time.Duration // until when a Wi-Fi network has time to tell who it is
 	nameless    bool          // it did not
@@ -196,7 +202,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	if l.local() {
 		rc, cancel := context.WithCancel(ctx)
 		finished := make(chan struct{})
-		go func() { defer close(finished); ready <- e.startResolver(rc, l) }()
+		go func() { defer close(finished); defer crash.Report(); ready <- e.startResolver(rc, l) }()
 		defer func() { cancel(); <-finished }()
 	} else {
 		ready <- nil
@@ -242,13 +248,22 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 
 	e.stage(op, "VERIFYING")
 	e.show(phaseChecking, l)
+	began := e.mono()
+	before, counted := e.received(ctx)
 	found := e.check(ctx, l, held, true)
 	if ctx.Err() != nil {
 		return failedWith(ctx, context.Cause(ctx))
 	}
+	bad := found.judge()
+	if unanswered(bad) && l.mode() != ModeFilters {
+		// The handshake from before the tunnel fell silent still counts here.
+		if e.quiet(ctx, began, before, counted) >= deadLimit {
+			bad = e.noHandshake(found)
+		}
+	}
 	e.learned(l, found)
-	if f := found.judge(); f != nil {
-		return f
+	if bad != nil {
+		return bad
 	}
 	if f := addressFailure(l, found.ip); f != nil {
 		return f
@@ -476,7 +491,7 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	e.adopt(m, l, f)
 	e.refresh()
 	e.mu.Unlock()
-	c.cur, c.last, c.back, c.was, c.tries, c.retryAt = l, l, nil, true, 0, 0
+	c.cur, c.last, c.back, c.was, c.tries, c.retryAt, c.lateSince, c.quietSince = l, l, nil, true, 0, 0, 0, 0
 	c.want = &l.target
 	c.addressFail, c.nextAddress = 0, 0
 	e.settle()
@@ -621,7 +636,7 @@ func (e *Engine) try() {
 	if more && f.retry() {
 		c.retryAt = e.mono() + wait
 		e.update(func(m *model) {
-			m.f.reason = f.reason
+			m.f.reason = f.shown(c.was)
 			if c.was {
 				m.f.phase = phaseBlocked
 			} else {
@@ -645,7 +660,7 @@ func (e *Engine) giveUp(f *failure) {
 		e.stopResolver()
 		e.idle(f)
 	case c.want.strict() || c.was:
-		e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, f.reason })
+		e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, f.shown(false) })
 		e.planChecks()
 	default:
 		c.want = nil
@@ -761,7 +776,7 @@ func (e *Engine) release(why *failure) bool {
 		e.forget()
 	}
 	e.settle()
-	c.cur, c.back, c.last, c.guard, c.theirs = nil, nil, nil, nil, false
+	c.cur, c.back, c.last, c.guard, c.theirs, c.quietSince = nil, nil, nil, nil, false, 0
 	e.stopResolver()
 	e.idle(why)
 	return true

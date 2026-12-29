@@ -67,6 +67,27 @@ pub fn restore(saved: Option<Place>, screens: &[Screen], main: usize) -> Option<
     })
 }
 
+/// Where a window that exists already has to go to be seen again, for example
+/// after its screen was unplugged while it was hidden. `None` leaves it alone.
+pub fn back_in_sight(now: Place, screens: &[Screen], main: usize) -> Option<Place> {
+    let seen = |s: &Screen| {
+        if now.maximized {
+            // Its edges may lie a little outside, so its middle decides.
+            let middle = |start: i32, size: f64| f64::from(start) + size * s.scale / 2.0;
+            let (x, y) = (middle(now.x, now.width), middle(now.y, now.height));
+            (f64::from(s.x)..f64::from(s.x) + f64::from(s.width)).contains(&x)
+                && (f64::from(s.y)..f64::from(s.y) + f64::from(s.height)).contains(&y)
+        } else {
+            reachable(now, *s)
+        }
+    };
+    if screens.iter().any(seen) {
+        return None;
+    }
+    // A place nobody can reach always ends in the middle of the main screen.
+    restore(Some(Place { x: i32::MAX, ..now }), screens, main)
+}
+
 fn sane(p: &Place) -> bool {
     let size = |v: f64| v.is_finite() && (1.0..100_000.0).contains(&v);
     size(p.width) && size(p.height)
@@ -140,6 +161,33 @@ mod tests {
             let moved = restore(Some(p), &[LAPTOP], 0).unwrap();
             assert_ne!((moved.x, moved.y), (p.x, p.y));
         }
+    }
+
+    #[test]
+    fn a_hidden_window_whose_screen_is_gone_comes_back_in_sight() {
+        let away = place(3000, 300);
+        assert_eq!(back_in_sight(away, &[LAPTOP, BIG], 0), None);
+        let home = back_in_sight(away, &[LAPTOP], 0).unwrap();
+        assert_eq!((home.x, home.y), (220, 112));
+        assert_eq!((home.width, home.height), (1000.0, 700.0));
+        assert_eq!(back_in_sight(home, &[LAPTOP], 0), None);
+        assert_eq!(back_in_sight(away, &[], 0), None);
+
+        // Windows puts the edges of a maximized window outside the screen.
+        let full = |x, y, width, height| Place {
+            x,
+            y,
+            width,
+            height,
+            maximized: true,
+        };
+        assert_eq!(
+            back_in_sight(full(-8, 17, 1456.0, 891.0), &[LAPTOP], 0),
+            None
+        );
+        let home = back_in_sight(full(1432, -8, 2568.0, 1448.0), &[LAPTOP], 0).unwrap();
+        assert!(home.maximized && home.x >= 0 && home.y >= 25, "{home:?}");
+        assert!(home.width <= 1440.0 && home.height <= 875.0, "{home:?}");
     }
 
     #[test]

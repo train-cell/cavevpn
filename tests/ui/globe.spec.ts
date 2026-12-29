@@ -1,10 +1,12 @@
-import { expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+import { Cave, expect, inside, test, type Page } from "../../apps/desktop/e2e/harness";
 
 test.use({ globe: true });
 
 type Point = readonly [number, number];
 const FRANKFURT: Point = [8.68, 50.11];
 const PARIS: Point = [2.4, 47];
+const STOCKHOLM: Point = [18.07, 59.33];
+const REYKJAVIK: Point = [-21.94, 64.15];
 
 const at = async (cave: Cave, point: Point): Promise<{ x: number; y: number }> => {
   const box = (await cave.page.getByTestId("map").boundingBox())!;
@@ -65,7 +67,7 @@ test("a click chooses a country, a drag turns the globe, and the line between th
 test("a click on an exit selects it and does not connect", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "en" });
   await cave.mapReady();
-  const spot = await at(cave, [18.07, 59.33]);
+  const spot = await at(cave, STOCKHOLM);
   await cave.page.mouse.click(spot.x, spot.y);
   await expect(cave.page.locator(".card-place")).toContainText("Στοκχόλμη");
   await expect(cave.panel).toContainText("Στοκχόλμη");
@@ -135,6 +137,126 @@ test("reduced motion jumps to the place without a flight", async ({ cave }) => {
   expect(await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.moving)).toBe(false);
 });
 
+/**
+ * The ring around a sign, seen without colours: how much its brightness stands
+ * out from what is inside of it, or 0 where nothing is drawn. The label is on the right
+ * and the route goes down, so only the upper left quarter is read.
+ */
+const ring = (cave: Cave, point: Point, radius: number): Promise<number> =>
+  cave.page.evaluate(
+    ([place, r]) => {
+      const canvas = [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].at(-1)!;
+      const copy = document.createElement("canvas");
+      [copy.width, copy.height] = [canvas.width, canvas.height];
+      const context = copy.getContext("2d", { willReadFrequently: true })!;
+      context.drawImage(canvas, 0, 0);
+      const { x, y } = [...window.caveDemo!.maps][0]!.locate(place as [number, number]);
+      const ratio = canvas.width / canvas.getBoundingClientRect().width;
+      const light = (distance: number, angle: number): number | null => {
+        const [red, green, blue, alpha] = context.getImageData(Math.round((x + distance * Math.cos(angle)) * ratio), Math.round((y + distance * Math.sin(angle)) * ratio), 1, 1).data as unknown as [number, number, number, number];
+        const part = (v: number): number => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+        return alpha < 200 ? null : 0.2126 * part(red) + 0.7152 * part(green) + 0.0722 * part(blue);
+      };
+      return Math.min(
+        ...[1.05, 1.15, 1.25, 1.35, 1.45].map((turn) => {
+          // The edges are soft, so the best of a few pixels counts.
+          const seen = (from: number): number[] => [0, 0.5, 1, 1.5, 2].flatMap((more) => light(r + from + more, turn * Math.PI) ?? []);
+          return Math.max(0, ...seen(3).flatMap((line) => seen(1).map((gap) => (Math.max(line, gap) + 0.05) / (Math.min(line, gap) + 0.05))));
+        }),
+      );
+    },
+    [point, radius] as const,
+  );
+
+for (const from of ["the app", "the system"] as const) {
+  test(`a new theme and reduced motion from ${from} arrive while the camera is on its way`, async ({ cave }) => {
+    // A machine without a graphics card draws each step of the flight by itself.
+    test.setTimeout(2 * test.info().project.timeout);
+    const system = from === "the system";
+    const flight = (): Promise<{ moving: boolean; lat: number; frames: number }> =>
+      cave.page.evaluate(() => {
+        const { camera, frames } = [...window.caveDemo!.maps][0]!;
+        return { moving: camera.moving, lat: camera.centre[1], frames };
+      });
+    await cave.page.clock.install();
+    if (system) await cave.page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+    await cave.open({ scene: "OFF", lang: "en", ...(system ? { motion: null } : { theme: "dark" }) });
+    /** Another window of this person changed the settings. */
+    const settings = (look: { theme?: "light" | "high-contrast" | "system"; reducedMotion?: "on" | "system" }): Promise<void> =>
+      cave.page.evaluate(async (changes) => {
+        const { agent } = window.caveDemo!;
+        agent.emit("preferences.changed", { ...(await agent.call("service.status", {})).preferences, ...changes });
+      }, look);
+    if (system) await settings({ theme: "system", reducedMotion: "system" });
+    await expect(async () => {
+      await cave.page.clock.runFor(500);
+      await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe", { timeout: 500 });
+      const { moving, lat } = await flight();
+      expect(moving).toBe(false);
+      expect(lat).toBeCloseTo(FRANKFURT[1], 0);
+    }).toPass();
+
+    // From here on the page has only the time that this test gives it.
+    await cave.page.clock.pauseAt(await cave.page.evaluate(() => Date.now() + 5000));
+    const row = cave.row("Στοκχόλμη").first();
+    const [start, end] = [FRANKFURT[1], 59.33];
+    await row.click();
+    await expect.poll(async () => (await flight()).moving).toBe(true);
+    await cave.page.clock.runFor(120);
+    const during = await flight();
+    expect(during).toMatchObject({ moving: true });
+    expect(during.lat).toBeGreaterThan(start);
+    expect(during.lat).toBeLessThan(end - 0.5);
+
+    // Another theme repaints the map and leaves the flight and the choice alone.
+    await (system ? cave.page.emulateMedia({ colorScheme: "light" }) : settings({ theme: "light" }));
+    await expect(cave.page.locator("html")).toHaveAttribute("data-theme", "light");
+    expect((await flight()).moving).toBe(true);
+    await (system ? cave.page.emulateMedia({ contrast: "more" }) : settings({ theme: "high-contrast" }));
+    await expect(cave.page.locator("html")).toHaveAttribute("data-theme", "high-contrast");
+    expect((await flight()).moving).toBe(true);
+    // Reduced motion ends it at once, at the place that was chosen.
+    await (system ? cave.page.emulateMedia({ reducedMotion: "reduce" }) : settings({ theme: "high-contrast", reducedMotion: "on" }));
+    await expect(cave.page.locator("html")).toHaveAttribute("data-motion", "off");
+    await expect.poll(async () => (await flight()).moving).toBe(false);
+    expect((await flight()).lat).toBeCloseTo(end, 1);
+    await cave.page.clock.runFor(100);
+    const { frames } = await flight();
+    await cave.page.clock.runFor(2000);
+    expect((await flight()).frames).toBe(frames);
+
+    // The choice is still there, and words and shape say so without a colour.
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(cave.panel).toContainText("Selected exitΣτοκχόλμη");
+    await expect(cave.status).toContainText("VPN is off");
+    await expect(cave.status.locator("svg").first()).toBeVisible();
+    const bar = await cave.page.locator(".place--selected").first().evaluate((el) => {
+      const { content, width, display } = getComputedStyle(el, "::before");
+      return { drawn: content !== "none" && display !== "none", width: parseFloat(width) };
+    });
+    expect(bar).toEqual({ drawn: true, width: 3 });
+    expect(await ring(cave, STOCKHOLM, 8)).toBeGreaterThan(3);
+    expect(await ring(cave, REYKJAVIK, 8)).toBe(0);
+    expect(await cave.commands()).toEqual([]);
+  });
+}
+
+for (const theme of ["dark", "light", "high-contrast"] as const) {
+  test(`a ring marks the chosen exit, alone and inside a group (${theme})`, async ({ cave }) => {
+    // From far away Frankfurt shares its sign with Amsterdam. The connection goes there.
+    await cave.open({ scene: "CONNECTING", theme });
+    await cave.mapReady();
+    expect(await ring(cave, FRANKFURT, 11)).toBeGreaterThan(3);
+    expect(await ring(cave, REYKJAVIK, 8)).toBe(0);
+    await cave.open({ theme });
+    await cave.mapReady();
+    expect(await ring(cave, FRANKFURT, 11), "nothing chosen").toBeLessThan(1.5);
+    await cave.pick("Στοκχόλμη");
+    await cave.mapReady();
+    expect(await ring(cave, STOCKHOLM, 8)).toBeGreaterThan(3);
+  });
+}
+
 test("the system setting for reduced motion counts too", async ({ cave }) => {
   await cave.page.emulateMedia({ reducedMotion: "reduce" });
   await cave.open({ scene: "OFF", motion: null });
@@ -184,9 +306,9 @@ test("the keyboard turns, zooms and centres the map", async ({ cave }) => {
   await expect.poll(async () => (await view(cave)).zoom).toBeCloseTo(before.zoom, 2);
 });
 
-test("fifty openings of the map use one graphics context and leave nothing behind", async ({ cave }) => {
-  test.setTimeout(90_000);
-  await cave.page.addInitScript(() => {
+/** Remembers every graphics context that the page asks for. */
+const countContexts = (page: Page): Promise<unknown> =>
+  page.addInitScript(() => {
     const made: WebGL2RenderingContext[] = [];
     (window as unknown as { made: typeof made }).made = made;
     const original = HTMLCanvasElement.prototype.getContext;
@@ -196,6 +318,15 @@ test("fifty openings of the map use one graphics context and leave nothing behin
       return context;
     } as typeof original;
   });
+const contexts = (page: Page): Promise<{ made: number; alive: number; maps: number; canvases: number }> =>
+  page.evaluate(() => {
+    const { made } = window as unknown as { made: WebGL2RenderingContext[] };
+    return { made: made.length, alive: made.filter((c) => !c.isContextLost()).length, maps: window.caveDemo!.maps.size, canvases: document.querySelectorAll("canvas").length };
+  });
+
+test("fifty openings of the map use one graphics context and leave nothing behind", async ({ cave }) => {
+  test.setTimeout(90_000);
+  await countContexts(cave.page);
   await cave.open({ scene: "OFF" });
   await cave.mapReady();
   for (let i = 0; i < 50; i++) {
@@ -204,12 +335,85 @@ test("fifty openings of the map use one graphics context and leave nothing behin
     await cave.page.evaluate(() => (window.location.hash = "#/map"));
     await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
   }
-  const contexts = (): Promise<{ made: number; alive: number; maps: number; canvases: number }> =>
-    cave.page.evaluate(() => {
-      const { made } = window as unknown as { made: WebGL2RenderingContext[] };
-      return { made: made.length, alive: made.filter((c) => !c.isContextLost()).length, maps: window.caveDemo!.maps.size, canvases: document.querySelectorAll("canvas").length };
-    });
-  expect(await contexts()).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+  expect(await contexts(cave.page)).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+});
+
+/**
+ * Moves the window to a screen with another density. The size in pixels of the
+ * page stays, and in WebKit then neither "resize" nor a ResizeObserver says
+ * anything. Chromium moves a real window between invented screens, and there
+ * the Mac knows only whole numbers. WebKit has no such screens, so its test
+ * build is told directly.
+ */
+async function screens(page: Page, browserName: string): Promise<{ ratios: number[]; move(ratio: number): Promise<void> }> {
+  if (browserName === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    const { windowId } = await cdp.send("Browser.getWindowForTarget");
+    return { ratios: [2, 1, 2, 1], move: (ratio) => cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: ratio === 1 ? 20 : 1620, top: 20 } }).then(() => undefined) };
+  }
+  return {
+    ratios: [1.5, 2, 1, 1.5],
+    move: (deviceScaleFactor) => inside(page)._pageProxySession.send("Emulation.setDeviceMetricsOverride", { ...page.viewportSize()!, fixedLayout: false, deviceScaleFactor }),
+  };
+}
+
+test("a screen with another density gets a sharp map, the same choice and no second graphics context", async ({ playwright, browserName, launchOptions, contextOptions, baseURL }) => {
+  const chromium = browserName === "chromium";
+  const browser = await playwright[browserName].launch({
+    ...launchOptions,
+    ...(chromium ? { channel: "chromium", args: [...(launchOptions.args ?? []), "--window-size=1440,1000", "--screen-info={1600x1200}{1600x1200 devicePixelRatio=2}"] } : {}),
+  });
+  try {
+    // An invented density would hide the one of the screen.
+    const context = await browser.newContext({ ...contextOptions, ...(baseURL ? { baseURL } : {}), viewport: chromium ? null : { width: 1440, height: 932 } });
+    const page = await context.newPage();
+    const cave = new Cave(page);
+    await countContexts(page);
+    await cave.open({ scene: "OFF", lang: "en" });
+    await cave.mapReady();
+    const { ratios, move } = await screens(page, browserName);
+    /** Stored pixels for each pixel of the page, of the canvases on show. */
+    const sharpness = (): Promise<number[]> =>
+      page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].filter((c) => !c.hidden).map((c) => Math.round((c.width / c.getBoundingClientRect().width) * 100) / 100));
+    const chosen = page.locator('.places [data-row][aria-current="true"]').first();
+    const choose = async ([point, name]: (typeof places)[number]): Promise<void> => {
+      const spot = await at(cave, point);
+      await page.mouse.click(spot.x, spot.y);
+      await expect(page.locator(".card-place")).toContainText(name);
+      await expect(chosen).toContainText(name);
+      await cave.mapReady();
+    };
+    const places = [
+      [STOCKHOLM, "Στοκχόλμη"],
+      [REYKJAVIK, "Reykjavík"],
+    ] as const;
+
+    expect(await sharpness()).toEqual([1, 1]);
+    await choose(places[0]);
+    // A sign takes the click at every density, and the choice stays through the next change.
+    let last = 0;
+    for (const ratio of ratios.slice(0, 3)) {
+      await move(ratio);
+      await expect.poll(sharpness, `stored pixels at a density of ${ratio}`).toEqual([ratio, ratio]);
+      await expect(chosen).toContainText(places[last]![1]);
+      last = 1 - last;
+      await choose(places[last]!);
+    }
+
+    // The map is closed while the window moves, and the same globe comes back.
+    await page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(page.getByTestId("map")).toHaveCount(0);
+    await move(ratios[3]!);
+    await page.evaluate(() => (window.location.hash = "#/map"));
+    await cave.mapReady();
+    expect(await sharpness()).toEqual([ratios[3], ratios[3]]);
+    await expect(chosen).toContainText(places[last]![1]);
+    expect(await contexts(page)).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+    expect(await cave.commands()).toEqual([]);
+    expect(cave.problems).toEqual([]);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("the graphics memory goes back when the map stays closed", async ({ cave }) => {
@@ -290,10 +494,15 @@ for (const count of [1, 25, 1000]) {
     await cave.mapReady();
     await cave.page.evaluate((p) => [...window.caveDemo!.maps][0]!.centre(p), exit.point);
     await cave.mapReady();
-    const spot = await at(cave, exit.point);
-    await cave.page.mouse.click(spot.x, spot.y);
     const inGroup = cave.page.getByRole("dialog").getByRole("button", { name: exit.label });
-    await expect(inGroup.or(cave.panel.getByText("Selected exit"))).toBeVisible();
+    const found = inGroup.or(cave.panel.getByText("Selected exit"));
+    // A sign that stands for a wide group brings the map closer, so a person clicks again.
+    for (let clicks = 0; clicks < 6 && !(await found.isVisible()); clicks++) {
+      const spot = await at(cave, exit.point);
+      await cave.page.mouse.click(spot.x, spot.y);
+      await cave.mapReady();
+    }
+    await expect(found).toBeVisible();
     if (await inGroup.isVisible()) await inGroup.click();
     await expect(cave.panel).toContainText(exit.label);
     expect(await cave.panel.innerText()).toBe(byList);

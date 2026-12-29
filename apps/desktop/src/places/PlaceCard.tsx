@@ -43,7 +43,15 @@ export function PlaceCard(): ReactElement | null {
     <aside className="card-place" aria-label={exit?.label ?? placeLine ?? ""}>
       <header>
         <h2 className="card-place__name">{exit?.label ?? (place ? placeName(place, lang) : "")}</h2>
-        <IconButton label={t("close")} icon={<X size={18} aria-hidden="true" />} onClick={() => app.ui.set({ placeId: null, exitId: null })} />
+        <IconButton
+          label={t("close")}
+          icon={<X size={18} aria-hidden="true" />}
+          onClick={(event) => {
+            app.ui.set({ placeId: null, exitId: null });
+            // The keyboard goes back to the row that it came from. A press of the mouse has a detail.
+            if (event.detail === 0) requestAnimationFrame(() => document.querySelector<HTMLElement>('.places [data-row][tabindex="0"]')?.focus());
+          }}
+        />
       </header>
       {exit ? (
         <>

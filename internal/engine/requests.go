@@ -120,7 +120,7 @@ func (e *Engine) pick(p *storage.Profile, asked string) (string, *agentapi.Error
 
 // aim turns a request into a target, or says why it cannot work.
 func (e *Engine) aim(p *storage.Profile, asked string, skipIP bool) (target, *agentapi.Error) {
-	t := target{profile: p.Profile, skipIP: skipIP}
+	t, low := target{profile: p.Profile, skipIP: skipIP}, e.below(p.Profile, skipIP)
 	e.mu.Lock()
 	t.resolver = val(e.m.prefs.ResolverID)
 	url, frozen := val(e.m.prefs.ExitIPVerifierURL), e.m.frozen
@@ -130,6 +130,8 @@ func (e *Engine) aim(p *storage.Profile, asked string, skipIP bool) (target, *ag
 		return t, &agentapi.Error{Code: "RESTORE_CONFLICT", NextAction: "recovery.inspect"}
 	case e.jn() == nil:
 		return t, &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonJournal}, NextAction: "recovery.inspect"}
+	case low != "":
+		return t, tooLow(low)
 	case t.local() && t.resolver == "":
 		return t, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"dns-provider"}}, NextAction: "resolver.setUpstream"}
 	case t.needsIP() && url == "":
@@ -370,7 +372,11 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	case <-c.ctx.Done():
 		return nil, &agentapi.Error{Code: "TIMEOUT", Retryable: true}
 	}
-	out := contracts.HealthRunResponse{Snapshot: e.current().snap}
+	v := e.current()
+	out := contracts.HealthRunResponse{Snapshot: v.snap}
+	if !mine(v.maker, c.who) {
+		out.Snapshot = unasked(out.Snapshot)
+	}
 	out.Snapshot.StreamID, out.Snapshot.Sequence = "health", 0
 	if reveal {
 		if a.v4.IsValid() {
@@ -540,7 +546,7 @@ func (e *Engine) serviceStatus(c *call) (any, *agentapi.Error) {
 	out := contracts.ServiceStatusResponse{Service: e.Status(), Updates: []contracts.UpdateStatus{}, Rules: e.rules()}
 	out.Service.InstalledForUser = e.users[c.who.UID]
 	e.mu.Lock()
-	out.Preferences = e.m.prefs
+	out.Preferences = e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
 	if e.o.Updates != nil {
 		out.Updates = append(out.Updates, e.o.Updates()...)

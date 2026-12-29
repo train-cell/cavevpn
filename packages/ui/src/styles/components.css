@@ -79,7 +79,8 @@
   background: var(--cv-bad-soft);
 }
 
-.cv-button:disabled {
+.cv-button:disabled,
+.cv-button[data-waiting] {
   background: none;
   border-color: var(--cv-line);
   color: var(--cv-text-2);
@@ -333,9 +334,9 @@
   outline-offset: 3px;
 }
 
-/* A choice that does not exist here. Words beside it say why. */
-.cv-segmented__item:has(input:disabled) > span,
-.cv-cards__item:has(input:disabled) {
+/* A choice that cannot be made here. Words beside it say why. The one that holds stays easy to read. */
+.cv-segmented__item:has(input:disabled:not(:checked)) > span,
+.cv-cards__item:has(input:disabled:not(:checked)) {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -693,6 +694,11 @@
   padding: 8px 12px 8px 20px;
 }
 
+.cv-drawer__actions {
+  display: flex;
+  margin-left: auto;
+}
+
 .cv-drawer__body {
   flex: 1;
   min-height: 0;
@@ -879,6 +885,12 @@
 
 /* Windows contrast themes choose the colours, so shapes carry the meaning. */
 @media (forced-colors: active) {
+  /* The system recolours text but not icons. One with a colour of its own would
+     keep ours, which may be invisible on the chosen background. */
+  svg {
+    color: inherit !important;
+  }
+
   .cv-button,
   .cv-icon-button,
   .cv-alert,
@@ -913,6 +925,7 @@
     background: HighlightText;
   }
 
+  .cv-button[data-waiting],
   .cv-segmented__item input:disabled + span,
   .cv-cards__item:has(input:disabled) {
     border-color: GrayText;

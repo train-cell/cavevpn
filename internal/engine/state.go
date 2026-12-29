@@ -79,6 +79,7 @@ const (
 	ReasonNetwork     = "NETWORK_CHANGED"
 	ReasonPortal      = "CAPTIVE_PORTAL"
 	ReasonExitGone    = "EXIT_REMOVED"
+	ReasonManaged     = "POLICY_MANAGED"
 	ReasonConflict    = "RESTORE_CONFLICT"
 	ReasonJournal     = "RECOVERY_RECORD_DAMAGED"
 	ReasonNoRecord    = "RECOVERY_RECORD_MISSING"

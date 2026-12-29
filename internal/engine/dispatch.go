@@ -59,6 +59,7 @@ type change struct {
 	undo   func()               // it could not be stored
 	audit  string               // kind for the administrative record
 	always bool                 // happens even when nothing can be stored
+	erases bool                 // something a person named is deleted with it
 }
 
 type publisher func(name string, data any)
@@ -386,6 +387,10 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 	if ch.after != nil {
 		ch.after()
 	}
+	if ch.erases {
+		e.tidyPolicy()
+		e.erased()
+	}
 	return reply
 }
 
@@ -405,7 +410,10 @@ func (e *Engine) store(f func(*storage.Tx) error) error {
 	if e.db == nil {
 		return errNoDatabase
 	}
-	err := e.db.Update(e.ctx, f)
+	// A write that began is finished, also when the agent stops meanwhile. Cut off
+	// in the middle, SQLite gives the connection back only after Close returned,
+	// and its extra file stays behind.
+	err := e.db.Update(context.WithoutCancel(e.ctx), f)
 	now := "ok"
 	switch {
 	case errors.Is(err, storage.ErrStorageFull):
@@ -466,14 +474,14 @@ func (e *Engine) sendSnapshot(conn *ipc.Conn, env contracts.Envelope) *ipc.Reply
 	_ = json.Unmarshal(env.Payload, &req)
 	v := e.current()
 	if req.Subscribe == nil || !*req.Subscribe {
-		conn.SendSnapshot(env.RequestID, v.snap.Revision, v.body)
+		conn.SendSnapshot(env.RequestID, v.snap.Revision, v.of(conn.Caller))
 		return nil
 	}
 	e.mu.Lock()
 	v = e.view.Load()
 	watched := e.hub.Watched()
 	fresh := e.hub.Subscribe(conn, req.Visible == nil || *req.Visible)
-	conn.SendSnapshot(env.RequestID, v.snap.Revision, v.body)
+	conn.SendSnapshot(env.RequestID, v.snap.Revision, v.of(conn.Caller))
 	woke := !watched && e.hub.Watched()
 	e.mu.Unlock()
 	if woke {

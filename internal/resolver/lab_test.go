@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -304,6 +305,76 @@ func TestReasonsAreToldApart(t *testing.T) {
 			}
 			s.Stop()
 		})
+	}
+}
+
+// On a slow line the provider is there and its answer does not come in time. That
+// is no false signature, and a new resolver would only have to begin again. The
+// same goes when our own question gets its answer late. Only a provider that
+// answers us at once has something wrong with the answers it gives the resolver.
+func TestNoAnswerIsNotAFalseSignature(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after time.Duration // how long our own question waits, 0 for ever
+		want  error
+	}{
+		"nothing is answered":     {0, ErrNoAnswer},
+		"we are answered late":    {1200 * time.Millisecond, ErrNoAnswer},
+		"we are answered at once": {time.Millisecond, ErrValidation},
+	} {
+		t.Run(name, func(t *testing.T) { noAnswer(t, tc.after, tc.want) })
+	}
+}
+
+func noAnswer(t *testing.T, after time.Duration, want error) {
+	p := startProvider(t, "dns.provider.test")
+	p.kill()
+	dir := filepath.Dir(p.conf)
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := tls.Listen("tcp", p.Endpoints()[0].String(), &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var asked atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				for b := make([]byte, 512); ; asked.Add(1) {
+					n, err := c.Read(b)
+					if err != nil {
+						return
+					}
+					// The start of the root zone, as a whole message: that is our own question.
+					if after != 0 && n > 5 && string(b[n-5:n]) == "\x00\x00\x06\x00\x01" {
+						time.Sleep(after)
+						b[4] |= 0x80 // the same message as an answer
+						_, _ = c.Write(b[:n])
+					}
+				}
+			}()
+		}
+	}()
+	s := service(t, p, nil)
+	if err := s.Start(short(t, 10*time.Second), p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	before := s.back
+	if err := s.Check(short(t, 8*time.Second)); !errors.Is(err, want) {
+		t.Errorf("got %v, want %v", err, want)
+	}
+	if asked.Load() == 0 {
+		t.Error("the provider was never asked, so this proves nothing")
+	}
+	if want == ErrNoAnswer && s.back != before {
+		t.Error("the resolver was started again")
 	}
 }
 

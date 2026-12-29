@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/platform"
 )
 
@@ -60,6 +61,7 @@ func (e *Engine) check(ctx context.Context, l *link, plan platform.Plan, address
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer crash.Report()
 			begin := time.Now()
 			do()
 			*took = time.Since(begin)
@@ -78,7 +80,9 @@ func (e *Engine) check(ctx context.Context, l *link, plan platform.Plan, address
 	put := func(check string, r platform.Finding, took time.Duration) {
 		p := proof{status: orElse(r.Status, unknown), detail: r.ReasonCode, wall: now, at: mono, ttl: localTTL}
 		f.proofs[check] = p
-		if p.status == pass || p.status == failed {
+		// Where nobody answered, the time is the work of this computer and no round
+		// trip. Such a number would look like a very fast connection.
+		if p.status == pass && p.detail != detailNoAnswer || p.status == failed {
 			e.tellProbe(agentapi.Probe{Check: check, Outcome: outcome(p.status == pass, vErr), Duration: took})
 		}
 	}
@@ -140,7 +144,11 @@ func (f findings) judge() *failure {
 		if c == CheckBlock && p.status == unknown {
 			return broken(ReasonOffline, p.detail)
 		}
-		return broken(checkReason[c], p.detail)
+		detail := p.detail
+		if c == CheckTunnel || c == CheckRoute {
+			detail = orElse(detail, "TIMEOUT") // no answer before the check had to end
+		}
+		return broken(checkReason[c], detail)
 	}
 	return nil
 }
@@ -154,7 +162,7 @@ func (e *Engine) askNames(ctx context.Context, l *link) error {
 	}
 	errs := make(chan error, len(l.plan.DNS.Servers))
 	for _, s := range l.plan.DNS.Servers {
-		go func() { errs <- e.o.Probe(ctx, s) }()
+		go func() { defer crash.Report(); errs <- e.o.Probe(ctx, s) }()
 	}
 	var err error
 	for range l.plan.DNS.Servers {
@@ -185,6 +193,7 @@ func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer crash.Report()
 			got, err := e.o.Address(ctx, url, fam == "ipv4")
 			switch {
 			case err != nil:
@@ -226,8 +235,7 @@ func compareAddress(a, want addresses) string {
 	return status
 }
 
-// consent ends running questions to the address service when the person
-// switches it off.
+// consent ends running questions to a service when the person switches it off.
 type consent struct {
 	mu   sync.Mutex
 	next int
