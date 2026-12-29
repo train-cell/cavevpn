@@ -24,6 +24,9 @@ func TestDeriveState(t *testing.T) {
 		m[c] = p
 		return m
 	}
+	// The same look at a guard that lets no application out.
+	held := func(age time.Duration) proof { p := at(pass, age); p.shut = true; return p }
+	shut := with(CheckBlock, held(time.Second))
 	strict := facts{phase: phaseActive, mode: ModeDirect, required: all, proofs: good, exitIP: ipNotConfigured}
 	edit := func(f func(*facts)) facts { x := strict; f(&x); return x }
 
@@ -50,12 +53,16 @@ func TestDeriveState(t *testing.T) {
 		{"check never made", edit(func(f *facts) { f.proofs = map[string]proof{} }), StateChecking, ""},
 		{"after a network change", edit(func(f *facts) { f.proofs = map[string]proof{}; f.reason = ReasonNetwork }), StateChecking, ReasonNetwork},
 
-		{"lost tunnel, blocked", edit(func(f *facts) { f.proofs = with(CheckTunnel, at(failed, 0)) }), StateBlocked, ReasonTunnel},
+		{"lost tunnel, only the way beside it is closed", edit(func(f *facts) { f.proofs = with(CheckTunnel, at(failed, 0)) }), StateDegraded, ReasonTunnel},
 		{"block not proven", edit(func(f *facts) { f.proofs = with(CheckBlock, at(failed, 0)) }), StateError, ReasonBlock},
 		{"own reason of a check", edit(func(f *facts) {
 			f.proofs = with(CheckDNS, proof{status: failed, reason: "X", at: now, ttl: time.Minute})
-		}), StateBlocked, "X"},
-		{"names do not resolve", edit(func(f *facts) { f.proofs = with(CheckDNS, at(failed, 0)) }), StateBlocked, ReasonDNS},
+		}), StateDegraded, "X"},
+		{"names do not resolve", edit(func(f *facts) { f.proofs = with(CheckDNS, at(failed, 0)) }), StateDegraded, ReasonDNS},
+		{"names do not resolve, and nobody knows about the guard", edit(func(f *facts) {
+			f.proofs = with(CheckDNS, at(failed, 0))
+			f.proofs[CheckBlock] = at(unknown, 0)
+		}), StateError, ReasonDNS},
 		{"a check the profile does not need", edit(func(f *facts) {
 			f.required = []string{CheckTunnel, CheckRoute}
 			f.proofs = with(CheckBlock, at(unsupported, 0))
@@ -71,18 +78,19 @@ func TestDeriveState(t *testing.T) {
 		{"failure wins over a running check", edit(func(f *facts) {
 			f.proofs = with(CheckTunnel, at(pending, 0))
 			f.proofs[CheckDNS] = at(failed, 0)
-		}), StateBlocked, ReasonDNS},
+		}), StateDegraded, ReasonDNS},
 
 		{"family the exit does not carry", edit(func(f *facts) { f.proofs = with(CheckV6, at(unsupported, 0)) }), StateExit, ""},
 		{"nobody could check the block", edit(func(f *facts) { f.proofs = with(CheckBlock, at(unsupported, 0)) }), StateChecking, ""},
 		{"filters stopped working", facts{phase: phaseActive, mode: ModeFilters, required: []string{CheckDNS}, proofs: map[string]proof{CheckDNS: at(failed, 0), CheckBlock: at(pass, 0)}}, StateError, ReasonDNS},
 
-		{"blocked and proven", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: good}, StateBlocked, ReasonTunnel},
-		{"blocked, proof too old", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: map[string]proof{CheckBlock: at(pass, time.Hour)}}, StateError, ReasonTunnel},
+		{"blocked and proven", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: shut}, StateBlocked, ReasonTunnel},
+		{"not blocked while the tunnel is open", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: good}, StateDegraded, ReasonTunnel},
+		{"blocked, proof too old", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: map[string]proof{CheckBlock: held(time.Hour)}}, StateError, ReasonTunnel},
 		{"blocked, but nobody can tell without a network", facts{phase: phaseBlocked, reason: ReasonOffline, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateError, ReasonOffline},
 		{"just started, no network to try the guard with", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateRecovering, ReasonOffline},
 		{"just started, nobody has looked", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second}, StateRecovering, ReasonOffline},
-		{"just started, the guard holds", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: good}, StateBlocked, ReasonOffline},
+		{"just started, the guard holds", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: shut}, StateBlocked, ReasonOffline},
 		{"just started, the guard is gone", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now + time.Second, proofs: map[string]proof{CheckBlock: at(failed, 0)}}, StateError, ReasonOffline},
 		{"started a while ago, still nobody can tell", facts{phase: phaseBlocked, reason: ReasonOffline, looking: now, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateError, ReasonOffline},
 		{"refused", facts{phase: phaseFailed, reason: "PERMISSION_DENIED"}, StateError, "PERMISSION_DENIED"},
@@ -91,10 +99,10 @@ func TestDeriveState(t *testing.T) {
 		{"address seen, never confirmed", edit(func(f *facts) { f.exitIP = ipObserved }), StateExit, ""},
 		{"service down never cuts traffic", edit(func(f *facts) { f.exitIP = ipUnreachable }), StateDegraded, ReasonVerifier},
 		{"address proof expired", edit(func(f *facts) { f.exitIP = ipStale }), StateDegraded, ReasonVerifier},
-		{"service down, profile asks for it, held", facts{phase: phaseBlocked, reason: ReasonVerifier, proofs: good, exitIP: ipUnreachable, exitIPNeeded: true}, StateBlocked, ReasonVerifier},
+		{"service down, profile asks for it, held", facts{phase: phaseBlocked, reason: ReasonVerifier, proofs: shut, exitIP: ipUnreachable, exitIPNeeded: true}, StateBlocked, ReasonVerifier},
 		{"service down, profile asks for it, not held yet", edit(func(f *facts) { f.exitIP = ipUnreachable; f.exitIPNeeded = true }), StateError, ReasonVerifier},
 		{"went on without it", edit(func(f *facts) { f.exitIP = ipUnreachable; f.exitIPNeeded = true; f.exitIPSkipped = true }), StateDegraded, ReasonUnconfirmed},
-		{"wrong address, held", facts{phase: phaseBlocked, reason: ReasonMismatch, proofs: good, exitIP: ipMismatch}, StateBlocked, ReasonMismatch},
+		{"wrong address, held", facts{phase: phaseBlocked, reason: ReasonMismatch, proofs: shut, exitIP: ipMismatch}, StateBlocked, ReasonMismatch},
 		{"wrong address, traffic flows", edit(func(f *facts) { f.exitIP = ipMismatch }), StateError, ReasonMismatch},
 		{"wrong address is never skipped", edit(func(f *facts) { f.exitIP = ipMismatch; f.exitIPNeeded = true; f.exitIPSkipped = true }), StateError, ReasonMismatch},
 	} {

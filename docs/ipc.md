@@ -120,6 +120,30 @@ A name that is not answered does not say why. The counters of the tunnel do, so 
 
 A living exit answers a handshake within that time, also when it is slow. While the connection is tried again, the silence stays the reason until something comes back. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
 
+When no question gets an answer at all, only the 20 seconds decide. Until then the agent cannot tell a dead exit from a slow line, and the connection stays.
+
+### Silence never takes a wrong answer back
+
+Whoever could give the right answer may be kept from giving it. A question that got a wrong answer therefore counts as answered wrongly until the right answer comes to the same question:
+
+- **The address of the exit.** A question belongs to one exit with its key, one expected address and one address family. The right IPv4 address says nothing about IPv6. The agent asks a second time before it stops a strict connection, and neither silence nor an interruption of the second question lets the connection go on. The answer is kept in the recovery journal as a digest, so it also counts after a restart of the service or of the computer.
+- **Names.** Where the computer sends its names and whether the answers are true are two questions. A wrong answer to one counts until the right one, for as long as the connection is up. A new connection is only opened with right answers anyway.
+
+Switching the address service off, or connecting with `allowUnverifiedExitIp`, does not clear a wrong address in a profile with strict protection or `blockWithoutExitIp`. There are two ways out: the right address, or `exits.confirmIp`, with which the person accepts the address that was seen. The agent then asks again at once.
+
+On a system without `hold-until-verified` a question about the address would let applications out as well. After a wrong answer the agent starts no attempt there by itself, only when the person asks for one.
+
+### What each state promises
+
+`BLOCKED` is said only while something really holds the applications back. The agent closes the guard first and says so afterwards, and it stops saying so before it opens the guard.
+
+| What is wrong | Strict, or `blockWithoutExitIp` | Manual |
+|---|---|---|
+| The tunnel or its routes are lost | `BLOCKED` | `BLOCKED` where the system has `hold-until-verified`, otherwise `DEGRADED` |
+| Wrong answers about names, and the tunnel works | `BLOCKED` | `DEGRADED`: applications use the tunnel, and nothing leaves beside it |
+| The exit has a wrong address | `BLOCKED` with `EXIT_MISMATCH` | `ERROR` with `EXIT_MISMATCH`, and the connection stays |
+| Nobody can tell whether the guard is in place | `ERROR` | `ERROR` |
+
 ## A profile of the administrator
 
 A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.

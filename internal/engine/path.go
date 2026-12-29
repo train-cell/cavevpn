@@ -59,7 +59,7 @@ func (e *Engine) askPath() {
 		e.refusedPath(l, f)
 	case !slices.ContainsFunc(links, func(n *link) bool { return sameWay(n.plan, l.plan) }):
 		c.pathTries = 0
-		e.lost(&failure{reason: ReasonPath})
+		e.lost(l, &failure{reason: ReasonPath}, nil)
 		e.update(func(m *model) { m.f.asking = false })
 	default:
 		c.pathTries = 0
@@ -105,12 +105,10 @@ func (e *Engine) refusedPath(l *link, f *failure) {
 	if err == nil && plan.Tunnel == nil {
 		err = e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, plan, e.recorder(c.op)) })
 	}
-	e.update(func(m *model) {
-		m.f.phase, m.f.reason, m.f.asking = phaseBlocked, f.exact(), false
-		if err != nil {
-			m.f.proofs = m.f.kept(CheckBlock)
-		}
-	})
-	e.planChecks()
 	_ = e.proveBlock(ctx, l, plan)
+	e.update(func(m *model) { m.f.phase, m.f.reason, m.f.asking = phaseBlocked, f.exact(), false })
+	e.planChecks()
+	if err != nil {
+		c.nextCheck = e.mono() + time.Second
+	}
 }
