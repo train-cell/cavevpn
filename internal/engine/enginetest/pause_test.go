@@ -305,3 +305,28 @@ func TestPauseOfTheFiltersEnds(t *testing.T) {
 		a.within(3*time.Minute, "LOCAL_FILTERS")
 	})
 }
+
+// Only names were filtered before the pause. Whoever connects during it asks for
+// a first connection, and one that fails changes nothing.
+func TestFirstConnectionInAPauseOfTheFilters(t *testing.T) {
+	for name, spoil := range map[string]func(w *world){
+		"no way to the exit":       func(w *world) { w.refuse(noWay, "Prepare") },
+		"the exit does not answer": func(w *world) { w.os.set(func(o *fakeOS) { o.dead[athens] = true }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a := w.filtering()
+				a.addProfile("vpn", set{"failureMode": "manual"})
+				a.wantOp(a.op(a.ask("connection.pause", set{"minutes": 5})), "ok", "")
+				spoil(w)
+				if o := a.connect("vpn"); o.Result != "error" {
+					t.Fatalf("connecting ended with %q", o.Result)
+				}
+				time.Sleep(time.Hour)
+				if s := a.snap(); s.State != "OFF" || w.os.now() != "open" {
+					t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+				}
+			})
+		})
+	}
+}

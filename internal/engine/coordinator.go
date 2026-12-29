@@ -659,8 +659,9 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		if c.cur != nil {
 			c.back = c.cur
 		}
-		// Connecting during a pause ends it, and a pause ends closed.
-		over := c.pauseEnd != 0 && t.mode() != ModeFilters
+		// Connecting during a pause ends it, and a pause ends closed. Filters never
+		// stopped any traffic, so after them this is a first connection.
+		over := c.pauseEnd != 0 && t.mode() != ModeFilters && c.paused.mode() != ModeFilters
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked || over, 0, 0, false
 		c.nextProof, c.proofs = 0, 0
 		c.asked, c.owed, c.names, c.rule, c.made = asked, false, names{}, "", false
