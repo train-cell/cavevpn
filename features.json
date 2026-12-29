@@ -25,7 +25,7 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -102,7 +102,7 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -379,7 +379,7 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -417,7 +417,7 @@
       },
       "stage": "M4",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -454,7 +454,7 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -491,7 +491,7 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -565,7 +565,7 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -863,7 +863,7 @@
       },
       "stage": "M0",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -1130,7 +1130,7 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
