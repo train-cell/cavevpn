@@ -97,6 +97,9 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 	if !seen {
 		return finding("unknown", reasonNotObserved)
 	}
+	if a.stillAround(ctx) {
+		return finding("unknown", reasonOldWays)
+	}
 	return finding("pass", "")
 }
 
@@ -148,7 +151,7 @@ func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, answered bool) 
 	if !decidesAllNames(parseResolvers(out), p.DNS.Servers) {
 		return finding("fail", reasonDNSNotManaged)
 	}
-	if !answered {
+	if !answered || a.stillNameless(ctx) {
 		return finding("fail", reasonDNSUnavailable)
 	}
 	return finding("pass", "")

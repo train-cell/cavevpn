@@ -51,6 +51,7 @@ const (
 	reasonNotObserved    = "FLOW_NOT_OBSERVED"
 	reasonNoAnswer       = "FAMILY_NOT_ANSWERED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
+	reasonOldWays        = "OLDER_CONNECTIONS_AROUND"
 
 	// macOS starts its network without waiting for a service, so the time between
 	// the start of the computer and the start of the agent stays open.
@@ -118,6 +119,8 @@ type Adapter struct {
 	mu     sync.Mutex // one change at a time
 	tunnel wire
 
+	patience patience
+
 	stateMu  sync.Mutex
 	plan     *platform.Plan
 	old      []netip.AddrPort  // exits before this one that the guard still lets the tunnel reach
@@ -128,6 +131,8 @@ type Adapter struct {
 	expiry   *time.Timer
 	card     int
 	wanted   bool
+	around   bool // connections of the name service still go around PF
+	nameless bool // the name service has not answered since it was started again
 	checks   map[string]platform.Finding
 	instance string
 }
@@ -143,7 +148,7 @@ func newAdapter(o Options, h host) *Adapter {
 	}
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	return &Adapter{dir: o.StateDir, sys: h, drops: map[string]uint64{}, instance: hex.EncodeToString(b)}
+	return &Adapter{dir: o.StateDir, sys: h, patience: usualPatience, drops: map[string]uint64{}, instance: hex.EncodeToString(b)}
 }
 
 func missing(what ...string) error {
@@ -435,8 +440,8 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 // A program that uses Apple's network library can have a network stack of its own.
 // What that sends goes straight to the card, and PF never sees it. macOS gives no
 // program such a way any more as soon as PF has an anchor that is not Apple's, and
-// an empty one is enough. But a connection that has one keeps it, so our anchor has
-// to be there early. It stops nothing and does not switch PF on.
+// an empty one is enough. So our anchor has to be there early. It stops nothing and
+// does not switch PF on.
 func (a *Adapter) reserve(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -444,9 +449,19 @@ func (a *Adapter) reserve(ctx context.Context) error {
 	// may be in there, and it must stay.
 	out, err := a.sys.run(ctx, "", pfctl, "-a", anchor, "-s", "rules")
 	if err != nil || strings.TrimSpace(out) != "" {
+		a.seeOldWays(ctx)
 		return err
 	}
+	// PF keeps the name until the next start of the computer, so this is the first
+	// time only when it is not there.
+	names, err := a.sys.run(ctx, "", pfctl, "-v", "-s", "Anchors")
+	first := err == nil && !slices.Contains(strings.Fields(names), anchor)
 	_, err = a.sys.run(ctx, "", pfctl, "-a", anchor, "-f", "-")
+	if err == nil && first {
+		a.endOldWays(ctx)
+	} else {
+		a.seeOldWays(ctx)
+	}
 	return err
 }
 

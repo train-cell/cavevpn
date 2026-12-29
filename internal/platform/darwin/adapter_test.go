@@ -43,8 +43,20 @@ type mac struct {
 	failOn    string
 	hidden    atomic.Bool  // the router has not told its hardware address
 	lookups   atomic.Int64 // how often it was looked up
+	anchored  bool         // PF knows our anchor since an earlier start of the service
+	ways      string       // what the name service has open past PF, and which signal ends it
+	noList    bool         // macOS does not say who goes around PF
+	nameless  bool         // the name service does not come back
 	cardGone  atomic.Bool
 }
+
+const flows = `Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
+ tcp4 192.168.64.8.49158  140.82.113.21.443       10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
+quic6 *.61377             *.*                     0       0        0/0            0/0              BE  en0   10   0   --lq------------_                                                  replicatord.472
+ udp4 10.77.201.2.54065   17.248.245.139.443      0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
+`
+const oldWay = `quic4 192.168.64.8.61778  17.248.245.233.443      6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
+`
 
 func newMac() *mac {
 	return &mac{mainRules: "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all\n",
@@ -60,8 +72,33 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 	switch {
 	case cmd == "pfctl -s rules":
 		return m.mainRules, nil
+	case cmd == "pfctl -v -s Anchors":
+		if m.anchored {
+			return "  com.apple\n  " + anchor + "\n", nil
+		}
+		return "  com.apple\n", nil
+	case cmd == "skywalkctl flow -n":
+		if m.noList {
+			return "", errors.New("no such tool")
+		}
+		if m.ways != "" {
+			return flows + oldWay, nil
+		}
+		return flows, nil
+	case strings.HasPrefix(cmd, "killall "):
+		if m.ways == "refused" {
+			return "", errors.New("operation not permitted")
+		}
+		if args[0] == m.ways {
+			m.ways = ""
+		}
+	case strings.HasPrefix(cmd, "dscacheutil "):
+		if m.nameless {
+			return "", nil
+		}
+		return "name: localhost\nip_address: 127.0.0.1\n", nil
 	case cmd == "pfctl -a "+anchor+" -f -":
-		m.anchor = stdin
+		m.anchor, m.anchored = stdin, true
 	case cmd == "pfctl -a "+anchor+" -F rules":
 		m.anchor = ""
 	case cmd == "pfctl -a "+anchor+" -s rules":
@@ -591,6 +628,66 @@ func TestAnchorBeforeAnythingIsClosed(t *testing.T) {
 		observe(m)
 		if m.anchor == "" || slices.Contains(m.log, load) {
 			t.Errorf("the guard of the last run was replaced: %v", m.log)
+		}
+	}
+}
+
+// The name service of macOS keeps connections that go around PF. They end once, when
+// our anchor appears, and as gently as it goes.
+func TestOldWaysEndOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		m         *mac
+		signals   []string
+		block     string
+		dns, back string
+	}{
+		"nobody goes around":      {newMac(), nil, "pass ", "pass ", "pass "},
+		"it lets go of them":      {&mac{ways: "-HUP"}, []string{"-HUP"}, "pass ", "pass ", "pass "},
+		"it has to start again":   {&mac{ways: "-TERM"}, []string{"-HUP", "-TERM"}, "pass ", "pass ", "pass "},
+		"macOS does not allow it": {&mac{ways: "refused"}, []string{"-HUP"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"it holds on to them":     {&mac{ways: "nothing"}, []string{"-HUP", "-TERM"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"nobody can look":         {&mac{noList: true}, []string{"-TERM"}, "pass ", "pass ", "pass "},
+		"names do not come back":  {&mac{ways: "-TERM", nameless: true}, []string{"-HUP", "-TERM"}, "pass ", "fail DNS_UNAVAILABLE", "pass "},
+	} {
+		m, base := c.m, newMac()
+		m.mainRules, m.routes, m.other, m.routeCh = base.mainRules, base.routes, base.other, base.routeCh
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		a.patience = patience{settle: time.Millisecond, closing: 20 * time.Millisecond, names: 20 * time.Millisecond, pause: time.Millisecond}
+		start := func() (signals []string) {
+			from := len(m.log)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if _, err := a.Observe(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range m.log[from:] {
+				if s, ok := strings.CutPrefix(l, "killall "); ok {
+					signals = append(signals, strings.TrimSuffix(s, " mDNSResponder"))
+				}
+			}
+			return signals
+		}
+		if got := start(); !slices.Equal(got, c.signals) {
+			t.Errorf("%s: sent %v, not %v", name, got, c.signals)
+		}
+		v := connect(t, a, testPlan(), journal{})
+		if got := v.Block.Status + " " + v.Block.ReasonCode; got != c.block {
+			t.Errorf("%s: block is %s", name, got)
+		}
+		if got := v.DNS.Status + " " + v.DNS.ReasonCode; got != c.dns {
+			t.Errorf("%s: names are %s", name, got)
+		}
+		m.ways, m.nameless = "", false // the person has started the computer again, or it came back by itself
+		if v, err := a.Verify(context.Background(), testPlan()); err != nil || v.Block.Status != "pass" || v.DNS.Status+" "+v.DNS.ReasonCode != c.back {
+			t.Errorf("%s: it stays bad: %+v %+v %v", name, v.Block, v.DNS, err)
+		}
+		// Whatever comes later, the name service is left alone until the computer starts again.
+		m.ways = "-TERM"
+		if got := start(); len(got) != 0 {
+			t.Errorf("%s: the next start of the service sent %v", name, got)
+		}
+		if v, _ := a.Verify(context.Background(), testPlan()); !m.noList && v.Block.ReasonCode != "OLDER_CONNECTIONS_AROUND" {
+			t.Errorf("%s: the next start of the service does not see what is still open: %+v", name, v.Block)
 		}
 	}
 }

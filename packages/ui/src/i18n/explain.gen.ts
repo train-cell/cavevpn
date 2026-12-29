@@ -62,6 +62,7 @@ export const EXPLAINED: Texts = {
   ROUTE_OUTSIDE_TUNNEL: ["Μια διαδρομή περνά έξω από τη σήραγγα", "Αποσύνδεσε άλλα VPN.", "A route goes outside the tunnel", "Disconnect other VPNs."],
   GUARD_MISSING: ["Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση", "", "The rule that stops other traffic is missing", ""],
   GUARD_CHANGED: ["Κάποιος άλλαξε τον κανόνα που σταματά την υπόλοιπη κίνηση", "", "Somebody changed the rule that stops other traffic", ""],
+  OLDER_CONNECTIONS_AROUND: ["Κάποιες συνδέσεις του macOS, παλιότερες από το Cave VPN, περνούν δίπλα από την προστασία", "Κάνε μία επανεκκίνηση του υπολογιστή.", "Some connections of macOS that are older than Cave VPN go around the protection", "Restart the computer once."],
   GUARD_INEFFECTIVE: ["Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά.", "The rule is there, but it does not stop traffic", "Close other firewalls and try again."],
   GUARD_NOT_CONFIRMED: ["Το σύστημα δεν είπε τι έγιναν τα δοκιμαστικά πακέτα, οπότε δεν είναι βέβαιο ότι ο κανόνας τα σταμάτησε", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά.", "The system did not say what became of the test packets, so it is not certain that the rule stopped them", "Close other firewalls and try again."],
   GUARD_TAMPERED: ["Κάποιος αφαίρεσε τον κανόνα προστασίας", "Μπήκε ξανά.", "Somebody removed the protection rule", "It is back."],

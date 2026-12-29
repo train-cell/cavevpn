@@ -63,6 +63,7 @@ var table = []Entry{
 	{"ROUTE_OUTSIDE_TUNNEL", Checks, Text{"Μια διαδρομή περνά έξω από τη σήραγγα.", "Αποσύνδεσε άλλα VPN."}, Text{"A route goes outside the tunnel.", "Disconnect other VPNs."}},
 	{"GUARD_MISSING", Checks, Text{"Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση.", ""}, Text{"The rule that stops other traffic is missing.", ""}},
 	{"GUARD_CHANGED", Checks, Text{"Κάποιος άλλαξε τον κανόνα που σταματά την υπόλοιπη κίνηση.", ""}, Text{"Somebody changed the rule that stops other traffic.", ""}},
+	{"OLDER_CONNECTIONS_AROUND", Checks, Text{"Κάποιες συνδέσεις του macOS, παλιότερες από το Cave VPN, περνούν δίπλα από την προστασία.", "Κάνε μία επανεκκίνηση του υπολογιστή."}, Text{"Some connections of macOS that are older than Cave VPN go around the protection.", "Restart the computer once."}},
 	{"GUARD_INEFFECTIVE", Checks, Text{"Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση.", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά."}, Text{"The rule is there, but it does not stop traffic.", "Close other firewalls and try again."}},
 	{"GUARD_NOT_CONFIRMED", Checks, Text{"Το σύστημα δεν είπε τι έγιναν τα δοκιμαστικά πακέτα, οπότε δεν είναι βέβαιο ότι ο κανόνας τα σταμάτησε.", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά."}, Text{"The system did not say what became of the test packets, so it is not certain that the rule stopped them.", "Close other firewalls and try again."}},
 	{"GUARD_TAMPERED", Checks, Text{"Κάποιος αφαίρεσε τον κανόνα προστασίας. Μπήκε ξανά.", ""}, Text{"Somebody removed the protection rule. It is back.", ""}},
