@@ -518,13 +518,13 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	if aerr != nil {
 		return nil, aerr
 	}
-	seen, ok := e.seenAddress(req.ExitID)
-	if !ok {
-		return nil, &agentapi.Error{Code: "CONFLICT", Params: map[string]any{"reason": "NO_ADDRESS_SEEN"}, NextAction: "health.run"}
-	}
 	s, f := e.spec(c.ctx, x.SecretRef)
 	if f != nil {
 		return nil, because("INTERNAL", f.reason)
+	}
+	seen, ok := e.seenAddress(req.ExitID, s)
+	if !ok {
+		return nil, &agentapi.Error{Code: "CONFLICT", Params: map[string]any{"reason": "NO_ADDRESS_SEEN"}, NextAction: "health.run"}
 	}
 	if seen.v4.IsValid() {
 		s.ExpectedV4 = seen.v4

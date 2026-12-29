@@ -87,7 +87,7 @@ func (e *Engine) listen() {
 	c := &e.co
 	c.nextFlow = e.mono() + flowGap
 	if e.flow.age(e.mono()) >= flowGap {
-		ctx, cancel := context.WithTimeout(e.ctx, blockLimit)
+		ctx, cancel := context.WithTimeout(e.ctx, countLimit)
 		r, err := ask(ctx, e, e.o.Adapter.ReadCounters)
 		cancel()
 		if err != nil {
@@ -117,7 +117,7 @@ const (
 
 // received is how much the tunnel has brought so far.
 func (e *Engine) received(ctx context.Context) (n uint64, ok bool) {
-	ctx, cancel := context.WithTimeout(ctx, blockLimit)
+	ctx, cancel := context.WithTimeout(ctx, countLimit)
 	defer cancel()
 	r, err := ask(ctx, e, e.o.Adapter.ReadCounters)
 	if err != nil || r.RxBytes == nil {

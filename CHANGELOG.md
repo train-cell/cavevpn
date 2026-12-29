@@ -107,6 +107,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 - With strict protection, a connection that was closed because of a wrong exit address stays closed until the right address is seen. Before, it was opened again when the address service stopped answering, after a restart, or when only the other address family was right.
+- A profile with strict protection that connects by itself closes everything before it tries, and stays closed with the reason when it cannot connect. It goes on as soon as the network is there. Before, it could end with an open network and nobody to see it, for example when the Wi-Fi came some minutes after signing in.
+- A wrong exit address can be seen and accepted also after a restart, and while the address service is off or silent. Before, the app offered a way out that was refused.
+- With a full disk, a strict connection is still closed when the exit has a wrong address, and the next start no longer closes the network again after you disconnected. If that cannot be recorded, disconnecting says so.
+- An answer about the exit address that found no room on the disk is written as soon as there is some.
+- macOS: a rule of your own that keeps the firewall from looking at traffic inside the computer is named before connecting, not when the guard is refused.
+- macOS and Windows: when only the note about the loaded rules cannot be written, the guard no longer counts as missing. A slow Mac gets three seconds to show that it is in place, not a quarter of one.
+- A DNS server that cannot read a question and does not repeat it in its answer no longer counts as silent.
 - "Blocked" is shown only while applications are really held back. With manual protection it was also shown while they used the tunnel. Now it says that the protection is limited, and why.
 - With strict protection, applications are held back from the moment the connection is lost, also when the next attempt cannot begin, for example because the keys are locked.
 - A question about the exit's address that was interrupted, or got no answer after a change of the network, is asked again soon. It could take 5 minutes, or 30 with the movie profile.

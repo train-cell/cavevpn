@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
@@ -23,13 +26,68 @@ import (
 // a reader nothing. Without an expected address there is no wrong answer and no
 // question.
 func (e *Engine) question(l *link, family string) string {
-	want := l.expect.of(family)
-	if !want.IsValid() || l.plan.Tunnel == nil {
+	if l.plan.Tunnel == nil {
+		return ""
+	}
+	return e.questionOf(orElse(l.exit, val(l.profile.GatewayID)), l.plan.Tunnel.PublicKey, family, l.expect.of(family))
+}
+
+func (e *Engine) questionOf(way string, key []byte, family string, want netip.Addr) string {
+	if !want.IsValid() {
 		return ""
 	}
 	h := hmac.New(sha256.New, e.hashKey)
-	fmt.Fprintf(h, "address\x00%s\x00%s\x00%x\x00%s\x00%s", l.exit, val(l.profile.GatewayID), l.plan.Tunnel.PublicKey, family, want)
+	fmt.Fprintf(h, "address\x00%s\x00%x\x00%s\x00%s", way, key, family, want)
 	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// notes locks what was seen, so that the journal shows no address to anybody
+// who reads it alone.
+func (e *Engine) notes() cipher.AEAD {
+	h := hmac.New(sha256.New, e.hashKey)
+	h.Write([]byte("addresses that were seen"))
+	block, err := aes.NewCipher(h.Sum(nil))
+	if err != nil {
+		panic(err) // the key has the right length
+	}
+	a, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		panic(err)
+	}
+	return a
+}
+
+// seenWrongly is the wrong address that a question was answered with last. It
+// is not valid when the last answer was right, or when there was none.
+func (e *Engine) seenWrongly(q string) (a netip.Addr) {
+	if q == "" || e.jn() == nil {
+		return a
+	}
+	note, _ := e.jn().Wrong(q)
+	b, err := base64.RawStdEncoding.DecodeString(note)
+	if err != nil {
+		return a
+	}
+	if b, err = e.notes().Open(nil, nil, b, []byte(q)); err == nil {
+		a, _ = netip.AddrFromSlice(b)
+	}
+	return a
+}
+
+func (e *Engine) sawWrong(q string, a netip.Addr) {
+	if e.seenWrongly(q) != a {
+		// Without room on the disk it still counts, and is written with the next
+		// answer.
+		_ = e.jn().SetWrong(q, base64.RawStdEncoding.EncodeToString(e.notes().Seal(nil, nil, a.AsSlice(), []byte(q))))
+	}
+}
+
+func (e *Engine) isWrong(q string) bool {
+	if q == "" || e.jn() == nil {
+		return false
+	}
+	_, wrong := e.jn().Wrong(q)
+	return wrong
 }
 
 func (a addresses) of(family string) netip.Addr {
@@ -42,10 +100,7 @@ func (a addresses) of(family string) netip.Addr {
 // seenWrong reports whether an exit was last seen at a wrong address. That also
 // counts after a restart of the agent or of the computer.
 func (e *Engine) seenWrong(l *link) bool {
-	return e.jn() != nil && slices.ContainsFunc(l.families, func(family string) bool {
-		q := e.question(l, family)
-		return q != "" && e.jn().Wrong(q)
-	})
+	return slices.ContainsFunc(l.families, func(family string) bool { return e.isWrong(e.question(l, family)) })
 }
 
 // judged turns what the service said into a status. Each family is a question of
@@ -61,17 +116,17 @@ func (e *Engine) judged(l *link, a addresses) addresses {
 		q := e.question(l, family)
 		switch {
 		case !got.IsValid(): // nothing was said
-			wrong = wrong || q != "" && e.jn().Wrong(q)
+			wrong = wrong || e.isWrong(q)
 		case q == "":
 			a.status = ipObserved
 		case got == want:
-			e.jn().SetRight(q)
+			_ = e.jn().SetRight(q)
 		default:
-			// Without space on the disk it still counts until this process ends.
-			_ = e.jn().SetWrong(q)
+			e.sawWrong(q, got)
 			wrong, a.old = true, false
 		}
 	}
+	_ = e.jn().SaveAnswers() // what could not be written before
 	if wrong {
 		a.status = ipMismatch
 	}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -502,5 +505,30 @@ func TestEveryFamilyNeedsItsOwnAnswer(t *testing.T) {
 		if took := time.Since(began); took > 20*time.Second {
 			t.Errorf("%s: waited %v for a silent server", name, took)
 		}
+	}
+}
+
+// A full disk keeps the note about the filters from being written. They are set
+// all the same, and a change by somebody else is still noticed.
+func TestGuardWithoutItsNote(t *testing.T) {
+	dir, m := t.TempDir(), &pc{}
+	a := newAdapter(dir, m)
+	if err := os.MkdirAll(filepath.Join(dir, noteFile, "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if local.WriteFile(filepath.Join(dir, noteFile), []byte("x")) == nil {
+		t.Fatal("the note can be written, so this proves nothing")
+	}
+	p := testPlan()
+	p.Strict = true
+	if err := a.Guard(context.Background(), p, nil); err != nil {
+		t.Fatalf("the filters are set, and it says %v", err)
+	}
+	if v, _ := a.Verify(context.Background(), p); v.Block.Status != "pass" {
+		t.Errorf("the block says %s %s", v.Block.Status, v.Block.ReasonCode)
+	}
+	m.serial++
+	if v, _ := a.Verify(context.Background(), p); v.Block.ReasonCode != reasonGuardChanged {
+		t.Errorf("after a change by somebody else: %s %s", v.Block.Status, v.Block.ReasonCode)
 	}
 }
