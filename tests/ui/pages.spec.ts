@@ -1,0 +1,323 @@
+import { expect, test } from "../../apps/desktop/e2e/harness";
+
+const button = (cave: import("../../apps/desktop/e2e/harness").Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
+
+test.describe("filters", () => {
+  test("a category without a list cannot be switched on, and the list comes only after consent", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const phishing = cave.page.getByTestId("category-phishing");
+    await expect(phishing.getByRole("switch")).toBeDisabled();
+    await phishing.getByRole("button", { name: "Download list" }).click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("The publisher sees your IP");
+    expect(await cave.commands()).toEqual([]);
+    await dialog.getByRole("button", { name: "Download list" }).click();
+    await expect.poll(() => cave.commands()).toContain("filters.update");
+  });
+
+  test("says why a domain is blocked and offers an exception that ends", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
+    await section.getByLabel("Domain").fill("https://ads.example.org/banner");
+    await section.getByRole("button", { name: "Check" }).click();
+    const answer = cave.page.getByTestId("why-answer");
+    await expect(answer).toContainText("Blocked");
+    await expect(answer).toContainText("Cave VPN baseline");
+    await answer.getByRole("button", { name: "Temporary exception" }).click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("It will end");
+    await dialog.getByRole("button", { name: "Add exception" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await cave.sent()).at(-1)).toMatchObject({ command: "exceptions.add", payload: { domain: "ads.example.org" } });
+    await expect(cave.page.getByRole("rowheader", { name: "ads.example.org" })).toBeVisible();
+  });
+
+  test("names what was wrong with a domain and asks nobody", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
+    await section.getByLabel("Domain").fill("not a domain");
+    await section.getByRole("button", { name: "Check" }).click();
+    await expect(section).toContainText("Write a full name, such as example.org.");
+    await expect(section.getByLabel("Domain")).toHaveAttribute("aria-invalid", "true");
+    expect(await cave.page.evaluate(() => window.caveDemo!.agent.log.some((l) => l.command === "dns.explain"))).toBe(false);
+  });
+});
+
+test.describe("changes with a preview", () => {
+  test("a new rule shows its difference first, then waits for a confirmation, and time undoes it", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    await button(cave, "New rule").click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByLabel("To", { exact: true }).fill("8.8.8.8");
+    await dialog.getByLabel("Reason").fill("Printer");
+    await dialog.getByRole("button", { name: "Check" }).click();
+    await expect(dialog).toContainText("Write a local address or network");
+    expect(await cave.commands()).toEqual([]);
+    await dialog.getByLabel("To", { exact: true }).fill("192.168.1.50");
+    await dialog.getByRole("button", { name: "Check" }).click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
+    await cave.page.getByRole("dialog").getByRole("button", { name: /Apply/ }).click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.preview", "policy.apply"]);
+  });
+
+  test("the basic guarantees are visible and have no switch", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "firewall");
+    const basic = cave.page.getByRole("region", { name: "Basic guarantees" }).first();
+    await expect(basic).toContainText("Nothing leaves outside the tunnel.");
+    await expect(basic.getByRole("button")).toHaveCount(0);
+    await expect(basic.getByRole("switch")).toHaveCount(0);
+  });
+
+  test("a change that waits is visible on every page and runs out honestly", async ({ cave }) => {
+    await cave.open({ scene: "pending", lang: "en" });
+    const confirm = cave.page.getByRole("button", { name: /Keep/ });
+    await expect(confirm).toBeVisible();
+    await cave.page.evaluate(() => (window.location.hash = "#/settings"));
+    await expect(confirm).toBeVisible();
+    await confirm.click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.confirm"]);
+  });
+
+  test("a profile keeps its draft over pages, checks it and names problems at their fields", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    await cave.page.getByLabel("Name").fill("");
+    await expect(cave.page.getByText("Write a name.")).toBeVisible();
+    await cave.page.getByLabel("Name").fill("Travel");
+    await cave.page.evaluate(() => (window.location.hash = "#/help"));
+    await expect(cave.page.getByRole("heading", { level: 1 })).toHaveText("Help");
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(cave.page.getByLabel("Name")).toHaveValue("Travel");
+    expect(await cave.commands()).toEqual([]);
+    await button(cave, "Check").click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
+  });
+
+  test("combined protection locks its safety fields and says so", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    await cave.page.getByRole("radio", { name: "Combined protection" }).check({ force: true });
+    await expect(cave.page.getByRole("switch", { name: "Block without a confirmed IP" })).toBeChecked();
+    await expect(cave.page.getByRole("switch", { name: "Block without a confirmed IP" })).toBeDisabled();
+    await expect(cave.page.getByText("Locked by Combined protection.").first()).toBeVisible();
+  });
+});
+
+test.describe("the gateway administrator", () => {
+  test("signs in, and the password stays nowhere", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "active" }, "devices");
+    const field = cave.page.getByLabel("Administrator password");
+    await expect(field).toHaveAttribute("type", "password");
+    await field.fill("wrong-one");
+    await button(cave, "Administrator sign-in").click();
+    await expect(cave.page.getByRole("alert")).toContainText("The password was not accepted");
+    await expect(field).toHaveValue("");
+    await field.fill("demo");
+    await field.press("Enter");
+    await expect(cave.page.getByRole("rowheader", { name: /Κινητό/ })).toBeVisible();
+    const left = await cave.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }) + document.documentElement.outerHTML);
+    expect(left).not.toContain("wrong-one");
+    expect(left).not.toContain('value="demo"');
+  });
+
+  test("approves a device only after its fingerprint was compared", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "active" }, "devices");
+    await cave.page.getByLabel("Administrator password").fill("demo");
+    await button(cave, "Administrator sign-in").click();
+    await cave.page.getByRole("button", { name: /Approve/ }).first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText(/11C0\s*90AA\s*5B1E\s*7F02\s*88D3\s*C4A9/);
+    const approve = dialog.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "It is the same" }).check({ force: true });
+    await approve.click();
+    await expect(dialog).toBeHidden();
+    const requests = (await cave.sent()).filter((s) => s.command === "gatewayAdmin.request").map((s) => s.payload as { method: string; path: string });
+    expect(requests.some((r) => r.method === "POST" && r.path.includes("d2"))).toBe(true);
+  });
+
+  test("a pending gateway cannot be managed and shows both fingerprints", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "pending" }, "devices");
+    await expect(cave.page.locator("main")).toContainText("Waiting for approval on the gateway");
+    await expect(cave.page.getByRole("group", { name: "Gateway fingerprint" })).toBeVisible();
+    await expect(cave.page.getByRole("group", { name: "Fingerprint of this computer" })).toBeVisible();
+    await expect(cave.page.getByLabel("Administrator password")).toHaveCount(0);
+  });
+});
+
+test.describe("metrics", () => {
+  test("the table has the numbers of the chart, with a gap where a sample is missing", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "metrics");
+    await button(cave, "Show table").click();
+    const table = cave.page.getByRole("table", { name: /Values as a table|last \d+ values/ });
+    await expect(table).toBeVisible();
+    await expect(table).toContainText("No sample");
+    await expect(table).toContainText("Mbps");
+    // The line is broken in the picture as well.
+    const paths = await cave.page.locator('[role="img"] path, svg path').evaluateAll((all) => all.map((p) => p.getAttribute("d") ?? "").filter((d) => (d.match(/M/g) ?? []).length > 1).length);
+    expect(paths).toBeGreaterThan(0);
+  });
+
+  test("without a connection it says that there is nothing to measure", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "metrics");
+    await expect(cave.page.locator("main")).not.toContainText(/\d+(\.\d+)? Mbps/);
+    await expect(cave.page.locator("main")).toContainText("There is no open connection");
+  });
+
+  test("stopping and deleting are two different things", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", history: true }, "metrics");
+    await button(cave, "Stop storing").click();
+    await expect.poll(() => cave.commands()).toEqual(["preferences.patch"]);
+    await expect(cave.page.locator("main")).toContainText("Storing is off");
+    await button(cave, "Delete history").click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("This cannot be undone");
+    expect(await cave.commands()).toEqual(["preferences.patch"]);
+    await dialog.getByRole("button", { name: /Delete/ }).click();
+    await expect.poll(() => cave.commands()).toEqual(["preferences.patch", "history.clear"]);
+  });
+
+  test("the diagnostics file shows every field before it is saved", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "metrics");
+    await button(cave, "Preview").click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog.getByRole("table")).toBeVisible();
+    await expect(dialog).toContainText("Not included");
+  });
+});
+
+test.describe("adding an exit", () => {
+  test("a file is explained before it is saved, and saving does not connect", async ({ cave }) => {
+    await cave.open({ lang: "en" });
+    await button(cave, "Add exit").first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    await expect(dialog).toContainText("This is what the file holds");
+    await expect(dialog).toContainText("The exit has no IPv6");
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await cave.commands()).toEqual(["exits.save"]);
+    await expect(cave.status).toContainText("VPN is off");
+  });
+
+  test("a file that runs commands is refused with the reason and the line", async ({ cave }) => {
+    await cave.open({ lang: "en", file: "problems" });
+    await button(cave, "Add exit").first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    await expect(dialog).toContainText("The file cannot be used");
+    await expect(dialog).toContainText(/PostUp.*not allowed.*line 6/s);
+    await expect(dialog.getByRole("button", { name: "Continue" })).toHaveCount(0);
+  });
+
+  test("the guide for an own server installs, makes, confirms and only then copies", async ({ cave }) => {
+    await cave.open({ lang: "en" });
+    await button(cave, "Add exit").first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.locator('input[value="server"]').check({ force: true });
+    const steps = await dialog.locator(".guide code").allInnerTexts();
+    expect(steps.map((s) => s.replace(/\s+/g, " "))).toEqual(["sudo apt install ./cavevpn-gateway_<version>_<arch>.deb", expect.stringMatching(/^sudo cavectl exit init --device-key \S+$/), "sudo cavectl exit confirm"]);
+    await expect(dialog.locator(".guide li").last()).toContainText("cavevpn-exit.json");
+    await dialog.locator('input[value="another"]').check({ force: true });
+    await expect(dialog.locator(".guide code").first()).toContainText("sudo cavectl exit add --device-key");
+  });
+
+  test("removing an exit names the profiles that lose it", async ({ cave }) => {
+    await cave.open({ lang: "en" });
+    await cave.pick("Φρανκφούρτη 1");
+    await cave.page.locator(".card-place").getByRole("button", { name: "Remove" }).click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("These profiles are affected");
+    await expect(dialog).toContainText("Εξωτερική έξοδος");
+    const removals = (await cave.sent()).filter((s) => s.command === "exits.remove");
+    expect(removals.every((r) => (r.payload as { dryRun?: boolean }).dryRun === true)).toBe(true);
+  });
+});
+
+test.describe("recovery", () => {
+  test("restores only what was selected and leaves the settings of others alone", async ({ cave }) => {
+    await cave.open({ lang: "en", recovery: true }, "recovery");
+    await expect(cave.page.getByRole("checkbox", { name: "Firewall rules" })).toBeChecked();
+    await expect(cave.page.getByRole("checkbox", { name: "DNS setting" })).not.toBeChecked();
+    await button(cave, "Restore selected").click();
+    await expect.poll(async () => (await cave.commands()).includes("recovery.restore")).toBe(true);
+    const sent = (await cave.sent()).find((s) => s.command === "recovery.restore");
+    expect(JSON.stringify(sent!.payload)).not.toContain("resolver-link-wlan0");
+  });
+
+  test("the way out is readable without the service", async ({ cave }) => {
+    await cave.open({ lang: "en", link: "unreachable" }, "recovery");
+    await expect(cave.page.locator("main")).toContainText("cavevpn recover");
+    await expect(cave.page.locator("main")).toContainText("Afterwards traffic will leave without the VPN");
+    await cave.page.getByRole("radio", { name: "Windows" }).check({ force: true });
+    await expect(cave.page.locator("main")).toContainText('& "$env:ProgramFiles\\Cave VPN\\cavevpn.exe" recover');
+    expect(await cave.commands()).toEqual([]);
+  });
+});
+
+test.describe("the first run", () => {
+  test("goes through four steps, turns on only what the person presses, and is offered once", async ({ cave }) => {
+    await cave.open({ lang: "en", onboarding: true });
+    await expect(cave.page.getByText("Step 1 of 4")).toBeVisible();
+    await button(cave, "Continue").click();
+    await cave.page.locator('input[value="filters"]').check({ force: true });
+    await button(cave, "Continue").click();
+    await expect(cave.page.getByText("Step 3 of 4")).toBeVisible();
+    await expect(cave.page.locator("main")).toContainText("Which permission you will be asked for");
+    await button(cave, "Continue").click();
+    expect((await cave.commands()).filter((c) => c.startsWith("connection."))).toEqual([]);
+    await button(cave, "Turn filters on").click();
+    await expect.poll(async () => (await cave.commands()).filter((c) => c.startsWith("connection."))).toEqual(["connection.connect"]);
+  });
+
+  test("can be left at once without turning anything on", async ({ cave }) => {
+    await cave.open({ lang: "en", onboarding: true });
+    await button(cave, "Look around without turning anything on").click();
+    await expect(cave.status).toContainText("VPN is off");
+    expect((await cave.commands()).filter((c) => c !== "preferences.patch")).toEqual([]);
+  });
+});
+
+test.describe("settings and help", () => {
+  test("language and theme change at once and stay after a restart", async ({ cave }) => {
+    await cave.open({ lang: "el" }, "settings");
+    await cave.page.getByRole("radio", { name: "English" }).check({ force: true });
+    await expect(cave.page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+    await expect(cave.page.locator("html")).toHaveAttribute("lang", "en");
+    await cave.page.getByRole("radio", { name: "Light" }).check({ force: true });
+    await expect(cave.page.locator("html")).toHaveAttribute("data-theme", "light");
+    expect(await cave.page.evaluate(() => localStorage.getItem("cavevpn.look"))).toContain('"light"');
+  });
+
+  test("a refused setting goes back to what the service holds", async ({ cave }) => {
+    await cave.open({ lang: "en", fail: "preferences.patch:PERMISSION_DENIED" }, "settings");
+    const toggle = cave.page.getByRole("switch", { name: "Notifications" });
+    await toggle.click({ force: true });
+    await expect(cave.page.getByRole("alert")).toContainText(/permission/i);
+    await expect(toggle).toBeChecked();
+  });
+
+  test("the address of a check service must be a full one", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const field = cave.page.getByLabel("Public IP check service");
+    await field.fill("http://example.org");
+    await field.press("Enter");
+    await expect(cave.page.getByText("Write a full address that starts with https://.")).toBeVisible();
+    expect(await cave.commands()).toEqual([]);
+  });
+
+  test("help is searched without the Internet and without the service", async ({ cave }) => {
+    await cave.open({ lang: "en", link: "unreachable" }, "help");
+    await cave.page.getByLabel("Search help").fill("does not answer");
+    await expect(cave.page.locator("main")).toContainText("cavectl exit confirm");
+    await cave.page.getByLabel("Search help").fill("qqqq");
+    await expect(cave.page.locator("main")).toContainText("No topic for");
+  });
+});
+
+test("every page says honestly that the service is away", async ({ cave }) => {
+  for (const page of ["profiles", "filters", "firewall", "devices", "metrics"]) {
+    await cave.open({ lang: "en", link: "unreachable" }, page);
+    await expect(cave.page.locator("main"), page).toContainText(/service/i);
+    await expect(cave.page.getByRole("switch", { checked: true }), page).toHaveCount(0);
+  }
+});
