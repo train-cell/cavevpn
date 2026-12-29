@@ -2,6 +2,7 @@ import type { Exit, Profile, Snapshot } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import { say, texts } from "../lib/text";
 import { isConfirmed, type AgentState } from "./agent";
+import { expiredEvidence } from "./connection";
 import type { StatusTone } from "./status";
 
 export interface Fact {
@@ -24,6 +25,8 @@ const T = texts({
   unnamed: ["Έξοδος χωρίς όνομα", "Unnamed exit"],
   dnsPass: ["Προστατευμένο", "Protected"],
   ipv6Pass: ["Μέσα από την έξοδο", "Through the exit"],
+  ipv6Home: ["Μέσα από την πύλη", "Through the gateway"],
+  overdue: ["Έλεγχος σε αναμονή", "Check overdue"],
   ipv6None: ["Δεν το δίνει η έξοδος", "Not offered by the exit"],
   blockPass: ["Ενεργός", "On"],
   blockOff: ["Ανενεργός", "Off"],
@@ -32,18 +35,21 @@ const T = texts({
   unsupported: ["Δεν υποστηρίζεται", "Not supported"],
 });
 
+const PROOF = { dns: "dns", ipv6: "egressV6", block: "block" } as const;
 type Check = Snapshot["checks"]["dns"];
 
 /** The four facts under the main action. Without a confirmed snapshot each one is unknown. */
-export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Exit | null, lang: Lang): Fact[] {
+export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Exit | null, now: number, lang: Lang): Fact[] {
   const t = say(T, lang);
   const fact = (id: Fact["id"], value: string, tone: StatusTone): Fact => ({ id, label: t(id), value, tone });
   if (!isConfirmed(state)) return (["exit", "dns", "ipv6", "block"] as const).map((id) => fact(id, t("unknown"), "unknown"));
   const { snapshot } = state;
   const { checks } = snapshot;
+  // A proof that ran out is not a proof, so nothing stays green because of it.
+  const old = new Set(expiredEvidence(snapshot, now).map((e) => e.check));
   const resting = snapshot.state === "OFF" || snapshot.state === "LOCAL_FILTERS" || snapshot.state === "PAUSED";
-  const check = (id: Fact["id"], value: Check, pass: string): Fact => {
-    if (value === "pass") return fact(id, pass, "ok");
+  const check = (id: keyof typeof PROOF, value: Check, pass: string): Fact => {
+    if (value === "pass") return old.has(PROOF[id]) ? fact(id, t("overdue"), "warn") : fact(id, pass, "ok");
     if (value === "fail") return fact(id, t("failed"), "error");
     if (value === "pending") return fact(id, t("checking"), "wait");
     if (value === "unsupported") return fact(id, id === "ipv6" ? t("ipv6None") : t("unsupported"), "neutral");
@@ -58,7 +64,7 @@ export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Ex
       case "HOME_ACTIVE":
         return fact("exit", t("homeIp"), "neutral");
       case "EXIT_ACTIVE":
-        return fact("exit", active?.label ?? t("unnamed"), "ok");
+        return fact("exit", active?.label ?? t("unnamed"), old.has("tunnel") || old.has("route") || old.has("egressV4") ? "warn" : "ok");
       case "DEGRADED":
         return snapshot.activeExitId ? fact("exit", active?.label ?? t("unnamed"), "warn") : fact("exit", t("homeIp"), "warn");
       case "BLOCKED":
@@ -70,7 +76,7 @@ export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Ex
     }
   };
   const block = snapshot.state === "OFF" && checks.block !== "pass" ? fact("block", t("blockOff"), "neutral") : check("block", checks.block, t("blockPass"));
-  return [exit(), check("dns", checks.dns, t("dnsPass")), check("ipv6", checks.egressV6, t("ipv6Pass")), block];
+  return [exit(), check("dns", checks.dns, t("dnsPass")), check("ipv6", checks.egressV6, t(snapshot.state === "HOME_ACTIVE" ? "ipv6Home" : "ipv6Pass")), block];
 }
 
 const R = texts({

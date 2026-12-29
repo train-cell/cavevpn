@@ -32,10 +32,9 @@ export function StatusIcon({ tone, state, size = 20 }: { tone: StatusTone; state
   return <Shape className={`status-icon status-icon--${tone}`} size={size} aria-hidden="true" />;
 }
 
-/** Proof runs out without any event, so the status is looked at again at that moment. */
-export function useStatus(): Status {
-  const lang = useLang();
-  const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+/** Proof runs out without any event, so whoever shows it looks again at that moment. */
+export function useProofClock(): number {
+  const snapshot = useAgent((s) => s.snapshot);
   const [, again] = useState(0);
   const now = clock().now();
   useEffect(() => {
@@ -43,6 +42,13 @@ export function useStatus(): Status {
     if (!ends.length) return undefined;
     return clock().after(Math.min(...ends) - now + 50, () => again((n) => n + 1));
   }, [snapshot, now]);
+  return now;
+}
+
+export function useStatus(): Status {
+  const lang = useLang();
+  const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+  const now = useProofClock();
   return statusOf({ link, snapshot }, now, lang);
 }
 

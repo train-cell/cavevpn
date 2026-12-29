@@ -214,13 +214,27 @@ export function createAgent(bridge: Bridge): Agent {
   }
 
   function onLink(link: LinkState): void {
-    const before = store.get().link;
+    const { link: before, snapshot } = store.get();
+    if (link !== "ready") {
+      // What was true before the break proves nothing after it. Only a new
+      // snapshot can confirm a state again, even if the link comes back first.
+      store.set({ link, ticks: [], settled: null, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
+      return;
+    }
     store.set({ link });
-    if (link === "ready" && before !== "ready") void load(...wanted);
-    if (link !== "ready") store.set({ ticks: [], settled: null });
+    if (before === "ready") return;
+    void load(...wanted);
+    if (!isConfirmed(store.get())) void resync();
   }
 
-  async function resync(): Promise<boolean> {
+  // Several parts may ask at the same moment. One answer serves them all.
+  let asking: Promise<boolean> | null = null;
+  const resync = (): Promise<boolean> =>
+    (asking ??= askSnapshot().finally(() => {
+      asking = null;
+    }));
+
+  async function askSnapshot(): Promise<boolean> {
     try {
       const snapshot = await bridge.call("core.snapshot", { subscribe: true });
       acceptSnapshot(snapshot);
