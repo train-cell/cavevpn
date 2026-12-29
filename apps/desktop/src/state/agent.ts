@@ -256,9 +256,11 @@ export function createAgent(bridge: Bridge): Agent {
       case "speed.changed": {
         const { running, result } = event.data;
         store.set((s) => ({ soFar: running && follow(s.soFar, running) }));
-        // Whoever has not read the results yet asks for all of them, because one alone would look like the only one.
-        if (store.get().speed.data === null) void load("speed");
-        else patch("speed", ({ results }) => ({ running, results: result ? withResult(results, result) : results }));
+        // One alone would look like the only one, so it waits for the others when they were not read yet.
+        const unread = store.get().speed.data === null;
+        patch("speed", ({ results }) => ({ running, results: result ? withResult(results, result) : results }));
+        // The new one is on the screen at once. Which older ones it replaced is for the service to say.
+        if (unread || result) void load("speed");
         break;
       }
       case "recovery.needed":

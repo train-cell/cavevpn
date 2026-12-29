@@ -57,6 +57,16 @@ describe("the results", () => {
     expect(keys([resultOf(NYC, -600)], FRA)).toEqual([["direct", false, false], [wayKey(FRA), false, true], [wayKey(NYC), true, false]]);
     expect(keys([resultOf(NYC, -60), resultOf(FRA, -600), resultOf(DIRECT, -900)], FRA)).toEqual([["direct", true, false], [wayKey(FRA), true, true], [wayKey(NYC), true, false]]);
   });
+  it("keeps the two ways through one gateway apart, and never has two places for one way", () => {
+    const both = [resultOf(HOME, -600), resultOf(DIRECT, -900), resultOf(BEYOND, -5400)];
+    expect(keys(both, HOME)).toEqual([["direct", true, false], [wayKey(HOME), true, true], [wayKey(BEYOND), true, false]]);
+    // A service that counts them as one way sends only the last. The other is then not measured.
+    expect(keys([both[2]!], HOME)).toEqual([["direct", false, false], [wayKey(HOME), false, true], [wayKey(BEYOND), true, false]]);
+    const twice = columnsOf([resultOf(HOME, -600), resultOf(HOME, -60, { resultId: "newer" }), ...both], HOME);
+    expect(new Set(twice.map((c) => c.key)).size).toBe(twice.length);
+    expect(twice.filter((c) => c.now).map((c) => c.result?.resultId)).toEqual(["newer"]);
+    expect(withResult(both, resultOf(HOME, 0)).map((r) => r.mode)).toEqual(["HOME_GATEWAY", null, "GATEWAY_EXIT"]);
+  });
   it("marks no place while the connection changes", () => {
     expect(keys([resultOf(FRA, -600)], null)).toEqual([["direct", false, false], [wayKey(FRA), true, false]]);
   });

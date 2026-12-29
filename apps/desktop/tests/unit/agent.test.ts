@@ -95,6 +95,16 @@ describe("the picture of the agent", () => {
       expect(agent.store.get().speed.data).toEqual({ running: null, results: [own, ...past] });
       expect(agent.store.get().soFar).toBeNull();
     });
+    it("shows a result at once and then what the service kept", async () => {
+      const agent = await started();
+      await agent.load("speed");
+      // It counts the new one and the old one as the same way. Only the service knows that.
+      bridge.answers["speed.results"] = () => ({ running: null, results: [own] });
+      bridge.emit("speed.changed", { running: null, result: own });
+      expect(agent.store.get().speed.data?.results).toEqual([own, ...past]);
+      await settle();
+      expect(agent.store.get().speed.data?.results).toEqual([own]);
+    });
     it("does not go on in the window when the service is gone", async () => {
       const agent = await started();
       await agent.load("speed");

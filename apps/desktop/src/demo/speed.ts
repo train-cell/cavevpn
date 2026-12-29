@@ -7,7 +7,7 @@ import { at } from "./data";
 /** How the tests of the demo end. */
 export type SpeedEnd = "ok" | "busy" | "failed" | "limit" | "changed" | "offline" | "partial";
 /** What was measured before the window opened. */
-export type SpeedPast = "none" | "direct" | "tunnel" | "both" | "many" | "old" | "elsewhere" | "partial" | "gateway";
+export type SpeedPast = "none" | "direct" | "tunnel" | "both" | "many" | "old" | "elsewhere" | "partial" | "gateway" | "modes";
 export type SpeedChoice = "none" | "cloudflare" | "librespeed";
 
 export const SERVERS: Record<SpeedChoice, Preferences["speedServer"]> = {
@@ -76,6 +76,8 @@ const PAST: Record<SpeedPast, () => SpeedResult[]> = {
   elsewhere: () => [resultOf(through("exit-fra"), -600), resultOf(DIRECT, -900, { networkId: "net-1" })],
   // At home over the gateway, and without it three days ago at the office.
   gateway: () => [resultOf(viaGateway("HOME_GATEWAY"), -600), resultOf(DIRECT, -3 * 86_400, { networkId: "net-1" })],
+  // The same profile went through the gateway to an exit before it was changed.
+  modes: () => [resultOf(viaGateway("HOME_GATEWAY"), -600), resultOf(DIRECT, -900), resultOf(viaGateway("GATEWAY_EXIT"), -5400)],
   partial: () => [resultOf(through("exit-fra"), -600, { upMbps: null, upLoadedMs: null, reasonCode: "SPEED_SERVER_FAILED" }), resultOf(DIRECT, -900)],
 };
 

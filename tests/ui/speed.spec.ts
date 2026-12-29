@@ -317,6 +317,19 @@ test.describe("the results beside each other", () => {
     await expect(home.getByRole("heading")).toHaveText("Home gateway");
   });
 
+  test("have one place for each way through the same gateway", async ({ cave }) => {
+    // The same gateway and the same profile, also from the time when it led to an exit. Only one of the two is in use.
+    await cave.open({ ...READY, scene: "HOME_ACTIVE", gateway: "active", speedpast: "modes" }, "metrics");
+    const cards = cave.page.locator(".speed__card");
+    await expect(cards.getByRole("heading")).toHaveText(["Without a VPN", "Gateway “Home”", "Gateway “Home”, then an exit"]);
+    await expect(cards.locator(".cv-badge")).toHaveCount(1);
+    await expect(cave.page.getByTestId("speed-HOME_GATEWAY").locator(".cv-badge")).toHaveText("In use");
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(cave.page.getByTestId("speed-HOME_GATEWAY")).toContainText("12:00");
+    await expect(cards).toHaveCount(3);
+  });
+
   test("stand side by side from 960 pixels and one below the other on a narrow window", async ({ cave }) => {
     for (const [width, height, beside] of [[960, 672, true], [1100, 732, true], [1440, 932, true], [390, 844, false]] as const) {
       await cave.page.setViewportSize({ width, height });

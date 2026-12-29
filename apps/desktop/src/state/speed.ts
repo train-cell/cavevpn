@@ -16,7 +16,7 @@ export interface Way {
 }
 
 export const DIRECT: Way = { way: "direct", mode: null, exitId: null, profileId: null };
-export const wayKey = ({ way, exitId, profileId }: Way): string => (way === "direct" ? "direct" : `${exitId ?? ""}/${profileId ?? ""}`);
+export const wayKey = ({ way, mode, exitId, profileId }: Way): string => (way === "direct" ? "direct" : `${mode ?? ""}/${exitId ?? ""}/${profileId ?? ""}`);
 
 type State = Pick<AgentState, "link" | "snapshot">;
 
@@ -53,13 +53,16 @@ export interface Column {
 /**
  * What stands side by side. The first is always the line without a VPN and the
  * second always a VPN, also before anything was measured, so that the places
- * are known from the start and nothing jumps when a number comes.
+ * are known from the start and nothing jumps when a number comes. Each way has
+ * one place, whatever the service sends.
  */
 export function columnsOf(results: readonly SpeedResult[], now: Way | null): Column[] {
   const nowKey = now ? wayKey(now) : null;
   const column = (way: Way, result: SpeedResult | null): Column => ({ key: wayKey(way), way, result, now: wayKey(way) === nowKey });
   const direct = results.find((r) => r.way === "direct") ?? null;
-  const tunnels = results.filter((r) => r.way === "tunnel").sort(byAge).map((r) => column(r, r));
+  const newest = new Map<string, SpeedResult>();
+  for (const r of results.filter((one) => one.way === "tunnel").sort(byAge)) if (!newest.has(wayKey(r))) newest.set(wayKey(r), r);
+  const tunnels = [...newest.values()].map((r) => column(r, r));
   const current = now?.way === "tunnel" ? (tunnels.find((c) => c.key === nowKey) ?? column(now, null)) : null;
   const others = tunnels.filter((c) => c !== current);
   const second = [...(current ? [current] : []), ...others];
