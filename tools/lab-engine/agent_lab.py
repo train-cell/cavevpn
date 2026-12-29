@@ -1532,7 +1532,10 @@ def a_hotel_wants_a_sign_in(line):
             ask("connection.connect", {"profileId": "strict"})
             until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
             line.reset(1)  # until here the computer was open, as it was before
-            s = until("the end of the attempts", lambda: (lambda s: s if s["operation"]["result"] != "pending" else None)(ask("core.snapshot")), 150)
+            # 7 attempts of 15 s, and up to 74 s of waiting in between.
+            began = time.monotonic()
+            s = until("the end of the attempts", lambda: (lambda s: s if s["operation"]["result"] != "pending" else None)(ask("core.snapshot")), 210)
+            took = time.monotonic() - began
             check(s["operation"]["result"] == "error" and s["state"] == "BLOCKED", f"{s['state']} {s['operation']}")
             r = sh(PC, page, ok=False, user="1000")
             check(r.returncode != 0 and not r.stdout, f"the page got through a closed guard: {r.stdout!r}")
@@ -1552,7 +1555,7 @@ def a_hotel_wants_a_sign_in(line):
     finally:
         with contextlib.suppress(Failed):
             disconnect()
-    return f"it says {' '.join(filter(None, said))}, the page stays closed and nothing leaks. After disconnecting and signing in it connects"
+    return f"after {took:.0f} s it says {' '.join(filter(None, said))}, the page stays closed and nothing leaks. After disconnecting and signing in it connects"
 
 
 MODEL = """python3 - <<'X'
