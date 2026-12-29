@@ -96,16 +96,19 @@ func untrusted(n platform.NetworkInfo, nameless bool) func(*storage.Profile) boo
 	}
 }
 
-// startRule connects the first profile that matches, unless something is up or
-// on its way, or the person just disconnected.
+// startRule connects the first profile that matches, unless a connection is up
+// or on its way, or the person just disconnected. Filters without a VPN stop no
+// traffic, so a rule that asks for protection goes above them.
 func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	c := &e.co
 	e.mu.Lock()
-	idle := c.want == nil && c.op == "" && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && (e.m.f.phase == phaseIdle || e.m.f.phase == phaseFailed || c.rule != "") && e.jn() != nil
+	filters := c.want != nil && c.want.mode() == ModeFilters && c.pauseEnd == 0
+	idle := (filters || c.want == nil && (e.m.f.phase == phaseIdle || e.m.f.phase == phaseFailed || c.rule != "")) &&
+		c.op == "" && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && e.jn() != nil
 	n := e.m.network
 	var found []*storage.Profile
 	for _, p := range e.m.profiles {
-		if match(p) && !(p.AutoConnect.OnlyOnAcPower && n.OnBattery != nil && *n.OnBattery) {
+		if match(p) && !(p.AutoConnect.OnlyOnAcPower && n.OnBattery != nil && *n.OnBattery) && !(filters && p.RoutingMode == profileFilters) {
 			found = append(found, p)
 		}
 	}
@@ -130,14 +133,18 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 		e.refused(t, err.Code)
 		return
 	}
+	why := ""
 	if err != nil {
-		e.idle(&failure{reason: err.Code})
-		return
-	}
-	if e.portal() && !t.strict() {
+		why = err.Code
+	} else if e.portal() && !t.strict() {
 		// The sign-in page of the network has to open first. In strict mode the
 		// person chose to stay blocked instead.
-		e.idle(&failure{reason: ReasonPortal})
+		why = ReasonPortal
+	}
+	if why != "" {
+		if !filters { // they stay as they are
+			e.idle(&failure{reason: why})
+		}
 		return
 	}
 	op := e.startOp("connect")
@@ -164,6 +171,7 @@ func (e *Engine) refused(t target, reason string) {
 	op := e.startOp("connect").OperationID
 	e.replaceOp(op)
 	e.request(t)
+	c.want, c.cur, c.back = nil, nil, nil // filters at most, and they stop nothing
 	e.byItself(op, t)
 	c.rule = t.profile.ProfileID
 	e.stay(t, false, reason, func() {})

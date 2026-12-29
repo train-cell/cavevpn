@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -196,6 +197,75 @@ func TestRuleThatCannotBegin(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Filters without a VPN stop no traffic. Whoever has them on and asked for
+// protection on unknown Wi-Fi gets it there.
+func TestRuleGoesAboveFiltersAlone(t *testing.T) {
+	cafe := platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"}
+	for _, mode := range []string{"strict", "manual"} {
+		for _, way := range []bool{true, false} {
+			t.Run(mode+", a way to the exit: "+strconv.FormatBool(way), func(t *testing.T) {
+				in(t, func(w *world) {
+					a := w.filtering()
+					a.addProfile("rule", set{"failureMode": mode, "autoConnect": alone(false, true)})
+					time.Sleep(time.Minute)
+					if !way {
+						w.refuse(noWay, "Prepare")
+					}
+					from := len(w.os.flows())
+					w.os.move(cafe)
+					time.Sleep(3 * time.Minute)
+					s := say(a.snap())
+					switch {
+					case way && s != "EXIT_ACTIVE":
+						t.Errorf("it says %s", s)
+					case !way && mode == "strict" && (a.snap().State != "BLOCKED" || w.os.now() != "closed"):
+						t.Errorf("it says %s, and applications reach %q", s, w.os.now())
+					case !way && mode == "manual" && s != "LOCAL_FILTERS":
+						t.Errorf("it says %s", s) // as when a person asks and it does not work
+					}
+					if f := w.os.flows()[from:]; mode == "strict" && slices.Contains(f, "open") {
+						t.Errorf("applications reached %q", f)
+					}
+					if w.refuse(nil); !way && mode == "strict" {
+						a.within(3*time.Minute, "EXIT_ACTIVE")
+					}
+				})
+			})
+		}
+	}
+	t.Run("something is missing", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := w.filtering()
+			gone := a.addExit("Gone", elsewhere)
+			a.addProfile("rule", set{"failureMode": "strict", "allowedExitIds": []string{gone}, "preferredExitId": gone, "autoConnect": alone(false, true)})
+			w.secrets.mu.Lock()
+			w.secrets.state = "locked"
+			w.secrets.mu.Unlock()
+			w.os.move(cafe)
+			time.Sleep(3 * time.Minute)
+			if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" {
+				t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+			}
+			w.secrets.mu.Lock()
+			w.secrets.state = "ready"
+			w.secrets.mu.Unlock()
+			a.within(3*time.Minute, "EXIT_ACTIVE")
+		})
+	})
+	t.Run("a rule for filters alone", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := w.filtering()
+			a.addProfile("rule", set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter", "autoConnect": alone(false, true)})
+			n := len(a.events("operation.progress"))
+			w.os.move(cafe)
+			time.Sleep(time.Minute)
+			if s := say(a.snap()); s != "LOCAL_FILTERS" || len(a.events("operation.progress")) > n {
+				t.Errorf("it says %s, and %d operations began", s, len(a.events("operation.progress"))-n)
+			}
+		})
+	})
 }
 
 // Two profiles protect on unknown Wi-Fi. The one that stays closed when it does

@@ -658,6 +658,9 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		blocked := c.was && c.cur == nil && (c.guard != nil || e.holding())
 		if c.cur != nil {
 			c.back = c.cur
+			if !asked && t.strict() {
+				c.back = nil // filters without a VPN, and those would leave everything open
+			}
 		}
 		// Connecting during a pause ends it, and a pause ends closed. Filters never
 		// stopped any traffic, so after them this is a first connection.
