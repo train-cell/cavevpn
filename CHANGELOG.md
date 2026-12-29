@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A new interface in Greek and English, in dark, light and high contrast colours. The main window says in words and signs what is protected right now, and it shows nothing green that the service has not confirmed. When the service does not answer, it says that it cannot confirm the protection.
 - Connecting to the last or preferred exit takes one press from the start of the app. Choosing another exit first shows both, the active one and the chosen one.
 - A globe with 250 countries and territories and 5,508 cities that works without the Internet, with a flat map and a list that offer the same. Places are found in Greek and English, with or without accents. It draws only when something changes.
+- Pages come in softly, and the topics of the help open with an arrow of their own. Both stop with reduced motion.
 - A new connection is seen from end to end: the map steps back, and the route rises over the globe and draws itself once from your region to the exit. With reduced motion it is there at once.
 - Pages for profiles, filters, firewall, devices and gateway, measurements, recovery, settings and help. A change of protection shows its effect before it is applied and goes back by itself when nobody confirms it.
 - Joining a home gateway and managing its devices from the app. The gateway asks for the password again before a critical action, and the app never stores it.
