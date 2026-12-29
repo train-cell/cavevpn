@@ -191,7 +191,7 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
         <Line label={t(`ip.${status}`)} tone={IP_TONE[status]} value={seen ? "" : t("hidden")} note={checkedAt ? formatClock(checkedAt, lang) : null} />
       </ul>
       {seen ? (
-        <div className="ip" data-testid="ip">
+        <div className="ip" data-testid="ip" role="status">
           {values.length ? values.map((v) => <code key={v}>{v}</code>) : <p>{t("noIp")}</p>}
         </div>
       ) : null}

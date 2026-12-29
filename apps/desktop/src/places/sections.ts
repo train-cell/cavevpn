@@ -64,6 +64,7 @@ export function buildSections(input: SectionInput): Section[] {
       else rows.push({ key: `results:${hit.id}`, kind: "city", place: hit.place, depth: 0 });
     }
     // Outside of "all" only exits count, and every one of them is in the list.
+    if (rows.length === 0) return [];
     return [{ id: "results", count: tab === "all" ? total - hidden : rows.length, rows }];
   }
 

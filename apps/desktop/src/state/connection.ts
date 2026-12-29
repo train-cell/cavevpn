@@ -42,7 +42,8 @@ export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "s
   const last = byId(remembered);
   if (last) return last;
   const exits = state.exits.data ?? [];
-  return profiles.find((p) => usesTunnel(p) && defaultExit(exits, p, now)) ?? profiles.find((p) => !usesTunnel(p)) ?? profiles[0] ?? null;
+  // Without any exit the panel still speaks about one, and offers the filters apart from it.
+  return profiles.find((p) => usesTunnel(p) && defaultExit(exits, p, now)) ?? profiles.find(usesTunnel) ?? profiles[0] ?? null;
 }
 
 const CONNECTION_TYPES: readonly Operation["type"][] = ["connect", "disconnect", "switch", "pause", "resume", "recovery-restore"];

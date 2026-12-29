@@ -51,6 +51,7 @@ describe("the list of places", () => {
   });
   it("gives an empty list, not an invented exit, when nothing fits", () => {
     expect(list({ tab: "favorites", exits: demoExits().map((e) => ({ ...e, favorite: false })) })).toEqual([]);
-    expect(list({ query: "zzzzzz" })[0]!.rows).toEqual([]);
+    expect(list({ query: "zzzzzz" })).toEqual([]);
+    expect(list({ query: "Πορτογαλία", tab: "available" })).toEqual([]);
   });
 });
