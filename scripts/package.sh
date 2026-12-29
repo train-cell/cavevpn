@@ -7,7 +7,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
-VERSION="0.1.0-rc1"
+VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 TARGET="${1:-all}"
 
 rm -rf "$DIST"
@@ -36,93 +36,9 @@ write_manifest() {
 EOF
 }
 
-build_linux_role_bundle() {
-  local goarch="$1" debarch="$2" vstate="$3"
-  local label="cavevpn-linux-${debarch}-gateway-exit"
-  local stage
-  stage="$(mktemp -d)"
-  trap 'rm -rf "$stage"' RETURN
-
-  local pkgroot="$stage/$label"
-  mkdir -p "$pkgroot/usr/local/bin" \
-           "$pkgroot/usr/share/cavevpn/admin-web" \
-           "$pkgroot/usr/share/cavevpn/filters/bundled" \
-           "$pkgroot/usr/share/cavevpn/deploy/linux" \
-           "$pkgroot/usr/share/cavevpn/deploy/exit" \
-           "$pkgroot/lib/systemd/system"
-
-  echo "Compiling Linux/${goarch} gateway, net-helper, cavectl, linux-agent..."
-  (
-    cd "$ROOT"
-    GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/gatewayd" ./cmd/gatewayd
-    GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/net-helper" ./cmd/net-helper
-    GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/cavectl" ./cmd/cavectl
-  )
-
-  cp -R "$ROOT/apps/admin-web/dist/." "$pkgroot/usr/share/cavevpn/admin-web/"
-  cp "$ROOT/data/filters/bundled/"*.txt "$ROOT/data/filters/bundled/manifest.json" "$pkgroot/usr/share/cavevpn/filters/bundled/"
-  cp "$ROOT/deploy/linux/install-gateway.sh" "$ROOT/deploy/linux/README.md" "$pkgroot/usr/share/cavevpn/deploy/linux/"
-  cp "$ROOT/deploy/exit/install-exit.sh" "$ROOT/deploy/exit/README.md" "$pkgroot/usr/share/cavevpn/deploy/exit/"
-  cp "$ROOT/deploy/linux/"*.service "$pkgroot/lib/systemd/system/"
-  cp "$ROOT/THIRD_PARTY_NOTICES.md" "$pkgroot/usr/share/cavevpn/"
-
-  cat > "$pkgroot/usr/local/bin/cavevpn-uninstall.sh" <<'UNINST'
-#!/usr/bin/env bash
-set -euo pipefail
-# Safe idempotent Cave VPN uninstaller (T12 / E13-03 / E13-04):
-# Removes ONLY Cave VPN artifacts; never modifies unrelated WireGuard interfaces or system DNS.
-DATA_DIR="${1:-/var/lib/cavevpn}"
-if [ -f "$DATA_DIR/active.lock" ] && [ "${CAVEVPN_CONFIRM_ACTIVE:-0}" != "1" ]; then
-  echo "ACTIVE_CONNECTION_WARNING: VPN tunnel is currently active. Re-run with CAVEVPN_CONFIRM_ACTIVE=1 to confirm disconnect and removal." >&2
-  exit 3
-fi
-rm -rf "$DATA_DIR/cavevpn.db" "$DATA_DIR/cavevpn.db-wal" "$DATA_DIR/cavevpn.db-shm" \
-       "$DATA_DIR/history.db" "$DATA_DIR/active.lock" "$DATA_DIR/journal.json"
-echo "cavevpn uninstall complete (idempotent; unrelated system network configs untouched)."
-UNINST
-  chmod 755 "$pkgroot/usr/local/bin/cavevpn-uninstall.sh"
-
-  write_manifest "$pkgroot/usr/share/cavevpn" "$label" "linux" "$debarch" \
-    "static-go-linux-kernel-wireguard-nftables-unbound" \
-    "unsigned (D-05 pending)" "$vstate" \
-    "Roles: gateway + exit. Loopback-only admin. Zero test fixtures or secrets."
-
-  tar -czf "$DIST/${label}.tar.gz" -C "$stage" "$label"
-
-  # Build real Debian .deb archive (debian-binary + control.tar.gz + data.tar.gz)
-  local debstage="$stage/deb"
-  mkdir -p "$debstage/ctrl"
-  printf "2.0\n" > "$debstage/debian-binary"
-  cat > "$debstage/ctrl/control" <<EOF
-Package: cavevpn-gateway-exit
-Version: ${VERSION}
-Section: net
-Priority: optional
-Architecture: ${debarch}
-Maintainer: Cave VPN Project <security@cavevpn.invalid>
-Depends: wireguard-tools, nftables, iproute2, unbound
-Description: Self-hosted Cave VPN Linux Gateway and Exit roles (unsigned local build)
- Local-first WireGuard gateway and exit role services with loopback-only admin.
-EOF
-  tar -czf "$debstage/control.tar.gz" -C "$debstage/ctrl" control
-  tar -czf "$debstage/data.tar.gz" -C "$pkgroot" usr lib
-  # Write standards-compliant POSIX/Debian ar archive (avoids macOS BSD ar/ranlib quirks)
-  python3 - "$DIST/cavevpn-gateway-exit_${VERSION}_${debarch}.deb" "$debstage/debian-binary" "$debstage/control.tar.gz" "$debstage/data.tar.gz" <<'DEB_PY'
-import os, sys, time
-out_path, members = sys.argv[1], sys.argv[2:]
-now = int(time.time())
-with open(out_path, "wb") as out:
-    out.write(b"!<arch>\n")
-    for mp in members:
-        name = os.path.basename(mp).encode("ascii")
-        data = open(mp, "rb").read()
-        hdr = f"{name.decode():<16}{now:<12}0     0     100644  {len(data):<10}`\n".encode("ascii")
-        assert len(hdr) == 60
-        out.write(hdr)
-        out.write(data)
-        if len(data) % 2 == 1:
-            out.write(b"\n")
-DEB_PY
+# One package for both server roles. deploy/build_deb.py says what is in it.
+build_server_deb() {
+  python3 "$ROOT/deploy/build_deb.py" --version "$VERSION" --arch "$1" --out "$DIST"
 }
 
 build_macos_local_bundle() {
@@ -180,15 +96,15 @@ build_windows_x64_bundle() {
 
 case "$TARGET" in
   all)
-    build_linux_role_bundle arm64 arm64 verified-in-isolated-lab
-    build_linux_role_bundle amd64 amd64 implemented_unverified
+    build_server_deb arm64
+    build_server_deb amd64
     if [ "$(uname -s)" = "Darwin" ]; then
       build_macos_local_bundle
     fi
     build_windows_x64_bundle
     ;;
-  linux-arm64) build_linux_role_bundle arm64 arm64 verified-in-isolated-lab ;;
-  linux-x64)   build_linux_role_bundle amd64 amd64 implemented_unverified ;;
+  linux-arm64) build_server_deb arm64 ;;
+  linux-x64)   build_server_deb amd64 ;;
   macos-arm64) build_macos_local_bundle ;;
   windows-x64) build_windows_x64_bundle ;;
   *) echo "unknown target: $TARGET" >&2; exit 2 ;;
@@ -197,7 +113,8 @@ esac
 # Generate SHA-256 checksums and structured dist/packages.json
 (
   cd "$DIST"
-  shasum -a 256 *.tar.gz *.deb 2>/dev/null | tee SHA256SUMS.txt
+  shopt -s nullglob
+  shasum -a 256 *.tar.gz *.deb | tee SHA256SUMS.txt
 )
 
 python3 - "$DIST" <<'PY'
@@ -211,6 +128,7 @@ for f in sorted(list(d.glob("*.tar.gz")) + list(d.glob("*.deb"))):
 (d / "packages.json").write_text(json.dumps({"schemaVersion": 1, "packages": pkgs}, indent=2) + "\n", encoding="utf-8")
 PY
 
+mkdir -p "$ROOT/reports"
 cp "$DIST/SHA256SUMS.txt" "$ROOT/reports/packages-sha256.txt"
 cp "$DIST/packages.json" "$ROOT/reports/packages.json"
 

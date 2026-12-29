@@ -4,14 +4,28 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/index.css",
+    "./brand/*": "./src/brand/*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
-    "test": "node --test tests/ui-tokens.test.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@cavevpn/contracts": "workspace:*"
+    "@cavevpn/contracts": "workspace:*",
+    "lucide-react": "0.475.0"
+  },
+  "peerDependencies": {
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "vitest": "3.2.7"
   }
 }

@@ -127,6 +127,7 @@ type Listeners struct {
 	Desktop []net.Listener // TLS on loopback
 	Console net.Listener   // local socket for root
 	Self    []net.Listener
+	Inside  []net.PacketConn
 }
 
 // Run serves until ctx ends.
@@ -155,11 +156,18 @@ func (d *Daemon) Run(ctx context.Context, l Listeners) error {
 	}
 	run, stop := context.WithCancel(ctx)
 	defer stop()
-	failed := make(chan error, len(all))
+	failed := make(chan error, len(all)+len(l.Inside))
 	var wg sync.WaitGroup
 	for _, p := range all {
 		wg.Go(func() {
 			if err := p.s.Serve(p.l); !errors.Is(err, http.ErrServerClosed) {
+				failed <- err
+			}
+		})
+	}
+	for _, c := range l.Inside {
+		wg.Go(func() {
+			if err := d.api.ServeInside(run, c); err != nil {
 				failed <- err
 			}
 		})

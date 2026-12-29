@@ -1,0 +1,342 @@
+import type { ReactElement } from "react";
+import { ChevronsUpDown, Clock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
+import { placeName } from "@cavevpn/atlas";
+import type { Operation } from "@cavevpn/contracts";
+import { Alert, Button, Menu, reasonText, type Lang } from "@cavevpn/ui";
+import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
+import { geoIndex } from "../atlas/assets";
+import { clock, useTicker } from "../lib/clock";
+import { formatClock, formatDuration } from "../lib/format";
+import { texts } from "../lib/text";
+import { confirmHint, mismatchText } from "../places/exitText";
+import { lastProof, neverAnswered } from "../state/connection";
+import { actionLabel } from "../state/actionText";
+import { factsOf, routeText } from "../state/facts";
+import type { ActionId, Panel } from "../state/panel";
+import { missingText, stageName } from "../state/status";
+import { StatusIcon, useProofClock } from "./StatusStrip";
+
+const T = texts({
+  panel: ["Σύνδεση", "Connection"],
+  profile: ["Προφίλ", "Profile"],
+  noProfile: ["Κανένα προφίλ", "No profile"],
+  manage: ["Διαχείριση προφίλ", "Manage profiles"],
+  recommended: ["Προτεινόμενη έξοδος", "Recommended exit"],
+  preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
+  chosen: ["Επιλεγμένη έξοδος", "Selected exit"],
+  active: ["Ενεργή", "Active"],
+  selected: ["Επιλεγμένη", "Selected"],
+  exit: ["Έξοδος", "Exit"],
+  noExit: ["Καμία έξοδος", "No exit"],
+  noExitText: ["Πρόσθεσε έναν server ή ένα αρχείο WireGuard.", "Add a server or a WireGuard file."],
+  pick: ["Διάλεξε έξοδο", "Choose an exit"],
+  pickText: ["Από τη λίστα ή από τον χάρτη.", "From the list or from the map."],
+  filtersOnly: ["Τοπικά φίλτρα", "Local filters"],
+  filtersText: ["Η δημόσια IP σου δεν αλλάζει.", "Your public IP does not change."],
+  localFilters: ["Τοπικά φίλτρα", "Local filters"],
+  // While an answer is on its way
+  sending: ["Αποστολή…", "Sending…"],
+  cancelling: ["Ακύρωση…", "Cancelling…"],
+  // Notices
+  permission: ["Επιβεβαίωση στο λειτουργικό", "Confirm in the operating system"],
+  permissionText: ["Το λειτουργικό ζητά άδεια για την αλλαγή δικτύου. Μέχρι να απαντήσεις δεν αλλάζει τίποτα.", "The operating system asks for permission to change the network. Nothing changes until you answer."],
+  cannot: ["Αυτός ο συνδυασμός δεν λειτουργεί", "This combination does not work"],
+  slow: ["Αργεί περισσότερο από το συνηθισμένο", "This takes longer than usual"],
+  slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
+  blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
+  blockedText: ["Τίποτα δεν βγαίνει στο Internet μέχρι να επιστρέψει η προστασία ή να αποσυνδεθείς εσύ.", "Nothing leaves for the Internet until protection is back or you disconnect."],
+  lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
+  noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
+  unverified: ["Δεν έχει δηλωθεί ποια δημόσια IP περιμένεις", "The public IP to expect is not set"],
+  unverifiedText: ["Το προφίλ ζητά έλεγχο IP. Συνδέσου μία φορά, δες την IP στις Λεπτομέρειες και επιβεβαίωσέ την.", "The profile asks for an IP check. Connect once, look at the IP in Details and confirm it."],
+  paused: ["Η προστασία επιστρέφει σε {left}", "Protection is back in {left}"],
+  pause: ["Παύση", "Pause"],
+  pauseFor: ["{n} λεπτά", "{n} minutes"],
+  pauseHint: ["Η κίνηση θα βγαίνει χωρίς VPN", "Traffic will leave without the VPN"],
+  pausedText: ["Μπορείς να τη συνεχίσεις νωρίτερα.", "You can continue it earlier."],
+  elapsed: ["{time}", "{time}"],
+  close: ["Κλείσιμο μηνύματος", "Dismiss"],
+});
+
+/** Reasons that mean "the server did not answer". */
+const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST"]);
+
+/** After this long without a result the panel says so, with a code. */
+const SLOW_MS = 30_000;
+
+const waitText = (action: ActionId): "cancelling" | "sending" => (action === "cancel" ? "cancelling" : "sending");
+
+export function ConnectionPanel(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const panel = usePanel();
+  const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+  const now = useProofClock();
+  const pending = usePending(CONNECTION);
+  const cancelling = usePending("cancel");
+  const linking = usePending("link");
+  const busy = panel.main.action === "cancel" ? cancelling : panel.main.action === "retry-link" ? linking : pending;
+
+  // One more action fits beside the main one. Two names of exits leave no room for it.
+  const below = panel.others.length > 1 || (panel.kind === "change" && panel.others.length > 0);
+  const other = (action: ActionId): ReactElement => (
+    <Button key={action} variant="quiet" className="panel__other" disabled={pending} onClick={() => void perform(app, action, panel)}>
+      {action === "enable-filters" ? t("localFilters") : actionLabel(action, lang)}
+    </Button>
+  );
+
+  return (
+    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-testid="panel">
+      <Notice panel={panel} />
+      <div className="panel__top">
+        <ProfileButton panel={panel} />
+        <Destination panel={panel} />
+        <div className="panel__actions">
+          <Button
+            size="l"
+            className="panel__main"
+            data-testid="main-action"
+            variant={["disconnect", "disable-filters", "cancel", "wait"].includes(panel.main.action) ? "secondary" : "primary"}
+            disabled={!panel.main.enabled}
+            pending={busy ? t(waitText(panel.main.action)) : null}
+            onClick={() => void perform(app, panel.main.action, panel)}
+          >
+            {actionLabel(panel.main.action, lang)}
+          </Button>
+          {panel.canPause ? <PauseMenu /> : null}
+          {below ? null : panel.others.map(other)}
+        </div>
+      </div>
+      <div className="panel__bottom">
+        <dl className="facts">
+          {factsOf({ link, snapshot }, panel.active, now, lang).map((fact) => (
+            <div key={fact.id} className="facts__item" data-testid={`fact-${fact.id}`} data-tone={fact.tone}>
+              <dt>{fact.label}</dt>
+              <dd>
+                <StatusIcon tone={fact.tone} size={14} />
+                <span title={fact.value}>{fact.value}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {below ? <div className="panel__others">{panel.others.map(other)}</div> : null}
+      </div>
+    </section>
+  );
+}
+
+function ProfileButton({ panel }: { panel: Panel }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const data = useAgent((s) => s.profiles.data);
+  const known = data !== null;
+  const profiles = data ?? [];
+  const locked = panel.kind === "moving" || panel.kind === "permission";
+  return (
+    <Menu
+      align="start"
+      side="top"
+      items={[
+        ...profiles.map((profile) => ({
+          id: profile.profileId,
+          label: profile.displayName,
+          hint: routeText(profile.routingMode, lang),
+          current: profile.profileId === panel.profile?.profileId,
+          onSelect: () => app.ui.set({ profileId: profile.profileId }),
+        })),
+        { id: "manage", label: t("manage"), icon: <Settings2 size={16} aria-hidden="true" />, onSelect: () => go(app, "profiles") },
+      ]}
+      trigger={(props) => (
+        <button type="button" className="panel__pick" disabled={locked} {...props}>
+          <span className="panel__label">{t("profile")}</span>
+          <span className="panel__name">
+            <span title={panel.profile?.displayName}>{panel.profile?.displayName ?? (known ? t("noProfile") : "…")}</span>
+            <ChevronsUpDown size={16} aria-hidden="true" />
+          </span>
+          <span className="panel__sub">{panel.profile ? routeText(panel.profile.routingMode, lang) : "\u00a0"}</span>
+        </button>
+      )}
+    />
+  );
+}
+
+function placeOf(locationId: string | null, lang: Lang): string | null {
+  const place = geoIndex.place(locationId) ?? geoIndex.countryOf(locationId);
+  if (!place) return null;
+  const country = geoIndex.countryOf(locationId);
+  return country && country.id !== place.id ? `${placeName(place, lang)}, ${placeName(country, lang)}` : placeName(place, lang);
+}
+
+function Destination({ panel }: { panel: Panel }): ReactElement {
+  const t = useText(T);
+  const lang = useLang();
+  const picked = useUi((s) => s.exitId);
+  const box = (label: string, name: string, sub: string | null): ReactElement => (
+    <div className="panel__place">
+      <span className="panel__label">{label}</span>
+      <span className="panel__name" title={name}>
+        <span>{name}</span>
+      </span>
+      <span className="panel__sub">{sub ?? "\u00a0"}</span>
+    </div>
+  );
+  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} />;
+  if (panel.kind === "change") {
+    return (
+      <dl className="panel__change" data-testid="change">
+        <div>
+          <dt>{t("active")}</dt>
+          <dd>{panel.active?.label ?? panel.activeProfile?.displayName ?? "…"}</dd>
+        </div>
+        <div>
+          <dt>{t("selected")}</dt>
+          <dd>{panel.chosen?.label ?? panel.profile?.displayName ?? t("pick")}</dd>
+        </div>
+      </dl>
+    );
+  }
+  if (panel.kind === "active") {
+    const name = panel.active?.label ?? panel.activeProfile?.displayName;
+    if (name) return box(t("active"), name, placeOf(panel.active?.locationId ?? null, lang));
+  }
+  if (panel.kind === "filters") return box(t("exit"), t("filtersOnly"), t("filtersText"));
+  if (panel.kind === "empty") return box(t("exit"), t("noExit"), t("noExitText"));
+  if (panel.chosen) {
+    const label = picked ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.rank === 1 ? "recommended" : "exit";
+    return box(t(label), panel.chosen.label, placeOf(panel.chosen.locationId, lang));
+  }
+  return box(t("exit"), panel.kind === "choose" ? t("pick") : "…", panel.kind === "choose" ? t("pickText") : null);
+}
+
+/** The real step and the real time. There is no percentage, because nobody can compute one. */
+function Progress({ operation }: { operation: Operation }): ReactElement {
+  const lang = useLang();
+  useTicker(true);
+  return (
+    <div className="panel__place" role="status">
+      <span className="panel__label cv-num" aria-hidden="true">
+        <Clock size={12} aria-hidden="true" /> {formatDuration(clock().now() - Date.parse(operation.startedAt))}
+      </span>
+      <span className="panel__name" data-testid="stage">
+        <span>{stageName(operation.stage, lang)}</span>
+      </span>
+      <span className="panel__sub">{"\u00a0"}</span>
+    </div>
+  );
+}
+
+function Notice({ panel }: { panel: Panel }): ReactElement | null {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const failure = useFailure(CONNECTION);
+  const snapshot = useAgent((s) => s.snapshot);
+  const { operation } = panel;
+  // Only when the exit itself is silent. A refused permission has another reason.
+  const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
+  const moving = panel.kind === "moving" || panel.kind === "permission";
+  useTicker(moving || panel.kind === "paused");
+  if (failure) {
+    const text = reasonText(failure.reasonCode, lang);
+    return (
+      <Alert
+        tone="bad"
+        live="alert"
+        title={text.title}
+        actions={
+          <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
+            {t("close")}
+          </Button>
+        }
+      >
+        {silent(failure.reasonCode) ?? text.next}
+      </Alert>
+    );
+  }
+  if (panel.kind === "permission") {
+    return (
+      <Alert tone="wait" live="status" title={t("permission")}>
+        {t("permissionText")}
+      </Alert>
+    );
+  }
+  if (operation && moving && clock().now() - Date.parse(operation.startedAt) > SLOW_MS) {
+    return (
+      <Alert tone="wait" live="status" title={t("slow")}>
+        {silent("TIMEOUT") ?? t("slowText")}
+      </Alert>
+    );
+  }
+  if (panel.kind === "blocked" && snapshot) {
+    const proof = lastProof(snapshot);
+    return (
+      <Alert tone="bad" live="alert" title={t("blocked")}>
+        {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)}
+      </Alert>
+    );
+  }
+  if (snapshot && (panel.kind === "unsure" || (snapshot.state === "DEGRADED" && panel.kind === "active"))) {
+    const reason = snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang) : null;
+    const missing = missingText(snapshot, lang);
+    // The strip above already names the missing part of a limited protection.
+    const names = panel.kind === "unsure" ? missing : null;
+    if (reason || names) {
+      return (
+        <Alert tone={panel.kind === "unsure" ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
+          {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null}
+        </Alert>
+      );
+    }
+  }
+  if (panel.kind === "paused" && snapshot?.pausedUntil) {
+    return (
+      <Alert tone="wait" title={<span className="cv-num">{t("paused", { left: formatDuration(Date.parse(snapshot.pausedUntil) - clock().now()) })}</span>}>
+        {t("pausedText")}
+      </Alert>
+    );
+  }
+  if (panel.mismatches[0] && !panel.main.enabled) {
+    return (
+      <Alert tone="wait" title={t("cannot")}>
+        {panel.mismatches.map((code) => mismatchText(code, lang)).join(" ")}
+      </Alert>
+    );
+  }
+  if (panel.main.action === "connect-unverified") {
+    return (
+      <Alert tone="wait" title={t("unverified")}>
+        {t("unverifiedText")}
+      </Alert>
+    );
+  }
+  // An attempt that ended badly while nothing is on. The state itself is calm again.
+  const last = snapshot?.operation;
+  if (last?.result === "error" && last.reasonCode && snapshot?.reasonCode !== last.reasonCode && (panel.kind === "ready" || panel.kind === "filters" || panel.kind === "choose" || panel.kind === "empty")) {
+    const text = reasonText(last.reasonCode, lang);
+    return (
+      <Alert tone="bad" title={text.title}>
+        {silent(last.reasonCode) ?? text.next}
+      </Alert>
+    );
+  }
+  return null;
+}
+
+function PauseMenu(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  return (
+    <Menu
+      side="top"
+      items={([5, 15, 30] as const).map((minutes) => ({ id: String(minutes), label: t("pauseFor", { n: minutes }), hint: t("pauseHint"), onSelect: () => void pause(app, minutes) }))}
+      trigger={(props) => (
+        <Button size="l" variant="quiet" className="panel__other" icon={<Pause size={16} aria-hidden="true" />} {...props}>
+          {t("pause")}
+        </Button>
+      )}
+    />
+  );
+}
+

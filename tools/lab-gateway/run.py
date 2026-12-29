@@ -1,0 +1,981 @@
+#!/usr/bin/env python3
+"""Tests of the gateway and the exit server on simulated networks.
+
+    tools/lab-gateway/run.py --deb dist/cavevpn-gateway_0.1.0_arm64.deb [names]
+
+Every machine is set up with the product's package and commands. Packets are
+captured at the provider's router, outside the machine under test. One test
+removes the protection on purpose and has to see a leak: otherwise the capture
+would prove nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import shlex
+import statistics
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+from lab import DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
+
+PASSWORD = "lab only password"
+results: dict[str, dict] = {}
+notes: list[str] = []
+tests: list[tuple[str, str, object]] = []
+
+
+def test(ids: str):
+    def add(f):
+        tests.append((f.__name__, ids, f))
+        return f
+    return add
+
+
+def note(text: str) -> None:
+    notes.append(text)
+    print("     ", text, flush=True)
+
+
+def check(ok: object, text: str) -> None:
+    if not ok:
+        raise Failed(text)
+    note(text)
+
+
+def until(f, what: str, patience: float = 20) -> float:
+    begin = time.monotonic()
+    while time.monotonic() - begin < patience:
+        if f():
+            return time.monotonic() - begin
+        time.sleep(0.1)
+    raise Failed(f"did not happen in {patience:.0f} s: {what}")
+
+
+class Client:
+    """A device that uses plain WireGuard, like a phone with the usual app."""
+
+    def __init__(self, m: Machine, key: str | None = None) -> None:
+        self.m = m
+        self.private = key or m.run("wg genkey").strip()
+        self.public = m.run(f"echo {self.private} | wg pubkey").strip()
+        self.invite: dict = {}
+
+    def code(self) -> str:
+        import base64
+        import hashlib
+        h = hashlib.sha256(base64.b64decode(self.public)).hexdigest()[:24].upper()
+        return "-".join(h[i:i + 4] for i in range(0, 24, 4))
+
+    def connect(self, endpoint: str, server: str, addresses: list[str], dns: list[str], mtu: int = 1420) -> None:
+        self.dns = dns
+        v4 = any("." in a for a in addresses)
+        self.m.run(f"""ip link del wg0 2>/dev/null; ip link add wg0 mtu {mtu} type wireguard; echo {self.private} > /run/key; wg set wg0 private-key /run/key peer {server} endpoint {endpoint} allowed-ips 0.0.0.0/0,::/0 persistent-keepalive 5; rm /run/key
+{'; '.join(f'ip addr add {a} dev wg0' + (' nodad' if ':' in a else '') for a in addresses)}; ip link set wg0 up
+{'ip route replace default dev wg0;' if v4 else ''} ip -6 route replace default dev wg0; printf 'nameserver %s\\noptions timeout:2 attempts:1\\n' {dns[0]} > /etc/resolv.conf""")
+
+    def join(self, panel: Panel, name: str, group: str = "home", confirm: bool = True) -> str:
+        e = panel.ask("POST", "/v1/enrollments", {"name": name, "groupId": group})
+        self.id, self.invite = e["device"]["id"], read_invite(e["invite"])
+        i = self.invite
+        self.connect(i["endpoints"][0], i["gatewayKey"], i["addresses"], i["dns"], i["mtu"])
+        panel.ask("POST", f"/v1/enrollments/{self.id}/confirm", {"publicKey": self.public, "fingerprint": self.code()})
+        if confirm:
+            self.confirm(e["gatewayCode"])
+        return self.id
+
+    def confirm(self, code: str) -> None:
+        until(lambda: '"active"' in self.m.run(f"curl -s -m 3 -H 'Content-Type: application/json' -d '{{\"code\":\"{code}\"}}' http://{self.invite['confirm']}/v1/self/confirm", check=False), "the device confirms from inside the tunnel")
+
+    def sees(self, family: int = 4, host: str | None = None) -> str:
+        to = host or (WEB4 if family == 4 else f"[{WEB6}]")
+        return self.m.run(f"curl -s -m 4 -{family} http://{to}/ || echo -", check=False).strip().splitlines()[-1]
+
+    def ask(self, name: str, kind: str = "A", server: str | None = None, more: str = "") -> str:
+        return self.m.run(f"dig +time=3 +tries=1 {more} @{server or self.dns[0]} {name} {kind} +noall +comments +answer", check=False)
+
+    def address(self, name: str) -> str:
+        said = self.ask(name)
+        found = re.findall(r"\sA\s+([\d.]+)\s*$", said, re.M)
+        return found[0] if found else re.search(r"status: (\w+)", said + "status: SILENT").group(1)
+
+
+def read_invite(text: str) -> dict:
+    import base64
+    raw = text.split(":", 1)[1]
+    return json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))[4:])
+
+
+class World:
+    def __init__(self, lab: Lab, deb: bytes, old: bytes) -> None:
+        self.lab, self.deb, self.old = lab, deb, old
+        self.panel: Panel = None  # type: ignore[assignment]
+
+    def install(self, m: Machine) -> None:
+        m.write("/tmp/cavevpn.deb", self.deb)
+        m.run("dpkg -i /tmp/cavevpn.deb", timeout=120)
+        ca = self.lab.internet.run("cat /lab/ca.pem")
+        m.write("/usr/local/share/ca-certificates/lab.crt", ca)
+        m.run("update-ca-certificates >/dev/null 2>&1")
+        m.write("/etc/lab/root.key", self.lab.internet.run("cat /lab/root.key"))
+        m.write("/etc/lab/dns.json", json.dumps({"providerId": "lab", "servers": [f"{DNS4}:853"], "tlsName": "dns.lab.example", "trustAnchorFile": "/etc/lab/root.key"}))
+
+    def setup_gateway(self, m: Machine, args: str = "--lan-interface lan0") -> str:
+        out = m.run(f"cavectl setup --yes --resolver-file /etc/lab/dns.json {args}", timeout=120)
+        code = re.search(r"\b([A-Z2-9]{4}(?:-[A-Z2-9]{4}){3})\b", out)
+        if not code:
+            raise Failed(out)
+        return code.group(1)
+
+    def sign_in(self, m: Machine, code: str | None = None) -> Panel:
+        p = Panel(m)
+        if code:
+            p.ask("POST", "/v1/setup", {"code": code, "password": PASSWORD})
+        else:
+            p.ask("POST", "/v1/session", {"password": PASSWORD})
+        return p
+
+    def lists(self) -> None:
+        """Real names, because the product takes a list of reserved ones for a
+        sample. Nothing here can leave the lab."""
+        for f in self.panel.ask("GET", "/v1/filters")["filters"]:
+            if f["state"] != "ready":
+                c = f["category"]
+                self.lab.gw.run(f"printf 'cavelab-{c}.net\\ncavelab-{c}.org\\n' > /tmp/{c}; cavectl filters import {c} /tmp/{c} --source lab --license none")
+
+    def fresh(self) -> None:
+        """Critical requests need a password that was given a moment ago."""
+        self.panel.ask("POST", "/v1/session/password", {"password": PASSWORD})
+
+    def ssh(self, host: str, cmd: str, answers: str = "", check: bool = True, port: int = 22, more: str = "") -> str:
+        tty = "-tt" if answers else "-T"
+        return self.lab.admin.run(f"printf {shlex.quote(answers)} | ssh {tty} -p {port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 {more} owner@{host} {shlex.quote(cmd)}", check=check, timeout=200)
+
+
+def ports(m: Machine, host: str, which: str) -> list[str]:
+    """TCP ports of a host that answer, seen from another machine."""
+    return m.run(f"for p in {which}; do nc -z -w1 {host} $p 2>/dev/null && echo $p; done; true").split()
+
+
+def rules_of_others(m: Machine) -> str:
+    """Everything on a machine that is not ours, for before and after."""
+    return m.run("""nft list table inet mine 2>/dev/null; ip -br link show type wireguard | grep -v cavevpn; ip rule | grep -v 177; ip -6 rule | grep -v 177
+ip route show table 77; ip route show table main | grep -v cavevpn; ip -6 route show table main | grep -v 'cavevpn\\|^fe80\\|^fd83'; cat /etc/resolv.conf; sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.conf.all.src_valid_mark net.ipv4.conf.all.rp_filter""", check=False)
+
+
+OWN_THINGS = "nft 'add table inet mine; add chain inet mine c { type filter hook input priority 10; }; add rule inet mine c tcp dport 4444 counter'; ip link add wgmine type wireguard; ip addr add 10.55.0.1/24 dev wgmine; ip link set wgmine up; ip route add 10.56.0.0/24 dev wgmine; ip route add 10.57.0.0/24 dev wgmine table 77; ip rule add from 10.55.0.0/24 lookup 77 priority 500"
+
+
+def fingerprint(m: Machine) -> str:
+    return m.run("nft -s list table inet cavevpn; ip -br addr show cavevpn0; ip rule; ip -6 rule; ip route show table all | grep cavevpn | sort; wg show cavevpn0 peers | sort; cat /etc/cavevpn/host.json; wg show cavevpn0 public-key")
+
+
+@test("T01")
+def install_twice(w: World) -> None:
+    gw = w.lab.gw
+    gw.run(OWN_THINGS)
+    before = rules_of_others(gw)
+    files = gw.run("ls /etc/nftables.conf /etc/sysctl.d /etc/systemd/network 2>/dev/null | sort", check=False)
+    w.install(gw)
+    check(not gw.ok("ip link show cavevpn0") and not gw.ok("nft list table inet cavevpn"), "installing the package changes nothing on the network")
+    plan = gw.run("cavectl setup --dry-run --lan-interface lan0 --resolver-file /etc/lab/dns.json")
+    check("nothing was changed" in plan and not gw.ok("test -e /etc/cavevpn/host.json"), "the dry run shows a plan and changes nothing")
+    begin = time.monotonic()
+    code = w.setup_gateway(gw)
+    note(f"setup took {time.monotonic() - begin:.1f} s")
+    w.panel = w.sign_in(gw, code)
+    until(lambda: w.panel.ask("GET", "/v1/status")["state"] == "ready", "the gateway is ready")
+    first = fingerprint(gw)
+    again = gw.run("cavectl setup --yes --lan-interface lan0")
+    check("already" in again, "the second run says that nothing has to change")
+    gw.run("dpkg -i /tmp/cavevpn.deb")
+    until(lambda: gw.ok("cavectl doctor"), "healthy after installing the package again", 40)
+    check(fingerprint(gw) == first, "after a second setup and a second installation the active policy is byte for byte the same")
+    # What the machine needs to forward is allowed to differ until uninstall.
+    same = lambda s: re.sub(r"net\..*\n", "", s)
+    check(same(rules_of_others(gw)) == same(before), "a firewall table, a tunnel, rules and routes of somebody else are untouched")
+    check(gw.run("ls /etc/nftables.conf /etc/sysctl.d /etc/systemd/network 2>/dev/null | sort", check=False) == files, "no system configuration file was added")
+    w.before = before
+    w.panel.p.kill()
+    w.panel = w.sign_in(gw)
+
+
+@test("T02 E08-01 E08-02")
+def enrollment(w: World) -> None:
+    lab, p = w.lab, w.panel
+    w.c1, w.c2 = Client(lab.c1), Client(lab.c2)
+    e = p.ask("POST", "/v1/enrollments", {"name": "Laptop", "groupId": "home"})
+    c = w.c1
+    c.id, c.invite = e["device"]["id"], read_invite(e["invite"])
+    c.connect(c.invite["endpoints"][0], c.invite["gatewayKey"], c.invite["addresses"], c.invite["dns"])
+    check(c.m.run("ping -c1 -W1 " + c.invite["dns"][0], check=False).count(" 0% packet loss") == 0, "with the invitation alone there is no tunnel")
+    r = p.raw("POST", f"/v1/enrollments/{c.id}/confirm", {"publicKey": c.public, "fingerprint": w.c2.code()})
+    check(r["status"] == 422 and r["body"]["safeParams"]["detail"] == "code-differs", "a fingerprint that does not belong to the key is refused")
+    p.ask("POST", f"/v1/enrollments/{c.id}/confirm", {"publicKey": c.public, "fingerprint": c.code()})
+    until(lambda: "latest handshake" in c.m.run("wg show wg0"), "handshake")
+    check(c.sees() == "-" and c.sees(6) == "-" and "SILENT" in c.address("web.example"), "before the confirmation there is a handshake but no Internet and no name service")
+    wrong = c.m.run(f"curl -s -m 3 -H 'Content-Type: application/json' -d '{{\"code\":\"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF\"}}' http://{c.invite['confirm']}/v1/self/confirm", check=False)
+    check("code-differs" in wrong and c.sees() == "-", "a device that expects another gateway is not let in")
+    c.confirm(e["gatewayCode"])
+    check(c.sees() == HOME4, f"after both confirmed, websites see the house: {HOME4}")
+    w.c2.join(p, "Desktop")
+    check(w.c2.sees() == HOME4, "the second device works too")
+    twin = p.ask("POST", "/v1/enrollments", {"name": "Twin", "groupId": "home"})
+    r = p.raw("POST", f"/v1/enrollments/{twin['device']['id']}/confirm", {"publicKey": c.public, "fingerprint": c.code()})
+    check(r["status"] == 409 and r["body"]["safeParams"]["detail"] == "key-used", "a key that belongs to another device is refused")
+    p.ask("DELETE", f"/v1/enrollments/{twin['device']['id']}")
+    # Five minutes are over. The clock of the lab machine does not have to wait
+    # for it: the deadline is checked with a device that never confirms.
+    late = Client(lab.tv)
+    late.join(p, "Late", confirm=False)
+    until(lambda: "latest handshake" in late.m.run("wg show wg0"), "handshake of the late device")
+    w.late, w.late_since = late, time.monotonic()
+
+
+@test("E08-01")
+def invitation_ends(w: World) -> None:
+    left = 303 - (time.monotonic() - w.late_since)
+    if left > 0:
+        time.sleep(left)
+    gw = w.lab.gw
+    check(w.late.public not in gw.run("wg show cavevpn0 peers"), "after five minutes the key of the device that never confirmed is gone from the kernel")
+    d = next(x for x in w.panel.ask("GET", "/v1/devices")["devices"] if x["name"] == "Late")
+    check(d["status"] == "expired" and d["addresses"] == [], "the list says expired and its address is free again")
+    r = w.late.m.run(f"curl -s -m 3 http://{w.late.invite['confirm']}/v1/self/health || echo closed", check=False)
+    check("closed" in r, "it can no longer reach the confirmation address")
+    w.fresh()
+
+
+@test("E08-06 T08")
+def boundaries(w: World) -> None:
+    lab, c = w.lab, w.c1
+    gate = c.invite["dns"][0]
+    c2 = w.c2.invite["addresses"][0]
+    lab.c2.run("systemd-run -q --unit=share sh -c 'while :; do echo secret | nc -l -N -p 8000; done'; sleep 0.3")
+    check(not c.m.ok(f"nc -z -w2 {c2} 8000") and not c.m.ok(f"ping -c1 -W1 {c2}"), "devices cannot reach each other")
+    there = c.m.ok("nc -z -w2 10.83.10.50 9100")
+    c.m.run("ip route add 10.83.10.50/32 dev wg0")
+    through = c.m.ok("nc -z -w2 10.83.10.50 9100")
+    c.m.run("ip route del 10.83.10.50/32 dev wg0")
+    check(there and not through, "the printer at home answers on the home network and is out of reach through the tunnel")
+    open_ports = ports(c.m, gate, "22 53 80 443 853 5335 7443 7879 7880 8953 51820")
+    check(open_ports == ["53", "7880"], f"on the gateway a device reaches only names and its own status: {open_ports}")
+    from_home = ports(c.m, "10.83.10.2", "22 53 80 443 853 5335 7443 7879 7880 8953")
+    check(from_home == ["22"], f"from the home network only SSH answers: {from_home}")
+    wan = ports(lab.isp, "192.0.2.2", "22 53 80 443 853 7443 7879 7880") + ports(lab.isp, "2001:db8:77::2", "22 53 7879 7880")
+    check(wan == [], "from the provider's side nothing answers, not even SSH")
+    body = c.m.run(f"curl -s -m 3 http://{gate}:7880/v1/self/health")
+    me = json.loads(body)
+    check(me["device"] == "Laptop" and "Desktop" not in body, "a device sees itself and nobody else")
+    check('"reasonCode":"NOT_FOUND"' in c.m.run(f"curl -s -m 3 http://{gate}:7880/v1/devices"), "management is not served inside the tunnel")
+    spoof = c.m.run(f"ip addr add {c2}/32 dev wg0; curl -s -m 2 --interface {c2} http://{gate}:7880/v1/self/health || echo silent; ip addr del {c2}/32 dev wg0", check=False)
+    check("silent" in spoof, "a device that uses the address of another one gets no answer")
+    direct = lab.neighbour.run(f"ip route add {gate}/32 via 10.83.10.2; nc -z -w2 {gate} 7880 && echo open; nc -z -w2 {gate} 53 && echo open; ip route del {gate}/32; true", check=False)
+    check("open" not in direct, "a machine at home that sends straight to the inner address is ignored")
+    for name, head in (("another website", {"Origin": "https://evil.example"}), ("a name that points here", {"Host": "evil.example:7879"}), ("no request token", {"X-CSRF-Token": ""})):
+        r = w.panel.raw("POST", "/v1/backups", None, head=head)
+        check(r["status"] == 403, f"a request from {name} is refused")
+    check(w.panel.raw("GET", "/v1/devices", tab="stranger")["status"] == 401, "without a session the panel says nothing")
+
+
+@test("T08 P11-03")
+def local_access(w: World) -> None:
+    p, c = w.panel, w.c1
+    bad = p.raw("POST", "/v1/changes/preview", {"kind": "rule.add", "groupId": "home", "destination": "8.8.8.8", "service": {"protocol": "tcp", "port": 9100}, "reason": "x"}, head={"If-Match": str(p.ask("GET", "/v1/policy")["revision"])})
+    check(bad["status"] == 422, "a public address is refused as a local one")
+    w.fresh()
+    p.change({"kind": "rule.add", "groupId": "home", "destination": "10.83.10.50", "service": {"protocol": "tcp", "port": 9100}, "reason": "Printer", "minutes": 60})
+    check("printer" in c.m.run("ip route add 10.83.10.50/32 dev wg0; echo | nc -w2 10.83.10.50 9100", check=False), "with a rule the printer answers through the tunnel")
+    check(not c.m.ok("nc -z -w2 10.83.10.50 8080"), "another service of the same machine stays closed")
+    rule = p.ask("GET", "/v1/policy")["rules"][0]
+    p.change({"kind": "rule.remove", "ruleId": rule["id"]})
+    check(not c.m.ok("nc -z -w2 10.83.10.50 9100"), "without the rule it is closed again")
+    c.m.run("ip route del 10.83.10.50/32 dev wg0")
+
+
+@test("T07 E06-02")
+def names(w: World) -> None:
+    c, p = w.c1, w.panel
+    check(c.address("web.example") == WEB4, "a name is answered")
+    check("ad;" in c.ask("web.example", more="+dnssec"), "the answer was validated with DNSSEC")
+    check(c.address("doubleclick.net") == "NXDOMAIN" and c.address("sub.doubleclick.net") == "NXDOMAIN", "an advertising name and everything below it is blocked")
+    check(c.address("rebind.example") != "192.168.1.1", "a public name cannot point into the house")
+    cap = Capture(w.lab.isp, "wan0", "port 53")
+    c.ask("news.example")
+    check(cap.stop() == [], "no name leaves the house unencrypted")
+    w.fresh()
+    s = p.change({"kind": "exception.add", "domain": "doubleclick.net", "category": "ads", "minutes": 1})
+    check(not s["preview"]["needsConfirmation"], "an exception does not interrupt anybody and needs no second step")
+    until(lambda: c.address("sub.doubleclick.net") == WEB4, "the exception works")
+    note("the exception works for the name and what is below it")
+    p.change({"kind": "block.add", "domain": "news.example"})
+    until(lambda: c.address("news.example") == "NXDOMAIN", "own block")
+    note("an own block works")
+    took = until(lambda: c.address("doubleclick.net") == "NXDOMAIN", "the exception ends by itself", 80)
+    note(f"the exception ended by itself ({took:.0f} s later)")
+    for kind, words in (("wrong-name", "a resolver with another certificate"), ("forged", "an answer with a wrong signature")):
+        w.lab.internet.run(f"python3 /lab/internet.py resolver {kind}")
+        cap = Capture(w.lab.isp, "wan0", "port 53")
+        w.lab.gw.run("unbound-control -s /run/cavevpn-dns/1/control.sock flush_zone . >/dev/null; unbound-control -s /run/cavevpn-dns/1/control.sock flush_requestlist >/dev/null", check=False)
+        got = c.address("web.example")
+        check(got in ("SERVFAIL", "SILENT") and cap.stop() == [], f"{words} is refused ({got}), without an unencrypted second try")
+    w.lab.internet.run("python3 /lab/internet.py resolver signed")
+    until(lambda: c.address("web.example") == WEB4, "names work again", 60)
+
+
+@test("P08-07 T19 E08-07")
+def exit_server(w: World) -> None:
+    lab, ex = w.lab, w.lab.exit
+    ex.run(OWN_THINGS + "; systemd-run -q --unit=site sh -c 'while :; do echo site | nc -l -N -p 8443; done'; systemd-run -q --unit=old sh -c 'while :; do echo old | nc -l -N -p 2222; done'")
+    w.exit_before = rules_of_others(ex)
+    w.install(ex)
+    k = Client(lab.admin)
+    dry = w.ssh(EXIT4, "sudo cavectl exit init --dry-run --resolver-file /etc/lab/dns.json")
+    check(re.search(r"Opens\s+udp/51820", dry) and re.search(r"Stays reachable\s+tcp/22\s+SSH", dry) and re.search(r"Closes for others\s+tcp/8443", dry) and "nothing was changed" in dry, "the dry run names the port that opens, SSH that stays, and services that close")
+    check(not ex.ok("ip link show cavevpn0"), "after the dry run nothing has changed")
+    r = w.ssh(EXIT4, f"sudo cavectl exit init --device-key {k.public} --ssh-port 2200", check=False)
+    check("would be lost" in r, "an SSH port nobody listens on is refused before anything happens")
+    r = w.ssh(EXIT4, f"sudo cavectl exit init --device-key {k.public} --yes", check=False)
+    check("--expect-fingerprint" in r and not ex.ok("ip link show cavevpn0"), "--yes alone is refused")
+    r = w.ssh(EXIT4, f"sudo cavectl exit init --device-key {k.public} --yes --expect-fingerprint AAAA-BBBB-CCCC-DDDD-EEEE-FFFF", check=False)
+    check("not the fingerprint" in r and not ex.ok("ip link show cavevpn0"), "another fingerprint is refused")
+
+    # The owner names a wrong port. New connections are refused, the open one
+    # stays, and the server comes back by itself.
+    stay = lab.admin.spawn(f"ssh -tt -o StrictHostKeyChecking=accept-new owner@{EXIT4} 'sudo cavectl exit init --device-key {k.public} --yes --expect-fingerprint {k.code()} --ssh-port 2222 --confirm-within 30s --resolver-file /etc/lab/dns.json; while :; do echo alive; sleep 1; done'")
+    until(lambda: ex.ok("ip link show cavevpn0") and ex.ok("test -e /srv/owner/cavevpn-exit.json"), "the exit starts", 60)
+    begin = time.monotonic()
+    check(w.ssh(EXIT4, "echo in", check=False).strip() != "in", "with the wrong port a new SSH connection is refused")
+    lines: list[bytes] = []
+    threading.Thread(target=lambda: [lines.append(x) for x in stay.stdout], daemon=True).start()
+    time.sleep(2)
+    n = len(lines)
+    time.sleep(3)
+    check(len(lines) > n and b"alive" in lines[-1], "the SSH session that was open keeps working meanwhile")
+    until(lambda: w.ssh(EXIT4, "echo in", check=False).strip().endswith("in"), "SSH works again by itself", 60)
+    note(f"without confirmation SSH was back {time.monotonic() - begin:.0f} s after the setup")
+    stay.kill()
+    until(lambda: not ex.ok("ip link show cavevpn0") and not ex.ok("systemctl is-active -q cavevpn-net-helper"), "everything is gone", 20)
+    check(rules_of_others(ex) == w.exit_before and not ex.ok("nft list table inet cavevpn"), "the server is back in its earlier state, sysctl included")
+    ex.run("rm -f /srv/owner/cavevpn-exit.json")
+
+    # The real one, typed by a person.
+    out = w.ssh(EXIT4, f"sudo cavectl exit init --device-key {k.public} --resolver-file /etc/lab/dns.json --keep tcp/8443", answers="yes\\nyes\\n")
+    check(k.code() in out and "cavevpn-exit.json" in out, "setup shows the fingerprint, asks, and names the file")
+    check(ex.run("stat -c '%U %a' /srv/owner/cavevpn-exit.json").strip() == "owner 600", "the file belongs to the person who ran sudo, mode 600")
+    f = json.loads(ex.run("cat /srv/owner/cavevpn-exit.json"))
+    check(f["expectedEgressV4"] == EXIT4 and f["expectedEgressV6"] == EXIT6 and "private" not in json.dumps(f).lower(), "the file declares the expected addresses and holds no private key")
+    master = "-o ControlMaster=auto -o ControlPath=/tmp/mux -o ControlPersist=60"
+    r = w.ssh(EXIT4, "sudo cavectl exit confirm", check=False)
+    check("Confirmed" in r, "a new SSH connection confirms")
+    del master
+    v4, v6 = ports(lab.internet, EXIT4, "22 53 80 443 853 2222 7443 7879 7880 8443"), ports(lab.internet, EXIT6, "22 53 2222 7879 7880")
+    check(v4 == ["22", "8443"] and v6 == ["22"], f"from the Internet only SSH and the service that was kept answer: {v4}, IPv6 {v6}")
+    udp = lab.internet.run(f"dig +time=1 +tries=1 @{EXIT4} web.example | grep -c 'no servers\\|timed out\\|refused'", check=False)
+    check(udp.strip() != "0", "the name service of the exit does not answer the Internet")
+    w.k = k
+    c = Client(lab.admin, k.private)
+    w.direct = c
+    lab.admin.run(f"ip route add {EXIT4}/32 dev core0 2>/dev/null; ip route del 198.51.100.0/24 2>/dev/null; true")
+    c.connect(f["endpoint"], f["exitPublicKey"], f["deviceAddresses"], f["tunnelDns"], f["mtu"])
+    until(lambda: c.sees() == EXIT4, "the computer leaves through the exit")
+    check(c.sees(6) == EXIT6, f"websites see the server for both families: {EXIT4}, {EXIT6}")
+    check(c.address("web.example") == WEB4 and c.address("doubleclick.net") == "NXDOMAIN", "names are answered and filtered inside the tunnel")
+    check(not c.m.ok(f"nc -z -w2 {f['tunnelDns'][0]} 22") and not c.m.ok("nc -z -w2 10.55.0.1 22"), "the tunnel gives no way into the server or its private networks")
+    w.exit_file = f
+
+
+@test("E08-07")
+def exit_confirmation_needs_a_new_connection(w: World) -> None:
+    """A session that shares an old connection must not count."""
+    lab, ex = w.lab, w.lab.exit
+    lab.admin.run("ip link set wg0 down; ip -6 route del default 2>/dev/null; ip route del default 2>/dev/null; true")
+    mux = "-o ControlMaster=auto -o ControlPath=/tmp/mux -o ControlPersist=120"
+    w.ssh(EXIT4, "true", more=mux)
+    w.ssh(EXIT4, "sudo cavectl exit init --yes --device-key {0} --expect-fingerprint {1} --keep tcp/8443 --name Kept --out /tmp/second.json --confirm-within 60s".format(w.k.public, w.k.code()), more=mux)
+    r = w.ssh(EXIT4, "sudo cavectl exit confirm", more=mux, check=False)
+    check("older than the change" in r, "a second session over the old connection is refused")
+    r = w.ssh(EXIT4, "sudo cavectl exit confirm", check=False)
+    check("Confirmed" in r, "a really new connection is accepted")
+    lab.admin.run("ssh -o ControlPath=/tmp/mux -O exit x 2>/dev/null; ip link set wg0 up; ip route replace default dev wg0; ip -6 route replace default dev wg0; true")
+    second = json.loads(ex.run("cat /tmp/second.json"))
+    check(second["deviceAddresses"] == w.exit_file["deviceAddresses"] and second["exitPublicKey"] == w.exit_file["exitPublicKey"], "running init again keeps the key of the server and the place of the computer")
+
+
+@test("T19")
+def exit_restart(w: World) -> None:
+    ex = w.lab.exit
+    ex.run("rm -f /tmp/second.json")
+    ex.restart()
+    until(lambda: w.direct.sees() == EXIT4, "the computer is connected again after a restart of the server", 60)
+    note("after a restart the server serves the same computer without help")
+
+
+@test("P09-03 T03")
+def two_paths(w: World) -> None:
+    lab, p, gw = w.lab, w.panel, w.lab.gw
+    out = gw.run("cavectl exits prepare")
+    key = re.search(r"--device-key (\S+)", out).group(1)
+    code = re.search(r"\b([0-9A-F]{4}(?:-[0-9A-F]{4}){5})\b", out).group(1)
+    w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label Home --yes --expect-fingerprint {code} --out home.json")
+    gw.write("/tmp/home.json", lab.exit.run("cat /srv/owner/home.json"))
+    server = w.exit_file["exitPublicKey"]
+    import base64
+    import hashlib
+    h = hashlib.sha256(base64.b64decode(server)).hexdigest()[:24].upper()
+    gw.run(f"cavectl exits import /tmp/home.json --label Server --yes --expect-fingerprint {h}")
+    w.exit_id = p.ask("GET", "/v1/exits")["exits"][0]["id"]
+    w.fresh()
+    p.change({"kind": "profile.create", "name": "Away", "mode": "GATEWAY_EXIT", "exitId": w.exit_id, "filters": ["trackers", "ads"]})
+    w.away = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "Away")["id"]
+    p.change({"kind": "group.create", "name": "Away", "profileId": w.away})
+    w.group = next(x for x in p.ask("GET", "/v1/groups")["groups"] if x["name"] == "Away")["id"]
+    s = p.change({"kind": "device.group", "deviceId": w.c1.id, "groupId": w.group})
+    check(s["preview"]["affectedDevices"] == 1, "the preview counted one affected device")
+    until(lambda: w.c1.sees() == EXIT4, "the first device leaves through the exit", 30)
+    check(w.c1.sees(6) == EXIT6 and w.c2.sees() == HOME4 and w.c2.sees(6) == HOME6, f"at the same time websites see {EXIT4} for one device and {HOME4} for the other, and the same holds for IPv6")
+    # Separate resolvers: what one asks is not in the memory of the other.
+    w.c2.ask("check.example")
+    first = w.c1.ask("check.example", more="+noall +answer +stats +norecurse")
+    check("192.0" not in first and "\tA\t" not in first, "the memory of the name services is separate for each path")
+    cap = Capture(lab.isp, "wan0", f"host {DNS4} or host 2001:db8:100::53")
+    w.c1.ask("mouseflow.com")
+    check(cap.stop() == [], "names of the device behind the exit do not even show their encrypted lookups to the provider")
+    clean = Capture(lab.isp, "wan0", f"host {WEB4} or host {WEB6}")
+    w.c1.sees(), w.c1.sees(6)
+    check(clean.stop() == [], "the provider sees no connection of this device to the website")
+
+
+def busy(m: Machine) -> None:
+    """Running TCP, UDP and QUIC-like flows, and a program that keeps asking."""
+    calm(m)
+    m.run(f"""systemctl reset-failed 2>/dev/null
+systemd-run -q --unit=lab-flow-tcp sh -c 'while :; do curl -s -N http://{WEB4}/stream > /dev/null; sleep 0.2; done'
+systemd-run -q --unit=lab-flow-tcp6 sh -c 'while :; do curl -s -6 -N http://[{WEB6}]/stream > /dev/null; sleep 0.2; done'
+systemd-run -q --unit=lab-flow-udp sh -c 'while :; do echo x; sleep 0.1; done | nc -u {WEB4} 7000 > /dev/null'
+systemd-run -q --unit=lab-flow-quic sh -c 'while :; do echo x; sleep 0.1; done | nc -u {WEB4} 443 > /dev/null'
+systemd-run -q --unit=lab-flow-dns sh -c 'while :; do dig +time=1 +tries=1 web.example > /dev/null; dig +time=1 +tries=1 $(date +%N).example > /dev/null; sleep 0.2; done'""")
+    time.sleep(1.5)
+
+
+def calm(m: Machine) -> None:
+    m.run("systemctl stop 'lab-flow-*' 2>/dev/null; true", check=False)
+
+
+# What the house may send while only the device behind the exit is active: the
+# outer tunnel, and the lookups of the machine for its other profile.
+LEAK = f"host {WEB4} or host {WEB6} or port 53 or (udp port 7000) or (udp port 443)"
+
+
+@test("T05 E09-01 P09-03")
+def exit_fails(w: World) -> None:
+    lab, c, p = w.lab, w.c1, w.panel
+    busy(c.m)
+    check("ESTAB" in c.m.run(f"ss -tn dst {WEB4}"), "TCP, UDP, QUIC and names are running")
+    cap = Capture(lab.isp, "wan0", LEAK)
+    lab.exit.run("ip link set core0 down")
+    time.sleep(12)
+    leaked = cap.stop()
+    check(leaked == [], "for 12 s after the exit disappeared not one packet of the device left through the house, old connections included")
+    check(c.sees() == "-" and c.sees(6) == "-" and c.address("never-asked.example") in ("SERVFAIL", "SILENT", "REFUSED"), "the device has no Internet and gets no new names, instead of another path")
+    look = lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.away)["verdict"]
+    took = until(lambda: "tunnel" in look()["missing"], "the panel says that the exit does not answer", 60)
+    note(f"the panel says that the exit does not answer ({took:.0f} s after the check above)")
+    check(w.c2.sees() == HOME4 and w.c2.address("web.example") == WEB4, "the other device keeps working")
+    lab.exit.run("ip link set core0 up; /lab/net.sh")
+    back = until(lambda: c.sees() == EXIT4, "the device is back when the exit is back", 60)
+    note(f"after the exit returned the device was online in {back:.1f} s")
+    calm(c.m)
+
+
+@test("T05 negative")
+def capture_can_see_a_leak(w: World) -> None:
+    """The same test without the protection. It has to find packets."""
+    lab, c, gw = w.lab, w.c1, w.lab.gw
+    busy(c.m)
+    lab.exit.run("ip link set core0 down")
+    cap = Capture(lab.isp, "wan0", LEAK)
+    # Exactly what the product prevents: no rules of ours, and the policy routes
+    # of the profile replaced by the ordinary way out.
+    gw.run("systemctl kill -s STOP cavevpn-net-helper; nft delete table inet cavevpn; ip rule | awk -F: '$1 >= 17700 && $1 < 17800 {print $1}' | while read n; do ip rule del priority $n; done; nft 'add table ip leak; add chain ip leak p { type nat hook postrouting priority 100; }; add rule ip leak p oifname wan0 masquerade'")
+    c.sees()
+    time.sleep(3)
+    leaked = cap.stop()
+    gw.run("nft delete table ip leak; systemctl kill -s CONT cavevpn-net-helper; cavectl repair", check=False)
+    lab.exit.run("ip link set core0 up; /lab/net.sh")
+    calm(c.m)
+    check(len(leaked) > 0, f"with the protection removed the same capture sees the leak, for example: {leaked[0][:110] if leaked else ''}")
+    until(lambda: c.sees() == EXIT4 and gw.ok("cavectl doctor"), "the gateway is protected again", 60)
+    cap = Capture(lab.isp, "wan0", LEAK)
+    c.sees()
+    check(cap.stop() == [], "after the repair the capture is empty again")
+
+
+@test("T04 E09-02")
+def one_family(w: World) -> None:
+    lab, c = w.lab, w.c1
+    ex = lab.exit
+    ex.run("ip -6 route del default; ip -6 addr del 2001:db8:9::9/64 dev core0")
+    cap = Capture(lab.isp, "wan0", f"host {WEB6} or host {WEB4}")
+    check(c.sees() == EXIT4 and c.sees(6) == "-", "with an exit that lost IPv6, IPv4 works and IPv6 has no way out")
+    check(cap.stop() == [], "IPv6 did not take the way through the house, which has it")
+    ex.run("/lab/net.sh")
+    until(lambda: c.sees(6) == EXIT6, "IPv6 through the exit again", 40)
+    # An exit that never had IPv6.
+    p = w.panel
+    f = dict(w.exit_file)
+    out = lab.gw.run("cavectl exits prepare")
+    key = re.search(r"--device-key (\S+)", out).group(1)
+    code = re.search(r"\b([0-9A-F]{4}(?:-[0-9A-F]{4}){5})\b", out).group(1)
+    w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label V4 --yes --expect-fingerprint {code} --out v4.json")
+    g = json.loads(lab.exit.run("cat /srv/owner/v4.json"))
+    for k in ("deviceAddresses", "allowedIps", "tunnelDns"):
+        g[k] = [x for x in g[k] if ":" not in x]
+    del g["expectedEgressV6"], f
+    lab.gw.write("/tmp/v4.json", json.dumps(g))
+    lab.gw.run("printf 'yes\\n' | script -qec 'cavectl exits import /tmp/v4.json --label OnlyV4' /dev/null")
+    eid = next(e for e in p.ask("GET", "/v1/exits")["exits"] if e["label"] == "OnlyV4")
+    check(eid["families"] == ["v4"], "the panel says that this exit carries only IPv4")
+    w.fresh()
+    p.change({"kind": "profile.create", "name": "V4", "mode": "GATEWAY_EXIT", "exitId": eid["id"], "filters": []})
+    v4 = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "V4")["id"]
+    p.change({"kind": "group.profile", "groupId": w.group, "profileId": v4})
+    until(lambda: c.sees() == EXIT4, "IPv4 through it", 30)
+    cap = Capture(lab.isp, "wan0", f"host {WEB6}")
+    begin = time.monotonic()
+    check(c.sees(6) == "-" and time.monotonic() - begin < 2, "IPv6 is refused at once, so programs do not wait for a timeout")
+    check(cap.stop() == [], "and nothing of it reached the provider")
+    w.fresh()
+    p.change({"kind": "group.profile", "groupId": w.group, "profileId": w.away})
+    p.change({"kind": "profile.delete", "profileId": v4})
+    lab.gw.run(f"cavectl exits remove {eid['id']} --yes")
+    until(lambda: c.sees() == EXIT4, "back on the first exit", 30)
+
+
+@test("E09-09")
+def address_check(w: World) -> None:
+    lab, p, c = w.lab, w.panel, w.c1
+    w.fresh()
+    p.change({"kind": "verifier.set", "url": "https://check.example/"})
+    p.ask("POST", f"/v1/profiles/{w.away}/check")
+    seen = p.ask("GET", "/v1/exits")["exits"][0]["seen"]
+    check(seen and seen.get("v4") == EXIT4 and seen.get("v6") == EXIT6, "the owner's service confirms what websites see for both families")
+    w.lists()
+    p.change({"kind": "profile.create", "name": "All", "mode": "GATEWAY_EXIT", "exitId": w.exit_id, "filters": ["malware", "phishing", "trackers", "ads"], "combined": True})
+    w.all = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "All")["id"]
+    p.change({"kind": "group.profile", "groupId": w.group, "profileId": w.all})
+    until(lambda: c.sees() == EXIT4, "combined protection carries the device", 30)
+    view = p.ask("POST", f"/v1/profiles/{w.all}/check")
+    check(view["verdict"]["complete"] and view["gate"] == "open", "combined protection is complete: " + ", ".join(f"{x['name']} {x['result']['status']}" for x in view["verdict"]["checks"]))
+    lab.internet.run("iptables -V >/dev/null 2>&1; nft 'add table inet stop; add chain inet stop c { type filter hook input priority 0; }; add rule inet stop c tcp dport 443 drop'")
+    p.raw("POST", f"/v1/profiles/{w.all}/check")
+    view = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
+    check(view["gate"] == "open" and c.sees() == EXIT4, "when only the service that checks the address is down, the Internet keeps working")
+    lab.internet.run("nft delete table inet stop; echo 203.0.113.200 > /lab/lie")
+    p.raw("POST", f"/v1/profiles/{w.all}/check")
+    until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)["gate"] == "closed", "another address closes combined protection", 30)
+    view = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
+    check("address" in view["verdict"]["missing"] and c.sees() == "-", "when websites see another address, combined protection closes and says why")
+    lab.internet.run("rm /lab/lie")
+    p.raw("POST", f"/v1/profiles/{w.all}/check")
+    until(lambda: c.sees() == EXIT4, "open again with the right address", 40)
+    w.fresh()
+    p.change({"kind": "verifier.set", "url": ""})
+
+
+@test("P09-06 T05")
+def combined_protection(w: World) -> None:
+    lab, p, c = w.lab, w.panel, w.c1
+    rev = {"If-Match": str(p.ask("GET", "/v1/policy")["revision"])}
+    r = p.raw("POST", "/v1/changes/preview", {"kind": "profile.update", "profileId": w.all, "filters": ["ads"]}, head=rev)
+    check(r["status"] == 422, "combined protection cannot be switched on with a filter missing")
+    e = p.ask("POST", "/v1/filters/explain", {"domain": "doubleclick.net", "profileId": w.all})
+    check(e["blocked"] and not e["canExcept"], "its filters have no exceptions")
+    busy(c.m)
+    cap = Capture(lab.isp, "wan0", LEAK)
+    lab.gw.run("ip netns exec $(ip netns | awk '/cavevpn-x/ {print $1; exit}') ip link del $(ip netns exec $(ip netns | awk '/cavevpn-x/ {print $1; exit}') ip -br link show type wireguard | awk '{print $1; exit}')")
+    time.sleep(4)
+    check(cap.stop() == [], "when somebody deletes the second tunnel on the gateway itself, nothing leaves through the house")
+    until(lambda: c.sees() == EXIT4, "the helper builds the tunnel again", 60)
+    note("the helper noticed and built it again")
+    calm(c.m)
+
+
+@test("P11-03")
+def television(w: World) -> None:
+    p, tv = w.panel, Client(w.lab.tv)
+    w.lists()
+    w.fresh()
+    p.change({"kind": "profile.create", "name": "TV", "mode": "DNS_ONLY", "filters": ["ads", "malware"]})
+    tvp = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "TV")["id"]
+    p.change({"kind": "group.create", "name": "TV", "profileId": tvp})
+    group = next(x for x in p.ask("GET", "/v1/groups")["groups"] if x["name"] == "TV")["id"]
+    tv.join(p, "Television", group)
+    until(lambda: tv.address("web.example") == WEB4, "names for the TV", 20)
+    check(tv.address("doubleclick.net") == "NXDOMAIN" and tv.sees() == "-", "the TV gets filtered names and no path through the gateway, as the profile says")
+    neighbour = w.lab.neighbour.run("ip route; cat /etc/resolv.conf; nc -z -w1 10.83.10.2 53 && echo dns; true", check=False)
+    check("dns" not in neighbour, "machines at home that did not join are not touched and get no service from the gateway")
+    w.tv = tv
+
+
+@test("T02 E08-03")
+def revocation(w: World) -> None:
+    p, gw = w.panel, w.lab.gw
+    w.c2.m.run(f"systemd-run -q --unit=lab-flow-one sh -c 'curl -s -N http://{WEB4}/stream > /tmp/kept'")
+    victim = Client(w.lab.tv)
+    w.fresh()
+    if hasattr(w, "tv"):
+        p.ask("POST", f"/v1/devices/{w.tv.id}/revoke")
+    victim.join(p, "Old phone")
+    victim.m.run(f"rm -f /tmp/lost; systemd-run -q --unit=lab-flow-lost sh -c 'curl -s -N http://{WEB4}/stream > /tmp/lost'")
+    time.sleep(1)
+    size = lambda m, f: int(m.run(f"stat -c %s {f}"))
+    begin = time.monotonic()
+    p.ask("POST", f"/v1/devices/{victim.id}/revoke")
+    note(f"the request to revoke took {(time.monotonic() - begin) * 1000:.0f} ms")
+    time.sleep(0.2)
+    a, k = size(victim.m, "/tmp/lost"), size(w.c2.m, "/tmp/kept")
+    time.sleep(2)
+    check(size(victim.m, "/tmp/lost") == a, "the running download of the revoked device stops at once")
+    check(size(w.c2.m, "/tmp/kept") > k, "the download of the other device goes on")
+    check(gw.run(f"conntrack -L 2>/dev/null | grep -c {victim.invite['addresses'][0]}", check=False).strip() == "0", "its connections are gone from the gateway's table")
+    r = p.ask("POST", "/v1/enrollments", {"name": "Again", "groupId": "home"})
+    again = p.raw("POST", f"/v1/enrollments/{r['device']['id']}/confirm", {"publicKey": victim.public, "fingerprint": victim.code()})
+    check(again["status"] == 409, "its old key is refused for good")
+    p.ask("DELETE", f"/v1/enrollments/{r['device']['id']}")
+    w.victim = victim
+    gw.restart()
+    w.panel = w.sign_in(gw)
+    until(lambda: w.c2.sees() == HOME4, "after a restart of the gateway", 60)
+    check(victim.public not in gw.run("wg show cavevpn0 peers") and victim.sees() == "-", "after a restart the revoked device stays out and the others are back")
+    until(lambda: w.c1.sees() == EXIT4, "the device behind the exit is back too", 60)
+
+
+def ask_and_lose(p: Panel, path: str) -> None:
+    try:
+        p.raw("POST", path)
+    except (Failed, OSError, ValueError):
+        pass  # the machine lost its power while it answered
+
+
+@test("T09 E09-06")
+def interrupted_changes(w: World) -> None:
+    gw, p = w.lab.gw, w.panel
+    # Nobody confirms.
+    w.fresh()
+    pv = p.preview({"kind": "group.profile", "groupId": "home", "profileId": w.away})
+    s = p.ask("POST", f"/v1/changes/{pv['changeId']}/apply")
+    check(s["stage"] == "waiting" and 0 < s["remainingMs"] <= 60000, f"a change waits with the helper's own remaining time ({s['remainingMs']} ms)")
+    until(lambda: w.c2.sees() == EXIT4, "the new path is in force", 20)
+    p.p.kill()  # the window is closed
+    gw.run("systemctl stop cavevpn-gatewayd")  # and the daemon is gone
+    note("the window is closed and the daemon is stopped while the change waits")
+    until(lambda: "HOME_GATEWAY" in gw.run("cavectl rules >/dev/null; python3 - <<'X'\nimport json\nd=json.load(open('/var/lib/cavevpn-net/state.json'))\npol=d['policy'];g=[x for x in pol['groups'] if x['id']=='home'][0]\nprint([x['mode'] for x in pol['profiles'] if x['id']==g['profileId']][0], d.get('lastSettled',{}).get('reason'))\nX") and not gw.ok("test -e /var/lib/cavevpn-net/pending.json"), "the helper goes back by itself", 80)
+    gw.run("systemctl start cavevpn-gatewayd")
+    w.panel = p = w.sign_in(gw)
+    st = p.ask("GET", "/v1/status")
+    check(st["change"]["stage"] == "rolled-back" and st["change"]["reason"] == "timeout", "the panel learns afterwards that the time ran out")
+    held = [g["name"] for g in st["groups"] if g["held"]]
+    check(held and w.c2.sees() == "-", f"the group returned from a path that hid more, so it waits for its owner instead of showing the house: {held}")
+    gw.run("cavectl reopen --yes")
+    until(lambda: w.c2.sees() == HOME4, "the owner lets it go on", 20)
+
+    # Power is lost at different moments of a change.
+    outcomes = []
+    for delay in (0.0, 0.05, 0.15, 0.4, 1.0, 2.5):
+        w.fresh()
+        pv = p.preview({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
+        path = f"/v1/changes/{pv['changeId']}/apply"
+        lost = threading.Thread(target=ask_and_lose, args=(p, path), daemon=True)
+        lost.start()
+        time.sleep(delay)
+        gw.power_loss()
+        gw.power_on()
+        w.panel = p = w.sign_in(gw)
+        until(lambda: p.ask("GET", "/v1/status")["observedAt"], "the helper answers", 40)
+        cur = p.ask("GET", "/v1/changes/current")["change"]
+        outcomes.append(f"{delay}s: {cur['stage']}/{cur['reason'] or '-'} -> {w.c1.sees()}")
+        if cur["stage"] == "waiting":
+            raise Failed("a change survived the loss of power without a confirmation: " + outcomes[-1])
+        until(lambda: w.c1.sees() == EXIT4, f"the confirmed path is back after a loss of power {delay} s into the change", 60)
+        if gw.run("cavectl doctor --json | grep -c '\"status\": \"problem\"'", check=False).strip() != "0":
+            until(lambda: gw.ok("cavectl doctor"), "healthy: " + gw.run("cavectl doctor", check=False), 40)
+    for o in outcomes:
+        note("power lost after " + o)
+    check(True, "after every loss of power the last confirmed version came back")
+
+    # The helper is killed while a change waits.
+    w.fresh()
+    pv = p.preview({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
+    p.ask("POST", f"/v1/changes/{pv['changeId']}/apply")
+    gw.run("systemctl kill -s KILL cavevpn-net-helper")
+    until(lambda: p.ask("GET", "/v1/changes/current")["change"]["stage"] == "rolled-back", "a crash ends the change", 40)
+    until(lambda: w.c1.sees() == EXIT4, "the confirmed path is back after a crash", 40)
+    note("a crash of the helper ends the change and brings the confirmed version back")
+
+
+@test("E08-04 E08-05")
+def two_admins(w: World) -> None:
+    p = w.panel
+    p.ask("POST", "/v1/session", {"password": PASSWORD}, tab="b")
+    rev = {"If-Match": str(p.ask("GET", "/v1/policy")["revision"])}
+    a = p.ask("POST", "/v1/changes/preview", {"kind": "block.add", "domain": "a.example"}, head=rev)
+    b = p.ask("POST", "/v1/changes/preview", {"kind": "block.add", "domain": "b.example"}, head=rev, tab="b")
+    p.ask("POST", f"/v1/changes/{a['changeId']}/apply")
+    r = p.raw("POST", f"/v1/changes/{b['changeId']}/apply", tab="b")
+    check(r["status"] == 409 and r["body"]["reasonCode"] == "STALE_REVISION", "of two changes to the same version one wins, the other learns it before anything happens")
+    c = p.ask("POST", "/v1/changes/preview", {"kind": "block.add", "domain": "c.example"}, head={"If-Match": str(p.ask("GET", "/v1/policy")["revision"])})
+    w.lab.gw.run("sqlite3 /var/lib/cavevpn-gateway/gateway.db 'UPDATE admin_sessions SET seen_at = seen_at - 1000000'")
+    check(p.raw("POST", f"/v1/changes/{c['changeId']}/apply")["status"] == 401, "a session that ended between preview and apply changes nothing")
+    p.ask("POST", "/v1/session", {"password": PASSWORD})
+    r = p.raw("POST", f"/v1/changes/{c['changeId']}/apply")
+    check(r["status"] == 409 and "c.example" not in p.ask("GET", "/v1/policy")["blocked"], "after signing in again the old preview is worthless")
+
+
+@test("T16")
+def two_homes(w: World) -> None:
+    lab = w.lab
+    gw2 = start("gw2", {"lan": 3, "wan": 3}, "ip addr add 192.0.2.5/30 dev wan0; ip route replace default via 10.83.20.1 dev wan0")
+    try:
+        w.install(gw2)
+        code = w.setup_gateway(gw2)
+        p2 = w.sign_in(gw2, code)
+        one, two = w.panel.ask("GET", "/v1/identity"), p2.ask("GET", "/v1/identity")
+        check(one["gatewayId"] != two["gatewayId"] and one["code"] != two["code"], "two installations of the same package have different identities")
+        keys = lambda m: set(m.run("sha256sum /var/lib/cavevpn-net/wg.key /var/lib/cavevpn-gateway/channel.key | cut -c1-64; jq -r .tunnel4 /etc/cavevpn/host.json 2>/dev/null || grep tunnel4 /etc/cavevpn/host.json").split("\n")) - {""}
+        check(not (keys(lab.gw) & keys(gw2)), "keys and address ranges are different")
+        e = p2.ask("POST", "/v1/enrollments", {"name": "Laptop", "groupId": "home"})
+        r = w.panel.raw("GET", f"/v1/enrollments/{e['device']['id']}")
+        check(r["status"] == 404, "an invitation of one house means nothing in the other")
+        r = w.c2.m.run(f"curl -s -m 3 -H 'Content-Type: application/json' -d '{{\"code\":\"{two['code']}\"}}' http://{w.c2.invite['confirm']}/v1/self/confirm", check=False)
+        check("code-differs" in r, "the code of one house is refused by the other")
+        backup = lab.gw.run("cd /tmp && rm -f b.json && cavectl backup --out b.json >/dev/null && cat b.json")
+        gw2.write("/tmp/b.json", backup)
+        out = gw2.run("cavectl restore --yes /tmp/b.json", check=False)
+        d = p2.raw("POST", "/v1/session", {"password": PASSWORD})
+        states = {x["name"]: x["status"] for x in p2.ask("GET", "/v1/devices")["devices"]}
+        check("another key" in out and states and set(states.values()) == {"expired"}, "a backup in another house brings names back, but every device needs a new confirmation")
+        prof = p2.ask("GET", "/v1/profiles")["profiles"]
+        check(all(x["mode"] != "GATEWAY_EXIT" for x in prof) and any(x["mode"] == "DNS_ONLY" for x in prof), "profiles whose exit is missing there have no way out instead of the open one")
+        del d
+        p2.p.kill()
+    finally:
+        docker("rm", "-f", PREFIX + "gw2", check=False)
+
+
+LEFT = """find / -xdev \( -path /proc -o -path /sys -o -path /lab -o -path /tmp -o -path /var/lib/dpkg \) -prune -o -iname '*cavevpn*' -print -o -name cavectl -print
+find /run -iname '*cavevpn*'; getent passwd | grep cavevpn; getent group | grep cavevpn; ip -br link | grep cavevpn; ip netns; nft list tables | grep cavevpn; ip rule | grep 177; systemctl list-units --all --no-legend 'cavevpn*'; true"""
+
+
+@test("package life")
+def package_life(w: World) -> None:
+    """Install, set up, upgrade under a connected device, remove, purge, install again."""
+    if not w.old:
+        raise Failed("needs --old with a package of a lower version")
+    lab = w.lab
+    m = start("gw3", {"lan": 4, "wan": 4}, "ip addr add 192.0.2.9/30 dev wan0; ip route replace default via 10.83.20.1 dev wan0")
+    phone = Client(lab.neighbour)
+    try:
+        m.run(OWN_THINGS)
+        before = rules_of_others(m)
+        check(m.run(LEFT, check=False).strip() == "", "a clean machine has nothing of the project")
+        same = lambda s: re.sub(r"net\..*\n", "", s)
+        new, w.deb = w.deb, w.old
+        w.install(m)
+        w.deb = new
+        old_version = m.run("cavectl version").split()[-1]
+        p = w.sign_in(m, w.setup_gateway(m))
+        phone.join(p, "Phone")
+        check(phone.sees() == HOME4, f"version {old_version} is set up and a device is online")
+        identity = p.ask("GET", "/v1/identity")["code"]
+        phone.m.run(f"rm -f /tmp/flow; systemd-run -q --unit=lab-flow-up sh -c 'curl -s -N http://{WEB4}/stream > /tmp/flow'; sleep 1")
+        watch = phone.m.spawn("a=0; g=0; m=0; i=0; while [ $i -lt 200 ]; do b=$(stat -c %s /tmp/flow); if [ $b = $a ]; then g=$((g+1)); [ $g -gt $m ] && m=$g; else g=0; fi; a=$b; i=$((i+1)); sleep 0.05; done; echo longest $m; pgrep -x curl >/dev/null && echo alive")
+        m.write("/tmp/new.deb", new)
+        m.run("dpkg -i /tmp/new.deb", timeout=120)
+        now = m.run("cavectl version").split()[-1]
+        check(now != old_version and m.ok(f"dpkg --compare-versions '{now}' gt '{old_version}'"), f"upgraded from {old_version} to {now}")
+        said = watch.communicate(timeout=60)[0].decode()
+        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
+        check("alive" in said, f"the download that was running went on through the upgrade, longest pause {gap} ms")
+        p.p.kill()
+        p = w.sign_in(m)
+        check(p.ask("GET", "/v1/identity")["code"] == identity and [d["status"] for d in p.ask("GET", "/v1/devices")["devices"]] == ["active"] and phone.sees() == HOME4, "after the upgrade the identity, the device and the connection are the same")
+        until(lambda: m.ok("cavectl doctor"), "healthy after the upgrade", 40)
+        check(same(rules_of_others(m)) == same(before), "things of others survived installation, setup and upgrade")
+        p.p.kill()
+        m.run("dpkg -r cavevpn-gateway", timeout=120)
+        check(phone.sees() == "-" and rules_of_others(m) == before, "after removing the package the tunnel is gone, and everything else is exactly as before the setup")
+        m.run("dpkg -i /tmp/new.deb && cavectl setup --yes --resolver-file /etc/lab/dns.json --lan-interface lan0", timeout=120)
+        until(lambda: phone.sees() == HOME4, "the same device is online after installing and setting up again", 30)
+        note("remove keeps the keys: after a new installation and setup the same device is online without joining again")
+        m.run("dpkg --purge cavevpn-gateway", timeout=120)
+        left = m.run(LEFT, check=False).strip()
+        check(left == "", f"after purge nothing of the project is on the machine {left}")
+        check(rules_of_others(m) == before, "things of others survived removal and purge")
+        m.run("dpkg -i /tmp/new.deb", timeout=120)
+        p = w.sign_in(m, w.setup_gateway(m))
+        check(p.ask("GET", "/v1/identity")["code"] != identity and p.ask("GET", "/v1/devices")["devices"] == [], "installed again after purge, it is a new gateway that knows nobody")
+        p.p.kill()
+    finally:
+        calm(phone.m)
+        phone.m.run("ip link del wg0; printf 'nameserver 127.0.0.1\n' > /etc/resolv.conf", check=False)
+        docker("rm", "-f", PREFIX + "gw3", check=False)
+
+
+@test("T09 console")
+def console_without_anything(w: World) -> None:
+    gw = w.lab.gw
+    gw.run("systemctl stop cavevpn-gatewayd; ip link set wan0 down; ip link set lan0 down")
+    out = gw.run("cavectl doctor", check=False)
+    check("cavevpn-gatewayd does not run" in out, "without network and daemon the doctor still answers and names the reason")
+    gw.run(f"cavectl revoke --yes {w.c2.code()}")
+    check(w.c2.public not in gw.run("wg show cavevpn0 peers"), "a device can be revoked on the console without the daemon")
+    gw.run("ip link set wan0 up; ip link set lan0 up; /lab/net.sh; systemctl start cavevpn-gatewayd")
+    w.panel.p.kill()
+    w.panel = w.sign_in(gw)
+    until(lambda: next(d for d in w.panel.ask("GET", "/v1/devices")["devices"] if d["id"] == w.c2.id)["status"] == "revoked", "the daemon learns about it", 30)
+    note("the panel shows the revocation after the daemon is back")
+    out = gw.run("cavectl recover")
+    code = re.search(r"\b([A-Z2-9]{4}(?:-[A-Z2-9]{4}){3})\b", out).group(1)
+    check(w.panel.raw("GET", "/v1/status")["status"] == 401, "asking for a recovery code signs everybody out")
+    w.panel.ask("POST", "/v1/recovery", {"code": code, "password": PASSWORD})
+    note("the owner is back in with the code of the console")
+
+
+@test("E08-08 management")
+def ssh_tunnel(w: World) -> None:
+    lab = w.lab
+    lab.admin.run("pkill -f 'ssh -N' ; ip link set wg0 down 2>/dev/null; true", check=False)
+    lab.admin.run("systemd-run -q --unit=lab-tunnel ssh -N -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -i /root/.ssh/id_ed25519 -L 7879:localhost:7879 owner@10.83.40.2", check=False)
+    got = ""
+    for _ in range(30):
+        got = lab.admin.run("curl -s -m 2 http://localhost:7879/v1/identity", check=False)
+        if "gatewayId" in got:
+            break
+        time.sleep(0.3)
+    if "gatewayId" not in got:
+        note("the management network is no home network for the gateway: SSH from there is refused by design, so the tunnel is tested from the home network")
+        key = lab.admin.run("cat /root/.ssh/id_ed25519")
+        lab.neighbour.write("/root/.ssh/id_ed25519", key, "600")
+        lab.neighbour.run("systemd-run -q --unit=lab-tunnel ssh -N -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/known_hosts -i /root/.ssh/id_ed25519 -L 7879:localhost:7879 owner@10.83.10.2")
+        until(lambda: "gatewayId" in lab.neighbour.run("curl -s -m 2 http://localhost:7879/v1/identity", check=False), "the panel through SSH")
+    note("through an SSH tunnel the panel answers on localhost of another computer")
+    lab.admin.run("systemctl stop lab-tunnel", check=False)
+    lab.neighbour.run("systemctl stop lab-tunnel", check=False)
+    # The machine behind the address is another one now.
+    lab.gw.run("rm /etc/ssh/ssh_host_*; ssh-keygen -A >/dev/null; systemctl restart ssh")
+    r = lab.neighbour.run("ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -i /root/.ssh/id_ed25519 owner@10.83.10.2 true", check=False)
+    check("HOST IDENTIFICATION HAS CHANGED" in r or "Host key verification failed" in r, "a changed SSH key of the gateway stops the connection")
+
+
+@test("speed")
+def speed(w: World) -> None:
+    p, gw = w.panel, w.lab.gw
+    before = gw.run("grep ^processes /proc/stat")
+    for path in ("/v1/status", "/v1/devices", "/v1/policy", "/v1/identity"):
+        t = p.ask("GET", path + ("?background=1" if "identity" not in path else ""), repeat=400)
+        note(f"GET {path}: median {statistics.median(t):.2f} ms, 95th percentile {t[int(len(t) * .95)]:.2f} ms, slowest {t[-1]:.2f} ms ({len(t)} requests)")
+    made = int(gw.run("grep ^processes /proc/stat").split()[1]) - int(before.split()[1])
+    note(f"processes started on the whole machine during 1600 requests: {made} (the measurement itself starts a few)")
+    add, drop = [], []
+    for i in range(40):
+        if i % 20 == 0:
+            w.fresh()
+        key = w.lab.c2.run("k=$(wg genkey); echo $k; echo $k | wg pubkey").split()
+        c = Client(w.lab.c2, key[0])
+        e = p.ask("POST", "/v1/enrollments", {"name": f"Load {i}", "groupId": "home"})
+        r = p.raw("POST", f"/v1/enrollments/{e['device']['id']}/confirm", {"publicKey": c.public, "fingerprint": c.code()})
+        add.append(r["ms"])
+        r = p.raw("POST", f"/v1/devices/{e['device']['id']}/revoke")
+        if r["status"] != 200:
+            raise Failed(str(r))
+        drop.append(r["ms"])
+    add.sort(), drop.sort()
+    note(f"approval until the peer is in the kernel: median {statistics.median(add):.1f} ms, 95th percentile {add[37]:.1f} ms")
+    note(f"revocation until the peer is out of the kernel: median {statistics.median(drop):.1f} ms, 95th percentile {drop[37]:.1f} ms")
+    cg = "/sys/fs/cgroup/cavevpn.slice"
+    use = lambda: int(re.search(r"usage_usec (\d+)", gw.run(f"cat {cg}/cpu.stat")).group(1))
+    w.lab.c1.run("ip link set wg0 down"), w.lab.c2.run("ip link del wg0", check=False)
+    time.sleep(5)
+    a = use()
+    time.sleep(60)
+    note(f"idle with open profiles: {(use() - a) / 60e6 * 100:.3f} % of one CPU over 60 s, {int(gw.run(f'cat {cg}/memory.current')) / 1e6:.0f} MB for everything")
+    w.lab.c1.run("ip link set wg0 up; ip route replace default dev wg0; ip -6 route replace default dev wg0")
+
+
+@test("T01 T19 P13-03")
+def uninstall(w: World) -> None:
+    gw, ex = w.lab.gw, w.lab.exit
+    k = w.k
+    out = w.ssh(EXIT4, "sudo cavectl exit list")
+    check(k.code() in out, "the exit lists its computers")
+    w.lab.admin.run("ip link set wg0 up; ip route replace default dev wg0; ip -6 route replace default dev wg0", check=False)
+    until(lambda: w.direct.sees() == EXIT4, "the computer is online before it is removed", 20)
+    w.lab.admin.run(f"ip route add {EXIT4}/32 dev core0 2>/dev/null; true")
+    w.ssh(EXIT4, f"sudo cavectl exit remove --yes --device {k.code()}")
+    check(w.direct.sees() == "-" and k.public not in ex.run("wg show cavevpn0 peers"), "a removed computer is offline at once")
+    r = w.ssh(EXIT4, f"sudo cavectl exit add --device-key {k.public} --yes --expect-fingerprint {k.code()} --out again.json", check=False)
+    check("never works again" in r, "its key is refused afterwards")
+    w.ssh(EXIT4, "sudo cavectl uninstall --yes")
+    check(rules_of_others(ex) == w.exit_before, "after uninstalling, the exit server is exactly as it was before, foreign rules and settings included")
+    left = ex.run("ls -d /etc/cavevpn /var/lib/cavevpn* 2>/dev/null; ip -br link | grep cavevpn; nft list tables | grep cavevpn; ip netns; ip rule | grep 177; systemctl list-units --all --no-legend 'cavevpn*' | grep -v slice; ls /etc/systemd/system/multi-user.target.wants | grep cavevpn; true", check=False).strip()
+    check(left == "", "nothing of the project is left on it")
+    gw.run("cavectl uninstall --yes")
+    check(rules_of_others(gw) == w.before, "the gateway machine is as it was before too")
+    check(gw.run("ls -d /etc/cavevpn /var/lib/cavevpn* 2>/dev/null; ip -br link | grep cavevpn; ip netns; true", check=False).strip() == "", "nothing of the project is left on it either")
+    check(gw.run("cavectl uninstall --yes; echo $?").strip().endswith("0"), "a second uninstall is no error")
+    gw.run("dpkg -r cavevpn-gateway && dpkg --purge cavevpn-gateway")
+    check(not gw.ok("command -v cavectl"), "the package goes away with apt")
+
+
+def main() -> int:
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--deb", required=True)
+    a.add_argument("--old", help="a package of a lower version, for the upgrade")
+    a.add_argument("--out", help="write the results as JSON")
+    a.add_argument("--keep", action="store_true", help="leave the lab running")
+    a.add_argument("--stop", action="store_true", help="stop at the first failure and leave the lab running")
+    a.add_argument("names", nargs="*", help="only these tests, plus the ones they build on")
+    o = a.parse_args()
+    lab = Lab()
+    begin = time.monotonic()
+    lab.up()
+    print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
+    w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
+    last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "package_life", "speed", "one_family", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    bad = 0
+    for i, (name, ids, f) in enumerate(tests):
+        if i > last or o.names and name in skip and name not in o.names:
+            continue
+        print(f"{name} [{ids}]", flush=True)
+        notes.clear()
+        t = time.monotonic()
+        try:
+            f(w)
+            results[name] = {"ids": ids, "result": "pass"}
+        except Exception as e:  # noqa: BLE001 - one failure must not hide the others
+            bad += 1
+            results[name] = {"ids": ids, "result": "fail", "error": str(e)[:2000]}
+            print("   FAIL", str(e)[:3000], flush=True)
+            if not isinstance(e, Failed):
+                traceback.print_exc()
+            if o.stop:
+                break
+        results[name] |= {"seconds": round(time.monotonic() - t, 1), "evidence": list(notes)}
+        print(f"   {results[name]['result']} ({results[name]['seconds']} s)", flush=True)
+    if o.out:
+        pathlib.Path(o.out).write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
+    print(f"{sum(r['result'] == 'pass' for r in results.values())} passed, {bad} failed")
+    if not (o.keep or o.stop and bad):
+        lab.down()
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
