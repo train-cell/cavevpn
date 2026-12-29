@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { ChevronsUpDown, Clock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
+import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
 import type { Operation } from "@cavevpn/contracts";
 import { Alert, Button, Menu, errorText, lackText, reasonText, type Lang } from "@cavevpn/ui";
@@ -14,7 +14,7 @@ import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
 import { missingText, stageName } from "../state/status";
-import { AccessNeeded } from "../views/parts";
+import { AccessNeeded, useLimit } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
 
 const T = texts({
@@ -22,6 +22,7 @@ const T = texts({
   profile: ["Προφίλ", "Profile"],
   noProfile: ["Κανένα προφίλ", "No profile"],
   manage: ["Διαχείριση προφίλ", "Manage profiles"],
+  managed: ["του διαχειριστή", "of the administrator"],
   recommended: ["Προτεινόμενη έξοδος", "Recommended exit"],
   preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
   chosen: ["Επιλεγμένη έξοδος", "Selected exit"],
@@ -157,7 +158,8 @@ function ProfileButton({ panel }: { panel: Panel }): ReactElement {
         ...profiles.map((profile) => ({
           id: profile.profileId,
           label: profile.displayName,
-          hint: routeText(profile.routingMode, lang),
+          hint: profile.managed ? `${routeText(profile.routingMode, lang)} · ${t("managed")}` : routeText(profile.routingMode, lang),
+          ...(profile.managed ? { icon: <Lock size={16} aria-hidden="true" /> } : {}),
           current: profile.profileId === panel.profile?.profileId,
           onSelect: () => app.ui.set({ profileId: profile.profileId }),
         })),
@@ -253,22 +255,26 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const snapshot = useAgent((s) => s.snapshot);
   const denied = useAgent((s) => s.link === "denied");
   const { operation } = panel;
+  const limit = useLimit(failure);
   // Only when the exit itself is silent. A refused permission has another reason.
   const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
   useTicker(moving || panel.kind === "paused");
   if (denied) return <AccessNeeded />;
   if (failure) {
-    const text = errorText(failure, lang);
+    const text = limit?.text ?? errorText(failure, lang);
     return (
       <Alert
         tone="bad"
         live="alert"
         title={text.title}
         actions={
-          <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
-            {t("close")}
-          </Button>
+          <>
+            {limit ? <OpenProfile panel={panel} /> : null}
+            <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
+              {t("close")}
+            </Button>
+          </>
         }
       >
         {silent(failure.reasonCode) ?? text.next}
@@ -350,16 +356,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       <Alert
         tone="wait"
         title={t("noStrict")}
-        actions={
-          <Button
-            onClick={() => {
-              app.ui.set({ profileId: panel.profile?.profileId ?? null });
-              go(app, "profiles");
-            }}
-          >
-            {t("openProfile")}
-          </Button>
-        }
+        actions={<OpenProfile panel={panel} />}
       >
         {lackText(panel.lacks, lang)}
       </Alert>
@@ -397,6 +394,21 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     );
   }
   return null;
+}
+
+function OpenProfile({ panel }: { panel: Panel }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  return (
+    <Button
+      onClick={() => {
+        app.ui.set({ profileId: panel.profile?.profileId ?? null });
+        go(app, "profiles");
+      }}
+    >
+      {t("openProfile")}
+    </Button>
+  );
 }
 
 /** Opens the details with the explanation. It stands in the last line of the text, because one more line would cover the tools of the map in the smallest window. */
