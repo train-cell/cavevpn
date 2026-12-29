@@ -2,7 +2,7 @@
 
 A Linux server somewhere else, for example a rented one, whose address websites see instead of the one of your home. It uses the same package as the [home gateway](../linux/README.md).
 
-Step by step: [English](../../docs/en/exit.md), [Ελληνικά](../../docs/el/exit.md).
+Step by step, also how to build the package: [English](../../docs/en/exit.md), [Ελληνικά](../../docs/el/exit.md).
 
 ```bash
 sudo apt install ./cavevpn-gateway_*.deb

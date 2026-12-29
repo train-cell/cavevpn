@@ -102,9 +102,9 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "verified",
+        "linux-arm64": "implemented_unverified",
         "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -179,7 +179,7 @@
       "stage": "M1",
       "platforms": {
         "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-x64": "verified",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -324,8 +324,8 @@
         "el": "Δύο τρόποι αποκλεισμού: με το χέρι, ή αυστηρός, που κρατά και μετά από κατάρρευση ή επανεκκίνηση."
       },
       "limit": {
-        "en": "No ports are opened towards you.",
-        "el": "Δεν ανοίγουν θύρες προς εσένα."
+        "en": "Strict is not offered on macOS. If the power fails just after connecting, the next start can be open for a moment. No ports are opened towards you.",
+        "el": "Ο αυστηρός δεν προσφέρεται στο macOS. Αν κοπεί το ρεύμα αμέσως μετά τη σύνδεση, η επόμενη εκκίνηση μπορεί να είναι για λίγο ανοιχτή. Δεν ανοίγουν θύρες προς εσένα."
       },
       "privacy": {
         "en": "Nothing leaves outside the tunnel in strict mode.",
@@ -381,7 +381,7 @@
       "platforms": {
         "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -391,6 +391,7 @@
       "proof": [
         "tests/ui/pages.spec.ts::a new rule shows its difference first, then waits for a confirmation, and time undoes it",
         "internal/engine/enginetest/policy_test.go::TestPreviewsAreExact",
+        "tools/lab-engine/agent_lab.py::change_is_undone",
         "internal/engine/enginetest/policy_test.go::TestSignInPageDoesNotOpenAStrictProfile"
       ]
     },
@@ -641,7 +642,7 @@
       "stage": "M3",
       "platforms": {
         "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-x64": "verified",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -666,8 +667,8 @@
         "el": "Φίλτρα χωρίς VPN, πάντα με τη φράση ότι το VPN είναι κλειστό."
       },
       "limit": {
-        "en": "Your address does not change and other traffic is not encrypted.",
-        "el": "Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται."
+        "en": "The packages for macOS and Windows do not contain the resolver yet. Your address does not change and other traffic is not encrypted.",
+        "el": "Τα πακέτα για macOS και Windows δεν έχουν ακόμη μέσα τον resolver. Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται."
       },
       "privacy": {
         "en": "No server of ours is needed.",
@@ -939,7 +940,7 @@
       "stage": "M1",
       "platforms": {
         "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-x64": "verified",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -1078,8 +1079,8 @@
         "el": "Συνδέεται μόνο του σε δίκτυο που δεν εμπιστεύεσαι. Το όνομα μόνο του δεν κάνει ένα δίκτυο έμπιστο."
       },
       "limit": {
-        "en": "Only after you switch it on.",
-        "el": "Μόνο αφού το ανοίξεις."
+        "en": "Only after you switch it on. Tried with a network card that only claims to be Wi-Fi, not with a real one.",
+        "el": "Μόνο αφού το ανοίξεις. Δοκιμάστηκε με κάρτα δικτύου που μόνο δηλώνει ότι είναι Wi-Fi, όχι με πραγματική."
       },
       "privacy": {
         "en": "Trusted networks are stored on your computer.",
@@ -1303,7 +1304,7 @@
         "el": "Η συσκευή φτιάχνει το δικό της κλειδί. Μια πρόσκληση λήγει σε πέντε λεπτά. Η συσκευή που αφαιρείται μένει έξω."
       },
       "limit": {
-        "en": "A phone needs the official WireGuard app and a file made on it.",
+        "en": "A phone needs the official WireGuard app and a key of its own.",
         "el": "Ένα τηλέφωνο χρειάζεται την επίσημη εφαρμογή WireGuard και δικό του κλειδί."
       },
       "privacy": {

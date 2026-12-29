@@ -1,19 +1,32 @@
 # Set up a home gateway
 
-A computer at home that stays on becomes the way home for your devices. They can go out through the house or through an exit elsewhere, and names are filtered before they leave.
+[Ελληνικά](../el/gateway.md)
+
+A computer at home that stays on takes over the way out for the devices in your home. They go out through the house or through an exit elsewhere, and names are filtered before they leave.
+
+**It works only inside your home network, and that is on purpose.** Its firewall accepts WireGuard only from private addresses, so a phone on the road cannot reach it, not even through a forwarded port. If you want a VPN for the road, set up an [exit server](exit.md).
 
 ## What you need
 
 - A computer or a virtual machine with Ubuntu 24.04 or Debian 13, 64 bit, Intel, AMD or ARM. The package needs Unbound 1.16 or newer, which both have. Ubuntu 22.04 does not.
 - Not the computer you work on. The gateway cannot be installed next to the Cave VPN desktop app, so use a virtual machine there.
 - A way to its screen or console, in case SSH stops working.
-- To reach it from outside: one UDP port that your router forwards to it.
 
-**In a virtual machine** choose the *bridged* network, so the machine gets an address of its own from your router. Behind the *NAT* network of the virtualisation program, devices outside cannot reach it.
+**In a virtual machine** choose the *bridged* network, so the machine gets an address of its own from your router. Behind the *NAT* network of the virtualisation program your other devices cannot reach it.
 
-## 1. Install
+## 1. Build the package and install it
 
-Check the file, then install it:
+There is no download yet. On your own computer, in the folder of the project:
+
+```bash
+pnpm install --frozen-lockfile
+scripts/package.sh linux-x64
+scp dist/cavevpn-gateway_*_amd64.deb dist/SHA256SUMS.txt you@gateway:
+```
+
+This is for a gateway with an Intel or AMD processor. For ARM write `linux-arm64` and `_arm64.deb`. The build needs Go, Rust, Node.js with pnpm and Python, and no Docker.
+
+Then on the gateway check the file and install it:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS.txt
@@ -29,6 +42,10 @@ sudo cavectl setup --dry-run
 ```
 
 It lists what opens, what stays reachable and what closes. Services you want to keep reachable go in with `--keep`, for example `--keep tcp/443`. If the machine has other jobs, use `--shared`, and the rest of its firewall stays as it is.
+
+The gateway asks Quad9 for names, over an encrypted connection. Quad9 sees the names and the address they come from, which is your home or the exit. If you prefer another provider, add `--resolver mullvad-dns` or `--resolver cloudflare-1111`, or change it later in the panel, in **Filters**, under **Name service**.
+
+What you add here has to be in the command of step 3 too.
 
 ## 3. Set it up
 
@@ -72,9 +89,9 @@ The Cave VPN app reaches the gateway through your own `ssh`, on Linux with these
 
 On macOS this way over SSH is not tested.
 
-## 6. Forward the port
+## 6. Leave your router as it is
 
-In your router, forward UDP port 51820 to the gateway. The panel stays closed to the Internet. Never forward port 7879 or 7443.
+Forward no port to the gateway. Devices outside your home cannot use it, and its panel must never be open to the Internet.
 
 ## Filters
 
@@ -86,6 +103,8 @@ sudo cavectl filters import ads list.txt --source "name of the list" --license "
 
 The categories are `malware`, `phishing`, `trackers` and `ads`. When a page does not open, **Filters** in the panel says which list blocks it.
 
+A new gateway has no real list for phishing and malware. Until you import one for malware, the path **For a TV** cannot be used. **Full protection** needs the lists of all four. Lists whose licence we have read are in [ADR-0006](../adr/0006-filter-lists.md).
+
 ## Different paths for different devices
 
 A **path** says where a group goes out and what is filtered. In the panel you give each group one path:
@@ -94,7 +113,7 @@ A **path** says where a group goes out and what is filtered. In the panel you gi
 |---|---|---|
 | Through the house | Your home | The device is offline |
 | Through an exit | The exit | The group is offline. It never goes through the house instead |
-| Names only | The place where the device is | Names stop, the rest goes on |
+| Names only | Your home, as before | Names stop, the rest goes on |
 | For a TV | Your home | As above, with a filter for malicious names only |
 
 **Full protection** adds every filter without exceptions, and closes the path when any part of it is missing.
@@ -141,7 +160,7 @@ sudo cavectl backup --out gateway.json
 sudo cavectl restore gateway.json
 ```
 
-The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own, or give it the name and the group of another one. Restoring names each device the gateway does not know now, and each one that would come back with another name, group or address, with both. Then it asks once. Say yes only when each code matches the one on the device. With an old backup it is normal to see devices you renamed or moved since.
+The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own, or give it the name and the group of another one. Restoring names each device the gateway does not know now, and each one that would come back with another name, group or address, with both. Then it asks whether these devices may get in. Say yes only when each code matches the one on the device. With a no they come back as expired, and you invite them again. At the end it asks whether to use the profiles and rules of the backup too. With an old backup it is normal to see devices you renamed or moved since.
 
 ## Update and remove
 

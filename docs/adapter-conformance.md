@@ -55,7 +55,7 @@ On Linux, containers and virtual machines reach the Internet through the tunnel.
 
 The lab is described in [lab-topology.md](lab-topology.md). Every scenario runs with constant traffic and counts packets from the side of the provider.
 
-Last full run: 2026-12-29, commit `56eb38d`, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 126 of 127 tests passed. In `recover_after_a_restart` on `ubuntu-nm` the computer had no address yet when the time limit of the lab ran out. The scenario then passed 20 times out of 20, and the limit is longer now. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
+Last full run: 2026-12-29, kernel 7.2.9-orbstack-00391-g2b298d05fbd4, arm64. 126 of 127 tests passed. In `recover_after_a_restart` on `ubuntu-nm` the computer had no address yet when the time limit of the lab ran out. The scenario then passed 20 times out of 20, and the limit is longer now. Every scenario runs on `ubuntu`, `ubuntu-nm` and `fedora`, except `bare_computer`.
 
 ```sh
 python3 tools/lab/run_lab_tests.py

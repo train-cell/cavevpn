@@ -31,12 +31,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac, where two packets left beside the tunnel when the exit died.
 - Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. The guard has run on a hosted Windows Server 2025, the tunnel on no real Windows yet.
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
-- Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
+- The app keeps its keys encrypted, with a key of the operating system. A locked store is reported, and keys are never written in the clear instead. A gateway and an exit server keep theirs in files that only root can read.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
 - A background service that owns the connection. It writes down every change before making it, so after a crash at any step it knows what to undo or go on with. It says "protected" only after it checked the tunnel, the routes, DNS and the guard, and goes back to "checking" when a check gets old.
 - `cavevpn status` says in the terminal what the window and the tray show at that moment.
 - `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
-- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why blocked?" names the list and the rule without asking anybody.
+- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why is it blocked?" names the list and the rule without asking anybody.
 - Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
@@ -106,6 +106,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- The guides now lead from the source code to an installed app and to a working exit server. They name the commands, the tools and the folder of the packages, and a page for testers covers macOS and Windows. They no longer say that a home gateway can be reached from outside, that filters without a VPN work on macOS and Windows, or that every key is stored encrypted.
+- In Greek, the help opens the Greek guides for a gateway and an exit.
+- `scripts/package.sh` without a target shows its usage. Before, it emptied `dist` and built every package.
 - Windows: when the network closes, the guard also stops single packets of connections that were already open. Before, one of them could still send after the guard was complete.
 - When another program changes the tunnel, the guard stays closed for the exit that it put there. Before, the attempt that brought the chosen exit back let packets go to the other one until the tunnel was right again, also with strict protection. Only a program with administrator rights on the same computer could cause it, nobody on the network. On Linux this was measured. macOS and Windows had the same lines and are changed too, but it was not tried there.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.

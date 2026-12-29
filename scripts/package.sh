@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the packages into dist/, with checksums and packages.json.
-# Usage: scripts/package.sh [all|linux-arm64|linux-x64|linux-desktop-arm64|linux-desktop-x64|macos-arm64|windows-x64]
+# Usage: scripts/package.sh all|linux-arm64|linux-x64|linux-desktop-arm64|linux-desktop-x64|macos-arm64|windows-x64
+#
+# "all" empties dist/ first and builds every package that this computer can build.
 #
 # Nothing is published and nothing is signed with a developer certificate. The
 # manifest of a package says so, and whether anybody has tried it.
@@ -17,7 +19,11 @@ service_knows_its_version() {
   said="$(cd "$ROOT" && go run -trimpath -ldflags="$SERVICE_FLAGS" ./cmd/cavevpn-agent version)"
   [ "$said" = "$VERSION" ] || { echo "the service says version $said, not $VERSION" >&2; exit 1; }
 }
-TARGET="${1:-all}"
+TARGET="${1:-}"
+if [ -z "$TARGET" ]; then
+  sed -n 's/^# //p; /^set/q' "$0" >&2
+  exit 2
+fi
 
 # Only what is built now is replaced, so packages for two systems can lie side by
 # side. "all" starts from nothing.
@@ -29,7 +35,7 @@ case "$TARGET" in
   linux-desktop-arm64) old=("$DIST"/cave-vpn_*_arm64.deb "$DIST"/cave-vpn-*.aarch64.rpm) ;;
   linux-desktop-x64) old=("$DIST"/cave-vpn_*_amd64.deb "$DIST"/cave-vpn-*.x86_64.rpm) ;;
   macos-arm64) old=("$DIST"/cavevpn_*_macos-arm64*) ;;
-  windows-x64) old=("$DIST"/cavevpn-windows-x64-*) ;;
+  windows-x64) old=("$DIST"/cavevpn-windows_*_x64-*) ;;
   *) echo "unknown target: $TARGET" >&2; exit 2 ;;
 esac
 rm -rf "${old[@]}"
@@ -105,7 +111,8 @@ build_windows_x64_bundle() {
 Put these beside cavevpn-setup.exe before running "cavevpn-setup install":
   wireguard.dll   the signed amd64 driver from the WireGuard project
   unbound.exe     the resolver from NLnet Labs
-Without them the service starts but refuses to connect.
+Without the first the service refuses to connect. Without the second there are
+no local filters.
 
 The setup copies the programs to "Cave VPN" in the program folder of Windows,
 where only administrators can change them. The service runs only from there, and
@@ -117,12 +124,13 @@ Profiles and keys stay.
 Nothing here is signed yet. The setup cannot tell whether somebody changed a
 file in this folder before you ran it, so compare the checksum of the archive
 and unpack it only when you install.
-This package has never run on a real Windows computer.
+The setup and the guard have run on a hosted Windows Server 2025. A tunnel has
+never run on Windows, and nobody has tried Windows 11.
 EOF
 
   write_manifest "$pkgroot" "$label" "windows" "x86_64" \
     "windows-x64-go-service" "unsigned" "implemented_unverified" \
-    "Compiled only. It has never run on Windows. MISSING.txt names what is not included."
+    "The setup and the guard have run on a hosted Windows Server 2025, a tunnel never. MISSING.txt names what is not included."
 
   tar -czf "$DIST/${label}.tar.gz" -C "$stage" "$label"
 }
@@ -153,7 +161,10 @@ esac
 (
   cd "$DIST"
   shopt -s nullglob
-  shasum -a 256 *.tar.gz *.deb *.rpm *.pkg | tee SHA256SUMS.txt
+  # macOS has shasum, a plain Fedora has only sha256sum. Both write the same lines.
+  sum="shasum -a 256"
+  command -v shasum >/dev/null || sum=sha256sum
+  $sum *.tar.gz *.deb *.rpm *.pkg | tee SHA256SUMS.txt
 )
 
 python3 - "$DIST" <<'PY'
@@ -170,7 +181,7 @@ except (OSError, ValueError, KeyError):
 # By the start of the name: the system and what the package needs from it.
 kinds = {
     "cave-vpn": ("linux", "WebKitGTK 4.1, systemd 249, nftables 1.0.2"),
-    "cavevpn-gateway": ("linux", "systemd 249, nftables 1.0.2, Unbound 1.13"),
+    "cavevpn-gateway": ("linux", "systemd 249, nftables 1.0.2, Unbound 1.16"),
     "cavevpn-windows": ("windows", "Windows service, no app"),
     "cavevpn": ("macos", "WebKit of macOS, launchd"),
 }
@@ -191,7 +202,7 @@ mkdir -p "$ROOT/reports"
 cp "$DIST/SHA256SUMS.txt" "$ROOT/reports/packages-sha256.txt"
 cp "$DIST/packages.json" "$ROOT/reports/packages.json"
 
-# Mandatory E13-05 cleanliness gate on ALL built packages
+# No package may hold a secret or the path of the person who built it.
 python3 "$ROOT/tools/secret_scan.py" --packages "$DIST"
 # Build tools under licences that we do not pass on must not be in there
 python3 "$ROOT/tools/shipped_check.py" "$DIST" "$ROOT/apps/admin-web/dist"

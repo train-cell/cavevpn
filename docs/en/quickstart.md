@@ -6,14 +6,18 @@ There is no release yet. You can look at the app without risk, or build a packag
 
 ## Look first
 
+You need git, [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) (`npm install -g pnpm@12`) and Python 3.9 or later.
+
 ```bash
+git clone https://github.com/train-cell/cavevpn.git
+cd cavevpn
 pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-This opens the finished app with made-up data. It says so on every page, and nothing on your computer changes.
+This opens the finished app with made-up data in your browser. It says so on every page, and nothing on your computer changes. `Ctrl+C` in the terminal ends it.
 
-If you also have Rust, this makes a program of it, **Cave VPN Demo**, that you open with a double click:
+If you also have [Rust](https://rustup.rs), this makes a program of it, **Cave VPN Demo**, in the folder `dist`. On macOS you open it with a double click, on Linux it is a `.deb` to install, and on Windows an installer:
 
 ```bash
 python3 tools/task.py demo-app
@@ -21,13 +25,23 @@ python3 tools/task.py demo-app
 
 ## Install
 
+There is nothing to download yet, so you build the package yourself. Besides the tools above you need [Go](https://go.dev/dl/), Rust and a running [Docker](https://docs.docker.com/get-started/get-docker/). In the folder of the project, this says what is still missing:
+
+```bash
+python3 tools/task.py doctor
+```
+
+Then build the package for this computer and install it. The first time it takes long, because it also builds the resolver:
+
 | System | How |
 |---|---|
-| Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-arm64` or `linux-desktop-x64`, then `sudo apt install ./cave-vpn_*.deb` |
-| Fedora | The same script, then `sudo dnf install ./cave-vpn-*.rpm` |
-| macOS, Windows | Can be built, tried only on hosted test machines, with [open faults and gaps](verify.md#what-these-checks-do-not-show). Do not install it on a computer you need. |
+| Ubuntu 22.04 or later, Debian 12 or later | `python3 tools/task.py package`, then `sudo apt install ./dist/cave-vpn_*.deb` |
+| Fedora | The same command, then `sudo dnf install ./dist/cave-vpn-*.rpm` |
+| macOS, Windows | Not ready. [A page for testers](testers.md) says how to build, install and remove it. Do not install it on a computer you need. |
 
-Only the person who installed it may use the app. Anybody else sees the line that an administrator has to run for them.
+So far the packages have run in our lab, on Ubuntu 24.04 and Fedora 44, with ARM as well as with Intel or AMD. Nobody has tried them on Ubuntu 22.04, on Debian or on a computer that somebody uses every day.
+
+Afterwards **Cave VPN** is in the menu of your programs. Only the person who installed it may use the app. Anybody else sees the line that an administrator has to run for them.
 
 ## Choose where you start
 
@@ -35,7 +49,7 @@ The app asks at its first start. You can change your mind later, and you can lea
 
 ### I only want filters
 
-You need nothing else, and your address does not change.
+You need nothing else, and your address does not change. This works on Linux only for now: the packages for macOS and Windows do not contain the program that answers the names.
 
 1. Choose **Local filters** in the guide, or open **Filters** later.
 2. Choose who answers your DNS questions. Nothing changes before you do.
@@ -54,11 +68,11 @@ Websites now see the address of that server. A country you gave the exit is your
 
 ### I want an exit of my own
 
-You need a Linux server somewhere else. The app shows every command, and it takes about ten minutes: [exit server](exit.md).
+You need a Linux server in the country whose address you want, for example a rented one, and a package for it that you build first. The app shows every command: [exit server](exit.md).
 
-### I want to go out through my home
+### I want filters and an exit for every device at home
 
-You need a Linux computer or a virtual machine at home that stays on: [home gateway](gateway.md).
+You need a Linux computer or a virtual machine at home that stays on: [home gateway](gateway.md). It serves devices inside your home network only. When you are away you cannot reach it.
 
 ## What the window tells you
 
@@ -73,8 +87,10 @@ Green appears only while the proof is fresh. If the service stops answering, gre
 
 ## Two ways to be protected
 
-- **By hand.** Blocks when the tunnel drops. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. After a restart of the computer it is off.
-- **Strict.** Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. One gap remains: if the power fails in the moment after you press connect, before the block is on the disk, the next start is open until the service has connected again. **Combined protection** adds the filters and cannot be weakened.
+You choose in **Profiles**, under **If protection is lost**.
+
+- **I decide.** Blocks when the tunnel drops, until you disconnect. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. After a restart of the computer it is off.
+- **Block**, the strict mode. Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. Two gaps remain. If the power fails in the moment after you press connect, before the block is on the disk, the next start is open until the service has connected again. And a Docker container with an address of its own on the real network card (`macvlan`, `ipvlan`) goes past it. **Combined protection** adds the filters and cannot be weakened.
 
 macOS cannot keep the strict promise while it starts, so the app does not offer it there. On Windows nobody has checked yet whether programs in WSL 2, Hyper-V or Windows Sandbox are stopped too, so do not count on it.
 
@@ -100,7 +116,7 @@ sudo apt remove cave-vpn    # keeps your settings and exits
 sudo apt purge cave-vpn     # deletes them too
 ```
 
-On Fedora: `sudo dnf remove cave-vpn`, and delete `/var/lib/cavevpn` yourself if you want the settings gone. The connection ends first and the network is given back. If that is not possible, the removal stops and says what to do. Other VPNs and your own firewall rules are not touched.
+On macOS and Windows: [the page for testers](testers.md). On Fedora: `sudo dnf remove cave-vpn`, and delete `/var/lib/cavevpn` yourself if you want the settings gone. The connection ends first and the network is given back. If that is not possible, the removal stops and says what to do. Other VPNs and your own firewall rules are not touched.
 
 ## Check it yourself
 

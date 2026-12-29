@@ -1,12 +1,14 @@
 # Cave VPN on a Linux server
 
-One package holds both roles. A **home gateway** gives your devices a way home, filtered names and a separate path for each group. An **exit server** somewhere else is the address websites see.
+One package holds both roles. A **home gateway** gives the devices inside your home filtered names and a separate way out for each group. It cannot be reached from the Internet. An **exit server** somewhere else is the address websites see.
 
 It belongs on a computer or virtual machine of its own, and it cannot be installed next to the Cave VPN desktop app.
 
 Installing changes nothing on the network of the machine. Only `cavectl setup` or `cavectl exit init` does.
 
 ## Install
+
+There is no download yet. `scripts/package.sh linux-x64` or `linux-arm64` builds the package and `SHA256SUMS.txt` into `dist/`. Copy both to the machine, then:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS.txt
