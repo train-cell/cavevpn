@@ -998,6 +998,7 @@ func TestFromOneValueToAnother(t *testing.T) {
 	in(t, func(w *world) {
 		w.start()
 		a := w.app(ann)
+		a.until("OFF") // while the service still starts, another provider is refused as busy
 		first := set{"exitIpVerifierUrl": "https://a.example/", "localModelUrl": "http://127.0.0.1:1001", "localModelName": "small", "resolverId": "quad9-secured", "homeLocationId": "place-a"}
 		a.ask("preferences.patch", first)
 		now := func(want set, when string) {
@@ -1028,6 +1029,7 @@ func TestAnotherProviderWhileFiltersRun(t *testing.T) {
 	in(t, func(w *world) {
 		w.start()
 		a := w.app(ann)
+		a.until("OFF")
 		a.ask("preferences.patch", set{"resolverId": "quad9-secured"})
 		a.addProfile("f1", set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"})
 		a.wantOp(a.connect("f1"), "ok", "")

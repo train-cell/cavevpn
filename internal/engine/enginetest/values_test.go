@@ -66,6 +66,7 @@ func TestOnlyWhatIsStoredIsInUse(t *testing.T) {
 	in(t, func(w *world) {
 		w.start()
 		a := w.app(ann)
+		a.until("OFF") // while the service still starts, another provider is refused as busy
 		x := a.addExit("Athens", athens)
 		y := a.addExit("Berlin", berlin)
 		a.addProfile("p1", set{"preferredExitId": x, "allowedExitIds": []string{x, y}, "autoConnect": set{"onLogin": false, "onUntrustedWifi": false, "trustedNetworkIds": []string{"net-a", "net-b"}, "onlyOnAcPower": false}})
