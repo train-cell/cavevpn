@@ -1,12 +1,13 @@
-import { Badge, Button, IconButton, Mark, Skeleton, ToastProvider, cx, type Lang } from "@cavevpn/ui";
+import { Badge, Button, IconButton, Mark, Skeleton, ToastProvider, cx, useToast, type Lang } from "@cavevpn/ui";
 import { Contrast, Filter, HousePlug, LineChart, LogOut, MonitorSmartphone, Moon, Route, Settings2, Sun, SunMoon, Waypoints, type LucideIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
-import type { Transport } from "../api/client";
+import type { Refusal, Transport } from "../api/client";
 import { Changes } from "../state/change";
 import { Live } from "../state/live";
 import type { Look, Theme } from "../state/look";
 import { useStore, type Store } from "../state/store";
-import { LangContext, useText, type Pair } from "../text/text";
+import { explain } from "../text/reasons";
+import { LangContext, useLang, useText, type Pair } from "../text/text";
 import { ChangeBand, ChangeDialogs } from "./ChangeFlow";
 import { ToolsContext, useThing, useTools } from "./context";
 import { Gate } from "./Gate";
@@ -47,7 +48,10 @@ const text = {
 const THEMES: readonly Theme[] = ["system", "light", "dark", "high-contrast"];
 const THEME_ICONS: Record<Theme, LucideIcon> = { system: SunMoon, light: Sun, dark: Moon, "high-contrast": Contrast };
 
-/** The open page is part of the address, so loading again stays where it was. */
+/**
+ * The open page is part of the address, so loading again stays where it was.
+ * The slash tells a page from a place inside the page.
+ */
 function useView(own: boolean): [string, (id: string) => void] {
   const [inner, setInner] = useState("overview");
   const hash = useSyncExternalStore(
@@ -55,18 +59,29 @@ function useView(own: boolean): [string, (id: string) => void] {
       addEventListener("hashchange", changed);
       return () => removeEventListener("hashchange", changed);
     }, []),
-    () => location.hash.slice(1),
+    () => location.hash.replace(/^#\/?/, ""),
   );
   const id = own ? hash : inner;
-  return [VIEWS.some((v) => v.id === id) ? id : "overview", useCallback((next) => (own ? void (location.hash = next) : setInner(next)), [own])];
+  return [VIEWS.some((v) => v.id === id) ? id : "overview", useCallback((next) => (own ? void (location.hash = `/${next}`) : setInner(next)), [own])];
 }
 
 function Tail({ look }: { look: Store<Look> | undefined }): ReactElement {
   const { live } = useTools();
   const say = useText(text);
   const on = useStore(live.store, (s) => s.live);
+  const toast = useToast();
+  const lang = useLang();
   const signOut = async (): Promise<void> => {
-    await live.client.write("DELETE", "/v1/session").catch(() => undefined);
+    live.stop(); // the gateway tells every window, and this one knows already
+    try {
+      await live.client.write("DELETE", "/v1/session");
+    } catch (error) {
+      if (!live.over(error)) {
+        // Still signed in over there, so this window must not say otherwise.
+        toast(explain(error as Refusal, lang).title);
+        return live.enter();
+      }
+    }
     live.leave("left");
   };
   return (
@@ -163,9 +178,15 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
 
 function NavLink({ id, label, icon, current, own, go, count }: { id: string; label: Pair; icon: ReactElement; current: boolean; own: boolean; go: (id: string) => void; count: number }): ReactElement {
   const say = useText({ label, ...text });
+  const link = useRef<HTMLAnchorElement>(null);
+  // On a narrow screen the pages are one row that scrolls sideways.
+  useEffect(() => {
+    if (current) link.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [current]);
   return (
     <a
-      href={`#${id}`}
+      ref={link}
+      href={`#/${id}`}
       className="nav__link"
       aria-current={current ? "page" : undefined}
       onClick={(event) => {
