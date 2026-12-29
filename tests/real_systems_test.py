@@ -532,7 +532,8 @@ class PretendedMac(macos.Mac):
                 return 0, "block drop out quick all\n" if self.guard else ""
             return 0, "Status: Disabled"
         elif tool == "ifconfig":
-            self.card_down = self.card_down or cmd[-1] == "down"
+            if cmd[-1] == "down":
+                self.card_down, self.dead = True, 0
             return 0, "lo0 en0"
         elif tool == "route":
             return 0, "interface: en0"
@@ -574,9 +575,9 @@ class PretendedMac(macos.Mac):
             self.on = self.guard = what == "connection.connect"
             return 0, json.dumps({"result": "ok", "reasonCode": None})
         state, reason = ("EXIT_ACTIVE", None) if self.on else ("OFF", None)
-        if self.on and not self.tunnel():
+        if self.on and not self.tunnel() and self.broken != "the state":
             self.dead += 1
-            state, reason = ("CHECKING", "TUNNEL_SILENT") if self.dead < 3 else ("BLOCKED", "NO_HANDSHAKE")
+            state, reason = (state, reason) if self.dead < 2 else ("CHECKING", "TUNNEL_SILENT") if self.dead < 5 else ("BLOCKED", "NO_HANDSHAKE")
         if args[0] == "until" and args[1] != state:
             return 1, f"it never got there: {state}"
         return 0, json.dumps({"state": state, "reasonCode": reason, "checks": {"tunnel": "pass"}, "evidence": [], "problems": [], "handle": "h",
@@ -601,7 +602,15 @@ class Rehearsal(unittest.TestCase):
         code, seen = self.play()
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
         self.assertEqual((code, [*seen]), (0, [p[0] for p in macos.PHASES]))
-        self.assertIn("CHECKING TUNNEL_SILENT after 0 s, BLOCKED NO_HANDSHAKE", seen["exit_dies"]["text"])
+        self.assertRegex(seen["exit_dies"]["text"], r"it said EXIT_ACTIVE after 0\.\d s, CHECKING TUNNEL_SILENT after 0\.\d s, BLOCKED NO_HANDSHAKE")
+        self.assertRegex(seen["network_moves"]["text"], r"without the card it said EXIT_ACTIVE after 0\.\d s, CHECKING TUNNEL_SILENT after 0\.\d s; the tunnel worked")
+
+    def test_it_may_not_go_on_saying_that_it_is_connected(self):
+        with mock.patch.object(macos, "SILENT", 0.3), mock.patch.object(macos.Mac, "watch", lambda m, began, *_: [(m.state(), 0.0)]):
+            code, seen = self.play("the state")
+        self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"]), (1, "FAIL", "FAIL"))
+        self.assertIn("silence has to show after 0.3 s, and it said [('EXIT_ACTIVE', 0.0)]", seen["exit_dies"]["text"])
+        self.assertIn("without the card it may say EXIT_ACTIVE for 0.3 s", seen["network_moves"]["text"])
 
     def test_a_failure_does_not_stop_the_rest(self):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""

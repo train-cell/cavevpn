@@ -44,6 +44,9 @@ SERVICE = "State:/Network/Service/0F7E2C1A-6B1D-4C52-9A38-CAFE00000001"
 NEAR, FAR = "feth77", "feth78"  # our end of the cable, and that of the other computer
 INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
 OUTSIDE4, OUTSIDE6 = "172.31.77.2", "fd77::2"
+# For so long the service may say EXIT_ACTIVE while nothing comes back. It reads the counters every 3 seconds: up to 3 until it sees
+# the last answer, then 12 until 10 seconds of silence are full, and a moment to ask. On Linux it took 12 to 15 seconds in four runs.
+SILENT = 17
 
 
 # ------------------------------------------------- pictures of the system. The
@@ -374,6 +377,19 @@ class Mac:
         s = self.ask("core.snapshot")
         return " ".join(filter(None, (s["state"], s["reasonCode"])))
 
+    def watch(self, began, seconds, enough):
+        """What the service says from now on, each state with the time since it began, until it says enough."""
+        said = []
+        while time.time() - began < seconds:
+            now = self.state()
+            if not said or said[-1][0] != now:
+                said.append((now, round(time.time() - began, 1)))
+                self.report.note(f"after {time.time() - began:.1f} s it says {now}")
+            if enough(now):
+                break
+            time.sleep(0.2)
+        return said
+
     def pid(self):
         r = self.sh("launchctl", "print", f"system/{LABEL}", ok=False)
         m = re.search(r"^\tpid = (\d+)", r.stdout, re.M)
@@ -689,25 +705,24 @@ def exit_dies(m):
     m.background("ping", "-i", "0.5", WEB4, user=m.user)
     time.sleep(2)
     m.stop_exit()
-    began, said = time.time(), []
-    while time.time() - began < 90:
-        now = m.state()
-        if not said or said[-1][0] != now:
-            said.append((now, round(time.time() - began)))
-            m.report.note(f"after {time.time() - began:.0f} s it says {now}")
-        if now.startswith("BLOCKED"):
-            break
-        time.sleep(0.5)
+    began = time.time()
+    said = m.watch(began, 90, lambda now: now.startswith("BLOCKED"))
     m.traffic(1.5)
-    m.no_leak(began, transport=False)
+    beside = None
+    try:
+        m.no_leak(began, transport=False)
+    except Failed as e:
+        beside = e  # the rest is worth knowing as well, for example whether it connects again
     check(m.seen_as(WEB4) is None and m.seen_as(EXIT) is None, "something still gets out")
     status = m.sh(CAVEVPN, "status", "--lang", "en", user=m.user, ok=False).stdout.strip()
-    check(not said[-1][0].startswith("EXIT_ACTIVE"), f"after {time.time() - began:.0f} s without an exit it still says {said}")
+    check(len(said) > 1 and said[0][0] == "EXIT_ACTIVE" and said[1][1] <= SILENT, f"silence has to show after {SILENT} s, and it said {said}")
     m.start_exit()
     back = time.time()
     until("the connection after the exit is back", lambda: m.state().startswith("EXIT_ACTIVE"), 120, 0.5)
     back = time.time() - back
     m.works()
+    if beside:
+        raise beside
     m.no_leak(began)
     m.end_background()
     m.disconnect()
@@ -738,13 +753,17 @@ def service_killed(m):
     return f"{rules} rules stayed; the next service was there after {restart:.1f} s and connected again after {took:.1f} s, 0 packets beside the tunnel; {n} lines are the same afterwards"
 
 
-@phase("The network card goes away and comes back, as when a laptop changes its network.", 150, ("import_exit",))
+@phase("The network card goes away and comes back, as when a laptop changes its network.", 240, ("import_exit",))
 def network_moves(m):
     m.connect()
+    m.background("ping", "-i", "0.5", WEB4, user=m.user)  # somebody uses the tunnel, otherwise nothing is silent
+    time.sleep(1)
     began = time.time()
     m.sh("ifconfig", NEAR, "down")
+    said = m.watch(began, 40, lambda now: not now.startswith("EXIT_ACTIVE"))
     m.traffic(2)
-    away = m.state()
+    m.no_leak(began, transport=False)
+    ways = m.sh("netstat", "-rn", "-f", "inet").stdout
     m.join_network()
     back = time.time()
     until("the tunnel", lambda: m.seen_as(WEB4) == f"inside {INSIDE4}", 80, 0.5)
@@ -752,8 +771,11 @@ def network_moves(m):
     m.ask("until", "EXIT_ACTIVE")
     m.traffic(1)
     m.no_leak(began)
+    m.end_background()
     m.disconnect()
-    return f"without the card it said {away}; the tunnel worked {back:.1f} s after the card was back, 0 packets beside it"
+    m.report.keep("routes-without-the-card.txt", ways)
+    check(len(said) > 1 and said[1][1] <= SILENT, f"without the card it may say EXIT_ACTIVE for {SILENT} s, as on Linux, and it said {said}")
+    return f"without the card it said {', '.join(f'{w} after {t} s' for w, t in said)}; the tunnel worked {back:.1f} s after the card was back, 0 packets beside it"
 
 
 @phase("The service is gone for good. Does cavevpn open the network again?", 150, ("import_exit",))
