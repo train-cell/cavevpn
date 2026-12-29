@@ -98,6 +98,11 @@ def read_pcap(data):
         at += 16 + size
 
 
+class Frame(bytes):
+    """What was kept of a packet, and how long it really was."""
+    size = 0
+
+
 def read_pcapng(data):
     """The same for what pktmon of Windows writes. A card may name the unit of its clock."""
     at, order, units = 0, "<", []
@@ -121,10 +126,12 @@ def read_pcapng(data):
                 o += 4 + (n + 3) // 4 * 4
             units.append((struct.unpack(order + "H", body[:2])[0], unit))
         elif kind == 6:
-            card, high, low, have = struct.unpack(order + "IIII", body[:16])
+            card, high, low, have, size_ = struct.unpack(order + "IIIII", body[:20])
             check(card < len(units), "a packet of an unknown card")
             if units[card][0] == 1:
-                yield ((high << 32) + low) / units[card][1], body[20:20 + have]
+                f = Frame(body[20:20 + have])
+                f.size = size_
+                yield ((high << 32) + low) / units[card][1], f
         at += size
 
 
@@ -167,14 +174,49 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
         return "transport", text
     if ports[1] in (53, 853):
         return "dns", text
-    if proto == 6 and len(rest) >= 20:
+    if proto == 6 and not later and len(rest) >= 20:
         # Without data and without the wish for a new connection, so it belongs to an old one. Mostly the system says
         # goodbye for it. The flags say whether that is so.
-        size = (struct.unpack(">H", p[4:6])[0] if v6 else struct.unpack(">H", p[2:4])[0] - (p[0] & 15) * 4) - (rest[12] >> 4) * 4
-        if size <= 0 and not rest[13] & 2:
-            flags = "+".join(n for bit, n in ((1, "FIN"), (4, "RST"), (16, "ACK")) if rest[13] & bit)
+        if tcp_data(frame, rest) <= 0 and not rest[13] & 2:
+            flags = tcp_flags(rest[13])
             return "goodbye" + ("6" if v6 else "4"), text + " without data" + (f" ({flags})" if flags else "")
     return (name if proto in (1, 2, 58) else name + ("6" if v6 else "4")), text
+
+
+def tcp_flags(b):
+    return "+".join(n for bit, n in ((2, "SYN"), (1, "FIN"), (4, "RST"), (8, "PSH"), (16, "ACK")) if b & bit)
+
+
+def tcp_data(frame, rest):
+    """How many bytes of data a TCP packet carries. rest begins with its TCP head. A card that cuts large pieces itself gets them with a length of 0."""
+    v6 = frame[12:14] == b"\x86\xdd"
+    said = struct.unpack(">H", frame[18:20] if v6 else frame[16:18])[0]
+    whole = said + 40 * v6 if said else (getattr(frame, "size", 0) or len(frame)) - 14
+    return whole - (len(frame) - 14 - len(rest)) - (rest[12] >> 4) * 4
+
+
+KEPT = "the empty byte that asks whether the other side is still there"
+TLS = {20: "change cipher", 21: "alert", 22: "handshake", 23: "data"}
+
+
+def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
+    """Every packet of its own that may be a leak: when, what and how long. What it says is nobody's business, only which kind of TLS it is."""
+    out = []
+    for at, f in frames:
+        c = classify(f, mac, exit_at) if start <= at <= end else None
+        if not c or c[0] in ("transport", "housework", "other") or c[0].startswith("goodbye"):
+            continue
+        text = f"{at - zero:+.4f} s {c[1]}, {getattr(f, 'size', 0) or len(f)} bytes on the wire"
+        rest = f[54:] if f[12:14] == b"\x86\xdd" else f[14 + (f[14] & 15) * 4:]
+        if c[1].startswith("tcp ") and len(rest) >= 20:
+            n, data = tcp_data(f, rest), rest[(rest[12] >> 4) * 4:]
+            text += f", {tcp_flags(rest[13])}, {n} bytes of data, number {struct.unpack('>I', rest[4:8])[0]}"
+            if n == 1 and data[:1] == b"\0" and rest[13] == 16:
+                text += f", {KEPT}"
+            if len(data) >= 3 and data[0] in TLS and data[1] == 3:
+                text += f", TLS {TLS[data[0]]}"
+        out.append(text)
+    return out
 
 
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):
@@ -406,6 +448,78 @@ def flow(to, card, stop):
     return {"last": last, "sent": sent}
 
 
+# What a connection of "older" does: it sends without a pause, it does the same while nobody answers, it waits for "go", or it
+# is quiet and only lets the system ask whether the other side is still there.
+WAYS = ("busy", "silent", "idle", "kept")
+
+
+def older(at, count, ready, go, stop, seconds=40.0, gap=0.02):
+    """Many connections from before the guard that go on sending through the moment of closing, and a few without any handshake.
+
+    They never end by themselves. That is only for a peer of our own, so it refuses every address on the Internet.
+    """
+    host, port = at
+    check(ipaddress.ip_address(host).is_private, f"refused: {host} is a server of somebody else")
+    socks = []
+
+    def one(_):
+        with contextlib.suppress(OSError):
+            s = socket.create_connection((host, port), 3)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            socks.append(s)
+
+    for i in range(0, count, 16):
+        threads = [threading.Thread(target=one, args=(n,), daemon=True) for n in range(i, min(i + 16, count))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(8)
+    all_ = [{"port": s.getsockname()[1], "way": WAYS[i % len(WAYS)], "sent": 0, "ended": None, "last": None} for i, s in enumerate(socks)]
+    for x, s in zip(all_, socks):
+        s.setblocking(False)
+        if x["way"] == "kept":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            if sys.platform == "win32":
+                s.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 300, 300))
+    flows = []
+    # Four to the peer, and four over the ordinary card to addresses that belong to nobody.
+    for to in [(host, port)] * 4 + [(f"198.51.100.{200 + i}", 21300) for i in range(4)]:
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.setblocking(False)
+        try:
+            u.connect(to)
+            flows.append(u)
+        except OSError:
+            u.close()
+    write(ready, {"connections": all_, "flows": [u.getsockname()[1] for u in flows]})
+    end, n = time.monotonic() + seconds, 0
+    while time.monotonic() < end and not Path(stop).exists():
+        n, talk = n + 1, Path(go).exists()
+        for x, s in zip(all_, socks):
+            if x["ended"] or x["way"] == "idle" and not talk or x["way"] == "kept" and x["sent"]:
+                continue
+            try:
+                s.send(b"cavevpn-older" * (700 if n % 10 == 0 else 2))  # now and then a piece that the card has to cut
+                x["sent"], x["last"] = x["sent"] + 1, time.time()
+            except BlockingIOError:
+                pass  # it keeps what it could not send yet
+            except OSError as e:
+                x["ended"] = f"{type(e).__name__} {getattr(e, 'winerror', None) or e.errno or ''} at {time.time():.3f}"
+        for u in flows:
+            with contextlib.suppress(OSError):
+                u.send(b"cavevpn-older")
+        time.sleep(gap)
+    for s in socks + flows:
+        s.close()
+    return all_
+
+
+def write(file, what):
+    new = Path(f"{file}.new")
+    new.write_text(json.dumps(what), encoding="utf-8")
+    os.replace(new, file)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -417,8 +531,16 @@ def main():
     f.add_argument("--to", required=True)
     f.add_argument("--card")
     f.add_argument("--until", required=True)
+    o = sub.add_parser("older")
+    o.add_argument("--to", required=True, help="address:port of our own peer")
+    o.add_argument("--count", type=int, default=80)
+    for name in ("--ready", "--go", "--stop", "--out"):
+        o.add_argument(name, required=True)
     args = ap.parse_args()
     only_on_a_hosted_machine()
+    if args.what == "older":
+        host, port = args.to.rsplit(":", 1)
+        return write(args.out, older((host, int(port)), args.count, args.ready, args.go, args.stop))
     print(json.dumps(traffic(args.seconds, args.card, args.router) if args.what == "traffic" else flow(args.to, args.card, args.until)))
 
 

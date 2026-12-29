@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -85,7 +87,7 @@ func keepNames(t *testing.T) {
 	}
 	names := map[string]string{}
 	for _, r := range rules {
-		names[fmt.Sprint(r.KernelID)] = r.Name
+		names[fmt.Sprint(r.KernelID)] = fmt.Sprintf("%s (%v)", r.Name, r.Layer)
 	}
 	b, _ := json.Marshal(names)
 	file := filepath.Join(filepath.Dir(os.Getenv("CAVEVPN_REAL_LOG")), fmt.Sprintf("filters-%d.json", time.Now().UnixMicro()))
@@ -265,9 +267,10 @@ func question(t *testing.T, card uint32, what, to string, want error) {
 }
 
 // cut deletes the filter that stops names on the link of the tunnel, for one
-// protocol. It is the only one of ours that looks at a protocol there, so it
-// leaves a hole for datagrams alone, or for connections alone.
-func cut(t *testing.T, link uint64, protocol uint8) {
+// protocol and in one place. It is the only one of ours that looks at a protocol
+// there. When it is gone in both places, there is a hole for datagrams alone, or
+// for connections alone.
+func cut(t *testing.T, link uint64, protocol uint8, where layer) {
 	t.Helper()
 	w, err := session()
 	if err != nil {
@@ -279,7 +282,7 @@ func cut(t *testing.T, link uint64, protocol uint8) {
 		t.Fatal(err)
 	}
 	for _, r := range rules {
-		if r.Provider != providerID || r.Layer != wf.LayerALEAuthConnectV4 || r.Action != wf.ActionBlock {
+		if r.Provider != providerID || r.Layer != layers[where] || r.Action != wf.ActionBlock {
 			continue
 		}
 		have := map[wf.FieldID]uint64{}
@@ -329,13 +332,17 @@ func theProofOfTheGuard(t *testing.T, a *Adapter, card uint32, link uint64) {
 	}
 	question(t, card, "names are stopped", "198.51.100.101:53", errBlocked)
 
-	cut(t, link, protoUDP)
+	cut(t, link, protoUDP, connectV4)
+	question(t, card, "single packets are stopped as well", "198.51.100.111:53", errBlocked)
+	expect(t, "past the first filter", everyone, map[string]string{"udp4=198.51.100.112:53": "blocked"})
+	cut(t, link, protoUDP, packetV4)
 	question(t, card, "a hole for datagrams", "198.51.100.102:53", nil)
 	expect(t, "through a hole for datagrams", everyone, map[string]string{"udp4=198.51.100.103:53": "sent", "tcp4=198.51.100.103:53": "blocked"})
 	repair()
 	question(t, card, "that hole is closed again", "198.51.100.104:53", errBlocked)
 
-	cut(t, link, protoTCP)
+	cut(t, link, protoTCP, connectV4)
+	cut(t, link, protoTCP, packetV4)
 	question(t, card, "a hole for connections", "198.51.100.105:53", nil)
 	expect(t, "beside a hole for connections", everyone, map[string]string{"udp4=198.51.100.106:53": "blocked"})
 	repair()
@@ -773,6 +780,81 @@ func TestRealLeave(t *testing.T) {
 	}
 	tell(t, "closed", "waiting for a violent end")
 	time.Sleep(2 * time.Minute)
+}
+
+// timed is this computer, and says exactly when the filters were complete.
+type timed struct {
+	host
+	t *testing.T
+	// Without the filters for single packets, to see what they are good for.
+	onlyConnections bool
+}
+
+func (h *timed) setFilters(run, boot []filter) error {
+	if h.onlyConnections {
+		run = slices.DeleteFunc(slices.Clone(run), func(f filter) bool { return f.layer.packet() })
+	}
+	tell(h.t, "closing", fmt.Sprint(len(run), " filters"))
+	err := h.host.setFilters(run, boot)
+	tell(h.t, "complete", fmt.Sprint(err))
+	return err
+}
+
+// TestRealOlder closes the network while the connections of another program are
+// sending. Some of them get no answers any more, so their data waits to be sent
+// again. Then it waits until it is ended by force, or until it may open the
+// network again.
+func TestRealOlder(t *testing.T) {
+	onlyOnAHostedMachine(t)
+	silent := os.Getenv("CAVEVPN_REAL_SILENT")
+	if silent == "" {
+		t.Skip("only when asked for")
+	}
+	a := New(Options{})
+	a.sys = &timed{a.sys, t, os.Getenv("CAVEVPN_REAL_ONLY_CONNECTIONS") == "1"}
+
+	w, err := wf.New(&wf.Options{Name: "of somebody else", Dynamic: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := wf.SublayerID{Data1: 0x22222222, Data4: [8]byte{4}}
+	deaf := &wf.Rule{ID: wf.RuleID{Data1: 0x33333333, Data4: [8]byte{5}}, Name: "no answers", Layer: wf.LayerInboundTransportV4, Sublayer: place, Weight: uint64(1), Action: wf.ActionBlock}
+	for _, p := range strings.Split(silent, ",") {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deaf.Conditions = append(deaf.Conditions, &wf.Match{Field: wf.FieldIPLocalPort, Op: wf.MatchTypeEqual, Value: uint16(n)})
+	}
+	// The clock of the network card and this one need not be the same.
+	for range 5 {
+		id := packet()
+		note(t, map[string]any{"state": "clock", "text": "", "id": id})
+		try("udp4", nobody, id)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := errors.Join(w.AddSublayer(&wf.Sublayer{ID: place, Name: "of somebody else", Weight: 100}), w.AddRule(deaf)); err != nil {
+		t.Fatal(err)
+	}
+	tell(t, "deaf", silent)
+	time.Sleep(700 * time.Millisecond)
+
+	ctx, strict := context.Background(), platform.Plan{Strict: true}
+	if err := a.Guard(ctx, strict, nil); err != nil {
+		t.Fatal(errors.Unwrap(err))
+	}
+	tell(t, "closed", "older connections")
+	keepNames(t)
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(os.Getenv("CAVEVPN_REAL_STOP")); err == nil {
+			break
+		}
+	}
+	w.Close()
+	if err := a.RemoveOwned(ctx); err != nil {
+		t.Error(errors.Unwrap(err))
+	}
+	tell(t, "open", "the end")
 }
 
 // TestRealOpen removes the guard without the code under test. The watchdog of

@@ -361,7 +361,8 @@ func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.
 	if err := local.IntendAll(rec, planned...); err != nil {
 		return err
 	}
-	if err := a.sys.setFilters(renderFilters(g, link, runWeight, now), stay); err != nil {
+	run := append(renderFilters(g, link, runWeight, now), renderPackets(g, link, runWeight, now)...)
+	if err := a.sys.setFilters(run, stay); err != nil {
 		return err
 	}
 	st, err := a.sys.filters()
