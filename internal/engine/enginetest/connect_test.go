@@ -582,3 +582,23 @@ func TestClosingTheWindowChangesNothing(t *testing.T) {
 		w.app(ann).until("EXIT_ACTIVE")
 	})
 }
+
+// An exit is known by name and was never used. While the old tunnel is still
+// up, the name can be looked up through it.
+func TestSwitchToAnExitKnownByName(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			x := a.addExit("By name", "exit.example.org:51820")
+			w.mu.Lock()
+			w.lookup["exit.example.org"] = append(w.lookup["exit.example.org"], addr("203.0.113.2"))
+			w.mu.Unlock()
+			a.connect("p1")
+			a.wantOp(a.op(a.ask("connection.switch", set{"exitId": x})), "ok", "")
+			a.until("EXIT_ACTIVE")
+			if now := w.os.now(); now != "tunnel 203.0.113.2:51820" || slices.Contains(w.os.flows()[1:], "open") {
+				t.Errorf("%s: applications reach %q after %q", mode, now, w.os.flows())
+			}
+		})
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -511,6 +512,67 @@ func TestPackagesThatMustNotPass(t *testing.T) {
 				t.Fatalf("status %+v", s)
 			}
 		})
+	}
+}
+
+// endless answers a download with bytes that never stop.
+type endless struct {
+	http.RoundTripper
+	sent atomic.Int64
+}
+
+func (e *endless) RoundTrip(r *http.Request) (*http.Response, error) {
+	if !strings.HasSuffix(r.URL.Path, ".tar.gz") {
+		return e.RoundTripper.RoundTrip(r)
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(e), Request: r}, nil
+}
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.sent.Add(int64(len(p))) > 64<<20 {
+		return 0, io.EOF // enough to see it, and no full disk
+	}
+	return len(p), nil
+}
+
+func TestADownloadStopsAtTheSignedSize(t *testing.T) {
+	l := newLab(t)
+	l.publish("service", "1.1.0", good("1.1.0"), nil)
+	o := l.options("service", l.part(true))
+	server := &endless{RoundTripper: l.site}
+	o.client = &http.Client{Transport: server}
+	m := l.start(o)
+	defer m.Stop()
+	l.check(m, "service")
+	if fail := l.install(m, "service", "1.1.0", false); why(fail) != "UPDATE_REJECTED "+Damaged {
+		t.Fatalf("got %v", why(fail))
+	}
+	if n := server.sent.Load(); n > 1<<20 {
+		t.Fatalf("read %d bytes of a package with a few hundred", n)
+	}
+}
+
+// A small package can hold a huge file of zeros. The limit counts what the
+// names announce, so nothing of the file that goes beyond it is written.
+func TestAPackageCannotFillTheDisk(t *testing.T) {
+	var packed bytes.Buffer
+	z := gzip.NewWriter(&packed)
+	w := tar.NewWriter(z)
+	must(t, w.WriteHeader(&tar.Header{Name: "small", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1}))
+	must(t, errors.Join(func() error { _, err := w.Write([]byte("x")); return err }(), w.Flush()))
+	must(t, w.WriteHeader(&tar.Header{Name: "huge", Typeflag: tar.TypeReg, Mode: 0o644, Size: mostUnpacked}))
+	must(t, z.Close())
+	folder := t.TempDir()
+	file := filepath.Join(folder, "package")
+	must(t, os.WriteFile(file, packed.Bytes(), 0o600))
+	if err := unpack(file, filepath.Join(folder, "out")); !errors.Is(err, errUnsafe) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "out", "small")); err != nil {
+		t.Fatalf("the test does not reach the second file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "out", "huge")); err == nil {
+		t.Fatal("it started to write the huge file")
 	}
 }
 

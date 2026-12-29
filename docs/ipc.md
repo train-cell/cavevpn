@@ -221,6 +221,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `ALREADY_THERE` | Υπάρχει ήδη. | It is there already. |
 | `TOO_MANY` | Οι κανόνες είναι πάρα πολλοί. Αφαίρεσε κάποιους. | There are too many rules. Remove some. |
 | `STILL_THERE` | Κάτι δικό μας έμεινε στο σύστημα. Δοκίμασε ξανά ή τρέξε την ανάκτηση. | Something of ours is still on the system. Try again, or run recovery. |
+| `NETWORK_NOT_KNOWN` | Το δίκτυο που είσαι δεν αναγνωρίζεται, οπότε δεν μπορεί να ανοίξει κάτι μόνο σε αυτό. | The network you are on cannot be recognised, so nothing can be opened for it alone. |
 | `NOT_LOCAL` | Επιτρέπονται μόνο διευθύνσεις του τοπικού δικτύου. | Only addresses of the local network are allowed. |
 | `STRICT_NEEDS_TUNNEL` | Η αυστηρή προστασία χρειάζεται VPN. | Strict protection needs a VPN. |
 | `DNS_DOES_NOT_FIT_ROUTE` | Αυτή η επιλογή DNS δεν ταιριάζει με τη διαδρομή. | This DNS choice does not fit the route. |
@@ -292,6 +293,10 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `LAN_NEEDS_TRUSTED_NETWORK` | Το τοπικό δίκτυο ανοίγει μόνο σε δίκτυα που έχεις δηλώσει έμπιστα. Δήλωσε το δίκτυό σου έμπιστο. | The local network opens only on networks you marked as trusted. Mark your network as trusted. |
 | `STOPS_WITHOUT_CONFIRMED_ADDRESS` | Χωρίς επιβεβαιωμένη δημόσια διεύθυνση η κίνηση σταματά. | Without a confirmed public address traffic stops. |
 | `STAYS_BLOCKED_AFTER_RESTART` | Η κίνηση μένει κλειστή και μετά από επανεκκίνηση, μέχρι να συνδεθεί το VPN. | Traffic also stays stopped after a restart, until the VPN is connected. |
+| `AFTER_THE_PAUSE` | Ισχύει μόλις τελειώσει η παύση. | It applies as soon as the pause is over. |
+| `ONLY_ON_THIS_NETWORK` | Ο κανόνας ισχύει μόνο στο δίκτυο που είσαι τώρα. | The rule applies only on the network you are on now. |
+| `RULE_OTHER_NETWORK` | Ο κανόνας δόθηκε για άλλο δίκτυο και εδώ δεν ανοίγει τίποτα. | The rule was given for another network and opens nothing here. |
+| `RULE_NAMES_NO_NETWORK` | Ο κανόνας είναι από παλαιότερη έκδοση και δεν λέει για ποιο δίκτυο δόθηκε, οπότε δεν ανοίγει τίποτα. Αφαίρεσέ τον και βάλ' τον ξανά στο δίκτυο που τον χρειάζεσαι. | The rule comes from an older version and does not say for which network it was given, so it opens nothing. Remove it and add it again on the network where you need it. |
 | `RULE_HAS_NO_END` | Ο κανόνας δεν λήγει μόνος του. | The rule does not end by itself. |
 | `NO_DEFAULT_ROUTE` | Το αρχείο δεν στέλνει όλη την κίνηση από την έξοδο. | The file does not send all traffic through the exit. |
 | `NO_DNS` | Το αρχείο δεν ορίζει DNS. Χρησιμοποίησε προφίλ με τοπικά φίλτρα. | The file names no DNS. Use a profile with local filters. |
@@ -377,6 +382,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | Code | Ελληνικά | English |
 |---|---|---|
 | `administrator-rights` | Η υπηρεσία δεν έχει δικαιώματα διαχειριστή. Εγκατάστησε ξανά το Cave VPN. | The service has no administrator rights. Install Cave VPN again. |
+| `programs-that-only-administrators-can-change` | Τα προγράμματα του Cave VPN βρίσκονται σε φάκελο που αλλάζουν και άλλοι εκτός από διαχειριστές. Εγκατάστησέ το ξανά στον προτεινόμενο φάκελο. | The programs of Cave VPN are in a folder that others than administrators can change. Install it again in the suggested folder. |
 | `kernel-wireguard` | Ο πυρήνας του συστήματος δεν έχει WireGuard. Ενημέρωσε το σύστημα. | The kernel of the system has no WireGuard. Update the system. |
 | `kernel-nftables` | Ο πυρήνας του συστήματος δεν έχει nftables. Ενημέρωσε το σύστημα. | The kernel of the system has no nftables. Update the system. |
 | `kernel-ipv6` | Το IPv6 είναι κλειστό στο σύστημα. | IPv6 is turned off in the system. |
@@ -390,6 +396,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `packet-filter` | Το τείχος προστασίας του macOS δεν απαντά. Κάνε επανεκκίνηση του Mac. | The firewall of macOS does not answer. Restart the Mac. |
 | `pf-anchor-com.apple` | Οι κανόνες του macOS άλλαξαν και αγνοούν τους δικούς μας. Επανέφερε το αρχικό /etc/pf.conf. | The rules of macOS were changed and ignore ours. Restore the original /etc/pf.conf. |
 | `pf-on-loopback` | Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται. Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf. | The rules of macOS ignore traffic inside the computer, so local filters are not protected. Remove "set skip on lo0" from /etc/pf.conf. |
+| `secret-store` | Το σύστημα δεν έχει χώρο όπου να φυλάσσονται με ασφάλεια τα κλειδιά. Εγκατάστησε ξανά το Cave VPN. | The system has no place where keys can be kept safely. Install Cave VPN again. |
 | `signed-wireguard-driver` | Λείπει ο υπογεγραμμένος οδηγός του WireGuard. Εγκατάστησε ξανά το Cave VPN. | The signed WireGuard driver is missing. Install Cave VPN again. |
 | `name-resolution-not-set-by-group-policy` | Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή. Ρώτησε τον διαχειριστή. | Your organisation sets the DNS on this computer. Ask the administrator. |
 | `ipv4-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4. Έλεγξε το δίκτυο. | This network does not reach the exit over IPv4. Check the network. |

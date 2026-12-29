@@ -100,11 +100,9 @@ type Facts struct {
 	ResolvConf    ResolvConf
 	NM            bool // NetworkManager answers on D-Bus
 	NMVersion     string
-	NMWireGuard   bool   // its WireGuard support is present
-	NMDNSMode     string // its DnsManager mode
-	NMResolvConf  string // its resolv.conf handling
-	ForwardingV4  bool
-	ForwardingV6  bool
+	NMWireGuard   bool    // its WireGuard support is present
+	NMDNSMode     string  // its DnsManager mode
+	NMResolvConf  string  // its resolv.conf handling
 	RestrictedRPF bool    // the uplink checks where a sender would be reached
 	DNSAccount    *uint32 // user number of the local resolver, nil when it does not exist
 }

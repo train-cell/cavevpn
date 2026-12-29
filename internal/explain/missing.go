@@ -10,6 +10,7 @@ const (
 
 var lacking = []Entry{
 	{"administrator-rights", Computer, Text{"Η υπηρεσία δεν έχει δικαιώματα διαχειριστή.", "Εγκατάστησε ξανά το Cave VPN."}, Text{"The service has no administrator rights.", "Install Cave VPN again."}},
+	{"programs-that-only-administrators-can-change", Computer, Text{"Τα προγράμματα του Cave VPN βρίσκονται σε φάκελο που αλλάζουν και άλλοι εκτός από διαχειριστές.", "Εγκατάστησέ το ξανά στον προτεινόμενο φάκελο."}, Text{"The programs of Cave VPN are in a folder that others than administrators can change.", "Install it again in the suggested folder."}},
 	{"kernel-wireguard", Computer, Text{"Ο πυρήνας του συστήματος δεν έχει WireGuard.", "Ενημέρωσε το σύστημα."}, Text{"The kernel of the system has no WireGuard.", "Update the system."}},
 	{"kernel-nftables", Computer, Text{"Ο πυρήνας του συστήματος δεν έχει nftables.", "Ενημέρωσε το σύστημα."}, Text{"The kernel of the system has no nftables.", "Update the system."}},
 	{"kernel-ipv6", Computer, Text{"Το IPv6 είναι κλειστό στο σύστημα.", ""}, Text{"IPv6 is turned off in the system.", ""}},
@@ -23,6 +24,7 @@ var lacking = []Entry{
 	{"packet-filter", Computer, Text{"Το τείχος προστασίας του macOS δεν απαντά.", "Κάνε επανεκκίνηση του Mac."}, Text{"The firewall of macOS does not answer.", "Restart the Mac."}},
 	{"pf-anchor-com.apple", Computer, Text{"Οι κανόνες του macOS άλλαξαν και αγνοούν τους δικούς μας.", "Επανέφερε το αρχικό /etc/pf.conf."}, Text{"The rules of macOS were changed and ignore ours.", "Restore the original /etc/pf.conf."}},
 	{"pf-on-loopback", Computer, Text{"Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται.", "Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf."}, Text{"The rules of macOS ignore traffic inside the computer, so local filters are not protected.", "Remove \"set skip on lo0\" from /etc/pf.conf."}},
+	{"secret-store", Computer, Text{"Το σύστημα δεν έχει χώρο όπου να φυλάσσονται με ασφάλεια τα κλειδιά.", "Εγκατάστησε ξανά το Cave VPN."}, Text{"The system has no place where keys can be kept safely.", "Install Cave VPN again."}},
 	{"signed-wireguard-driver", Computer, Text{"Λείπει ο υπογεγραμμένος οδηγός του WireGuard.", "Εγκατάστησε ξανά το Cave VPN."}, Text{"The signed WireGuard driver is missing.", "Install Cave VPN again."}},
 	{"name-resolution-not-set-by-group-policy", Computer, Text{"Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή.", "Ρώτησε τον διαχειριστή."}, Text{"Your organisation sets the DNS on this computer.", "Ask the administrator."}},
 	{"ipv4-route-to-exit", Computer, Text{"Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4.", "Έλεγξε το δίκτυο."}, Text{"This network does not reach the exit over IPv4.", "Check the network."}},

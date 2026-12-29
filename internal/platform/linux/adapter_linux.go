@@ -342,18 +342,23 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 			old = append(old, s.endpoint)
 		}
 	}
-	if err := a.setGuard(p, f, rec, old...); err != nil {
+	if err := a.setGuard(ctx, p, f, rec, old...); err != nil {
 		return fail(err)
 	}
 	return fail(a.setBootGuard(p.Strict, rec))
 }
 
-func (a *Adapter) setGuard(p platform.Plan, f Facts, rec platform.Recorder, old ...netip.AddrPort) error {
+func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec platform.Recorder, old ...netip.AddrPort) error {
 	now := time.Now()
 	g := policy.BuildGuard(p, now, old...)
 	res := platform.Resource{ID: resGuard, Kind: "firewall"}
 	if g.Empty() {
 		if live, err := readGuard(); err != nil || !live.Ours {
+			return err
+		}
+		// First the tunnel, which has no place in such a plan. Without the guard
+		// it would be open to the exit until Activate removes it.
+		if err := a.dropTunnel(ctx, rec); err != nil {
 			return err
 		}
 		a.rememberGuard(nil, guardOptions{}, liveGuard{})
@@ -362,8 +367,7 @@ func (a *Adapter) setGuard(p platform.Plan, f Facts, rec platform.Recorder, old 
 		}
 		return rec.Released(resGuard)
 	}
-	o := guardOptions{Forwarding: f.ForwardingV4 || f.ForwardingV6, Hold: p.Hold,
-		Accounts: map[policy.Account]uint32{policy.AccountAgent: 0}}
+	o := guardOptions{Hold: p.Hold, Accounts: map[policy.Account]uint32{policy.AccountAgent: 0}}
 	if f.DNSAccount != nil {
 		o.Accounts[policy.AccountDNS] = *f.DNSAccount
 	}
@@ -670,7 +674,7 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	}
 	// The old exit was only kept for the switch.
 	if before.endpoint.IsValid() && before.endpoint != t.Endpoint {
-		return a.setGuard(p, f, rec)
+		return a.setGuard(ctx, p, f, rec)
 	}
 	return nil
 }
