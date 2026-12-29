@@ -745,9 +745,62 @@ def address_check(w: World) -> None:
     until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)["gate"] == "closed", "another address closes combined protection", 30)
     view = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
     check("address" in view["verdict"]["missing"] and c.sees() == "-", "when websites see another address, combined protection closes and says why")
-    lab.internet.run("rm /lab/lie")
+
+    # Now the service is silent. Nothing but its right answer may open the path.
+    lab.internet.run("nft 'add table inet stop; add chain inet stop c { type filter hook input priority 0; }; add rule inet stop c tcp dport 443 drop'")
+    gw = lab.gw
+    cap = Capture(lab.isp, "wan0", LEAK)
+    # What the device asks websites through the exit is counted at the website.
+    got = Capture(lab.internet, "core0", f"tcp dst port 80 and src host {EXIT4}")
+
+    def closed(what: str, seconds: float) -> None:
+        end, tries = time.monotonic() + seconds, 0
+        while time.monotonic() < end:
+            seen, tries = c.m.run(f"curl -s -m 1 http://{WEB4}/ || echo -", check=False).strip(), tries + 1
+            if seen != "-":
+                raise Failed(f"NOT TRUE: {what}: a website answered and saw {seen}")
+        view = next(x for x in w.panel.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
+        check(view["gate"] == "closed" and "address" in view["verdict"]["missing"], f"{what}: {tries} tries in {seconds:.0f} s, none got through")
+
+    p.raw("POST", f"/v1/profiles/{w.all}/check")
+    closed("a silent service does not make a wrong address right", 5)
+    gw.run("systemctl restart cavevpn-net-helper")
+    closed("nor does a restart of the helper", 20)
+    gw.restart()
+    w.panel = p = w.sign_in(gw)
+    c.m.run("ping -c 2 -W 1 10.83.0.1", check=False)  # the device notices that the gateway is back
+    closed("nor does a restart of the machine", 20)
+    nothing(cap, "and in all that time nothing of the device left through the house")
+    check(got.stop() == [], "and nothing of it reached the website through the exit")
+
+    # The same server once more, as another exit that nobody saw at a wrong address.
+    w.fresh()
+    key = re.search(r"--device-key (\S+)", gw.run("cavectl exits prepare")).group(1)
+    w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label Second --yes --expect-fingerprint {code_of(key)} --out second.json")
+    text = lab.exit.run("cat /srv/owner/second.json")
+    gw.write("/tmp/second.json", text)
+    gw.run(f"cavectl exits import /tmp/second.json --label Second --yes --expect-fingerprint {code_of(json.loads(text)['exitPublicKey'])}")
+    second = next(x["id"] for x in p.ask("GET", "/v1/exits")["exits"] if x["label"] == "Second")
+    move = lambda to: p.change({"kind": "profile.update", "profileId": w.all, "exitId": to})
+    move(second)
+    took = until(lambda: c.sees() == EXIT4, "an exit that was never wrong is open", 20)
+    note(f"after a change to another exit the device is online ({took:.0f} s), because the wrong address belongs to the exit of before")
+    move(w.exit_id)
+    closed("back on the first exit it is closed as before", 5)
+    lab.internet.run("nft delete table inet stop; rm /lab/lie")
     p.raw("POST", f"/v1/profiles/{w.all}/check")
     until(lambda: c.sees() == EXIT4, "open again with the right address", 40)
+    note("the right address opens it at once")
+    lab.internet.run("echo 203.0.113.200 > /lab/lie")
+    w.fresh()
+    move(second)
+    took = until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)["gate"] == "closed", "the next exit is asked about at once", 20)
+    check(took < 5, f"that the exit of before was right does not help the next one: closed {took:.1f} s after the change")
+    lab.internet.run("rm /lab/lie")
+    move(w.exit_id)
+    until(lambda: c.sees() == EXIT4, "through the first exit again", 40)
+    gw.run(f"cavectl exits remove {second} --yes")
+    w.ssh(EXIT4, f"sudo cavectl exit remove --yes --device {code_of(key)}")
     w.fresh()
     p.change({"kind": "verifier.set", "url": ""})
 
@@ -830,6 +883,23 @@ def silent_provider(w: World) -> None:
         lasted = shut[-1][0] - shut[0][0] if shut else 0
         check(lasted < 20 and look()["gate"] == "open", f"when the outage begins with such an exit, the path is closed for {lasted:.0f} s and then open again")
         lab.exit.run("nft delete table inet quiet")
+        provider("CONT")
+        until(lambda: upstream() == "pass", "the provider answers again", 40)
+
+        # A provider that answers with false signatures is not silent, it is wrong.
+        lab.internet.run("python3 /lab/internet.py resolver false-root")
+        took = until(lambda: look()["gate"] == "closed", "false signatures close the path", 40)
+        check("resolver" in look()["verdict"]["missing"] and c.sees() == "-", f"a provider whose answers have false signatures closes the path after {took:.0f} s")
+        lab.internet.run("python3 /lab/internet.py resolver signed")
+        took = until(lambda: look()["gate"] == "open" and c.sees() == EXIT4, "true signatures open it", 120)
+        note(f"with true signatures the path is open again after {took:.0f} s")
+        # A resolver that has just started knows no key yet. That is silence too.
+        provider("STOP")
+        gw.run("systemctl restart 'cavevpn-resolver@*'")
+        until(lambda: upstream() == "fail", "the new resolver is without a provider", 40)
+        shut = closed_during(30)
+        lasted = shut[-1][0] - shut[0][0] if shut else 0
+        check(lasted < 20 and look()["gate"] == "open", f"a resolver that starts without its provider does not count as wrong: closed for {lasted:.0f} s, then open")
 
         lab.exit.run("ip link set core0 down")
         took = until(lambda: look()["gate"] == "closed", "without the provider and without the exit the path closes", 60)
