@@ -22,7 +22,7 @@ The lab counts as a lab. It shares one kernel and has no screen, no Wi-Fi and no
    scripts/package.sh linux-arm64
    scripts/package.sh linux-x64
    ```
-   The packages for macOS and Windows are built on macOS and Windows.
+   The package for macOS is built on macOS, with `scripts/package.sh macos-arm64`. The Windows service is built anywhere, with `scripts/package.sh windows-x64`. Only its window needs Windows, with `scripts/desktop/bundle.sh`.
 4. Try the Linux packages in the lab and write the result down:
    ```bash
    python3 scripts/desktop/linux/lab/lab.py up dist
