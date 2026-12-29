@@ -2,7 +2,12 @@ package nethelper
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +25,8 @@ const (
 
 // question is what an answer belongs to: one exit with its key, and the
 // addresses it should have. An answer to another one says nothing about it.
+// Those addresses are never edited in place: they come with the file of the
+// exit, and another file makes another exit. So no answer is lost by it.
 type question struct {
 	PublicKey string     `json:"publicKey"`
 	Want4     netip.Addr `json:"want4,omitzero"`
@@ -94,6 +101,9 @@ func (e *Engine) addressLocked(p netstate.Profile) Finding {
 // address asks which address websites see and compares it with the one the
 // exit declared. A service that does not answer proves nothing, so it never
 // interrupts anybody. A different address does.
+//
+// It does not write a wrong address to the disk. The caller does that with
+// saveWrong, after the gate has followed.
 func (e *Engine) address(ctx context.Context, v netstate.View, p netstate.Profile, now bool) Finding {
 	x, service := v.Exits[p.ExitID], v.Policy.Verifier
 	e.mu.RLock()
@@ -104,20 +114,38 @@ func (e *Engine) address(ctx context.Context, v netstate.View, p netstate.Profil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	began := e.clock.Mono()
 	got, err := e.sys.ExitAddress(ctx, v, x, service)
 	at, mono := e.clock.Now().UTC(), e.clock.Mono()
 
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if cur, ok := e.st.Exits[x.ID]; !ok || questionOf(cur) != was.question {
-		e.mu.Unlock()
 		return Finding{Status: "unknown"} // somebody replaced the exit in the meantime
 	}
+	if e.running.Verifier != service {
+		return e.addressLocked(p) // the owner has left this service, so it has no say any more
+	}
 	a := e.verdictLocked(x)
+	if a.heard > began {
+		// Another question was asked later and answered earlier. Which of the
+		// two is true now, only a new one can tell.
+		a.next = 0
+		e.verdicts[x.ID] = a
+		return e.addressLocked(p)
+	}
 	before := a
 	switch {
 	case err == nil && (got.V4.IsValid() || got.V6.IsValid()):
 		a.take(got)
 		a.at, a.heard = at, mono
+		// A wrong address stays on show for as long as it counts, also when
+		// only the other family answers. Else nobody could see what is wrong.
+		if last := e.seen[x.ID]; a.wrong4 && !got.V4.IsValid() {
+			got.V4 = last.V4
+		} else if a.wrong6 && !got.V6.IsValid() {
+			got.V6 = last.V6
+		}
 		e.seen[x.ID] = got
 	case a.wrong() || a.right && mono-a.heard < addressStale:
 		// The last real answer still counts.
@@ -129,9 +157,8 @@ func (e *Engine) address(ctx context.Context, v netstate.View, p netstate.Profil
 		a.next = mono + addressEvery
 	}
 	e.verdicts[x.ID] = a
-	e.mu.Unlock()
 	if a.wrong4 != before.wrong4 || a.wrong6 != before.wrong6 {
-		e.keepWrong()
+		e.unsaved.Store(true)
 	}
 	return a.finding()
 }
@@ -158,10 +185,15 @@ type wrongAddress struct {
 	Seen   ExitIP `json:"seen"`
 }
 
-// keepWrong writes down which exits have a wrong address now.
-func (e *Engine) keepWrong() {
+// saveWrong writes down which exits have a wrong address, when that changed. A
+// disk that is full now may have room later, so every check tries again.
+func (e *Engine) saveWrong() {
+	if !e.unsaved.Load() {
+		return
+	}
 	e.wrongs.Lock() // so that an older list never replaces a newer one
 	defer e.wrongs.Unlock()
+	e.unsaved.Store(false) // what changes from here on is another writing
 	list := []wrongAddress{}
 	e.mu.RLock()
 	for id, x := range e.st.Exits {
@@ -171,22 +203,63 @@ func (e *Engine) keepWrong() {
 	}
 	e.mu.RUnlock()
 	slices.SortFunc(list, func(a, b wrongAddress) int { return strings.Compare(a.ExitID, b.ExitID) })
-	if err := e.files.write(fileWrong, list); err != nil {
-		// The path is closed all the same, only a restart would not know why.
-		e.log.Error("that an exit has a wrong address could not be saved", "cause", cause(storage(err)))
+	err := e.files.write(fileWrong, list)
+	if err != nil {
+		e.unsaved.Store(true)
+		if !e.full {
+			// The path is closed all the same, only a restart would not know why.
+			e.log.Error("that an exit has a wrong address could not be saved, every check tries it again", "cause", cause(storage(err)))
+		}
 	}
+	e.full = err != nil
 }
 
-func (e *Engine) loadWrong() error {
+// loadWrong reads that list. When it is damaged, nobody knows any more which
+// exits were wrong, so all of them count as wrong until their address is seen
+// right. Everything else on the machine starts as always.
+func (e *Engine) loadWrong() {
+	raw, err := os.ReadFile(e.files.path(fileWrong))
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	var list []wrongAddress
-	if err := e.files.read(fileWrong, &list); err != nil {
-		return err
+	if err == nil {
+		err = json.Unmarshal(raw, &list)
 	}
-	for _, w := range list {
-		e.verdicts[w.ExitID] = verdict{question: w.question, wrong4: w.Wrong4, wrong6: w.Wrong6, at: w.Seen.ObservedAt}
-		e.seen[w.ExitID] = w.Seen
+	if err == nil && slices.ContainsFunc(list, func(w wrongAddress) bool { return w.ExitID == "" }) {
+		err = errors.New("an entry without an exit")
 	}
-	return nil
+	if err == nil {
+		for _, w := range list {
+			e.verdicts[w.ExitID] = verdict{question: w.question, wrong4: w.Wrong4, wrong6: w.Wrong6, at: w.Seen.ObservedAt}
+			e.seen[w.ExitID] = w.Seen
+		}
+		return
+	}
+	name := strings.TrimSuffix(fileWrong, ".json") + ".damaged-" + e.clock.Now().UTC().Format("20060102-150405")
+	// A second name for the same file needs no space on the disk.
+	if kept := os.Link(e.files.path(fileWrong), e.files.path(name)); kept != nil && !errors.Is(kept, fs.ErrExist) {
+		if kept = WriteFile(e.files.path(name), raw, 0o600); kept != nil {
+			e.log.Error("the damaged file could not be kept", "cause", cause(storage(kept)))
+		}
+	}
+	e.log.Error("the list of exits with a wrong address is damaged, so every exit counts as wrong until its address is seen right", "kept", name, "cause", cause(storage(err)))
+	for id, x := range e.st.Exits {
+		if q := questionOf(x); q.Want4.IsValid() || q.Want6.IsValid() {
+			e.verdicts[id] = verdict{question: q, wrong4: q.Want4.IsValid(), wrong6: q.Want6.IsValid()}
+		}
+	}
+	e.unsaved.Store(true)
+	e.saveWrong() // so the next start reads a whole list again
+}
+
+// setAside lists the damaged files that are kept, for "cavectl doctor".
+func (e *Engine) setAside() []string {
+	list, _ := filepath.Glob(e.files.path("*.damaged-*"))
+	for i, f := range list {
+		list[i] = filepath.Base(f)
+	}
+	return list
 }
 
 // CheckAddress asks now, because somebody pressed the button.
@@ -216,6 +289,7 @@ func (e *Engine) CheckAddress(ctx context.Context, profile string) (Health, erro
 			err = e.openProven(ctx)
 		}
 		e.change.Unlock()
+		e.saveWrong()
 		if err != nil {
 			e.poke()
 			return h, err

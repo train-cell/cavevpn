@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -47,6 +49,17 @@ func (f *full) second(edit func(*netstate.Profile)) {
 	p.Groups = append(p.Groups, g)
 	f.apply("second", p)
 	_, err := f.Confirm(bg, "second")
+	f.must(err)
+}
+
+func (f *full) service(url string) {
+	f.t.Helper()
+	f.n++
+	p, id := f.view().Policy.Clone(), fmt.Sprint("service", f.n)
+	p.Revision++
+	p.Verifier = url
+	f.apply(id, p)
+	_, err := f.Confirm(bg, id)
 	f.must(err)
 }
 
@@ -105,8 +118,39 @@ func TestABrokenProfileDoesNotStopTheQuestionsOfAnother(t *testing.T) {
 	}
 }
 
-// The path closes as soon as the answer is there. It does not wait for the
-// question about another exit.
+// The disk takes nothing for a moment, exactly when the result changes.
+func TestAFullDiskOnlyDelaysTheList(t *testing.T) {
+	for _, wrong := range []bool{true, false} {
+		f := fullProtection(t)
+		f.says(other4, right6["ex-1"])
+		disk := f.files
+		full := func() { f.files.dir = filepath.Join(f.dir, "gone") }
+		if wrong {
+			full()
+		}
+		f.later()
+		f.want(shut, "fail")
+		if !wrong {
+			f.says(right4["ex-1"], right6["ex-1"])
+			full()
+			f.later()
+			f.want(open, "pass")
+		}
+		if !f.unsaved.Load() {
+			t.Fatal("nobody remembers that the list was not written")
+		}
+		f.files = disk
+		f.silent()
+		f.checkAll(bg) // the next look, long before the next question
+		f.restart()
+		if got := f.m.path("d1") == shut; got != wrong {
+			t.Errorf("wrong before the restart: %v, closed after it: %v", wrong, got)
+		}
+	}
+}
+
+// The path closes as soon as the answer is there. It waits neither for the
+// question about another exit nor for a slow disk.
 func TestTheGateGoesFirst(t *testing.T) {
 	t.Run("before the next question", func(t *testing.T) {
 		f := fullProtection(t)
@@ -124,6 +168,31 @@ func TestTheGateGoesFirst(t *testing.T) {
 			t.Errorf("%q while another exit is asked", during)
 		}
 	})
+	for _, how := range []string{"check", "button"} {
+		t.Run("before the disk, "+how, func(t *testing.T) {
+			f := fullProtection(t)
+			f.says(other4, other6)
+			f.c.advance(addressEvery)
+			f.wrongs.Lock() // a disk that does not come to an end
+			done := make(chan bool)
+			go func() {
+				if how == "check" {
+					f.checkAll(bg)
+				} else {
+					_, _ = f.CheckAddress(bg, "away")
+				}
+				close(done)
+			}()
+			for end := time.Now().Add(5 * time.Second); f.m.path("d1") != shut && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			if f.m.path("d1") != shut {
+				t.Error("open for as long as the disk needs")
+			}
+			f.wrongs.Unlock()
+			<-done
+		})
+	}
 }
 
 // The kernel refuses once to close. Nobody may hear that the path is closed
@@ -229,6 +298,163 @@ func TestTheButtonOpensNothingOnABrokenMachine(t *testing.T) {
 	f.must(err)
 	if f.m.path("d1") != shut || h.Address.Status != "pass" {
 		t.Fatalf("path %s, %+v", f.m.path("d1"), h.Address)
+	}
+}
+
+// The owner leaves a service while its last answer is still on the way.
+func TestAServiceThatWasLeftSaysNothingMore(t *testing.T) {
+	f := rightFirst(t)
+	started, release, done := make(chan bool), make(chan bool), make(chan bool)
+	f.answer(func(_, service string) (ExitIP, error) {
+		if service != "https://address.example/ip" {
+			return ExitIP{}, errBoom
+		}
+		close(started)
+		<-release
+		return ExitIP{V4: other4}, nil
+	})
+	f.c.advance(addressEvery + time.Second)
+	go func() { f.checkAll(bg); close(done) }()
+	<-started
+	f.service("https://new.example/ip")
+	close(release)
+	<-done
+	f.later()
+	if f.m.path("d1") != open {
+		t.Error("closed by a service that is not in use any more")
+	}
+}
+
+// Two questions overlap. The one that was asked first is answered last, and
+// what it says is older than what is known.
+func TestAnOlderAnswerDoesNotReplaceANewerOne(t *testing.T) {
+	for _, late := range []netip.Addr{right4["ex-1"], other4, {}} {
+		f := fullProtection(t)
+		started, release, done := make(chan bool), make(chan bool), make(chan bool)
+		var n atomic.Int64
+		newer := ExitIP{V4: other4, V6: right6["ex-1"]}
+		if late == other4 {
+			newer.V4 = right4["ex-1"]
+		}
+		f.answer(func(string, string) (ExitIP, error) {
+			if n.Add(1) == 1 {
+				close(started)
+				<-release
+				return ExitIP{V4: late}, nil
+			}
+			return newer, nil
+		})
+		f.c.advance(addressEvery + time.Second)
+		go func() { f.checkAll(bg); close(done) }()
+		<-started
+		f.c.advance(3 * time.Second)
+		_, err := f.CheckAddress(bg, "away")
+		f.must(err)
+		path := f.m.path("d1")
+		close(release)
+		<-done
+		if f.m.path("d1") != path || f.seen["ex-1"].V4 != newer.V4 {
+			t.Errorf("late answer %v: path %s before and %s after, seen %v", late, path, f.m.path("d1"), f.seen["ex-1"].V4)
+		}
+		asked := n.Load()
+		f.checkAll(bg)
+		if n.Load() == asked {
+			t.Errorf("late answer %v: two answers differ, and nobody asks again", late)
+		}
+	}
+}
+
+// One family was wrong and is silent now. The path stays closed, so its wrong
+// address has to stay on show beside the right one of the other family.
+func TestTheWrongAddressStaysOnShow(t *testing.T) {
+	for _, six := range []bool{true, false} {
+		f := fullProtection(t)
+		first, then := ExitIP{V4: right4["ex-1"], V6: other6}, ExitIP{V4: right4["ex-1"]}
+		if !six {
+			first, then = ExitIP{V4: other4, V6: right6["ex-1"]}, ExitIP{V6: right6["ex-1"]}
+		}
+		f.says(first.V4, first.V6)
+		f.later()
+		f.says(then.V4, then.V6)
+		f.later()
+		f.want(shut, "fail")
+		for _, when := range []string{"before", "after"} {
+			st, err := f.Status(bg)
+			f.must(err)
+			if got := st.Seen["ex-1"]; got.V4 != first.V4 || got.V6 != first.V6 {
+				t.Errorf("%s a restart: closed because of %v %v, shown is %v %v", when, first.V4, first.V6, got.V4, got.V6)
+			}
+			f.restart()
+		}
+	}
+	// The two ways out that the guide names.
+	f := fullProtection(t)
+	f.says(right4["ex-1"], other6)
+	f.later()
+	f.says(right4["ex-1"], netip.Addr{})
+	f.service("https://other.example/ip")
+	f.later()
+	f.want(shut, "fail") // another service cannot see an address that is gone either
+	f.service("")
+	f.want(open, "unknown")
+	f.service("https://address.example/ip")
+	f.want(shut, "fail")
+	x := f.st.Exits["ex-1"]
+	f.use("ex-2")
+	f.must(f.RemoveExit("ex-1"))
+	x.ID = "ex-3"
+	right4["ex-3"], right6["ex-3"] = right4["ex-1"], right6["ex-1"]
+	defer func() { delete(right4, "ex-3"); delete(right6, "ex-3") }()
+	_, err := f.SaveExit(ExitSaveArgs{Exit: x, PrivateKey: make([]byte, 32)})
+	f.must(err)
+	f.says(right4["ex-1"], netip.Addr{})
+	f.use("ex-3")
+	f.checkAll(bg)
+	f.want(open, "pass")
+}
+
+// The file is damaged. A gateway without an exit does not care, and on one
+// with exits nobody knows which of them were wrong.
+func TestADamagedListOfWrongAddresses(t *testing.T) {
+	damage := []string{"", "{}", "[{", "[{}]", `[{"exitId":"ex-1","publicKey":"x","want4":"nonsense"}]`}
+	for _, b := range damage {
+		t.Run(b, func(t *testing.T) {
+			f := rightFirst(t)
+			f.must(os.WriteFile(filepath.Join(f.dir, fileWrong), []byte(b), 0o600))
+			f.silent()
+			for range 2 { // the second start reads a whole list again
+				f.c.advance(time.Minute)
+				f.restart()
+				f.want(shut, "fail")
+				f.checkAll(bg)
+				f.want(shut, "fail")
+			}
+			st, err := f.Status(bg)
+			f.must(err)
+			if len(st.SetAside) != 1 {
+				t.Fatalf("set aside: %v", st.SetAside)
+			}
+			if kept, err := os.ReadFile(filepath.Join(f.dir, st.SetAside[0])); err != nil || string(kept) != b {
+				t.Errorf("kept is %q, %v", kept, err)
+			}
+			f.says(right4["ex-1"], right6["ex-1"])
+			f.later()
+			f.want(open, "pass")
+			f.silent()
+			f.use("ex-2")
+			f.want(shut, "fail") // this one was not seen yet
+		})
+	}
+	r := fresh(t)
+	r.Stop()
+	r.must(r.RemoveExit("ex-1"))
+	for _, b := range append(damage, "null", "[]") {
+		r.must(os.WriteFile(filepath.Join(r.dir, fileWrong), []byte(b), 0o600))
+		m := newMachine()
+		boot(t, r.dir, m, r.c).Stop()
+		if m.path("d1") != "HOME_GATEWAY" {
+			t.Errorf("%q: a gateway without any exit has path %s", b, m.path("d1"))
+		}
 	}
 }
 

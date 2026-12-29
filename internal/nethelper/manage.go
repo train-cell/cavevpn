@@ -71,6 +71,7 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 		}
 		st.Filters = append(st.Filters, f)
 	}
+	st.SetAside = e.setAside()
 	st.Seen = maps.Clone(e.seen)
 	if st.Seen == nil {
 		st.Seen = map[string]ExitIP{}
@@ -214,7 +215,8 @@ func (e *Engine) RemoveExit(id string) error {
 	delete(e.seen, id)
 	e.mu.Unlock()
 	if judged {
-		e.keepWrong()
+		e.unsaved.Store(true)
+		e.saveWrong()
 	}
 	if err := e.sys.DropExitKey(id); err != nil {
 		return wrap("INTERNAL", "key", err)

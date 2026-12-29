@@ -209,6 +209,7 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 	if e.mend(ctx, gen, list) {
 		return time.Second
 	}
+	e.saveWrong() // once more, when the disk did not take it the last time
 	silent, behind := false, false
 	for _, h := range list {
 		if ctx.Err() != nil {
@@ -225,14 +226,16 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		if e.gen != gen {
 			// The machine changed while this ran. The result describes a past one.
 			e.mu.Unlock()
+			e.saveWrong()
 			return checkBroken
 		}
 		changed := !sameHealth(e.health[h.ProfileID], h)
 		e.health[h.ProfileID] = h
 		e.mu.Unlock()
-		// The gate follows before the question about the next exit, which may
-		// take long to stay silent.
+		// The gate follows before anything slow, such as the disk or the
+		// question about the next exit, which may take long to stay silent.
 		behind = !e.follow(ctx, gen)
+		e.saveWrong()
 		if changed {
 			e.publish(Event{Kind: "health"})
 		}
