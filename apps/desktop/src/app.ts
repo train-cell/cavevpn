@@ -110,7 +110,7 @@ export function currentPanel(app: App): Panel {
 }
 
 export function usePanel(): Panel {
-  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, gateway: s.gateway, capabilities: s.capabilities, last: s.last }));
+  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, gateway: s.gateway, capabilities: s.capabilities, service: s.service, last: s.last }));
   const ui = useUi((s) => ({ profileId: s.profileId, exitId: s.exitId, placeId: s.placeId }));
   return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, place: pickedPlace(agent.exits.data, ui.placeId), now: clock().now() });
 }

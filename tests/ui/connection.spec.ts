@@ -307,6 +307,25 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
   });
 }
 
+test("going on without the check of the IP is offered only after the address service was silent", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.panel.getByRole("button", { name: /Profile/ }).click();
+  await cave.page.getByRole("menuitemradio", { name: /Συνδυασμένη/ }).click();
+  const without = cave.panel.getByRole("button", { name: "Connect without an IP check" });
+  await expect(cave.main).toHaveText("Connect");
+  await expect(without).toHaveCount(0);
+  await cave.page.evaluate(() => window.caveDemo!.agent.attemptsEnd("VERIFIER_UNREACHABLE"));
+  await cave.main.click();
+  await expect.poll(() => cave.commands()).toEqual(["connection.connect"]);
+  await cave.advance(5000);
+  await expect(cave.panel).toContainText("Nothing was connected");
+  await without.click();
+  await expect.poll(async () => (await cave.sent()).map((one) => one.payload)).toEqual([
+    { profileId: "prof-combined", exitId: "exit-fra" },
+    { profileId: "prof-combined", exitId: "exit-fra", allowUnverifiedExitIp: true },
+  ]);
+});
+
 test.describe("window, tray and details speak about the same action", () => {
   type Cave = import("../../apps/desktop/e2e/harness").Cave;
   /** Everything on the screen and in the tray that says what is going on, read at one moment. */

@@ -1,7 +1,7 @@
 import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, strictLacks } from "../state/abilities";
-import { ACTIVE_STATES, mismatches } from "../state/connection";
+import { ACTIVE_STATES, mismatches, needsIp } from "../state/connection";
 import { gapOf, viaGateway } from "../state/route";
 import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
@@ -114,7 +114,7 @@ export class DemoAgent implements Bridge {
     }
     if (options.managed) this.profiles = [...this.profiles, managedProfile()];
     this.rules = demoRules(options.moved).filter((rule) => rule.builtin || !options.fresh);
-    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null } : {}) };
+    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null, exitIpVerifierUrl: null } : {}) };
     this.stored = options.history || options.stored;
     // Nobody is connected through a gateway that was never joined.
     this.binding = options.gateway !== "none" ? demoBinding(options.gateway) : options.scene === "HOME_ACTIVE" ? demoBinding("active") : null;
@@ -375,6 +375,7 @@ export class DemoAgent implements Bridge {
     if (!profile) throw refusal("NOT_FOUND");
     this.checkLimit(profile);
     if (profile.dnsPolicy === "local-filter" && this.filters.resolverId === null) throw refusal("PROFILE_UNSUPPORTED", { missing: ["dns-provider"] }, "resolver.setUpstream");
+    if (needsIp(profile) && !this.preferences.exitIpVerifierUrl) throw refusal("PROFILE_UNSUPPORTED", { missing: ["exit-ip-verifier"] });
     const target = this.pick(profile, exitId);
     const atHome = viaGateway(profile);
     const broken = this.endOf(profile);

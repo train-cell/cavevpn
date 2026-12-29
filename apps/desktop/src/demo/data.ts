@@ -114,7 +114,7 @@ export const demoPreferences = (): Preferences => ({
   auditLog: true,
   homeLocationId: "city-gr-athens",
   resolverId: "quad9",
-  exitIpVerifierUrl: null,
+  exitIpVerifierUrl: "https://ip.example.org/",
   localModelUrl: null,
   localModelName: null,
   onboardingDone: true,

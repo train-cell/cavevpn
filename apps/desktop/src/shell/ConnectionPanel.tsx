@@ -13,7 +13,7 @@ import { lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import { FIRST_PROFILES } from "../state/firstProfiles";
-import type { ActionId, Panel } from "../state/panel";
+import { NO_VERIFIER, type ActionId, type Panel } from "../state/panel";
 import { gapText } from "../state/route";
 import { missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
@@ -77,8 +77,9 @@ const T = texts({
   blockedWaits: ["Τίποτα δεν βγαίνει στο Internet. Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος.", "Nothing leaves for the Internet. It goes on by itself when the exit answers."],
   lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
   noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
-  unverified: ["Δεν έχει δηλωθεί ποια δημόσια IP περιμένεις", "The public IP to expect is not set"],
-  unverifiedText: ["Το προφίλ ζητά έλεγχο IP. Συνδέσου μία φορά, δες την IP στις Λεπτομέρειες και επιβεβαίωσέ την.", "The profile asks for an IP check. Connect once, look at the IP in Details and confirm it."],
+  noAddress: ["Δεν έγινε σύνδεση. Δοκίμασε ξανά, άλλαξε υπηρεσία στις Ρυθμίσεις ή συνδέσου χωρίς τον έλεγχο.", "Nothing was connected. Try again, change the service in Settings, or connect without the check."],
+  asksIp: ["Το προφίλ ζητά έλεγχο της δημόσιας IP", "The profile asks for a check of the public IP"],
+  openSettings: ["Άνοιγμα ρυθμίσεων", "Open Settings"],
   paused: ["Η προστασία επιστρέφει σε {left}", "Protection is back in {left}"],
   pause: ["Παύση", "Pause"],
   pauseFor: ["{n} λεπτά", "{n} minutes"],
@@ -424,11 +425,12 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     }
   }
   if (panel.lacks.length && (!panel.main.enabled || panel.kind === "choose")) {
+    const onlyIp = panel.lacks.every((one) => one === NO_VERIFIER);
     return (
       <Alert
         tone="wait"
-        title={t("noStrict")}
-        actions={<OpenProfile panel={panel} />}
+        title={t(onlyIp ? "asksIp" : "noStrict")}
+        actions={onlyIp ? <Button onClick={() => go(app, "settings")}>{t("openSettings")}</Button> : <OpenProfile panel={panel} />}
       >
         {lackText(panel.lacks, lang)}
       </Alert>
@@ -448,20 +450,15 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       </Alert>
     );
   }
-  if (panel.main.action === "connect-unverified") {
-    return (
-      <Alert tone="wait" title={t("unverified")}>
-        {t("unverifiedText")}
-      </Alert>
-    );
-  }
   // An attempt that ended badly while nothing is on. The state itself is calm again.
   const last = snapshot?.operation;
-  if (last?.result === "error" && last.reasonCode && snapshot?.reasonCode !== last.reasonCode && (panel.kind === "ready" || panel.kind === "filters" || panel.kind === "choose" || panel.kind === "empty")) {
+  // The words for this reason speak of a connection that stays, and here there is none.
+  const unverified = panel.others.includes("connect-unverified");
+  if (last?.result === "error" && last.reasonCode && (snapshot?.reasonCode !== last.reasonCode || unverified) && (panel.kind === "ready" || panel.kind === "filters" || panel.kind === "choose" || panel.kind === "empty")) {
     const text = reasonText(last.reasonCode, lang);
     return (
       <Alert tone="bad" title={text.title} actions={last.reasonCode === "GATEWAY_OTHER_ROUTE" ? <OpenProfile panel={panel} /> : undefined}>
-        {silent(last.reasonCode) ?? text.next}
+        {unverified ? t("noAddress") : (silent(last.reasonCode) ?? text.next)}
       </Alert>
     );
   }

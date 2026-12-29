@@ -22,6 +22,7 @@ const T = texts({
   "not-allowed": ["Το προφίλ δεν επιτρέπει αυτή την έξοδο.", "The profile does not allow this exit."],
   "takes-no-exit": ["Το προφίλ περνά από την πύλη του σπιτιού και δεν παίρνει έξοδο από εδώ. Για αυτή την έξοδο διάλεξε άλλο προφίλ.", "The profile goes through the home gateway and takes no exit from here. For this exit choose another profile."],
   "no-dns": ["Η έξοδος δεν δίνει DNS μέσα στη σήραγγα, όπως ζητά το προφίλ.", "The exit has no DNS inside the tunnel, which the profile asks for."],
+  "no-expected-ip": ["Το προφίλ ζητά έλεγχο της δημόσιας IP και για αυτή την έξοδο δεν την έχεις επιβεβαιώσει ακόμη. Συνδέσου μία φορά με άλλο προφίλ και επιβεβαίωσέ την στις Λεπτομέρειες.", "The profile asks for a check of the public IP, and you have not confirmed it for this exit yet. Connect once with another profile and confirm it under Details."],
   // Why the agent put an exit first.
   PREFERRED: ["Προτιμώμενη του προφίλ", "Preferred by the profile"],
   MEASURED: ["Η πιο γρήγορη στη μέτρηση", "Fastest when measured"],

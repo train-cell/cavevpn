@@ -1,7 +1,7 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
 import { asksStrict, strictLacks } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
-import { ACTIVE_STATES, allows, carryingExit, carryingGateway, defaultExit, exitInPlace, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
+import { ACTIVE_STATES, allows, carryingExit, carryingGateway, defaultExit, exitInPlace, mismatches, needsIp, runningOperation, usesTunnel, type Mismatch } from "./connection";
 import { gapOf, takesExit, viaGateway, type Gap } from "./route";
 import { waitsForPermission } from "./status";
 
@@ -58,7 +58,7 @@ export interface Panel {
 }
 
 export interface PanelInput {
-  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "gateway" | "capabilities" | "last">;
+  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "gateway" | "capabilities" | "service" | "last">;
   /** What the person picked, by ID. */
   profile: Profile | null;
   exitId: string | null;
@@ -66,6 +66,9 @@ export interface PanelInput {
   place?: { id: string; exitIds: readonly string[] } | null;
   now: number;
 }
+
+/** What the service calls the missing address of the one that says the public IP. */
+export const NO_VERIFIER = "exit-ip-verifier";
 
 const byId = <T, K extends keyof T>(items: readonly T[] | null, key: K, id: T[K] | null): T | null => (id === null ? null : (items?.find((item) => item[key] === id) ?? null));
 
@@ -121,7 +124,7 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
     operation: runningOperation(agent),
     mismatches: profile && chosen ? mismatches(chosen, profile, now) : [],
     // Before the service has said what it can do, it refuses by itself.
-    lacks: asksStrict(profile) ? (strictLacks(agent.capabilities.data) ?? []) : [],
+    lacks: [...(asksStrict(profile) ? (strictLacks(agent.capabilities.data) ?? []) : []), ...(needsIp(profile) && agent.service.data?.preferences.exitIpVerifierUrl === null ? [NO_VERIFIER] : [])],
     strict: asksStrict(snapshot ? byId(agent.profiles.data, "profileId", snapshot.requestedProfileId ?? snapshot.activeProfileId) : null),
     canPause: snapshot !== null && ACTIVE_STATES.includes(snapshot.state) && activeProfile?.failureMode === "manual" && activeProfile.preset !== "combined",
   };
@@ -181,7 +184,9 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
 
   const filtersOn = snapshot.state === "LOCAL_FILTERS";
   if (profile && !usesTunnel(profile)) return { ...base, kind: "filters", main: { action: filtersOn ? "disable-filters" : "enable-filters", enabled: true } };
-  const others: ActionId[] = filtersOn ? ["disable-filters"] : [];
+  // Only the service that says the address is silent. The exit itself may be right, and that is for the person to decide.
+  const silent = fits && needsIp(profile) && snapshot.operation?.result === "error" && snapshot.operation.reasonCode === "VERIFIER_UNREACHABLE";
+  const others: ActionId[] = [...(silent ? (["connect-unverified"] as const) : []), ...(filtersOn ? (["disable-filters"] as const) : [])];
   if (base.gateway) {
     const lead = chosen ? null : toGateway;
     return { ...base, kind: lead ? "gateway" : "ready", main: lead ?? { action: "connect", enabled: fits }, others };
@@ -191,9 +196,8 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
   if (exits.length === 0) {
     // Where filters cannot run there is no profile for them, and the button would lead nowhere.
     const canFilter = agent.profiles.data?.some((p) => !usesTunnel(p)) ?? false;
-    return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? others : canFilter ? ["enable-filters"] : [] };
+    return { ...base, kind: "empty", main: { action: "add-exit", enabled: true }, others: filtersOn ? ["disable-filters"] : canFilter ? ["enable-filters"] : [] };
   }
-  if (!profile || !chosen) return { ...base, kind: "choose", main: { action: "choose-exit", enabled: true }, others };
-  const unverified = profile.blockWithoutExitIp === true && chosen.exitIpStatus === "not-configured";
-  return { ...base, main: { action: unverified ? "connect-unverified" : "connect", enabled: fits }, others };
+  if (!profile || !chosen) return { ...base, kind: "choose", main: { action: "choose-exit", enabled: true }, others: filtersOn ? ["disable-filters"] : [] };
+  return { ...base, main: { action: "connect", enabled: fits }, others };
 }

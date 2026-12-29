@@ -9,7 +9,7 @@ import { factsOf } from "../../src/state/facts";
 import { panelOf, type Panel } from "../../src/state/panel";
 import { statusOf } from "../../src/state/status";
 import { carryingExit, defaultProfile, neverAnswered } from "../../src/state/connection";
-import { loaded, stateWith } from "./helpers";
+import { knownService, loaded, stateWith } from "./helpers";
 
 const profile = (id: string) => demoProfiles().find((p) => p.profileId === id)!;
 const panel = (snapshot: Snapshot | null, more: { profileId?: string; exitId?: string | null; exits?: Exit[]; link?: "connecting" | "unreachable" } = {}): Panel =>
@@ -95,7 +95,43 @@ describe("a guard that was removed", () => {
   });
 });
 
+describe("a profile that asks for a check of the public IP", () => {
+  const strict = { ...profile("prof-exit"), blockWithoutExitIp: true };
+  const at = (snapshot: Snapshot, more: Parameters<typeof stateWith>[1] = {}): Panel => panelOf({ agent: stateWith(snapshot, more), profile: strict, exitId: null, now: DEMO_START });
+  const unseen = loaded(demoExits().map((exit) => ({ ...exit, exitIpStatus: "not-configured" as const })));
+
+  it("needs an exit whose address is confirmed, and nobody can go on without that", () => {
+    const p = at(SCENES.OFF(), { exits: unseen });
+    expect([p.chosen?.exitId, p.mismatches, p.main, p.others]).toEqual(["exit-fra", ["no-expected-ip"], { action: "connect", enabled: false }, []]);
+    expect(at(SCENES.OFF()).main).toEqual({ action: "connect", enabled: true });
+  });
+  it("needs a service that says the address", () => {
+    const p = at(SCENES.OFF(), { service: loaded(knownService({ exitIpVerifierUrl: null })) });
+    expect([p.lacks, p.main.enabled]).toEqual([["exit-ip-verifier"], false]);
+    // Unknown is no reason to stop anybody. The real service refuses by itself.
+    expect(at(SCENES.OFF(), { service: { data: null, error: null, loading: true, at: null } }).main.enabled).toBe(true);
+  });
+  it("offers a connection without the check only after that service did not answer", () => {
+    const after = (reasonCode: string): Panel => at({ ...SCENES.OFF(), operation: { ...SCENES.silent().operation!, reasonCode } });
+    expect(after("VERIFIER_UNREACHABLE").others).toEqual(["connect-unverified"]);
+    expect(after("EXIT_MISMATCH").others).toEqual([]);
+  });
+  it("needs that service behind the gateway too, where only the gateway knows the exit", () => {
+    const behind: Profile = { ...profile("prof-home"), routingMode: "GATEWAY_EXIT", blockWithoutExitIp: true };
+    const through = (snapshot: Snapshot, exitIpVerifierUrl: string | null): Panel =>
+      panelOf({ agent: stateWith(snapshot, { service: loaded(knownService({ exitIpVerifierUrl })) }), profile: behind, exitId: null, now: DEMO_START });
+    expect([through(SCENES.OFF(), null).lacks, through(SCENES.OFF(), null).main.enabled]).toEqual([["exit-ip-verifier"], false]);
+    const p = through({ ...SCENES.OFF(), operation: { ...SCENES.silent().operation!, reasonCode: "VERIFIER_UNREACHABLE" } }, "https://ip.example.org/");
+    expect([p.main, p.others]).toEqual([{ action: "connect", enabled: true }, ["connect-unverified"]]);
+  });
+});
+
 describe("the connection panel", () => {
+  it("names the only exit there is, with what it lacks", () => {
+    const only = { ...demoExits()[0]!, exitId: "exit-new", providesDns: false, rank: null };
+    const p = panel(SCENES.OFF(), { exits: [only], profileId: "prof-movie" });
+    expect([p.kind, p.chosen?.exitId, p.mismatches, p.main.enabled]).toEqual(["ready", "exit-new", ["no-dns"], false]);
+  });
   it("offers to add an exit, and the filters apart from it, when there is no exit", () => {
     const p = panel(SCENES.OFF(), { exits: [] });
     expect([p.kind, p.main.action, p.others]).toEqual(["empty", "add-exit", ["enable-filters"]]);

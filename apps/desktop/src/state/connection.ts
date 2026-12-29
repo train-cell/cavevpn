@@ -3,9 +3,12 @@ import { isConfirmed, type AgentState } from "./agent";
 import { gapOf, takesExit, viaGateway } from "./route";
 
 /** Why an exit cannot be used with a profile. Each one has a text. */
-export type Mismatch = "disabled" | "expired" | "not-allowed" | "takes-no-exit" | "no-dns";
+export type Mismatch = "disabled" | "expired" | "not-allowed" | "takes-no-exit" | "no-dns" | "no-expected-ip";
 
 export const usesTunnel = (profile: Pick<Profile, "routingMode"> | null | undefined): boolean => Boolean(profile && profile.routingMode !== "LOCAL_FILTER");
+
+/** Nothing leaves before the public address was seen. That needs a service that says it, on every route. */
+export const needsIp = (profile: Pick<Profile, "preset" | "blockWithoutExitIp"> | null | undefined): boolean => profile?.blockWithoutExitIp === true || profile?.preset === "combined";
 
 /** Everything that stops this pair. The agent checks again before it connects. */
 export function mismatches(exit: Exit, profile: Profile, now: number): Mismatch[] {
@@ -15,15 +18,19 @@ export function mismatches(exit: Exit, profile: Profile, now: number): Mismatch[
   if (exit.validUntil && Date.parse(exit.validUntil) <= now) found.push("expired");
   if (profile.allowedExitIds.length > 0 && !profile.allowedExitIds.includes(exit.exitId)) found.push("not-allowed");
   if (profile.dnsPolicy === "tunnel" && !exit.providesDns) found.push("no-dns");
+  // Without an address to compare with, no answer could be right. The service refuses it also when the person would go on without the check.
+  if (needsIp(profile) && exit.exitIpStatus === "not-configured") found.push("no-expected-ip");
   return found;
 }
 
-/** The profile accepts the exit. One that is off or has run out for now stays the answer, and the panel says why it cannot be used. */
-export const allows = (exit: Exit, profile: Profile, now: number): boolean => mismatches(exit, profile, now).every((one) => one === "disabled" || one === "expired");
+const PASSING: readonly Mismatch[] = ["disabled", "expired", "no-expected-ip"];
+/** The profile accepts the exit. One that cannot be used only for now stays the answer, and the panel says why. */
+export const allows = (exit: Exit, profile: Profile, now: number): boolean => mismatches(exit, profile, now).every((one) => PASSING.includes(one));
 
 /**
  * The exit that one press should use when nothing was used or chosen yet:
- * the one of the profile, then the one the agent recommends, then the only one.
+ * the one of the profile, then the one the agent recommends, then the only one,
+ * also with what it lacks, because there is no other to choose.
  * Without any of these the person chooses. Nothing is guessed. A preferred exit
  * that cannot be used now is still the answer: the reason is said, and no exit
  * in another country takes its place.
@@ -33,7 +40,7 @@ export function defaultExit(exits: readonly Exit[], profile: Profile | null, now
   const preferred = exits.find((exit) => exit.exitId === profile.preferredExitId);
   if (preferred) return preferred;
   const usable = exits.filter((exit) => mismatches(exit, profile, now).length === 0);
-  return recommended(usable) ?? (usable.length === 1 ? usable[0]! : null);
+  return recommended(usable) ?? (usable.length === 1 ? usable[0]! : exits.length === 1 ? exits[0]! : null);
 }
 
 /** The same inside one place that the person chose: the best there, or the only one with what it lacks. */
