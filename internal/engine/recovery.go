@@ -59,8 +59,10 @@ func (e *Engine) recover() {
 	}
 	foreign, gone = foreign && err == nil, gone || err != nil
 	t, lost := e.targetOf(want)
-	if lost == "" && t.strict() {
-		want.Strict = true // less was only tried, and nobody confirmed it
+	if t.strict() {
+		// Less was only tried, and nobody confirmed it. That may have needed no exit,
+		// so none is on record, and the profile finds its own again.
+		want.Strict = true
 	}
 	if !want.Strict {
 		// A manual connection that may still run is not interrupted. After a pause

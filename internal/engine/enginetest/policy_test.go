@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -422,6 +423,46 @@ func TestLessProtectionThatIsInterrupted(t *testing.T) {
 						t.Errorf("after the start it says %s, applications reach %q, and the profile is %s", say(s), w.os.now(), a.mode("p1"))
 					}
 					w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+					w.refuse(nil)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+				})
+			})
+		}
+	}
+}
+
+// What is tried needs no exit, so the record of the wish names none. The profile
+// is strict again after the start, and it finds its exit by itself.
+func TestTrialWithoutAnExitThatIsInterrupted(t *testing.T) {
+	for name, tried := range map[string]set{
+		"filters alone":    {"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter", "failureMode": "manual"},
+		"the home gateway": {"routingMode": "HOME_GATEWAY", "dnsPolicy": "gateway", "gatewayId": "g1", "failureMode": "manual", "allowedExitIds": []string{}, "preferredExitId": nil},
+	} {
+		for how, again := range map[string]func(w *world){
+			"the service is restarted": func(w *world) { w.restart() },
+			"the service was killed":   func(w *world) { w.crash() },
+			"the computer is started":  func(w *world) { w.reboot() },
+		} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				in(t, func(w *world) {
+					w.gateway()
+					a := w.app(ann)
+					x := a.addExit("Athens", athens)
+					a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+					a.addProfile("p1", set{"failureMode": "strict", "allowedExitIds": []string{x}, "preferredExitId": x})
+					a.wantOp(a.connect("p1"), "ok", "")
+					change := maps.Clone(tried)
+					change["revision"] = 1
+					pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", change)})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					w.refuse(noWay, "Prepare")
+					time.Sleep(10 * time.Second)
+					again(w)
+					a = w.app(ann)
+					time.Sleep(20 * time.Second)
+					if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" || a.mode("p1") != "strict" {
+						t.Errorf("after the start it says %s, applications reach %q, and the profile is %s", say(s), w.os.now(), a.mode("p1"))
+					}
 					w.refuse(nil)
 					a.within(3*time.Minute, "EXIT_ACTIVE")
 				})
