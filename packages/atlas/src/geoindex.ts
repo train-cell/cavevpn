@@ -1,4 +1,4 @@
-import { KeyIndex, type City, type Country, type Lang, type MatchClass, type Place, type PlaceTable } from "./catalog";
+import { KeyIndex, MATCH, type City, type Country, type Lang, type MatchClass, type Place, type PlaceTable } from "./catalog";
 import type { LonLat } from "./geo";
 import { normalizeName } from "./normalize";
 
@@ -14,7 +14,7 @@ export type SearchHit =
   | { readonly kind: "country"; readonly id: string; readonly match: MatchClass; readonly place: Country }
   | { readonly kind: "city"; readonly id: string; readonly match: MatchClass; readonly place: City };
 
-const KIND_ORDER = { exit: 0, country: 1, city: 2 } as const;
+const KIND_ORDER = { exit: 0, country: 1, city: 2, exitOfPlace: 3 } as const;
 
 /**
  * Places and the exits of this installation, kept apart: an exit points to a
@@ -123,7 +123,8 @@ export class GeoIndex {
 
   /**
    * Order: exact name, start of the name, start of another spelling, start of a
-   * later word, inside a word. Equal matches put exits first, then countries,
+   * later word, inside a word. The exact name of a place gives the place and then
+   * its exits. Other equal matches put exits first, then countries,
    * then larger cities, then the alphabet of the language, then the ID. The
    * same query therefore always gives the same order.
    */
@@ -134,7 +135,10 @@ export class GeoIndex {
     if (this.exits.length) {
       this.keysOfExits().scan(query, (line, match) => {
         const exit = this.exits[line]!;
-        found.push({ score: match * 100, hit: { kind: "exit", id: exit.exitId, match }, name: exit.label });
+        // "Japan" is the exact name of the country and not of an exit in it, so
+        // the country comes first and its exits right after it.
+        const throughPlace = match === MATCH.exact && normalizeName(exit.label) !== query;
+        found.push({ score: match * 100 + (throughPlace ? KIND_ORDER.exitOfPlace * 20 : 0), hit: { kind: "exit", id: exit.exitId, match }, name: exit.label });
       });
     }
     this.countryTable.keys.scan(query, (line, match) => {
