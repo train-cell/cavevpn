@@ -189,6 +189,10 @@ export function createAgent(bridge: Bridge): Agent {
       case "profiles.changed":
         void load("profiles", "exits");
         break;
+      case "networks.changed":
+        // Rules belong to a network, so other ones may be in force now.
+        void load("service", ...(["networks"] as const).filter((name) => wanted.has(name)));
+        break;
       case "filters.changed":
         void load("filters", ...(["exceptions", "personalRules"] as const).filter((name) => wanted.has(name)));
         break;
