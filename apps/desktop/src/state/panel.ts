@@ -1,7 +1,7 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
 import { asksStrict, cannotPause, strictLacks } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
-import { ACTIVE_STATES, allows, carryingExit, carryingGateway, defaultExit, exitInPlace, mismatches, needsIp, runningOperation, usesTunnel, type Mismatch } from "./connection";
+import { ACTIVE_STATES, allows, carryingExit, carryingGateway, defaultExit, exitInPlace, isBroken, mismatches, needsIp, runningOperation, usesTunnel, type Mismatch } from "./connection";
 import { gapOf, takesExit, viaGateway, type Gap } from "./route";
 import { waitsForPermission } from "./status";
 
@@ -126,7 +126,7 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
     // Before the service has said what it can do, it refuses by itself.
     lacks: [...(asksStrict(profile) ? (strictLacks(agent.capabilities.data) ?? []) : []), ...(needsIp(profile) && agent.service.data?.preferences.exitIpVerifierUrl === null ? [NO_VERIFIER] : [])],
     strict: asksStrict(snapshot ? byId(agent.profiles.data, "profileId", snapshot.requestedProfileId ?? snapshot.activeProfileId) : null),
-    canPause: snapshot !== null && ACTIVE_STATES.includes(snapshot.state) && activeProfile !== null && !cannotPause(activeProfile),
+    canPause: snapshot !== null && ACTIVE_STATES.includes(snapshot.state) && !isBroken(snapshot) && activeProfile !== null && !cannotPause(activeProfile),
   };
 
   const fits = base.mismatches.length === 0 && base.lacks.length === 0 && gap === null;

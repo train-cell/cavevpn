@@ -108,6 +108,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Pause is offered only while there is a connection to pause. On a computer that cannot hold applications back it was also there while the service looked for a silent exit, and it was refused every time.
 - The app connects through a home gateway. It treated the gateway as an exit, which the service does not have, so no profile through a gateway could be used from the window. Now it uses the gateway that this computer joined, sends no exit, and makes the profile for it on the page of the devices. Without a gateway, or while it waits for approval, the app says so and leads there.
 - A profile that asks for a check of the public IP says before connecting what is missing: the address service, or an address you confirmed for this exit. Before, the app offered to connect without the check, and the service always refused. It offers that now only after the address service did not answer.
 - The panel of the gateway no longer speaks of a package to download. There is none yet, and it says how to get the new one.

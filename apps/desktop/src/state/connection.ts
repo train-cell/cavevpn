@@ -104,6 +104,17 @@ export function carryingGateway(state: Pick<AgentState, "link" | "snapshot" | "p
   const active = state.profiles.data?.find((p) => p.profileId === state.snapshot!.activeProfileId);
   return viaGateway(active) ? (active?.gatewayId ?? null) : null;
 }
+
+/**
+ * A check that failed and that the connection cannot do without. The service
+ * works on it by itself then, and until that is over it refuses a pause.
+ */
+export function isBroken(snapshot: Snapshot): boolean {
+  const failed = (check: Snapshot["evidence"][number]["check"]): boolean => snapshot.evidence.some((e) => e.check === check && e.status === "fail");
+  const { egressV4, egressV6 } = snapshot.checks;
+  return failed("tunnel") || failed("route") || failed("dns") || ((egressV4 === "fail" || egressV6 === "fail") && egressV4 !== "pass" && egressV6 !== "pass");
+}
+
 export const MOVING_STATES: readonly Snapshot["state"][] = ["CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING"];
 
 /** Local proof that has run out and that the agent has not renewed. */

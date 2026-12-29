@@ -307,6 +307,14 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
   });
 }
 
+test("a pause is offered only while there is something to pause", async ({ cave }) => {
+  await cave.open({ scene: "gone", lang: "en" });
+  await expect(cave.main).toHaveText("Disconnect");
+  await expect(cave.panel.getByRole("button", { name: "Pause" })).toHaveCount(0);
+  await cave.open({ scene: "DEGRADED", lang: "en" });
+  await expect(cave.panel.getByRole("button", { name: "Pause" })).toBeVisible();
+});
+
 test("going on without the check of the IP is offered only after the address service was silent", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "en" });
   await cave.panel.getByRole("button", { name: /Profile/ }).click();

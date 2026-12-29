@@ -1,7 +1,7 @@
 import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
-import { ACTIVE_STATES, mismatches, needsIp } from "../state/connection";
+import { ACTIVE_STATES, MOVING_STATES, isBroken, mismatches, needsIp } from "../state/connection";
 import { gapOf, takesExit, viaGateway } from "../state/route";
 import { rulesOf } from "./advice";
 import { contradiction, exitProblem, protects } from "./rules";
@@ -751,6 +751,7 @@ export class DemoAgent implements Bridge {
     "connection.disconnect": () => this.rest(this.operation("disconnect", "DISCONNECTING")),
     "connection.pause": ({ minutes }) => {
       if (!this.snapshot.activeProfileId) throw refusal("CONFLICT", { reason: "NOT_CONNECTED" });
+      if ([...MOVING_STATES, "BLOCKED"].includes(this.snapshot.state) || isBroken(this.snapshot)) throw new AgentError(apiError("BUSY"));
       const profile = this.profiles.find((p) => p.profileId === this.snapshot.activeProfileId);
       if (profile && cannotPause(profile)) throw refusal("CONFLICT", { reason: "STRICT_CANNOT_PAUSE" });
       this.stop();

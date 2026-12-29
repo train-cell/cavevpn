@@ -95,6 +95,15 @@ describe("a guard that was removed", () => {
   });
 });
 
+describe("a connection that is not whole", () => {
+  it("cannot be paused while the service looks for the exit, also when its profile still counts as active", () => {
+    const p = panel(SCENES.gone());
+    expect([p.kind, p.main.action, p.activeProfile?.profileId, p.canPause]).toEqual(["active", "disconnect", "prof-exit", false]);
+    // Limited in another way it still carries the traffic, and the service lets it pause.
+    expect(panel(SCENES.DEGRADED()).canPause).toBe(true);
+  });
+});
+
 describe("a profile that asks for a check of the public IP", () => {
   const strict = { ...profile("prof-exit"), blockWithoutExitIp: true };
   const at = (snapshot: Snapshot, more: Parameters<typeof stateWith>[1] = {}): Panel => panelOf({ agent: stateWith(snapshot, more), profile: strict, exitId: null, now: DEMO_START });
