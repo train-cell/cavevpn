@@ -246,7 +246,17 @@ func (e *Engine) recover(ctx context.Context) error {
 
 // build makes the whole machine match the running policy, starting from
 // nothing or from any half finished state. Devices pass nothing until the end.
+// Their open connections survive that, because it is over in a moment. When it
+// fails, the paths are closed like any other.
 func (e *Engine) build(ctx context.Context) error {
+	err := e.buildAll(ctx)
+	if err != nil && ctx.Err() == nil { // one that ends early goes on with the next start
+		e.shutAll(ctx)
+	}
+	return err
+}
+
+func (e *Engine) buildAll(ctx context.Context) error {
 	e.setHealthy(false)
 	m, err := e.sys.Machine()
 	if err != nil {
@@ -260,7 +270,7 @@ func (e *Engine) build(ctx context.Context) error {
 	}
 	e.mu.Unlock()
 
-	v := e.view()
+	v := e.view().Pause()
 	for _, step := range []struct {
 		name string
 		run  func(context.Context, netstate.View) error
