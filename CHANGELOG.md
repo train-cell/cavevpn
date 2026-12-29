@@ -96,6 +96,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- macOS and Linux: the map is sharp again as soon as the window goes to a screen with another density. It stayed blurred, or drew more than needed, until something on it changed.
 - A block because the exit does not answer says that it ends by itself when the exit answers.
 - Turning movement off, in the app or in the system, also ends a flight of the map that is under way. It went on to its end before.
 - A word of a newer service that this app has no text for no longer empties the window. A plain sentence stands in its place.
