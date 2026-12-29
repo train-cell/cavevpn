@@ -36,6 +36,7 @@ type speedTests struct {
 	// under mu of the engine
 	owner   string
 	running *contracts.SpeedProgress
+	unasked bool                     // it was stopped before it began
 	results map[string][]speedResult // by account, newest first
 	loaded  bool
 
@@ -95,7 +96,7 @@ func (e *Engine) speedRun(c *call) (*change, *agentapi.Error) {
 	e.jobs.generation++
 	op := contracts.Operation{OperationID: randomID("op"), Type: "speed-test", Stage: "PREFLIGHT", Generation: int64(e.jobs.generation), StartedAt: stamp(e.now()), Result: "pending"}
 	uid, id, s := c.who.UID, op.OperationID, speed.Server{Kind: server.Kind, URL: server.URL}
-	end := func() { e.speed.running, e.speed.owner = nil, "" }
+	end := func() { e.speed.running, e.speed.owner, e.speed.unasked = nil, "", false }
 	// Taken here, so that a second request finds it running.
 	e.speed.running, e.speed.owner = &contracts.SpeedProgress{OperationID: id, Phase: speed.Latency}, uid
 	return &change{op: &op, private: true,
@@ -103,6 +104,9 @@ func (e *Engine) speedRun(c *call) (*change, *agentapi.Error) {
 		after: func() {
 			e.background(id, func(ctx context.Context) string {
 				e.mu.Lock()
+				if e.speed.unasked {
+					e.jobs.background[id]()
+				}
 				e.tellSpeed(uid, e.speed.running, nil)
 				e.mu.Unlock()
 				r, reason := e.measureSpeed(ctx, uid, id, s, w)
@@ -246,6 +250,9 @@ func (e *Engine) stopSpeed(uid string) {
 	if e.speed.running == nil || e.speed.owner != uid {
 		return
 	}
+	// The request to begin may still be on its way to the disk. Whoever begins
+	// the test then finds this.
+	e.speed.unasked = true
 	if stop := e.jobs.background[e.speed.running.OperationID]; stop != nil {
 		stop()
 	}

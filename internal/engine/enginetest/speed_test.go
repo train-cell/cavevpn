@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -348,6 +349,33 @@ func TestSpeedIsStopped(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The window can ask to stop before it knows that the test began. Whatever comes
+// first, a stop that was answered with "ok" stops it, and no server is asked.
+func TestSpeedIsStoppedWhileItBegins(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		w.fast(false)
+		a.ask("preferences.patch", set{"speedServer": libre})
+		for i := range 40 {
+			var o map[string]any
+			begun := make(chan struct{})
+			go func() { defer close(begun); o = a.ask("speed.run", set{}) }()
+			for a.speeds().Running == nil {
+				runtime.Gosched()
+			}
+			a.ask("speed.cancel", set{})
+			<-begun
+			if end := a.op(o); end.Result != "cancelled" {
+				t.Fatalf("number %d ended with %q", i, end.Result)
+			}
+		}
+		if r := a.speeds(); r.Running != nil || len(r.Results) != 0 {
+			t.Errorf("%+v", r)
+		}
+		a.wantOp(a.op(a.ask("speed.run", set{})), "ok", "") // and the next one runs
+	})
 }
 
 // A result names a server and a network, so only the account that measured
