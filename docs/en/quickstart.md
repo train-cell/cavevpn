@@ -79,6 +79,7 @@ A printer or another device at home stays reachable if you add a rule for it in 
 If the app does not open, or the Internet stays cut, these work without the app, without the service and without the Internet:
 
 ```bash
+cavevpn status          # what the service does now, without administrator rights
 sudo cavevpn doctor     # what is in place
 sudo cavevpn recover    # asks, then gives the network back
 ```

@@ -19,6 +19,11 @@ var words = map[string][2]string{
 	"state BLOCKED":       {"Η κίνηση είναι σταματημένη για προστασία.", "Traffic is stopped for protection."},
 	"state ERROR":         {"Κάτι πήγε στραβά.", "Something went wrong."},
 
+	"not confirmed": {"Δεν μπορώ να επιβεβαιώσω την τρέχουσα προστασία.", "I cannot confirm the current protection."},
+	"exit active":   {"Έξοδος: %s", "Exit: %s"},
+	"exit wanted":   {"Έξοδος που ζητήθηκε: %s", "Requested exit: %s"},
+	"operation":     {"Ενέργεια: %s · %s · %s (%s)", "Operation: %s · %s · %s (%s)"},
+
 	"stopped":       {"Το Cave VPN σταματά την κίνηση που δεν περνά από το VPN.", "Cave VPN stops traffic that does not go through the VPN."},
 	"not stopped":   {"Το Cave VPN δεν σταματά καμία κίνηση.", "Cave VPN does not stop any traffic."},
 	"there":         {"Το Cave VPN έχει βάλει σε αυτόν τον υπολογιστή:", "Cave VPN put this on the computer:"},

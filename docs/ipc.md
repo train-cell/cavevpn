@@ -64,6 +64,7 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 | Linux, macOS | `sudo cavevpn doctor` | `sudo cavevpn recover` |
 | Windows, in a terminal with administrator rights | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" recover` |
 
+- `cavevpn status` needs no administrator. It says what the service does right now, in the words of the app, with the exit, the operation and the reason. It ends with 0 when the service answered, 1 when it did not, and 3 when this person may not use it. `--json` prints the [snapshot](../packages/contracts/v1/snapshot.schema.json), or nothing without an answer.
 - `doctor` only reads. It ends with 0 when nothing is wrong, 1 when something needs attention, 2 for a wrong command line and 3 when it may not look. `--json` prints the [recovery report](../packages/contracts/v1/recovery-report.schema.json).
 - `recover` lists what it will undo, warns that traffic then leaves without the VPN, and asks. `--yes` skips the question. It may run again without harm.
 - `--lang el` and `--lang en` choose the language. Otherwise it follows the system.
