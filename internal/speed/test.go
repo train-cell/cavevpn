@@ -89,7 +89,11 @@ func (t *test) client(lines *lines) *http.Client {
 			// Asked with the very address that is used next, before anything is sent.
 			// A name could mean another one a moment later.
 			d.ControlContext = func(_ context.Context, _, addr string, _ syscall.RawConn) error {
-				if at, err := netip.ParseAddrPort(addr); err != nil || near(at.Addr(), ownNetworks()) {
+				at, err := netip.ParseAddrPort(addr)
+				switch {
+				case err != nil || at.Addr().Unmap().IsUnspecified(): // what a filter says about a blocked name
+					return ErrServer
+				case near(at.Addr(), ownNetworks()):
 					return ErrNear
 				}
 				return nil
@@ -242,7 +246,7 @@ func (t *test) quiet(ctx context.Context) ([]time.Duration, error) {
 // never used on the Internet, or one that a network card is part of.
 func near(a netip.Addr, own []netip.Prefix) bool {
 	a = a.Unmap().WithZone("")
-	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || slices.ContainsFunc(own, func(p netip.Prefix) bool { return p.Contains(a) })
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || slices.ContainsFunc(own, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 func ownNetworks() []netip.Prefix {

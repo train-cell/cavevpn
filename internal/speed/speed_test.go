@@ -562,9 +562,11 @@ func TestNearServersAreNotAsked(t *testing.T) {
 	h.StartTLS()
 	defer h.Close()
 	_, port, _ := net.SplitHostPort(h.Listener.Addr().String())
-	for _, host := range []string{"127.0.0.1", "localhost"} {
+	// The last one is what a filter answers for a name that it blocks. A system
+	// takes it for this computer, and that would be wrong too.
+	for host, want := range map[string]error{"127.0.0.1": ErrNear, "localhost": ErrNear, "0.0.0.0": ErrServer} {
 		s := Server{Kind: LibreSpeed, URL: "https://" + net.JoinHostPort(host, port) + "/", Far: true}
-		if n, err := (Client{}).Run(t.Context(), s, func(Progress) {}); !errors.Is(err, ErrNear) || n.Down != nil {
+		if n, err := (Client{}).Run(t.Context(), s, func(Progress) {}); !errors.Is(err, want) || n.Down != nil {
 			t.Errorf("%s: %v %+v", host, err, n)
 		}
 	}
@@ -581,7 +583,7 @@ func TestNear(t *testing.T) {
 	own := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("2001:db8:1:2::/64")}
 	for addr, want := range map[string]bool{
 		"192.168.1.5": true, "10.0.0.1": true, "172.16.0.1": true, "::ffff:192.168.1.5": true, "127.0.0.1": true, "::1": true,
-		"169.254.1.1": true, "fe80::1%eth0": true, "fd00::1": true, "0.0.0.0": true, "203.0.113.9": true, "2001:db8:1:2::9": true, "2001:db8:1:2::9%eth0": true,
+		"169.254.1.1": true, "fe80::1%eth0": true, "fd00::1": true, "0.0.0.0": false, "203.0.113.9": true, "2001:db8:1:2::9": true, "2001:db8:1:2::9%eth0": true,
 		"198.51.100.10": false, "2001:db8:1:3::9": false, "172.32.0.1": false, "100.64.0.1": false,
 	} {
 		if got := near(netip.MustParseAddr(addr), own); got != want {
