@@ -28,7 +28,6 @@ import (
 	syswin "golang.org/x/sys/windows"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
-	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/platform/windows"
 )
 
@@ -49,20 +48,8 @@ func main() {
 		stop(2, "usage: cavevpn-setup install | uninstall")
 	}
 	if err != nil {
-		code := "INTERNAL"
-		var ae *agentapi.Error
-		switch {
-		case errors.As(err, &ae):
-			code = ae.Code
-		case errors.Is(err, local.ErrForeign):
-			code = "CONFLICT"
-		case errors.Is(err, windows.ErrUnprotected):
-			dir, _ := windows.ProgramDir()
-			stop(1, "CONFLICT: somebody who is no administrator can change the folder "+dir+
-				" or one above it.\nThe service has every right on this computer, so it is not installed there. "+
-				"Correct the permissions of the folder and try again.")
-		}
-		stop(1, code+": the command "+os.Args[1]+" did not finish")
+		dir, _ := windows.ProgramDir()
+		stop(1, failure(os.Args[1], dir, err))
 	}
 	fmt.Println("done")
 }

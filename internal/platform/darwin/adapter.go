@@ -120,6 +120,7 @@ type Adapter struct {
 
 	stateMu  sync.Mutex
 	plan     *platform.Plan
+	old      []netip.AddrPort  // exits before this one that the guard still lets the tunnel reach
 	drops    map[string]uint64 // counted before the last reload of the rules
 	noted    string            // the digest of the rules this run has loaded
 	expiry   *time.Timer
@@ -345,7 +346,7 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 	defer a.mu.Unlock()
 	var old []netip.AddrPort
 	if w := a.running(); w != nil && p.Tunnel != nil {
-		if s, err := w.stats(); err == nil && s.endpoint.IsValid() && s.endpoint != p.Tunnel.Endpoint {
+		if s, err := w.stats(); err == nil && s.endpoint != p.Tunnel.Endpoint && a.lets(s.endpoint) {
 			old = append(old, s.endpoint) // the old tunnel works until the new one takes over
 		}
 	}
@@ -356,6 +357,16 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 		return fail(w.dropStaged())
 	}
 	return nil
+}
+
+// lets reports whether the guard that this process has set lets the tunnel go to
+// an exit. The link alone does not tell whose exit is on it: another program can
+// have put its own there, and the guard must not open for that one. After a start
+// nothing is known yet, and then the answer is no.
+func (a *Adapter) lets(exit netip.AddrPort) bool {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	return a.plan != nil && a.plan.Tunnel != nil && a.plan.Tunnel.Endpoint == exit || slices.Contains(a.old, exit)
 }
 
 func (a *Adapter) accounts() map[policy.Account]uint32 {
@@ -413,7 +424,7 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 	}
 	res.Written = rulesDigest(listing)
 	a.setNote(res.Written)
-	a.remember(&p, now)
+	a.remember(&p, old, now)
 	return rec.Observed(res)
 }
 
@@ -488,7 +499,7 @@ var errForeignRules = errors.New("another program put rules into our anchor")
 // clearGuard empties our anchor. Rules of another program stay in it and are
 // reported.
 func (a *Adapter) clearGuard(ctx context.Context) error {
-	a.remember(nil, time.Now())
+	a.remember(nil, nil, time.Now())
 	a.stateMu.Lock()
 	a.noted = ""
 	a.stateMu.Unlock()
@@ -518,15 +529,15 @@ func (a *Adapter) clearGuard(ctx context.Context) error {
 
 // remember keeps what is needed to repair the guard and closes exceptions in
 // time. PF has no clock of its own.
-func (a *Adapter) remember(p *platform.Plan, now time.Time) {
+func (a *Adapter) remember(p *platform.Plan, old []netip.AddrPort, now time.Time) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	if a.expiry != nil {
 		a.expiry.Stop()
 		a.expiry = nil
 	}
+	a.plan, a.old = nil, old
 	if p == nil {
-		a.plan = nil
 		return
 	}
 	c := *p

@@ -10,6 +10,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// An update changes the entry of the service. Zero is no type, and Windows then
+// refuses the whole change. tools/real-systems/windows.py does it for real.
+func TestAnUpdateNamesTheType(t *testing.T) {
+	if got := entry().ServiceType; got != windows.SERVICE_WIN32_OWN_PROCESS {
+		t.Errorf("type %#x", got)
+	}
+}
+
 // A program without rights can take the agent's name while the agent is not
 // running. "cavevpn status" must not repeat what such a program says.
 func TestDialBelievesOnlyTheService(t *testing.T) {

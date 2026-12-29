@@ -1803,6 +1803,93 @@ def from_one_exit_to_the_other(line):
     return f"{r['Leaks']} of {r['Frames']} frames went anywhere but to the two exits ({r['Carried']}), and afterwards {after['Leaks']} of {after['Frames']} anywhere but to Exit {to}"
 
 
+def somebody_changes_the_tunnel(line):
+    """Another program puts an exit of its own in the place of the chosen one, with a key that is known there. Programs send all the time.
+
+    The guard stops everything to that exit. An attempt that brings the chosen one back must not open the guard for it either.
+    """
+    o = ask("run", "connection.connect", {"profileId": "strict", "exitId": exit_id(1)})
+    check(o["result"] == "ok", f"connecting ended with {o}")
+    ask("until", "EXIT_ACTIVE")
+    chosen = sh(PC, "wg show cavevpn0 peers").stdout.strip()
+    known = sh(PC, "umask 077; wg genkey | tee /run/other.key | wg pubkey").stdout.strip()
+    other = sh(EXITS[2], "cat /tmp/pub").stdout.strip()
+    sh(EXITS[2], f"wg set wg0 peer {known} allowed-ips 10.81.202.9/32")
+    line.reset(1)
+    over = threading.Event()
+
+    def busy():
+        while not over.is_set():
+            traffic(2)
+
+    def foreign():
+        r = line.report()
+        return sum(n for places in (r["Refused"], r["Carried"]) for place, n in places.items() if "203.0.113.2" in place)
+
+    programs = threading.Thread(target=busy)
+    programs.start()
+    try:
+        began = time.monotonic()
+        sh(PC, f"wg set cavevpn0 private-key /run/other.key peer {chosen} remove peer {other} endpoint 203.0.113.2:51820 allowed-ips 0.0.0.0/0,::/0")
+        before = 0
+        while says() == "EXIT_ACTIVE":
+            before = foreign()
+            check(time.monotonic() - began < 240, "nobody noticed")
+        noticed = time.monotonic() - began
+        until("the chosen exit", lambda: sh(PC, "wg show cavevpn0 peers").stdout.split() == [chosen] and says() == "EXIT_ACTIVE", 120)
+        took, during = time.monotonic() - began, foreign() - before
+        time.sleep(3)
+        after = foreign() - before - during
+    finally:
+        over.set()
+        programs.join()
+        sh(EXITS[2], f"wg set wg0 peer {known} remove")
+        sh(PC, "rm -f /run/other.key")
+    r = line.report()
+    check((before, during, after) == (0, 0, 0), f"to the other exit went {before} frames before the attempt, {during} during it and {after} after it: {line.told(r)}")
+    line.no_leak()
+    check(r["Transport"] > 0 and seen_as() == "203.0.113.1", f"seen as {seen_as()}: {line.told(r)}")
+    disconnect()
+    return f"the attempt began after {noticed:.0f} s, the chosen exit was back after {took:.0f} s, and before, during and after it 0 of {r['Frames']} frames went to the other one"
+
+
+def the_service_dies_during_a_change(line):
+    """The service is killed at different moments of a change of the exit, while programs send. The next one knows nothing about the exit before."""
+    connect("strict")
+    line.reset(1, 2)
+    found = []
+    for wait in (0.02, 0.05, 0.08, 0.11, 0.14, 0.17, 0.2, 0.3):
+        was = next(n for n in EXITS if endpoint(ask("core.snapshot")["activeExitId"]) == f"203.0.113.{n}:51820")
+        busy = threading.Thread(target=traffic, args=(4,))
+        busy.start()
+        time.sleep(0.5)
+
+        def change():
+            with contextlib.suppress(Failed):  # it loses its connection with the service
+                ask("run", "connection.switch", {"exitId": exit_id(3 - was)})
+
+        old = pid()
+        change = threading.Thread(target=change)
+        change.start()
+        time.sleep(wait)
+        sh(PC, f"kill -9 {old}")
+        open_for = {n for n in EXITS if f"203.0.113.{n}" in sh(PC, "nft list table inet cavevpn").stdout}
+        on_link = {n for n in EXITS if f"203.0.113.{n}:" in sh(PC, "wg show cavevpn0 endpoints").stdout}
+        found.append("both open" if len(open_for) == 2 else "changed" if on_link == {3 - was} else "not begun")
+        change.join()
+        until("the next agent", lambda: started_again(old), 20)
+        ask("until", "EXIT_ACTIVE")
+        busy.join()
+        now = endpoint(ask("core.snapshot")["activeExitId"]).split(":")[0]
+        check(seen_as() == now, f"killed after {wait} s: seen as {seen_as()}, and it says {now}")
+        sh(PC, "systemctl reset-failed cavevpn-agent")  # or systemd waits longer after every kill
+    r = line.report()
+    check(r["Leaks"] == 0, line.told(r))
+    check(found.count("both open") > 0, f"it was never killed in the middle, so this proves nothing: {found}")
+    disconnect()
+    return f"killed {len(found)} times ({', '.join(f'{found.count(x)} {x}' for x in sorted(set(found)))}), connected again each time, 0 of {r['Frames']} frames went anywhere but to the two exits"
+
+
 def the_administrator_sets_a_limit(line):
     """A profile of the administrator: everybody may use it, nobody can change it or go below it."""
     agent = "/usr/libexec/cavevpn/cavevpn-agent"
@@ -1846,7 +1933,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():

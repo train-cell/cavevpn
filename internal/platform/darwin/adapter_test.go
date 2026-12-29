@@ -452,6 +452,51 @@ func TestForeignRulesStay(t *testing.T) {
 	}
 }
 
+// While the exit changes, the guard keeps the way to the old one. What is on the
+// link does not say whose it is, so only an exit that the guard was open for counts.
+func TestGuardOpensForNoForeignExit(t *testing.T) {
+	own, next, foreign := "203.0.113.7", "203.0.113.8", "203.0.113.99"
+	to := func(ip string) platform.Plan {
+		p := testPlan()
+		p.Tunnel.Endpoint = netip.AddrPortFrom(addr(ip), 51820)
+		return p
+	}
+	for name, c := range map[string]struct {
+		on    string // the exit on the link
+		fresh bool   // the service has just started and knows nothing
+		to    string
+		open  bool
+	}{
+		"own exit, another one is chosen":          {own, false, next, true},
+		"foreign exit, another one is chosen":      {foreign, false, next, false},
+		"foreign exit, the same one again":         {foreign, false, own, false},
+		"own exit after a start, another one":      {own, true, next, false},
+		"foreign exit after a start, the same one": {foreign, true, own, false},
+	} {
+		m := newMac()
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		connect(t, a, to(own), journal{})
+		if c.fresh {
+			a = newAdapter(Options{StateDir: t.TempDir()}, m)
+			a.tunnel = m.link
+		}
+		m.link.endpoint = netip.AddrPortFrom(addr(c.on), 51820)
+		if err := a.Guard(context.Background(), to(c.to), nil); err != nil {
+			t.Fatal(err)
+		}
+		open := func(ip string) bool { return strings.Contains(m.anchor, ip) }
+		if open(c.on) != c.open || !open(c.to) {
+			t.Errorf("%s: open for the exit on the link %v, for the chosen one %v", name, open(c.on), open(c.to))
+		}
+		if err := a.Activate(context.Background(), to(c.to), nil); err != nil {
+			t.Fatal(err)
+		}
+		if open(c.on) || !open(c.to) {
+			t.Errorf("%s, afterwards: open for the exit before %v, for the chosen one %v", name, open(c.on), open(c.to))
+		}
+	}
+}
+
 func TestSwitchAndHold(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)

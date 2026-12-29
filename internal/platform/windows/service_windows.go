@@ -155,12 +155,7 @@ func Install(program string) error {
 		return err
 	}
 	defer m.Disconnect()
-	cfg := mgr.Config{
-		DisplayName: "Cave VPN", Description: "Creates the VPN tunnel and keeps traffic inside it.",
-		StartType: mgr.StartAutomatic, ErrorControl: mgr.ErrorNormal, SidType: windows.SERVICE_SID_TYPE_UNRESTRICTED,
-		// The filtering service has to run first.
-		Dependencies: []string{"BFE", "Nsi"},
-	}
+	cfg := entry()
 	s, err := m.OpenService(ServiceName)
 	if err == nil {
 		cfg.BinaryPathName = windows.EscapeArg(program)
@@ -190,6 +185,18 @@ func Install(program string) error {
 	}
 	return windows.SetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		nil, nil, acl, nil)
+}
+
+// entry is what Windows notes about the service. The type is the default for a
+// new one, but Windows refuses to change an entry when it is left out.
+func entry() mgr.Config {
+	return mgr.Config{
+		ServiceType: windows.SERVICE_WIN32_OWN_PROCESS,
+		DisplayName: "Cave VPN", Description: "Creates the VPN tunnel and keeps traffic inside it.",
+		StartType: mgr.StartAutomatic, ErrorControl: mgr.ErrorNormal, SidType: windows.SERVICE_SID_TYPE_UNRESTRICTED,
+		// The filtering service has to run first.
+		Dependencies: []string{"BFE", "Nsi"},
+	}
 }
 
 // Start starts the service and waits until it runs.

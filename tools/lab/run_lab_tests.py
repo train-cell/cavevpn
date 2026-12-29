@@ -862,14 +862,17 @@ def hold_needs_the_account(pc, line):
 
 
 def switch_exit(pc, line):
-    """Change the exit under running traffic."""
+    """Change the exit under running traffic. The driver is a new process, which
+    knows nothing about the exit before, so it first sets the guard that the
+    running service has."""
     pc.connect(pc.plan(1))
+    pc.put(pc.plan(1), "before.json")
     pc.put(pc.plan(2))
     line.reset(E1, E2)
     f = subprocess.Popen(["docker", "exec", pc.box, CV, "flow", "-for", "3s"], stdout=subprocess.PIPE, text=True)
     time.sleep(1)
     t = subprocess.Popen(["docker", "exec", pc.box, CV, "traffic", "-for", "2s", "-quiet"])
-    res = pc.drive("connect")
+    res = pc.drive("connect", "-after", "/etc/cvlab/before.json")
     all_pass(res)
     out = json.loads(f.communicate(timeout=20)[0])
     t.wait(20)

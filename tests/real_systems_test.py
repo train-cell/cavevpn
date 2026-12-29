@@ -130,6 +130,15 @@ class WhatWasSent(unittest.TestCase):
             self.assertEqual(got[0], kind, got)
             self.assertIsNone(common.classify(frame(f, OTHER), MAC), "a packet that arrived was counted")
 
+    def test_what_windows_says_it_dropped(self):
+        names = windows.filter_names(STATE)
+        self.assertEqual(names, {"70123": "cavevpn: guard_drops", "66": "Port Scanning Prevention Filter"})
+        self.assertEqual(windows.drops(EVENTS, names), [
+            {"at": "2026-12-29T18:54:11.700Z", "protocol": "17", "to": "198.51.100.10:80", "filter": "cavevpn: guard_drops"},
+            {"at": "x", "protocol": "6", "to": "2001:db8::1:443", "filter": "unknown filter 9"}])
+        self.assertEqual(windows.drops(EVENTS[:-30], names), [], "a list that was cut off")
+        self.assertEqual(windows.read_text("\ufeffx".encode("utf-16-le")), "x")
+
     def test_goodbye(self):
         """The end of an old connection shows an address. It is counted, but it is not the same as data."""
         for flags, data, kind in ((0x14, b"", "goodbye4"), (0x11, b"", "goodbye4"), (0x10, b"", "goodbye4"), (0x02, b"", "tcp4"), (0x18, b"x", "tcp4"), (0x11, b"x", "tcp4")):
@@ -481,6 +490,21 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
 
 
+STATE = """<?xml version="1.0"?>
+<wfpdiag><filters numItems="2">
+<item><filterKey>{1}</filterKey><displayData><name>cavevpn: guard_drops</name><description/></displayData><flags numItems="1"><item>FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT</item></flags><filterId>70123</filterId></item>
+<item><filterKey>{2}</filterKey><displayData><name>Port Scanning Prevention Filter</name></displayData><filterId>66</filterId></item>
+</filters></wfpdiag>"""
+EVENTS = """<?xml version="1.0"?>
+<netEvents numItems="3">
+<item><header><timeStamp>2026-12-29T18:54:11.700Z</timeStamp><flags numItems="1"><item>FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET</item></flags><ipVersion>FWP_IP_VERSION_V4</ipVersion><ipProtocol>17</ipProtocol>
+<localAddrV4>10.1.0.15</localAddrV4><remoteAddrV4>198.51.100.10</remoteAddrV4><localPort>50000</localPort><remotePort>80</remotePort></header><type>FWPM_NET_EVENT_TYPE_CLASSIFY_DROP</type>
+<classifyDrop><filterId>70123</filterId><layerId>48</layerId></classifyDrop></item>
+<item><header><timeStamp>x</timeStamp><ipProtocol>6</ipProtocol><remoteAddrV6>2001:db8::1</remoteAddrV6><remotePort>443</remotePort></header><classifyDrop><filterId>9</filterId></classifyDrop></item>
+<item><header><timeStamp>y</timeStamp></header><type>FWPM_NET_EVENT_TYPE_CLASSIFY_ALLOW</type></item>
+</netEvents>"""
+
+
 class PretendedPC(windows.Computer):
     """The same for the scenario on Windows."""
 
@@ -492,13 +516,14 @@ class PretendedPC(windows.Computer):
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
         self.router, self.card, self.card_name, self.macs = "10.0.0.1", "4", "Ethernet", [MAC]
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
+        self.trouble, self.looking = args.trouble, 0
 
     def send(self, *packets):
         self.packets += [(time.time(), frame(p)) for p in packets]
 
     def start(self):
         self.pids += 1
-        self.live = self.pids
+        self.live, self.looking = self.pids, 2
 
     def addresses_of_cards(self):
         return [MAC]
@@ -514,6 +539,8 @@ class PretendedPC(windows.Computer):
         seen += self.packets
 
     def traffic(self, seconds=2.0):
+        if self.trouble == "the counter goes blind" and self.guard:
+            self.send = lambda *_: None
         if self.guard or self.on:
             self.send(*([ip4("10.0.0.4", self.exit_at[0], 17, ports(9, common.PORT))] if self.on else []), *([tcp(2)] if self.leaky else []))
         else:
@@ -525,9 +552,26 @@ class PretendedPC(windows.Computer):
             return "000" if self.guard or self.on else "200"
         return f"inside {windows.INSIDE6 if '[' in url else windows.INSIDE4}" if self.on else None
 
-    def mark(self, state):
+    def mark(self, state, at=None, **more):
         with open(self.marks, "a") as f:
-            f.write(json.dumps({"at": time.time(), "state": state, "text": state}) + "\n")
+            f.write(json.dumps({"at": at or time.time(), "state": state, "text": state, **more}) + "\n")
+
+    def real_guard(self):
+        """What the test of the real filters does, in no time: open, closed for two seconds, open."""
+        t = time.time()
+        (self.work / "filters-1.xml").write_text(STATE, encoding="utf-16")
+        packet = lambda at, *x: self.packets.append((at, frame(ip4("10.0.0.4", "198.51.100.10", 17, ports(9, 80) + b"\0\0\0\0" + b"".join(x)))))  # noqa: E731
+        self.mark("open", t)
+        self.packets.append((t + 0.1, frame(tcp(2))))
+        self.mark("datagram", t + 0.1, id="cavevpn-packet-001.", want="sent", said="sent")
+        if self.trouble != "a datagram gets lost":
+            packet(t + 0.1, b"cavevpn-packet-001.")
+        self.mark("closed", t + 1)
+        self.mark("datagram", t + 1.1, id="cavevpn-packet-002.", want="blocked", said="sent")
+        if self.trouble == "Windows says sent, and it is true":
+            packet(t + 1.1, b"cavevpn-packet-002.")  # so early that only its number gives it away
+        self.packets += [(t + 2, frame(tcp(0x14)))] + ([(t + 2, frame(tcp(2)))] if self.leaky else [])
+        self.mark("open", t + (1.2 if self.trouble == "closed for a moment" else 3))
 
     def shell(self, text, ok=True, timeout=60):
         if text.startswith("Stop-Service"):
@@ -560,18 +604,15 @@ class PretendedPC(windows.Computer):
             self.start()
         elif tool == "real.exe":
             if "Guard" in cmd[1]:
-                self.mark("open")
-                self.send(tcp(2))
-                self.mark("closed")
-                time.sleep(0.4)
-                self.send(tcp(0x14), *([tcp(2)] if self.leaky else []))
-                self.mark("open")
+                self.real_guard()
             return 0, "12 filters now, 8 for the next start"
         elif tool == "cavevpn.exe":
             if cmd[1] == "recover":
                 self.guard = False
             if cmd[1] == "doctor":
                 return (1, "It is not running. Cave VPN stops traffic") if self.guard else (0, "Cave VPN does not stop any traffic.")
+        elif tool == "netsh":
+            (self.work / "events.xml").write_text(EVENTS, encoding="utf-8")
         elif tool == "docker":
             return 0, "172.20.0.7"
         elif tool == "ask.exe":
@@ -589,11 +630,14 @@ class PretendedPC(windows.Computer):
             self.on = args[1] == "connection.connect"
             return 0, json.dumps({"result": "ok"})
         can = [{"name": n, "supported": n != "wireguard" or self.driver, "requirements": [] if self.driver else [windows.DRIVER]} for n in ("wireguard", "firewall-guard", "strict-killswitch")]
-        return 0, json.dumps({"state": "EXIT_ACTIVE" if self.on else "OFF", "reasonCode": None, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
+        state = "EXIT_ACTIVE" if self.on else "OFF"
+        if args[0] == "core.snapshot" and self.looking:
+            state, self.looking = "RECOVERING", self.looking - (self.trouble != "it never ends to look")
+        return 0, json.dumps({"state": state, "reasonCode": None, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
 
 
 class RehearsalOnWindows(unittest.TestCase):
-    def play(self, driver=False, leaky=False):
+    def play(self, driver=False, leaky=False, trouble=None):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             pcs = []
 
@@ -614,7 +658,7 @@ class RehearsalOnWindows(unittest.TestCase):
                 return "opened"
             with mock.patch.multiple(windows, Computer=pc, subprocess=nothing, open_the_network=opened, PROGRAMS=Path(d) / "programs", DATA=Path(d) / "data",
                                      CAVEVPN=Path(d) / "cavevpn.exe"):
-                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, driver=driver, leaky=leaky))
+                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, driver=driver, leaky=leaky, trouble=trouble))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
     def test_without_the_driver(self):
@@ -623,6 +667,8 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertEqual((code, [*seen]), (0, [p[0] for p in windows.PHASES]))
         self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["connected", "strict_holds"])
         self.assertIn("1 packets without data", seen["guard"]["text"])
+        self.assertIn("1 datagrams were stopped and 1 left as they should; 1 times Windows names a filter of ours", seen["guard"]["text"])
+        self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
 
     def test_with_the_driver(self):
         code, seen = self.play(driver=True)
@@ -633,6 +679,15 @@ class RehearsalOnWindows(unittest.TestCase):
         code, seen = self.play(leaky=True)
         self.assertEqual((code, [n for n, p in seen.items() if p["result"] == "FAIL"]), (1, ["guard", "recover"]))
         self.assertIn("packets left", seen["guard"]["text"])
+
+    def test_no_trouble_is_overlooked(self):
+        for trouble, where, text in (("Windows says sent, and it is true", "guard", "LEAK, it left"), ("a datagram gets lost", "guard", "it did not leave"),
+                                     ("closed for a moment", "guard", "proves too little"), ("the counter goes blind", "recover", "blind"),
+                                     ("it never ends to look", "install", "still says RECOVERING")):
+            with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
+                code, seen = self.play(trouble=trouble)
+                self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen[where]["text"])
 
 
 class TheWatchdog(unittest.TestCase):

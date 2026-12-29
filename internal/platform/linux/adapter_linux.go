@@ -342,7 +342,7 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 	if p.Tunnel != nil {
 		// Until Activate has moved the tunnel, the old exit stays reachable for
 		// the tunnel itself. Programs never see a gap, only one new handshake.
-		if s, err := a.peer(); err == nil && s.endpoint.IsValid() && s.endpoint != p.Tunnel.Endpoint {
+		if s, err := a.peer(); err == nil && s.endpoint != p.Tunnel.Endpoint && a.lets(s.endpoint) {
 			old = append(old, s.endpoint)
 		}
 	}
@@ -357,6 +357,16 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 		}
 	}
 	return fail(a.setBootGuard(p.Strict, rec))
+}
+
+// lets reports whether the guard that this process has set lets the tunnel go to
+// an exit. The link alone does not tell whose exit is on it: another program can
+// have put its own there, and the guard must not open for that one. After a start
+// nothing is known yet, and then the answer is no.
+func (a *Adapter) lets(exit netip.AddrPort) bool {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	return slices.Contains(a.state.opts.Endpoints, exit)
 }
 
 func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec platform.Recorder, old ...netip.AddrPort) error {
