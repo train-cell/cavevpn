@@ -6,14 +6,18 @@ There is no release yet. You can look at the app without risk, or build a packag
 
 ## Look first
 
+You need git, [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) (`npm install -g pnpm@12`) and Python 3.9 or later.
+
 ```bash
+git clone https://github.com/train-cell/cavevpn.git
+cd cavevpn
 pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-This opens the finished app with made-up data. It says so on every page, and nothing on your computer changes.
+This opens the finished app with made-up data in your browser. It says so on every page, and nothing on your computer changes. `Ctrl+C` in the terminal ends it.
 
-If you also have Rust, this makes a program of it, **Cave VPN Demo**, that you open with a double click:
+If you also have [Rust](https://rustup.rs), this makes a program of it, **Cave VPN Demo**, in the folder `dist`. On macOS you open it with a double click, on Linux it is a `.deb` to install, and on Windows an installer:
 
 ```bash
 python3 tools/task.py demo-app
@@ -21,13 +25,23 @@ python3 tools/task.py demo-app
 
 ## Install
 
+There is nothing to download yet, so you build the package yourself. Besides the tools above you need [Go](https://go.dev/dl/), Rust and a running [Docker](https://docs.docker.com/get-started/get-docker/). In the folder of the project, this says what is still missing:
+
+```bash
+python3 tools/task.py doctor
+```
+
+Then build and install. The first time it takes long, because it also builds the resolver:
+
 | System | How |
 |---|---|
-| Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-arm64` or `linux-desktop-x64`, then `sudo apt install ./cave-vpn_*.deb` |
-| Fedora | The same script, then `sudo dnf install ./cave-vpn-*.rpm` |
+| Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-x64` for Intel and AMD, or `linux-desktop-arm64` for ARM, then `sudo apt install ./dist/cave-vpn_*.deb` |
+| Fedora | The same script, then `sudo dnf install ./dist/cave-vpn-*.rpm` |
 | macOS, Windows | Can be built, tried only on hosted test machines, with [open faults and gaps](verify.md#what-these-checks-do-not-show). Do not install it on a computer you need. |
 
-Only the person who installed it may use the app. Anybody else sees the line that an administrator has to run for them.
+So far the packages have run in our lab, on Ubuntu 24.04 and Fedora 44, with ARM as well as with Intel or AMD. Nobody has tried them on Ubuntu 22.04, on Debian or on a computer that somebody uses every day.
+
+Afterwards **Cave VPN** is in the menu of your programs. Only the person who installed it may use the app. Anybody else sees the line that an administrator has to run for them.
 
 ## Choose where you start
 

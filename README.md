@@ -49,14 +49,16 @@ Cave VPN is for the place between. You bring the exit: a small server that you r
 
 ## Look at it in two minutes
 
-You need [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) and Python 3.9 or later. This opens the finished app with made-up data, and nothing on your computer changes:
+You need [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) and Python 3.9 or later. This opens the finished app in your browser, with made-up data, and nothing on your computer changes:
 
 ```bash
+git clone https://github.com/train-cell/cavevpn.git
+cd cavevpn
 pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-With [Rust](https://rustup.rs) you can also make a program with an icon of it. The first time takes some minutes, because it builds its own tool:
+With [Rust](https://rustup.rs) you can also make a program with an icon of it, in the folder `dist`. The first time takes some minutes, because it builds its own tool:
 
 ```bash
 python3 tools/task.py demo-app

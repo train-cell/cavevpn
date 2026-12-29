@@ -49,14 +49,16 @@
 
 ## Δες το σε δύο λεπτά
 
-Χρειάζεσαι [Node.js](https://nodejs.org) 22 ή νεότερο, [pnpm](https://pnpm.io) και Python 3.9 ή νεότερη. Ανοίγει η έτοιμη εφαρμογή με φανταστικά δεδομένα και δεν αλλάζει τίποτα στον υπολογιστή σου:
+Χρειάζεσαι [Node.js](https://nodejs.org) 22 ή νεότερο, [pnpm](https://pnpm.io) και Python 3.9 ή νεότερη. Ανοίγει στον browser σου η έτοιμη εφαρμογή με φανταστικά δεδομένα και δεν αλλάζει τίποτα στον υπολογιστή σου:
 
 ```bash
+git clone https://github.com/train-cell/cavevpn.git
+cd cavevpn
 pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-Με τη [Rust](https://rustup.rs) μπορείς να τη φτιάξεις και πρόγραμμα με εικονίδιο. Την πρώτη φορά παίρνει μερικά λεπτά, γιατί χτίζει και το εργαλείο του:
+Με τη [Rust](https://rustup.rs) μπορείς να τη φτιάξεις και πρόγραμμα με εικονίδιο, στον φάκελο `dist`. Την πρώτη φορά παίρνει μερικά λεπτά, γιατί χτίζει και το εργαλείο του:
 
 ```bash
 python3 tools/task.py demo-app
