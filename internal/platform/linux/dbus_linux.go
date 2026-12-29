@@ -483,8 +483,6 @@ func atLeast(version string, major, minor int) bool {
 func (a *Adapter) findFacts(ctx context.Context) Facts {
 	f := Facts{Admin: isAdmin()}
 	f.IPv6 = fileExists("/proc/net/if_inet6")
-	f.ForwardingV4 = readTrim("/proc/sys/net/ipv4/ip_forward") == "1"
-	f.ForwardingV6 = readTrim("/proc/sys/net/ipv6/conf/all/forwarding") == "1"
 	_, err := readGuard()
 	f.Netfilter = err == nil || errors.Is(err, errForeignTable)
 	f.KernelWG = kernelWireGuard()
