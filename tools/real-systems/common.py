@@ -98,6 +98,11 @@ def read_pcap(data):
         at += 16 + size
 
 
+class Frame(bytes):
+    """What was kept of a packet, and how long it really was."""
+    size = 0
+
+
 def read_pcapng(data):
     """The same for what pktmon of Windows writes. A card may name the unit of its clock."""
     at, order, units = 0, "<", []
@@ -121,10 +126,12 @@ def read_pcapng(data):
                 o += 4 + (n + 3) // 4 * 4
             units.append((struct.unpack(order + "H", body[:2])[0], unit))
         elif kind == 6:
-            card, high, low, have = struct.unpack(order + "IIII", body[:16])
+            card, high, low, have, size_ = struct.unpack(order + "IIIII", body[:20])
             check(card < len(units), "a packet of an unknown card")
             if units[card][0] == 1:
-                yield ((high << 32) + low) / units[card][1], body[20:20 + have]
+                f = Frame(body[20:20 + have])
+                f.size = size_
+                yield ((high << 32) + low) / units[card][1], f
         at += size
 
 
@@ -167,14 +174,25 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
         return "transport", text
     if ports[1] in (53, 853):
         return "dns", text
-    if proto == 6 and len(rest) >= 20:
+    if proto == 6 and not later and len(rest) >= 20:
         # Without data and without the wish for a new connection, so it belongs to an old one. Mostly the system says
         # goodbye for it. The flags say whether that is so.
-        size = (struct.unpack(">H", p[4:6])[0] if v6 else struct.unpack(">H", p[2:4])[0] - (p[0] & 15) * 4) - (rest[12] >> 4) * 4
-        if size <= 0 and not rest[13] & 2:
-            flags = "+".join(n for bit, n in ((1, "FIN"), (4, "RST"), (16, "ACK")) if rest[13] & bit)
+        if tcp_data(frame, rest) <= 0 and not rest[13] & 2:
+            flags = tcp_flags(rest[13])
             return "goodbye" + ("6" if v6 else "4"), text + " without data" + (f" ({flags})" if flags else "")
     return (name if proto in (1, 2, 58) else name + ("6" if v6 else "4")), text
+
+
+def tcp_flags(b):
+    return "+".join(n for bit, n in ((2, "SYN"), (1, "FIN"), (4, "RST"), (8, "PSH"), (16, "ACK")) if b & bit)
+
+
+def tcp_data(frame, rest):
+    """How many bytes of data a TCP packet carries. rest begins with its TCP head. A card that cuts large pieces itself gets them with a length of 0."""
+    v6 = frame[12:14] == b"\x86\xdd"
+    said = struct.unpack(">H", frame[18:20] if v6 else frame[16:18])[0]
+    whole = said + 40 * v6 if said else (getattr(frame, "size", 0) or len(frame)) - 14
+    return whole - (len(frame) - 14 - len(rest)) - (rest[12] >> 4) * 4
 
 
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):

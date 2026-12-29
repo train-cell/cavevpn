@@ -69,8 +69,15 @@ def capture_ng(frames, order="<", resolution=None, link=1):
     out = block(0x0A0D0D0A, struct.pack(order + "IHHq", 0x1A2B3C4D, 1, 0, -1)) + block(1, struct.pack(order + "HHI", link, 0, 0) + option)
     for at, f in frames:
         t = round(at * unit)
-        out += block(6, struct.pack(order + "IIIII", 0, t >> 32, t & 0xFFFFFFFF, len(f), len(f)) + f)
+        out += block(6, struct.pack(order + "IIIII", 0, t >> 32, t & 0xFFFFFFFF, len(f), getattr(f, "size", 0) or len(f)) + f)
     return out
+
+
+def long(f, size):
+    """A packet of which only the beginning was kept."""
+    f = common.Frame(f)
+    f.size = size
+    return f
 
 
 class Refusal(unittest.TestCase):
@@ -147,6 +154,15 @@ class WhatWasSent(unittest.TestCase):
         self.assertEqual(common.tally([(1, frame(tcp(0x14)))], MAC)["leaks"], 1)
         for flags, said in ((0x14, "(RST+ACK)"), (0x11, "(FIN+ACK)"), (0x10, "(ACK)")):
             self.assertTrue(common.classify(frame(tcp(flags)), MAC)[1].endswith(" without data " + said))
+
+    def test_large_pieces(self):
+        """Windows gives the card one large piece to cut. Its head says length 0, and that must not count as a packet without data."""
+        for packet, at in ((tcp(0x18, b"x" * 100), 2), (ip6("2001:db8::1", 6, tcp(0x18, b"x" * 100)[1][20:]), 4)):
+            kind, p = packet
+            whole = frame((kind, p[:at] + b"\0\0" + p[at + 2:]))
+            seen = [f for _, f in common.read_pcapng(capture_ng([(1, long(whole[:80], 14 + len(p) + 2900))]))]
+            self.assertIn(common.classify(seen[0], MAC)[0], ("tcp4", "tcp6"))
+            self.assertEqual(common.tcp_data(seen[0], seen[0][34 if at == 2 else 54:]), 3000)
 
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))
