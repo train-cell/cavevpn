@@ -107,6 +107,9 @@ func (s *Service) Invite(ctx context.Context, name, group string) (d gatewaystor
 		}
 		i := slices.IndexFunc(groups, func(g gatewaystore.Group) bool { return g.ID == group })
 		if i < 0 {
+			if _, err := t.ActivePolicy(); errors.Is(err, gatewaystore.ErrNoPolicy) {
+				return refuse("AGENT_UNREACHABLE", "helper") // no group is known yet
+			}
 			return refuse("NOT_FOUND", "group")
 		}
 		groupName = groups[i].Name

@@ -111,6 +111,8 @@ func (s *Service) changed() {
 
 func translate(err error) error {
 	switch {
+	case errors.Is(err, gatewaystore.ErrNoPolicy):
+		return refuse("AGENT_UNREACHABLE", "helper")
 	case errors.Is(err, gatewaystore.ErrNotFound):
 		return refuse("NOT_FOUND", "change")
 	case errors.Is(err, gatewaystore.ErrConflict):

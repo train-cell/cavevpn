@@ -241,7 +241,8 @@ type Finding struct {
 // Health is what the helper saw for one profile.
 type Health struct {
 	ProfileID string `json:"profileId"`
-	// Gate is open, or closed because protection is missing right now.
+	// Gate is open, or closed because protection is missing right now, or
+	// unknown because the kernel did not accept the last change of it.
 	Gate     string  `json:"gate"`
 	Resolver Finding `json:"resolver"` // answers names
 	Filters  Finding `json:"filters"`  // every chosen filter answered its check
@@ -317,8 +318,10 @@ type Status struct {
 	Seen        map[string]ExitIP `json:"seen"` // by exit, what websites see
 	Pending     *PendingStatus    `json:"pending"`
 	LastSettled *Settled          `json:"lastSettled"`
-	CPUSeconds  float64           `json:"cpuSeconds"`
-	MemoryBytes uint64            `json:"memoryBytes"`
+	// SetAside names damaged files that were replaced and kept.
+	SetAside    []string `json:"setAside,omitempty"`
+	CPUSeconds  float64  `json:"cpuSeconds"`
+	MemoryBytes uint64   `json:"memoryBytes"`
 }
 
 // PendingStatus is a change that waits for its confirmation.

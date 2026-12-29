@@ -61,7 +61,7 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 			unknown := Finding{Status: "unknown"}
 			h = Health{ProfileID: p.ID, Resolver: unknown, Filters: unknown, Upstream: unknown, Tunnel: unknown, Route: unknown, IPv4: unknown, IPv6: unknown, Address: unknown}
 		}
-		h.Gate = gate(e.closed[p.Slot])
+		h.Gate = e.gateLocked(p.Slot)
 		st.Health = append(st.Health, h)
 	}
 	for _, c := range netstate.Categories {
@@ -71,6 +71,7 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 		}
 		st.Filters = append(st.Filters, f)
 	}
+	st.SetAside = e.setAside()
 	st.Seen = maps.Clone(e.seen)
 	if st.Seen == nil {
 		st.Seen = map[string]ExitIP{}
@@ -214,7 +215,8 @@ func (e *Engine) RemoveExit(id string) error {
 	delete(e.seen, id)
 	e.mu.Unlock()
 	if judged {
-		e.keepWrong()
+		e.unsaved.Store(true)
+		e.saveWrong()
 	}
 	if err := e.sys.DropExitKey(id); err != nil {
 		return wrap("INTERNAL", "key", err)
