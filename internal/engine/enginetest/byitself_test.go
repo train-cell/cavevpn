@@ -313,8 +313,6 @@ func TestRuleWhileNamesAreSilent(t *testing.T) {
 						time.Sleep(10 * time.Second)
 						if s := a.snap(); mode == "strict" && w.os.now() == "open" {
 							t.Errorf("after ten seconds it says %s, and applications reach %q", say(s), w.os.now())
-						} else if mode == "manual" && mute > 10*time.Second && s.State == "LOCAL_FILTERS" {
-							t.Error("it says that names are filtered, and nobody answers them")
 						}
 						time.Sleep(10*time.Minute + mute)
 						s := a.snap()
@@ -323,6 +321,12 @@ func TestRuleWhileNamesAreSilent(t *testing.T) {
 							t.Errorf("it says %s", say(s))
 						case wrong != nil && mode == "manual" && (s.State != "LOCAL_FILTERS" || !w.dns.blocks("doubleclick.net")):
 							t.Errorf("the filters did not come back, it says %s", say(s))
+						case mode == "manual":
+							w.os.mu.Lock()
+							if wrong != nil && len(w.os.plans["Verify"].DNS.Servers) == 0 {
+								t.Error("the filters are on, and nobody checks them")
+							}
+							w.os.mu.Unlock()
 						}
 						if wrong != nil && mode == "strict" {
 							wrong(w, false)

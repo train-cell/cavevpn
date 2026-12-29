@@ -383,6 +383,9 @@ func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verifica
 	if ctx.Err() != nil {
 		return platform.Verification{}, ctx.Err() // whoever was not done in time says nothing
 	}
+	o.mu.Lock()
+	o.plans["Verify"] = p
+	o.mu.Unlock()
 	v := o.verify(p)
 	for name, f := range map[string]platform.Finding{"block": v.Block, "tunnel": v.Tunnel, "route": v.Route, "system": v.DNS, "egressV4": v.EgressV4} {
 		if o.told != nil && (!brief || name == "block") {
