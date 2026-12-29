@@ -126,3 +126,39 @@ func TestNobodyChangesTheMachineAfterTheEnd(t *testing.T) {
 		t.Errorf("done after the end: %v", did)
 	}
 }
+
+// A start builds everything, also after an update. Nobody may be told that the
+// paths are closed, because that ends every open connection.
+func TestAStartOnlyPausesThePaths(t *testing.T) {
+	f := rightFirst(t)
+	seen := false
+	m := newMachine()
+	m.exits, m.outside = f.m.exits, f.m.outside
+	m.onStep = func(name string) {
+		if name != "paths" {
+			return
+		}
+		seen = true
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if len(m.rules.Closed) != 0 || len(m.rules.Paused) != 1 {
+			t.Errorf("closed %v, paused %v", m.rules.Closed, m.rules.Paused)
+		}
+	}
+	r := boot(t, f.dir, m, f.c)
+	if !seen || m.path("d1") != open || slices.Contains(m.seen()[:slices.Index(m.seen(), "paths")], "gate") {
+		t.Errorf("seen %v, path %s, steps %v", seen, m.path("d1"), m.seen())
+	}
+	// One that fails is no moment any more. Programs hear it.
+	r.quiet()
+	m.mu.Lock()
+	m.onStep, m.failAt["paths"] = nil, errBoom
+	m.mu.Unlock()
+	m.forget()
+	if r.Repair(bg) == nil {
+		t.Fatal("it was built")
+	}
+	if s := m.seen(); s[len(s)-1] != "gate" || m.path("d1") != shut {
+		t.Errorf("path %s, steps %v", m.path("d1"), s)
+	}
+}

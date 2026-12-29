@@ -37,8 +37,12 @@ type View struct {
 	Policy Policy
 	Peers  []Peer
 	Exits  map[string]Exit
-	// Closed lists profile slots that must not pass anything right now.
+	// Closed lists profile slots that must not pass anything right now. Programs
+	// are told so, which also ends the connections they have open.
 	Closed []int
+	// Paused lists slots that pass nothing for the moment in which the machine is
+	// built. Nobody is told, so an open connection waits and then goes on.
+	Paused []int
 	// Held lists groups that stay without a path until the owner decides.
 	Held []string
 	// OnLink are the public ranges of the machine's own networks. Neighbours
@@ -168,11 +172,14 @@ func (v View) Main() string {
 	}
 	w.set("map peer4", "type ipv4_addr : mark", false, m4)
 	w.set("map peer6", "type ipv6_addr : mark", false, m6)
-	var closed []string
-	for _, s := range v.Closed {
-		closed = append(closed, fmt.Sprintf("0x%08x", Mark(s)))
+	marks := func(slots []int) (out []string) {
+		for _, s := range slots {
+			out = append(out, fmt.Sprintf("0x%08x", Mark(s)))
+		}
+		return out
 	}
-	w.set("set closed", "type mark", false, closed)
+	w.set("set closed", "type mark", false, marks(v.Closed))
+	w.set("set paused", "type mark", false, marks(v.Paused))
 	w.set("set private4", "type ipv4_addr", true, family(private4, true))
 	w.set("set private6", "type ipv6_addr", true, family(private6, false))
 	w.set("set onlink4", "type ipv4_addr", true, family(v.OnLink, true))
@@ -180,6 +187,7 @@ func (v View) Main() string {
 
 	w.refuse()
 	w.chain("gate", "", func() {
+		w.line(2, "meta mark @paused counter name drop_closed drop")
 		w.line(2, "meta mark @closed counter name drop_closed goto refuse")
 	})
 
@@ -572,13 +580,12 @@ func (v View) Namespace(e Exit) string {
 	return w.String()
 }
 
-// ClosedForAll writes the ruleset used while the machine starts or recovers:
-// devices reach nothing until the real rules are in place.
-func (v View) ClosedForAll() string {
-	c := v
-	c.Closed = nil
+// Pause returns v as it is while the machine is built: no device passes
+// anything until the end.
+func (v View) Pause() View {
+	v.Closed, v.Paused = nil, nil
 	for _, p := range v.Policy.InUse() {
-		c.Closed = append(c.Closed, p.Slot)
+		v.Paused = append(v.Paused, p.Slot)
 	}
-	return c.Main()
+	return v
 }

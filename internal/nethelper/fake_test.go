@@ -88,7 +88,7 @@ func (m *machine) Rules(_ context.Context, v netstate.View) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.rules, m.loaded, m.closed, m.broken = v, true, v.Closed, false
+	m.rules, m.loaded, m.closed, m.broken = v, true, append(slices.Clone(v.Closed), v.Paused...), false
 	return nil
 }
 func (m *machine) SetClosed(_ context.Context, s []int) error {

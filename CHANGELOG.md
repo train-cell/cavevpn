@@ -142,6 +142,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Gateway: a wrong address stays wrong until the right one is seen, also after a restart of the gateway, and also when only the other address family answers. Before, a restart opened the path if the checking service was silent just then.
 - Gateway: a path that has to close closes as soon as the wrong address is known. It no longer waits for the question about the next exit or for a slow disk, a broken profile no longer stops the questions about another one, and a full disk only delays the list that a restart reads.
 - Gateway: `cavectl uninstall`, removing the package and going back to the earlier setup end the helper before they remove anything. Its own watch could put the tunnel back in the middle of the removal, and then the interface and changed kernel settings stayed on the machine.
+- Gateway: an update of the package no longer ends the connections that devices have open. The start of the helper told every program that its path is closed. Now the connections pause for a moment and go on.
 - Gateway: an open panel hears at once when a path closes or opens later than the proof for it, for example because a device was being added. It could show the old state for up to 15 seconds.
 - Gateway: a path is called closed only when the kernel has closed it. When the kernel refuses, the panel says that it is unknown and the gateway tries again.
 - Gateway: the panel shows the wrong address of an exit for as long as it counts, also when only the other address family answers.

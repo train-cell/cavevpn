@@ -21,7 +21,8 @@ type System interface {
 	Base(ctx context.Context, v netstate.View) error
 	// Rules replaces the machine's ruleset in one step.
 	Rules(ctx context.Context, v netstate.View) error
-	// SetClosed changes which profile slots pass nothing, without a reload.
+	// SetClosed changes which profile slots pass nothing, without a reload. A
+	// pause, which only Rules can begin, ends with it for every slot.
 	SetClosed(ctx context.Context, slots []int) error
 	// Paths creates the namespaces, second tunnels and routes that v needs.
 	Paths(ctx context.Context, v netstate.View) error
