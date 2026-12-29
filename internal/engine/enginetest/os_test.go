@@ -276,6 +276,13 @@ func (o *fakeOS) put(ctx context.Context, step, id string, rec platform.Recorder
 	return rec.Observed(r)
 }
 
+// cannotPromise is certain that the next start would not be closed. A system that
+// has not answered may be able to. The caller holds mu.
+func (o *fakeOS) cannotPromise() bool {
+	it := o.caps["strict-killswitch"]
+	return !it.Supported && (it.ReasonCode == nil || *it.ReasonCode != "SYSTEM_SILENT")
+}
+
 func (o *fakeOS) Prepare(ctx context.Context, p platform.Plan, _ platform.Recorder) error {
 	if err := o.step(ctx, "Prepare"); err != nil {
 		return err
@@ -283,6 +290,9 @@ func (o *fakeOS) Prepare(ctx context.Context, p platform.Plan, _ platform.Record
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.plans["Prepare"] = p
+	if p.Strict && o.cannotPromise() {
+		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"cavevpn-guard.service"}}}
+	}
 	if p.Hold && !o.caps["hold-until-verified"].Supported {
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"hold-until-verified"}}}
 	}
@@ -299,9 +309,7 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	o.mu.Lock()
 	o.plans[step] = p
-	strict := o.caps["strict-killswitch"]
-	unsure := strict.ReasonCode != nil && *strict.ReasonCode == "SYSTEM_SILENT"
-	if p.Strict && !strict.Supported && !unsure || p.Hold && !o.caps["hold-until-verified"].Supported {
+	if p.Strict && o.cannotPromise() || p.Hold && !o.caps["hold-until-verified"].Supported {
 		o.mu.Unlock()
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED"}
 	}

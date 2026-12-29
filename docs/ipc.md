@@ -53,7 +53,8 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 - `safeParams.reason` narrows a code down, for example `CONFLICT` with the reason `EXIT_IN_USE`. Show the text of the reason when there is one.
 - An answer to a line that could not be read carries the `requestId` `-`, and the connection closes.
 - `TIMEOUT` with `retryable` means there is no answer yet. The work may still go on. Send the same request again with the same `idempotencyKey`: it is not done twice, and the answer is there once it is finished.
-- `SYSTEM_SILENT` is not `PROFILE_UNSUPPORTED`: the services of the system did not say in time whether everything needed is there. A connection is tried again a few times before it ends with that reason, and nothing was changed.
+- `SYSTEM_SILENT` is not `PROFILE_UNSUPPORTED`: the services of the system did not say in time whether everything needed is there. A connection is tried again a few times before it ends with that reason, and nothing was changed. When the service starts again while the system says nothing, a strict connection that worked until then is closed, and it comes back when the system answers.
+- When the system does say that nothing would close its next start, a strict profile does not connect: `PROFILE_UNSUPPORTED`. If it was connected before, or a rule connects it, everything is closed until a person decides. The next start is not closed then.
 - `CONFLICT` with the reason `OUTCOME_UNKNOWN` means the agent stopped while it worked on that key, so it cannot say what happened. Read the state, and use a new key if the change is still wanted. The agent never repeats such a request by itself.
 
 ## When nobody answers
