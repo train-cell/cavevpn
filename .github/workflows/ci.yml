@@ -42,6 +42,10 @@ jobs:
           python3 tools/ci_check.py
       - name: The documents point at things that exist
         run: python3 tools/docs_check.py
+      - name: The check before the lab reads this computer too
+        run: |
+          python3 tests/lab/test_host_guard.py
+          python3 tests/lab/host_guard.py
       - name: Secret, personal-path & leak scan (E13-05)
         run: python3 tools/secret_scan.py
       - name: Test the licence rules
