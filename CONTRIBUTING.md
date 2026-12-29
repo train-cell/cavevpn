@@ -2,6 +2,12 @@
 
 Thank you for your interest in contributing! Cave VPN prioritizes verifiable security, honest status reporting, and offline-first privacy.
 
+## What you need
+Go, Rust, Node with pnpm (through Corepack) and Python 3.9 or newer. Docker is needed only for the lab. On Debian or Ubuntu the desktop window also needs:
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+```
+
 ## Development Workflow
 1. Verify your toolchain and host guard (read-only):
    ```bash
@@ -18,7 +24,7 @@ Thank you for your interest in contributing! Cave VPN prioritizes verifiable sec
    python3 tools/task.py test
    python3 tools/task.py test-ui
    python3 tools/secret_scan.py
-   python3 tools/gen_sbom.py --check
+   python3 tools/gen_sbom.py --check   # after pnpm install; a new dependency must have an allowed licence
    ```
 
 ## Commits and pull requests
@@ -30,5 +36,5 @@ Thank you for your interest in contributing! Cave VPN prioritizes verifiable sec
 ## Hard Engineering Rules
 - **No fabricated passes**: Never hardcode `Verify() -> true` or mark platform targets verified without running on that platform.
 - **No weakening security defaults**: Keep CSP strict (no `unsafe-eval`, no remote script/style/font CDNs), keep `gatewayd` loopback-only, and keep WireGuard config hook rejection (`PreUp`/`PostUp`) enabled.
-- **No telemetry or external assets**: All UI assets (fonts, atlas packs, icons) must be bundled locally.
+- **Nothing leaves the computer**: Measurements stay in the local database and are never sent anywhere. All UI assets (fonts, atlas packs, icons) must be bundled locally.
 - **Every bug or security fix requires a regression test**.
