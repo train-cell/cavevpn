@@ -558,7 +558,7 @@ test.describe("metrics", () => {
 
   test("the diagnostics file shows every field before it is saved", async ({ cave }) => {
     await cave.open({ lang: "en" }, "metrics");
-    await button(cave, "Preview").click();
+    await button(cave, "Preview diagnostics").click();
     const dialog = cave.page.getByRole("dialog");
     await expect(dialog.getByRole("table")).toBeVisible();
     await expect(dialog).toContainText("Not included");
