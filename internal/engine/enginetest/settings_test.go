@@ -991,3 +991,51 @@ func TestRemovedThingsAreInNoFile(t *testing.T) {
 		})
 	}
 }
+
+// A change that is refused changes nothing, and one that is accepted is noticed.
+// Both compare with what was set before, so that must still be the old value.
+func TestFromOneValueToAnother(t *testing.T) {
+	in(t, func(w *world) {
+		w.start()
+		a := w.app(ann)
+		first := set{"exitIpVerifierUrl": "https://a.example/", "localModelUrl": "http://127.0.0.1:1001", "localModelName": "small", "resolverId": "quad9-secured", "homeLocationId": "place-a"}
+		a.ask("preferences.patch", first)
+		now := func(want set, when string) {
+			t.Helper()
+			p := a.ask("preferences.patch", set{"theme": "dark"})
+			for k, v := range want {
+				if p[k] != v {
+					t.Errorf("%s %s is %v instead of %v", when, k, p[k], v)
+				}
+			}
+		}
+		for field, bad := range map[string]any{"exitIpVerifierUrl": "http://b.example/", "localModelUrl": "https://b.example/", "localModelName": "a\nb", "resolverId": "nobody"} {
+			a.refused("preferences.patch", set{field: bad, "homeLocationId": "place-b"}, "INVALID_REQUEST")
+		}
+		now(first, "after refusals")
+		second := set{"exitIpVerifierUrl": "https://b.example/", "localModelUrl": "http://127.0.0.1:1002", "localModelName": "large", "resolverId": "mullvad-dns", "homeLocationId": "place-b"}
+		a.ask("preferences.patch", second)
+		now(second, "after the change")
+		w.restart()
+		a = w.app(ann)
+		now(second, "after a restart")
+	})
+}
+
+// Whoever takes another provider gets it at once, also from one that was chosen
+// before.
+func TestAnotherProviderWhileFiltersRun(t *testing.T) {
+	in(t, func(w *world) {
+		w.start()
+		a := w.app(ann)
+		a.ask("preferences.patch", set{"resolverId": "quad9-secured"})
+		a.addProfile("f1", set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"})
+		a.wantOp(a.connect("f1"), "ok", "")
+		a.ask("preferences.patch", set{"resolverId": "mullvad-dns"})
+		time.Sleep(10 * time.Second)
+		a.until("LOCAL_FILTERS")
+		if got := w.dns.now().provider; got != "mullvad-dns" {
+			t.Errorf("the resolver asks %q", got)
+		}
+	})
+}
