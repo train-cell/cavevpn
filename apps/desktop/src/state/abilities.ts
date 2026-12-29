@@ -22,6 +22,9 @@ export const abilityName = (name: string, lang: Lang): string => (Object.hasOwn(
 /** Strict protection keeps the Internet closed, also while the computer starts. Combined protection includes it. */
 export const asksStrict = (profile: Pick<Profile, "routingMode" | "failureMode" | "preset"> | null | undefined): boolean => Boolean(profile && usesTunnel(profile) && (profile.failureMode === "strict" || profile.preset === "combined"));
 
+/** The service refuses to pause these. They promise that nothing leaves without the VPN, or without an address that was confirmed. */
+export const cannotPause = (profile: Pick<Profile, "routingMode" | "failureMode" | "preset" | "blockWithoutExitIp">): boolean => asksStrict(profile) || (usesTunnel(profile) && profile.blockWithoutExitIp === true);
+
 /**
  * What the computer lacks for strict protection: nothing, a list of names, or
  * null while the service has not said. Unknown is never taken for a yes.
