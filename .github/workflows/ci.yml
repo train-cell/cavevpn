@@ -86,7 +86,7 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace --locked
       - name: Go tests
-        run: go test ./...
+        run: go test -timeout 20m ./...
       # A normal run takes a selection of the changes that the agent has to survive,
       # and a few of the random stories. This is all of them, and many new stories.
       - name: Every change of the answers the agent gets

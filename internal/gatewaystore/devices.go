@@ -46,7 +46,7 @@ func scanDevice(scan func(...any) error) (Device, error) {
 // without ever working. Oldest first, so rows do not jump on the screen.
 func (t *Tx) Devices() ([]Device, error) {
 	list := []Device{}
-	err := t.many("SELECT "+deviceColumns+" FROM device_bindings ORDER BY created_at, id", nil, func(scan func(...any) error) error {
+	err := t.many("SELECT "+deviceColumns+" FROM device_bindings ORDER BY created_at, rowid", nil, func(scan func(...any) error) error {
 		d, err := scanDevice(scan)
 		list = append(list, d)
 		return err
@@ -236,7 +236,7 @@ type Group struct {
 
 func (t *Tx) Groups() ([]Group, error) {
 	list := []Group{}
-	err := t.many("SELECT id, name FROM device_groups ORDER BY created_at, id", nil, func(scan func(...any) error) error {
+	err := t.many("SELECT id, name FROM device_groups ORDER BY created_at, rowid", nil, func(scan func(...any) error) error {
 		var g Group
 		err := scan(&g.ID, &g.Name)
 		list = append(list, g)
