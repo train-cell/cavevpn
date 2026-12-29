@@ -23,14 +23,18 @@ type Verdict int
 const (
 	Unreachable Verdict = iota
 	Untrusted           // somebody answers there without the right certificate
-	Trusted             // it is the right one, and it does not answer in time
-	Answers
+	Trusted             // it is the right one, and its answer is late or does not come
+	Answers             // it is the right one and answers at once
 )
 
 const (
 	lookRole  = "look"
 	lookLimit = 3 * time.Second
-	codeBase  = 20 // lower exit codes have other meanings
+	// atOnce covers the three round trips of a new connection on a line in good
+	// order. Whoever needs longer may be too slow for the resolver as well, and
+	// then nothing is known about the answers it gets.
+	atOnce   = 500 * time.Millisecond
+	codeBase = 20 // lower exit codes have other meanings
 )
 
 // Look connects to a provider the way the resolver does and says what is there.
@@ -76,12 +80,13 @@ func look(args []string) Verdict {
 	seen := make(chan Verdict, len(at))
 	for _, a := range at {
 		go func() {
+			began := time.Now()
 			d := tls.Dialer{Config: conf}
 			conn, err := d.DialContext(ctx, "tcp", a)
 			var cert *tls.CertificateVerificationError
 			switch {
 			case err == nil:
-				if answers(ctx, conn) {
+				if answers(ctx, conn) && time.Since(began) < atOnce {
 					seen <- Answers
 				} else {
 					seen <- Trusted
@@ -96,7 +101,9 @@ func look(args []string) Verdict {
 	}
 	best := Unreachable
 	for range at {
-		best = max(best, <-seen)
+		if best = max(best, <-seen); best == Answers {
+			break // the others cannot change that
+		}
 	}
 	return best
 }
