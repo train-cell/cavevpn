@@ -49,14 +49,20 @@ func (e *Engine) recover() {
 	states, err := e.inspect(ictx)
 	cancel()
 	done()
-	foreign, gone, theirs := false, true, false
+	foreign, gone, theirs, tunnel := false, true, false, false
 	for _, s := range states {
+		tunnel = tunnel || s.Resource.Kind == "interface" && s.State != "missing"
 		guard := s.Resource.Kind == "firewall"
 		foreign = foreign || s.State == "changed-by-other"
 		theirs = theirs || guard && s.State == "changed-by-other"
 		gone = gone && !(guard && s.State == "owned")
 	}
 	foreign, gone = foreign && err == nil, gone || err != nil
+	if !want.Strict {
+		// A manual connection that may still run is not interrupted. After a pause
+		// there is none, and nothing gets out until it is back.
+		gone = err == nil && (gone || !tunnel)
+	}
 	t, lost := e.targetOf(want)
 	known := lost == ""
 	if !known && want.Strict {
@@ -138,34 +144,27 @@ const secureLimit = 2 * time.Second // to read what a guard needs to know
 // the adapter watch the guard and put it back: it only does that with a guard it
 // was given in this run. Until all this is done the state is "recovering".
 //
-// gone says that the guard of the last run is not there, or may not be.
+// gone says that the guard of the last run is not there, or may not be. No
+// tunnel is left then that applications could be kept waiting for.
 func (e *Engine) secure(t target, gone bool) {
 	c := &e.co
+	if gone {
+		e.close(t, nil)
+		return
+	}
 	c.made = false // not in this run, as far as anybody knows
 	if t.mode() == ModeFilters {
 		return // names only; nothing else was ever stopped
 	}
 	e.update(func(m *model) { m.f.looking = e.mono() + lookLimit })
-	bare := func() {
-		// It needs to know nothing about the exit, so it always works. Even the
-		// tunnel is closed until an attempt has got further.
-		c.last = &link{target: t, plan: platform.Plan{Strict: true, LAN: e.lan(t)}}
-		e.fasten(c.last.plan)
-	}
 	ctx, done := e.begin(true)
 	defer done()
-	if gone && t.strict() {
-		// No tunnel is left that applications could be kept waiting for.
-		bare()
-		_ = e.proveBlock(ctx, c.last, *c.guard)
-		return
-	}
 	lctx, cancel := context.WithTimeout(ctx, secureLimit)
 	ls, f := e.links(lctx, t)
 	cancel()
 	switch {
 	case f == nil && e.barred(ls[0]) != nil:
-		bare()
+		e.closeAll(t)
 	case f == nil:
 		// The guard an attempt begins with. If the tunnel still runs, a strict
 		// profile waits here until it has been checked again.
@@ -174,11 +173,57 @@ func (e *Engine) secure(t target, gone bool) {
 		plan.Hold = ls[0].hold
 		e.fasten(plan)
 	case t.strict() && c.guard == nil:
-		bare()
+		e.closeAll(t)
 	}
 	if c.guard != nil {
 		_ = e.proveBlock(ctx, c.last, *c.guard)
 	}
+}
+
+// close stops everything before the way back to a connection is tried. was is
+// the one that was up before, if this run knows it.
+func (e *Engine) close(t target, was *link) {
+	c := &e.co
+	c.made = false
+	if t.mode() == ModeFilters {
+		return // names only; nothing else was ever stopped
+	}
+	c.bare = true
+	e.update(func(m *model) { m.f.looking = e.mono() + lookLimit })
+	ctx, done := e.begin(true)
+	defer done()
+	defer func() { _ = e.proveBlock(ctx, c.last, *c.guard) }()
+	l := was
+	if !t.strict() && (l == nil || !l.sameWay(t)) {
+		// An exit can be given by a name that nobody has looked up yet, and
+		// afterwards nobody can.
+		lctx, cancel := context.WithTimeout(ctx, secureLimit)
+		if ls, f := e.links(lctx, t); f == nil {
+			l = ls[0]
+		}
+		cancel()
+	}
+	if t.strict() || l == nil || !l.canHold {
+		if e.closeAll(t) == nil || t.strict() || l == nil {
+			return
+		}
+		// Not every system can do that. Then the guard of the connection has to do:
+		// it lets everybody into the tunnel and nowhere else, and there is none.
+	}
+	n := *l
+	n.target, n.plan.Strict, n.plan.LAN = t, false, e.lan(t)
+	c.last = &n
+	plan := n.plan
+	plan.Hold = n.canHold
+	e.fasten(plan)
+}
+
+// closeAll sets a guard that needs to know nothing about the exit. Even the
+// tunnel is closed until an attempt has got further.
+func (e *Engine) closeAll(t target) *failure {
+	c := &e.co
+	c.last = &link{target: t, plan: platform.Plan{Strict: true, LAN: e.lan(t)}}
+	return e.fasten(c.last.plan)
 }
 
 // fasten sets the guard whatever else is going on. A newer request or another

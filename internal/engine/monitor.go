@@ -339,12 +339,15 @@ func (e *Engine) peek() {
 		return // it could begin this time
 	}
 	l := c.last
-	if l == nil || c.guard == nil {
-		c.nextCheck = e.mono() + quietGap
-		return
-	}
 	ctx, done := e.begin(true)
 	defer done()
+	if l == nil || c.guard == nil {
+		c.nextCheck = e.mono() + quietGap
+		if c.want != nil && !e.frozen() && e.couldTry(ctx, *c.want) {
+			e.again() // filters stop nothing, so no guard is there to look at
+		}
+		return
+	}
 	e.mend(ctx, l)
 	plan := *c.guard
 	if l.mode() != ModeFilters && (c.refused || !c.made || plan.Tunnel == nil) {

@@ -50,6 +50,8 @@ type coordinator struct {
 
 	pauseEnd  time.Duration
 	pauseWall time.Time
+	paused    *link // what was up before the pause
+	bare      bool  // the guard was set without a tunnel, and none was made since
 
 	nextCheck   time.Duration
 	nextProof   time.Duration // when to look at a guard again that was not seen working
@@ -265,6 +267,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 
 	e.stage(op, "TUNNELING")
 	actx, part, partDone := withLimit(ctx, whole, tunnelLimit)
+	c.bare = false
 	err := e.system(e.withPrompt(actx, op, part), func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, held, e.recorder(op)) })
 	e.co.made = err == nil
 	if err != nil {
@@ -656,11 +659,15 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		if c.cur != nil {
 			c.back = c.cur
 		}
-		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
+		// Connecting during a pause ends it, and a pause ends closed.
+		over := c.pauseEnd != 0 && t.mode() != ModeFilters
+		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked || over, 0, 0, false
 		c.nextProof, c.proofs = 0, 0
 		c.asked, c.owed, c.names, c.rule, c.made = asked, false, names{}, "", false
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
-		if !asked && t.strict() {
+		if over {
+			e.close(t, c.paused)
+		} else if !asked && t.strict() {
 			e.byItself(op, t)
 		}
 		e.try()
@@ -734,7 +741,7 @@ func (e *Engine) giveUp(f *failure) {
 	c.asked = false
 	defer e.settled("error", f.exact())
 	switch {
-	case !e.holding() && !(c.was && c.want.strict()):
+	case !e.holding() && !c.was:
 		// Nothing was changed, so nothing is left to protect or to undo.
 		c.want, c.last, c.guard, c.shut = nil, nil, nil, false
 		e.forget()
@@ -1050,7 +1057,7 @@ func (e *Engine) pause(op string, d time.Duration) func() {
 		e.stopResolver()
 		t := was.target
 		c.cur, c.last, c.guard, c.shut, c.want = nil, nil, nil, false, &t
-		c.pauseEnd, c.pauseWall = e.mono()+d, e.now().Add(d)
+		c.pauseEnd, c.pauseWall, c.paused = e.mono()+d, e.now().Add(d), was
 		e.update(func(m *model) {
 			m.f = facts{phase: phasePaused, exitIP: ipNotConfigured}
 			m.answeredBy, m.filtering, m.pausedUntil = "system", false, c.pauseWall
@@ -1062,7 +1069,9 @@ func (e *Engine) pause(op string, d time.Duration) func() {
 }
 
 // resume ends a pause, on request or because its time is over. When it does not
-// work, traffic stays stopped: the person expects to be protected again.
+// work, traffic stays stopped: the person expects to be protected again. An
+// attempt can end before it has set a guard, for example on a laptop that wakes
+// up without a network, so everything is closed first.
 func (e *Engine) resume(op string) func() {
 	return func() {
 		c := &e.co
@@ -1075,9 +1084,7 @@ func (e *Engine) resume(op string) func() {
 		e.mu.Lock()
 		c.want.resolver = val(e.m.prefs.ResolverID) // it may be another one by now
 		e.mu.Unlock()
-		if c.want.strict() {
-			e.secure(*c.want, true)
-		}
+		e.close(*c.want, c.paused)
 		e.try()
 	}
 }

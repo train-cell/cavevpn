@@ -114,6 +114,7 @@
       "proof": [
         "tests/ui/connection.spec.ts::a pause has a length, says what it opens, and never reads as protected",
         "internal/engine/enginetest/connect_test.go::TestPause",
+        "internal/engine/enginetest/pause_test.go::TestPauseEndsAndNothingCanBegin",
         "internal/engine/enginetest/connect_test.go::TestStrictCannotPause",
         "internal/engine/enginetest/connect_test.go::TestSleepAndNetworkChange"
       ]
@@ -271,7 +272,8 @@
       "proof": [
         "tools/lab-engine/agent_lab.py::local_filters",
         "internal/engine/enginetest/settings_test.go::TestLocalFilters",
-        "internal/engine/enginetest/connect_test.go::TestPause"
+        "internal/engine/enginetest/connect_test.go::TestPause",
+        "internal/engine/enginetest/pause_test.go::TestPauseEndsAndNothingCanBegin"
       ]
     },
     {
