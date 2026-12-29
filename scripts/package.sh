@@ -9,10 +9,30 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
+SERVICE_FLAGS="-s -w -X main.version=$VERSION"
+
+# A service that does not know its version would take an older one for an update.
+service_knows_its_version() {
+  local said
+  said="$(cd "$ROOT" && go run -trimpath -ldflags="$SERVICE_FLAGS" ./cmd/cavevpn-agent version)"
+  [ "$said" = "$VERSION" ] || { echo "the service says version $said, not $VERSION" >&2; exit 1; }
+}
 TARGET="${1:-all}"
 
-rm -rf "$DIST"
+# Only what is built now is replaced, so packages for two systems can lie side by
+# side. "all" starts from nothing.
 mkdir -p "$DIST"
+case "$TARGET" in
+  all) old=("$DIST"/*) ;;
+  linux-arm64) old=("$DIST"/cavevpn-gateway_*_arm64.deb) ;;
+  linux-x64) old=("$DIST"/cavevpn-gateway_*_amd64.deb) ;;
+  linux-desktop-arm64) old=("$DIST"/cave-vpn_*_arm64.deb "$DIST"/cave-vpn-*.aarch64.rpm) ;;
+  linux-desktop-x64) old=("$DIST"/cave-vpn_*_amd64.deb "$DIST"/cave-vpn-*.x86_64.rpm) ;;
+  macos-arm64) old=("$DIST"/cavevpn_*_macos-arm64*) ;;
+  windows-x64) old=("$DIST"/cavevpn-windows-x64-*) ;;
+  *) echo "unknown target: $TARGET" >&2; exit 2 ;;
+esac
+rm -rf "${old[@]}"
 
 # Ensure SBOM & THIRD_PARTY_NOTICES.md are current and UI bundles are built
 python3 "$ROOT/tools/gen_sbom.py"
@@ -63,8 +83,9 @@ build_macos_pkg() {
   mkdir -p "$root/Applications" "$home/bin" "$home/doc" "$root/Library/LaunchDaemons" "$stage/scripts"
 
   echo "Building the macOS app and its service..."
+  service_knows_its_version
   "$ROOT/scripts/desktop/bundle.sh" "$root/Applications" app
-  (cd "$ROOT" && GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$home/bin/cavevpn-agent" ./cmd/cavevpn-agent)
+  (cd "$ROOT" && GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$SERVICE_FLAGS" -o "$home/bin/cavevpn-agent" ./cmd/cavevpn-agent)
   install -m 755 "$ROOT/native/macos/uninstall" "$home/bin/uninstall"
   install -m 644 "$ROOT/native/macos/$id.agent.plist" "$root/Library/LaunchDaemons/"
   install -m 755 "$ROOT/native/macos/postinstall" "$stage/scripts/postinstall"
@@ -97,10 +118,11 @@ build_windows_x64_bundle() {
   mkdir -p "$pkgroot"
 
   echo "Building the Windows service..."
+  service_knows_its_version
   (
     cd "$ROOT"
     export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
-    go build -trimpath -ldflags="-s -w" -o "$pkgroot/cavevpn-agent.exe" ./cmd/cavevpn-agent
+    go build -trimpath -ldflags="$SERVICE_FLAGS" -o "$pkgroot/cavevpn-agent.exe" ./cmd/cavevpn-agent
     go build -trimpath -ldflags="-s -w" -o "$pkgroot/cavevpn-setup.exe" ./native/windows/cavevpn-setup
   )
   # The same program under its short name runs doctor and recover.
@@ -152,7 +174,6 @@ case "$TARGET" in
   linux-desktop-x64)   build_linux_desktop amd64 ;;
   macos-arm64) build_macos_pkg ;;
   windows-x64) build_windows_x64_bundle ;;
-  *) echo "unknown target: $TARGET" >&2; exit 2 ;;
 esac
 
 # Generate SHA-256 checksums and structured dist/packages.json
