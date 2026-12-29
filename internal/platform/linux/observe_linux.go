@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -50,7 +51,7 @@ type observer struct {
 // Observe streams system changes until ctx ends. It sleeps in the kernel and
 // wakes only when something changed.
 func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
-	key, err := identityKey(a.o.StateDir)
+	key, err := local.NetworkKey(filepath.Join(a.o.StateDir, keyFile))
 	if err != nil {
 		return nil, fail(err)
 	}
@@ -294,7 +295,7 @@ func (o *observer) networkInfo() platform.NetworkInfo {
 		o.router = up.gateway
 		askNeighbor(up)
 	}
-	n.ID = networkID(o.key, n.Kind, n.Label, router)
+	n.ID = local.NetworkID(o.key, n.Kind, n.Label, router)
 	return n
 }
 

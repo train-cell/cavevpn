@@ -22,6 +22,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -502,14 +503,14 @@ func (a *Adapter) setBootGuard(strict bool, rec platform.Recorder) error {
 		if err := rec.Intend(res); err != nil {
 			return err
 		}
-		if err := writeFile(path, []byte("1\n")); err != nil {
+		if err := local.WriteFile(path, []byte("1\n")); err != nil {
 			return err
 		}
 		return rec.Observed(res)
 	case strict:
 		return rec.Observed(res)
 	case fileExists(path):
-		if err := removeFile(path); err != nil {
+		if err := local.RemoveFile(path); err != nil {
 			return err
 		}
 		return rec.Released(resBoot)
@@ -1038,9 +1039,9 @@ func (a *Adapter) undo(ctx context.Context, r platform.Resource) error {
 		if err := removeGuard(); err != nil {
 			return err
 		}
-		return removeFile(filepath.Join(a.o.RunDir, digestFile))
+		return local.RemoveFile(filepath.Join(a.o.RunDir, digestFile))
 	case resBoot:
-		return removeFile(filepath.Join(a.o.StateDir, armedFile))
+		return local.RemoveFile(filepath.Join(a.o.StateDir, armedFile))
 	case resSysctl:
 		return a.restoreMarkedReplies(r.Previous)
 	case resLink, resDNS:
@@ -1090,7 +1091,7 @@ func (a *Adapter) RemoveOwned(ctx context.Context) error {
 	}
 	// First of all: if the power fails halfway, the next start must not block a
 	// computer that was just being recovered.
-	note(resBoot, removeFile(filepath.Join(a.o.StateDir, armedFile)))
+	note(resBoot, local.RemoveFile(filepath.Join(a.o.StateDir, armedFile)))
 	for _, name := range []string{dnsLink, tunnelLink} {
 		id := resLink
 		if name == dnsLink {
@@ -1111,7 +1112,7 @@ func (a *Adapter) RemoveOwned(ctx context.Context) error {
 	note(resRoutes, checkTableIsFree(0))
 	note(resSysctl, a.restoreMarkedReplies(""))
 	note(resGuard, clearGuard())
-	note(resGuard, removeFile(filepath.Join(a.o.RunDir, digestFile)))
+	note(resGuard, local.RemoveFile(filepath.Join(a.o.RunDir, digestFile)))
 	if len(errs) == 0 && len(foreign) > 0 {
 		return &agentapi.Error{Code: "RESTORE_CONFLICT", Params: map[string]any{"resources": foreign}}
 	}
