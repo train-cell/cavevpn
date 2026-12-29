@@ -49,6 +49,21 @@ def close_for_the_first_time(s):
     assert s.until(lambda: not s.window()), "the window is hidden"
 
 
+def processes():
+    listed = subprocess.run(["ps", "-eo", "pid,ppid,stat,etimes,rss,comm"], capture_output=True, text=True, check=True)
+    return listed.stdout.splitlines()[1:]
+
+
+def pages_of(app):
+    """The processes that show the pages of this app. Those of other programs do
+    not count, and one that has ended keeps no memory."""
+    rows = [(line, *line.split(None, 5)) for line in processes()]
+    family = {str(app)}
+    while more := {pid for _, pid, parent, *_ in rows if parent in family} - family:
+        family |= more
+    return [line for line, pid, _, state, _, _, name in rows if pid in family and name.startswith("WebKitWebProc") and state[0] != "Z"]
+
+
 # --- both systems -----------------------------------------------------------
 
 
@@ -428,11 +443,10 @@ def a_page_hidden_for_long_gives_its_memory_back():
     with Stage("EXIT_ACTIVE", env={"CAVEVPN_KEEP_HIDDEN": "2"}) as s:
         s.up()
         assert s.until(s.window)
-        web = lambda: subprocess.run(["pgrep", "-c", "WebKitWebProces"], capture_output=True, text=True).stdout.strip()  # noqa: E731
-        assert web() != "0"
+        assert pages_of(s.app.pid), "the page has a process"
         assert s.until(s.in_front), "the window has the focus"
         close_for_the_first_time(s)
-        assert s.until(lambda: web() == "0", 10), web()
+        assert s.until(lambda: not pages_of(s.app.pid), 10), "\n".join(["a page is still there", *pages_of(s.app.pid), "", *processes()])
         assert s.app.poll() is None
         since = s.mark
         s.desktop.order("click Open")
