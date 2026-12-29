@@ -135,19 +135,18 @@ func (w *world) options() engine.Options {
 			}
 			// While applications wait, so does the program of the system that looks up
 			// names. Then only who asks the servers of the connection gets an answer.
-			w.os.mu.Lock()
-			if g := w.os.c.Guard; g != nil && g.Hold && (len(names) == 0 || !slices.Contains(w.os.c.DNS, names[0].String())) {
+			if w.os.holds() && !w.answersHeld(names) {
 				err = errors.New("no such host")
 			}
-			w.os.mu.Unlock()
 			w.tell(map[bool]string{true: "address", false: "address6"}[v4], aboutAddress(a, err))
 			return a, err
 		},
-		Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
+		Lookup: func(_ context.Context, host string, names []netip.Addr) ([]netip.Addr, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			// The system asks for names beside the tunnel, and a guard stops that.
-			if a := w.lookup[host]; a != nil && w.os.now() != "closed" {
+			// The system asks like an application, so a guard that is closed stops it.
+			// The servers behind a held tunnel answer only who asks them directly.
+			if a := w.lookup[host]; a != nil && (w.os.now() != "closed" || w.answersHeld(names)) {
 				return a, nil
 			}
 			return nil, errors.New("no such host")
@@ -585,6 +584,21 @@ func (w *world) ready(change set) (*app, string) {
 	x := a.addExit("Athens", "203.0.113.1:51820")
 	a.addProfile("p1", change)
 	return a, x
+}
+
+// holds reports whether only the agent may use the tunnel.
+func (o *fakeOS) holds() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.c.Guard != nil && o.c.Guard.Hold
+}
+
+// answersHeld reports whether these name servers can be reached while
+// applications wait: they have to be those of the held tunnel.
+func (w *world) answersHeld(names []netip.Addr) bool {
+	w.os.mu.Lock()
+	defer w.os.mu.Unlock()
+	return w.os.c.Guard != nil && w.os.c.Guard.Hold && len(names) > 0 && slices.Contains(w.os.c.DNS, names[0].String())
 }
 
 func (a *app) connect(profileID string) contracts.Operation {
