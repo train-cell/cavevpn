@@ -91,6 +91,7 @@ const (
 	ReasonPath        = "GATEWAY_PATH_CHECK"
 	ReasonSilent      = "TUNNEL_SILENT"
 	ReasonTampered    = "GUARD_TAMPERED"
+	ReasonUnseen      = "FLOW_NOT_OBSERVED" // of the guard: without a network there is nothing to try it with
 )
 
 var checkReason = map[string]string{CheckTunnel: ReasonTunnel, CheckRoute: ReasonRoute, CheckBlock: ReasonBlock, CheckDNS: ReasonDNS, CheckV4: ReasonEgress, CheckV6: ReasonEgress}
@@ -120,6 +121,12 @@ type proof struct {
 	wall   time.Time
 	at     time.Duration // running time, which also counts standby
 	ttl    time.Duration
+}
+
+// unseen says that the guard is in place, and that there is no network to try it
+// with. Nothing can leave then either.
+func (p proof) unseen(now time.Duration) bool {
+	return p.fresh(now) && p.status == unknown && p.detail == ReasonUnseen
 }
 
 func (p proof) fresh(now time.Duration) bool { return p.status != "" && now-p.at < p.ttl }
@@ -171,6 +178,8 @@ func derive(f facts, now time.Duration) (state, reason string) {
 			return StateDegraded, reason
 		case now < f.looking && guard.now(now) == unknown:
 			return StateRecovering, reason
+		case guard.unseen(now):
+			return StateChecking, reason
 		}
 		return StateError, reason
 	}
@@ -225,12 +234,20 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	if waiting {
 		return StateChecking, f.reason
 	}
+	// A profile that is not strict goes on without a proof that nothing leaves
+	// beside the tunnel. It is the one thing nobody may believe without one.
+	if guard := f.proofs[CheckBlock]; f.mode != ModeFilters && guard.unseen(now) {
+		return StateChecking, ReasonOffline
+	} else if f.mode != ModeFilters && guard.now(now) == failed {
+		return StateError, orElse(guard.reason, ReasonBlock)
+	}
 	// A check the profile does not depend on still has to be named when it
 	// found something.
 	optional := ""
 	for _, c := range checkOrder {
 		p := f.proofs[c]
-		if !slices.Contains(f.required, c) && (p.now(now) == failed || p.now(now) == unknown && p.fresh(now) && p.reason != "") {
+		unproven := c == CheckBlock && f.mode != ModeFilters // the tunnel works, and nobody can tell what goes beside it
+		if !slices.Contains(f.required, c) && (p.now(now) == failed || p.now(now) == unknown && p.fresh(now) && (p.reason != "" || unproven)) {
 			optional = orElse(p.reason, checkReason[c])
 			break
 		}

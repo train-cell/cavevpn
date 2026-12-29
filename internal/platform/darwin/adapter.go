@@ -638,10 +638,17 @@ func (a *Adapter) repairGuard(ctx context.Context, force bool) (repaired bool) {
 	if p == nil {
 		return false
 	}
-	if l := a.listing(ctx); !force && l != "" && rulesDigest(l) == a.note() {
+	if l := a.listing(ctx); !force && l != "" && rulesDigest(l) == a.note() && !a.disabled(ctx) {
 		return false
 	}
 	return a.setGuard(ctx, *p, noJournal{}) == nil
+}
+
+// disabled reports whether somebody turned PF off. The rules stay loaded then,
+// and nothing asks them.
+func (a *Adapter) disabled(ctx context.Context) bool {
+	out, err := a.sys.run(ctx, "", pfctl, "-s", "info")
+	return err == nil && strings.Contains(out, "Status: Disabled")
 }
 
 func (a *Adapter) keepCounts(ctx context.Context) {

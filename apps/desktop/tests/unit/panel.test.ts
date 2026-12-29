@@ -105,10 +105,16 @@ describe("a connection that is not whole", () => {
   it("is not called unprotected when only the proof is missing that nothing goes beside it", () => {
     const [exit, , , block] = factsOf(stateWith(SCENES.unproven()), demoExits()[0]!, DEMO_START, "en");
     expect([exit, block]).toMatchObject([{ value: "Φρανκφούρτη 1", tone: "warn" }, { tone: "unknown" }]);
-    expect(statusOf(stateWith(SCENES.unproven()), DEMO_START, "en")).toMatchObject({ tone: "warn", title: "Protection not confirmed", detail: "The tunnel works. It is not proven that nothing leaves beside it." });
+    const beside = "The tunnel works. It is not proven that nothing leaves beside it.";
+    expect(statusOf(stateWith(SCENES.unproven()), DEMO_START, "en")).toMatchObject({ tone: "warn", title: "Limited protection", detail: beside });
+    // It carries the traffic, so it can be ended and paused like any other.
+    expect(panel(SCENES.unproven())).toMatchObject({ kind: "active", main: { action: "disconnect", enabled: true }, canPause: true });
+    // A strict profile cannot go on like this. The words stay, and the state is the one of the service.
+    const strict = { ...SCENES.unproven(), state: "ERROR" as const };
+    expect(statusOf(stateWith(strict), DEMO_START, "en")).toMatchObject({ tone: "warn", title: "Protection not confirmed", detail: beside });
+    expect(panel(strict)).toMatchObject({ kind: "unsure", main: { action: "retry", enabled: true }, canPause: false });
     // A guard that does not hold, a wrong address and a tunnel that is gone are no question of proof.
-    const open = SCENES.unproven();
-    for (const worse of [SCENES.ERROR(), { ...open, reasonCode: "EXIT_MISMATCH" }, { ...open, checks: { ...open.checks, block: "fail" as const } }])
+    for (const worse of [SCENES.ERROR(), { ...strict, reasonCode: "EXIT_MISMATCH" }, { ...strict, checks: { ...strict.checks, block: "fail" as const } }])
       expect(statusOf(stateWith(worse), DEMO_START, "en")).toMatchObject({ tone: "error", detail: "Traffic from this computer may leave without protection." });
   });
 });

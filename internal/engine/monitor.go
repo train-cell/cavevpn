@@ -71,6 +71,9 @@ func (e *Engine) planChecks() {
 	if e.hub.Watched() {
 		gap = watchedGap
 	}
+	if n := e.co.unproven; e.co.cur != nil && 0 < n && n <= quickLooks {
+		gap = time.Duration(n) * unprovenGap
+	}
 	e.co.nextCheck = e.mono() + gap
 	e.planAddress()
 }
@@ -113,11 +116,13 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	defer done()
 	if reason != "" {
 		e.update(func(m *model) { m.f.proofs, m.f.reason = nil, reason })
-		if f := e.renewGuard(ctx, l, true); f != nil && !f.interrupted {
-			e.lost(l, f, nil)
-			return findings{}
-		}
 		address = address || e.asksAddress(l)
+	}
+	// Something newer may have ended this the last time. Then the guard still
+	// lets out what was allowed on the network before.
+	if f := e.renewGuard(ctx, l, reason != ""); f != nil && !f.interrupted {
+		e.lost(l, f, nil)
+		return findings{}
 	}
 	// Many things can end this before the address was asked for. Then the next
 	// check does it.
@@ -131,6 +136,27 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		return f
 	}
 	bad := f.judge()
+	if !l.strict() && l.mode() != ModeFilters && f.proofs[CheckBlock].status != pass && !interrupted(ctx) {
+		// The tunnel can work without its guard, and nobody has to lose it for that.
+		// Setting the guard again helps when another program took it away.
+		if f.proofs[CheckBlock].status == failed && e.mayRenew() {
+			_ = e.renewGuard(ctx, l, true)
+		}
+		if bad == nil { // otherwise everything is looked at again below
+			select {
+			case <-ctx.Done():
+			case <-time.After(secondLook):
+				ip := f.ip
+				if f = e.look(ctx, l); f.ip.status == "" {
+					f.ip = ip
+				}
+				if c.cur == nil {
+					return f
+				}
+				bad = f.judge()
+			}
+		}
+	}
 	// What was wrong before and still is needs no second look.
 	if still := known && c.names.wrong() != ""; bad != nil && !still && !interrupted(ctx) {
 		if f.proofs[CheckRoute].status == failed {
@@ -190,7 +216,19 @@ func (e *Engine) recheck(reason string, address bool) findings {
 			return f
 		}
 	}
-	e.update(func(m *model) { e.adopt(m, l, f) })
+	e.update(func(m *model) {
+		switch p := f.proofs[CheckBlock]; {
+		case p.status == pass || l.strict() || l.mode() == ModeFilters:
+			c.unproven = 0
+		default:
+			// Not seen is not gone. What was proven a moment ago counts until the
+			// next look, which is due in seconds.
+			if c.unproven++; c.unproven == 1 && p.status == unknown && m.f.proofs[CheckBlock].now(e.mono()) == pass {
+				f.proofs[CheckBlock] = m.f.proofs[CheckBlock]
+			}
+		}
+		e.adopt(m, l, f)
+	})
 	e.planChecks()
 	switch {
 	case !late:
@@ -345,6 +383,8 @@ func (e *Engine) peek() {
 		c.nextCheck = e.mono() + quietGap
 		if c.want != nil && !e.frozen() && e.couldTry(ctx, *c.want) {
 			e.again() // filters stop nothing, so no guard is there to look at
+		} else if c.want != nil && !e.frozen() && e.unguarded(ctx, *c.want) {
+			e.close(*c.want, nil)
 		}
 		return
 	}
@@ -450,12 +490,27 @@ func (e *Engine) mend(ctx context.Context, l *link) {
 	}
 }
 
+// unguarded reports whether the guard of an earlier run is gone. That one was
+// left in place because its tunnel still worked, and nobody else watches it.
+func (e *Engine) unguarded(ctx context.Context, t target) bool {
+	if t.mode() == ModeFilters {
+		return false
+	}
+	states, err := adapterCalls{e}.Inspect(ctx, e.jn().Resources())
+	return err == nil && !slices.ContainsFunc(states, func(s platform.ResourceState) bool {
+		return s.Resource.Kind == "firewall" && s.State != "missing"
+	})
+}
+
 // couldTry reports whether what stopped the last attempt before it began is
 // over: no way to the exit, or keys that could not be read.
 func (e *Engine) couldTry(ctx context.Context, t target) bool {
 	if e.reason() == "STORAGE_FULL" && !e.jn().HasRoom() {
 		return false
 	}
+	// Nobody looks after the guard while this waits for a system without a word.
+	ctx, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
 	links, f := e.links(ctx, t)
 	if f != nil || e.barred(links[0]) != nil {
 		return false
@@ -477,6 +532,28 @@ func (e *Engine) again() {
 		e.replaceOp(e.startOp("connect").OperationID)
 	}
 	c.tries, c.retryAt, c.refused, c.asked = 0, e.mono()+1, false, false
+}
+
+// mayRenew says whether the guard is set again now for a connection that goes on
+// without it. Three times that is done at once. After that it is not a mishap:
+// another program takes it away or keeps it from working, and every time can cost
+// the other programs their connections. So the time in between doubles, up to an
+// hour. A guard that stayed for ten minutes longer than that starts anew.
+func (e *Engine) mayRenew() bool {
+	c := &e.co
+	gap := time.Duration(0)
+	if more := c.renewals - renewTries; more >= 0 {
+		gap = renewGap << min(more, 7)
+	}
+	since := e.mono() - c.renewedAt
+	if c.renewals > 0 && since < gap {
+		return false
+	}
+	if since > gap+renewRest {
+		c.renewals = 0
+	}
+	c.renewals, c.renewedAt = c.renewals+1, e.mono()
+	return true
 }
 
 // renewGuard adapts the exceptions for the local network to the network the

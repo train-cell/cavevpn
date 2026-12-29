@@ -114,30 +114,41 @@ func TestNothingBelowTheManagedProfile(t *testing.T) {
 	})
 }
 
-// The limit also counts for what was stored, wanted or open before it came.
+// The limit also counts for what was stored, wanted or open before it came. It
+// asks for more protection, so it never opens what was closed.
 func TestManagedProfileComesLater(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		had   set
-		state string
-	}{
-		{"a manual connection", set{"failureMode": "manual"}, "OFF"},
-		{"a strict one with an open network", set{"failureMode": "strict", "lanAccess": true}, "BLOCKED"},
+	home := set{"onLogin": false, "onUntrustedWifi": false, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}
+	for name, had := range map[string]set{
+		"a manual connection":                {"failureMode": "manual"},
+		"a manual connection in a pause":     {"failureMode": "manual"},
+		"a strict one with an open network":  {"failureMode": "strict", "lanAccess": true, "autoConnect": home},
+		"a manual one with an open network":  {"failureMode": "manual", "lanAccess": true, "autoConnect": home},
+		"a manual connection, then a reboot": {"failureMode": "manual"},
 	} {
 		in(t, func(w *world) {
-			a, _ := w.ready(c.had)
+			a, _ := w.ready(had)
 			a.connect("p1")
 			a.until("EXIT_ACTIVE")
+			if strings.HasSuffix(name, "pause") {
+				a.wantOp(a.op(a.ask("connection.pause", set{"minutes": 5})), "ok", "")
+			}
 			w.stop()
 			w.limit(strictTunnel)
 			w.start()
 			a = w.app(ann)
-			time.Sleep(5 * time.Second)
-			if s := a.snap(); s.State != c.state || val(s.ReasonCode) != "POLICY_MANAGED" {
-				t.Errorf("%s: %s %s", c.name, s.State, val(s.ReasonCode))
+			time.Sleep(10 * time.Minute)
+			if s := say(a.snap()); s != "BLOCKED POLICY_MANAGED" || w.os.now() != "closed" {
+				t.Errorf("%s: it says %s, and applications reach %q", name, s, w.os.now())
 			}
-			if c.state == "BLOCKED" && !w.os.has("firewall") {
-				t.Errorf("%s: open", c.name)
+			if l := w.lan(); len(l) > 0 {
+				t.Errorf("%s: the local network is open: %v", name, l)
+			}
+			if strings.HasSuffix(name, "reboot") {
+				w.reboot()
+				a = w.app(ann)
+				if a.until("OFF POLICY_MANAGED"); w.os.now() != "open" {
+					t.Errorf("%s: applications reach %q", name, w.os.now())
+				}
 			}
 			a.refused("connection.connect", set{"profileId": "p1"}, "POLICY_MANAGED")
 			a.refused("profiles.clone", set{"profileId": "p1", "displayName": "copy"}, "POLICY_MANAGED")
@@ -145,7 +156,9 @@ func TestManagedProfileComesLater(t *testing.T) {
 			a.wantOp(a.op(a.ask("connection.connect", set{"profileId": office})), "ok", "")
 			a.until("EXIT_ACTIVE")
 			a.ask("connection.disconnect", set{})
-			a.until("OFF")
+			if a.until("OFF"); w.os.now() != "open" {
+				t.Errorf("%s: after disconnecting applications reach %q", name, w.os.now())
+			}
 		})
 	}
 }

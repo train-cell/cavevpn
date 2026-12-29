@@ -257,6 +257,27 @@ test.describe("changes with a preview", () => {
     expect(preview!.payload).toMatchObject({ kind: "profile", profile: { autoConnect: { onLogin: false, onUntrustedWifi: true, trustedNetworkIds: ["net-1"] } } });
   });
 
+  test("one trusted network in place of another is a change that can be applied", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    await cave.page.getByRole("region", { name: "Automatic connection" }).first().getByRole("switch", { name: /Wi-Fi/ }).check({ force: true });
+    const networks = cave.page.getByRole("group", { name: "Networks I trust" }).getByRole("checkbox");
+    const review = cave.page.getByRole("dialog");
+    await networks.nth(0).check({ force: true });
+    await button(cave, "Check").click();
+    await review.getByRole("button", { name: "Apply" }).click();
+    await expect(review).toHaveCount(0);
+    await networks.nth(0).uncheck({ force: true });
+    await networks.nth(1).check({ force: true });
+    await button(cave, "Check").click();
+    // The number is the same, so the line has to say that the networks are not.
+    await expect(review.locator(".diff__line")).toHaveCount(1);
+    await expect(review.locator(".diff__line")).toContainText("Networks you trust");
+    await expect(review.locator(".diff__line")).toContainText("1 (not the same as before)");
+    await expect(review.locator(".diff__line")).toContainText("Lowers protection");
+    await review.getByRole("button", { name: "Apply" }).click();
+    await expect(review).toHaveCount(0);
+  });
+
   test("combined protection locks its safety fields and says so", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     await cave.page.getByRole("radio", { name: "Combined protection" }).check({ force: true });
@@ -272,6 +293,9 @@ test("the program that answers DNS is named, and what is wrong with it is said w
   for (const resolver of ["bundled", "system", "checking", "broken", "none"] as const) {
     await cave.open({ lang: "en", resolver }, "devices");
     await expect(cave.page.locator("main")).toContainText(says[resolver]);
+    const ability = cave.page.getByRole("row", { name: /Local DNS filters/ });
+    if (resolver === "none") await expect(ability).toContainText("The program Unbound is missing");
+    else await expect(ability).not.toContainText("Unbound");
     await cave.open({ lang: "en", resolver }, "filters");
     await expect(cave.page.getByRole("heading", { name: "Categories" })).toBeVisible();
     const alert = cave.page.locator("main .cv-alert").filter({ hasText: "Unbound" });
@@ -646,6 +670,63 @@ test.describe("adding an exit", () => {
     await expect(dialog).toContainText("Εξωτερική έξοδος");
     const removals = (await cave.sent()).filter((s) => s.command === "exits.remove");
     expect(removals.every((r) => (r.payload as { dryRun?: boolean }).dryRun === true)).toBe(true);
+  });
+});
+
+test.describe("when nothing can be saved", () => {
+  const full = "There is not enough space for a safe change";
+
+  test("every page says so before somebody fills it in, with what helps", async ({ cave }) => {
+    for (const view of ["", "profiles", "filters", "firewall", "devices", "measurements", "settings"]) {
+      await cave.open({ lang: "en", storage: "full" }, view);
+      const notice = cave.page.locator("main .notice");
+      await expect(notice, view || "map").toHaveCount(1);
+      await expect(notice).toContainText(full);
+      await expect(notice).toContainText("Free some disk space");
+    }
+    await cave.open({ lang: "en" }, "settings");
+    await expect(cave.page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(cave.page.locator("main .notice")).toHaveCount(0);
+  });
+
+  test("a disk that gets full is known on every page after the first refusal, and one with room again after the first success", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const notice = cave.page.locator("main .notice");
+    const theme = (name: string): Promise<void> => cave.page.getByRole("radio", { name, exact: true }).click({ force: true });
+    await cave.page.evaluate(() => window.caveDemo!.agent.setStorage("full"));
+    await theme("Light");
+    await expect(notice).toContainText(full);
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(notice).toContainText(full);
+    await cave.page.evaluate(() => (window.location.hash = "#/settings"));
+    await cave.page.evaluate(() => window.caveDemo!.agent.setStorage("ok"));
+    await theme("Light");
+    await expect(notice).toHaveCount(0);
+  });
+
+  test("storage that can only be read leads to recovery", async ({ cave }) => {
+    await cave.open({ lang: "en", storage: "read-only" }, "filters");
+    const notice = cave.page.locator("main .notice");
+    await expect(notice).toContainText("Settings cannot be saved");
+    await notice.getByRole("button", { name: "Open recovery" }).click();
+    await expect(cave.page).toHaveURL(/#\/recovery$/);
+    await expect(notice).toHaveCount(1);
+    await expect(notice.getByRole("button")).toHaveCount(0);
+  });
+
+  test("a full disk does not lock the way to the first profile", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, storage: "full" });
+    await expect(cave.page.locator("main .cv-alert").filter({ hasText: full })).toBeVisible();
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await button(cave, "New profile").click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("Mine");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toContainText(full);
+    await cave.page.evaluate(() => window.caveDemo!.agent.setStorage("ok"));
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(cave.page.locator("main .notice")).toHaveCount(0);
   });
 });
 

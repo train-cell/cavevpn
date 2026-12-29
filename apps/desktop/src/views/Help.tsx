@@ -99,7 +99,7 @@ const TOPICS: Texts[] = [
   {
     title: ["Παύση και αυτόματη σύνδεση", "Pause and automatic connection"],
     a: ["Παύση για 5, 15 ή 30 λεπτά υπάρχει μόνο σε προφίλ όπου έχεις επιλέξει «Απόφαση δική μου». Όσο διαρκεί, η κίνηση βγαίνει χωρίς VPN. Μετά από ύπνο ή επανεκκίνηση η παύση ακυρώνεται.", "A pause of 5, 15 or 30 minutes exists only in profiles where you have chosen “I decide”. While it lasts, traffic leaves without the VPN. After sleep or a restart the pause is cancelled."],
-    b: ["Η αυτόματη σύνδεση σε άγνωστο Wi-Fi ρυθμίζεται σε κάθε προφίλ. Μέχρι να την ανοίξεις δεν γίνεται τίποτα μόνο του.", "Automatic connection on unknown Wi-Fi is set in each profile. Until you turn it on, nothing happens by itself."],
+    b: ["Η αυτόματη σύνδεση σε άγνωστο Wi-Fi ρυθμίζεται σε κάθε προφίλ. Μέχρι να την ανοίξεις δεν γίνεται τίποτα μόνο του. Η σύνδεση μένει και όταν γυρίσεις σε δίκτυο που εμπιστεύεσαι, μέχρι να αποσυνδεθείς. Αν πριν είχες μόνο φίλτρα, μετά την αποσύνδεση τα ανοίγεις ξανά εσύ.", "Automatic connection on unknown Wi-Fi is set in each profile. Until you turn it on, nothing happens by itself. The connection stays when you are back on a network you trust, until you disconnect. If you had only filters before, you turn them on again yourself after that."],
   },
   {
     title: ["Τι αποθηκεύεται", "What is stored"],

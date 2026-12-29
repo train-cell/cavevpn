@@ -297,7 +297,12 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	line("blockWithoutExitIp", onOff(needs(old)), onOff(needs(n.Profile)), weaker(needs(old)))
 	line("autoConnect.onLogin", onOff(was.OnLogin), onOff(will.OnLogin), "none")
 	line("autoConnect.onUntrustedWifi", onOff(was.OnUntrustedWifi), onOff(will.OnUntrustedWifi), weaker(was.OnUntrustedWifi))
-	line("autoConnect.trustedNetworkIds", strconv.Itoa(len(was.TrustedNetworkIDs)), strconv.Itoa(len(will.TrustedNetworkIDs)), weaker(len(will.TrustedNetworkIDs) > len(was.TrustedNetworkIDs)))
+	// Networks are only counted, because many have no name. One can take the place
+	// of another then, and the number stays the same.
+	if trusts, distrusts := gained(was.TrustedNetworkIDs, will.TrustedNetworkIDs), gained(will.TrustedNetworkIDs, was.TrustedNetworkIDs); trusts || distrusts {
+		before, after := strconv.Itoa(len(was.TrustedNetworkIDs)), strconv.Itoa(len(will.TrustedNetworkIDs))
+		pv.Lines = append(pv.Lines, contracts.ChangePreviewLinesItem{Path: "autoConnect.trustedNetworkIds", Before: &before, After: &after, Risk: weaker(trusts)})
+	}
 	line("autoConnect.onlyOnAcPower", onOff(was.OnlyOnAcPower), onOff(will.OnlyOnAcPower), weaker(will.OnlyOnAcPower))
 	for _, w := range []struct {
 		on   bool
@@ -316,11 +321,16 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	return nil
 }
 
+// gained reports whether the new list has something that the old one has not.
+func gained(old, n []string) bool {
+	return slices.ContainsFunc(n, func(id string) bool { return !slices.Contains(old, id) })
+}
+
 // onlyCloses reports whether a profile changes in nothing that matters except
 // that the local network is less open.
 func onlyCloses(old, n contracts.Profile) bool {
 	trusted := old.AutoConnect.TrustedNetworkIDs
-	if n.LanAccess && (!old.LanAccess || slices.ContainsFunc(n.AutoConnect.TrustedNetworkIDs, func(id string) bool { return !slices.Contains(trusted, id) })) {
+	if n.LanAccess && (!old.LanAccess || gained(trusted, n.AutoConnect.TrustedNetworkIDs)) {
 		return false
 	}
 	n.LanAccess, n.AutoConnect.TrustedNetworkIDs = old.LanAccess, trusted
@@ -855,9 +865,35 @@ func (e *Engine) rollback(op, id string) func() {
 			e.finishAfter(stored, op, "ok", "")
 			return
 		}
+		if (c.cur != nil || c.was) && lessThan(*c.want, t) {
+			// Nobody confirmed what is up, or was until its exit died, so it is
+			// nothing to return to. It ends closed, also when the way back is not
+			// there just now.
+			e.replaceOp(op)
+			c.cur = nil
+			e.byItself(op, t)
+		}
 		end := func() <-chan struct{} { return stored }
 		e.reconnect(op, t, &hooks{ok: end, failed: end})()
 	}
+}
+
+// lessThan reports whether a protects less than b in something that an
+// administrator could set a limit for, lets out more of the local network, shows
+// the address of the house where b hides it, or tells names to another provider.
+func lessThan(a, b target) bool {
+	if b.mode() == ModeFilters {
+		return false // those stop nothing, so there is nothing to stay closed for
+	}
+	opens := func(t target) []string {
+		if !t.profile.LanAccess {
+			return nil
+		}
+		return t.profile.AutoConnect.TrustedNetworkIDs
+	}
+	known := opens(b)
+	return a.weaker(b) != "" || a.mode() == ModeHome && b.mode() != ModeHome || b.local() && a.resolver != b.resolver ||
+		slices.ContainsFunc(opens(a), func(id string) bool { return !slices.Contains(known, id) })
 }
 
 func (e *Engine) policyConfirm(c *call) (*change, *agentapi.Error) {

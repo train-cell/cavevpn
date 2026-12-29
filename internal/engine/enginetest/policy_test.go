@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -198,6 +200,44 @@ func TestPreviewsAreExact(t *testing.T) {
 	})
 }
 
+// The trusted networks can change while their number stays the same. The person has
+// to see that, and has to be able to apply it.
+func TestAPreviewKnowsTheNetworksAndNotOnlyTheirNumber(t *testing.T) {
+	auto := func(trusted ...string) set {
+		return set{"onLogin": false, "onUntrustedWifi": true, "trustedNetworkIds": append([]string{}, trusted...), "onlyOnAcPower": false}
+	}
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"autoConnect": auto("net-home", "net-work")})
+		look := func(trusted ...string) map[string]any {
+			return a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "autoConnect": auto(trusted...)})})
+		}
+		line := func(before, after, risk string) []any {
+			return []any{map[string]any{"path": "autoConnect.trustedNetworkIds", "before": before, "after": after, "risk": risk}}
+		}
+		for name, c := range map[string]struct {
+			trusted []string
+			want    []any
+		}{
+			"the same ones in another order": {[]string{"net-work", "net-home"}, []any{}},
+			"one fewer":                      {[]string{"net-home"}, line("2", "1", "none")},
+			"one in place of another":        {[]string{"net-home", "net-cafe"}, line("2", "2", "reduces-protection")},
+			"fewer, and a new one":           {[]string{"net-cafe"}, line("2", "1", "reduces-protection")},
+		} {
+			if got := look(c.trusted...)["lines"]; !reflect.DeepEqual(got, any(c.want)) {
+				t.Errorf("%s: %v instead of %v", name, got, c.want)
+			}
+		}
+		pv := look("net-home", "net-cafe")
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		for _, p := range a.ask("profiles.list", set{})["items"].([]any) {
+			p := p.(map[string]any)
+			if got := p["autoConnect"].(map[string]any)["trustedNetworkIds"]; p["profileId"] == "p1" && !reflect.DeepEqual(got, []any{"net-home", "net-cafe"}) {
+				t.Errorf("stored %v", got)
+			}
+		}
+	})
+}
+
 func (a *app) mode(id string) string {
 	a.w.t.Helper()
 	for _, p := range a.ask("profiles.list", set{})["items"].([]any) {
@@ -335,6 +375,131 @@ func TestUnconfirmedChangeOfALostConnection(t *testing.T) {
 		defer w.os.mu.Unlock()
 		if a.mode("p1") != "manual" || w.os.c.Guard.Strict {
 			t.Errorf("the profile says %s, the guard is strict: %v", a.mode("p1"), w.os.c.Guard.Strict)
+		}
+	})
+}
+
+// Somebody tries less protection and does not confirm it. The way back is not
+// there just now, for example because the network is away. What was not
+// confirmed does not go on for that.
+func TestLessProtectionIsNotKept(t *testing.T) {
+	for name, c := range map[string]struct{ had, tried set }{
+		"strict":                   {set{"failureMode": "strict"}, set{"failureMode": "manual"}},
+		"closed local network":     {nil, atHome(nil)},
+		"names filtered here":      {set{"dnsPolicy": "local-filter"}, set{"dnsPolicy": "tunnel"}},
+		"a VPN, not filters alone": {nil, set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"}},
+	} {
+		for _, how := range []string{"nobody answers", "taken back"} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(c.had)
+					a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+					a.connect("p1")
+					change := set{"revision": 1}
+					for k, v := range c.tried {
+						change[k] = v
+					}
+					pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", change)})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					w.refuse(noWay, "Prepare")
+					if how == "taken back" {
+						a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]}))
+					} else {
+						time.Sleep(65 * time.Second)
+					}
+					for range 2 {
+						time.Sleep(5 * time.Minute)
+						if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" || len(w.lan()) > 0 {
+							t.Errorf("it says %s, applications reach %q and %v", say(s), w.os.now(), w.lan())
+						}
+					}
+					w.refuse(nil)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+					if want := c.had["failureMode"] == "strict"; w.strict() != want || len(w.lan()) > 0 {
+						t.Errorf("the guard is strict: %v, and lets %v through", w.strict(), w.lan())
+					}
+				})
+			})
+		}
+	}
+}
+
+// The exit dies while less protection is tried, or the computer starts again in
+// the middle. The profile says strict afterwards, and so it is.
+func TestLessProtectionThatIsInterrupted(t *testing.T) {
+	for name, c := range map[string]struct {
+		dead bool
+		wait time.Duration
+	}{
+		"the exit dies":                     {true, 70 * time.Second},
+		"the exit dies, and nobody waited":  {true, 10 * time.Second},
+		"the computer starts in the middle": {false, 10 * time.Second},
+	} {
+		for _, clean := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, stopped in order: %v", name, clean), func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": "strict"})
+					a.connect("p1")
+					pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "manual"})})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					if c.dead {
+						w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+						w.os.emit(platform.EventTunnelLost)
+					}
+					w.refuse(noWay, "Prepare")
+					time.Sleep(c.wait)
+					if c.wait > time.Minute && (a.snap().State != "BLOCKED" || !w.os.has("boot")) {
+						t.Errorf("nobody confirmed it, and it says %s, next start closed: %v", say(a.snap()), w.os.has("boot"))
+					}
+					if !clean {
+						w.crash()
+					}
+					w.reboot()
+					a = w.app(ann)
+					time.Sleep(20 * time.Second)
+					if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" || a.mode("p1") != "strict" {
+						t.Errorf("after the start it says %s, applications reach %q, and the profile is %s", say(s), w.os.now(), a.mode("p1"))
+					}
+					w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+					w.refuse(nil)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+				})
+			})
+		}
+	}
+}
+
+// Another provider of names is tried and not confirmed. The one from before
+// comes back or nothing does.
+func TestProviderThatIsNotConfirmed(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"dnsPolicy": "local-filter"})
+		a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		pv := a.ask("policy.preview", set{"kind": "resolver", "resolverId": "cloudflare-1111"})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.refuse(noWay, "Prepare")
+		time.Sleep(70 * time.Second)
+		if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" {
+			t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+		}
+		w.refuse(nil)
+		a.within(3*time.Minute, "EXIT_ACTIVE")
+	})
+}
+
+// Somebody tries more protection and does not confirm it. When the way back is
+// not there, the connection that works stays.
+func TestMoreProtectionIsKept(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.refuse(noWay, "Prepare")
+		time.Sleep(70 * time.Second)
+		if s := a.snap(); s.State != "EXIT_ACTIVE" {
+			t.Errorf("it says %s", say(s))
 		}
 	})
 }
@@ -529,6 +694,44 @@ func TestLocalNetworkOfAnotherPlaceWhileBlocked(t *testing.T) {
 			t.Errorf("state %s, on a network nobody trusts, still reachable outside the tunnel: %v", say(a.snap()), got)
 		}
 	})
+}
+
+// Somebody asks for another exit just while the guard is adapted to the next
+// network, and that exit cannot be reached. The connection stays, and what was
+// open at home is closed all the same.
+func TestLocalNetworkOfAnotherPlaceIsForgotten(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		for _, wait := range []time.Duration{0, 50 * time.Millisecond, 500 * time.Millisecond} {
+			in(t, func(w *world) {
+				a, _ := w.ready(atHome(set{"failureMode": mode}))
+				spare := a.addExit("Spare", elsewhere)
+				a.connect("p1")
+				if len(w.lan()) == 0 {
+					t.Fatal("nothing is open at home, so this test proves nothing")
+				}
+				w.os.hook(func(ctx context.Context, step string) error {
+					switch step {
+					case "Guard", "Hold": // some systems need a moment for that
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-time.After(100 * time.Millisecond):
+						}
+					case "Prepare":
+						return noWay
+					}
+					return nil
+				})
+				w.os.move(platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"})
+				time.Sleep(wait)
+				a.ask("connection.switch", set{"exitId": spare})
+				time.Sleep(5 * time.Second)
+				if got := w.lan(); len(got) != 0 {
+					t.Errorf("%s, asked after %v: on a network nobody trusts, still reachable outside the tunnel: %v", mode, wait, got)
+				}
+			})
+		}
+	}
 }
 
 // Taking a permission back works in every state, and it does not wait for

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/train-cell/cavevpn/internal/contracts"
 )
 
 func TestReadManaged(t *testing.T) {
@@ -34,6 +36,35 @@ func TestReadManaged(t *testing.T) {
 		var wrong *ManagedError
 		if p != nil || !errors.As(err, &wrong) || wrong.Field != c.field || wrong.Rule != c.rule {
 			t.Errorf("%s: %+v, %v", name, p, err)
+		}
+	}
+}
+
+// What nobody confirmed is not returned to when it protects less than what was
+// there before, in any of the settings that an administrator can set a limit for.
+func TestLessThan(t *testing.T) {
+	yes := true
+	base := contracts.Profile{RoutingMode: ModeDirect, DNSPolicy: "tunnel", FailureMode: "manual"}
+	with := func(change func(p *contracts.Profile)) target {
+		p := base
+		change(&p)
+		return target{profile: p}
+	}
+	home := func(ids ...string) func(p *contracts.Profile) {
+		return func(p *contracts.Profile) { p.LanAccess, p.AutoConnect.TrustedNetworkIDs = true, ids }
+	}
+	for name, c := range map[string]struct{ less, more target }{
+		"strict":              {with(func(*contracts.Profile) {}), with(func(p *contracts.Profile) { p.FailureMode = "strict" })},
+		"a confirmed address": {with(func(*contracts.Profile) {}), with(func(p *contracts.Profile) { p.BlockWithoutExitIP = &yes })},
+		"combined":            {with(func(*contracts.Profile) {}), with(func(p *contracts.Profile) { p.Preset = "combined" })},
+		"names filtered here": {with(func(*contracts.Profile) {}), with(func(p *contracts.Profile) { p.DNSPolicy = "local-filter" })},
+		"an exit, not home":   {with(func(p *contracts.Profile) { p.RoutingMode = ModeHome }), with(func(*contracts.Profile) {})},
+		"a VPN":               {with(func(p *contracts.Profile) { p.RoutingMode = profileFilters }), with(func(*contracts.Profile) {})},
+		"no local network":    {with(home("one")), with(func(*contracts.Profile) {})},
+		"one trusted network": {with(home("one", "two")), with(home("one"))},
+	} {
+		if !lessThan(c.less, c.more) || lessThan(c.more, c.less) || lessThan(c.more, c.more) {
+			t.Errorf("%s: %v, the other way %v", name, lessThan(c.less, c.more), lessThan(c.more, c.less))
 		}
 	}
 }

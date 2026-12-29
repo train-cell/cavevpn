@@ -92,7 +92,7 @@ describe("the first profiles", () => {
     open(service);
     const mac = new Service();
     // The system could do it, and the package brings no program that answers names.
-    mac.status = demoService("none");
+    mac.capabilities = demoCapabilities("macos-arm64", "none");
     open(mac);
     await settled();
     expect(service.saved.map((p) => p.profileId)).toEqual(["vpn"]);

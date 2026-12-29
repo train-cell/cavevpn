@@ -93,6 +93,7 @@ fn facts(hub: &Hub, down_since: Option<Instant>) -> Facts {
         link_down_long: down_since.is_some_and(|t| t.elapsed() >= LONG),
         state: s.map(|s| s.state),
         desired: s.map(|s| s.desired),
+        reason: s.is_some_and(|s| s.reason_code.is_some()),
         watching: view.visible && view.focused,
         enabled: view.preferences.as_ref().is_none_or(|p| p.notifications),
         change_waiting: view.link == LinkState::Ready

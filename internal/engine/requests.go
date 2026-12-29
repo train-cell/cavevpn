@@ -40,11 +40,28 @@ func (e *Engine) register() {
 	}
 }
 
+// capabilities is what the system allows, and whether the program is there that
+// answers names for the local filters. The adapter sees only the system. An
+// attempt does not ask here: it goes on and says what is missing when it fails.
+func (e *Engine) capabilities(c *call) (any, *agentapi.Error) {
+	all := e.o.Adapter.Capabilities(c.ctx)
+	if e.o.Resolver.Program().State != resolver.ProgramMissing {
+		return all, nil
+	}
+	all.Items = slices.Clone(all.Items)
+	for i := range all.Items {
+		if it := &all.Items[i]; it.Name == "local-filters" && it.Supported {
+			it.Supported, it.ReasonCode = false, opt("DNS_PROGRAM_MISSING")
+		}
+	}
+	return all, nil
+}
+
 // These answers come from the system and may take a moment.
 func (e *Engine) slowReader(name string) reader {
 	switch name {
 	case "capabilities.get":
-		return func(c *call) (any, *agentapi.Error) { return e.o.Adapter.Capabilities(c.ctx), nil }
+		return e.capabilities
 	case "speed.results":
 		return e.speedResults // the first time it reads a file
 	case "recovery.inspect":
@@ -191,7 +208,9 @@ func (e *Engine) startConnect(c *call, kind string, t target) *change {
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.connect(op.OperationID, t)},
 		apply: func(m *model) {
 			m.requestedProfile, m.requestedExit, m.desired, m.op = t.profile.ProfileID, t.exit, t.mode(), op.OperationID
-			e.jobs.quiet = false
+			// Filters alone are a decision against the VPN on this network, and no
+			// rule takes it back.
+			e.jobs.quiet = t.mode() == ModeFilters
 			e.jobs.request = request{op: op.OperationID, uid: c.who.UID, name: c.name, digest: string(d), base: c.base}
 			if m.f.phase == phaseIdle || m.f.phase == phaseFailed || m.f.phase == phasePaused {
 				m.f.phase, m.f.reason, m.pausedUntil = phaseConnecting, "", time.Time{}
