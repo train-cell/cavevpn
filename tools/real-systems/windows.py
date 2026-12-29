@@ -18,6 +18,7 @@ because Windows lets such traffic pass inside.
 import argparse
 import contextlib
 import ctypes
+import datetime
 import json
 import os
 import re
@@ -96,6 +97,14 @@ def drops(xml, names):
                     "to": f"{head.findtext('remoteAddrV4') or head.findtext('remoteAddrV6') or '?'}:{head.findtext('remotePort') or '?'}",
                     "filter": names.get(number, f"unknown filter {number}")})
     return out
+
+
+def moment(text):
+    """The time of an event of Windows, in seconds like all others. 0 when it is none."""
+    try:
+        return datetime.datetime.fromisoformat(re.sub(r"(\.\d{1,6})\d*", r"\1", text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
 
 
 def datagrams(marks, packets):
@@ -736,7 +745,7 @@ def older_round(m, at, way):
             "connections": len(ways) - ways.count("udp"), "busy": ways.count("busy"), "sending before": len({port(x) for x in before if who[port(x)] in ("busy", "silent")}),
             "packets in the second before": {c: [card(x) for x in before].count(c) for c in sorted({card(x) for x in before})},
             "at once": [x for x in late if seconds(x) <= ONTHEWAY], "late": [x for x in late if seconds(x) > ONTHEWAY],
-            "without data": m.tally(packets, zero, end)["goodbye"], "the container": of_guest(m, guest, zero + ONTHEWAY, end, zero), "seconds closed": round(end - zero, 1), "lost by the counter": m.lost,
+            "without data": m.tally(packets, zero, end)["goodbye"], "the container": of_guest(m, guest, zero + ONTHEWAY, end, zero), "closed": [zero, end], "seconds closed": round(end - zero, 1), "lost by the counter": m.lost,
             "what the program saw": {w: seen_by([c for c in json.loads(files["out"].read_text(encoding="utf-8")) if c["way"] == w], zero) for w in common.WAYS} if files["out"].exists() else None}
 
 
@@ -760,12 +769,11 @@ def older(m):
                 for way in ("guard", "killed", "without"):
                     began = time.time()
                     r = older_round(m, at, way)
-                    if not i:
-                        dropped = m.dropped(time.time() - began + 5)
-                        names = [(x["protocol"], x["filter"]) for x in dropped]
-                        r["dropped by"] = {f"{n[0]} {n[1]}": names.count(n) for n in sorted(set(names))}
-                        names = [x["filter"] for x in dropped if x["to"] == CALLED or "FORWARD" in x["filter"]]
-                        r["the container was stopped by"] = {n: names.count(n) for n in sorted(set(names))}
+                    dropped = [x for x in m.dropped(time.time() - began + 5) if r["closed"][0] <= moment(x["at"]) <= r["closed"][1]]
+                    names = [(x["protocol"], x["filter"]) for x in dropped]
+                    r["dropped by"] = {f"{n[0]} {n[1]}": names.count(n) for n in sorted(set(names))}
+                    names = [x["filter"] for x in dropped if x["to"] == CALLED or "FORWARD" in x["filter"]]
+                    r["the container was stopped by"] = {n: names.count(n) for n in sorted(set(names))}
                     rounds.append(r)
                     m.report.keep("older.json", rounds)
     finally:
@@ -780,12 +788,20 @@ def older(m):
             f"without the filters for single packets {len(without)} times: {count(without, 'late')} later ({asked(without)} only ask), {count(without, 'at once')} at once, "
             f"{bare(without)} without data; while it was open, the counter saw {open_['packets on the card']}")
     # A container is no program of this computer, and what is promised about it stands in ADR 0004. So it is said, and does not fail.
-    theirs = [r["the container"] for r in full], [r["the container"] for r in without], [open_["the container"]]
-    sums = [f"it tried {sum(x['tried'] for x in some)} packets, {sum(len(x['left']) for x in some)} left over the ordinary card and {sum(len(x['arrived']) for x in some)} arrived for it" for some in theirs]
-    text += f"; a container behind the address translation of Windows: while everything was open {sums[2]}; with all filters {sums[0]}; without those for single packets {sums[1]}"
+    # A packet that a filter for connections refuses never comes as far as a card. Only the list of drops shows that the container tried.
+    def theirs(some):
+        stopped = [r.get("the container was stopped by", {}) for r in some]
+        by = {n: sum(x.get(n, 0) for x in stopped) for n in sorted({n for x in stopped for n in x})}
+        some = [r["the container"] for r in some]
+        return ((f"Windows refused {sum(by.values())} attempts {by}, " if by else "") + f"{sum(x['tried'] for x in some)} of its packets came as far as a card, "
+                f"{sum(len(x['left']) for x in some)} left over the ordinary one and {sum(len(x['arrived']) for x in some)} arrived for it")
+    text += f"; a container behind the address translation of Windows: while everything was open {theirs([open_])}; with all filters {theirs(full)}; without those for single packets {theirs(without)}"
+    quiet = sum(not r["the container"]["tried"] and not r["the container was stopped by"] for r in rounds)
+    if quiet:
+        text += f" (in {quiet} of {len(rounds)} rounds nobody saw it try, so those prove nothing)"
     if not open_["the container"]["left"]:
         text += " (NOT PROVOKED: it did not get out while everything was open either)"
-    gap = [x for c in theirs[0] for x in c["left"]]
+    gap = [x for r in full for x in r["the container"]["left"]]
     if gap:
         text += f"; GAP: the container gets past the filters: {gap[:4]}"
     check(count(full, "late") == 0, f"LEAK: {text}: {[x for r in full for x in r['late']][:8]}")

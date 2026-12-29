@@ -4,6 +4,7 @@
     python3 tests/real_systems_test.py
 """
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -835,6 +836,7 @@ class PretendedPC(windows.Computer):
         self.arrived = 0
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
+        self.refused = []  # when Windows refused something of the container
         self.docker, self.asked = "STOPPED" if "docker" in (args.trouble or "") else "RUNNING", []
 
     def send(self, *packets):
@@ -851,8 +853,11 @@ class PretendedPC(windows.Computer):
         return ["10.0.0.4", "172.20.0.1", "127.0.0.1"]
 
     def container_calls(self, at, gets_out):
-        """A datagram of the container on its cable, and the same one over the ordinary card with the address of this computer."""
+        """A datagram of the container on its cable, and the same one over the ordinary card with the address of this computer. Or Windows refuses it before."""
         text = b"cavevpn-container-old-%06d." % len(self.packets)
+        if not gets_out and self.trouble != "the container has no way out":
+            self.refused += [time.time()] * (self.trouble != "the container stands still")
+            return
         self.packets.append((at, frame(ip4("172.20.0.7", "198.51.100.10", 17, struct.pack(">HHHH", 49160, 21500, 8 + len(text), 0) + text), GUEST)))
         if gets_out:
             self.packets += [(at + 0.001, frame(ip4("10.0.0.4", "198.51.100.10", 17, struct.pack(">HHHH", 1024, 21500, 8 + len(text), 7) + text)))] * 2
@@ -989,7 +994,10 @@ class PretendedPC(windows.Computer):
             if cmd[1] == "doctor":
                 return (1, "It is not running. Cave VPN stops traffic") if self.guard else (0, "Cave VPN does not stop any traffic.")
         elif tool == "netsh":
-            (self.work / "events.xml").write_text(EVENTS.replace("70123", "66") if self.trouble == "another firewall stopped it" else EVENTS, encoding="utf-8")
+            more = "".join(f"<item><header><timeStamp>{datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()[:-6]}Z</timeStamp><ipProtocol>17</ipProtocol><remoteAddrV4>198.51.100.10</remoteAddrV4>"
+                           "<remotePort>21500</remotePort></header><classifyDrop><filterId>70123</filterId></classifyDrop></item>\n" for t in self.refused)
+            events = EVENTS.replace("</netEvents>", more + "</netEvents>")
+            (self.work / "events.xml").write_text(events.replace("70123", "66") if self.trouble == "another firewall stopped it" else events, encoding="utf-8")
         elif tool == "docker":
             if cmd[1] == "version":
                 if self.docker == "START_PENDING" and self.trouble != "docker never answers":
@@ -1087,9 +1095,11 @@ class RehearsalOnWindows(unittest.TestCase):
 
     def test_a_container_is_counted_on_its_own(self):
         """What arrives for it is no leak of this computer, and what it sends is said. A program of this computer still fails the phase."""
-        for trouble, text in ((None, "with all filters it tried 2 packets, 0 left over the ordinary card and 0 arrived for it; without those for single packets it tried 1 packets, 1 left"),
-                              ("a server answers the container", "with all filters it tried 2 packets, 0 left over the ordinary card and 2 arrived for it"),
-                              ("the container gets out", "with all filters it tried 2 packets, 2 left over the ordinary card and 0 arrived for it"),
+        for trouble, text in ((None, "with all filters Windows refused 2 attempts {'cavevpn: guard_drops': 2}, 0 of its packets came as far as a card, 0 left over the ordinary one and 0 arrived for it; "
+                                     "without those for single packets 1 of its packets came as far as a card, 1 left"),
+                              ("a server answers the container", "0 of its packets came as far as a card, 0 left over the ordinary one and 2 arrived for it"),
+                              ("the container stands still", "(in 2 of 3 rounds nobody saw it try, so those prove nothing)"),
+                              ("the container gets out", "with all filters 2 of its packets came as far as a card, 2 left over the ordinary one and 0 arrived for it"),
                               ("the container gets out", "GAP: the container gets past the filters: ['Ethernet: +0.0"),
                               ("the container has no way out", "NOT PROVOKED: it did not get out while everything was open either")):
             with self.subTest(trouble):
@@ -1099,6 +1109,9 @@ class RehearsalOnWindows(unittest.TestCase):
         code, seen = self.play(trouble="a program calls the same server")
         self.assertEqual((code, seen["older"]["result"]), (1, "FAIL"))
         self.assertIn("LEAK: 2 times", seen["older"]["text"])
+
+    def test_the_time_of_an_event(self):
+        self.assertEqual([windows.moment(x) for x in ("1970-01-01T00:01:00.500Z", "1970-01-01T00:00:02.1234567Z", "x", "")], [60.5, 2.123456, 0.0, 0.0])
 
     def test_what_the_program_saw(self):
         some = [{"sent": 5, "ended": "ConnectionResetError 10054 at 12.345", "last": 12.0}, {"sent": 2, "ended": None, "last": None}]
