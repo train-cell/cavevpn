@@ -375,7 +375,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   }
   if (panel.mismatches[0] && !panel.main.enabled) {
     return (
-      <Alert tone="wait" title={t("cannot")}>
+      <Alert tone="wait" title={t("cannot")} actions={panel.mismatches.includes("no-dns") ? <OpenProfile panel={panel} /> : undefined}>
         {panel.mismatches.map((code) => mismatchText(code, lang)).join(" ")}
       </Alert>
     );
