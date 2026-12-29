@@ -551,7 +551,10 @@ func TestRelayHasNoPrivileges(t *testing.T) {
 	if !strings.Contains(string(limits), "Max core file size        0                    0") {
 		t.Error("core dumps are possible")
 	}
-	env, _ := os.ReadFile("/proc/" + strconv.Itoa(p.PID()) + "/environ")
+	env, err := os.ReadFile("/proc/" + strconv.Itoa(p.PID()) + "/environ")
+	if errors.Is(err, os.ErrPermission) {
+		t.Skip("looking into the relay needs SYS_PTRACE, which a container has only with --cap-add SYS_PTRACE")
+	}
 	if s := string(env); s != "GOTRACEBACK=none\x00" {
 		t.Errorf("the relay got an environment of %d bytes", len(s))
 	}
