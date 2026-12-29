@@ -127,7 +127,7 @@ func tryAs(t *testing.T, account string, what ...string) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(os.Getenv("PUBLIC"), "cavevpn-test-"+strings.ReplaceAll(account, " ", "")+".json")
+	out := filepath.Join(os.Getenv("PUBLIC"), "cavevpn-test-"+strings.NewReplacer(" ", "", `\`, "-").Replace(account)+".json")
 	_ = os.Remove(out)
 	const task = "CaveVPNTest"
 	line := strings.Join(append([]string{self, "-test.run=^TestRealSend$", out}, what...), " ")
