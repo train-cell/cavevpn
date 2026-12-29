@@ -187,6 +187,7 @@ func TestNoSpaceRefusesTheChangeAndKeepsTheState(t *testing.T) {
 	if len(owned) != n-1 {
 		t.Fatalf("%d resources recorded, %d were confirmed", len(owned), n-1)
 	}
+	must(t, j.Close()) // Windows replaces no file that is still open somewhere
 	if j = open(t, path, Options{MaxBytes: 700}); !reflect.DeepEqual(j.Owned(), owned) {
 		t.Fatal("the state on disk differs from what was confirmed")
 	}
