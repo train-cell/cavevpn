@@ -182,20 +182,16 @@ debugfs -w -R 'rm /etc/resolv.conf' /disk""")
 def start(name: str, places: dict[str, int], boot: str, image: str = "") -> Machine:
     """One machine with systemd, an SSH server that is off, and its network."""
     m = Machine(name)
-    first, *rest = places.items()
 
-    def where(net: str, host: int) -> list[str]:
+    def card(net: str, host: int) -> str:
+        # Docker gives a machine another network card at every start and announces it,
+        # and its neighbours believe in the old one for a while. A real one keeps it.
         n = NETS[net]
-        return ["--ip", f"10.83.{n}.{host}", "--ip6", f"fd83:{n}::{host:x}"]
+        return f"name={PREFIX}{net},ip=10.83.{n}.{host},ip6=fd83:{n}::{host:x},mac-address=02:cf:00:00:{n:02x}:{host:02x}"
 
     docker("create", "--name", m.id, "--hostname", name, "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp",
-           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", "--network", PREFIX + first[0], *where(*first), image or IMAGE)
-    for net, host in rest:
-        docker("network", "connect", *where(net, host), PREFIX + net, m.id)
-    # The container system gives a machine another network card at every start, and
-    # its neighbours believe in the old one for up to a minute. A real one keeps it.
+           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", *(x for place in places.items() for x in ("--network", card(*place))), image or IMAGE)
     names = "\n".join(f"""i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.{NETS[net]}\\./ {{print $2; exit}}'); [ "$i" = {net}0 ] || {{ ip link set $i down; ip link set $i name {net}0; ip link set {net}0 up; }}
-ip link set {net}0 address 02:cf:00:00:{NETS[net]:02x}:{host:02x}
 ip -6 addr replace fd83:{NETS[net]}::{host:x}/64 dev {net}0 nodad""" for net, host in places.items())
     # The bridge of the container system is no router of this story.
     script = f"#!/bin/sh\nsleep 0.2\n{names}\nip route del default 2>/dev/null; ip -6 route del default 2>/dev/null\n{boot}\nexit 0\n"
