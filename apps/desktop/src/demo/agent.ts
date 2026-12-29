@@ -98,6 +98,7 @@ export class DemoAgent implements Bridge {
   readonly gateway: DemoGateway;
   readonly speed: DemoSpeed;
   private approved = false;
+  private network = "net-2";
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -122,6 +123,7 @@ export class DemoAgent implements Bridge {
       {
         clock,
         way: () => wayNow({ link: this.link, snapshot: this.snapshot }),
+        network: () => this.network,
         why: () => whyNotNow({ link: this.link, snapshot: this.snapshot }),
         server: () => this.preferences.speedServer,
         // It changes nothing, so the generation stays.
@@ -240,6 +242,11 @@ export class DemoAgent implements Bridge {
     if (unheard) return;
     if (change.exits) this.emit("exits.changed", {});
     if (change.profiles) this.emit("profiles.changed", {});
+  }
+  /** The computer goes to another network that it knows. */
+  moveTo(networkId: "net-1" | "net-2"): void {
+    this.network = networkId;
+    this.emit("networks.changed", {});
   }
   emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
     const { streamId, sequence, revision, generation } = this.snapshot;
@@ -491,7 +498,7 @@ export class DemoAgent implements Bridge {
       if (waiting) this.think(adviceId, model!, request);
       return { adviceId, rules, exitIds, waiting, reasonCode: waiting ? null : model ? "NO_SAFE_EXIT" : "MODEL_OFF" };
     },
-    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: false }, { networkId: "net-2", label: null, kind: "wifi", current: true }] }),
+    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: this.network === "net-1" }, { networkId: "net-2", label: null, kind: "wifi", current: this.network === "net-2" }] }),
     "profiles.save": ({ profile }) => {
       if (this.profiles.find((p) => p.profileId === profile.profileId)?.managed) throw new AgentError(apiError("POLICY_MANAGED", false));
       this.checkLimit(profile);

@@ -69,7 +69,17 @@ export function columnsOf(results: readonly SpeedResult[], now: Way | null): Col
   return [column(DIRECT, direct), ...(second.length ? second : [{ key: "none", way: null, result: null, now: false }])];
 }
 
+/** The network that this computer is on, or null while nobody has said. */
+export const networkNow = (state: Pick<AgentState, "networks">): string | null => state.networks.data?.find((n) => n.current)?.networkId ?? null;
+
+/** Where a result was measured, seen from here. What is not known is neither this network nor another one. */
+export function placeOf({ networkId }: SpeedResult, network: string | null): "here" | "elsewhere" | "unknown" {
+  if (networkId === null || network === null) return "unknown";
+  return networkId === network ? "here" : "elsewhere";
+}
+
 const DAY = 24 * 60 * 60_000;
+export const isOld = ({ at }: SpeedResult, now: number): boolean => !(now - Date.parse(at) < DAY);
 
 export interface Difference {
   /** Per cent, rounded. Null when one of the two numbers is missing. */
@@ -91,7 +101,7 @@ export function differenceOf(direct: SpeedResult, tunnel: SpeedResult, now: numb
   if (direct.serverKind !== tunnel.serverKind || direct.serverHost !== tunnel.serverHost) return "server";
   if (direct.networkId === null || tunnel.networkId === null) return "unknown-network";
   if (direct.networkId !== tunnel.networkId) return "network";
-  if ([direct, tunnel].some((r) => !(now - Date.parse(r.at) < DAY))) return "old";
+  if ([direct, tunnel].some((r) => isOld(r, now))) return "old";
   return {
     down: percent(tunnel.downMbps, direct.downMbps),
     up: percent(tunnel.upMbps, direct.upMbps),

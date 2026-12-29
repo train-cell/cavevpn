@@ -10,7 +10,7 @@ import { SPEED_NUMBERS } from "../lib/topics";
 import { StatusIcon, useStatus } from "../shell/StatusStrip";
 import { isConfirmed } from "../state/agent";
 import { STEPS, STOP_TEST, TEST, compare, comparisonBlock, connectAgain, measure, resumeNow, stopComparison, stopTest, type Comparison, type Outcome, type Step } from "../state/comparison";
-import { CLOUDFLARE, columnsOf, differenceOf, endedBadly, finishedPhases, hostOf, newestTest, readServerUrl, runningTest, wayKey, wayNow, whyNotNow, type AddressProblem, type Column, type Difference, type SpeedServer, type Way } from "../state/speed";
+import { CLOUDFLARE, columnsOf, differenceOf, endedBadly, finishedPhases, hostOf, isOld, networkNow, newestTest, placeOf, readServerUrl, runningTest, wayKey, wayNow, whyNotNow, type AddressProblem, type Column, type Difference, type SpeedServer, type Way } from "../state/speed";
 import { FailureOf, Group, Problem } from "../views/parts";
 import { SpeedDial } from "./SpeedDial";
 
@@ -48,6 +48,7 @@ const T = texts({
   noServer: ["Χωρίς server", "No server"],
   noServerText: ["Διάλεξε έναν για να ξεκινήσεις", "Choose one to begin"],
   last: ["Τελευταία μέτρηση", "Last measurement"],
+  lastAt: ["Μέτρηση στις {when}", "Measured {when}"],
   notStopped: ["Η μέτρηση συνεχίζει, γιατί δεν σταμάτησε. {why}. {next}", "The measurement goes on, because it could not be stopped. {why}. {next}"],
   cost: ["Διαρκεί περίπου μισό λεπτό και χρησιμοποιεί έως 1 GB δεδομένων.", "It takes about half a minute and uses up to 1 GB of data."],
   offline: ["Χωρίς σύνδεση με την υπηρεσία δεν μετριέται τίποτα.", "Without a link to the service nothing is measured."],
@@ -77,6 +78,8 @@ const T = texts({
   data: ["Δεδομένα", "Data used"],
   at: ["Μετρήθηκε", "Measured"],
   serverName: ["Server", "Server"],
+  elsewhere: ["Μετρήθηκε σε άλλο δίκτυο, στις {when}.", "Measured on another network, {when}."],
+  noNetwork: ["Δεν είναι γνωστό αν μετρήθηκε στο δίκτυο που είσαι τώρα.", "It is not known whether this was measured on the network you are on now."],
   soFar: ["ως τώρα", "so far"],
   measuring: ["Μετριέται τώρα. Οι τελικοί αριθμοί έρχονται στο τέλος.", "Being measured now. The final numbers come at the end."],
   // A place without a result: which way is missing and how to get it
@@ -198,10 +201,11 @@ export function SpeedTest(): ReactElement {
   const [choosing, setChoosing] = useState(false);
   const [asking, setAsking] = useState(false);
   const change = useRef<HTMLButtonElement>(null);
-  // A way through a gateway has no exit, and only the gateway knows its name.
+  // Where the numbers belong: to a network, and some of them to a gateway with a name.
+  const settled = useAgent((s) => s.networks.data !== null || s.networks.error !== null);
   const viaGateway = useAgent((s) => [wayNow(s), ...(s.speed.data?.results ?? [])].some((way) => way?.way === "tunnel" && way.exitId === null));
   useEffect(() => {
-    if (ready) reload(app, "speed");
+    if (ready) reload(app, "speed", "networks");
   }, [app, ready]);
   useEffect(() => {
     if (ready && viaGateway) reload(app, "gateway");
@@ -220,7 +224,7 @@ export function SpeedTest(): ReactElement {
   );
   const body = (): ReactNode => {
     if (denied) return null;
-    if (!list.data) {
+    if (!list.data || !settled) {
       // Without a link the top of the page says so already.
       if (list.error && ready) return <Problem error={list.error} onRetry={() => reload(app, "speed")} />;
       return ready ? <Skeleton label={t("loading")} rows={7} /> : <p className="cv-muted">{t("offline")}</p>;
@@ -264,6 +268,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const lang = useLang();
   const names = useNames();
   const way = useAgent(wayNow);
+  const network = useAgent(networkNow);
   const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s)?.result === "pending" }));
   const results = useAgent((s) => s.speed.data?.results ?? []);
   const paused = useAgent((s) => s.snapshot?.state === "PAUSED");
@@ -286,7 +291,9 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const phase = busy ? (running?.phase ?? "latency") : null;
 
   const key = way ? wayKey(way) : null;
-  const shown = busy || between ? null : (results.find((r) => wayKey(r) === key) ?? null);
+  // What was measured on another network says nothing about the line that the dial stands for.
+  const shown = busy || between ? null : (results.find((r) => wayKey(r) === key && placeOf(r, network) !== "elsewhere") ?? null);
+  const now = clock().now();
   const testId = useAgent((s) => newestTest(s)?.operationId ?? "none");
   const problem = !busy && !comparison && failed && closed !== testId ? failed : null;
   const reason = not && not !== "AGENT_UNREACHABLE" ? reasonText(not, lang) : null;
@@ -332,7 +339,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
       // The card beside it says the same with all its words.
       return (
         <div aria-hidden="true" className="dial__result">
-          <p className="dial__note">{t("last")}</p>
+          <p className="dial__note">{isOld(shown, now) ? t("lastAt", { when: formatMoment(shown.at, now, lang) }) : t("last")}</p>
           <p className="dial__pair" data-series="rx">
             <ArrowDown size={20} />
             {pair(shown.downMbps)}
@@ -495,6 +502,7 @@ function Results({ results, onCompare }: { results: readonly SpeedResult[]; onCo
   const t = useText(T);
   const way = useAgent(wayNow);
   const stored = useAgent((s) => s.service.data?.preferences.historyEnabled === true);
+  const network = useAgent(networkNow);
   const testing = useAgent((s) => runningTest(s) !== null);
   const soFar = useAgent((s) => finishedPhases(s.soFar));
   const now = clock().now();
@@ -512,7 +520,7 @@ function Results({ results, onCompare }: { results: readonly SpeedResult[]; onCo
       <div className="speed__cards">
         {columns.map((column, i) => {
           const difference = differences[i];
-          return <Card key={column.key} column={column} top={top} difference={typeof difference === "object" ? difference : null} soFar={live(column) ? soFar : null} now={now} onCompare={onCompare} />;
+          return <Card key={column.key} column={column} top={top} difference={typeof difference === "object" ? difference : null} soFar={live(column) ? soFar : null} now={now} network={network} onCompare={onCompare} />;
         })}
       </div>
       <p className="speed__foot">
@@ -569,11 +577,13 @@ function Meter({ what, value, top, children }: { what: "download" | "upload" | "
   );
 }
 
-function Card({ column, top, difference, soFar, now, onCompare }: { column: Column; top: number; difference: Difference | null; soFar: ReturnType<typeof finishedPhases> | null; now: number; onCompare: () => void }): ReactElement {
+function Card({ column, top, difference, soFar, now, network, onCompare }: { column: Column; top: number; difference: Difference | null; soFar: ReturnType<typeof finishedPhases> | null; now: number; network: string | null; onCompare: () => void }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const names = useNames();
   const { way, result } = column;
+  // While it is measured the numbers are of this network, whatever stood here before.
+  const place = result && !soFar ? placeOf(result, network) : "here";
   const Icon = way?.way === "direct" ? Globe : Route;
   const profile = way?.way === "tunnel" ? names.profile(way.profileId) : null;
   const missing = <span>{t("notMeasured")}</span>;
@@ -618,6 +628,7 @@ function Card({ column, top, difference, soFar, now, onCompare }: { column: Colu
             {result.idleMs === null ? missing : <Off value={difference?.idle} unit="time" />}
           </Meter>
         </dl>
+        {place === "here" ? null : <p className="speed__why">{place === "elsewhere" ? t("elsewhere", { when: formatMoment(result.at, now, lang) }) : t("noNetwork")}</p>}
         {result.reasonCode ? (
           <p className="speed__why">
             {reasonText(result.reasonCode, lang).title}. {reasonText(result.reasonCode, lang).next}
@@ -643,7 +654,7 @@ function Card({ column, top, difference, soFar, now, onCompare }: { column: Colu
           <p>{!way ? "\u00a0" : way.way === "direct" ? t("line") : profile === null ? t("goneProfile") : t("profile", { name: profile })}</p>
         </div>
       </header>
-      {column.now ? <Badge tone="info">{t("here")}</Badge> : null}
+      {column.now && place !== "elsewhere" ? <Badge tone="info">{t("here")}</Badge> : null}
       {body()}
     </article>
   );

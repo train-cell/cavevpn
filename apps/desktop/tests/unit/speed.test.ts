@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { SCENES, demoSnapshot } from "../../src/demo/data";
 import { resultOf } from "../../src/demo/speed";
 import { arc, pointAt, ringAt, RINGS } from "../../src/metrics/dial";
-import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, follow, newestTest, readServerUrl, runningTest, shareOf, wayKey, wayNow, whyNotNow, withResult, type SoFar, type Way } from "../../src/state/speed";
+import { DIRECT, STOPS, columnsOf, differenceOf, endedBadly, finishedPhases, follow, isOld, networkNow, newestTest, placeOf, readServerUrl, runningTest, shareOf, wayKey, wayNow, whyNotNow, withResult, type SoFar, type Way } from "../../src/state/speed";
 import { loaded, stateWith } from "./helpers";
 
 const NOW = Date.parse("2026-12-29T10:00:00Z");
@@ -69,6 +69,19 @@ describe("the results", () => {
   });
   it("marks no place while the connection changes", () => {
     expect(keys([resultOf(FRA, -600)], null)).toEqual([["direct", false, false], [wayKey(FRA), true, false]]);
+  });
+});
+
+describe("where and when something was measured", () => {
+  const list = (current: string | null) => ({ networks: loaded([{ networkId: "net-1", label: null, kind: "wifi" as const, current: current === "net-1" }]) });
+  it("is this network, another one, or not known", () => {
+    expect([networkNow(list("net-1")), networkNow(list(null)), networkNow({ networks: { ...loaded([]), data: null } })]).toEqual(["net-1", null, null]);
+    const at = (networkId: string | null) => resultOf(DIRECT, -900, { networkId });
+    expect([placeOf(at("net-1"), "net-1"), placeOf(at("net-2"), "net-1"), placeOf(at(null), "net-1"), placeOf(at("net-1"), null), placeOf(at(null), null)]).toEqual(["here", "elsewhere", "unknown", "unknown", "unknown"]);
+  });
+  it("is old after a day, and a time that cannot be read is not new", () => {
+    const now = Date.parse(resultOf(DIRECT, 0).at);
+    expect([isOld(resultOf(DIRECT, -86_399), now), isOld(resultOf(DIRECT, -86_400), now), isOld(resultOf(DIRECT, 0, { at: "?" }), now)]).toEqual([false, true, true]);
   });
 });
 

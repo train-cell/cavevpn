@@ -332,6 +332,42 @@ test.describe("the results beside each other", () => {
     });
   }
 
+  test("from another network say so, and are not what is in use now", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "OFF", speedpast: "elsewhere" }, "metrics");
+    await expect(direct(cave)).toContainText("212.6 Mbps");
+    await expect(direct(cave)).toContainText("Measured on another network, 11:45.");
+    await expect(direct(cave).locator(".cv-badge")).toHaveCount(0);
+    await expect(stage(cave).locator(".dial__result")).toHaveCount(0);
+    await expect(stage(cave)).toContainText("Ready");
+    await expect(frankfurt(cave)).not.toContainText("another network");
+    // Back at the office it is the last measurement of the line in use, and the other one is from elsewhere.
+    await cave.page.evaluate(() => window.caveDemo!.agent.moveTo("net-1"));
+    await expect(direct(cave).locator(".cv-badge")).toHaveText("In use");
+    await expect(direct(cave)).not.toContainText("another network");
+    await expect(stage(cave).locator(".dial__result")).toContainText("Last measurement");
+    await expect(frankfurt(cave)).toContainText("Measured on another network, 11:50.");
+    // A new one is of this network again.
+    await cave.page.evaluate(() => window.caveDemo!.agent.moveTo("net-2"));
+    await expect(direct(cave).locator(".cv-badge")).toHaveCount(0);
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(direct(cave).locator(".cv-badge")).toHaveText("In use");
+    await expect(direct(cave)).not.toContainText("another network");
+  });
+
+  test("of days ago have their day on the dial too", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "OFF", speedpast: "old" }, "metrics");
+    await expect(stage(cave).locator(".dial__result")).toContainText("Measured 28 Dec 2026");
+    await expect(stage(cave).locator(".dial__result")).not.toContainText("Last measurement");
+  });
+
+  test("claim no network that nobody knows", async ({ cave }) => {
+    await cave.open({ ...READY, speedpast: "both", fail: "networks.list:STORAGE_FAILED" }, "metrics");
+    await expect(frankfurt(cave)).toContainText("174.3 Mbps");
+    await expect(frankfurt(cave)).toContainText("It is not known whether this was measured on the network you are on now.");
+    await expect(frankfurt(cave)).not.toContainText("another network");
+  });
+
   test("have the name of the gateway where a gateway carries the traffic", async ({ cave }) => {
     await cave.open({ ...READY, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway" }, "metrics");
     const home = cave.page.getByTestId("speed-HOME_GATEWAY");

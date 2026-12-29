@@ -87,6 +87,7 @@ const refusal = (reason: string): AgentError => new AgentError({ ...apiError("CO
 interface Host {
   clock: DemoClock;
   way: () => Way | null;
+  network: () => string;
   why: () => "BUSY" | "SPEED_NOT_NOW" | "AGENT_UNREACHABLE" | null;
   server: () => Preferences["speedServer"];
   operation: () => Operation;
@@ -197,7 +198,7 @@ export class DemoSpeed {
     const seconds = (this.host.clock.now() - Date.parse(at(0))) / 1000;
     const server = this.host.server()!;
     const again = this.results.some((r) => wayKey(r) === wayKey(way)) ? 0.978 : 1;
-    const first = resultOf(way, seconds);
+    const first = resultOf(way, seconds, { networkId: this.host.network() });
     return {
       ...first,
       resultId: `speed-demo-${++this.count}`,
