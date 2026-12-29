@@ -209,7 +209,13 @@ func (e *Engine) RemoveExit(id string) error {
 	}
 	e.mu.Lock()
 	e.st = st
+	_, judged := e.verdicts[id]
+	delete(e.verdicts, id)
+	delete(e.seen, id)
 	e.mu.Unlock()
+	if judged {
+		e.keepWrong()
+	}
 	if err := e.sys.DropExitKey(id); err != nil {
 		return wrap("INTERNAL", "key", err)
 	}

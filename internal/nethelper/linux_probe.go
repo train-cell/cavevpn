@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ type answer struct {
 	addrs     []netip.Addr
 	validated bool
 	records   int
+	refused   bool // there was an answer, and its signatures were false
 }
 
 // ask sends one question to the profile's own resolver.
@@ -78,7 +80,8 @@ func (l *Linux) ask(ctx context.Context, v netstate.View, p netstate.Profile, na
 	}
 	q := dnsmessage.Question{Name: n, Type: kind, Class: dnsmessage.ClassINET}
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: binary.BigEndian.Uint16(id[:]), RecursionDesired: true, AuthenticData: true})
-	if err := errors.Join(b.StartQuestions(), b.Question(q)); err != nil {
+	var more dnsmessage.ResourceHeader // asks for the reason of a failure as well
+	if err := errors.Join(b.StartQuestions(), b.Question(q), b.StartAdditionals(), more.SetEDNS0(1232, 0, false), b.OPTResource(more, dnsmessage.OPTResource{})); err != nil {
 		return answer{}, err
 	}
 	msg, err := b.Finish()
@@ -110,6 +113,11 @@ func (l *Linux) ask(ctx context.Context, v netstate.View, p netstate.Profile, na
 		for _, r := range list {
 			if a, ok := r.Body.(*dnsmessage.AResource); ok {
 				out.addrs = append(out.addrs, netip.AddrFrom4(a.A))
+			}
+		}
+		if ps.SkipAllAuthorities() == nil {
+			if rest, err := ps.AllAdditionals(); err == nil {
+				out.refused = h.RCode == dnsmessage.RCodeServerFailure && slices.ContainsFunc(rest, falseSignatures)
 			}
 		}
 		return out, nil
@@ -152,7 +160,7 @@ func (l *Linux) Probe(ctx context.Context, v netstate.View, p netstate.Profile) 
 		begin := time.Now()
 		said = askProvider(func() (bool, bool, error) {
 			a, err := l.ask(ctx, v, p, ".", dnsmessage.TypeSOA)
-			return a.records > 0, a.validated, err
+			return a.records > 0 || a.refused, a.validated, err
 		}, func() func() bool {
 			if p.Mode != netstate.ModeExit {
 				return nil

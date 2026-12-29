@@ -503,6 +503,7 @@ func TestForeignEditIsUndoneButNotForever(t *testing.T) {
 // Somebody deletes a link by hand. The rest of the machine keeps running.
 func TestRemovedPartReturns(t *testing.T) {
 	r := fresh(t)
+	r.Stop() // only the test looks, not the background as well
 	bad := good()
 	bad.Tunnel = Finding{Status: "fail", Code: "NO_SAFE_EXIT"}
 	set := func(gone string, h Health) {
