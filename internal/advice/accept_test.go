@@ -18,15 +18,15 @@ func TestAnswerThatFits(t *testing.T) {
 		facts        Facts
 		answer, want string
 	}{
-		"plain":       {blocked, "STATE BLOCKED\nThe exit was lost. Your traffic waits.", "The exit was lost. Your traffic waits."},
-		"denial":      {blocked, "STATE BLOCKED\nYou are not protected by the exit now.", "You are not protected by the exit now."},
-		"connected":   {connected, "STATE EXIT_ACTIVE\nYour traffic is protected.", "Your traffic is protected."},
-		"greek":       {blocked, "STATE BLOCKED\nΧάθηκε η έξοδος. Η κίνησή σου περιμένει.", "Χάθηκε η έξοδος. Η κίνησή σου περιμένει."},
-		"markup":      {blocked, "**STATE BLOCKED**\n\n# Why\n- The <b>exit</b> was *lost*.\n1. Wait.", "Why\nThe exit was lost .\nWait."},
-		"thinking":    {blocked, "<think>visit http://203.0.113.9 now</think>\nSTATE BLOCKED\nIt waits.", "It waits."},
-		"invisible":   {blocked, "STATE BLOCKED\nIt\u202e wa\u200bits.\x1b\x07", "It waits."},
-		"a number":    {blocked, "STATE BLOCKED\nThere were 1,204 questions over IPv4.", "There were 1,204 questions over IPv4."},
-		"exits":       {two, "FASTEST 1\nExit 1 is the fastest with 20 ms, exit 2 needs 45 ms.", "Exit 1 is the fastest with 20 ms, exit 2 needs 45 ms."},
+		"plain":     {blocked, "STATE BLOCKED\nThe exit was lost. Your traffic waits.", "The exit was lost. Your traffic waits."},
+		"denial":    {blocked, "STATE BLOCKED\nYou are not protected by the exit now.", "You are not protected by the exit now."},
+		"connected": {connected, "STATE EXIT_ACTIVE\nYour traffic is protected.", "Your traffic is protected."},
+		"greek":     {blocked, "STATE BLOCKED\nΧάθηκε η έξοδος. Η κίνησή σου περιμένει.", "Χάθηκε η έξοδος. Η κίνησή σου περιμένει."},
+		"markup":    {blocked, "**STATE BLOCKED**\n\n# Why\n- The <b>exit</b> was *lost*.\n1. Wait.", "Why\nThe exit was lost .\nWait."},
+		"thinking":  {blocked, "<think>visit http://203.0.113.9 now</think>\nSTATE BLOCKED\nIt waits.", "It waits."},
+		"invisible": {blocked, "STATE BLOCKED\nIt\u202e wa\u200bits.\x1b\x07", "It waits."},
+		"a number":  {blocked, "STATE BLOCKED\nThere were 1,204 questions over IPv4.", "There were 1,204 questions over IPv4."},
+		"exits":     {two, "FASTEST 1\nExit 1 is the fastest with 20 ms, exit 2 needs 45 ms.", "Exit 1 is the fastest with 20 ms, exit 2 needs 45 ms."},
 	} {
 		got, ok := c.facts.Accept(c.answer)
 		if !ok || strings.ReplaceAll(got, " .", ".") != strings.ReplaceAll(c.want, " .", ".") {

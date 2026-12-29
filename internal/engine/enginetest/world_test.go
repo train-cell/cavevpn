@@ -61,7 +61,8 @@ type world struct {
 	lookup    map[string][]netip.Addr
 	handshake func(ctx context.Context, at netip.AddrPort) (time.Duration, error)
 	model     func(ctx context.Context) (string, error) // on this computer
-	prompts   []string                                  // what it was asked
+	managed   *contracts.Profile
+	prompts   []string // what it was asked
 	measured  []string
 	download  func(s filters.Source, etag string) (*filters.List, error)
 	lists     fs.FS // of the package, when a test has its own
@@ -108,7 +109,7 @@ func (w *world) options() engine.Options {
 	}
 	return engine.Options{
 		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: shipped, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
-		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels,
+		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels, Managed: w.managed,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
 				return nil, &filters.Error{Reason: filters.ReasonUnreachable}

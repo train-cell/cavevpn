@@ -63,7 +63,8 @@ type Options struct {
 	Platform string // as in capabilities, e.g. linux-x64
 	Boot     string // identifies this start of the computer
 	Mono     func() time.Duration
-	Users    []string // recorded at installation
+	Users    []string           // recorded at installation
+	Managed  *contracts.Profile // of the administrator, nil without one
 	Modules  []agentapi.Module
 	Tunnels  agentapi.TunnelSource // nil without the gateway module
 	Updates  func() []contracts.UpdateStatus
@@ -203,6 +204,9 @@ func (e *Engine) load() error {
 	}
 	if len(st.HashKey) == 0 {
 		st.HashKey = randomKey()
+	}
+	if e.o.Managed != nil {
+		st.Profiles = append(st.Profiles, storage.Profile{Profile: *e.o.Managed}) // the first of the list, and never stored
 	}
 	e.hashKey = st.HashKey
 	recs := map[string]filters.Record{}
