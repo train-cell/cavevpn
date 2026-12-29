@@ -743,18 +743,16 @@
   font: var(--cv-type-exit);
 }
 
-.panel__name > span {
+/* Two lines before anything is cut: a name or an advice that ends in dots helps nobody. */
+.panel__name > span,
+.panel__sub,
+.panel__change dd,
+.facts dd > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-}
-
-.panel__sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .panel__name > svg {
@@ -785,9 +783,6 @@
 }
 
 .panel__change dd {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font: 600 0.9375rem/1.5rem var(--cv-font);
 }
 
@@ -831,15 +826,14 @@
 
 .facts dd {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font: var(--cv-type-label);
 }
 
-.facts dd > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.facts dd > svg {
+  flex: none;
+  margin-top: 2px;
 }
 
 .panel__others {
@@ -1193,7 +1187,7 @@
   .panel__sub,
   .panel__change dd,
   .facts dd > span {
-    white-space: normal;
+    -webkit-line-clamp: none;
   }
 }
 

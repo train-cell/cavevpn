@@ -435,10 +435,15 @@ for (const count of [1, 25, 1000]) {
     await cave.mapReady();
     await cave.page.evaluate((p) => [...window.caveDemo!.maps][0]!.centre(p), exit.point);
     await cave.mapReady();
-    const spot = await at(cave, exit.point);
-    await cave.page.mouse.click(spot.x, spot.y);
     const inGroup = cave.page.getByRole("dialog").getByRole("button", { name: exit.label });
-    await expect(inGroup.or(cave.panel.getByText("Selected exit"))).toBeVisible();
+    const found = inGroup.or(cave.panel.getByText("Selected exit"));
+    // A sign that stands for a wide group brings the map closer, so a person clicks again.
+    for (let clicks = 0; clicks < 6 && !(await found.isVisible()); clicks++) {
+      const spot = await at(cave, exit.point);
+      await cave.page.mouse.click(spot.x, spot.y);
+      await cave.mapReady();
+    }
+    await expect(found).toBeVisible();
     if (await inGroup.isVisible()) await inGroup.click();
     await expect(cave.panel).toContainText(exit.label);
     expect(await cave.panel.innerText()).toBe(byList);
