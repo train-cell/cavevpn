@@ -26,12 +26,17 @@ import (
 )
 
 const (
-	keyPath     = "/var/lib/cvlab/client.key"
+	keyFolder   = "/var/lib/cvlab"
 	journalPath = "/var/lib/cvlab/journal"
 )
 
+// keyOf is the file with the client key for one exit. Each exit knows the computer
+// by a key of its own, as it does when the files come from two providers.
+func keyOf(exit string) string { return filepath.Join(keyFolder, "client"+exit+".key") }
+
 // keygen makes the client key where it is used and prints only the public half.
-func keygen([]string) error {
+func keygen(args []string) error {
+	keyPath := keyOf(strings.Join(args, ""))
 	if b, err := os.ReadFile(keyPath); err == nil {
 		k, err := wgtypes.ParseKey(strings.TrimSpace(string(b)))
 		if err != nil {
@@ -55,6 +60,7 @@ func keygen([]string) error {
 type planFile struct {
 	Strict     bool
 	Hold       bool
+	Key        string // the exit it is for, empty for the first
 	PublicKey  string
 	Endpoint   string
 	Addresses  []string
@@ -82,7 +88,7 @@ func readPlan(path string) (platform.Plan, error) {
 	}
 	p.OperationID, p.Generation, p.Strict, p.Hold = "op-lab", 1, f.Strict, f.Hold
 	if f.Endpoint != "" {
-		raw, err := os.ReadFile(keyPath)
+		raw, err := os.ReadFile(keyOf(f.Key))
 		if err != nil {
 			return p, err
 		}

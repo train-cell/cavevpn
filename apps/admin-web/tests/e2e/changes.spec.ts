@@ -72,6 +72,7 @@ test("without an answer the gateway goes back by itself and the group waits for 
 });
 
 test("a silent name service is told and closes nothing", async ({ owner, gateway }) => {
+  test.setTimeout(110_000); // two regular looks of the gateway
   await away(owner, gateway);
   await move(owner, "Away");
   await apply(owner);
@@ -88,6 +89,7 @@ test("a silent name service is told and closes nothing", async ({ owner, gateway
 });
 
 test("a lost exit closes the line and says what is missing", async ({ owner, gateway }) => {
+  test.setTimeout(80_000);
   await away(owner, gateway);
   await move(owner, "Away");
   await apply(owner);
@@ -100,12 +102,27 @@ test("a lost exit closes the line and says what is missing", async ({ owner, gat
   await noBarriers(owner);
 });
 
+test("an exit that arrives while the form is open is chosen for real", async ({ owner, gateway }) => {
+  await owner.getByRole("link", { name: "Paths" }).click();
+  await owner.getByRole("button", { name: "New path" }).click();
+  const form = owner.getByRole("dialog");
+  const away = form.getByRole("radio", { name: /^Through an exit elsewhere/ });
+  await expect(away).toBeDisabled();
+  await gateway.ask({ do: "exit" });
+  await expect(away).toBeEnabled({ timeout: 20_000 });
+  await away.check();
+  await expect(form.getByRole("combobox")).toHaveText("Frankfurt");
+  await form.getByLabel("Name", { exact: true }).fill("Away");
+  await form.getByRole("button", { name: "See the change" }).click();
+  await expect(owner.getByRole("dialog").getByRole("button", { name: "Apply" })).toBeEnabled();
+});
+
 test("a change that fails says that the old rules are in force", async ({ owner, gateway }) => {
   await away(owner, gateway);
   await move(owner, "Away");
   await gateway.ask({ do: "refuse", id: "paths", on: true });
   await apply(owner);
-  await expect(owner.getByRole("dialog").getByRole("alert")).toBeVisible();
+  await expect(owner.getByRole("dialog").getByRole("alert")).toBeVisible({ timeout: 20_000 }); // it goes back first
   await expect(owner.getByText("The change is in force.")).toHaveCount(0);
 });
 

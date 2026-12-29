@@ -156,6 +156,30 @@ func (a *Adapter) configurePeer(t *platform.Tunnel) error {
 	return wg.ConfigureDevice(tunnelLink, cfg)
 }
 
+// useKey gives a link that is there already the key for the next exit. When
+// NetworkManager changes a running link it replaces the peer and keeps the old
+// private key, and an exit that knows this computer by another key never
+// answers. It has to be there before the new peer: the first handshake begins
+// at once, and WireGuard waits five seconds for the second.
+func (a *Adapter) useKey(private []byte) error {
+	if l, err := ownLink(tunnelLink); err != nil || l == nil {
+		return err
+	}
+	key, err := wgtypes.NewKey(private)
+	if err != nil {
+		return err
+	}
+	wg, err := a.wireguard()
+	if err != nil {
+		return err
+	}
+	dev, err := wg.Device(tunnelLink)
+	if err != nil || dev.PrivateKey == key {
+		return err
+	}
+	return wg.ConfigureDevice(tunnelLink, wgtypes.Config{PrivateKey: &key})
+}
+
 // dropStaged discards packets of applications that WireGuard still keeps for an
 // exit it has no session with. They were accepted before the hold and would
 // leave with the first handshake, before anybody checked the tunnel. Taking the

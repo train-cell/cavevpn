@@ -1,14 +1,18 @@
 import type { Page } from "@playwright/test";
 import { expect, noBarriers, test } from "./gateway";
 
-/** From now on the gateway behaves as one with a contract that this panel does not know. */
-async function update(page: Page): Promise<{ changes: string[] }> {
+/**
+ * From now on the gateway behaves as one with a contract that this panel does
+ * not know. Its first answer can be held back until something else has happened.
+ */
+async function update(page: Page, first: Promise<void> = Promise.resolve()): Promise<{ changes: string[] }> {
   const changes: string[] = [];
   await page.route("**/v1/**", async (route) => {
     const request = route.request();
     if (request.method() !== "GET") changes.push(`${request.method()} ${new URL(request.url()).pathname}`);
     if (request.url().includes("/v1/events")) return route.abort();
     const answer = await route.fetch();
+    await first;
     await route.fulfill({ response: answer, json: { ...((await answer.json()) as object), schemaVersion: 2 } });
   });
   return { changes };
@@ -41,10 +45,12 @@ test("a change that was on its way during the update is not sent into the new ve
   await owner.getByRole("button", { name: "Invite a device" }).click();
   const dialog = owner.getByRole("dialog");
   await dialog.getByLabel("Name of the device").fill("Laptop");
-  const { changes } = await update(owner);
+  let sent = (): void => {};
+  const { changes } = await update(owner, new Promise((done) => (sent = done)));
   // The line breaks before anybody can say whether the first one arrived.
   await owner.route("**/v1/enrollments", (route) => {
     changes.push("POST /v1/enrollments");
+    sent();
     return route.abort();
   });
   await dialog.getByRole("button", { name: "Create the invitation" }).click();
