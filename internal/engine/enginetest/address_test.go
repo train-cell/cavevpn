@@ -1,0 +1,232 @@
+package enginetest
+
+import (
+	"errors"
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/contracts"
+)
+
+const service = "https://ip.example.org/"
+
+func (w *world) says(v4 string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.address, w.addrErr = map[bool]netip.Addr{}, err
+	if v4 != "" {
+		w.address[true] = addr(v4)
+	}
+}
+
+func (w *world) questions() int { w.mu.Lock(); defer w.mu.Unlock(); return w.asked }
+
+// known makes the address the exit has now the expected one.
+func (a *app) known(exit string) {
+	a.w.t.Helper()
+	a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+	a.connect("p1")
+	if s := a.until("EXIT_ACTIVE"); s.ExitIP.Status != "observed" {
+		a.w.t.Fatalf("address %s", s.ExitIP.Status)
+	}
+	x := a.ask("exits.confirmIp", set{"exitId": exit})
+	if x["exitIpStatus"] != "verified" || a.snap().ExitIP.Status != "verified" {
+		a.w.t.Fatalf("not confirmed: %v", x)
+	}
+}
+
+func TestNobodyIsAskedWithoutConsent(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		time.Sleep(time.Hour)
+		if r := a.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": true}); r["exitIpV4"] != nil {
+			t.Errorf("address without consent: %v", r)
+		}
+		if w.questions() != 0 {
+			t.Errorf("the service was asked %d times", w.questions())
+		}
+	})
+}
+
+// A service that does not answer never stops traffic. A wrong address does.
+func TestAddressServiceFailsAndThenLies(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		flow := w.os.flows()
+		w.says("", errors.New("no route"))
+		a.within(10*time.Minute, "DEGRADED VERIFIER_UNREACHABLE")
+		if !slices.Equal(w.os.flows(), flow) {
+			t.Errorf("traffic was interrupted: %q", w.os.flows())
+		}
+		w.says("198.51.100.99", nil)
+		a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		// It opens by itself once the address is right again.
+		w.says("198.51.100.7", nil)
+		a.within(5*time.Minute, "EXIT_ACTIVE")
+		if slices.Contains(w.os.flows()[1:], "open") {
+			t.Errorf("a gap: %q", w.os.flows())
+		}
+	})
+}
+
+func TestWrongAddressAtTheStart(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		t.Run(mode, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, x := w.ready(set{"failureMode": mode})
+				a.known(x)
+				a.op(a.ask("connection.disconnect", set{}))
+				w.says("198.51.100.99", nil)
+				flow := len(w.os.flows())
+				if mode == "manual" {
+					a.connect("p1")
+					a.until("ERROR EXIT_MISMATCH")
+					return
+				}
+				// allowUnverifiedExitIp is about a service that does not answer. It
+				// never makes a wrong address right.
+				a.wantOp(a.op(a.ask("connection.connect", set{"profileId": "p1", "allowUnverifiedExitIp": true})), "error", "EXIT_MISMATCH")
+				a.until("BLOCKED EXIT_MISMATCH")
+				if got := w.os.flows()[flow:]; !slices.Equal(got, []string{"closed"}) {
+					t.Errorf("applications could reach %q", got)
+				}
+			})
+		})
+	}
+}
+
+// Where the system cannot hold back only the applications, everything stops.
+func TestWrongAddressWithoutHold(t *testing.T) {
+	in(t, func(w *world) {
+		w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified"}
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		if w.os.count("Hold") != 0 {
+			t.Fatal("a hold on a system that has none")
+		}
+		w.says("198.51.100.99", nil)
+		a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		time.Sleep(5 * time.Minute)
+		a.until("BLOCKED EXIT_MISMATCH")
+		w.says("198.51.100.7", nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		a.until("EXIT_ACTIVE")
+	})
+}
+
+func TestProfileThatNeedsTheAddress(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"blockWithoutExitIp": true})
+		a.addProfile("p2", nil)
+		a.refused("connection.connect", set{"profileId": "p1"}, "PROFILE_UNSUPPORTED", "exit-ip-verifier")
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+		a.refused("connection.connect", set{"profileId": "p1"}, "NO_SAFE_EXIT", "no-expected-ip")
+		a.connect("p2")
+		a.ask("exits.confirmIp", set{"exitId": x})
+		a.op(a.ask("connection.disconnect", set{}))
+
+		w.says("", errors.New("no route"))
+		a.wantOp(a.connect("p1"), "error", "VERIFIER_UNREACHABLE")
+		a.until("OFF VERIFIER_UNREACHABLE")
+		// The person may go on without it, and everybody sees that.
+		a.wantOp(a.op(a.ask("connection.connect", set{"profileId": "p1", "allowUnverifiedExitIp": true})), "ok", "")
+		a.until("DEGRADED EXIT_IP_UNCONFIRMED")
+		a.op(a.ask("connection.disconnect", set{}))
+
+		w.says("198.51.100.7", nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		a.until("EXIT_ACTIVE")
+		// One missing answer changes nothing while the last one still counts.
+		w.says("", errors.New("no route"))
+		time.Sleep(7 * time.Minute)
+		a.until("EXIT_ACTIVE")
+		a.within(20*time.Minute, "BLOCKED VERIFIER_UNREACHABLE")
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+	})
+}
+
+// Consent that is taken back while the question is on its way: the answer
+// counts for nothing and nobody is asked again.
+func TestConsentWithdrawnDuringTheQuestion(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+		a.connect("p1")
+		a.until("EXIT_ACTIVE")
+		n := w.questions()
+		check := make(chan map[string]any)
+		b := w.app(ann)
+		go func() { check <- b.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": true}) }()
+		time.Sleep(20 * time.Millisecond) // an answer takes 40
+		if w.questions() != n+1 {
+			t.Fatal("no question is on its way")
+		}
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": nil})
+		if r := <-check; r["exitIpV4"] != nil {
+			t.Errorf("the late answer was used: %v", r)
+		}
+		time.Sleep(time.Hour)
+		if s := a.snap(); s.ExitIP.Status != "not-configured" || s.State != "EXIT_ACTIVE" {
+			t.Errorf("%s with address %s", s.State, s.ExitIP.Status)
+		}
+		if w.questions() != n+1 {
+			t.Errorf("%d more questions after that", w.questions()-n-1)
+		}
+	})
+}
+
+func TestConsentWithdrawnFromAProfileThatNeedsIt(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(nil)
+		a.known(x)
+		a.addProfile("p2", set{"failureMode": "strict", "blockWithoutExitIp": true})
+		a.wantOp(a.connect("p2"), "ok", "")
+		a.until("EXIT_ACTIVE")
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": nil})
+		a.until("BLOCKED EXIT_IP_UNCONFIRMED")
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+	})
+}
+
+func TestAddressIsShownOnlyOnRequest(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+		a.connect("p1")
+		if r := a.ask("health.run", set{"checks": []string{"exitIp"}}); r["exitIpV4"] != nil {
+			t.Errorf("shown without asking: %v", r)
+		}
+		if r := a.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": true}); r["exitIpV4"] != "198.51.100.7" {
+			t.Errorf("not shown: %v", r)
+		}
+		w.nowhere("198.51.100.7")
+	})
+}
+
+func TestMovieAsksLessOften(t *testing.T) {
+	for preset, most := range map[string]int{"none": 14, "movie": 4} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"preset": preset})
+			a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+			a.connect("p1")
+			time.Sleep(time.Hour)
+			if n := w.questions(); n > most || n < most-3 {
+				t.Errorf("%s: %d questions in an hour", preset, n)
+			}
+		})
+	}
+}

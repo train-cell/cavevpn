@@ -1,32 +1,21 @@
 #!/usr/bin/env python3
-"""Host guard (P00-06): verify that lab IPv4 & IPv6 subnets never collide with
+"""Host guard: verify that lab IPv4 & IPv6 subnets never collide with
 any host interface address or host routing table entry.
 
 Run automatically before every `lab-up`. Exits non-zero on any collision.
 Never modifies any host network configuration (strictly read-only).
 """
 import ipaddress
+import json
 import re
 import subprocess
 import sys
 
-LAB_V4_NETS = [
-    ipaddress.ip_network("10.77.10.0/24"),
-    ipaddress.ip_network("10.77.20.0/24"),
-    ipaddress.ip_network("10.77.99.0/24"),
-    ipaddress.ip_network("10.77.100.0/24"),
-    ipaddress.ip_network("10.77.200.0/24"),
-    ipaddress.ip_network("10.77.201.0/24"),
-]
-
-LAB_V6_NETS = [
-    ipaddress.ip_network("fd77:10::/64"),
-    ipaddress.ip_network("fd77:20::/64"),
-    ipaddress.ip_network("fd77:99::/64"),
-    ipaddress.ip_network("fd77:100::/64"),
-    ipaddress.ip_network("fd77:200::/64"),
-    ipaddress.ip_network("fd77:201::/64"),
-]
+# The lab uses three small networks. The two ranges around them are reserved for
+# it as a whole, so a later network cannot collide either.
+LAB_V4_NETS = [ipaddress.ip_network("10.82.0.0/16")]
+LAB_V6_NETS = [ipaddress.ip_network("fd82::/32")]
+LAB_LABEL = "io.github.train-cell.cavevpn=true"
 
 
 def host_addrs():
@@ -47,33 +36,55 @@ def host_routes():
     return r4, r6
 
 
-def check_guard(v4_addrs, v6_addrs, routes_v4, routes_v6):
+def route_network(text, version):
+    """Reads a destination the way netstat prints it: 10.82.10/24, 10.82, fd82::/32."""
+    dest, _, bits = text.split("%")[0].partition("/")
+    try:
+        if version == 4:
+            parts = dest.split(".")
+            if not all(p.isdigit() for p in parts):
+                return None
+            full = ".".join(parts + ["0"] * (4 - len(parts)))
+            return ipaddress.ip_network(f"{full}/{bits or 8 * len(parts)}", strict=False)
+        return ipaddress.ip_network(f"{dest}/{bits or 128}", strict=False)
+    except ValueError:
+        return None
+
+
+def running_lab():
+    """Subnets of a lab that is already up. Docker may show them on this computer."""
+    try:
+        ids = subprocess.run(["docker", "network", "ls", "-q", "--filter", "label=" + LAB_LABEL],
+                             capture_output=True, text=True, timeout=20).stdout.split()
+        if not ids:
+            return []
+        found = json.loads(subprocess.run(["docker", "network", "inspect", *ids],
+                                          capture_output=True, text=True, timeout=20).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [ipaddress.ip_network(c["Subnet"]) for n in found for c in n["IPAM"]["Config"]]
+
+
+def check_guard(v4_addrs, v6_addrs, routes_v4, routes_v6, own=()):
     bad = []
-    for n in LAB_V4_NETS:
-        for a in v4_addrs:
-            if a in n:
-                bad.append(f"host IPv4 {a} inside lab subnet {n}")
-        prefix = str(n.network_address).rsplit(".", 1)[0] + "."
-        for line in routes_v4.splitlines():
-            cols = line.split()
-            if cols and (cols[0] == str(n) or cols[0].startswith(prefix)):
-                bad.append(f"host IPv4 route {cols[0]} collides with lab {n}")
-    for n in LAB_V6_NETS:
-        for a in v6_addrs:
-            if a in n:
-                bad.append(f"host IPv6 {a} inside lab subnet {n}")
-        prefix = str(n.network_address).rstrip(":")
-        for line in routes_v6.splitlines():
-            cols = line.split()
-            if cols and cols[0].lower().startswith(prefix.lower()):
-                bad.append(f"host IPv6 route {cols[0]} collides with lab {n}")
+    for version, nets, addrs, routes in ((4, LAB_V4_NETS, v4_addrs, routes_v4), (6, LAB_V6_NETS, v6_addrs, routes_v6)):
+        for n in nets:
+            mine = [o for o in own if o.version == version]
+            bad += [f"host IPv{version} {a} inside lab subnet {n}" for a in addrs
+                    if a in n and not any(a in o for o in mine)]
+            for line in routes.splitlines():
+                cols = line.split()
+                r = route_network(cols[0], version) if cols else None
+                # Wider routes such as a default route are no collision.
+                if r is not None and r.subnet_of(n) and not any(r.subnet_of(o) for o in mine):
+                    bad.append(f"host IPv{version} route {cols[0]} collides with lab {n}")
     return bad
 
 
 def main():
     v4, v6 = host_addrs()
     r4, r6 = host_routes()
-    bad = check_guard(v4, v6, r4, r6)
+    bad = check_guard(v4, v6, r4, r6, running_lab())
     if bad:
         print("HOST GUARD FAIL")
         for b in bad:
