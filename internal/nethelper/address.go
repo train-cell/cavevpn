@@ -289,16 +289,15 @@ func (e *Engine) CheckAddress(ctx context.Context, profile string) (Health, erro
 			err = e.openProven(ctx)
 		}
 		e.change.Unlock()
+		e.publish(Event{Kind: "health"})
 		e.saveWrong()
 		if err != nil {
 			e.poke()
 			return h, err
 		}
 		e.mu.RLock()
-		h = e.health[p.ID]
-		e.mu.RUnlock()
-		e.publish(Event{Kind: "health"})
-		return h, nil
+		defer e.mu.RUnlock()
+		return e.health[p.ID], nil
 	}
 	return Health{}, fail("NOT_FOUND", "profile")
 }

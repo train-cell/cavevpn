@@ -72,6 +72,48 @@ func (f *full) fails(step string, err error) {
 	}
 }
 
+// works ends all of these failures.
+func (f *full) works() {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	clear(f.m.failAt)
+}
+
+// said is what people hear about the path of the device.
+func (f *full) said() string {
+	f.t.Helper()
+	st, err := f.Status(bg)
+	f.must(err)
+	i := slices.IndexFunc(st.Health, func(h Health) bool { return h.ProfileID == "away" })
+	return st.Health[i].Gate
+}
+
+// window is a panel that somebody left open. It asks only when it hears that
+// there is something new.
+type window struct {
+	f      *full
+	events <-chan Event
+	gate   string
+}
+
+func (f *full) window() *window {
+	events, end := f.Watch()
+	f.t.Cleanup(end)
+	return &window{f, events, f.said()}
+}
+
+func (w *window) shows() string {
+	w.f.t.Helper()
+	for {
+		select {
+		case <-w.events:
+			w.gate = w.f.said()
+		default:
+			return w.gate
+		}
+	}
+}
+
 // openFor lets time pass as the helper itself would, and tells for how long
 // the device still had a way out.
 func (f *full) openFor(limit time.Duration) (d time.Duration) {
@@ -173,6 +215,8 @@ func TestTheGateGoesFirst(t *testing.T) {
 			f := fullProtection(t)
 			f.says(other4, other6)
 			f.c.advance(addressEvery)
+			events, end := f.Watch()
+			defer end()
 			f.wrongs.Lock() // a disk that does not come to an end
 			done := make(chan bool)
 			go func() {
@@ -189,6 +233,11 @@ func TestTheGateGoesFirst(t *testing.T) {
 			if f.m.path("d1") != shut {
 				t.Error("open for as long as the disk needs")
 			}
+			select {
+			case <-events:
+			case <-time.After(30 * time.Second):
+				t.Error("nobody hears of it for as long as the disk needs")
+			}
 			f.wrongs.Unlock()
 			<-done
 		})
@@ -198,13 +247,6 @@ func TestTheGateGoesFirst(t *testing.T) {
 // The kernel refuses once to close. Nobody may hear that the path is closed
 // before it is, and the next look tries again.
 func TestTheGateIsTriedAgain(t *testing.T) {
-	said := func(f *full) string {
-		t.Helper()
-		st, err := f.Status(bg)
-		f.must(err)
-		i := slices.IndexFunc(st.Health, func(h Health) bool { return h.ProfileID == "away" })
-		return st.Health[i].Gate
-	}
 	for _, how := range []string{"button", "check", "check while a change waits"} {
 		t.Run(how, func(t *testing.T) {
 			f := rightFirst(t)
@@ -228,8 +270,8 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 			} else if next := f.later(); next > time.Second {
 				t.Errorf("the next look is only after %v", next)
 			}
-			if f.m.path("d1") != open || said(f) != "unknown" {
-				t.Fatalf("path %s, said is %q", f.m.path("d1"), said(f))
+			if f.m.path("d1") != open || f.said() != "unknown" {
+				t.Fatalf("path %s, said is %q", f.m.path("d1"), f.said())
 			}
 			f.fails("gate", nil)
 			if f.healthy {
@@ -238,8 +280,8 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 				f.must(f.Repair(bg)) // what the background does then
 			}
 			f.want(shut, "fail")
-			if said(f) != "closed" {
-				t.Errorf("closed, and said is %q", said(f))
+			if f.said() != "closed" {
+				t.Errorf("closed, and said is %q", f.said())
 			}
 		})
 	}
@@ -258,8 +300,8 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 		f.fails("gate", nil)
 		f.later()
 		f.want(shut, "fail")
-		if said(f) != "closed" {
-			t.Errorf("closed, and said is %q for good", said(f))
+		if f.said() != "closed" {
+			t.Errorf("closed, and said is %q for good", f.said())
 		}
 	})
 	t.Run("a change that cannot close", func(t *testing.T) {
@@ -271,7 +313,7 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 		if _, err := f.Apply(bg, ApplyArgs{ChangeID: "c9", Policy: p, ConfirmWithin: time.Minute}); err == nil {
 			t.Fatal("applied without closing first")
 		}
-		if f.m.path("d1") == open && said(f) == "closed" {
+		if f.m.path("d1") == open && f.said() == "closed" {
 			t.Error("called closed while the device has a way out")
 		}
 	})
@@ -411,6 +453,82 @@ func TestTheWrongAddressStaysOnShow(t *testing.T) {
 	f.use("ex-3")
 	f.checkAll(bg)
 	f.want(open, "pass")
+}
+
+// The gate can move later than the proof, or not at all. Whoever has a window
+// open hears of it in every case.
+func TestWindowsHearWhereTheGateIs(t *testing.T) {
+	hears := func(f *full, w *window, want string) {
+		t.Helper()
+		if got := w.shows(); got != want || f.said() != want {
+			t.Fatalf("a window shows %q, it is %q and should be %q", got, f.said(), want)
+		}
+	}
+	for _, closing := range []bool{true, false} {
+		begin := func(t *testing.T) (f *full, w *window, before, after string) {
+			f = rightFirst(t) // one profile, because news about another would hide what is missing
+			if closing {
+				w = f.window()
+				f.says(other4, right6["ex-1"])
+				return f, w, "open", "closed"
+			}
+			f.says(other4, right6["ex-1"])
+			f.later()
+			w = f.window()
+			f.says(right4["ex-1"], right6["ex-1"])
+			return f, w, "closed", "open"
+		}
+		name := map[bool]string{true: "closing", false: "opening"}[closing]
+		t.Run(name+" while somebody adds a device", func(t *testing.T) {
+			f, w, before, after := begin(t)
+			f.change.Lock()
+			f.later()
+			hears(f, w, before)
+			f.change.Unlock()
+			f.checkAll(bg)
+			hears(f, w, after)
+		})
+		t.Run(name+", and the kernel refuses while a change waits", func(t *testing.T) {
+			f, w, before, after := begin(t)
+			p := f.view().Policy.Clone()
+			p.Revision++
+			_, err := f.Apply(bg, ApplyArgs{ChangeID: "wait", Policy: p, ConfirmWithin: 10 * time.Minute})
+			f.must(err)
+			f.change.Lock()
+			f.later() // the proof is there, and the gate has to wait
+			hears(f, w, before)
+			f.change.Unlock()
+			f.fails("gate", errBoom)
+			f.checkAll(bg)
+			hears(f, w, "unknown")
+			f.works()
+			f.checkAll(bg)
+			hears(f, w, after)
+		})
+		t.Run(name+" with the button, and the kernel refuses", func(t *testing.T) {
+			f, w, _, after := begin(t)
+			f.fails("gate", errBoom)
+			if _, err := f.CheckAddress(bg, "away"); err == nil {
+				t.Fatal("it moved")
+			}
+			hears(f, w, "unknown")
+			f.works()
+			f.checkAll(bg)
+			hears(f, w, after)
+		})
+	}
+	t.Run("the machine cannot be built", func(t *testing.T) {
+		f := rightFirst(t)
+		w := f.window()
+		f.fails("rules", errBoom)
+		if f.Repair(bg) == nil {
+			t.Fatal("it was built")
+		}
+		hears(f, w, f.said())
+		f.works()
+		f.must(f.Repair(bg))
+		hears(f, w, "open")
+	})
 }
 
 // The file is damaged. A gateway without an exit does not care, and on one
