@@ -855,9 +855,34 @@ func (e *Engine) rollback(op, id string) func() {
 			e.finishAfter(stored, op, "ok", "")
 			return
 		}
+		if c.cur != nil && lessThan(c.cur.target, t) {
+			// Nobody confirmed what is up, so it is nothing to return to. It ends
+			// closed, also when the way back is not there just now.
+			e.replaceOp(op)
+			c.cur = nil
+			e.byItself(op, t)
+		}
 		end := func() <-chan struct{} { return stored }
 		e.reconnect(op, t, &hooks{ok: end, failed: end})()
 	}
+}
+
+// lessThan reports whether something could leave with a that b would stop.
+func lessThan(a, b target) bool {
+	opens := func(t target) []string {
+		if !t.profile.LanAccess {
+			return nil
+		}
+		return t.profile.AutoConnect.TrustedNetworkIDs
+	}
+	known := opens(b)
+	switch {
+	case b.mode() == ModeFilters:
+		return false
+	case a.mode() == ModeFilters, b.strict() && !a.strict(), b.needsIP() && !a.needsIP():
+		return true
+	}
+	return slices.ContainsFunc(opens(a), func(id string) bool { return !slices.Contains(known, id) })
 }
 
 func (e *Engine) policyConfirm(c *call) (*change, *agentapi.Error) {

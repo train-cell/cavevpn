@@ -339,6 +339,66 @@ func TestUnconfirmedChangeOfALostConnection(t *testing.T) {
 	})
 }
 
+// Somebody tries less protection and does not confirm it. The way back is not
+// there just now, for example because the network is away. What was not
+// confirmed does not go on for that.
+func TestLessProtectionIsNotKept(t *testing.T) {
+	for name, c := range map[string]struct{ had, tried set }{
+		"strict":                   {set{"failureMode": "strict"}, set{"failureMode": "manual"}},
+		"closed local network":     {nil, atHome(nil)},
+		"a VPN, not filters alone": {nil, set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"}},
+	} {
+		for _, how := range []string{"nobody answers", "taken back"} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(c.had)
+					a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+					a.connect("p1")
+					change := set{"revision": 1}
+					for k, v := range c.tried {
+						change[k] = v
+					}
+					pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", change)})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					w.refuse(noWay, "Prepare")
+					if how == "taken back" {
+						a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]}))
+					} else {
+						time.Sleep(65 * time.Second)
+					}
+					for range 2 {
+						time.Sleep(5 * time.Minute)
+						if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" || len(w.lan()) > 0 {
+							t.Errorf("it says %s, applications reach %q and %v", say(s), w.os.now(), w.lan())
+						}
+					}
+					w.refuse(nil)
+					a.within(3*time.Minute, "EXIT_ACTIVE")
+					if want := c.had["failureMode"] == "strict"; w.strict() != want || len(w.lan()) > 0 {
+						t.Errorf("the guard is strict: %v, and lets %v through", w.strict(), w.lan())
+					}
+				})
+			})
+		}
+	}
+}
+
+// Somebody tries more protection and does not confirm it. When the way back is
+// not there, the connection that works stays.
+func TestMoreProtectionIsKept(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.refuse(noWay, "Prepare")
+		time.Sleep(70 * time.Second)
+		if s := a.snap(); s.State != "EXIT_ACTIVE" {
+			t.Errorf("it says %s", say(s))
+		}
+	})
+}
+
 func TestOnlyOneChangeWaits(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
