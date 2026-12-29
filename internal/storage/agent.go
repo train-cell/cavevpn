@@ -149,7 +149,7 @@ func OpenAgent(path string, o AgentOptions) (*Agent, error) {
 	}
 	if version > 0 && version < len(agentMigrations) {
 		// The step that could go wrong is the one after this line.
-		if err := a.Backup(path + ".before-update"); err != nil {
+		if err := a.Backup(a.CopyBeforeUpdate()); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -239,7 +239,13 @@ func classify(err error) error {
 // Close closes the database.
 func (a *Agent) Close() error { return a.db.Close() }
 
+// CopyBeforeUpdate is where the database was copied to before a newer version
+// changed its form. It is there until somebody removes it.
+func (a *Agent) CopyBeforeUpdate() string { return a.path + ".before-update" }
+
 // Backup writes a checked copy. The old copy stays until the new one is good.
+// The administrative record is left out: nobody needs it to get going again,
+// and clearing it must not leave another one behind.
 func (a *Agent) Backup(dest string) error {
 	tmp := dest + ".new"
 	_ = os.Remove(tmp)
@@ -247,14 +253,24 @@ func (a *Agent) Backup(dest string) error {
 		_ = os.Remove(tmp)
 		return classify(err)
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		return err
+	if err := errors.Join(os.Chmod(tmp, 0o600), withoutAudit(tmp)); err != nil {
+		_ = os.Remove(tmp)
+		return classify(err)
 	}
 	if _, err := inspectAgent(tmp); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, dest)
+}
+
+func withoutAudit(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=secure_delete(ON)")
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`DELETE FROM audit_events`)
+	return errors.Join(err, db.Close())
 }
 
 // RestoreAgent puts a backup in place of the database and keeps the replaced
@@ -575,7 +591,14 @@ func (t *Tx) PutExit(e Exit) {
 }
 
 // DeleteExit removes an exit. It fails while a profile still refers to it.
-func (t *Tx) DeleteExit(id string) { t.exec(`DELETE FROM exits WHERE exit_id=?`, id) }
+func (t *Tx) DeleteExit(id string) { t.erase(`DELETE FROM exits WHERE exit_id=?`, id) }
+
+// erase deletes a record, and the remembered replies that repeat it. A request
+// that is sent again later is still not run twice: it names an old revision.
+func (t *Tx) erase(q, id string) {
+	t.exec(q, id)
+	t.exec(`DELETE FROM idempotency WHERE instr(answer, ?) > 0`, id)
+}
 
 // PutProfile stores a profile and its references to exits.
 func (t *Tx) PutProfile(p Profile) {
@@ -592,7 +615,7 @@ func (t *Tx) PutProfile(p Profile) {
 }
 
 // DeleteProfile removes a profile.
-func (t *Tx) DeleteProfile(id string) { t.exec(`DELETE FROM profiles WHERE profile_id=?`, id) }
+func (t *Tx) DeleteProfile(id string) { t.erase(`DELETE FROM profiles WHERE profile_id=?`, id) }
 
 // PutLease stores a lease.
 func (t *Tx) PutLease(l Lease) {
@@ -601,7 +624,7 @@ func (t *Tx) PutLease(l Lease) {
 }
 
 // DeleteLease removes a lease.
-func (t *Tx) DeleteLease(id string) { t.exec(`DELETE FROM leases WHERE id=?`, id) }
+func (t *Tx) DeleteLease(id string) { t.erase(`DELETE FROM leases WHERE id=?`, id) }
 
 // PutPersonalRule stores a personal rule.
 func (t *Tx) PutPersonalRule(p PersonalRule) {
@@ -610,7 +633,7 @@ func (t *Tx) PutPersonalRule(p PersonalRule) {
 }
 
 // DeletePersonalRule removes a personal rule.
-func (t *Tx) DeletePersonalRule(id string) { t.exec(`DELETE FROM personal_rules WHERE id=?`, id) }
+func (t *Tx) DeletePersonalRule(id string) { t.erase(`DELETE FROM personal_rules WHERE id=?`, id) }
 
 // PutFilter stores the state of one filter category.
 func (t *Tx) PutFilter(category string, v any) {
@@ -639,9 +662,11 @@ func (t *Tx) DropAnswer(uid, key string) {
 	t.exec(`DELETE FROM idempotency WHERE uid=? AND key=?`, uid, key)
 }
 
-// PutPolicy stores a policy revision and keeps the last fifty.
+// PutPolicy stores a policy revision, or a new version of it, and keeps the last
+// fifty.
 func (t *Tx) PutPolicy(p PolicyRevision) {
-	t.exec(`INSERT INTO policy_revisions(id, parent, doc, state, created_at) VALUES (?,NULLIF(?,''),?,?,?)`,
+	t.exec(`INSERT INTO policy_revisions(id, parent, doc, state, created_at) VALUES (?,NULLIF(?,''),?,?,?)
+		ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, state=excluded.state`,
 		p.ID, p.Parent, string(p.Doc), p.State, ts(p.CreatedAt))
 	t.exec(`DELETE FROM policy_revisions WHERE rowid NOT IN (SELECT rowid FROM policy_revisions ORDER BY rowid DESC LIMIT 50)`)
 }

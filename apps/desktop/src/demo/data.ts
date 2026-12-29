@@ -114,10 +114,13 @@ const PROGRAMS: Record<ResolverMode, ServiceStatus["resolverProgram"]> = {
 
 export const demoService = (program: ResolverMode = "bundled"): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: program === "none" ? "missing" : program === "broken" ? "stopped" : "running", secretStore: "ready", resolverProgram: PROGRAMS[program], storage: "ok" });
 
-export const demoRules = (): ResponseOf<"service.status">["rules"] => [
-  { ruleId: "base-1", source: "this-device", destination: "Internet", service: "all", action: "block", expiresAt: null, reason: "KILL_SWITCH", builtin: true },
-  { ruleId: "base-2", source: "this-device", destination: "DNS", service: "all", action: "block", expiresAt: null, reason: "DNS_GUARD", builtin: true },
-  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false },
+/** `moved` plays a computer that left the network its rules were given for. */
+export const demoRules = (moved: boolean): ResponseOf<"service.status">["rules"] => [
+  { ruleId: "builtin-tunnel-only", source: "this-device", destination: "internet", service: "any", action: "block", expiresAt: null, reason: "TUNNEL_ONLY", builtin: true },
+  { ruleId: "builtin-dns", source: "this-device", destination: "internet", service: "dns", action: "block", expiresAt: null, reason: "DNS_ONLY_PROTECTED", builtin: true },
+  { ruleId: "builtin-network-basics", source: "this-device", destination: "local-network", service: "dhcp", action: "allow", expiresAt: null, reason: "NETWORK_BASICS", builtin: true },
+  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40/32", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false, networkId: "net-office", inactiveReason: moved ? "RULE_OTHER_NETWORK" : null },
+  ...(moved ? [{ ruleId: "rule-2", source: "this-device", destination: "192.168.1.60/32", service: "cast", action: "allow" as const, expiresAt: null, reason: "Τηλεόραση", builtin: false, networkId: null, inactiveReason: "RULE_NAMES_NO_NETWORK" }] : []),
 ];
 
 export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
@@ -150,8 +153,8 @@ export const demoFilters = (): ResponseOf<"filters.list"> => ({
   resolverId: "quad9",
   answeredBy: "local",
   providers: [
-    { resolverId: "quad9", name: "Quad9", policyUrl: "https://quad9.net/privacy", sees: ["ip", "queries", "time"] },
-    { resolverId: "mullvad", name: "Mullvad DNS", policyUrl: "https://mullvad.net/privacy", sees: ["ip", "queries", "time"] },
+    { resolverId: "quad9", name: "Quad9", policyUrl: "https://quad9.net/privacy", sees: ["REQUESTED_NAMES", "ADDRESS_THE_REQUEST_COMES_FROM"] },
+    { resolverId: "mullvad", name: "Mullvad DNS", policyUrl: "https://mullvad.net/privacy", sees: ["REQUESTED_NAMES", "ADDRESS_THE_REQUEST_COMES_FROM"] },
   ],
 });
 

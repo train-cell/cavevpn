@@ -357,6 +357,14 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 	g := policy.BuildGuard(p, now, old...)
 	res := platform.Resource{ID: resGuard, Kind: kinds[resGuard]}
 	if g.Empty() {
+		// First the tunnel, which has no place in such a plan. Without the guard
+		// it would be open to the exit until Activate stops it.
+		if err := a.stopTunnel(); err != nil {
+			return err
+		}
+		if err := rec.Released(resLink); err != nil {
+			return err
+		}
 		if err := a.clearGuard(ctx); err != nil {
 			return err
 		}
@@ -434,7 +442,7 @@ func (a *Adapter) listing(ctx context.Context) string {
 func foreignRules(listing string) []string {
 	var out []string
 	for l := range strings.SplitSeq(listing, "\n") {
-		if l = strings.TrimSpace(l); l != "" && !strings.Contains(l, `label "`+labelPrefix) {
+		if l = strings.TrimSpace(l); l != "" && !strings.Contains(l, `label "`+labelPrefix) && !strings.HasPrefix(l, joinPrefix) {
 			out = append(out, l)
 		}
 	}

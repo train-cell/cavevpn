@@ -382,15 +382,47 @@ func (e *Engine) upkeep() {
 		return
 	}
 	file := filepath.Join(e.o.Dir, BackupFile)
+	old := func(path string) bool {
+		st, err := os.Stat(path)
+		return err == nil && e.now().Sub(st.ModTime()) >= backupEvery
+	}
 	for {
 		_ = e.store(func(tx *storage.Tx) error { tx.Prune(e.now()); return nil })
-		if st, err := os.Stat(file); err != nil || e.now().Sub(st.ModTime()) >= backupEvery {
+		e.copies.Lock()
+		if _, err := os.Stat(file); err != nil || old(file) {
 			_ = e.db.Backup(file)
 		}
+		if before := e.db.CopyBeforeUpdate(); old(before) {
+			_ = os.Remove(before) // the new version has run for a day
+		}
+		e.copies.Unlock()
 		select {
 		case <-e.ctx.Done():
 			return
 		case <-time.After(backupEvery):
 		}
+	}
+}
+
+// erased makes sure that what a person has deleted does not live on next to the
+// database: in its journal file, or in a copy from before.
+func (e *Engine) erased() {
+	if !e.erasing.Swap(true) { // one run covers everything deleted until it begins
+		e.bg(e.eraseCopies)
+	}
+}
+
+func (e *Engine) eraseCopies() {
+	e.copies.Lock()
+	defer e.copies.Unlock()
+	e.erasing.Store(false)
+	if e.db == nil {
+		return
+	}
+	_ = e.db.Scrub(e.ctx)
+	// By now the new version has opened the database and answered a person.
+	_ = os.Remove(e.db.CopyBeforeUpdate())
+	if file := filepath.Join(e.o.Dir, BackupFile); e.db.Backup(file) != nil {
+		_ = os.Remove(file) // better no copy than one that still has it
 	}
 }

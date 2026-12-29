@@ -7,7 +7,9 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
@@ -36,6 +38,8 @@ type mac struct {
 	routeCh   chan struct{}
 	log       []string
 	failOn    string
+	hidden    atomic.Bool  // the router has not told its hardware address
+	lookups   atomic.Int64 // how often it was looked up
 }
 
 func newMac() *mac {
@@ -111,6 +115,10 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		strings.HasPrefix(cmd, "ipconfig"):
 		return "", nil
 	case strings.HasPrefix(cmd, "arp"), strings.HasPrefix(cmd, "ndp"):
+		m.lookups.Add(1)
+		if m.hidden.Load() {
+			return "? (192.168.1.1) at (incomplete) on en0", nil
+		}
 		return "? (192.168.1.1) at 2:0:0:0:0:1 on en0", nil
 	default:
 		return "", fmt.Errorf("unexpected: %s", cmd)
@@ -269,6 +277,25 @@ func TestConnectAndRestore(t *testing.T) {
 	}
 }
 
+// A plan without anything takes the guard away. The tunnel has to go first, or
+// the exit could reach this computer in between.
+func TestNoTunnelWithoutAGuard(t *testing.T) {
+	m, j, ctx := newMac(), journal{}, context.Background()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), j)
+	m.log = nil
+	if err := a.Guard(ctx, platform.Plan{}, j); err != nil {
+		t.Fatal(err)
+	}
+	stop, open := slices.Index(m.log, "close tunnel"), slices.Index(m.log, "pfctl -a "+anchor+" -F rules")
+	if stop < 0 || open < stop || m.anchor != "" {
+		t.Errorf("tunnel closed at %d, guard removed at %d: %v", stop, open, m.log)
+	}
+	if _, left := j[resLink]; left {
+		t.Error("the journal still names the tunnel")
+	}
+}
+
 func TestVerifyLooksAtTraffic(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)
@@ -411,6 +438,84 @@ func TestObserve(t *testing.T) {
 	}
 	if e := <-o.out; e.Kind != platform.EventUserSwitched {
 		t.Errorf("%+v", e)
+	}
+}
+
+// The address of the router can arrive long after the network itself. Nothing
+// announces it, and without it a trusted network looks like an unknown one.
+func TestRouterThatAnswersLate(t *testing.T) {
+	for after, atMost := range map[time.Duration]time.Duration{
+		2500 * time.Millisecond: 4 * time.Second, // before the network counts as unknown
+		5 * time.Minute:         5*time.Minute + slowCheck,
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMac()
+			a := newAdapter(Options{StateDir: t.TempDir()}, m)
+			m.hidden.Store(true)
+			ctx, cancel := context.WithCancel(context.Background())
+			ev, err := a.Observe(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e := <-ev; e.Network.ID != "" {
+				t.Fatalf("a router nobody knows gave an identity: %+v", e)
+			}
+			start := time.Now()
+			time.AfterFunc(after, func() { m.hidden.Store(false) })
+			e := <-ev
+			if took := time.Since(start); e.Kind != platform.EventNetworkChanged || e.Network.ID == "" || took < after || took > atMost {
+				t.Errorf("the router answered after %v, reported after %v: %+v", after, took, e)
+			}
+			asked := m.lookups.Load()
+			time.Sleep(time.Hour)
+			if n := m.lookups.Load() - asked; n != 0 {
+				t.Errorf("asked %d more times for a router that is known", n)
+			}
+			cancel()
+			for range ev {
+			}
+		})
+	}
+}
+
+// A router that never answers may not keep the computer awake.
+func TestRouterThatNeverAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMac()
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		m.hidden.Store(true)
+		ctx, cancel := context.WithCancel(context.Background())
+		ev, err := a.Observe(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-ev
+		time.Sleep(time.Hour)
+		if n, most := m.lookups.Load(), int64(2*askTimes+time.Hour/slowCheck); n < askTimes || n > most {
+			t.Errorf("asked %d times in an hour, at most %d expected", n, most)
+		}
+		select {
+		case e := <-ev:
+			t.Errorf("an event without a change: %+v", e)
+		default:
+		}
+		cancel()
+		for range ev {
+		}
+	})
+}
+
+// The kernel sends every listener a copy of the answer to any question.
+func TestAnswersAreNoNews(t *testing.T) {
+	msg := func(kind byte) []byte { return append([]byte{92, 0, 5, kind}, make([]byte, 88)...) }
+	for kind, want := range map[byte]bool{1: true, 2: true, 3: true, 6: true, 0xc: true, 0xd: true, 0xe: true, 0x12: true,
+		4: false, 0x14: false, 5: false, 7: false, 0xb: false} {
+		if tellsChange(msg(kind)) != want {
+			t.Errorf("message %#x: want %v", kind, want)
+		}
+	}
+	if tellsChange(nil) || tellsChange([]byte{1, 0, 5}) {
+		t.Error("half a message")
 	}
 }
 

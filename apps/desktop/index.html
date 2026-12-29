@@ -8,7 +8,8 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <script src="/look.js"></script>
-    <link rel="icon" type="image/svg+xml" href="../../packages/ui/src/brand/mark.svg" />
+    <!-- The window shows no icon of a page. Engines fetch and draw a real one again with every change of view. -->
+    <link rel="icon" href="data:," />
     <title>Cave VPN</title>
   </head>
   <body>

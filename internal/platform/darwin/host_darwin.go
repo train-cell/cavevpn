@@ -164,8 +164,8 @@ func (system) ask(ctx context.Context, server netip.Addr) bool {
 	return false
 }
 
-// routeChanges wakes on every message of the kernel about links, addresses and
-// routes. It only listens.
+// routeChanges wakes on every message of the kernel about changed links,
+// addresses and routes. It only listens.
 func (system) routeChanges(ctx context.Context) (<-chan struct{}, error) {
 	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
 	if err != nil {
@@ -183,11 +183,14 @@ func (system) routeChanges(ctx context.Context) (<-chan struct{}, error) {
 		defer close(out)
 		buf := make([]byte, 8192)
 		for {
-			if _, err := f.Read(buf); err != nil {
+			n, err := f.Read(buf)
+			if err != nil {
 				if ctx.Err() != nil || errors.Is(err, os.ErrClosed) {
 					return
 				}
 				time.Sleep(settle) // a full buffer only means that a lot changed
+			} else if !tellsChange(buf[:n]) {
+				continue
 			}
 			select {
 			case out <- struct{}{}:

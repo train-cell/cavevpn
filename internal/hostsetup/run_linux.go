@@ -75,6 +75,9 @@ func Apply(ctx context.Context, p Plan, f Facts, before *netstate.Host, within t
 	// little here, and the helper finds out what is really missing.
 	_ = exec.CommandContext(ctx, "modprobe", "--all", "wireguard", "nf_tables", "nf_conntrack", "nf_conntrack_netlink", "veth", "dummy").Run()
 	err := func() error {
+		if err := saveFiles(p.Files); err != nil {
+			return err
+		}
 		if err := saveHost(p.Host); err != nil {
 			return err
 		}

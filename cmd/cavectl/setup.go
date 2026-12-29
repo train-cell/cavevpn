@@ -17,7 +17,6 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/exitrole"
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
-	"github.com/train-cell/cavevpn/internal/gatewaystore"
 	"github.com/train-cell/cavevpn/internal/hostsetup"
 	"github.com/train-cell/cavevpn/internal/invite"
 	"github.com/train-cell/cavevpn/internal/nethelper"
@@ -62,14 +61,7 @@ func (w *wishes) define(f *flag.FlagSet) {
 		return nil
 	})
 	f.Func("tunnel", "IPv4 range inside the tunnel, such as 10.99.7.0/24", func(s string) (err error) { w.Tunnel4, err = netip.ParsePrefix(s); return err })
-	f.Func("resolver-file", "file that describes your own encrypted name service", func(s string) error {
-		b, err := os.ReadFile(s)
-		if err != nil {
-			return err
-		}
-		w.Resolver = &netstate.Upstream{}
-		return gatewaystore.Strict(b, w.Resolver)
-	})
+	f.Func("resolver-file", "file that describes your own encrypted name service", w.ReadResolver)
 }
 
 func address(to *netip.Addr) func(string) error {

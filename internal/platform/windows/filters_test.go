@@ -42,7 +42,7 @@ func decide(fs []filter, l layer, pk policy.Packet) bool {
 		f := &fs[i]
 		who := map[identity]bool{anyone: true, agent: pk.From == policy.AccountAgent, resolver: pk.From == policy.AccountDNS}[f.who]
 		if f.layer != l || f.loopback && pk.Link != policy.LinkLoopback || f.onLink != 0 && f.onLink != link ||
-			f.notOnLink != 0 && f.notOnLink == link || !who || f.remote.IsValid() && !f.remote.Contains(pk.Remote) ||
+			f.notOnLink != 0 && f.notOnLink == link || f.arrivedOn != 0 && f.arrivedOn != link || !who || f.remote.IsValid() && !f.remote.Contains(pk.Remote) ||
 			f.local.IsValid() && f.local != pk.Local || f.protocol != 0 && f.protocol != protocols[pk.Protocol] ||
 			f.localPort != 0 && f.localPort != pk.LocalPort || f.remotePort != 0 && f.remotePort != pk.RemotePort ||
 			f.icmpType >= 0 && f.icmpType != int(pk.ICMPType) {
@@ -146,6 +146,42 @@ func TestAnswersAndVirtualMachines(t *testing.T) {
 	p.Hold = true
 	if decide(renderFilters(policy.BuildGuard(p, now), tunnelLUID, runWeight, now), forwardV4, vm) {
 		t.Error("a virtual machine can use a tunnel that is still being checked")
+	}
+}
+
+// Whatever arrives through the tunnel and starts a connection is refused, in
+// every kind of plan and whoever listens.
+func TestNothingStartsThroughTheTunnel(t *testing.T) {
+	local := []netip.Addr{addr("127.0.0.1")}
+	r := rand.New(rand.NewPCG(9, 10))
+	for name, edit := range map[string]func(*platform.Plan){
+		"manual":                 func(*platform.Plan) {},
+		"strict":                 func(p *platform.Plan) { p.Strict = true },
+		"without names":          func(p *platform.Plan) { p.DNS = platform.DNS{} },
+		"local resolver":         func(p *platform.Plan) { p.DNS.Servers = local },
+		"hold":                   func(p *platform.Plan) { p.Hold = true },
+		"filters, old link left": func(p *platform.Plan) { p.Tunnel, p.DNS.Servers = nil, local },
+	} {
+		p := testPlan()
+		edit(&p)
+		g := policy.BuildGuard(p, now)
+		fs := renderFilters(g, tunnelLUID, runWeight, now)
+		for range 20_000 {
+			pk := policy.Packet{Link: policy.LinkTunnel, From: policy.Account(r.IntN(3)), Protocol: []string{"udp", "tcp", "icmpv6"}[r.IntN(3)],
+				Remote:     addr([]string{"10.9.0.1", "198.51.100.1", "192.168.1.20", "127.0.0.1", "2001:db8::1", "fe80::1"}[r.IntN(6)]),
+				RemotePort: []uint16{53, 443, 631, 40000}[r.IntN(4)], LocalPort: []uint16{68, 445, 8000}[r.IntN(3)], ICMPType: uint8(r.IntN(256))}
+			l := acceptV4
+			if pk.Remote.Is6() {
+				l = acceptV6
+			}
+			if want, _ := g.DecideArrival(policy.Arrival{Link: pk.Link, Protocol: pk.Protocol}); want || decide(fs, l, pk) {
+				t.Fatalf("%s: the exit can start this: %+v", name, pk)
+			}
+		}
+		home := policy.Packet{Link: policy.LinkLoopback, Protocol: "tcp", Remote: addr("127.0.0.1"), RemotePort: 40000, LocalPort: 8000}
+		if !decide(fs, acceptV4, home) {
+			t.Errorf("%s: the computer cannot reach itself", name)
+		}
 	}
 }
 

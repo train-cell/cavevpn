@@ -1,48 +1,72 @@
-# Cave VPN Linux Gateway Deployment Guide (VM & Physical Host)
+# Cave VPN on a Linux server
 
-## Overview
-This guide deploys the **Home Gateway** (`HOME_GATEWAY` + optional strict `GATEWAY_EXIT` network namespace) on a dedicated Linux machine or VM (Debian 12 / Ubuntu 24.04, `x86_64` or `arm64`).
+One package holds both roles. A **home gateway** gives your devices a way home, filtered names and a separate path for each group. An **exit server** somewhere else is the address websites see.
 
-## Security Invariants
-- **Loopback-only Admin**: `gatewayd` binds exclusively to `127.0.0.1:7879` (refuses non-loopback addresses at startup). Access remotely ONLY via SSH local port-forwarding (`ssh -L 7879:127.0.0.1:7879 admin@gateway-lan`) or verified TLS pinning through the desktop admin window.
-- **Privilege Separation**: `gatewayd` runs as unprivileged user `cavevpn`. Only `net-helper` holds `CAP_NET_ADMIN` and accepts an allowlisted command set over a root-checked Unix socket (`SO_PEERCRED`).
-- **Peer-to-Peer Isolation**: `wg-home -> wg-home` forwarding is dropped by default in `nftables`.
-- **No WAN Exposure**: DNS (`:53`), admin (`:7443`), and self-health (`:7880`) are dropped on the WAN interface.
+It belongs on a computer or virtual machine of its own, and it cannot be installed next to the Cave VPN desktop app.
 
-## Prerequisites
-- Linux kernel with `wireguard`, `nftables`, and `iproute2` (`ip netns`)
-- `unbound` (for local DNS-over-TLS + RPZ category filtering)
-- Compiled Cave VPN Linux bundle (`dist/cavevpn-linux-<arch>.tar.gz` or `.deb`)
+Installing changes nothing on the network of the machine. Only `cavectl setup` or `cavectl exit init` does.
 
-## Installation (VM or Physical Host)
-1. Verify package SHA-256 checksum against `SHA256SUMS.txt`.
-2. Preview firewall and service layout (safe dry-run):
-   ```bash
-   sh deploy/linux/install-gateway.sh --lan-if=eth0 --wan-if=eth1 --wg-port=51822
-   ```
-3. Apply idempotently on the target Linux host:
-   ```bash
-   sudo sh deploy/linux/install-gateway.sh --apply --lan-if=eth0 --wan-if=eth1 --wg-port=51822
-   ```
-4. Initialize local gateway state & first admin OTP:
-   ```bash
-   sudo CAVEVPN_STATE_DIR=/var/lib/cavevpn cavectl setup
-   ```
-5. Enable systemd units:
-   ```bash
-   sudo systemctl enable --now cavevpn-net-helper cavevpn-gatewayd
-   ```
+## Install
 
-## Local Console Recovery (Independent of Web UI)
-If the admin panel is unreachable or a policy change locks out remote sessions, log into the VM/physical console directly:
 ```bash
-sudo cavectl doctor
-sudo cavectl recover
+sha256sum --check --ignore-missing SHA256SUMS.txt
+sudo apt install ./cavevpn-gateway_*.deb
 ```
-Every policy change automatically rolls back after 60 seconds if not confirmed.
 
-## Clean Uninstall
+The package needs the distribution's Unbound. When it arrives together with this package it is switched off, so the DNS of the machine does not change. This happens once. An Unbound that was there before is not touched, and one that you switch on yourself stays on.
+
+## Home gateway
+
 ```bash
-sudo cavectl uninstall
+sudo cavectl setup --dry-run     # shows every change and applies none
+sudo cavectl setup               # asks first, then applies
+sudo cavectl confirm             # within five minutes
 ```
-Running uninstall a second time is safe and idempotent; unrelated WireGuard interfaces and system DNS settings are never touched.
+
+If you work over SSH, confirm from a **new** SSH connection. That proves you can still get in. Without the confirmation the machine goes back to what it was, also after a restart.
+
+Setup prints a code for the panel. The panel answers on the machine itself only. From another computer:
+
+```bash
+ssh -L 7879:localhost:7879 you@gateway
+```
+
+Then open <http://localhost:7879>. Safari does not keep the panel signed in there. Use another browser or the Cave VPN app.
+
+If the machine has other jobs, add `--shared`. Its other firewall rules then stay in charge of everything that is not Cave VPN. To keep one more service reachable, add for example `--keep tcp/443`.
+
+Step by step, also for a virtual machine: [English](../../docs/en/gateway.md), [Ελληνικά](../../docs/el/gateway.md).
+
+## Exit server
+
+See [the page of the exit role](../exit/README.md). The app shows the exact command with your computer's key.
+
+## When something is wrong
+
+These work at the console, also without a network:
+
+| Command | What it does |
+|---|---|
+| `sudo cavectl doctor` | Checks everything and says what to do |
+| `sudo cavectl rollback` | Undoes the change that waits for confirmation |
+| `sudo cavectl recover` | Gives a one-time code for a new password |
+| `sudo cavectl repair` | Builds the network of this project again |
+
+## Remove
+
+```bash
+sudo apt remove cavevpn-gateway     # keeps keys, devices and settings
+sudo apt purge cavevpn-gateway      # leaves nothing of the project
+```
+
+Other firewall tables, other WireGuard interfaces and the DNS of the machine are not touched. Unbound stays installed and switched off. `sudo systemctl enable --now unbound` switches it on, `sudo apt purge unbound` removes it.
+
+## What runs
+
+| Service | Account | Rights |
+|---|---|---|
+| `cavevpn-gatewayd` | `cavevpn` | None |
+| `cavevpn-net-helper` | root, restricted | Network administration and namespaces |
+| `cavevpn-resolver@` | `cavevpn-dns` | Port 53 inside the tunnel, own AppArmor profile |
+
+The reasons are written down in [ADR 0007](../../docs/adr/0007-gateway-channel.md).
