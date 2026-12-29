@@ -89,17 +89,19 @@ func (t *test) client(lines *lines) *http.Client {
 			// Asked with the very address that is used next, before anything is sent.
 			// A name could mean another one a moment later.
 			d.ControlContext = func(_ context.Context, _, addr string, _ syscall.RawConn) error {
-				at, err := netip.ParseAddrPort(addr)
-				switch {
-				case err != nil || at.Addr().Unmap().IsUnspecified(): // what a filter says about a blocked name
-					return ErrServer
-				case near(at.Addr(), ownNetworks()):
+				if at, err := netip.ParseAddrPort(addr); err != nil || at.Addr().Unmap().IsUnspecified() || near(at.Addr(), ownNetworks()) {
 					return ErrNear
 				}
 				return nil
 			}
 		}
-		dial = d.DialContext
+		dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := d.DialContext(ctx, network, addr)
+			if errors.Is(err, ErrNear) && blocked(ctx, addr) {
+				err = ErrServer
+			}
+			return c, err
+		}
 	}
 	tr := &http.Transport{ // without a proxy, like the traffic of other programs
 		Protocols: &only, MaxConnsPerHost: 1, DisableCompression: true,
@@ -240,6 +242,15 @@ func (t *test) quiet(ctx context.Context) ([]time.Duration, error) {
 		return nil, last
 	}
 	return trips, nil
+}
+
+// blocked reports whether a name leads to 0.0.0.0, which is what a filter says
+// about one that it blocks. Windows has turned that into 127.0.0.1 before it
+// connects, so only the name itself can tell.
+func blocked(ctx context.Context, addr string) bool {
+	host, _, _ := net.SplitHostPort(addr)
+	all, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", host) // an address is its own answer
+	return slices.ContainsFunc(all, func(a netip.Addr) bool { return a.Unmap().IsUnspecified() })
 }
 
 // near reports whether an address is in a network of this computer: one that is
