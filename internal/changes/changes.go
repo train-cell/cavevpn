@@ -89,6 +89,32 @@ type Service struct {
 
 	mu     sync.Mutex
 	flying string // the change this process is handing to the helper right now
+	waiting
+}
+
+// waiting is since when a change of this process waits for its confirmation. The
+// store keeps whole milliseconds, in which a connection from just before the
+// change would look newer than it. No connection outlives this process, so after
+// a restart the time in the store is enough.
+type waiting struct {
+	change string
+	since  time.Time
+}
+
+func (s *Service) waits(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waiting = waiting{id, time.Now()}
+}
+
+// newer reports whether a connection was made after a change took effect.
+func (s *Service) newer(opened time.Time, st State, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waiting.change == id {
+		return opened.After(s.waiting.since)
+	}
+	return st.AppliedAt != nil && opened.After(*st.AppliedAt)
 }
 
 func (s *Service) fly(id string) {
@@ -400,6 +426,7 @@ func (s *Service) Apply(ctx context.Context, by By, id string) (State, error) {
 		}
 		return s.Get(ctx, id)
 	}
+	s.waits(id)
 	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
 		if err := t.Audit(gatewaystore.Event{Type: "change.applied", Role: by.Role, Result: "waiting", Revision: &o.Policy.Revision}); err != nil {
 			return err
@@ -454,7 +481,7 @@ func (s *Service) Confirm(ctx context.Context, id string, opened time.Time) (Sta
 	default:
 		return st, refuse("CONFLICT", "change-over")
 	}
-	if st.AppliedAt == nil || !opened.After(*st.AppliedAt) {
+	if !s.newer(opened, st, id) {
 		return st, refuse("CONFLICT", "same-connection")
 	}
 	settled, err := s.Helper.Confirm(ctx, id)
