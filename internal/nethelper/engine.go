@@ -58,6 +58,8 @@ type Engine struct {
 	foreign  bool            // another program keeps changing the rules
 	restored []time.Duration // when foreign edits were undone, guarded by change
 
+	mendWait, nextMend time.Duration // only the watching goroutine uses them
+
 	timers map[string]func() bool
 	wake   chan struct{}
 	stop   context.CancelFunc
