@@ -1,0 +1,536 @@
+import { Alert, Badge, Button, Drawer, EmptyState, Fingerprint, Modal, Segmented, SelectField, TextField, useToast, type Tone } from "@cavevpn/ui";
+import { ChevronRight, Plus } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
+import type { Refusal } from "../api/client";
+import { isKey, keyCode, readInvite } from "../api/invite";
+import type { Device, Enrollment, Group } from "../api/types";
+import { Problem, Shown, useNow, useThing, useTools } from "../shell/context";
+import { CopyText, Pairs, Section } from "../shell/parts";
+import { Cancelled } from "../state/change";
+import { useNames } from "../text/names";
+import { useFormat, useText } from "../text/text";
+
+const text = {
+  title: ["Συσκευές", "Devices"],
+  about: ["Κάθε συσκευή έχει δικό της κλειδί. Τίποτα δεν περνά πριν συγκρίνεις τους κωδικούς και στις δύο οθόνες.", "Every device has its own key. Nothing passes before you compared the codes on both screens."],
+  invite: ["Κάλεσε συσκευή", "Invite a device"],
+  joined: ["Ενεργές", "Active"],
+  waiting: ["Περιμένουν επιβεβαίωση", "Waiting for confirmation"],
+  over: ["Τελειωμένες", "Ended"],
+  none: ["Δεν υπάρχει καμία συσκευή ακόμη", "There is no device yet"],
+  noneWhy: ["Κάλεσε το κινητό ή τον υπολογιστή σου. Η πρόσκληση δεν περιέχει μυστικό.", "Invite your phone or computer. The invitation holds no secret."],
+  connected: ["Συνδεδεμένη", "Connected"],
+  idle: ["Ανενεργή", "Inactive"],
+  idleSince: ["Ανενεργή, τελευταία φορά {when}", "Inactive, last seen {when}"],
+  never: ["Δεν έχει συνδεθεί ακόμη", "Never connected yet"],
+  unknown: ["Άγνωστη κατάσταση", "Unknown state"],
+  notInForce: ["Δεν ισχύει ακόμη στο σύστημα", "Not in force on the system yet"],
+  invited: ["Περιμένει το κλειδί της", "Waiting for its key"],
+  pending: ["Περιμένει να επιβεβαιώσει η ίδια", "Waiting for its own confirmation"],
+  revoked: ["Ανακλήθηκε {when}", "Revoked {when}"],
+  expired: ["Η πρόσκληση έληξε", "The invitation expired"],
+  ends: ["λήγει σε {time}", "ends in {time}"],
+  open: ["Στοιχεία της συσκευής {name}", "Details of {name}"],
+  close: ["Κλείσιμο", "Close"],
+  cancel: ["Άκυρο", "Cancel"],
+  // Invitation
+  name: ["Όνομα της συσκευής", "Name of the device"],
+  nameHint: ["Για παράδειγμα «Κινητό της Άννας».", "For example “Anna's phone”."],
+  group: ["Ομάδα", "Group"],
+  groupHint: ["Η ομάδα ορίζει από πού βγαίνει στο Internet.", "The group decides where it goes out to the Internet."],
+  make: ["Φτιάξε πρόσκληση", "Create the invitation"],
+  making: ["Φτιάχνεται", "Creating"],
+  how: ["Ποια εφαρμογή έχει η συσκευή", "Which app the device uses"],
+  cave: ["Cave VPN", "Cave VPN"],
+  other: ["Άλλη εφαρμογή WireGuard", "Another WireGuard app"],
+  step1: ["1. Δώσε την πρόσκληση", "1. Hand over the invitation"],
+  step1Cave: ["Στην εφαρμογή Cave VPN άνοιξε «Συσκευές», «Σύνδεση με πύλη» και επικόλλησέ την.", "In the Cave VPN app open “Devices”, “Join a gateway” and paste it."],
+  step1Other: ["Στο κινητό ή στην τηλεόραση διάλεξε «Νέα σήραγγα από την αρχή», άσε την εφαρμογή να φτιάξει κλειδιά και συμπλήρωσε αυτά:", "On the phone or TV choose “Create from scratch”, let the app generate the keys and fill in these:"],
+  invitation: ["Πρόσκληση", "Invitation"],
+  addresses: ["Διευθύνσεις", "Addresses"],
+  dns: ["DNS", "DNS"],
+  peerKey: ["Δημόσιο κλειδί της πύλης", "Public key of the gateway"],
+  endpoint: ["Endpoint", "Endpoint"],
+  allowed: ["Allowed IPs", "Allowed IPs"],
+  step2: ["2. Φέρε το δημόσιο κλειδί της συσκευής", "2. Bring the device's public key"],
+  key: ["Δημόσιο κλειδί της συσκευής", "The device's public key"],
+  keyHint: ["44 χαρακτήρες με = στο τέλος. Το ιδιωτικό κλειδί μένει πάντα στη συσκευή.", "44 characters with = at the end. The private key always stays on the device."],
+  notKey: ["Αυτό δεν είναι δημόσιο κλειδί WireGuard.", "This is not a WireGuard public key."],
+  sameCode: ["Η συσκευή πρέπει να δείχνει αυτόν τον κωδικό", "The device has to show this code"],
+  sameKey: ["Η εφαρμογή WireGuard δεν δείχνει κωδικό. Σύγκρινε ολόκληρο το κλειδί με την οθόνη της συσκευής.", "The WireGuard app shows no code. Compare the whole key with the screen of the device."],
+  same: ["Είναι ίδιος, δέξου τη συσκευή", "It matches, accept the device"],
+  sameKeyYes: ["Είναι ίδιο, δέξου τη συσκευή", "It matches, accept the device"],
+  accepting: ["Γίνεται δεκτή", "Accepting"],
+  step3: ["3. Επιβεβαίωσε στη συσκευή", "3. Confirm on the device"],
+  step3Cave: ["Η εφαρμογή στη συσκευή δείχνει τον κωδικό της πύλης. Πρέπει να είναι αυτός:", "The app on the device shows the gateway's code. It has to be this one:"],
+  step3Other: ["Σύνδεσε τη συσκευή, άνοιξε σε αυτή τη διεύθυνση και γράψε τον κωδικό της πύλης:", "Connect the device, open this address on it and type the gateway's code:"],
+  done: ["Η συσκευή «{name}» μπήκε", "“{name}” has joined"],
+  doneWhy: ["Βγαίνει στο Internet με τους κανόνες της ομάδας «{group}».", "It goes online with the rules of the group “{group}”."],
+  finished: ["Τέλος", "Done"],
+  late: ["Η πρόσκληση έληξε", "The invitation expired"],
+  lateWhy: ["Κάθε πρόσκληση ισχύει πέντε λεπτά. Φτιάξε νέα.", "An invitation works for five minutes. Create a new one."],
+  takeBack: ["Ακύρωσε την πρόσκληση", "Cancel the invitation"],
+  // One device
+  state: ["Κατάσταση", "State"],
+  code: ["Κωδικός συσκευής", "Code of the device"],
+  path: ["Διαδρομή", "Path"],
+  added: ["Προστέθηκε", "Added"],
+  received: ["Έλαβε η πύλη", "Received by the gateway"],
+  sent: ["Έστειλε η πύλη", "Sent by the gateway"],
+  rename: ["Αποθήκευσε το όνομα", "Save the name"],
+  renamed: ["Το όνομα άλλαξε", "The name was changed"],
+  saving: ["Αποθηκεύεται", "Saving"],
+  move: ["Μετακίνησε τη συσκευή «{name}»", "Move “{name}”"],
+  moveDo: ["Δες τη μετακίνηση", "See the move"],
+  newKey: ["Νέο κλειδί", "New key"],
+  newKeyWhy: ["Φτιάξε νέο κλειδί στη συσκευή και φέρε εδώ το δημόσιο μέρος του. Το παλιό σταματά αμέσως και για πάντα, και η συσκευή επιβεβαιώνει ξανά.", "Make a new key on the device and bring its public part here. The old one stops at once and for good, and the device confirms again."],
+  rotate: ["Βάλε το νέο κλειδί", "Use the new key"],
+  rotated: ["Το νέο κλειδί περιμένει την επιβεβαίωση της συσκευής", "The new key waits for the device to confirm"],
+  revoke: ["Ανακάλεσε την πρόσβαση", "Revoke access"],
+  revokeTitle: ["Ανάκληση της συσκευής «{name}»", "Revoke “{name}”"],
+  revokeWhat: ["Οι ανοιχτές συνδέσεις της κλείνουν αμέσως και το κλειδί της δεν γίνεται ποτέ ξανά δεκτό. Για να επιστρέψει χρειάζεται νέα πρόσκληση και νέο κλειδί.", "Its open connections end at once and its key is never accepted again. To come back it needs a new invitation and a new key."],
+  revokeSelf: ["Αν διαβάζεις αυτή τη σελίδα από αυτή τη συσκευή, βεβαιώσου πρώτα ότι μπαίνεις στην κονσόλα της πύλης. Εκεί δουλεύει η εντολή sudo cavectl devices.", "If you read this page on that very device, first make sure you can reach the gateway's console. The command sudo cavectl devices works there."],
+  revoking: ["Ανακαλείται", "Revoking"],
+  revokedNow: ["Η πρόσβαση της συσκευής «{name}» ανακλήθηκε", "Access of “{name}” was revoked"],
+  forget: ["Αφαίρεσε από τη λίστα", "Remove from the list"],
+} as const;
+
+type Say = ReturnType<typeof useText<typeof text>>;
+
+function countdown(at: string, now: number): string {
+  const s = Math.max(0, Math.ceil((Date.parse(at) - now) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function describe(d: Device, say: Say, f: ReturnType<typeof useFormat>, now: number): { tone: Tone; words: string } {
+  switch (d.status) {
+    case "invited":
+    case "pending":
+      return { tone: "wait", words: `${say(d.status)}${d.expiresAt ? `, ${say("ends", { time: countdown(d.expiresAt, now) })}` : ""}` };
+    case "revoked":
+      return { tone: "neutral", words: say("revoked", { when: d.endedAt ? f.away(d.endedAt, now) : "" }).trim() };
+    case "expired":
+      return { tone: "neutral", words: say("expired") };
+    default:
+      if (d.inForce === false) return { tone: "bad", words: say("notInForce") };
+      if (d.connected === null) return { tone: "neutral", words: say("unknown") };
+      if (d.connected) return { tone: "ok", words: say("connected") };
+      return { tone: "neutral", words: d.lastHandshake ? say("idleSince", { when: f.away(d.lastHandshake, now) }) : say("never") };
+  }
+}
+
+function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: string) => void }): ReactElement {
+  const say = useText(text);
+  const names = useNames();
+  const f = useFormat();
+  const now = useNow();
+  return (
+    <ul className="lines">
+      {devices.map((d) => {
+        const { tone, words } = describe(d, say, f, now);
+        return (
+          <li key={d.id}>
+            <button type="button" className="line" onClick={() => onOpen(d.id)} aria-label={`${say("open", { name: d.name })}. ${words}`}>
+              <span className="line__text">
+                <strong>{d.name}</strong>
+                <span>{names.group(d.groupId)}</span>
+              </span>
+              <Badge tone={tone}>{words}</Badge>
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function useCall(): { busy: string; error: Refusal | null; run: (name: string, call: () => Promise<unknown>) => Promise<boolean>; clear: () => void } {
+  const { live } = useTools();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<Refusal | null>(null);
+  return {
+    busy,
+    error,
+    clear: () => setError(null),
+    run: async (name, call) => {
+      setBusy(name);
+      setError(null);
+      try {
+        await call();
+        return true;
+      } catch (e) {
+        if (!(e instanceof Cancelled) && !live.over(e)) setError(e as Refusal);
+        return false;
+      } finally {
+        setBusy("");
+      }
+    },
+  };
+}
+
+/** Takes a key and shows its code. The answer has to come from a person who looks at both screens. */
+function KeyAndCode({ action, plain, busy, onAccept }: { action?: string; plain?: boolean; busy: boolean; onAccept: (key: string, code: string) => void }): ReactElement {
+  const say = useText(text);
+  const [key, setKey] = useState("");
+  const [code, setCode] = useState("");
+  const trimmed = key.trim();
+  const good = isKey(trimmed);
+  useEffect(() => {
+    let current = true;
+    setCode("");
+    if (good) void keyCode(trimmed).then((c) => current && setCode(c));
+    return () => void (current = false);
+  }, [trimmed, good]);
+  return (
+    <div className="stack stack--tight">
+      <TextField label={say("key")} hint={say("keyHint")} name="public-key" className="mono" value={key} error={trimmed.length >= 44 && !good ? say("notKey") : null} onChange={(event) => setKey(event.target.value)} />
+      <div className="stack stack--tight" role="status">
+        {code ? (
+          <div className="compare">
+            <p>{say(plain ? "sameKey" : "sameCode")}</p>
+            {plain ? <code className="compare__key">{trimmed}</code> : <Fingerprint value={code} label={say("code")} />}
+          </div>
+        ) : null}
+      </div>
+      <Button variant="primary" disabled={!code} pending={busy && say("accepting")} onClick={() => onAccept(trimmed, code)}>
+        {action ?? say(plain ? "sameKeyYes" : "same")}
+      </Button>
+    </div>
+  );
+}
+
+type Kind = "cave" | "other";
+
+function Invite({ groups, started, onClose }: { groups: readonly Group[]; started: Enrollment | null; onClose: () => void }): ReactElement {
+  const { live, changes } = useTools();
+  const say = useText(text);
+  const names = useNames();
+  const now = useNow();
+  const { data } = useThing("devices");
+  const [name, setName] = useState("");
+  const [groupId, setGroup] = useState(groups[0]?.id ?? "");
+  const [made, setMade] = useState<Enrollment | null>(started);
+  const [kind, setKind] = useState<Kind>("cave");
+  const { busy, error, run } = useCall();
+  const invite = useMemo(() => (made ? readInvite(made.invite) : null), [made]);
+  const device = made ? (data?.devices.find((d) => d.id === made.device.id) ?? made.device) : null;
+  const status = device?.status;
+  const late = status === "expired" || Boolean(device?.expiresAt && (status === "invited" || status === "pending") && Date.parse(device.expiresAt) <= now);
+
+  const make = (event: FormEvent): void => {
+    event.preventDefault();
+    void run("make", async () => {
+      setMade(await changes.critical(() => live.client.write<Enrollment>("POST", "/v1/enrollments", { name: name.trim(), groupId })));
+      await live.refresh("devices", "status");
+    });
+  };
+  const accept = (publicKey: string, fingerprint: string): void =>
+    void run("accept", async () => {
+      await live.client.write("POST", `/v1/enrollments/${made!.device.id}/confirm`, { publicKey, fingerprint });
+      await live.refresh("devices", "status");
+    });
+  const takeBack = async (): Promise<void> => {
+    const ok = await run("back", async () => {
+      await live.client.write("DELETE", `/v1/enrollments/${made!.device.id}`);
+      await live.refresh("devices", "status");
+    });
+    if (ok) onClose();
+  };
+
+  const footer = !made ? (
+    <>
+      <Button onClick={onClose}>{say("cancel")}</Button>
+      <Button variant="primary" type="submit" form="invite" pending={busy === "make" && say("making")}>
+        {say("make")}
+      </Button>
+    </>
+  ) : status === "active" ? (
+    <Button variant="primary" onClick={onClose}>
+      {say("finished")}
+    </Button>
+  ) : late ? (
+    <Button variant="primary" onClick={onClose}>
+      {say("close")}
+    </Button>
+  ) : (
+    <Button variant="danger" pending={busy === "back" && say("saving")} onClick={() => void takeBack()}>
+      {say("takeBack")}
+    </Button>
+  );
+
+  return (
+    <Modal open title={device ? device.name : say("invite")} closeLabel={say("close")} onClose={onClose} footer={footer} className="modal--wide">
+      <div className="stack">
+        <Problem error={error} />
+        {!made ? (
+          <form id="invite" className="stack" onSubmit={make}>
+            <TextField label={say("name")} hint={say("nameHint")} name="device-name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
+            <SelectField label={say("group")} hint={say("groupHint")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {names.group(g.id)}: {names.profile(g.profileId)}
+                </option>
+              ))}
+            </SelectField>
+          </form>
+        ) : status === "active" ? (
+          <Alert tone="ok" live="status" title={say("done", { name: device!.name })}>
+            <p>{say("doneWhy", { group: names.group(device!.groupId) })}</p>
+          </Alert>
+        ) : late ? (
+          <Alert tone="wait" live="status" title={say("late")}>
+            <p>{say("lateWhy")}</p>
+          </Alert>
+        ) : (
+          <>
+            <div className="row row--between">
+              <Segmented<Kind>
+                label={say("how")}
+                name="kind"
+                value={kind}
+                onChange={setKind}
+                choices={[
+                  { value: "cave", label: say("cave") },
+                  { value: "other", label: say("other") },
+                ]}
+              />
+              {device?.expiresAt ? <span className="cv-num cv-muted">{say("ends", { time: countdown(device.expiresAt, now) })}</span> : null}
+            </div>
+            {status === "invited" ? (
+              <>
+                <section className="stack stack--tight">
+                  <h3>{say("step1")}</h3>
+                  <p>{say(kind === "cave" ? "step1Cave" : "step1Other")}</p>
+                  {kind === "cave" || !invite ? (
+                    <CopyText tall value={made.invite} label={say("invitation")} />
+                  ) : (
+                    <Pairs
+                      items={[
+                        [say("addresses"), <CopyText value={invite.addresses.join(", ")} label={say("addresses")} />],
+                        [say("dns"), <CopyText value={invite.dns.join(", ")} label={say("dns")} />],
+                        [say("peerKey"), <CopyText value={invite.gatewayKey} label={say("peerKey")} />],
+                        [say("endpoint"), <CopyText value={invite.endpoints[0] ?? ""} label={say("endpoint")} />],
+                        [say("allowed"), <CopyText value="0.0.0.0/0, ::/0" label={say("allowed")} />],
+                      ]}
+                    />
+                  )}
+                </section>
+                <section className="stack stack--tight">
+                  <h3>{say("step2")}</h3>
+                  <KeyAndCode plain={kind === "other"} busy={busy === "accept"} onAccept={accept} />
+                </section>
+              </>
+            ) : (
+              <section className="stack stack--tight">
+                <h3>{say("step3")}</h3>
+                <p>{say(kind === "cave" ? "step3Cave" : "step3Other")}</p>
+                {kind === "other" && invite ? <CopyText value={`http://${invite.confirm}`} label={say("endpoint")} /> : null}
+                <Fingerprint value={made.gatewayCode} label={say("code")} />
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Details({ device, groups, onClose }: { device: Device; groups: readonly Group[]; onClose: () => void }): ReactElement {
+  const { live, changes } = useTools();
+  const say = useText(text);
+  const names = useNames();
+  const f = useFormat();
+  const now = useNow();
+  const toast = useToast();
+  const { busy, error, run } = useCall();
+  const [name, setName] = useState(device.name);
+  const [groupId, setGroup] = useState(device.groupId);
+  const [asking, setAsking] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  useEffect(() => setGroup(device.groupId), [device.groupId]);
+  const { words, tone } = describe(device, say, f, now);
+  const ended = device.status === "revoked" || device.status === "expired";
+  const group = groups.find((g) => g.id === device.groupId);
+  const after = (): Promise<void> => live.refresh("devices", "status");
+
+  const revoke = async (): Promise<void> => {
+    const ok = await run("revoke", async () => {
+      await changes.critical(() => live.client.write("POST", `/v1/devices/${device.id}/revoke`));
+      await after();
+    });
+    if (!ok) return;
+    setAsking(false);
+    toast(say("revokedNow", { name: device.name }));
+  };
+
+  return (
+    <Drawer open title={device.name} closeLabel={say("close")} onClose={onClose} className="side">
+      <div className="stack">
+        {asking ? null : <Problem error={error} />}
+        <Pairs
+          items={[
+            [say("state"), <Badge tone={tone}>{words}</Badge>],
+            device.code !== "" && [say("code"), <Fingerprint value={device.code} label={say("code")} />],
+            [say("group"), names.group(device.groupId)],
+            group !== undefined && [say("path"), names.profile(group.profileId)],
+            [say("addresses"), device.addresses.join(", ")],
+            [say("added"), f.moment(device.createdAt)],
+            device.receivedBytes !== null && !ended && [say("received"), <span className="cv-num">{f.bytes(device.receivedBytes)}</span>],
+            device.sentBytes !== null && !ended && [say("sent"), <span className="cv-num">{f.bytes(device.sentBytes)}</span>],
+          ]}
+        />
+        {ended ? (
+          <Button
+            pending={busy === "forget" && say("saving")}
+            onClick={() =>
+              void run("forget", async () => {
+                await live.client.write("DELETE", `/v1/devices/${device.id}`);
+                onClose();
+                await after();
+              })
+            }
+          >
+            {say("forget")}
+          </Button>
+        ) : (
+          <>
+            <form
+              className="stack stack--tight"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run("name", async () => {
+                  await live.client.write("PUT", `/v1/devices/${device.id}`, { name: name.trim() });
+                  toast(say("renamed"));
+                  await after();
+                });
+              }}
+            >
+              <TextField label={say("name")} name="device-name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
+              {name.trim() !== device.name ? (
+                <Button type="submit" pending={busy === "name" && say("saving")}>
+                  {say("rename")}
+                </Button>
+              ) : null}
+            </form>
+            {groups.length > 1 ? (
+              <div className="stack stack--tight">
+                <SelectField label={say("group")} hint={say("groupHint")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {names.group(g.id)}: {names.profile(g.profileId)}
+                    </option>
+                  ))}
+                </SelectField>
+                {groupId !== device.groupId ? <Button onClick={() => void changes.propose(say("move", { name: device.name }), { kind: "device.group", deviceId: device.id, groupId })}>{say("moveDo")}</Button> : null}
+              </div>
+            ) : null}
+            {device.status === "active" ? (
+              rotating ? (
+                <section className="stack stack--tight">
+                  <h3>{say("newKey")}</h3>
+                  <p>{say("newKeyWhy")}</p>
+                  <KeyAndCode
+                    action={say("rotate")}
+                    busy={busy === "rotate"}
+                    onAccept={(publicKey, fingerprint) =>
+                      void run("rotate", async () => {
+                        await changes.critical(() => live.client.write("POST", `/v1/devices/${device.id}/rotate-key`, { publicKey, fingerprint }));
+                        setRotating(false);
+                        toast(say("rotated"));
+                        await after();
+                      })
+                    }
+                  />
+                </section>
+              ) : (
+                <Button onClick={() => setRotating(true)}>{say("newKey")}</Button>
+              )
+            ) : null}
+            <Button variant="danger" onClick={() => setAsking(true)}>
+              {say("revoke")}
+            </Button>
+          </>
+        )}
+      </div>
+      <Modal
+        open={asking}
+        title={say("revokeTitle", { name: device.name })}
+        closeLabel={say("close")}
+        onClose={() => setAsking(false)}
+        footer={
+          <>
+            <Button onClick={() => setAsking(false)}>{say("cancel")}</Button>
+            <Button variant="danger" pending={busy === "revoke" && say("revoking")} onClick={() => void revoke()}>
+              {say("revoke")}
+            </Button>
+          </>
+        }
+      >
+        <div className="stack">
+          <Problem error={error} />
+          <p>{say("revokeWhat")}</p>
+          <p className="cv-muted">{say("revokeSelf")}</p>
+        </div>
+      </Modal>
+    </Drawer>
+  );
+}
+
+export default function Devices(): ReactElement {
+  const { live } = useTools();
+  const say = useText(text);
+  const { data: status } = useThing("status");
+  const [inviting, setInviting] = useState<{ started: Enrollment | null } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const { error, run } = useCall();
+  /** An invitation can be continued from any window. */
+  const goOn = (id: string): void => void run("open", async () => setInviting({ started: await live.client.read<Enrollment>(`/v1/enrollments/${id}`) }));
+  const groups = status?.groups ?? [];
+  return (
+    <div className="page">
+      <header className="page__head">
+        <h1>{say("title")}</h1>
+        <p>{say("about")}</p>
+        <Button variant="primary" icon={<Plus size={18} aria-hidden="true" />} disabled={groups.length === 0} onClick={() => setInviting({ started: null })}>
+          {say("invite")}
+        </Button>
+      </header>
+      <Problem error={error} />
+      <Shown thing="devices" rows={4}>
+        {({ devices }) => {
+          const joined = devices.filter((d) => d.status === "active");
+          const waiting = devices.filter((d) => d.status === "invited" || d.status === "pending");
+          const over = devices.filter((d) => d.status === "revoked" || d.status === "expired");
+          const chosen = devices.find((d) => d.id === open);
+          return (
+            <>
+              {devices.length === 0 ? (
+                <EmptyState scene="empty" title={say("none")}>
+                  <p>{say("noneWhy")}</p>
+                </EmptyState>
+              ) : null}
+              {waiting.length > 0 ? (
+                <Section title={say("waiting")}>
+                  <List devices={waiting} onOpen={goOn} />
+                </Section>
+              ) : null}
+              {joined.length > 0 ? (
+                <Section title={say("joined")}>
+                  <List devices={joined} onOpen={setOpen} />
+                </Section>
+              ) : null}
+              {over.length > 0 ? (
+                <Section title={say("over")}>
+                  <List devices={over} onOpen={setOpen} />
+                </Section>
+              ) : null}
+              {chosen ? <Details key={chosen.id} device={chosen} groups={groups} onClose={() => setOpen(null)} /> : null}
+            </>
+          );
+        }}
+      </Shown>
+      {inviting ? <Invite groups={groups} started={inviting.started} onClose={() => setInviting(null)} /> : null}
+    </div>
+  );
+}

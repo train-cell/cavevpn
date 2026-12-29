@@ -13,9 +13,20 @@ import (
 // from inheriting anything wider.
 const privateSDDL = "O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 
-// PrivateDir makes the folder private. It refuses a link in its place.
+// productDir is our folder below ProgramData.
+const productDir = "Cave VPN"
+
+// PrivateDir makes the folder private. It refuses a link in its place and a
+// folder that belongs to somebody else, because they could exchange files in it.
 func PrivateDir(dir string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	// Every account may create folders below ProgramData, and whoever owns the
+	// product's folder could exchange the ones inside it.
+	parent := filepath.Dir(dir)
+	if filepath.Base(parent) == productDir {
+		if err := PrivateDir(parent); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
 	sd, err := windows.SecurityDescriptorFromString(privateSDDL)
@@ -41,6 +52,17 @@ func PrivateDir(dir string) error {
 	}
 	if !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 		return ErrForeign // a link could lead anywhere
+	}
+	now, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	has, _, err := now.Owner()
+	if err != nil {
+		return err
+	}
+	if has == nil || !has.IsWellKnown(windows.WinLocalSystemSid) && !has.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return ErrForeign
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil {

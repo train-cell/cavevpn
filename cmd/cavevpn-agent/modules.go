@@ -6,6 +6,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/engine"
+	"github.com/train-cell/cavevpn/internal/gatewayclient"
 	"github.com/train-cell/cavevpn/internal/telemetry"
 	"github.com/train-cell/cavevpn/internal/updates"
 )
@@ -28,10 +29,13 @@ func undoUpdate(dir string) bool {
 // join adds the modules. Some of them read from the engine, so they are made
 // when it exists.
 func join(o *engine.Options) func(*engine.Engine) []agentapi.Module {
+	home := gatewayclient.New(o.Secrets)
+	o.Tunnels = home
 	news := updates.New(updates.Options{Parts: parts()})
 	o.Updates = func() []contracts.UpdateStatus { return news.Statuses() }
 	return func(e *engine.Engine) []agentapi.Module {
 		return []agentapi.Module{
+			home,
 			telemetry.New(telemetry.Options{Counters: e.Counters(), ClearAudit: e.ClearAudit, FilterAge: e.FilterAge, Status: e.Status}),
 			news,
 		}

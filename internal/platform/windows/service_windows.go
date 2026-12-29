@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 const (
@@ -21,10 +23,11 @@ const (
 	// PipeName is where the app reaches the agent.
 	PipeName = `\\.\pipe\cavevpn-agent`
 
-	// pipeAccess: the system owns the pipe. People who are signed in at this
-	// computer may read and write, but not create a pipe of the same name.
-	// Callers over the network are refused.
-	pipeAccess = "O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;IU)"
+	// ClientRights is what a client may ask for when it opens the pipe: to read
+	// and to write. GENERIC_WRITE asks for more and is refused, because it
+	// contains the right to add a pipe of the same name. Whoever has that could
+	// answer in place of the agent.
+	ClientRights = 0x12019b
 	// serviceAccess: only administrators may change the service. Everybody may
 	// see whether it runs.
 	serviceAccess = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x2008d;;;IU)"
@@ -128,6 +131,10 @@ func (h *handler) Execute(_ []string, in <-chan svc.ChangeRequest, out chan<- sv
 // Install registers the agent as a service that starts with Windows. Running it
 // again updates the entry.
 func Install(program string) error {
+	// Take the folder now, before another account can make one with its name.
+	if err := local.PrivateDir(defaultStateDir()); err != nil {
+		return err
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -180,16 +187,25 @@ func Start() error {
 	})
 }
 
+// Stop stops the service and waits until it has. The guard stays.
+func Stop() error { return withService(stopped) }
+
+func stopped(s *mgr.Service) error {
+	st, err := s.Query()
+	if err != nil || st.State == svc.Stopped {
+		return err
+	}
+	if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+		return err
+	}
+	return waitFor(s, svc.Stopped)
+}
+
 // Uninstall stops the service and removes its entry. A missing one is no error.
 func Uninstall() error {
 	err := withService(func(s *mgr.Service) error {
-		if st, err := s.Query(); err == nil && st.State != svc.Stopped {
-			if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-				return err
-			}
-			if err := waitFor(s, svc.Stopped); err != nil {
-				return err
-			}
+		if err := stopped(s); err != nil {
+			return err
 		}
 		return s.Delete()
 	})
@@ -239,6 +255,16 @@ var (
 	advapi32    = windows.NewLazySystemDLL("advapi32.dll")
 	impersonate = advapi32.NewProc("ImpersonateNamedPipeClient")
 )
+
+// pipeAccess: the system owns the pipe, people who are signed in at this
+// computer get ClientRights, and callers over the network are refused.
+var pipeAccess = fmt.Sprintf("O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;%#x;;;IU)", ClientRights)
+
+// Dial connects to the agent. The agent can see who is calling, which
+// winio.DialPipe does not allow, but cannot act as that account.
+func Dial(ctx context.Context) (net.Conn, error) {
+	return winio.DialPipeAccessImpLevel(ctx, PipeName, ClientRights, winio.PipeImpLevelIdentification)
+}
 
 // ErrTooEarly means that nothing has been read from the connection yet. Windows
 // tells who is calling only after that.

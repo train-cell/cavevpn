@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { KeyRound, LogOut, RefreshCw } from "lucide-react";
 import { AgentError, type ApiError, type GatewayBinding } from "@cavevpn/contracts";
-import { Alert, Badge, Button, Checkbox, Modal, Skeleton, Table, TextField, hasReason, reasonText, type Lang, type Tone } from "@cavevpn/ui";
-import { reload, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { Alert, Badge, Button, Checkbox, Modal, Skeleton, Table, TextField, errorText, hasReason, reasonText, type Lang, type Tone } from "@cavevpn/ui";
+import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatDateTime, formatDuration, formatMoment } from "../lib/format";
 import { createStore, useStore } from "../lib/store";
 import { texts } from "../lib/text";
-import { LISTS, approve, askGateway, giveAgain, newKey, readAudit, readDevices, readGroups, readProfiles, refusal, revoke, sameCode, signIn, signOut, withdraw, type AuditEvent, type GatewayDevice, type GatewayGroup, type GatewayProfile } from "../state/gatewayAdmin";
-import { Group } from "./parts";
+import { LISTS, approve, askGateway, giveAgain, newKey, readAudit, readDevices, readGroups, readProfiles, refusal, revoke, sameCode, sessionIsOver, signIn, signOut, withdraw, type AuditEvent, type GatewayDevice, type GatewayGroup, type GatewayProfile } from "../state/gatewayAdmin";
+import { CommandLine, Group } from "./parts";
 
 const T = texts({
   admin: ["Διαχείριση πύλης", "Gateway administration"],
@@ -17,7 +17,10 @@ const T = texts({
   signIn: ["Είσοδος διαχειριστή", "Administrator sign-in"],
   signingIn: ["Είσοδος…", "Signing in…"],
   ssh: ["Πρόσβαση μέσω SSH (προαιρετικά)", "Access over SSH (optional)"],
-  sshHint: ["Για παράδειγμα admin@192.168.1.2, όταν η πύλη δέχεται διαχείριση μόνο τοπικά.", "For example admin@192.168.1.2, when the gateway accepts administration only locally."],
+  sshHint: ["Για παράδειγμα admin@192.168.1.2. Χρησιμοποιεί τα δικά σου κλειδιά SSH και τους υπολογιστές που ήδη γνωρίζεις, και δεν ρωτά τίποτα.", "For example admin@192.168.1.2. It uses your own SSH keys and the hosts you already know, and it asks nothing."],
+  tunnel: ["Με δική σου σύνδεση SSH", "With your own SSH connection"],
+  tunnelText: ["Αν η πύλη δέχεται διαχείριση μόνο τοπικά, τρέξε αυτό σε ένα τερματικό με το δικό σου όνομα χρήστη και τη διεύθυνση της πύλης. Άφησέ το ανοιχτό και μπες από εδώ.", "If the gateway accepts administration only locally, run this in a terminal with your own user name and the address of the gateway. Leave it open and sign in here."],
+  tunnelEmpty: ["Το πεδίο SSH μένει κενό.", "The SSH field stays empty."],
   signOut: ["Έξοδος διαχειριστή", "Sign out"],
   session: ["Η συνεδρία λήγει {when}.", "The session ends {when}."],
   over: ["Η συνεδρία έληξε. Μπες ξανά για να συνεχίσεις.", "The session has ended. Sign in again to go on."],
@@ -146,7 +149,7 @@ const REFUSED = [["Η πύλη αρνήθηκε την ενέργεια", "Αν�
 
 export function refusalText(error: ApiError, lang: Lang): { title: string; next: string } {
   const word = refusal(error);
-  if (word === null) return reasonText(error.reasonCode, lang);
+  if (word === null) return errorText(error, lang);
   const at = lang === "el" ? 0 : 1;
   const [title, next] = ([word, error.reasonCode].flatMap((key) => (Object.hasOwn(REFUSALS, key) ? [REFUSALS[key]!] : []))[0] ?? REFUSED)[at];
   return { title, next: next.replace("{code}", word || error.reasonCode) };
@@ -209,6 +212,8 @@ export function GatewayAdmin({ binding }: { binding: GatewayBinding }): ReactEle
   );
 }
 
+const TUNNEL = "ssh -L 7443:localhost:7443 <user>@<gateway>";
+
 function SignIn({ binding }: { binding: GatewayBinding }): ReactElement {
   const app = useApp();
   const t = useText(T);
@@ -216,6 +221,9 @@ function SignIn({ binding }: { binding: GatewayBinding }): ReactElement {
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
   const [ssh, setSsh] = useState("");
+  // The service cannot use SSH on Windows, so there the person opens the way.
+  const platform = useAgent((s) => s.capabilities.data?.platform ?? null);
+  const canSsh = platform !== null && platform !== "windows-x64";
   const pending = usePending("admin:in");
   const failure = useFailure("admin:in");
   const enter = async (): Promise<void> => {
@@ -225,7 +233,7 @@ function SignIn({ binding }: { binding: GatewayBinding }): ReactElement {
     field.current.value = "";
     setFilled(false);
     const result = await app.actions.run("admin:in", async () => {
-      const opened = await app.agent.bridge.call("gatewayAdmin.open", { gatewayId: binding.gatewayId, fingerprint: binding.gatewayFingerprint, sshTarget: ssh.trim() || null });
+      const opened = await app.agent.bridge.call("gatewayAdmin.open", { gatewayId: binding.gatewayId, fingerprint: binding.gatewayFingerprint, sshTarget: (canSsh && ssh.trim()) || null });
       try {
         await askGateway(app.agent, opened.sessionId, signIn(password));
       } catch (cause) {
@@ -246,7 +254,16 @@ function SignIn({ binding }: { binding: GatewayBinding }): ReactElement {
       }}
     >
       <TextField ref={field} label={t("password")} type="password" autoComplete="off" onChange={(e) => setFilled(e.target.value !== "")} />
-      <TextField label={t("ssh")} hint={t("sshHint")} value={ssh} onChange={(e) => setSsh(e.target.value)} />
+      {canSsh ? <TextField label={t("ssh")} hint={t("sshHint")} autoComplete="off" spellCheck={false} value={ssh} onChange={(e) => setSsh(e.target.value)} /> : null}
+      <details className="more">
+        <summary>{t("tunnel")}</summary>
+        <div className="stack stack--tight">
+          <p className="cv-muted">
+            {t("tunnelText")} {canSsh ? t("tunnelEmpty") : null}
+          </p>
+          <CommandLine text={TUNNEL} />
+        </div>
+      </details>
       {failure ? <Refusal error={failure} /> : null}
       <div className="row">
         <Button type="submit" variant="primary" disabled={!ready || !filled} pending={pending ? t("signingIn") : null} icon={<KeyRound size={16} aria-hidden="true" />}>
@@ -282,7 +299,7 @@ function Lists({ sessionId, binding }: { sessionId: string; binding: GatewayBind
     if (result.ok) {
       const [devices, groups, profiles, audit] = result.value;
       setData({ devices: readDevices(devices), groups: readGroups(groups), profiles: readProfiles(profiles), audit: readAudit(audit) });
-    } else if (refusal(result.error) === "sign-in") endAdminSession(true);
+    } else if (sessionIsOver(result.error)) endAdminSession(true);
   }, [app, sessionId]);
   useEffect(() => void load(), [load]);
   // Somebody may be joining right now at another screen. The gateway is told that nobody pressed anything, so this keeps no session alive.
@@ -294,7 +311,7 @@ function Lists({ sessionId, binding }: { sessionId: string; binding: GatewayBind
       if (document.visibilityState === "hidden") return;
       askGateway(app.agent, sessionId, { method: "GET", path: LISTS.devices, body: { background: "1" } }).then(
         (body) => over || setData((now) => now && { ...now, devices: readDevices(body) }),
-        (cause: unknown) => !over && cause instanceof AgentError && refusal(cause.detail) === "sign-in" && endAdminSession(true),
+        (cause: unknown) => !over && cause instanceof AgentError && sessionIsOver(cause.detail) && endAdminSession(true),
       );
     });
     return () => {
@@ -308,6 +325,15 @@ function Lists({ sessionId, binding }: { sessionId: string; binding: GatewayBind
     const group = data.groups.find((g) => g.id === d.groupId);
     const profile = data.profiles.find((p) => p.id === group?.profileId);
     return group?.held ? t("held") : profile?.mode ? t(`m.${profile.mode}`) : (profile?.name ?? "…");
+  };
+  const own = wish !== null && sameCode(wish.device.code, binding.deviceFingerprint);
+  const done = (): void => {
+    setWish(null);
+    reload(app, "gateway");
+    if (wish?.kind !== "revoke" || !own) return void load();
+    // This computer just ended its own access, and the session goes with it.
+    endAdminSession();
+    void app.agent.bridge.call("gatewayAdmin.close", { sessionId }).catch(() => undefined);
   };
   const act = (kind: Wish["kind"], d: GatewayDevice): ReactElement => (
     <Button key={kind} variant="quiet" aria-label={`${t(kind)}: ${d.name}`} onClick={() => start(kind, d)}>
@@ -355,7 +381,7 @@ function Lists({ sessionId, binding }: { sessionId: string; binding: GatewayBind
       ) : (
         <p className="cv-muted">{t("noEvents")}</p>
       )}
-      {wish ? <WishDialog {...wish} own={sameCode(wish.device.code, binding.deviceFingerprint)} sessionId={sessionId} onClose={() => (app.actions.forget("admin:device"), setWish(null))} onDone={() => (setWish(null), reload(app, "gateway"), void load())} /> : null}
+      {wish ? <WishDialog {...wish} own={own} sessionId={sessionId} onClose={() => (app.actions.forget("admin:device"), setWish(null))} onDone={done} /> : null}
     </div>
   );
 }
@@ -415,7 +441,7 @@ function WishDialog({ kind, device, wishKey, own, sessionId, onClose, onDone }: 
     else if (refusal(result.error) === "password-again") {
       app.actions.forget("admin:device");
       setAsksPassword(true);
-    } else if (refusal(result.error) === "sign-in") endAdminSession(true);
+    } else if (sessionIsOver(result.error)) endAdminSession(true);
     else password.current?.focus();
   };
   useEffect(() => {

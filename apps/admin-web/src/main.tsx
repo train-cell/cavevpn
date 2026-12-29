@@ -1,16 +1,16 @@
-import "@fontsource/inter/greek-400.css";
-import "@fontsource/inter/greek-600.css";
-import "@fontsource/inter/latin-400.css";
-import "@fontsource/inter/latin-600.css";
-import React from "react";
+import "@cavevpn/ui/styles.css";
+import "./styles/fonts.css";
+import "./styles/panel.css";
+import "./styles/page.css";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AdminApp } from "./App";
+import { browserTransport } from "./api/browser";
+import { AdminPanel } from "./shell/Panel";
+import { startLook } from "./state/look";
 
-const el = document.getElementById("root");
-if (el) {
-  createRoot(el).render(
-    <React.StrictMode>
-      <AdminApp />
-    </React.StrictMode>
-  );
-}
+const look = startLook();
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <AdminPanel transport={browserTransport()} look={look} />
+  </StrictMode>,
+);
