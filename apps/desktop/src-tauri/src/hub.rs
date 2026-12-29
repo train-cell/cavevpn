@@ -6,7 +6,7 @@ use cavevpn_core::{
     outbox::Outbox,
     store::{LastState, Saved, Store},
     tray::{Mark, Text},
-    words::Lang,
+    words::{self, Lang},
 };
 use serde_json::value::RawValue;
 use std::{
@@ -74,8 +74,16 @@ impl View {
         (self.page_alive && *key == self.key()).then_some(text)
     }
 
+    /// Keeps the words together with the state they are about. That is not
+    /// always the current one: it can change while they are on their way, and
+    /// a window that freezes then would never correct them.
     pub fn set_text(&mut self, text: Text) {
-        self.text = Some((self.key(), text));
+        let mut key = self.key();
+        if let Some((link, state)) = words::about(&text.state) {
+            key.link = link;
+            key.state = state.or(key.state);
+        }
+        self.text = Some((key, text));
     }
 }
 
@@ -234,5 +242,51 @@ impl Hub {
         if let Some(last) = LastState::of(s) {
             self.saved().last = Some(last);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cavevpn_core::contracts::SnapshotState as S;
+
+    fn at(view: &mut View, link: LinkState, state: S) {
+        let raw = include_str!("../../../../packages/contracts/v1/fixtures/snapshot.json");
+        let mut s: Snapshot = serde_json::from_str(raw).unwrap();
+        s.state = state;
+        (view.link, view.snapshot) = (link, Some(s));
+    }
+
+    fn text(state: &str) -> Text {
+        serde_json::from_value(serde_json::json!({
+            "state": state, "exit": null, "action": "a", "open": "o", "quit": "q",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn late_words_do_not_describe_a_newer_state() {
+        let folder = std::env::temp_dir().join(format!("cavevpn-hub-{}", std::process::id()));
+        let hub = Hub::new(&folder, Instant::now());
+        let mut view = hub.view();
+        view.page_alive = true;
+        let active = Lang::En.state(S::ExitActive);
+        for (link, state) in [
+            (LinkState::Ready, S::Blocked),
+            (LinkState::Ready, S::Checking),
+            (LinkState::Unreachable, S::ExitActive),
+        ] {
+            at(&mut view, link, state);
+            view.set_text(text(active));
+            assert!(view.fresh_text().is_none(), "{link:?} {state:?}");
+        }
+        // They count again when the state they are about is back.
+        at(&mut view, LinkState::Ready, S::ExitActive);
+        assert_eq!(view.fresh_text().unwrap().state, active);
+        // Other words are about the state in which they arrive.
+        view.set_text(text("Something else"));
+        assert!(view.fresh_text().is_some());
+        at(&mut view, LinkState::Ready, S::Blocked);
+        assert!(view.fresh_text().is_none());
     }
 }

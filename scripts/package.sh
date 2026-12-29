@@ -34,11 +34,10 @@ case "$TARGET" in
 esac
 rm -rf "${old[@]}"
 
-# Ensure SBOM & THIRD_PARTY_NOTICES.md are current and UI bundles are built
+# The notices and the pages always come from the sources as they are now. What
+# an earlier build left behind could be older than the rest of the package.
 python3 "$ROOT/tools/gen_sbom.py"
-if [ ! -d "$ROOT/apps/desktop/dist" ] || [ ! -d "$ROOT/apps/admin-web/dist" ]; then
-  (cd "$ROOT" && pnpm -r build)
-fi
+(cd "$ROOT" && pnpm -r build)
 
 write_manifest() {
   local dir="$1" pkg="$2" os_name="$3" arch="$4" runtime="$5" signing="$6" verify_state="$7" note="$8"
