@@ -107,7 +107,7 @@ func (s *Server) ServeInside(ctx context.Context, c net.PacketConn) error {
 			defer func() { <-running }()
 			ctx, cancel := context.WithTimeout(ctx, requestTime)
 			defer cancel()
-			if out, err := json.Marshal(s.inside(ctx, from.Addr().Unmap(), q)); err == nil && len(out) <= invite.MaxInside {
+			if out, err := invite.Seal(s.Key, s.inside(ctx, from.Addr().Unmap(), q)); err == nil {
 				_, _ = c.WriteTo(out, to)
 			}
 		}()
@@ -115,7 +115,7 @@ func (s *Server) ServeInside(ctx context.Context, c net.PacketConn) error {
 }
 
 func (s *Server) inside(ctx context.Context, from netip.Addr, q invite.Ask) invite.Answer {
-	a := invite.Answer{SchemaVersion: 1, ID: q.ID}
+	a := invite.Answer{SchemaVersion: 1, ID: q.ID, Device: from}
 	var err error
 	if q.Code != "" {
 		_, err = s.Devices.Arrived(ctx, from, q.Code)

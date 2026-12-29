@@ -86,7 +86,11 @@ type engine struct {
 	events []string
 	drafts map[string]string
 	add    time.Duration
+
+	rechecks int
 }
+
+var began = time.Now()
 
 func (e *engine) Snapshot() contracts.Snapshot { e.mu.Lock(); defer e.mu.Unlock(); return e.snap }
 func (e *engine) Publish(name string, _ any) {
@@ -96,8 +100,20 @@ func (e *engine) Publish(name string, _ any) {
 }
 func (e *engine) Preferences() contracts.Preferences { return contracts.Preferences{} }
 func (e *engine) Now() time.Time                     { e.mu.Lock(); defer e.mu.Unlock(); return time.Now().Add(e.add) }
-func (e *engine) Mono() time.Duration                { return 0 }
-func (e *engine) DataDir() string                    { return e.dir }
+func (e *engine) Mono() time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return time.Since(began) + e.add
+}
+func (e *engine) Recheck()              { e.mu.Lock(); defer e.mu.Unlock(); e.rechecks++ }
+func (e *engine) later(d time.Duration) { e.mu.Lock(); defer e.mu.Unlock(); e.add += d }
+func (e *engine) says(state, desired, block string) contracts.Snapshot {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.snap.State, e.snap.Desired, e.snap.Checks.Block = state, desired, block
+	return e.snap
+}
+func (e *engine) DataDir() string { return e.dir }
 func (e *engine) Draft(h, format string, consume bool) ([]byte, *agentapi.Error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -584,6 +600,7 @@ func TestNobodyIsToldAboutAnotherPath(t *testing.T) {
 		}
 	}
 	change(obj{"kind": "group.profile", "groupId": "home", "profileId": away})
+	w.e.later(time.Minute)
 	spec, err := w.m.Tunnel(t.Context(), b.GatewayID, "GATEWAY_EXIT")
 	if err != nil {
 		t.Fatal(err)
@@ -689,33 +706,113 @@ func TestLockedStoreAndLateConfirmation(t *testing.T) {
 	w.v.locked = false
 	var b contracts.GatewayBinding
 	w.ok("gateway.enroll", obj{"invite": text, "label": "x"}, &b)
-	w.e.mu.Lock()
-	w.e.add = time.Hour * 24
-	w.e.mu.Unlock()
+	w.e.later(24 * time.Hour)
 	w.refused("gateway.confirm", obj{"gatewayId": b.GatewayID, "gatewayFingerprint": b.GatewayFingerprint}, "CONFLICT", "INVITE_EXPIRED")
 	w.refused("gateway.inspect", obj{"invite": text}, "CONFLICT", "INVITE_EXPIRED")
 }
 
-func TestRefreshAfterConnecting(t *testing.T) {
+// The owner of the gateway may move a computer while it is connected.
+func TestFollowingTheGateway(t *testing.T) {
 	w := start(t)
 	b, _ := w.join()
-	asked := make(chan netip.AddrPort, 4)
-	w.m.through = func(_ context.Context, at netip.AddrPort, _ string) (invite.Answer, error) {
-		asked <- at
-		return invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά"}, nil
+	type answer struct {
+		a   invite.Answer
+		err error
 	}
-	w.m.Observe("connection.state", contracts.Snapshot{State: "CHECKING", Desired: "HOME_GATEWAY"})
-	w.m.Observe("connection.state", contracts.Snapshot{State: "EXIT_ACTIVE", Desired: "DIRECT"})
-	w.m.Observe("connection.state", contracts.Snapshot{State: "HOME_ACTIVE", Desired: "HOME_GATEWAY"})
-	w.m.jobs.Wait()
-	if len(asked) != 1 {
-		t.Fatalf("asked %d times", len(asked))
+	asked, say := make(chan invite.Invite), make(chan answer)
+	w.m.through = func(ctx context.Context, i invite.Invite) (invite.Answer, error) {
+		select {
+		case asked <- i:
+			x := <-say
+			return x.a, x.err
+		case <-ctx.Done():
+			return invite.Answer{}, errSilent
+		}
 	}
-	var seen struct{ Binding *contracts.GatewayBinding }
-	w.ok("gateway.inspect", obj{}, &seen)
-	if seen.Binding.Group == nil || *seen.Binding.Group != "Παιδιά" || seen.Binding.GatewayID != b.GatewayID {
-		t.Errorf("%+v", seen.Binding)
+	w.m.knock = func(context.Context, []byte, invite.Invite, int, string) (invite.Answer, int, error) {
+		t.Error("a second tunnel took the session of the running one")
+		return invite.Answer{}, 0, errSilent
 	}
+	see := func(state, desired string) { w.m.Observe("connection.state", w.e.says(state, desired, "pass")) }
+	home := invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά"}
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for range 200 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal(what)
+	}
+	group := func() string {
+		if g := w.m.current(); g != nil {
+			return g.Group
+		}
+		return ""
+	}
+	rechecks := func() int { w.e.mu.Lock(); defer w.e.mu.Unlock(); return w.e.rechecks }
+	poke := func() { w.m.wake <- struct{}{} }
+
+	see("CHECKING", "HOME_GATEWAY")
+	see("EXIT_ACTIVE", "DIRECT")
+	see("HOME_ACTIVE", "HOME_GATEWAY")
+	see("HOME_ACTIVE", "HOME_GATEWAY") // published again for another reason
+	if i := <-asked; i.GatewayID != b.GatewayID {
+		t.Fatal("somebody else was asked")
+	}
+	say <- answer{a: home}
+	wait("the new group is not on the screen", func() bool { return group() == "Παιδιά" })
+	if rechecks() != 0 {
+		t.Fatal("a new name of the group disturbed the connection")
+	}
+
+	poke()
+	<-asked
+	say <- answer{err: errSilent}
+	poke()
+	<-asked
+	if rechecks() != 0 {
+		t.Fatal("silence is the business of the health checks")
+	}
+	moved := home
+	moved.Mode = "GATEWAY_EXIT"
+	say <- answer{a: moved}
+	wait("the engine was not told about the other path", func() bool { return rechecks() == 1 })
+	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil || err.Params["reason"] != "GATEWAY_OTHER_ROUTE" {
+		t.Fatalf("%v", err)
+	}
+	poke() // it is said again while the app still calls the old path active
+	<-asked
+	say <- answer{a: moved}
+	wait("one lost call was the end of it", func() bool { return rechecks() == 2 })
+
+	see("OFF", "OFF")
+	wait("it still asks after the end", func() bool { w.m.mu.Lock(); defer w.m.mu.Unlock(); return !w.m.following })
+}
+
+func TestStrictGuardGetsNoHole(t *testing.T) {
+	w := start(t)
+	p := w.owner()
+	id, text := p.invite("Laptop")
+	var b contracts.GatewayBinding
+	w.ok("gateway.enroll", obj{"invite": text, "label": "x"}, &b)
+	p.approve(id, b)
+	real, sent := w.m.knock, 0
+	w.m.knock = func(ctx context.Context, k []byte, i invite.Invite, n int, c string) (invite.Answer, int, error) {
+		sent++
+		return real(ctx, k, i, n, c)
+	}
+	q := obj{"gatewayId": b.GatewayID, "gatewayFingerprint": b.GatewayFingerprint}
+	for _, s := range [][3]string{{"BLOCKED", "DIRECT", "pass"}, {"EXIT_ACTIVE", "DIRECT", "pass"}, {"DEGRADED", "DIRECT", "pass"}, {"CONNECTING", "DIRECT", "unknown"}, {"RECOVERING", "DIRECT", "unknown"}} {
+		w.e.says(s[0], s[1], s[2])
+		w.refused("gateway.confirm", q, "CONFLICT", "GATEWAY_GUARD_ACTIVE")
+	}
+	if sent != 0 {
+		t.Fatalf("%d packets were tried", sent)
+	}
+	w.e.says("EXIT_ACTIVE", "DIRECT", "unsupported") // a tunnel without a strict guard lets it through
+	w.ok("gateway.confirm", q, &b)
 }
 
 func TestTargets(t *testing.T) {
