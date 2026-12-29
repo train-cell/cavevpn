@@ -11,7 +11,7 @@ pub fn address(topic: &str, lang: Lang) -> Option<String> {
         "getting-started" | "recovery" => guide.to_owned(),
         "gateway" => "deploy/linux/README.md".into(),
         "exit-server" => "deploy/exit/README.md".into(),
-        "privacy" => "docs/telemetry.md".into(),
+        "privacy" => lang.say("docs/telemetry.md", "docs/el/telemetry.md").into(),
         "wireguard-apps" => return Some("https://www.wireguard.com/install/".into()),
         _ => return None,
     };

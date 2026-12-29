@@ -9,6 +9,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
 - Offline globe with bundled Natural Earth data, in Greek and English.
 - Disposable container lab for WireGuard, nftables and Unbound tests.
+- Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on, stays under 32 MiB and is deleted when you turn it off. A diagnostics report is shown in full before you save it.
 
 ### Changed
 - The project is now called Cave VPN.
