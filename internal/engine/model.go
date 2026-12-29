@@ -38,6 +38,7 @@ type model struct {
 	leases     map[string]storage.Lease
 	personal   map[string]storage.PersonalRule
 	policy     storage.PolicyRevision
+	closed     string // the setting of the limit that closed the way back of policy
 	ops        map[string]contracts.Operation
 	opOrder    []string
 
