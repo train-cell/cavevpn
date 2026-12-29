@@ -90,7 +90,8 @@ jobs:
           name: macos-package
           path: dist/cavevpn_*_macos-arm64_unsigned.pkg
           if-no-files-found: error
-          retention-days: 14
+          # Only for the next job. This is no release, and nobody signed it.
+          retention-days: 1
 
   macos-app:
     name: macOS, the real package on another machine
