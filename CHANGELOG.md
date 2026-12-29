@@ -124,6 +124,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - When another program takes the guard away, it is back within a minute, also where you decide yourself. Before, the connection went on without it. When nobody can confirm that the guard holds, the window says so. It could say that all was well.
 - macOS: the service notices that the packet filter was turned off, and turns it on again. On macOS and Windows the check of an address family that the exit does not carry looks at the guard now, and no longer calls it closed without a look.
 - When you try less protection and do not confirm it, it is gone after a minute in any case. Before, it stayed in use when there was no way to the exit just then, while the window showed the old settings.
+- When the service starts again while the system does not answer, a connection in which you decide yourself does not go on without its guard. Everything is closed until the system answers or you disconnect.
 - "Connect on unknown Wi-Fi" works also while filters without a VPN are on. When several profiles are meant for that, the strict one goes first.
 - What you allowed on the network at home is closed on the next one also when you ask for another exit in the same moment.
 - Disconnecting gives the network back also when the record of the changes is missing, or when another program touched the guard. Before, the window could say "off" while the guard and the tunnel stayed.

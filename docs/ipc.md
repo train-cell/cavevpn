@@ -53,7 +53,7 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 - `safeParams.reason` narrows a code down, for example `CONFLICT` with the reason `EXIT_IN_USE`. Show the text of the reason when there is one.
 - An answer to a line that could not be read carries the `requestId` `-`, and the connection closes.
 - `TIMEOUT` with `retryable` means there is no answer yet. The work may still go on. Send the same request again with the same `idempotencyKey`: it is not done twice, and the answer is there once it is finished.
-- `SYSTEM_SILENT` is not `PROFILE_UNSUPPORTED`: the services of the system did not say in time whether everything needed is there. A connection is tried again a few times before it ends with that reason, and nothing was changed. When the service starts again while the system says nothing, a strict connection that worked until then is closed, and it comes back when the system answers.
+- `SYSTEM_SILENT` is not `PROFILE_UNSUPPORTED`: the services of the system did not say in time whether everything needed is there. A connection is tried again a few times before it ends with that reason, and nothing was changed. When the service starts again while the system says nothing, a strict connection that worked until then is closed, and it comes back when the system answers. A connection that is not strict is closed as well when its guard can neither be seen nor set again.
 - When the system does say that nothing would close its next start, a strict profile does not connect: `PROFILE_UNSUPPORTED`. If it was connected before, or a rule connects it, everything is closed until a person decides. The next start is not closed then.
 - `CONFLICT` with the reason `OUTCOME_UNKNOWN` means the agent stopped while it worked on that key, so it cannot say what happened. Read the state, and use a new key if the change is still wanted. The agent never repeats such a request by itself.
 
@@ -123,7 +123,7 @@ A person may also run a model on this computer and set `localModelUrl` and `loca
 
 A change that touches the running connection counts for 60 seconds. `policy.confirm` keeps it, `policy.rollback` takes it back, and so does the agent when nobody answers.
 
-- A change to less protection is never kept because the old connection cannot be made just then. The state is `BLOCKED` with the reason until it can. When the old profile protects less than the new one, the connection that is up goes on.
+- A change to less protection is never kept because the old connection cannot be made just then. Less protection is everything that an administrator can set a limit for, and going out through the home gateway in place of an exit. The state is `BLOCKED` with the reason until it can. When the old profile protects less than the new one, the connection that is up goes on.
 - Only the account that made the change can answer it, or the administrator of the computer. To confirm means "I still have access", and nobody else can say that. Others get `NOT_FOUND`. The same goes for `policy.rollback` later on, also after a restart.
 - `policy.pending` goes only to the account that made the change. `pendingConfirmation` in the snapshot and `policy.settled` also reach the administrator. For everybody else `pendingConfirmation` is `null`.
 - A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
@@ -192,7 +192,7 @@ A guard that is on record already can be closed without another line in the jour
 | The exit has a wrong address | `BLOCKED` with `EXIT_MISMATCH` | `ERROR` with `EXIT_MISMATCH`, and the connection stays |
 | The guard does not hold, or nobody can tell whether it does | `ERROR` | `ERROR` with `BLOCK_NOT_CONFIRMED`, and the connection stays |
 
-When a look shows that the guard is missing, the agent sets it again at once and looks a second time, so what another program took away is back within a minute. Only what is still wrong then is said.
+When a look shows that the guard is missing, the agent sets it again at once and looks a second time, so what another program took away is back within a minute. Only what is still wrong then is said. In a profile that is not strict a guard that did not help is not set again for the same reason until it has worked in between, because on macOS every time ends the connections of the other programs.
 
 ### When a pause ends
 
