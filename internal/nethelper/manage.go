@@ -237,6 +237,7 @@ func (e *Engine) PutFilter(ctx context.Context, a FilterArgs) (Filter, error) {
 		return Filter{}, err
 	}
 	defer e.change.Unlock()
+	defer e.outdate() // names may go unanswered while a resolver reads the list
 	if err := e.storeFilter(ctx, a, e.now()); err != nil {
 		return Filter{}, err
 	}
