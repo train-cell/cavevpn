@@ -10,6 +10,7 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 |---|---|---|---|
 | Current session | on | Numbers of the running connection, in memory | When the connection ends |
 | History | off | The same numbers per minute and per hour, in `history.db` | Minutes after 24 hours, hours after 7 days |
+| Speed tests | only when you press "Measure" | The last result of each way. With history also in `history.db`, encrypted | In memory: when the service ends. In the file: after 7 days, or with "Delete history" |
 | Report | only on request | A short list of settings and codes, shown first | The preview expires after 10 minutes |
 
 - `history.db` lives in the private folder of the service and only the service can read it. Together with SQLite's journal it never grows beyond 32 MiB. A full history is about a tenth of that.
@@ -23,7 +24,9 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 
 ## Why no name or address can get in
 
-Every value belongs to one of the series below and is a number. The code has no field for text, so a server name, a domain or an address has nowhere to go. Reports are lists of fixed codes and numbers, and each field accepts only the values it knows. Anything else becomes `other`. A test feeds made-up names into every input and then looks for them in every output, including the raw bytes of the history file.
+Every measurement of a connection belongs to one of the series below and is a number. The code has no field for text, so a server name, a domain or an address has nowhere to go. Reports are lists of fixed codes and numbers, and each field accepts only the values it knows. Anything else becomes `other`. A test feeds made-up names into every input and then looks for them in every output, including the raw bytes of the history file.
+
+The results of speed tests are the one exception. They name the server you chose, the exit and the network. So the service encrypts them before they are written, with a key from its own database, and only the account that measured gets to see them. Logs and reports hold none of this.
 
 ## Dictionary
 
@@ -79,6 +82,25 @@ What the numbers do not say:
 
 While a window is open, `metrics.tick` carries the totals of the session. They keep growing through a restarted counter. Without a window nothing is sent, and without a connection nothing is read.
 
+## The speed test
+
+The test measures the way that every other program takes at that moment: through the exit while the VPN is on, directly while it is off or paused. It never goes around the tunnel.
+
+1. **Response.** 20 small requests on one open connection. The result is the median, and the jitter is the mean difference between neighbours. When the server says how long it needed itself, that time is taken off.
+2. **Download, then upload.** 6 connections with HTTP/1.1, for 10 seconds in each direction. The first 2 seconds do not count, because a connection starts slowly. Meanwhile the response is measured on a connection of its own.
+3. **Speed** is `8 × bytes / seconds / 1 000 000`, in Mbps. Data of an upload that still waits inside this computer does not count.
+
+What the numbers do not say:
+
+- They hold for this server, this moment and this way. A server that is far away or busy gives lower numbers than your line has.
+- What is counted is the data of the requests. The headers of TCP, TLS and WireGuard come on top, a few per cent, so the numbers are a little below what your provider sells.
+- Each direction ends after 500 MB at the latest. On a line of more than about 400 Mbps that is before the 10 seconds are over. When too little is left after the first 2 seconds, there is no number, and the result says so.
+- With a very long response time an upload can read up to a tenth too low.
+
+There is no result when the way changes during the test: another state, another exit, another network, sleep, or a pause that ends. With the VPN on, the counters of the tunnel must also have grown by at least what was measured. A number that is missing has a reason and is never zero.
+
+You can choose Cloudflare's service or a server with [LibreSpeed](https://github.com/librespeed/speedtest), also one of your own. For Cloudflare the test uses the two addresses that its [open source test](https://github.com/cloudflare/speedtest) uses, `/__down` and `/__up`. Whoever runs the server sees the address you come from, the time and the amount of data. Cave VPN sends no result to anybody.
+
 ## The report
 
 `diagnostics.preview` shows every field before anything is saved, and `diagnostics.save` returns exactly the text that was shown. The person chooses where the file goes. Nothing is sent.
@@ -113,6 +135,7 @@ This is the complete list. Every line needs something that a person chose first:
 | The DNS of the exit or home gateway | The same, with a profile that uses its DNS | While connected. The checks add a question for a made-up name below `example.com` | DNS questions, inside the tunnel | Choose a profile with local filters |
 | `192.0.2.1` and `2001:db8::1` | To start the tunnel and to test that nothing gets around it. These addresses are reserved for examples and belong to nobody | With every connection and every check | One byte. It goes into the tunnel, or the guard stops it | Disconnect |
 | The service that checks the exit's address | To see whether your traffic leaves where it should | Only if you entered one. After connecting, then every 5 minutes, or every 30 in the "movie" profile | A plain HTTPS request. The service sees the address of the exit | Clear the address in the settings |
+| The server that measures your line | To measure how much data your line carries and how long an answer takes | Only when you press "Measure" and have chosen a server. None is chosen at first | Requests over HTTPS and random data, up to 500 MB in each direction. The server sees the address you come from: that of the exit with the VPN, your own without it | Stop the test, or choose no server |
 | The sources of the filter lists | To get a newer list | Only when you press "Update" | A plain HTTPS request, with the mark of the version you have | Do not update. The lists that came with the app stay |
 | The source of updates | To see whether there is a new version, and to download it when you say so | Once a day, only if you turned update checks on. Off at first | A plain HTTPS request without identifiers | Turn update checks off |
 | A gateway you manage | To show and change its settings | Only after you open its page and sign in | What you do there, over TLS, and over SSH when it is another computer | Sign out, or do not open its page |
