@@ -93,13 +93,14 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	if err := policy.CheckPlan(p, time.Now()); err != nil {
 		return v, err
 	}
-	f, c := a.factsNow(ctx, false)
+	f, _ := a.factsNow(ctx, false)
 	v.Block = a.checkBlock(p)
 
 	if p.Tunnel == nil {
 		none := finding("unsupported", ReasonNotApplicable)
 		v.Tunnel, v.Route, v.EgressV4, v.EgressV6 = none, none, none, none
-		v.DNS = a.checkDNS(ctx, p, c, dnsLink, a.askAll(ctx, p.DNS.Servers))
+		managed := a.dnsManaged(ctx, p, dnsLink)
+		v.DNS = checkDNS(managed, a.askAll(ctx, p.DNS.Servers))
 		a.remember(v)
 		return v, ctx.Err()
 	}
@@ -114,14 +115,16 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	// Ask the resolver and wait for the handshake at the same time: the question
 	// itself starts the handshake.
 	var answers map[netip.Addr]bool
+	var managed platform.Finding
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() { defer wg.Done(); answers = a.askAll(ctx, p.DNS.Servers) }()
+	go func() { defer wg.Done(); managed = a.dnsManaged(ctx, p, tunnelLink) }()
 	v.Tunnel = a.waitHandshake(ctx, l.Attrs().Index, p.Tunnel.Addresses)
 	wg.Wait()
 
 	v.Route = a.checkRoute(p, l.Attrs().Index, f)
-	v.DNS = a.checkDNS(ctx, p, c, tunnelLink, answers)
+	v.DNS = checkDNS(managed, answers)
 	v.EgressV4 = a.checkFamily(p, l.Attrs().Index, false, f, v.Tunnel, answers)
 	v.EgressV6 = a.checkFamily(p, l.Attrs().Index, true, f, v.Tunnel, answers)
 	a.remember(v)
@@ -300,7 +303,10 @@ func (a *Adapter) checkFamily(p platform.Plan, link int, v6 bool, f Facts, tunne
 	return finding("pass", ReasonNoAnswer)
 }
 
-func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, c Choice, link string, answers map[netip.Addr]bool) platform.Finding {
+// dnsManaged looks where this computer sends its names. It does not wait for an
+// answer to one: a silent server takes all the time there is, and then nobody
+// could say any more whether the system asks the right one.
+func (a *Adapter) dnsManaged(ctx context.Context, p platform.Plan, link string) platform.Finding {
 	if !p.DNS.Manage {
 		return finding("unsupported", ReasonNotApplicable)
 	}
@@ -319,6 +325,13 @@ func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, c Choice, link 
 	}
 	if !only {
 		return finding("fail", ReasonDNSNotManaged)
+	}
+	return finding("pass", "")
+}
+
+func checkDNS(managed platform.Finding, answers map[netip.Addr]bool) platform.Finding {
+	if managed.Status != "pass" {
+		return managed
 	}
 	for _, ok := range answers {
 		if ok {

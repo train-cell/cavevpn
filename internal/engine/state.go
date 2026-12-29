@@ -115,6 +115,7 @@ const (
 type proof struct {
 	status string
 	reason string // instead of the usual reason of the check, when it says more
+	shut   bool   // of the guard: it lets no application out, not even into the tunnel
 	detail string // what exactly was found, shown next to the check
 	wall   time.Time
 	at     time.Duration // running time, which also counts standby
@@ -155,13 +156,20 @@ type facts struct {
 // derive names the state. It never looks at anything but its arguments, so the
 // same facts always look the same to a person.
 func derive(f facts, now time.Duration) (state, reason string) {
-	// Blocking is only claimed when it was proven a moment ago. Local filters
-	// stop stray name lookups and nothing else, so they never claim it.
+	// Something that has to work does not. What that means for a person depends on
+	// what applications can do, and only a guard that was looked at a moment ago
+	// tells. Local filters stop stray name lookups and nothing else.
 	stopped := func(reason string) (string, string) {
-		if f.mode != ModeFilters && f.proofs[CheckBlock].now(now) == pass {
+		guard := f.proofs[CheckBlock]
+		switch {
+		case f.mode == ModeFilters:
+			return StateError, reason
+		case guard.now(now) == pass && guard.shut:
 			return StateBlocked, reason
-		}
-		if now < f.looking && f.proofs[CheckBlock].now(now) == unknown {
+		case guard.now(now) == pass:
+			// They can use the tunnel and nothing beside it.
+			return StateDegraded, reason
+		case now < f.looking && guard.now(now) == unknown:
 			return StateRecovering, reason
 		}
 		return StateError, reason

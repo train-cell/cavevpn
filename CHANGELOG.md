@@ -17,6 +17,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Joining a home gateway and managing its devices from the app. The gateway asks for the password again before a critical action, and the app never stores it.
 - Everything works by keyboard and screen reader, at 400% zoom, with reduced motion and with the colours of the system.
 - A demo build that plays every state without touching the network. It always says that it is a simulation, and its code cannot get into a release.
+- `task.py lint` checks what the CI refuses first, and the tool finds `pnpm` on Windows too.
+- Right after connecting, the demo now says that nothing is really connected and that websites still see your own IP, and explains what a real connection needs.
 - A country without an exit now leads to a topic of the help with the two ways of adding one.
 - The architecture, its decisions, the build and the lab are now described in English and Greek, with a map of all documents. A form asks people who tried it on their own computer how it went.
 - `task.py demo-app` makes a program of the demo, with an icon to open by double click. It has a name of its own and nothing in it that could reach the service.
@@ -104,6 +106,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- With strict protection, a connection that was closed because of a wrong exit address stays closed until the right address is seen. Before, it was opened again when the address service stopped answering, after a restart, or when only the other address family was right.
+- "Blocked" is shown only while applications are really held back. With manual protection it was also shown while they used the tunnel. Now it says that the protection is limited, and why.
+- With strict protection, applications are held back from the moment the connection is lost, also when the next attempt cannot begin, for example because the keys are locked.
+- A question about the exit's address that was interrupted, or got no answer after a change of the network, is asked again soon. It could take 5 minutes, or 30 with the movie profile.
+- With names from the exit, a slow line no longer cuts the connection either. macOS and Windows wait up to three seconds for one answer.
 - The ring around the chosen exit is there also when exits stand together under one sign on the map. Only a colour told it before.
 - Keyboard and screen reader: the focus no longer falls back to the top of the page after cancelling, pausing, clearing the selection, closing the card of a place or a message, or when a row of the list goes away. It goes to the next useful control.
 - Keyboard: the down arrow right after typing enters the list that belongs to the text, not the one before.

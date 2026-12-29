@@ -34,6 +34,9 @@ type coordinator struct {
 	// in place. Checking it against another one would report a difference that is
 	// not there.
 	guard *platform.Plan
+	// shut says that the guard in place lets no application out. It ends before
+	// a call that opens the guard, and begins after one that closed it.
+	shut bool
 	// theirs says that somebody else changed the guard. Then a person decides
 	// about it, and until then nobody touches it.
 	theirs bool
@@ -55,6 +58,9 @@ type coordinator struct {
 	quietAt     uint64        // and what it had brought until then
 	nextAddress time.Duration
 	addressFail int
+	owed        bool          // the address is to be asked for, and no check has got that far
+	names       names         // what was wrong about them, until the right answer comes
+	asked       bool          // a person asked for this attempt
 	nextSpent   time.Duration // when to note again how much of the exceptions is used up
 	portal      bool          // the network had a sign-in page
 	nameBy      time.Duration // until when a Wi-Fi network has time to tell who it is
@@ -155,10 +161,21 @@ func (e *Engine) run() {
 // attempt brings a target up and proves it. On success the link is committed.
 // On failure everything stays as it is at that point; the caller decides.
 func (e *Engine) attempt(base context.Context, op string, t target) (failed *failure) {
+	c := &e.co
 	ctx, whole, done := withLimit(base, nil, attemptLimit)
 	defer done()
+	var back func() // shows again what was shown before the guard was opened
 	defer func() {
-		if failed != nil && e.jn() != nil {
+		if failed == nil {
+			return
+		}
+		if !failed.untouched && !c.shut && e.mustStop(c.last, failed) {
+			e.update(e.stop(c.last))
+		}
+		if back != nil {
+			back()
+		}
+		if e.jn() != nil {
 			// An open entry at the next start means that the agent died in here.
 			e.settle()
 		}
@@ -172,8 +189,14 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	if f != nil {
 		return f.before()
 	}
+	if f := e.barred(links[0]); f != nil {
+		return f.before()
+	}
 	var l *link
 	for _, l = range links {
+		// What was closed stays closed until this has been checked, also in manual
+		// mode.
+		l.hold = l.hold || l.canHold && c.shut
 		plan := l.plan
 		plan.OperationID, plan.Generation, plan.Hold = op, e.generation(), l.hold
 		if err := e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Prepare(ctx, plan, e.recorder(op)) }); err != nil {
@@ -210,7 +233,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 
 	held := l.plan
 	held.Hold = l.hold
-	e.co.last = l
+	c.last = l
 	if err := e.protect(ctx, op, held); err != nil {
 		return failedWith(ctx, err)
 	}
@@ -272,34 +295,63 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	e.stage(op, "COMMITTING")
 	if l.hold {
 		// From here on applications may use the tunnel. A newer request ends ctx,
-		// and then this call is not made any more.
+		// and then this call is not made any more. The call may also work although
+		// its answer comes too late. When this does not become the connection, the
+		// guard is closed again above.
+		back = e.opening()
 		if err := e.protect(ctx, op, l.plan); err != nil {
-			f := failedWith(ctx, err)
-			e.closeAgain(held, op)
-			return f
+			return failedWith(ctx, err)
 		}
 	}
 	if !e.commitLink(ctx, op, l, found) {
-		if l.hold {
-			e.closeAgain(held, op)
-		}
 		return &failure{interrupted: true}
 	}
 	return nil
 }
 
-// closeAgain takes back the opening of a tunnel that did not become the
-// connection. The call may have worked although its answer came too late.
-func (e *Engine) closeAgain(held platform.Plan, op string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), probeLimit)
-	defer cancel()
-	_ = e.protect(ctx, op, held)
+// opening ends "blocked" before the guard is opened, so that nobody reads it
+// while applications get through. What it returns takes that back.
+func (e *Engine) opening() (back func()) {
+	e.mu.Lock()
+	phase, reason := e.m.f.phase, e.m.f.reason
+	e.mu.Unlock()
+	e.update(func(m *model) { m.f.phase, m.f.reason = phaseChecking, "" })
+	return func() { e.update(func(m *model) { m.f.phase, m.f.reason = phase, reason }) }
 }
 
-// protect puts the guard in place, or changes it.
+// barred keeps an attempt from starting where it could only find out something
+// by letting applications out: the system cannot hold them back alone, and the
+// last answer was wrong. Then a person decides whether to try.
+func (e *Engine) barred(l *link) *failure {
+	switch {
+	case !l.strict() || l.canHold || e.co.asked:
+		return nil
+	case e.seenWrong(l):
+		return &failure{reason: ReasonMismatch}
+	case e.co.names.wrong() != "":
+		return broken(ReasonDNS, e.co.names.wrong())
+	}
+	return nil
+}
+
+// protect puts the guard in place, or changes it. Nothing else does.
 func (e *Engine) protect(ctx context.Context, op string, plan platform.Plan) error {
-	e.co.guard = &plan
-	return e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Guard(ctx, plan, e.recorder(op)) })
+	c := &e.co
+	c.guard = &plan
+	shuts := closes(plan)
+	if !shuts && c.shut {
+		c.shut = false
+		e.update(func(m *model) {
+			p := m.f.proofs[CheckBlock]
+			p.shut = false
+			m.f.set(CheckBlock, p)
+		})
+	}
+	err := e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Guard(ctx, plan, e.recorder(op)) })
+	if err == nil {
+		c.shut = shuts
+	}
+	return err
 }
 
 // addressFailure decides whether the answer about the public address stops the
@@ -401,20 +453,17 @@ func (e *Engine) exceptions() []dns.Exception {
 // proveBlock checks the guard alone. The rest of the answer is not waited for:
 // the new tunnel does not exist yet.
 func (e *Engine) proveBlock(ctx context.Context, l *link, plan platform.Plan) *failure {
-	c, cancel := context.WithTimeout(ctx, blockLimit)
-	defer cancel()
-	v, _ := e.verify(c, plan)
+	b, ok := e.askBlock(ctx, plan)
 	if interrupted(ctx) {
 		return &failure{interrupted: true}
 	}
-	b := v.Block
-	if b.Status == "" {
+	if !ok {
 		return nil // no answer in time; it is checked again before the end
 	}
 	e.update(func(m *model) {
 		// What passed was about the last tunnel. What failed is why there is none,
 		// and stays until a new check says something else.
-		kept := map[string]proof{CheckBlock: {status: b.Status, detail: b.ReasonCode, wall: e.now(), at: e.mono(), ttl: localTTL}}
+		kept := map[string]proof{CheckBlock: b}
 		for name, p := range m.f.proofs {
 			if name != CheckBlock && p.status == failed {
 				kept[name] = p
@@ -422,8 +471,8 @@ func (e *Engine) proveBlock(ctx context.Context, l *link, plan platform.Plan) *f
 		}
 		m.f.proofs = kept
 	})
-	if b.Status == failed && l.strict() {
-		return broken(ReasonBlock, b.ReasonCode)
+	if b.status == failed && l.strict() {
+		return broken(ReasonBlock, b.detail)
 	}
 	return nil
 }
@@ -493,7 +542,8 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	e.mu.Unlock()
 	c.cur, c.last, c.back, c.was, c.tries, c.retryAt, c.lateSince, c.quietSince = l, l, nil, true, 0, 0, 0, 0
 	c.want = &l.target
-	c.addressFail, c.nextAddress = 0, 0
+	c.addressFail, c.owed, c.asked = 0, false, false
+	e.askNext(l, f.ip)
 	e.settle()
 	if !l.local() {
 		e.stopResolver()
@@ -519,13 +569,14 @@ func answerer(t target) string {
 // adopt writes new findings into the model. The caller holds mu.
 func (e *Engine) adopt(m *model, l *link, f findings) {
 	m.f.required, m.f.reason = f.required, ""
-	proofs := f.proofs
+	proofs := e.sinceThen(f.proofs)
 	if f.ip.status == "" { // it was not asked this time
 		if p, ok := m.f.proofs[CheckExitIP]; ok {
 			proofs[CheckExitIP] = p
 		}
 	} else {
-		m.f.exitIP, m.seen = f.ip.status, f.ip
+		m.f.exitIP = f.ip.status
+		m.saw(l.exit, f.ip)
 		if f.ip.status != ipNotConfigured {
 			p := proof{status: failed, detail: map[string]string{ipMismatch: ReasonMismatch, ipUnreachable: ReasonVerifier, ipObserved: ReasonUnconfirmed}[f.ip.status], wall: e.now(), at: e.mono(), ttl: 2*e.addressEvery(l) + time.Minute}
 			switch f.ip.status {
@@ -539,7 +590,7 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 	}
 	// The address service was reached through the exit, so the families it saw
 	// are carried on there, for as long as its answer counts.
-	if proofs[CheckExitIP].fresh(e.mono()) {
+	if proofs[CheckExitIP].fresh(e.mono()) && !m.seen.old {
 		for c, seen := range map[string]netip.Addr{CheckV4: m.seen.v4, CheckV6: m.seen.v6} {
 			if p, ok := proofs[c]; ok && p.detail == detailNoAnswer && seen.IsValid() {
 				p.detail = ""
@@ -558,19 +609,36 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 
 // learned shows what an attempt found even when it did not work out.
 func (e *Engine) learned(l *link, f findings) {
-	e.update(func(m *model) {
-		m.f.proofs = f.proofs
-		if f.ip.status != "" {
-			m.f.exitIP = f.ip.status
-		}
-		if x := m.exits[l.exit]; x != nil && f.proofs[CheckTunnel].status == failed {
-			x.health, x.checkedAt = "down", e.now()
-		}
-	})
+	e.update(func(m *model) { e.learn(m, l, f) })
+}
+
+// sinceThen keeps a look at a closed guard from counting for one that has been
+// opened after it.
+func (e *Engine) sinceThen(proofs map[string]proof) map[string]proof {
+	if p := proofs[CheckBlock]; p.shut && !e.co.shut {
+		p.shut = false
+		proofs[CheckBlock] = p
+	}
+	return proofs
+}
+
+func (e *Engine) learn(m *model, l *link, f findings) {
+	m.f.proofs = e.sinceThen(f.proofs)
+	if f.ip.status != "" {
+		m.f.exitIP = f.ip.status
+		m.saw(l.exit, f.ip)
+	}
+	if x := m.exits[l.exit]; x != nil && f.proofs[CheckTunnel].status == failed {
+		x.health, x.checkedAt = "down", e.now()
+	}
 }
 
 // connect is what a request to connect or to switch does.
-func (e *Engine) connect(op string, t target) func() {
+func (e *Engine) connect(op string, t target) func() { return e.bring(op, t, true) }
+
+// bring begins with another target. asked says that a person wants it now, and
+// not a rule they made once.
+func (e *Engine) bring(op string, t target, asked bool) func() {
 	return func() {
 		c := &e.co
 		e.stopMeasuring()
@@ -582,6 +650,7 @@ func (e *Engine) connect(op string, t target) func() {
 			c.back = c.cur
 		}
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
+		c.asked, c.owed, c.names = asked, false, names{}
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
 		e.try()
 	}
@@ -651,11 +720,12 @@ func (e *Engine) try() {
 // giveUp ends the attempts. From now on a person or another network decides.
 func (e *Engine) giveUp(f *failure) {
 	c := &e.co
+	c.asked = false
 	defer e.settled("error", f.exact())
 	switch {
 	case !e.holding() && !(c.was && c.want.strict()):
 		// Nothing was changed, so nothing is left to protect or to undo.
-		c.want, c.last, c.guard = nil, nil, nil
+		c.want, c.last, c.guard, c.shut = nil, nil, nil, false
 		e.forget()
 		e.stopResolver()
 		e.idle(f)
@@ -687,7 +757,17 @@ func (m *model) clear() {
 	m.f = facts{phase: phaseIdle, exitIP: ipNotConfigured}
 	m.desired, m.answeredBy, m.filtering, m.pausedUntil = ModeOff, "system", false, time.Time{}
 	m.activeProfile, m.activeExit, m.requestedProfile, m.requestedExit = "", "", "", ""
-	m.seen = addresses{}
+	m.seen, m.seenAt = addresses{}, ""
+}
+
+// saw keeps what the address service said about an exit, so that a person can
+// accept it. When nobody says anything now, a wrong address is still the last
+// thing that was said.
+func (m *model) saw(exit string, a addresses) {
+	if !a.old {
+		m.seen, m.seenAt = a, exit
+	}
+	m.seen.old = a.old
 }
 
 // forget records that nothing is wanted any more.
@@ -718,7 +798,7 @@ func (e *Engine) goBack(told func()) {
 	case f.interrupted:
 		c.retryAt = e.mono() + 1
 	default:
-		e.lost(f)
+		e.lost(l, f, nil)
 	}
 }
 
@@ -747,13 +827,28 @@ func (e *Engine) reshow() {
 	})
 }
 
-// lost is called when something that has to be true is not true any more. The
-// guard is still there, and the agent starts to bring the tunnel back.
-func (e *Engine) lost(f *failure) {
+// lost is called when something that has to be true is not true any more, and
+// the agent starts to bring the tunnel back. That can end before an attempt has
+// touched the guard, so whoever has to wait is held back here. found is what
+// told, if a check did. It is shown together with what follows from it.
+func (e *Engine) lost(l *link, f *failure, found *findings) {
 	c := &e.co
-	c.cur, c.tries, c.was = nil, 0, true
+	c.cur, c.tries, c.was, c.owed, c.asked = nil, 0, true, false, false
+	guard := func(*model) {}
+	if e.mustStop(l, f) {
+		guard = e.stop(l)
+	}
 	c.retryAt = e.mono() + 1
-	e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, orElse(f.reason, ReasonTunnel) })
+	e.update(func(m *model) {
+		if found != nil {
+			e.learn(m, l, *found)
+		}
+		guard(m) // the check saw the one from before
+		m.f.phase, m.f.reason = phaseBlocked, orElse(f.reason, ReasonTunnel)
+		if m.f.reason == ReasonBlock && m.f.proofs[CheckBlock].status == pass {
+			m.f.reason = ReasonTampered // it was not there, and now it is
+		}
+	})
 	e.replaceOp(e.startOp("connect").OperationID)
 }
 
@@ -776,7 +871,7 @@ func (e *Engine) release(why *failure) bool {
 		e.forget()
 	}
 	e.settle()
-	c.cur, c.back, c.last, c.guard, c.theirs, c.quietSince = nil, nil, nil, nil, false, 0
+	c.cur, c.back, c.last, c.guard, c.shut, c.theirs, c.quietSince, c.names = nil, nil, nil, nil, false, false, 0, names{}
 	e.stopResolver()
 	e.idle(why)
 	return true
@@ -822,7 +917,7 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 
 // stuck shows that the system could not be put back.
 func (e *Engine) stuck(f *failure) {
-	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.theirs = nil, nil, nil, nil, nil, false
+	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.shut, e.co.theirs = nil, nil, nil, nil, nil, false, false
 	e.update(func(m *model) {
 		m.clear()
 		m.f.phase, m.f.reason = phaseFailed, f.reason
@@ -941,7 +1036,7 @@ func (e *Engine) pause(op string, d time.Duration) func() {
 		e.settle()
 		e.stopResolver()
 		t := was.target
-		c.cur, c.last, c.guard, c.want = nil, nil, nil, &t
+		c.cur, c.last, c.guard, c.shut, c.want = nil, nil, nil, false, &t
 		c.pauseEnd, c.pauseWall = e.mono()+d, e.now().Add(d)
 		e.update(func(m *model) {
 			m.f = facts{phase: phasePaused, exitIP: ipNotConfigured}

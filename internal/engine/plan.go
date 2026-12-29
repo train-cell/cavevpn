@@ -55,6 +55,7 @@ type link struct {
 	target
 	plan     platform.Plan // as it is once everything was checked
 	hold     bool          // applications wait until then
+	canHold  bool          // the system can let them wait and still answer us
 	provider resolver.Provider
 	families []string
 	expect   addresses           // what the public address should be, if somebody said so
@@ -71,6 +72,7 @@ type failure struct {
 	reason, detail string
 	interrupted    bool
 	untouched      bool // it ended before anything was changed
+	silent         bool // nobody answered, and nobody said anything wrong
 }
 
 func (f *failure) before() *failure { f.untouched = true; return f }
@@ -200,11 +202,10 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 		return []*link{l}, nil
 	}
 
-	if t.strict() || t.needsIP() {
-		l.hold = e.can(ctx, "hold-until-verified")
-		if !l.hold && t.needsIP() {
-			return nil, broken("PROFILE_UNSUPPORTED", "HOLD_UNAVAILABLE")
-		}
+	l.canHold = e.can(ctx, "hold-until-verified")
+	l.hold = l.canHold && (t.strict() || t.needsIP())
+	if t.needsIP() && !l.hold {
+		return nil, broken("PROFILE_UNSUPPORTED", "HOLD_UNAVAILABLE")
 	}
 	spec, ref, f := e.route(ctx, t)
 	if f != nil {

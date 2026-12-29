@@ -38,9 +38,9 @@ func TestStartInStrictModeWithoutNetwork(t *testing.T) {
 		offline time.Duration
 		want    []string
 	}{
-		"the guard answers":          {nil, 4 * time.Second, []string{"RECOVERING", "BLOCKED", "EXIT_ACTIVE"}},
-		"nothing to try it with":     {&unseen, 4 * time.Second, []string{"RECOVERING", "BLOCKED", "EXIT_ACTIVE"}},
-		"no network for a long time": {&unseen, 40 * time.Second, []string{"RECOVERING", "ERROR", "BLOCKED", "EXIT_ACTIVE"}},
+		"the guard answers":          {nil, 4 * time.Second, []string{"RECOVERING", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
+		"nothing to try it with":     {&unseen, 4 * time.Second, []string{"RECOVERING", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
+		"no network for a long time": {&unseen, 40 * time.Second, []string{"RECOVERING", "ERROR", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in(t, func(w *world) {

@@ -389,12 +389,13 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	return &change{result: out}, nil
 }
 
-// seenAddress is the address of an exit that is in use now.
+// seenAddress is the address of the exit that is in use now, or that was tried
+// last and stays closed because of it.
 func (e *Engine) seenAddress(exitID string) (addresses, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	a := e.m.seen
-	return a, e.m.activeExit == exitID && (a.v4.IsValid() || a.v6.IsValid())
+	return a, exitID != "" && e.m.seenAt == exitID && (a.v4.IsValid() || a.v6.IsValid())
 }
 
 // verifierChanged reacts to another choice of the address service. Without one
@@ -412,12 +413,10 @@ func (e *Engine) verifierChanged() {
 	}
 	c.nextAddress = 0
 	e.update(func(m *model) {
-		m.f.exitIP, m.seen, m.f.proofs = ipNotConfigured, addresses{}, m.f.kept(CheckExitIP)
+		m.f.exitIP, m.seen, m.seenAt, m.f.proofs = ipNotConfigured, addresses{}, "", m.f.kept(CheckExitIP)
 	})
 	if l.needsIP() && !l.skipIP {
-		ctx, done := e.begin(true)
-		defer done()
-		e.holdBack(ctx, l, ReasonUnconfirmed, addresses{status: ipNotConfigured})
+		e.holdBack(l, ReasonUnconfirmed, addresses{status: ipNotConfigured})
 	}
 }
 

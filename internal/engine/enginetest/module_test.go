@@ -62,6 +62,7 @@ func TestACheckWithoutAnAnswerIsNoRoundTrip(t *testing.T) {
 		a, _ := w.ready(nil)
 		a.wantOp(a.connect("p1"), "ok", "")
 		count := func(check string) (n int) {
+			synctest.Wait() // a module hears of it a moment later
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			for _, p := range m.probes {
