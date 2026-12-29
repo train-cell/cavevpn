@@ -372,7 +372,7 @@ func (e *Engine) profilesRemove(c *call) (*change, *agentapi.Error) {
 	case busy:
 		return nil, because("CONFLICT", "PROFILE_IN_USE")
 	case e.awaited(req.ProfileID):
-		return nil, because("CONFLICT", "WAITS_FOR_CONFIRMATION")
+		return nil, e.waits(c.who)
 	}
 	return &change{bump: true, erases: true, events: []string{"profiles.changed", "exits.changed"}, audit: "profile-removed",
 		db: func(tx *storage.Tx) { tx.DeleteProfile(req.ProfileID) }, apply: func(m *model) { delete(m.profiles, req.ProfileID) }}, nil
@@ -394,7 +394,7 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelUrl"})
 	}
 	if n.LocalModelName != nil && !advice.ValidName(*n.LocalModelName) {
-		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelName"})
+		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelName", "reason": "MODEL_NAME"})
 	}
 	if n.ResolverID != nil {
 		if _, ok := resolver.LookupProvider(*n.ResolverID); !ok {
@@ -404,26 +404,43 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	return e.setPreferences(c.who.UID, old, n)
 }
 
+// ownPreferences belong to one account. Nobody else sees or uses them. Whoever
+// chooses the model gets the facts about the exits of the one who asks, and
+// writes the text that person reads.
+type ownPreferences struct {
+	ModelURL  *string `json:"modelUrl,omitempty"`
+	ModelName *string `json:"modelName,omitempty"`
+	Home      *string `json:"home,omitempty"` // the place this person calls home
+}
+
+func ownOf(p contracts.Preferences) ownPreferences {
+	return ownPreferences{p.LocalModelURL, p.LocalModelName, p.HomeLocationID}
+}
+
+// shared is p without what belongs to one account.
+func shared(p contracts.Preferences) contracts.Preferences {
+	p.LocalModelURL, p.LocalModelName, p.HomeLocationID = nil, nil, nil
+	return p
+}
+
 // setPreferences stores what everybody shares and what belongs to this account
 // apart from each other.
 func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*change, *agentapi.Error) {
-	shared, before := n, old
-	shared.LocalModelURL, shared.LocalModelName = nil, nil
-	before.LocalModelURL, before.LocalModelName = nil, nil
-	other := val(old.LocalModelURL) != val(n.LocalModelURL) || val(old.LocalModelName) != val(n.LocalModelName)
-	onlyOwn := other && reflect.DeepEqual(shared, before)
+	was, is, all := ownOf(old), ownOf(n), shared(n)
+	other := val(was.ModelURL) != val(is.ModelURL) || val(was.ModelName) != val(is.ModelName)
+	onlyOwn := !reflect.DeepEqual(was, is) && reflect.DeepEqual(all, shared(old))
 	e.mu.Lock()
-	own := maps.Clone(e.m.ownModels)
+	own := maps.Clone(e.m.own)
 	e.mu.Unlock()
 	if own == nil {
-		own = map[string]localModel{}
+		own = map[string]ownPreferences{}
 	}
-	if own[uid] = (localModel{n.LocalModelURL, n.LocalModelName}); n.LocalModelURL == nil && n.LocalModelName == nil {
+	if own[uid] = is; is == (ownPreferences{}) {
 		delete(own, uid)
 	}
 	ch := &change{result: n, bump: true,
-		db:    func(tx *storage.Tx) { tx.PutSetting("preferences", shared); tx.PutSetting("local-models", own) },
-		apply: func(m *model) { m.prefs, m.ownModels = shared, own },
+		db:    func(tx *storage.Tx) { tx.PutSetting("preferences", all); tx.PutSetting("own-preferences", own) },
+		apply: func(m *model) { m.prefs, m.own = all, own },
 		extra: func(send publisher) {
 			everybody := e.everybodysPreferences()
 			send("preferences.changed", personal(func(to string) any {

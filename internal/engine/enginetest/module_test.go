@@ -41,6 +41,9 @@ func (m *module) Observe(event string, data any) {
 	if s, ok := data.(contracts.Snapshot); ok {
 		event = s.State
 	}
+	if p, ok := data.(contracts.PolicySettledEvent); ok {
+		event += " " + p.Outcome
+	}
 	m.saw = append(m.saw, event)
 }
 func (m *module) ObserveProbe(p agentapi.Probe) {
