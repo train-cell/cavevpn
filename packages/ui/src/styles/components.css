@@ -478,6 +478,11 @@
   color: var(--cv-text-2);
 }
 
+/* What explains a badge is never louder than the badge. */
+.cv-badge ~ .cv-muted {
+  font: var(--cv-type-small);
+}
+
 .cv-badge--info {
   color: var(--cv-accent);
 }
