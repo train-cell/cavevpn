@@ -10,10 +10,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/crash"
@@ -81,7 +84,18 @@ func (t *test) client(lines *lines) *http.Client {
 	only.SetHTTP1(true) // several streams on one connection would share its limits
 	dial := t.dial
 	if dial == nil {
-		dial = (&net.Dialer{Timeout: pingLimit}).DialContext
+		d := &net.Dialer{Timeout: pingLimit}
+		if t.server.Far {
+			// Asked with the very address that is used next, before anything is sent.
+			// A name could mean another one a moment later.
+			d.ControlContext = func(_ context.Context, _, addr string, _ syscall.RawConn) error {
+				if at, err := netip.ParseAddrPort(addr); err != nil || near(at.Addr(), ownNetworks()) {
+					return ErrNear
+				}
+				return nil
+			}
+		}
+		dial = d.DialContext
 	}
 	tr := &http.Transport{ // without a proxy, like the traffic of other programs
 		Protocols: &only, MaxConnsPerHost: 1, DisableCompression: true,
@@ -145,6 +159,9 @@ func (t *test) ping(ctx context.Context, h *http.Client) (d time.Duration, reuse
 		return 0, false, err
 	}
 	resp, err := h.Do(r)
+	if errors.Is(err, ErrNear) {
+		return 0, false, ErrNear
+	}
 	if err != nil {
 		return 0, false, ErrServer
 	}
@@ -194,7 +211,7 @@ func (t *test) quiet(ctx context.Context) ([]time.Duration, error) {
 			return nil, ctx.Err()
 		}
 		switch {
-		case errors.Is(err, ErrBusy):
+		case errors.Is(err, ErrBusy), errors.Is(err, ErrNear):
 			return nil, err
 		case err != nil:
 			// A server that is not there is not asked twenty times.
@@ -219,6 +236,24 @@ func (t *test) quiet(ctx context.Context) ([]time.Duration, error) {
 		return nil, last
 	}
 	return trips, nil
+}
+
+// near reports whether an address is in a network of this computer: one that is
+// never used on the Internet, or one that a network card is part of.
+func near(a netip.Addr, own []netip.Prefix) bool {
+	a = a.Unmap().WithZone("")
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || slices.ContainsFunc(own, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+func ownNetworks() []netip.Prefix {
+	all, _ := net.InterfaceAddrs() // without them the ranges above still count
+	var own []netip.Prefix
+	for _, a := range all {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			own = append(own, p.Masked())
+		}
+	}
+	return own
 }
 
 // offline asks the system for a way to addresses that belong to nobody. Nothing

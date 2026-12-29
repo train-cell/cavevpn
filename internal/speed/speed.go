@@ -45,10 +45,17 @@ var (
 	ErrOffline = errors.New("there is no network")
 	// ErrLimit means the data was used up before enough of it counted.
 	ErrLimit = errors.New("the data ran out before enough was measured")
+	// ErrNear means the server is in a network of this computer.
+	ErrNear = errors.New("the server is in a network of this computer")
 )
 
 // Server is what a person chose.
-type Server struct{ Kind, URL string }
+type Server struct {
+	Kind, URL string
+	// Far refuses an address in a network of this computer. The number would be
+	// the one of that network, and not of the line to the Internet.
+	Far bool
+}
 
 // Valid accepts HTTPS and nothing that carries a name, a password or a question.
 func (s Server) Valid() bool {

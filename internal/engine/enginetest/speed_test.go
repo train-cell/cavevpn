@@ -157,7 +157,7 @@ func TestSpeedOfEveryWay(t *testing.T) {
 				if *r.DownMbps != 100 || *r.UpMbps != 20 || *r.IdleMs != 20 || *r.JitterMs != 1.5 || *r.DownLoadedMs != 31 || *r.UpLoadedMs != 42 || r.BytesUsed != 150_000_000 || r.ReasonCode != nil {
 					t.Errorf("numbers %+v", r)
 				}
-				if n := w.asksForSpeed(); len(n) != 1 || n[0] != (speed.Server{Kind: "librespeed", URL: "https://" + speedHost + "/backend/"}) {
+				if n := w.asksForSpeed(); len(n) != 1 || n[0] != (speed.Server{Kind: "librespeed", URL: "https://" + speedHost + "/backend/", Far: want.Way == "direct"}) {
 					t.Errorf("asked %v", n)
 				}
 				news := a.speedNews()
@@ -294,7 +294,7 @@ func TestSpeedThatTheTunnelDidNotCarry(t *testing.T) {
 }
 
 func TestSpeedServerFails(t *testing.T) {
-	for reason, err := range map[string]error{"SPEED_SERVER_FAILED": speed.ErrServer, "SPEED_SERVER_BUSY": speed.ErrBusy, "NO_NETWORK": speed.ErrOffline} {
+	for reason, err := range map[string]error{"SPEED_SERVER_FAILED": speed.ErrServer, "SPEED_SERVER_BUSY": speed.ErrBusy, "SPEED_OWN_NETWORK": speed.ErrNear, "NO_NETWORK": speed.ErrOffline} {
 		in(t, func(w *world) {
 			a, _ := w.ready(nil)
 			w.measure = func(context.Context, func(speed.Progress)) (speed.Numbers, error) {

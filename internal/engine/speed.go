@@ -97,7 +97,7 @@ func (e *Engine) speedRun(c *call) (*change, *agentapi.Error) {
 	}
 	e.jobs.generation++
 	op := contracts.Operation{OperationID: randomID("op"), Type: "speed-test", Stage: "PREFLIGHT", Generation: int64(e.jobs.generation), StartedAt: stamp(e.now()), Result: "pending"}
-	uid, id, s := c.who.UID, op.OperationID, speed.Server{Kind: server.Kind, URL: server.URL}
+	uid, id, s := c.who.UID, op.OperationID, speed.Server{Kind: server.Kind, URL: server.URL, Far: !w.tunnel}
 	end := func() { e.speed.running, e.speed.owner, e.speed.unasked = nil, "", false }
 	// Taken here, so that a second request finds it running.
 	e.speed.running, e.speed.owner = &contracts.SpeedProgress{OperationID: id, Phase: speed.Latency}, uid
@@ -233,6 +233,8 @@ func speedReason(err error) string {
 		return "SPEED_LIMIT"
 	case errors.Is(err, speed.ErrOffline):
 		return ReasonOffline
+	case errors.Is(err, speed.ErrNear):
+		return "SPEED_OWN_NETWORK"
 	}
 	return "SPEED_SERVER_FAILED"
 }

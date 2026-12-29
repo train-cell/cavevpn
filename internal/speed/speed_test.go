@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -256,7 +257,7 @@ func (s *site) run(ctx context.Context, p plan, report func(Progress)) (Numbers,
 	pool := x509.NewCertPool()
 	pool.AddCert(s.Certificate())
 	c := Client{Roots: pool, plan: p, dial: s.wire.dial}
-	return c.Run(ctx, Server{s.kind, s.URL}, report)
+	return c.Run(ctx, Server{Kind: s.kind, URL: s.URL}, report)
 }
 
 func about(t *testing.T, name string, got *float64, want, off float64) {
@@ -547,22 +548,67 @@ func TestWhatWaitsDoesNotCount(t *testing.T) {
 	}
 }
 
-func TestServers(t *testing.T) {
-	for s, ok := range map[Server]bool{
-		{Cloudflare, CloudflareURL}: true, {Cloudflare, CloudflareURL + "/"}: false, {Cloudflare, "https://speed.example"}: false, {Cloudflare, ""}: false,
-		{LibreSpeed, "https://speed.example/backend"}: true, {LibreSpeed, "https://speed.example:8443"}: true, {LibreSpeed, "https://[2001:db8::1]/"}: true,
-		{LibreSpeed, "http://speed.example/"}: false, {LibreSpeed, "https://a:b@speed.example/"}: false, {LibreSpeed, "https://speed.example/?x=1"}: false, {LibreSpeed, "https://speed.example/?"}: false,
-		{LibreSpeed, "https://speed.example/#x"}: false, {LibreSpeed, "https://speed.example/#"}: false, {LibreSpeed, "https:///x"}: false, {LibreSpeed, "file:///etc/passwd"}: false,
-		{LibreSpeed, "https://speed.example/" + strings.Repeat("x", 500)}: false, {"other", CloudflareURL}: false, {}: false,
-	} {
-		if s.Valid() != ok {
-			t.Errorf("%.80q: %v", s, !ok)
+// A server at home answers fast and says nothing about the line. It does not
+// even see a connection, whatever its name leads to.
+func TestNearServersAreNotAsked(t *testing.T) {
+	var calls atomic.Int64
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	h.Config.ErrorLog = log.New(io.Discard, "", 0)
+	h.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			calls.Add(1)
 		}
 	}
-	if s := (Server{LibreSpeed, "https://speed.example:8443/backend/"}); s.Host() != "speed.example:8443" || !strings.HasPrefix(s.pull(onePull), "https://speed.example:8443/backend/garbage.php?ckSize=23&r=") || !strings.HasPrefix(s.push(), "https://speed.example:8443/backend/empty.php?r=") {
+	h.StartTLS()
+	defer h.Close()
+	_, port, _ := net.SplitHostPort(h.Listener.Addr().String())
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		s := Server{Kind: LibreSpeed, URL: "https://" + net.JoinHostPort(host, port) + "/", Far: true}
+		if n, err := (Client{}).Run(t.Context(), s, func(Progress) {}); !errors.Is(err, ErrNear) || n.Down != nil {
+			t.Errorf("%s: %v %+v", host, err, n)
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("it saw %d connections", n)
+	}
+	// Through a tunnel the counters decide, so there it is asked.
+	if _, err := (Client{}).Run(t.Context(), Server{Kind: LibreSpeed, URL: h.URL}, func(Progress) {}); errors.Is(err, ErrNear) || calls.Load() == 0 {
+		t.Errorf("%v after %d connections", err, calls.Load())
+	}
+}
+
+func TestNear(t *testing.T) {
+	own := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("2001:db8:1:2::/64")}
+	for addr, want := range map[string]bool{
+		"192.168.1.5": true, "10.0.0.1": true, "172.16.0.1": true, "::ffff:192.168.1.5": true, "127.0.0.1": true, "::1": true,
+		"169.254.1.1": true, "fe80::1%eth0": true, "fd00::1": true, "0.0.0.0": true, "203.0.113.9": true, "2001:db8:1:2::9": true, "2001:db8:1:2::9%eth0": true,
+		"198.51.100.10": false, "2001:db8:1:3::9": false, "172.32.0.1": false, "100.64.0.1": false,
+	} {
+		if got := near(netip.MustParseAddr(addr), own); got != want {
+			t.Errorf("%s: %v", addr, got)
+		}
+	}
+	if len(ownNetworks()) == 0 {
+		t.Error("this computer has no network, not even its own")
+	}
+}
+
+func TestServers(t *testing.T) {
+	for s, ok := range map[Server]bool{
+		{Kind: Cloudflare, URL: CloudflareURL}: true, {Kind: Cloudflare, URL: CloudflareURL + "/"}: false, {Kind: Cloudflare, URL: "https://speed.example"}: false, {Kind: Cloudflare, URL: ""}: false,
+		{Kind: LibreSpeed, URL: "https://speed.example/backend"}: true, {Kind: LibreSpeed, URL: "https://speed.example:8443"}: true, {Kind: LibreSpeed, URL: "https://[2001:db8::1]/"}: true,
+		{Kind: LibreSpeed, URL: "http://speed.example/"}: false, {Kind: LibreSpeed, URL: "https://a:b@speed.example/"}: false, {Kind: LibreSpeed, URL: "https://speed.example/?x=1"}: false, {Kind: LibreSpeed, URL: "https://speed.example/?"}: false,
+		{Kind: LibreSpeed, URL: "https://speed.example/#x"}: false, {Kind: LibreSpeed, URL: "https://speed.example/#"}: false, {Kind: LibreSpeed, URL: "https:///x"}: false, {Kind: LibreSpeed, URL: "file:///etc/passwd"}: false,
+		{Kind: LibreSpeed, URL: "https://speed.example/" + strings.Repeat("x", 500)}: false, {Kind: "other", URL: CloudflareURL}: false, {}: false,
+	} {
+		if s.Valid() != ok {
+			t.Errorf("%s %.80q: %v", s.Kind, s.URL, !ok)
+		}
+	}
+	if s := (Server{Kind: LibreSpeed, URL: "https://speed.example:8443/backend/"}); s.Host() != "speed.example:8443" || !strings.HasPrefix(s.pull(onePull), "https://speed.example:8443/backend/garbage.php?ckSize=23&r=") || !strings.HasPrefix(s.push(), "https://speed.example:8443/backend/empty.php?r=") {
 		t.Errorf("%s %s %s", s.Host(), s.pull(onePull), s.push())
 	}
-	if s := (Server{Cloudflare, CloudflareURL}); s.pull(onePull) != "https://speed.cloudflare.com/__down?bytes=25000000" || s.small() != "https://speed.cloudflare.com/__down?bytes=0" || s.push() != "https://speed.cloudflare.com/__up" {
+	if s := (Server{Kind: Cloudflare, URL: CloudflareURL}); s.pull(onePull) != "https://speed.cloudflare.com/__down?bytes=25000000" || s.small() != "https://speed.cloudflare.com/__down?bytes=0" || s.push() != "https://speed.cloudflare.com/__up" {
 		t.Errorf("%s %s %s", s.pull(onePull), s.small(), s.push())
 	}
 }
