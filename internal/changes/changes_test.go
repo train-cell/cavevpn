@@ -103,6 +103,37 @@ func (r *rig) away() string {
 	return p.Profiles[len(p.Profiles)-1].ID
 }
 
+// A device that leaves a group behind an exit shows the house again. That is
+// the same loss as moving the whole group, so it needs the same warning.
+func TestMovingADeviceIsShown(t *testing.T) {
+	r := setup(t)
+	away := r.away()
+	p := r.preview(changes.Request{Kind: "group.create", Name: "Travel", ProfileID: away})
+	if len(p.Lines) != 2 || !strings.HasSuffix(p.Lines[0].Path, "/name") || p.Lines[0].Before != nil || *p.Lines[0].After != "Travel" {
+		t.Fatalf("the name of a new group is missing: %+v", p.Lines)
+	}
+	r.run(changes.Request{Kind: "group.create", Name: "Travel", ProfileID: away})
+	groups := r.policy().Groups
+	travel := groups[len(groups)-1].ID
+
+	move := func(to string) changes.Preview {
+		return r.preview(changes.Request{Kind: "device.group", DeviceID: r.dev.ID, GroupID: to})
+	}
+	p = move(travel)
+	if len(p.Lines) != 1 || p.Lines[0].Path != "devices/"+r.dev.ID+"/group" || *p.Lines[0].Before != "home" || *p.Lines[0].After != travel || p.Critical() || !slices.Contains(p.Warnings, "offline-when-exit-is-down") {
+		t.Fatalf("%+v", p)
+	}
+	r.run(changes.Request{Kind: "device.group", DeviceID: r.dev.ID, GroupID: travel})
+	p = move("home")
+	if !p.Critical() || !slices.Contains(p.Warnings, "home-address-becomes-visible") || !slices.Contains(p.Warnings, "open-connections-end") {
+		t.Fatalf("the way back to the house is not marked: %+v", p)
+	}
+	p = r.preview(changes.Request{Kind: "profile.update", ProfileID: away, Name: "Abroad"})
+	if len(p.Lines) != 1 || *p.Lines[0].Before != "Away" || *p.Lines[0].After != "Abroad" || p.NeedsConfirmation {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestProfileChangeFromPreviewToConfirmation(t *testing.T) {
 	r := setup(t)
 	away := r.away()
