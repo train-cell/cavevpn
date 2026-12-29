@@ -299,6 +299,11 @@ func (e *Engine) intend(op string, t target) *failure {
 			return &failure{reason: "STORAGE_FULL"}
 		}
 	}
+	return e.desire(t)
+}
+
+// desire writes down what has to be up after a restart.
+func (e *Engine) desire(t target) *failure {
 	d := journal.Desired{Mode: t.mode(), ProfileID: t.profile.ProfileID, ExitID: t.exit, Strict: t.strict(), Boot: e.o.Boot}
 	if e.jn().Desired() != d {
 		if err := e.jn().SetDesired(d); err != nil {
@@ -862,7 +867,8 @@ func (e *Engine) pause(op string, d time.Duration) func() {
 		}
 		e.settle()
 		e.stopResolver()
-		c.cur, c.last, c.guard, c.want = nil, nil, nil, &was.target
+		t := was.target
+		c.cur, c.last, c.guard, c.want = nil, nil, nil, &t
 		c.pauseEnd, c.pauseWall = e.mono()+d, e.now().Add(d)
 		e.update(func(m *model) {
 			m.f = facts{phase: phasePaused, exitIP: ipNotConfigured}
@@ -885,8 +891,25 @@ func (e *Engine) resume(op string) func() {
 		}
 		e.replaceOp(op)
 		c.was, c.tries, c.pauseEnd = true, 0, 0
+		e.mu.Lock()
+		c.want.resolver = val(e.m.prefs.ResolverID) // it may be another one by now
+		e.mu.Unlock()
+		if c.want.strict() {
+			e.secure(*c.want, true)
+		}
 		e.try()
 	}
+}
+
+// waitWith changes what a pause ends with. It is written down as well: when the
+// computer is started again, the pause is over too.
+func (e *Engine) waitWith(t target) *failure {
+	if f := e.desire(t); f != nil {
+		return f
+	}
+	e.co.want = &t
+	e.update(func(m *model) { m.requestedExit, m.desired = t.exit, t.mode() })
+	return nil
 }
 
 func (e *Engine) startOp(kind string) contracts.Operation {
