@@ -455,12 +455,15 @@ def why(video: dict, probes: dict, since: float, until: float, near: str = "tunn
     inside = [s for s in video["segments"] if s["at"] <= until and s["at"] + s["took"] >= since]
     usual = {k: statistics.median(s[k] for s in video["segments"]) if video["segments"] else 0.0 for k in WORDS}
     extra = {k: round(sum(max(0.0, s[k] - usual[k]) for s in inside), 3) for k in WORDS}
-    gone = {k: round(unanswered(probes[k], since, until), 3) for k in ("near", "far")}
+    # A near end that never answers, such as an exit that ignores pings, says
+    # nothing. Then the tunnel and the line cannot be told apart.
+    silent = not any(ms is not None for _, ms in probes["near"])
+    gone = {"near": None if silent else round(unanswered(probes["near"], since, until), 3), "far": round(unanswered(probes["far"], since, until), 3)}
     numbers = {"seconds_more_than_usual": extra, "probes_unanswered": gone}
-    if gone["near"] >= 0.1:
+    if (gone["near"] or 0) >= 0.1:
         return near, numbers
     if gone["far"] >= 0.1:
-        return "line", numbers
+        return f"line or {near}" if silent else "line", numbers
     if not inside or max(extra.values()) <= 0:
         return "unknown", numbers
     return WORDS[max(extra, key=lambda k: extra[k])], numbers
