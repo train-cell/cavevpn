@@ -1987,35 +1987,36 @@ def the_service_dies_during_a_change(line):
 
 
 def the_system_says_nothing(line):
-    """A pause of a strict profile ends while the bus of the system stands still. Nobody can say then whether the next start would be closed."""
-    connect("strict")
+    """A strict profile was on, its guard is gone, and the bus of the system stands still while the service starts. Nobody can say then whether the next start would be closed."""
     armed = lambda: "armed" in sh(PC, "ls /var/lib/cavevpn/guard").stdout.split()
     closed = lambda: "cavevpn: default" in sh(PC, "nft list table inet cavevpn", ok=False).stdout
+    connect("strict")
     check(armed(), "a strict profile does not close the next start")
-    o = ask("run", "connection.pause", {"minutes": 5})
-    check(o["result"] == "ok" and not closed(), f"the pause ended with {o}, and the guard is still there: {closed()}")
     bus = sh(PC, "systemctl show -p MainPID --value dbus").stdout.strip()
-    time.sleep(6)  # what was known about the system is too old by now
-    sh(PC, f"kill -STOP {bus}")
     try:
+        sh(PC, f"systemctl stop cavevpn-agent; nft flush ruleset; kill -STOP {bus}")
+        line.reset(1)
+        traffic(0.5)
+        check(line.report()["Leaks"] > 0, "nothing got out without a guard, so this proves nothing")
         began = time.monotonic()
-        ask("connection.resume", {})
+        sh(PC, "systemctl start cavevpn-agent")
         until("a closed guard", closed, 60)
         took = time.monotonic() - began
         line.reset(1)
-        traffic(10)
-        r = line.report()
-        said = says()
+        traffic(15)
+        r, said = line.report(), says()
         check(r["Leaks"] == 0 and closed(), f"it says {said}, closed {closed()}, {line.told(r)}")
+        state = sh(PC, f"ps -o state= -p {bus}").stdout.strip()
+        check(state == "T", f"the bus did not stand still, {state}")
     finally:
-        sh(PC, f"kill -CONT {bus}")
+        sh(PC, f"kill -CONT {bus}; systemctl start cavevpn-agent", ok=False)
     until("the connection", lambda: says() == "EXIT_ACTIVE", 120)
     check(armed(), "the next start would not be closed")
     line.reset(1)
     traffic(2)
     line.no_leak()
     disconnect()
-    return f"closed {took:.1f} s after the pause ended with {said}, 0 of {r['Frames']} frames outside while nobody answered, and strict again afterwards"
+    return f"closed {took:.1f} s after the service was started, then {said} and 0 of {r['Frames']} frames outside for 15 s while nobody answered, and strict again afterwards"
 
 
 def the_administrator_sets_a_limit(line):
