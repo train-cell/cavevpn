@@ -1,4 +1,4 @@
-import { expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+import { Cave, PAGES, expect, test, travel } from "../../apps/desktop/e2e/harness";
 
 const button = (cave: Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
 
@@ -64,6 +64,19 @@ test.describe("filters", () => {
     await cave.advance(1000);
     await expect(row).toContainText("Ended");
     await expect(row).not.toContainText("Ends");
+  });
+
+  test("setting the clock back makes no exception longer, here or in the time that is left", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    const row = cave.page.getByRole("row").filter({ hasText: "cdn.example.org" });
+    await expect(row).toContainText("Ends 12:50, in 50:00");
+    await cave.advance(1_200_000);
+    await cave.page.evaluate(() => window.caveDemo!.clock.turn(-3_600_000));
+    await cave.advance(10_000);
+    // The service counts the running time, so 29:50 are left and not an hour more.
+    await expect(row).toContainText("Ends 11:50, in 29:50");
+    await cave.advance(1_790_000);
+    await expect(row).toContainText("Ended");
   });
 
   test("names what was wrong with a domain and asks nobody", async ({ cave }) => {
@@ -458,6 +471,70 @@ test.describe("metrics", () => {
     // The line is broken in the picture as well.
     const paths = await cave.page.locator('[role="img"] path, svg path').evaluateAll((all) => all.map((p) => p.getAttribute("d") ?? "").filter((d) => (d.match(/M/g) ?? []).length > 1).length);
     expect(paths).toBeGreaterThan(0);
+  });
+
+  test("in the night when the clock goes back each time stands once, in the table and at the chart", async ({ cave }) => {
+    // In Athens 04:00 becomes 03:00 at 01:00 UTC, so 03:30 comes twice.
+    await cave.open({ lang: "en", stored: true, start: "2026-10-25T02:10:00Z" }, "metrics");
+    for (const [span, steps] of [["7 days", 10], ["24 hours", 20]] as const) {
+      await cave.page.getByRole("radio", { name: span }).check({ force: true });
+      const show = button(cave, "Show table");
+      if (await show.isVisible()) await show.click();
+      const table = cave.page.getByRole("table", { name: /Values as a table|last \d+ values/ });
+      await expect(table).toContainText("03:10 (UTC+3)");
+      // One browser writes "25 Oct 2026, 03:10" and another one "25 Oct 2026 at 03:10".
+      const times = (await table.getByRole("rowheader").allTextContents()).map((time) => time.replace(" at ", ", "));
+      expect(times.length).toBeGreaterThan(30);
+      expect(new Set(times).size).toBe(times.length);
+      expect(times.filter((time) => time.includes("UTC")).every((time) => time.includes("25 Oct 2026, 03:"))).toBe(true);
+      expect(times).toEqual(expect.arrayContaining(["25 Oct 2026, 02:10", "25 Oct 2026, 03:10 (UTC+3)", "25 Oct 2026, 03:10 (UTC+2)"]));
+
+      await cave.page.locator(".chart svg").focus();
+      const read: string[] = [];
+      for (let i = 0; i < steps; i++) {
+        await cave.page.keyboard.press("ArrowLeft");
+        read.push((await cave.page.locator(".chart__tip strong").textContent())!);
+      }
+      expect(new Set(read).size).toBe(steps);
+      expect(read.some((time) => time.endsWith("(UTC+2)"))).toBe(true);
+    }
+  });
+
+  test("the times on show follow the computer to another zone while the window is open", async ({ browser, browserName, baseURL }) => {
+    const page = await (await browser.newContext({ baseURL: baseURL!, timezoneId: undefined })).newPage();
+    const cave = new Cave(page);
+    await page.clock.install();
+    const go = await travel(page, browserName);
+    await go("Europe/Athens");
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", stored: true }, "metrics");
+    await page.getByRole("radio", { name: "24 hours" }).check({ force: true });
+    await button(cave, "Show table").click();
+    const first = page.getByRole("table", { name: /last \d+ values/ }).getByRole("rowheader").first();
+    const event = page.getByRole("table", { name: "Events" }).getByRole("row").last();
+    const strip = page.locator(".strip__proof");
+    const axis = page.locator('.chart svg text[text-anchor="end"]').last();
+    await expect(first).toHaveText(/^29 Dec 2026(,| at) 11:55$/);
+    await expect(event).toContainText("11:54");
+    await expect(axis).toHaveText("11:55");
+    await expect(strip).toContainText(/ 1[12]:\d\d:/);
+
+    // A person comes back to the window after a journey.
+    await go("Asia/Tokyo");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(first).toHaveText(/^29 Dec 2026(,| at) 18:55$/);
+    await expect(event).toContainText("18:54");
+    await expect(axis).toHaveText("18:55");
+    await expect(strip).toContainText(/ 1[89]:\d\d:/);
+
+    // The window was in front all the time.
+    await go("America/New_York");
+    await page.clock.fastForward(61_000);
+    await expect(first).toHaveText(/^29 Dec 2026(,| at) 04:55$/);
+    await expect(axis).toHaveText("04:55");
+    await expect(strip).toContainText(/ 0[45]:\d\d:/);
+    expect(await cave.sent()).toEqual([]);
+    expect(cave.problems).toEqual([]);
+    await page.context().close();
   });
 
   test("without a connection it says that there is nothing to measure", async ({ cave }) => {
@@ -855,4 +932,23 @@ test.describe("casting to a TV", () => {
       expect(await cave.commands()).toEqual([]);
     }
   });
+});
+
+test("with English names no Greek is left in the English window", async ({ cave }) => {
+  const greek = async (where: string): Promise<void> => {
+    const text = await cave.page.locator("body").innerText();
+    // The language that a person can choose is written in itself.
+    expect((text.match(/.*[\u0370-\u03ff\u1f00-\u1fff].*/g) ?? []).filter((line) => line.trim() !== "Ελληνικά"), where).toEqual([]);
+  };
+  for (const view of ["", ...PAGES]) {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", names: "en", gateway: "active", history: true, moved: true, managed: true }, view);
+    await expect(cave.page.locator("main")).toBeVisible();
+    await expect(cave.page.locator("main .cv-skeleton")).toHaveCount(0);
+    if (!view) await expect(cave.panel).toContainText("Frankfurt 1");
+    await greek(view || "map");
+  }
+  await cave.open({ lang: "en", names: "en" });
+  await cave.main.click();
+  await expect(cave.panel).toContainText("To: Frankfurt 1");
+  await greek("connecting");
 });

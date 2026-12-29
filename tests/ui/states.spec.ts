@@ -1,5 +1,5 @@
 import { STATE_LABELS } from "../../packages/ui/src/i18n/state";
-import { PAGES, STATES, expect, test } from "../../apps/desktop/e2e/harness";
+import { BANNER, PAGES, STATES, expect, test } from "../../apps/desktop/e2e/harness";
 
 const MAIN = {
   OFF: "Σύνδεση",
@@ -32,6 +32,24 @@ test("the main button says what it will do", async ({ cave }) => {
     await expect(cave.main, state).toHaveText(label);
   }
 });
+
+for (const lang of ["el", "en"] as const) {
+  test(`no word of the head and the panel is cut in any state, from the smallest window on (${lang})`, async ({ cave }) => {
+    const scenes = [...STATES, "restart", "tampered", "quiet", "recheck", "permission", "silent", "lost", "pending", "last-known"];
+    for (const query of [...scenes.map((scene) => ({ scene })), { exits: 0 }]) {
+      await cave.open({ ...query, lang });
+      for (const [width, height] of [[880, 600], [960, 640], [1100, 700], [1280, 800]] as const) {
+        await cave.page.setViewportSize({ width, height: height + BANNER });
+        const cut = await cave.page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('[data-testid="panel"] *, [data-testid="status"] *')]
+            .filter((el) => getComputedStyle(el).overflowX !== "visible" && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
+            .map((el) => `${el.className}: ${el.textContent}`),
+        );
+        expect(cut, `${JSON.stringify(query)} at ${width}`).toEqual([]);
+      }
+    }
+  });
+}
 
 const PROTECTED = [/Εξωτερική έξοδος ενεργή/, /Οικιακή IP ορατή/, /Προστατευμένο/, /Σε χρήση τώρα/, /Μέσα από την έξοδο/, /External exit active/, /Protected\b/, /In use now/, /Through the exit/];
 

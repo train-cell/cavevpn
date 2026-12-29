@@ -103,8 +103,10 @@ export function buildSections(input: SectionInput): Section[] {
   const unplaced: Exit[] = [];
   for (const exit of exits) {
     const place = index.countryOf(exit.locationId);
-    if (!place) unplaced.push(exit);
-    else inCountry.set(place.id, [...(inCountry.get(place.id) ?? []), exit]);
+    // The gateway at home stands under "home", with or without a place.
+    if (!place) {
+      if (exit.kind !== "home-gateway") unplaced.push(exit);
+    } else inCountry.set(place.id, [...(inCountry.get(place.id) ?? []), exit]);
   }
   const available: Row[] = [];
   const openAll = exits.length <= OPEN_BY_DEFAULT;

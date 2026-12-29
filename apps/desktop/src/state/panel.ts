@@ -36,6 +36,8 @@ export interface Panel {
   place: { id: string; exits: number; missing: Mismatch[] } | null;
   /** The exit that carries traffic now. Only from a confirmed snapshot. */
   active: Exit | null;
+  /** The exit that the service is on its way to. */
+  target: Exit | null;
   activeProfile: Profile | null;
   operation: Operation | null;
   mismatches: Mismatch[];
@@ -96,6 +98,7 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
     gone: exitId !== null && agent.exits.data !== null && byId(exits, "exitId", exitId) === null,
     place: here && place ? { id: place.id, exits: here.length, missing } : null,
     active: byId(exits, "exitId", carryingExit(agent)),
+    target: byId(exits, "exitId", snapshot?.requestedExitId ?? null),
     activeProfile,
     operation: runningOperation(agent),
     mismatches: profile && chosen ? mismatches(chosen, profile, now) : [],

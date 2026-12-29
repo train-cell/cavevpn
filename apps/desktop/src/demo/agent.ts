@@ -5,6 +5,7 @@ import { ACTIVE_STATES, mismatches } from "../state/connection";
 import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
+import { inEnglish } from "./names";
 import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
@@ -21,6 +22,8 @@ export interface DemoOptions {
   /** History from before, while storing is off. */
   stored: boolean;
   home: string | null;
+  /** The language of the invented names. The one of the window is another matter. */
+  names: "el" | "en";
   recovery: boolean;
   /** What the file picker gives back. */
   file: "good" | "problems" | "duplicate" | "cancel";
@@ -121,7 +124,10 @@ export class DemoAgent implements Bridge {
     const handler = this.handlers[command] as ((payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>>) | undefined;
     if (!handler) throw new AgentError(apiError("NOT_IMPLEMENTED", false));
     if (this.unheard && !READS.has(command)) throw new AgentError(apiError("STALE_REVISION"));
-    return structuredClone(await handler(payload));
+    return this.named(structuredClone(await handler(payload)));
+  }
+  private named<T>(answer: T): T {
+    return this.options.names === "en" ? inEnglish(answer) : answer;
   }
 
   onEvent(listener: (event: AgentEvent) => void): () => void {
@@ -214,7 +220,7 @@ export class DemoAgent implements Bridge {
   }
   emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
     const { streamId, sequence, revision, generation } = this.snapshot;
-    const message = { schemaVersion: 1, streamId, sequence, revision, generation, operationId: null, ...more, event, data: structuredClone(data) } as unknown as AgentEvent;
+    const message = { schemaVersion: 1, streamId, sequence, revision, generation, operationId: null, ...more, event, data: this.named(structuredClone(data)) } as unknown as AgentEvent;
     for (const listener of [...this.events]) listener(message);
   }
   push(change: Partial<Snapshot>): void {
@@ -360,7 +366,7 @@ export class DemoAgent implements Bridge {
   }
 
   private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {
-    this.push({ state: "DISCONNECTING", operation, generation: operation.generation });
+    this.push({ state: "DISCONNECTING", operation, generation: operation.generation, requestedProfileId: null, requestedExitId: null });
     this.play([() => this.push({ ...demoSnapshot(), ...change, operation: this.over(operation), generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
     return { operationId: operation.operationId, operation };
   }

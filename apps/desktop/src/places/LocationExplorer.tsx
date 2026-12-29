@@ -17,7 +17,7 @@ import { buildSections, isUsable, rowTarget, type Row, type Section } from "./se
 
 const T = texts({
   search: ["Αναζήτηση", "Search"],
-  placeholder: ["Χώρα, πόλη ή όνομα εξόδου", "Country, city or exit name"],
+  placeholder: ["Χώρα, πόλη ή έξοδος", "Country, city or exit"],
   clear: ["Καθαρισμός αναζήτησης", "Clear the search"],
   filter: ["Φίλτρο λίστας", "List filter"],
   all: ["Όλες", "All"],
@@ -194,6 +194,13 @@ export function LocationExplorer(): ReactElement {
     [exits.data, lang, tab, opened, homeLocationId, recents, cities],
   );
   const sections = useMemo(() => build(wanted), [build, wanted]);
+  // Down right after a letter means the list that belongs to it, and not the one before.
+  const enterSoon = useRef(false);
+  useEffect(() => {
+    if (!enterSoon.current || wanted !== query) return;
+    enterSoon.current = false;
+    list.current?.enter();
+  }, [wanted, query]);
 
   const preview = (found: readonly Section[]): boolean => {
     const first = found[0]?.rows[0];
@@ -251,7 +258,10 @@ export function LocationExplorer(): ReactElement {
             autoComplete="off"
             spellCheck={false}
             value={query}
-            onChange={(event) => setQuery(app, event.target.value)}
+            onChange={(event) => {
+              enterSoon.current = false;
+              setQuery(app, event.target.value);
+            }}
             onCompositionStart={() => {
               composing.current = true;
             }}
@@ -262,7 +272,8 @@ export function LocationExplorer(): ReactElement {
               // While an input method builds a letter, its keys belong to it.
               if (composing.current || event.nativeEvent.isComposing) return;
               if (event.key === "ArrowDown") {
-                if (list.current?.enter()) event.preventDefault();
+                if (wanted !== query) enterSoon.current = true;
+                if (enterSoon.current || list.current?.enter()) event.preventDefault();
               } else if (event.key === "Enter") {
                 event.preventDefault();
                 // The list may still be one key behind. Enter answers what the field says now.

@@ -14,7 +14,7 @@ const targets = (sections: ReturnType<typeof list>, id: string): string[] => sec
 
 describe("the list of places", () => {
   it("has the groups in their order", () => {
-    expect(list().map((s) => s.id)).toEqual(["recommended", "home", "favorites", "available", "unplaced", "countries"]);
+    expect(list().map((s) => s.id)).toEqual(["recommended", "home", "favorites", "available", "countries"]);
   });
   it("names every country exactly once, with or without an exit", () => {
     const sections = list({ opened: new Map() });
@@ -48,6 +48,13 @@ describe("the list of places", () => {
   });
   it("puts exits without a place in a group of their own", () => {
     expect(targets(list({ exits: [{ ...demoExits()[1]!, locationId: null }] }), "unplaced")).toEqual(["exit-ams"]);
+  });
+  it("shows the gateway at home once, under home, also when it is all there is", () => {
+    const gateway = demoExits().filter((e) => e.kind === "home-gateway");
+    for (const exits of [gateway, demoExits()]) {
+      const rows = list({ exits }).flatMap((s) => s.rows.map((row) => [s.id, rowTarget(row)]));
+      expect(rows.filter(([, id]) => id === gateway[0]!.exitId)).toEqual([["home", gateway[0]!.exitId]]);
+    }
   });
   it("gives an empty list, not an invented exit, when nothing fits", () => {
     expect(list({ tab: "favorites", exits: demoExits().map((e) => ({ ...e, favorite: false })) })).toEqual([]);

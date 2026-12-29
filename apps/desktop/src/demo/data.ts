@@ -43,7 +43,7 @@ export const demoExits = (): Exit[] => [
 export function manyExits(count: number, places: readonly { id: string }[]): Exit[] {
   let seed = 7;
   const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  return Array.from({ length: count }, (_, i) => {
+  const all = Array.from({ length: count }, (_, i) => {
     const place = places[Math.floor(random() * places.length)]!;
     const measured = random() > 0.3;
     return exit(`exit-${String(i).padStart(4, "0")}`, `Server ${String(i + 1).padStart(4, "0")}`, random() > 0.05 ? place.id : null, {
@@ -54,10 +54,12 @@ export function manyExits(count: number, places: readonly { id: string }[]): Exi
       favorite: random() > 0.985,
       providesDns: random() > 0.2,
       families: random() > 0.4 ? ["ipv4", "ipv6"] : ["ipv4"],
-      rank: i === 0 ? 1 : null,
-      rankReason: i === 0 ? "MEASURED" : null,
     });
   });
+  // The service recommends the one that answered fastest.
+  const best = all.filter((e) => e.enabled && e.rttMs !== null).sort((a, b) => a.rttMs! - b.rttMs!)[0];
+  if (best) Object.assign(best, { rank: 1, rankReason: "MEASURED" } satisfies Partial<Exit>);
+  return all;
 }
 
 const profile = (profileId: string, displayName: string, more: Partial<Profile>): Profile => ({
@@ -232,13 +234,15 @@ export const SCENES = {
   LOCAL_FILTERS: () => demoSnapshot({ state: "LOCAL_FILTERS", desired: "LOCAL_FILTERS", activeProfileId: "prof-local", requestedProfileId: "prof-local", filtersActive: both, checks: { ...none, dns: "pass" }, evidence: proof({ ...none, dns: "pass" }) }),
   PAUSED: () => demoSnapshot({ ...running, state: "PAUSED", pausedUntil: at(5 * 60 - 48), filtersActive: [] }),
   RECOVERING: () => demoSnapshot({ state: "RECOVERING", reasonCode: null, checks: { ...none, block: "pass" }, evidence: proof({ ...none, block: "pass" }) }),
-  DISCONNECTING: () => demoSnapshot({ ...running, state: "DISCONNECTING", desired: "OFF", operation: { operationId: "op-demo-2", type: "disconnect", stage: "DISCONNECTING", generation: 1, startedAt: at(-1), result: "pending" } }),
+  DISCONNECTING: () => demoSnapshot({ ...running, state: "DISCONNECTING", desired: "OFF", requestedProfileId: null, requestedExitId: null, operation: { operationId: "op-demo-2", type: "disconnect", stage: "DISCONNECTING", generation: 1, startedAt: at(-1), result: "pending" } }),
   CONNECTING: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", checks: { ...none, block: "pass", tunnel: "pending" }, evidence: proof({ ...none, block: "pass" }), operation: connecting("TUNNELING") }),
   CHECKING: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CHECKING", checks: { ...good, dns: "pending", egressV4: "pending", egressV6: "pending" }, evidence: proof({ ...none, tunnel: "pass", block: "pass" }), operation: connecting("VERIFYING") }),
   HOME_ACTIVE: () => demoSnapshot({ ...running, activeProfileId: "prof-home", requestedProfileId: "prof-home", state: "HOME_ACTIVE", desired: "HOME_GATEWAY", activeExitId: "exit-home", requestedExitId: "exit-home", checks: good, evidence: proof(good) }),
   EXIT_ACTIVE: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good), exitIp: { status: "verified", checkedAt: at(-8) } }),
   DEGRADED: () => demoSnapshot({ ...running, state: "DEGRADED", checks: good, evidence: proof(good), exitIp: { status: "stale", checkedAt: at(-900) }, reasonCode: "VERIFIER_UNREACHABLE" }),
   BLOCKED: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), reasonCode: "NO_SAFE_EXIT" }),
+  // The exit went away under an open connection.
+  lost: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), reasonCode: "TUNNEL_LOST" }),
   ERROR: () => demoSnapshot({ ...running, state: "ERROR", activeExitId: null, checks: { ...none, dns: "fail", block: "unknown" }, evidence: proof({ ...none, dns: "fail" }), reasonCode: "DNS_UNAVAILABLE" }),
   // The first seconds after a restart: the block of the last run is there, and nobody has tried it yet.
   restart: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, requestedProfileId: "prof-movie", requestedExitId: "exit-ams", state: "RECOVERING", operation: { ...connecting("PREFLIGHT")!, startedAt: at(-2) } }),

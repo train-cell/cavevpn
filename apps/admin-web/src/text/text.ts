@@ -1,4 +1,4 @@
-import { fill, type Lang, type Params } from "@cavevpn/ui";
+import { fill, localTimes, useZone, type Lang, type Params } from "@cavevpn/ui";
 import { createContext, useContext, useMemo } from "react";
 
 /** Greek first, then English. A text cannot exist in one language only. */
@@ -20,6 +20,7 @@ export function useText<const C extends Catalog>(catalog: C): Say<C> {
 /** Times and sizes in the reader's language. */
 export function useFormat(): Format {
   const lang = useLang();
+  useZone();
   return useMemo(() => formats(lang), [lang]);
 }
 
@@ -35,16 +36,16 @@ export interface Format {
 
 export function formats(lang: Lang): Format {
   const locale = lang === "el" ? "el-GR" : "en-GB";
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const time = localTimes(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const moment = localTimes(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const away = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "long" });
   const plain = new Intl.NumberFormat(locale);
   const short = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
   const units = ["B", "KB", "MB", "GB", "TB"];
   return {
-    time: (at) => time.format(new Date(at)),
-    moment: (at) => day.format(new Date(at)),
+    time,
+    moment,
     away: (at, now) => {
       const s = Math.round((new Date(at).getTime() - now) / 1000);
       const abs = Math.abs(s);
