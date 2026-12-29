@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +36,17 @@ func must(t testing.TB, errs ...error) {
 			t.Fatalf("step %d: %v", i, err)
 		}
 	}
+}
+
+func wrong(j *Journal, question string) bool { _, ok := j.Wrong(question); return ok }
+
+// full leaves no room for another line, nor for a second file to tidy up with.
+func full(t *testing.T, j *Journal) (free func()) {
+	t.Helper()
+	was := j.max
+	j.max = j.size
+	must(t, os.Mkdir(j.path+".new", 0o700))
+	return func() { t.Helper(); j.max = was; must(t, os.Remove(j.path+".new")) }
 }
 
 func TestStateSurvivesACrashAtEveryStep(t *testing.T) {
@@ -263,14 +273,14 @@ func TestWrongAnswersSurviveACrashAtEveryStep(t *testing.T) {
 		do   func(j *Journal) error
 		want []string
 	}{
-		{func(j *Journal) error { return j.SetWrong("a") }, []string{"a"}},
-		{func(j *Journal) error { return j.SetWrong("b") }, []string{"a", "b"}},
-		{func(j *Journal) error { return j.SetWrong("a") }, []string{"a", "b"}},
+		{func(j *Journal) error { return j.SetWrong("a", "x") }, []string{"a"}},
+		{func(j *Journal) error { return j.SetWrong("b", "y") }, []string{"a", "b"}},
+		{func(j *Journal) error { return j.SetWrong("a", "x") }, []string{"a", "b"}},
 		{func(j *Journal) error { return j.SetDesired(Desired{Mode: "OFF"}) }, []string{"a", "b"}},
-		{func(j *Journal) error { j.SetRight("c"); return nil }, []string{"a", "b"}},
-		{func(j *Journal) error { j.SetRight("a"); return nil }, []string{"b"}},
-		{func(j *Journal) error { return j.SetWrong("a") }, []string{"a", "b"}},
-		{func(j *Journal) error { j.SetRight("b"); j.SetRight("a"); return nil }, nil},
+		{func(j *Journal) error { return j.SetRight("c") }, []string{"a", "b"}},
+		{func(j *Journal) error { return j.SetRight("a") }, []string{"b"}},
+		{func(j *Journal) error { return j.SetWrong("a", "x") }, []string{"a", "b"}},
+		{func(j *Journal) error { return errors.Join(j.SetRight("b"), j.SetRight("a")) }, nil},
 	}
 	for crash := 1; crash <= len(steps); crash++ {
 		path := filepath.Join(t.TempDir(), "j.log")
@@ -280,7 +290,7 @@ func TestWrongAnswersSurviveACrashAtEveryStep(t *testing.T) {
 		}
 		for start := range 3 { // the first one is the process that is still alive
 			for _, q := range []string{"a", "b", "c"} {
-				if want := slices.Contains(steps[crash-1].want, q); j.Wrong(q) != want {
+				if want := slices.Contains(steps[crash-1].want, q); wrong(j, q) != want {
 					t.Errorf("crash after step %d, start %d: %q is wrong: %v", crash, start, q, !want)
 				}
 			}
@@ -292,8 +302,7 @@ func TestWrongAnswersSurviveACrashAtEveryStep(t *testing.T) {
 func TestWrongAnswersOutliveTidyingUp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "j.log")
 	j := open(t, path, Options{})
-	must(t, j.SetWrong("exit"), j.SetWrong("over"))
-	j.SetRight("over")
+	must(t, j.SetWrong("exit", "note"), j.SetWrong("over", ""), j.SetRight("over"))
 	tidied := false
 	for size := j.size; !tidied; size = j.size {
 		must(t, j.End("some note")) // which nobody waits for
@@ -305,8 +314,9 @@ func TestWrongAnswersOutliveTidyingUp(t *testing.T) {
 	if !tidied {
 		t.Fatal("it was never tidied up, so this proves nothing")
 	}
-	if j = open(t, path, Options{}); !j.Wrong("exit") || j.Wrong("over") {
-		t.Errorf("exit %v, over %v", j.Wrong("exit"), j.Wrong("over"))
+	j = open(t, path, Options{})
+	if note, ok := j.Wrong("exit"); !ok || note != "note" || wrong(j, "over") {
+		t.Errorf("exit %v %q, over %v", ok, note, wrong(j, "over"))
 	}
 }
 
@@ -315,29 +325,101 @@ func TestWrongAnswersAreLimited(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "j.log")
 	j := open(t, path, Options{})
 	for i := range maxWrong + 10 {
-		must(t, j.write(line{T: lineWrong, Asked: []string{fmt.Sprint(i)}}, false)) // as SetWrong, without the wait for the disk
+		l := wrongLine([]answer{{question: fmt.Sprint(i)}})
+		j.apply(l)
+		must(t, j.write(l, false)) // as SetWrong, without the wait for the disk
 	}
 	for range 2 {
-		if len(j.wrong) != maxWrong || j.Wrong("9") || !j.Wrong("10") || !j.Wrong(fmt.Sprint(maxWrong+9)) {
+		if len(j.wrong) != maxWrong || wrong(j, "9") || !wrong(j, "10") || !wrong(j, fmt.Sprint(maxWrong+9)) {
 			t.Fatalf("%d are kept, from %s to %s", len(j.wrong), j.wrong[0], j.wrong[len(j.wrong)-1])
 		}
 		j = open(t, path, Options{})
 	}
 }
 
-// Without room on the disk the answer counts for as long as the agent runs, and
-// it says that it could not be kept.
-func TestWrongAnswerWithoutRoom(t *testing.T) {
+// Without room on the disk an answer counts for as long as the agent runs. It is
+// written with the next one that comes, also when that says the same.
+func TestAnswersWithoutRoom(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "j.log")
-	j := open(t, path, Options{MaxBytes: 60})
-	if err := j.SetWrong(strings.Repeat("a", 64)); !errors.Is(err, ErrFull) {
-		t.Fatalf("got %v", err)
+	j := open(t, path, Options{})
+	again := func() *Journal { t.Helper(); return open(t, path, Options{}) }
+	free := full(t, j)
+	if err := j.SetWrong("a", "x"); !errors.Is(err, ErrFull) || !wrong(j, "a") {
+		t.Fatalf("got %v, and it counts: %v", err, wrong(j, "a"))
 	}
-	if !j.Wrong(strings.Repeat("a", 64)) {
-		t.Error("it is forgotten at once")
+	if wrong(again(), "a") {
+		t.Fatal("it was written, so this proves nothing")
 	}
-	j.SetRight(strings.Repeat("a", 64))
-	if j.Wrong(strings.Repeat("a", 64)) {
-		t.Error("the right answer changes nothing")
+	free()
+	must(t, j.SetWrong("a", "x"))
+	if !wrong(again(), "a") {
+		t.Error("the same answer again did not write it")
+	}
+	free = full(t, j)
+	if err := j.SetRight("a"); !errors.Is(err, ErrFull) || wrong(j, "a") {
+		t.Fatalf("got %v, and it still counts: %v", err, wrong(j, "a"))
+	}
+	if !wrong(again(), "a") {
+		t.Fatal("it was written, so this proves nothing")
+	}
+	free()
+	must(t, j.SaveAnswers()) // nobody said anything this time
+	if wrong(again(), "a") {
+		t.Error("a right answer was never written")
+	}
+	size := j.size
+	if must(t, j.SaveAnswers(), j.SetRight("a")); j.size != size {
+		t.Error("it writes when there is nothing to write")
+	}
+}
+
+// A guard that is on record already has to close on a full disk too. Something
+// new must not be made there, because nobody could undo it.
+func TestChangingAgainNeedsNoRoom(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{})
+	r := j.Recorder("op")
+	must(t, r.Intend(res("guard", "none", "open")), r.Observed(res("guard", "", "open")))
+	full(t, j)
+	must(t, r.Intend(res("guard", "open", "closed")), r.(batch).IntendAll([]platform.Resource{res("guard", "open", "closed")}))
+	if got := j.Owned()[0]; got.Resource.Written != "closed" || got.Resource.Previous != "none" {
+		t.Errorf("it knows %+v", got)
+	}
+	for what, err := range map[string]error{
+		"new":         r.Intend(res("link", "", "")),
+		"one of both": r.(batch).IntendAll([]platform.Resource{res("guard", "", "x"), res("link", "", "")}),
+	} {
+		if !errors.Is(err, ErrFull) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if len(j.Owned()) != 1 {
+		t.Errorf("it owns %+v", j.Owned())
+	}
+}
+
+// That nothing is wanted can always be recorded, once nothing is left to undo.
+func TestOffNeedsNoRoom(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{})
+	on, off := Desired{Mode: "DIRECT", Strict: true}, Desired{Mode: "OFF"}
+	must(t, j.SetDesired(on), j.SetWrong("a", "x"), j.Recorder("op").Intend(res("guard", "none", "v")))
+	free := full(t, j)
+	if err := j.SetDesired(off); !errors.Is(err, ErrFull) {
+		t.Fatalf("with a guard to undo: %v", err)
+	}
+	if k := open(t, path, Options{}); k.Desired() != on || len(k.Owned()) != 1 {
+		t.Fatalf("the way back is lost: %+v %+v", k.Desired(), k.Owned())
+	}
+	must(t, j.Recorder("op").Released("guard"), j.SetDesired(off))
+	k := open(t, path, Options{})
+	if k.Desired().Mode != "OFF" || len(k.Owned()) != 0 || !wrong(k, "a") {
+		t.Errorf("after a restart: %+v %+v, the wrong answer is known: %v", k.Desired(), k.Owned(), wrong(k, "a"))
+	}
+	// And it goes on as before.
+	free()
+	must(t, j.SetDesired(on))
+	if k := open(t, path, Options{}); k.Desired() != on {
+		t.Errorf("then %+v", k.Desired())
 	}
 }

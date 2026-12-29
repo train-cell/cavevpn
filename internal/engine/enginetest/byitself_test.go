@@ -1,0 +1,251 @@
+package enginetest
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/platform"
+)
+
+var noWay = &agentapi.Error{Code: "NETWORK_UNAVAILABLE", Params: map[string]any{"reason": "NO_ROUTE_TO_EXIT"}}
+
+// refuse lets steps of the system fail until it is called again.
+func (w *world) refuse(err error, steps ...string) {
+	w.os.hook(func(_ context.Context, step string) error {
+		for _, s := range steps {
+			if s == step {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func alone(login, wifi bool) set {
+	return set{"onLogin": login, "onUntrustedWifi": wifi, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}
+}
+
+// A strict profile connects when somebody signs in, or on an unknown Wi-Fi.
+// Nobody asked for it just now, so nobody would notice that it did not work.
+// Whatever goes wrong, applications have no way out until it works or until the
+// person decides, and what is said is true.
+func TestStrictProfileThatConnectsByItself(t *testing.T) {
+	lock := func(w *world) { w.secrets.mu.Lock(); w.secrets.state = "locked"; w.secrets.mu.Unlock() }
+	for name, c := range map[string]struct {
+		change set
+		wrong  bool // the exit was seen at a wrong address before
+		then   func(w *world, a *app)
+		want   string
+	}{
+		"all is well":                         {want: "EXIT_ACTIVE"},
+		"the address is still wrong":          {wrong: true, want: "BLOCKED EXIT_MISMATCH"},
+		"the address was wrong, now silence":  {wrong: true, then: func(w *world, _ *app) { w.says("", errSilent) }, want: "BLOCKED EXIT_MISMATCH"},
+		"the exit does not answer":            {then: func(w *world, _ *app) { w.os.set(func(o *fakeOS) { o.dead[athens] = true }) }, want: "BLOCKED NO_HANDSHAKE or BLOCKED TUNNEL_LOST"},
+		"there is no way to the exit":         {then: func(w *world, _ *app) { w.refuse(noWay, "Prepare") }, want: "BLOCKED NETWORK_UNAVAILABLE"},
+		"the system refuses":                  {then: func(w *world, _ *app) { w.refuse(errors.New("some text"), "Prepare") }, want: "BLOCKED INTERNAL"},
+		"the keys are locked":                 {then: func(w *world, _ *app) { lock(w) }, want: "BLOCKED SECRET_STORE_LOCKED"},
+		"nobody can be asked for the address": {change: set{"blockWithoutExitIp": true}, then: func(_ *world, a *app) { a.ask("preferences.patch", set{"exitIpVerifierUrl": nil}) }, want: "BLOCKED PROFILE_UNSUPPORTED"},
+		"the guard cannot be set":             {then: func(w *world, _ *app) { w.refuse(errors.New("some text"), "Guard", "Hold") }, want: "ERROR"},
+	} {
+		for how, login := range map[string]bool{"signing in": true, "unknown Wi-Fi": false} {
+			for system, canHold := range map[string]bool{"": true, ", no hold": false} {
+				if !canHold && c.change != nil {
+					continue // such a profile cannot be saved there
+				}
+				t.Run(name+", "+how+system, func(t *testing.T) {
+					t.Parallel()
+					in(t, func(w *world) {
+						if !canHold {
+							w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified"}
+						}
+						p := set{"failureMode": "strict", "autoConnect": alone(login, !login)}
+						for k, v := range c.change {
+							p[k] = v
+						}
+						a, x := w.ready(set{"failureMode": "strict"})
+						a.known(x)
+						if c.wrong {
+							w.says("198.51.100.99", nil)
+							a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+						}
+						a.op(a.ask("connection.disconnect", set{}))
+						a.addProfile("p2", p)
+						if c.then != nil {
+							c.then(w, a)
+						}
+						start := func() {
+							if login {
+								w.reboot()
+								a = w.app(ann)
+								a.watch(true)
+							} else {
+								w.os.move(platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"})
+							}
+							synctest.Wait()
+							time.Sleep(time.Second)
+						}
+						start()
+						if name != "the guard cannot be set" {
+							for range 6000 {
+								if f := w.os.now(); f == "open" {
+									t.Fatalf("applications reach the open network, and it says %s", say(a.snap()))
+								}
+								time.Sleep(100 * time.Millisecond)
+							}
+						}
+						time.Sleep(time.Minute)
+						// "or" stands for one more attempt that is on its way.
+						if s := say(a.snap()); !slices.ContainsFunc(strings.Split(c.want, " or "), func(w string) bool { return s == w || w == "ERROR" && strings.HasPrefix(s, "ERROR ") }) {
+							t.Errorf("it says %s", s)
+						}
+						if c.want == "EXIT_ACTIVE" {
+							return
+						}
+						// The person decides, and that also holds at the next start.
+						a.op(a.ask("connection.disconnect", set{}))
+						a.until("OFF")
+						if time.Sleep(10 * time.Minute); w.os.now() != "open" || a.snap().State != "OFF" {
+							t.Errorf("after disconnecting it says %s, and applications reach %q", say(a.snap()), w.os.now())
+						}
+						if !login {
+							return // for a new agent this is still an unknown network, and the rule speaks again
+						}
+						w.restart()
+						a = w.app(ann)
+						if time.Sleep(time.Minute); w.os.now() != "open" || a.snap().State != "OFF" {
+							t.Errorf("a new agent says %s, and applications reach %q", say(a.snap()), w.os.now())
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// Somebody opens a laptop and signs in, and the network comes later. It
+// connects then, and nothing has got out before.
+func TestSignInBeforeTheNetwork(t *testing.T) {
+	for _, late := range []time.Duration{2 * time.Second, 15 * time.Second, 2 * time.Minute, 2 * time.Hour} {
+		t.Run(late.String(), func(t *testing.T) {
+			t.Parallel()
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict", "autoConnect": alone(true, false)})
+				home := w.os.net
+				w.os.set(func(o *fakeOS) { o.net = platform.NetworkInfo{} })
+				w.refuse(noWay, "Prepare")
+				w.reboot()
+				a = w.app(ann)
+				a.watch(true)
+				synctest.Wait()
+				time.Sleep(late)
+				w.refuse(nil)
+				w.os.move(home)
+				a.within(10*time.Second, "EXIT_ACTIVE")
+				for _, f := range w.os.flows()[1:] {
+					if f == "open" {
+						t.Errorf("applications reached %q", w.os.flows())
+					}
+				}
+			})
+		})
+	}
+}
+
+// Something is missing, and the rule cannot even begin. It begins as soon as
+// that is there, and a start in between changes nothing.
+func TestRuleThatCannotBegin(t *testing.T) {
+	for name, then := range map[string]string{"after a while": "", "after another start": "start", "with another network": "network"} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, x := w.ready(set{"failureMode": "strict"})
+				a.known(x)
+				a.op(a.ask("connection.disconnect", set{}))
+				a.addProfile("p2", set{"failureMode": "strict", "blockWithoutExitIp": true, "autoConnect": alone(true, false)})
+				a.ask("preferences.patch", set{"exitIpVerifierUrl": nil})
+				w.reboot()
+				a = w.app(ann)
+				a.watch(true)
+				a.until("BLOCKED PROFILE_UNSUPPORTED")
+				if then == "start" {
+					w.reboot()
+					a = w.app(ann)
+					a.until("BLOCKED PROFILE_UNSUPPORTED")
+				}
+				n := len(a.events("operation.progress"))
+				time.Sleep(30 * time.Minute)
+				if more := len(a.events("operation.progress")) - n; more > 0 {
+					t.Errorf("%d operations while nothing changed", more)
+				}
+				if w.os.now() != "closed" {
+					t.Errorf("applications reach %q", w.os.now())
+				}
+				a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
+				if then == "network" {
+					w.os.move(platform.NetworkInfo{ID: "net-train", Kind: "wifi"})
+					a.within(2*time.Second, "EXIT_ACTIVE")
+				}
+				a.within(3*time.Minute, "EXIT_ACTIVE")
+			})
+		})
+	}
+}
+
+// A person who presses "connect" sees what happens. When nothing was changed
+// yet, the network stays as it was. The same goes for a profile that is not
+// strict, whoever starts it.
+func TestFailureThatSomebodySees(t *testing.T) {
+	for name, c := range map[string]struct {
+		mode    string
+		pressed bool
+	}{"strict, pressed": {"strict", true}, "manual, by itself": {"manual", false}} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": c.mode, "autoConnect": alone(false, !c.pressed)})
+				w.refuse(noWay, "Prepare")
+				if c.pressed {
+					a.op(a.ask("connection.connect", set{"profileId": "p1"}))
+				} else {
+					w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+				}
+				time.Sleep(3 * time.Minute)
+				if s := a.snap(); s.State != "OFF" || w.os.now() != "open" {
+					t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+				}
+			})
+		})
+	}
+}
+
+// Ten small programs look at the guard of a Mac, and a slow one needs more than
+// a moment for that.
+func TestSlowLookAtTheGuard(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtered()
+		defer w.busy()()
+		w.os.hook(func(ctx context.Context, step string) error {
+			if step == "Verify" {
+				select {
+				case <-ctx.Done():
+				case <-time.After(1500 * time.Millisecond):
+				}
+			}
+			return nil
+		})
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		time.Sleep(8 * time.Second) // the first check, the second look and the guard
+		for range 600 {
+			if s := a.snap(); s.State != "BLOCKED" {
+				t.Fatalf("it says %s, and the block is %s", say(s), s.Checks.Block)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+}

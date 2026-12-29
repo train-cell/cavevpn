@@ -1,12 +1,15 @@
 package nethelper
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +72,48 @@ func (f *full) fails(step string, err error) {
 	defer f.m.mu.Unlock()
 	if delete(f.m.failAt, step); err != nil {
 		f.m.failAt[step] = err
+	}
+}
+
+// works ends all of these failures.
+func (f *full) works() {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	clear(f.m.failAt)
+}
+
+// said is what people hear about the path of the device.
+func (f *full) said() string {
+	f.t.Helper()
+	st, err := f.Status(bg)
+	f.must(err)
+	i := slices.IndexFunc(st.Health, func(h Health) bool { return h.ProfileID == "away" })
+	return st.Health[i].Gate
+}
+
+// window is a panel that somebody left open. It asks only when it hears that
+// there is something new.
+type window struct {
+	f      *full
+	events <-chan Event
+	gate   string
+}
+
+func (f *full) window() *window {
+	events, end := f.Watch()
+	f.t.Cleanup(end)
+	return &window{f, events, f.said()}
+}
+
+func (w *window) shows() string {
+	w.f.t.Helper()
+	for {
+		select {
+		case <-w.events:
+			w.gate = w.f.said()
+		default:
+			return w.gate
+		}
 	}
 }
 
@@ -173,6 +218,8 @@ func TestTheGateGoesFirst(t *testing.T) {
 			f := fullProtection(t)
 			f.says(other4, other6)
 			f.c.advance(addressEvery)
+			events, end := f.Watch()
+			defer end()
 			f.wrongs.Lock() // a disk that does not come to an end
 			done := make(chan bool)
 			go func() {
@@ -189,6 +236,11 @@ func TestTheGateGoesFirst(t *testing.T) {
 			if f.m.path("d1") != shut {
 				t.Error("open for as long as the disk needs")
 			}
+			select {
+			case <-events:
+			case <-time.After(30 * time.Second):
+				t.Error("nobody hears of it for as long as the disk needs")
+			}
 			f.wrongs.Unlock()
 			<-done
 		})
@@ -198,13 +250,6 @@ func TestTheGateGoesFirst(t *testing.T) {
 // The kernel refuses once to close. Nobody may hear that the path is closed
 // before it is, and the next look tries again.
 func TestTheGateIsTriedAgain(t *testing.T) {
-	said := func(f *full) string {
-		t.Helper()
-		st, err := f.Status(bg)
-		f.must(err)
-		i := slices.IndexFunc(st.Health, func(h Health) bool { return h.ProfileID == "away" })
-		return st.Health[i].Gate
-	}
 	for _, how := range []string{"button", "check", "check while a change waits"} {
 		t.Run(how, func(t *testing.T) {
 			f := rightFirst(t)
@@ -228,8 +273,8 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 			} else if next := f.later(); next > time.Second {
 				t.Errorf("the next look is only after %v", next)
 			}
-			if f.m.path("d1") != open || said(f) != "unknown" {
-				t.Fatalf("path %s, said is %q", f.m.path("d1"), said(f))
+			if f.m.path("d1") != open || f.said() != "unknown" {
+				t.Fatalf("path %s, said is %q", f.m.path("d1"), f.said())
 			}
 			f.fails("gate", nil)
 			if f.healthy {
@@ -238,8 +283,8 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 				f.must(f.Repair(bg)) // what the background does then
 			}
 			f.want(shut, "fail")
-			if said(f) != "closed" {
-				t.Errorf("closed, and said is %q", said(f))
+			if f.said() != "closed" {
+				t.Errorf("closed, and said is %q", f.said())
 			}
 		})
 	}
@@ -258,8 +303,8 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 		f.fails("gate", nil)
 		f.later()
 		f.want(shut, "fail")
-		if said(f) != "closed" {
-			t.Errorf("closed, and said is %q for good", said(f))
+		if f.said() != "closed" {
+			t.Errorf("closed, and said is %q for good", f.said())
 		}
 	})
 	t.Run("a change that cannot close", func(t *testing.T) {
@@ -271,7 +316,7 @@ func TestTheGateIsTriedAgain(t *testing.T) {
 		if _, err := f.Apply(bg, ApplyArgs{ChangeID: "c9", Policy: p, ConfirmWithin: time.Minute}); err == nil {
 			t.Fatal("applied without closing first")
 		}
-		if f.m.path("d1") == open && said(f) == "closed" {
+		if f.m.path("d1") == open && f.said() == "closed" {
 			t.Error("called closed while the device has a way out")
 		}
 	})
@@ -413,10 +458,86 @@ func TestTheWrongAddressStaysOnShow(t *testing.T) {
 	f.want(open, "pass")
 }
 
+// The gate can move later than the proof, or not at all. Whoever has a window
+// open hears of it in every case.
+func TestWindowsHearWhereTheGateIs(t *testing.T) {
+	hears := func(f *full, w *window, want string) {
+		t.Helper()
+		if got := w.shows(); got != want || f.said() != want {
+			t.Fatalf("a window shows %q, it is %q and should be %q", got, f.said(), want)
+		}
+	}
+	for _, closing := range []bool{true, false} {
+		begin := func(t *testing.T) (f *full, w *window, before, after string) {
+			f = rightFirst(t) // one profile, because news about another would hide what is missing
+			if closing {
+				w = f.window()
+				f.says(other4, right6["ex-1"])
+				return f, w, "open", "closed"
+			}
+			f.says(other4, right6["ex-1"])
+			f.later()
+			w = f.window()
+			f.says(right4["ex-1"], right6["ex-1"])
+			return f, w, "closed", "open"
+		}
+		name := map[bool]string{true: "closing", false: "opening"}[closing]
+		t.Run(name+" while somebody adds a device", func(t *testing.T) {
+			f, w, before, after := begin(t)
+			f.change.Lock()
+			f.later()
+			hears(f, w, before)
+			f.change.Unlock()
+			f.checkAll(bg)
+			hears(f, w, after)
+		})
+		t.Run(name+", and the kernel refuses while a change waits", func(t *testing.T) {
+			f, w, before, after := begin(t)
+			p := f.view().Policy.Clone()
+			p.Revision++
+			_, err := f.Apply(bg, ApplyArgs{ChangeID: "wait", Policy: p, ConfirmWithin: 10 * time.Minute})
+			f.must(err)
+			f.change.Lock()
+			f.later() // the proof is there, and the gate has to wait
+			hears(f, w, before)
+			f.change.Unlock()
+			f.fails("gate", errBoom)
+			f.checkAll(bg)
+			hears(f, w, "unknown")
+			f.works()
+			f.checkAll(bg)
+			hears(f, w, after)
+		})
+		t.Run(name+" with the button, and the kernel refuses", func(t *testing.T) {
+			f, w, _, after := begin(t)
+			f.fails("gate", errBoom)
+			if _, err := f.CheckAddress(bg, "away"); err == nil {
+				t.Fatal("it moved")
+			}
+			hears(f, w, "unknown")
+			f.works()
+			f.checkAll(bg)
+			hears(f, w, after)
+		})
+	}
+	t.Run("the machine cannot be built", func(t *testing.T) {
+		f := rightFirst(t)
+		w := f.window()
+		f.fails("rules", errBoom)
+		if f.Repair(bg) == nil {
+			t.Fatal("it was built")
+		}
+		hears(f, w, f.said())
+		f.works()
+		f.must(f.Repair(bg))
+		hears(f, w, "open")
+	})
+}
+
 // The file is damaged. A gateway without an exit does not care, and on one
 // with exits nobody knows which of them were wrong.
 func TestADamagedListOfWrongAddresses(t *testing.T) {
-	damage := []string{"", "{}", "[{", "[{}]", `[{"exitId":"ex-1","publicKey":"x","want4":"nonsense"}]`}
+	damage := []string{"", "null", "{}", "[{", "[{}]", `[{"exitId":"ex-1","publicKey":"x","want4":"nonsense"}]`, `{"exits":[],"sum":""}`}
 	for _, b := range damage {
 		t.Run(b, func(t *testing.T) {
 			f := rightFirst(t)
@@ -448,7 +569,7 @@ func TestADamagedListOfWrongAddresses(t *testing.T) {
 	r := fresh(t)
 	r.Stop()
 	r.must(r.RemoveExit("ex-1"))
-	for _, b := range append(damage, "null", "[]") {
+	for _, b := range append(damage, "[]") {
 		r.must(os.WriteFile(filepath.Join(r.dir, fileWrong), []byte(b), 0o600))
 		m := newMachine()
 		boot(t, r.dir, m, r.c).Stop()
@@ -456,6 +577,93 @@ func TestADamagedListOfWrongAddresses(t *testing.T) {
 			t.Errorf("%q: a gateway without any exit has path %s", b, m.path("d1"))
 		}
 	}
+}
+
+// Damage can leave a file that is still easy to read. An entry must not vanish
+// for it, so whatever changes, the list is the same or counts as damaged.
+func TestDamageThatStaysReadable(t *testing.T) {
+	f := rightFirst(t)
+	f.says(other4, right6["ex-1"])
+	f.later()
+	f.want(shut, "fail")
+	path := filepath.Join(f.dir, fileWrong)
+	whole, err := os.ReadFile(path)
+	f.must(err)
+	want, plain, err := unpackWrong(whole)
+	if err != nil || plain || len(want) != 1 || !want[0].Wrong4 {
+		t.Fatalf("%s: %+v, plain %v, %v", whole, want, plain, err)
+	}
+	for i := range whole {
+		for _, c := range []byte{whole[i] ^ 1, whole[i] ^ 2, whole[i] ^ 0x20, '0', 'A', ' ', '"', '['} {
+			b := slices.Clone(whole)
+			b[i] = c
+			if got, _, err := unpackWrong(b); err == nil && !reflect.DeepEqual(got, want) {
+				t.Fatalf("%q at %d is accepted as %+v", c, i, got)
+			}
+		}
+	}
+	i := bytes.Index(whole, []byte(`"publicKey":"`)) + len(`"publicKey":"`)
+	b := slices.Clone(whole)
+	if b[i]++; !json.Valid(b) {
+		t.Fatalf("%s", b)
+	}
+	f.must(os.WriteFile(path, b, 0o600))
+	f.silent()
+	f.restart()
+	f.want(shut, "fail")
+	if st, err := f.Status(bg); err != nil || len(st.SetAside) != 1 {
+		t.Errorf("set aside: %v, %v", st.SetAside, err)
+	}
+}
+
+// What looks unusual and is no damage: a list from before there was a sum, and
+// an exit that was removed, also when the power was cut in the middle.
+func TestAListThatIsNotDamaged(t *testing.T) {
+	quiet := func(f *full) {
+		t.Helper()
+		if st, err := f.Status(bg); err != nil || len(st.SetAside) != 0 {
+			t.Errorf("set aside: %v, %v", st.SetAside, err)
+		}
+	}
+	t.Run("without a sum", func(t *testing.T) {
+		f := rightFirst(t)
+		f.says(other4, right6["ex-1"])
+		f.later()
+		path := filepath.Join(f.dir, fileWrong)
+		whole, err := os.ReadFile(path)
+		f.must(err)
+		var file wrongList
+		f.must(json.Unmarshal(whole, &file))
+		f.must(os.WriteFile(path, file.Exits, 0o600))
+		f.silent()
+		f.restart()
+		f.want(shut, "fail")
+		quiet(f)
+		if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, whole) {
+			t.Errorf("the list has no sum after the start: %s, %v", now, err)
+		}
+		f.use("ex-2")
+		f.want(open, "unknown") // nobody said anything about this one
+	})
+	t.Run("an exit was removed", func(t *testing.T) {
+		f := rightFirst(t)
+		f.says(other4, right6["ex-1"])
+		f.later()
+		path := filepath.Join(f.dir, fileWrong)
+		before, err := os.ReadFile(path)
+		f.must(err)
+		f.silent()
+		f.use("ex-2")
+		f.must(f.RemoveExit("ex-1"))
+		for _, cut := range []bool{false, true} {
+			if cut { // the exit is gone, and its entry is still there
+				f.must(os.WriteFile(path, before, 0o600))
+			}
+			f.restart()
+			f.want(open, "unknown")
+			quiet(f)
+		}
+	})
 }
 
 // Everything the owner and the machine can do, in many orders. The model knows
@@ -568,6 +776,134 @@ func TestEveryOrderOfEvents(t *testing.T) {
 				f.c.advance([]time.Duration{0, time.Second, addressStale, 26 * time.Hour}[r.IntN(4)])
 				f.checkAll(bg)
 				check("after a silent look")
+			}
+		}
+	}
+}
+
+// The same while steps of the machine and the disk fail now and then. In no
+// moment may people hear "closed" while the device gets out. And when nothing
+// fails any more, two looks bring the path to where the last real answers say,
+// every open window shows it, and a restart finds it there.
+func TestEveryOrderOfFailures(t *testing.T) {
+	other := map[string]string{"ex-1": "ex-2", "ex-2": "ex-1"}
+	for number := range uint64(2) {
+		r := rand.New(rand.NewPCG(number, 7))
+		f := fullProtection(t)
+		f.silent()
+		f.later()
+		disk, w, k := f.files, f.window(), 0
+		wrong := map[string]*[2]bool{"ex-1": {}, "ex-2": {}}
+		var steps []string
+		wants := func(when, path, said string) {
+			t.Helper()
+			t.Fatalf("seed %d, %s: path %s, people hear %s, a window shows %s, it should be %s and %s, after\n%s", number, when, f.m.path("d1"), f.said(), w.shows(), path, said, strings.Join(steps[max(0, len(steps)-12):], "\n"))
+		}
+		honest := func(when string) {
+			t.Helper()
+			if f.said() == "closed" && f.m.path("d1") == open {
+				wants(when, shut, "closed")
+			}
+		}
+		inUse := func() string { p := f.view().Policy; return p.ProfileByID("away").ExitID }
+		settled := func(when string) {
+			t.Helper()
+			path, said := open, "open"
+			if x := wrong[inUse()]; x[0] || x[1] {
+				path, said = shut, "closed"
+			}
+			if f.m.path("d1") != path || f.said() != said || w.shows() != said {
+				wants(when, path, said)
+			}
+		}
+		restart := func() {
+			f.restart()
+			w = f.window()
+		}
+		for range 50 {
+			step := []string{"answer", "answer", "answer", "button", "button", "restart", "move", "move and back", "move and nobody confirms",
+				"build again", "fail", "fail", "full disk", "works again"}[r.IntN(14)]
+			f.silent()
+			switch step {
+			case "answer", "button":
+				x := inUse()
+				var a [2]netip.Addr
+				for i, both := range [][2]netip.Addr{{right4[x], other4}, {right6[x], other6}} {
+					if n := r.IntN(3); n < 2 {
+						a[i] = both[n]
+					}
+				}
+				asked := false // a broken machine asks nobody
+				f.says(a[0], a[1])
+				f.m.mu.Lock()
+				say := f.m.outside
+				f.m.outside = func() (ExitIP, error) { asked = true; return say() }
+				f.m.mu.Unlock()
+				if step == "answer" {
+					f.later()
+				} else {
+					_, _ = f.CheckAddress(bg, "away")
+				}
+				for i, other := range []netip.Addr{other4, other6} {
+					if asked && a[i].IsValid() {
+						wrong[x][i] = a[i] == other
+					}
+				}
+				step += fmt.Sprint(" ", x, " ", a, ", asked ", asked)
+			case "restart":
+				f.files = disk
+				f.checkAll(bg) // the disk works again, and one look has passed
+				restart()
+			case "build again":
+				_ = f.Repair(bg)
+			case "fail":
+				at := []string{"gate", "gate", "rules", "paths", "resolvers", "sync", "tidy"}[r.IntN(7)]
+				f.fails(at, errBoom)
+				step += " " + at
+			case "full disk":
+				f.files.dir = filepath.Join(f.dir, "gone")
+			case "works again":
+				f.files = disk
+				f.works()
+			default:
+				k++
+				p, id := f.view().Policy.Clone(), fmt.Sprint("m", k)
+				p.Revision++
+				away := p.ProfileByID("away")
+				away.ExitID = other[away.ExitID]
+				_, err := f.Apply(bg, ApplyArgs{ChangeID: id, Policy: p, ConfirmWithin: time.Minute})
+				honest("while a change waits")
+				switch {
+				case err != nil:
+				case step == "move":
+					_, err = f.Confirm(bg, id)
+				case step == "move and back":
+					_, err = f.Rollback(bg, id)
+				default:
+					f.c.advance(time.Minute)
+				}
+				step += fmt.Sprint(" ", err)
+			}
+			steps = append(steps, fmt.Sprintf("%s: %s, %s", step, f.m.path("d1"), f.said()))
+			honest("right after")
+			if r.IntN(3) > 0 {
+				continue
+			}
+			f.files = disk
+			f.works()
+			f.silent()
+			for range 2 {
+				if !f.healthy {
+					f.must(f.Repair(bg)) // what the background does then
+				}
+				f.checkAll(bg)
+				f.c.advance(time.Second)
+			}
+			settled("nothing fails any more")
+			if r.IntN(3) == 0 {
+				restart()
+				steps = append(steps, "restart")
+				settled("after a restart")
 			}
 		}
 	}

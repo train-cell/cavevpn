@@ -107,6 +107,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 - With strict protection, a connection that was closed because of a wrong exit address stays closed until the right address is seen. Before, it was opened again when the address service stopped answering, after a restart, or when only the other address family was right.
+- A profile with strict protection that connects by itself closes everything before it tries, and stays closed with the reason when it cannot connect. It goes on as soon as the network is there. Before, it could end with an open network and nobody to see it, for example when the Wi-Fi came some minutes after signing in.
+- A wrong exit address can be seen and accepted also after a restart, and while the address service is off or silent. Before, the app offered a way out that was refused.
+- With a full disk, a strict connection is still closed when the exit has a wrong address, and the next start no longer closes the network again after you disconnected. If that cannot be recorded, disconnecting says so.
+- An answer about the exit address that found no room on the disk is written as soon as there is some.
+- macOS: a rule of your own that keeps the firewall from looking at traffic inside the computer is named before connecting, not when the guard is refused.
+- macOS and Windows: when only the note about the loaded rules cannot be written, the guard no longer counts as missing. A slow Mac gets three seconds to show that it is in place, not a quarter of one.
+- A DNS server that cannot read a question and does not repeat it in its answer no longer counts as silent.
 - "Blocked" is shown only while applications are really held back. With manual protection it was also shown while they used the tunnel. Now it says that the protection is limited, and why.
 - With strict protection, applications are held back from the moment the connection is lost, also when the next attempt cannot begin, for example because the keys are locked.
 - A question about the exit's address that was interrupted, or got no answer after a change of the network, is asked again soon. It could take 5 minutes, or 30 with the movie profile.
@@ -131,9 +138,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Gateway: which address websites see is now remembered for each exit. After full protection moved to another exit, the new one counted as right because the old one was, for up to five minutes. Now it is asked about at once, and a wrong address of the old exit no longer closes the new one.
 - Gateway: a wrong address stays wrong until the right one is seen, also after a restart of the gateway, and also when only the other address family answers. Before, a restart opened the path if the checking service was silent just then.
 - Gateway: a path that has to close closes as soon as the wrong address is known. It no longer waits for the question about the next exit or for a slow disk, a broken profile no longer stops the questions about another one, and a full disk only delays the list that a restart reads.
+- Gateway: an open panel hears at once when a path closes or opens later than the proof for it, for example because a device was being added. It could show the old state for up to 15 seconds.
 - Gateway: a path is called closed only when the kernel has closed it. When the kernel refuses, the panel says that it is unknown and the gateway tries again.
 - Gateway: the panel shows the wrong address of an exit for as long as it counts, also when only the other address family answers.
-- Gateway: a damaged list of wrong addresses does not stop the network part. It is kept under another name, every exit counts as wrong until its address is seen right, and `cavectl doctor` says so.
+- Gateway: a damaged list of wrong addresses does not stop the network part. It is kept under another name, every exit counts as wrong until its address is seen right, and `cavectl doctor` says so. A checksum also notices damage that leaves the list readable.
 - Gateway: the package needs Unbound 1.16 or newer. Ubuntu 24.04 and Debian 13 have it.
 - Gateway: full protection closes also when a check finds something missing in the moment in which something else is being changed. Before, the path could stay open until the next check found something new.
 - Gateway: a DNS provider whose answers have false signatures closes the path of full protection. It was treated like one that does not answer. No false name was ever accepted.
