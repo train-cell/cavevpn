@@ -305,15 +305,29 @@ Cave VPN talks to these if they are installed. They keep their own licences: Wir
 | [zmij](https://crates.io/crates/zmij/1.0.23) | 1.0.23 | MIT |  |
 | [zvariant](https://crates.io/crates/zvariant/5.15.1) | 5.15.1 | MIT |  |
 | [zvariant_utils](https://crates.io/crates/zvariant_utils/4.2.0) | 4.2.0 | MIT |  |
+| [github.com/Microsoft/go-winio](https://pkg.go.dev/github.com/Microsoft/go-winio@v0.6.4) | v0.6.4 | MIT |  |
 | [github.com/dustin/go-humanize](https://pkg.go.dev/github.com/dustin/go-humanize@v1.1.0) | v1.1.0 | MIT |  |
+| [github.com/godbus/dbus/v5](https://pkg.go.dev/github.com/godbus/dbus/v5@v5.2.4) | v5.2.4 | BSD-2-Clause |  |
+| [github.com/google/nftables](https://pkg.go.dev/github.com/google/nftables@v0.3.0) | v0.3.0 | Apache-2.0 |  |
 | [github.com/google/uuid](https://pkg.go.dev/github.com/google/uuid@v1.6.0) | v1.6.0 | BSD-3-Clause |  |
 | [github.com/mattn/go-isatty](https://pkg.go.dev/github.com/mattn/go-isatty@v0.0.24) | v0.0.24 | MIT |  |
+| [github.com/mdlayher/genetlink](https://pkg.go.dev/github.com/mdlayher/genetlink@v1.3.2) | v1.3.2 | MIT |  |
+| [github.com/mdlayher/netlink](https://pkg.go.dev/github.com/mdlayher/netlink@v1.7.3-0.20250113171957-fbb4dce95f42) | v1.7.3-0.20250113171957-fbb4dce95f42 | MIT |  |
+| [github.com/mdlayher/socket](https://pkg.go.dev/github.com/mdlayher/socket@v0.5.1) | v0.5.1 | MIT |  |
 | [github.com/ncruces/go-strftime](https://pkg.go.dev/github.com/ncruces/go-strftime@v1.1.0) | v1.1.0 | MIT |  |
 | [github.com/remyoudompheng/bigfft](https://pkg.go.dev/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec) | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |  |
+| [github.com/tailscale/wf](https://pkg.go.dev/github.com/tailscale/wf@v0.0.0-20261217075928-a7e78b7e3968) | v0.0.0-20261217075928-a7e78b7e3968 | BSD-3-Clause |  |
+| [github.com/vishvananda/netlink](https://pkg.go.dev/github.com/vishvananda/netlink@v1.3.1) | v1.3.1 | Apache-2.0 |  |
+| [github.com/vishvananda/netns](https://pkg.go.dev/github.com/vishvananda/netns@v0.0.5) | v0.0.5 | Apache-2.0 |  |
+| [go4.org/netipx](https://pkg.go.dev/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb) | v0.0.0-20260823151212-3075585bcbeb | BSD-3-Clause |  |
 | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto@v0.62.0) | v0.62.0 | BSD-3-Clause |  |
 | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.65.0) | v0.65.0 | BSD-3-Clause |  |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.25.0) | v0.25.0 | BSD-3-Clause |  |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys@v0.51.0) | v0.51.0 | BSD-3-Clause |  |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.45.0) | v0.45.0 | BSD-3-Clause |  |
+| [golang.zx2c4.com/wireguard](https://pkg.go.dev/golang.zx2c4.com/wireguard@v0.0.0-20261024220952-b3bc704ef0ee) | v0.0.0-20261024220952-b3bc704ef0ee | MIT |  |
+| [golang.zx2c4.com/wireguard/wgctrl](https://pkg.go.dev/golang.zx2c4.com/wireguard/wgctrl@v0.0.0-20241231184526-a9ab2273dd10) | v0.0.0-20241231184526-a9ab2273dd10 | MIT |  |
+| [golang.zx2c4.com/wireguard/windows](https://pkg.go.dev/golang.zx2c4.com/wireguard/windows@v1.1.1) | v1.1.1 | MIT |  |
 | [modernc.org/libc](https://pkg.go.dev/modernc.org/libc@v1.80.1) | v1.80.1 | BSD-3-Clause |  |
 | [modernc.org/mathutil](https://pkg.go.dev/modernc.org/mathutil@v1.7.1) | v1.7.1 | BSD-3-Clause |  |
 | [modernc.org/memory](https://pkg.go.dev/modernc.org/memory@v1.12.1) | v1.12.1 | BSD-3-Clause |  |
@@ -368,10 +382,12 @@ From packages that bring the standard text of Apache-2.0 with a name filled in.
 - windows-sys 0.61.2: Copyright (c) Microsoft Corporation.
 - windows-threading 0.2.1: Copyright (c) Microsoft Corporation.
 - windows-version 0.1.7: Copyright (c) Microsoft Corporation.
+- github.com/vishvananda/netlink v1.3.1: Copyright 2014 Vishvananda Ishaya.; Copyright 2014 Docker, Inc.
+- github.com/vishvananda/netns v0.0.5: Copyright 2014 Vishvananda Ishaya.; Copyright 2014 Docker, Inc.
 
 ## Licence texts
 
-### adler32furious 0.1.2, anyhow 1.0.105, arc-swap 1.9.5, async-broadcast 0.7.2, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.21.7, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, bitflags 2.13.2, blocking 1.7.0, bytemuck 1.25.2, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, cookie 0.18.4, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, crc32fast 1.5.6, crossbeam-channel 0.5.17, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, ctor 1.0.15, deranged 0.5.9, dirs 6.0.0, dirs 7.0.0, dirs-sys 0.5.0, dispatch2 0.3.1, dpi 0.1.2, dtoa 1.0.11, dunce 1.0.5, dyn-clone 1.0.20, embed_plist 1.2.2, equivalent 1.0.3, erased-serde 0.4.12, errno 0.3.15, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fdeflate 0.3.7, field-offset 0.3.8, flate2 1.2.0, fnv 1.0.7, foreign-types 0.5.0, foreign-types-shared 0.3.1, form_urlencoded 1.2.3, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-lite 2.7.0, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.3.4, getrandom 0.4.4, glob 0.3.4, hashbrown 0.17.2, heck 0.5.0, hex 0.4.3, html5ever 0.40.1, http 1.6.0, idna 1.1.0, idna_adapter 1.2.2, image 0.25.10, indexmap 2.15.0, itoa 1.0.19, json-patch 5.0.0, jsonptr 0.8.2, keyboard-types 0.8.3, libappindicator 0.10.0, libappindicator-sys 0.10.0, libc 0.2.192, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, miniz_oxide 0.8.9, miniz_oxide 0.9.1, moxcms 0.8.2, muda 0.22.3, num-conv 0.2.2, num-traits 0.2.19, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-exception-helper 0.1.1, objc2-io-surface 0.3.2, objc2-quartz-core 0.3.2, objc2-uniform-type-identifiers 0.3.2, objc2-user-notifications 0.3.2, objc2-web-kit 0.3.2, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, pin-project-lite 0.2.19, piper 0.2.5, png 0.18.1, polling 3.12.0, powerfmt 0.2.1, proc-macro2 1.0.113, pxfm 0.2.5, quote 1.0.47, raw-window-handle 0.6.2, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustc-hash 2.1.5, rustix 1.1.7, scopeguard 1.2.0, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_json 1.0.157, serde_spanned 1.1.3, serde_with 3.25.0, serialize-to-javascript 0.1.2, servo_arc 0.5.0, signal-hook-registry 1.4.9, siphasher 1.0.6, sirocco 0.4.3, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, swift-rs 1.0.9, syn 3.0.12, sys-locale 0.3.2, tao 0.38.0, tauri 2.13.1, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, tendril 0.5.1, thiserror 2.0.27, time 0.3.55, time-core 0.1.9, toml 1.2.3+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0, tray-icon 0.27.0, typeid 1.0.3, unicode-ident 1.0.27, unicode-segmentation 1.14.0, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.30.0, web-time 1.1.0, web_atoms 0.3.0, window-vibrancy 0.8.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7, wry 0.58.2, zeroize 1.9.2
+### adler32furious 0.1.2, anyhow 1.0.105, arc-swap 1.9.5, async-broadcast 0.7.2, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.21.7, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, bitflags 2.13.2, blocking 1.7.0, bytemuck 1.25.2, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, cookie 0.18.4, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, crc32fast 1.5.6, crossbeam-channel 0.5.17, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, ctor 1.0.15, deranged 0.5.9, dirs 6.0.0, dirs 7.0.0, dirs-sys 0.5.0, dispatch2 0.3.1, dpi 0.1.2, dtoa 1.0.11, dunce 1.0.5, dyn-clone 1.0.20, embed_plist 1.2.2, equivalent 1.0.3, erased-serde 0.4.12, errno 0.3.15, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fdeflate 0.3.7, field-offset 0.3.8, flate2 1.2.0, fnv 1.0.7, foreign-types 0.5.0, foreign-types-shared 0.3.1, form_urlencoded 1.2.3, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-lite 2.7.0, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.3.4, getrandom 0.4.4, glob 0.3.4, hashbrown 0.17.2, heck 0.5.0, hex 0.4.3, html5ever 0.40.1, http 1.6.0, idna 1.1.0, idna_adapter 1.2.2, image 0.25.10, indexmap 2.15.0, itoa 1.0.19, json-patch 5.0.0, jsonptr 0.8.2, keyboard-types 0.8.3, libappindicator 0.10.0, libappindicator-sys 0.10.0, libc 0.2.192, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, miniz_oxide 0.8.9, miniz_oxide 0.9.1, moxcms 0.8.2, muda 0.22.3, num-conv 0.2.2, num-traits 0.2.19, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-exception-helper 0.1.1, objc2-io-surface 0.3.2, objc2-quartz-core 0.3.2, objc2-uniform-type-identifiers 0.3.2, objc2-user-notifications 0.3.2, objc2-web-kit 0.3.2, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, pin-project-lite 0.2.19, piper 0.2.5, png 0.18.1, polling 3.12.0, powerfmt 0.2.1, proc-macro2 1.0.113, pxfm 0.2.5, quote 1.0.47, raw-window-handle 0.6.2, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustc-hash 2.1.5, rustix 1.1.7, scopeguard 1.2.0, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_json 1.0.157, serde_spanned 1.1.3, serde_with 3.25.0, serialize-to-javascript 0.1.2, servo_arc 0.5.0, signal-hook-registry 1.4.9, siphasher 1.0.6, sirocco 0.4.3, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, swift-rs 1.0.9, syn 3.0.12, sys-locale 0.3.2, tao 0.38.0, tauri 2.13.1, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, tendril 0.5.1, thiserror 2.0.27, time 0.3.55, time-core 0.1.9, toml 1.2.3+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0, tray-icon 0.27.0, typeid 1.0.3, unicode-ident 1.0.27, unicode-segmentation 1.14.0, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.30.0, web-time 1.1.0, web_atoms 0.3.0, window-vibrancy 0.8.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7, wry 0.58.2, zeroize 1.9.2, github.com/google/nftables v0.3.0, github.com/vishvananda/netlink v1.3.1, github.com/vishvananda/netns v0.0.5
 
 ```text
               Apache License
@@ -672,7 +688,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### golang.org/x/crypto v0.62.0, golang.org/x/net v0.65.0, golang.org/x/sys v0.51.0, golang.org/x/text v0.45.0, Go standard library
+### golang.org/x/crypto v0.62.0, golang.org/x/net v0.65.0, golang.org/x/sync v0.25.0, golang.org/x/sys v0.51.0, golang.org/x/text v0.45.0, Go standard library
 
 ```text
 Copyright 2009 The Go Authors.
@@ -704,33 +720,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### aho-corasick 1.1.5, byteorder-lite 0.1.0, memchr 2.8.4, walkdir 2.5.1
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Andrew Gallant
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-### golang.org/x/crypto v0.62.0, golang.org/x/net v0.65.0, golang.org/x/sys v0.51.0, golang.org/x/text v0.45.0
+### golang.org/x/crypto v0.62.0, golang.org/x/net v0.65.0, golang.org/x/sync v0.25.0, golang.org/x/sys v0.51.0, golang.org/x/text v0.45.0
 
 ```text
 Additional IP Rights Grant (Patents)
@@ -755,6 +745,32 @@ implementation of Go constitutes direct or contributory patent
 infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
+```
+
+### aho-corasick 1.1.5, byteorder-lite 0.1.0, memchr 2.8.4, walkdir 2.5.1
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ### block2 0.6.2, objc2 0.6.5, objc2-encode 4.1.0
@@ -1514,6 +1530,20 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+```
+
+### github.com/mdlayher/genetlink v1.3.2, github.com/mdlayher/netlink v1.7.3-0.20250113171957-fbb4dce95f42
+
+```text
+# MIT License
+
+Copyright (C) 2016-2022 Matt Layher
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### is-docker 0.2.0, is-wsl 0.4.0
@@ -3359,6 +3389,36 @@ SOFTWARE.
 <http://www.opensource.org/licenses/mit-license.php>
 ```
 
+### github.com/godbus/dbus/v5 v5.2.4
+
+```text
+Copyright (c) 2013, Georg Reinke (<guelfey at gmail dot com>), Google
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### github.com/google/uuid v1.6.0
 
 ```text
@@ -3403,6 +3463,46 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### github.com/mdlayher/socket v0.5.1
+
+```text
+# MIT License
+
+Copyright (C) 2021 Matt Layher
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### github.com/Microsoft/go-winio v0.6.4
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### github.com/ncruces/go-strftime v1.1.0
@@ -3461,6 +3561,130 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### github.com/tailscale/wf v0.0.0-20261217075928-a7e78b7e3968
+
+```text
+Copyright (c) 2021 The Inet.af AUTHORS. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Tailscale Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
+
+```text
+Copyright (c) 2020 The Inet.af AUTHORS. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Tailscale Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
+
+```text
+# MIT License
+
+Copyright (C) 2018-2022 Matt Layher
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### golang.zx2c4.com/wireguard/windows v1.1.1
+
+```text
+Copyright (C) 2018-2026 WireGuard LLC. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### infer 0.22.0

@@ -333,7 +333,8 @@ def cargo():
 
 
 def golang():
-    if json.loads(run("go", "mod", "edit", "-json")).get("Replace"):
+    named = json.loads(run("go", "mod", "edit", "-json"))
+    if named.get("Replace"):
         raise Problem("go.mod replaces a module, so its files may have been changed")
     line = "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}"
     shipped, all_of_them = set(), set()
@@ -341,6 +342,15 @@ def golang():
         env = {"GOOS": system, "GOARCH": "amd64", "CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly"}
         shipped |= set(run("go", "list", "-deps", "-f", line, "./...", env=env).split("\n"))
         all_of_them |= set(run("go", "list", "-deps", "-test", "-f", line, "./...", env=env).split("\n"))
+    # go.mod also names modules that only the tools of a dependency use.
+    seen = {module.split(" ")[0] for module in all_of_them}
+    rest = [f"{r['Path']}@{r['Version']}" for r in named["Require"] if r["Path"] not in seen]
+    if rest:
+        decoder, text = json.JSONDecoder(), run("go", "mod", "download", "-json", *rest).strip()
+        while text:
+            module, end = decoder.raw_decode(text)
+            all_of_them.add(f"{module['Path']} {module['Version']} {module['Dir']}")
+            text = text[end:].lstrip()
     for module in sorted(all_of_them - {""}):
         path, version, folder = module.split(" ", 2)
         # A Go module names no licence. Its files have to speak for it.
