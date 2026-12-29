@@ -320,7 +320,7 @@ func sendEveryWay(t *testing.T, card uint32, when, want string) {
 		s.Close()
 	}
 	t.Logf("%s, tcp tied to the card: %s after %v", when, answer(err), time.Since(began).Round(time.Millisecond))
-	t.Logf("%s, the question of the service itself: %s", when, answer((&system{}).probe(card, false)))
+	t.Logf("%s, the question of the service itself: %s", when, answer((&system{}).probe(context.Background(), card, false)))
 }
 
 // atBoot counts our filters for the time before the filtering service runs. It

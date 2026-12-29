@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -36,11 +37,21 @@ type pc struct {
 	otherLink bool // another running copy has our link
 	orphan    bool // a crashed process left our link behind
 	lacks     []string
-	leaky     bool // the filters are listed but do not decide
-	detour    []netip.Prefix
-	changes   chan change
-	log       []string
-	failOn    string
+	leaky     bool          // the filters are listed but do not decide
+	hole      string        // the filters miss this protocol
+	stranger  bool          // another firewall drops what we do not
+	first     bool          // and it decides before ours
+	mute      bool          // Windows notes nothing
+	late      time.Duration // how long a note takes
+	noV6      bool
+	noted     struct {
+		sync.Mutex
+		list []drop
+	}
+	detour  []netip.Prefix
+	changes chan change
+	log     []string
+	failOn  string
 }
 
 func (m *pc) step(s string) error {
@@ -94,7 +105,10 @@ func (m *pc) linkExists() bool            { return m.link != nil || m.otherLink 
 func (m *pc) dns() ([]netip.Addr, bool)   { return m.servers, m.servers != nil }
 func (m *pc) setDNS(s []netip.Addr) error { m.servers = s; return m.step("dns") }
 func (m *pc) clearDNS() error             { m.servers = nil; return m.step("clear dns") }
-func (m *pc) uplink(bool) (uplink, error) {
+func (m *pc) uplink(v6 bool) (uplink, error) {
+	if v6 && m.noV6 {
+		return uplink{}, errors.New("no way to the Internet")
+	}
 	return uplink{index: 5, mtu: 1500, gateway: addr("192.168.1.1")}, nil
 }
 func (m *pc) nets() []policy.LocalNet          { return nil }
@@ -116,17 +130,53 @@ func (m *pc) network(uplink) (string, string, string, *bool) {
 }
 func (m *pc) battery() *bool                               { return nil }
 func (m *pc) watch(context.Context) (<-chan change, error) { return m.changes, nil }
-func (m *pc) probe(_ uint32, v6 bool) error {
-	l, to := connectV4, "192.0.2.1"
+func (m *pc) probe(ctx context.Context, _ uint32, v6 bool) error {
+	to := "192.0.2.1"
 	if v6 {
-		l, to = connectV6, "2001:db8::1"
+		to = "2001:db8::1"
 	}
-	pk := policy.Packet{Link: policy.LinkOutside, From: policy.AccountAgent, Protocol: "udp", Remote: addr(to), RemotePort: 9, LocalPort: 40000}
-	if !m.leaky && !decide(append(slices.Clone(m.run), m.boot...), l, pk) {
-		return errBlocked
-	}
-	return nil
+	return stops(ctx, m, netip.AddrPortFrom(addr(to), 40000))
 }
+
+// The filtering platform as the first run on a real Windows showed it: a
+// datagram is always "sent", a connection is refused at once, and what was
+// thrown away is on a list with the number of the filter.
+const ourFilter, theirFilter = 80136, 66
+
+func (m *pc) passes(protocol string, to netip.AddrPort) bool {
+	l := connectV4
+	if to.Addr().Is6() {
+		l = connectV6
+	}
+	pk := policy.Packet{Link: policy.LinkOutside, From: policy.AccountAgent, Protocol: protocol, Remote: to.Addr(), RemotePort: to.Port(), LocalPort: 40000}
+	open := m.leaky || m.hole == protocol || decide(append(slices.Clone(m.run), m.boot...), l, pk)
+	if open && !m.stranger {
+		return true
+	}
+	d := drop{at: time.Now().Add(m.late), protocol: protocols[protocol], to: to, filter: ourFilter}
+	if open || m.first {
+		d.filter = theirFilter
+	}
+	m.noted.Lock()
+	defer m.noted.Unlock()
+	m.noted.list = append(m.noted.list, d)
+	return false
+}
+func (m *pc) send(to netip.AddrPort) error { m.passes("udp", to); return nil }
+func (m *pc) connect(_ context.Context, to netip.AddrPort) (bool, error) {
+	return !m.passes("tcp", to), nil
+}
+func (m *pc) drops() (out []drop, err error) {
+	m.noted.Lock()
+	defer m.noted.Unlock()
+	for _, d := range m.noted.list {
+		if !m.mute && !d.at.After(time.Now()) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+func (m *pc) ours() (map[uint64]bool, error) { return map[uint64]bool{ourFilter: true}, nil }
 
 type fakeWire struct {
 	m        *pc
@@ -202,7 +252,7 @@ func TestConnectCrashAndRestore(t *testing.T) {
 	// After a restart only the filters for the next start are left.
 	m.link, m.run = nil, nil
 	next := newAdapter(a.dir, m)
-	if m.probe(5, false) == nil {
+	if m.probe(ctx, 5, false) == nil {
 		t.Fatal("the network is open after a restart")
 	}
 	if states, _ := next.Inspect(ctx, nil); len(states) != 2 || states[1].Resource.ID != resBoot || states[1].State != owned {
@@ -217,6 +267,68 @@ func TestConnectCrashAndRestore(t *testing.T) {
 	if err := next.RemoveOwned(ctx); err != nil {
 		t.Error("running it twice is safe:", err)
 	}
+}
+
+// The guard counts as working only when Windows names our filters for both kinds
+// of packets. Whatever else it says is a hole, or nobody knows.
+func TestTheGuardIsBelievedOnlyWithProof(t *testing.T) {
+	for name, c := range map[string]struct {
+		set          func(m *pc)
+		status, code string
+		before       time.Duration // the answer has to come within that time
+	}{
+		"it holds":                                {func(*pc) {}, "pass", "", time.Millisecond},
+		"it holds, and Windows takes its time":    {func(m *pc) { m.late = 1500 * time.Millisecond }, "pass", "", 1600 * time.Millisecond},
+		"a hole for datagrams":                    {func(m *pc) { m.hole = "udp" }, "fail", reasonGuardIneffect, 2100 * time.Millisecond},
+		"a hole for connections":                  {func(m *pc) { m.hole = "tcp" }, "fail", reasonGuardIneffect, time.Millisecond},
+		"no guard at all":                         {func(m *pc) { m.leaky = true }, "fail", reasonGuardIneffect, time.Millisecond},
+		"another firewall stops what we do not":   {func(m *pc) { m.leaky, m.stranger = true, true }, "unknown", reasonNotConfirmed, time.Millisecond},
+		"another firewall stops datagrams for us": {func(m *pc) { m.hole, m.stranger = "udp", true }, "unknown", reasonNotConfirmed, time.Millisecond},
+		"another firewall decides before us":      {func(m *pc) { m.stranger, m.first = true, true }, "unknown", reasonNotConfirmed, time.Millisecond},
+		"another firewall beside ours":            {func(m *pc) { m.stranger = true }, "pass", "", time.Millisecond},
+		"Windows notes nothing":                   {func(m *pc) { m.mute = true }, "unknown", reasonNotConfirmed, 2100 * time.Millisecond},
+		"Windows notes it too late":               {func(m *pc) { m.late = 10 * time.Second }, "unknown", reasonNotConfirmed, 2100 * time.Millisecond},
+		"notes from an hour ago": {func(m *pc) {
+			for _, p := range []uint8{protoTCP, protoUDP} {
+				m.noted.list = append(m.noted.list, drop{at: time.Now().Add(-time.Hour), protocol: p, to: netip.MustParseAddrPort("192.0.2.1:40000"), filter: ourFilter})
+			}
+			m.late = time.Hour
+		}, "unknown", reasonNotConfirmed, 2100 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := &pc{noV6: true}
+				a := newAdapter(t.TempDir(), m)
+				connect(t, a, strictPlan(), journal{})
+				m.noted.list = nil
+				c.set(m)
+				began := time.Now()
+				got := a.checkBlock(t.Context(), strictPlan())
+				if took := time.Since(began); got.Status != c.status || got.ReasonCode != c.code || took > c.before {
+					t.Errorf("%s %s after %v, want %s %s within %v", got.Status, got.ReasonCode, took, c.status, c.code, c.before)
+				}
+			})
+		})
+	}
+	t.Run("the engine does not wait any longer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := &pc{noV6: true, hole: "udp"} // the connection is on the list, but it is too early to miss the datagram
+			a := newAdapter(t.TempDir(), m)
+			connect(t, a, strictPlan(), journal{})
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			if got := a.checkBlock(ctx, strictPlan()); got.Status != "unknown" {
+				t.Errorf("%+v", got)
+			}
+		})
+	})
+	t.Run("both families count", func(t *testing.T) {
+		m := &pc{}
+		a := newAdapter(t.TempDir(), m)
+		if v := connect(t, a, strictPlan(), journal{}); v.Block.Status != "pass" || len(m.noted.list) != 4 {
+			t.Errorf("%+v after %d packets", v.Block, len(m.noted.list))
+		}
+	})
 }
 
 // A plan without anything takes the guard away. The tunnel has to go first, or
