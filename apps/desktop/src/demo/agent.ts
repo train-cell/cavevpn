@@ -4,7 +4,7 @@ import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, mismatches, needsIp } from "../state/connection";
 import { gapOf, takesExit, viaGateway } from "../state/route";
 import { rulesOf } from "./advice";
-import { contradiction, exitProblem } from "./rules";
+import { contradiction, exitProblem, protects } from "./rules";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
@@ -240,9 +240,10 @@ export class DemoAgent implements Bridge {
     this.push({ ...SCENES[scene](), generation: this.snapshot.generation + 1 });
   }
   /** What this computer knows of the gateway, and the word that tells every window. */
-  private join(binding: DemoAgent["binding"]): void {
+  private join<B extends DemoAgent["binding"]>(binding: B): B {
     this.binding = binding;
     this.emit("exits.changed", {});
+    return binding;
   }
   setFailure(command: string, code: ApiError["reasonCode"] | null): void {
     if (code) this.options.fail[command] = code;
@@ -372,6 +373,10 @@ export class DemoAgent implements Bridge {
       : floor.blockWithoutExitIp && !profile.blockWithoutExitIp ? "blockWithoutExitIp"
       : null;
     if (field) throw new AgentError({ ...apiError("POLICY_MANAGED", false), safeParams: { field } });
+  }
+
+  private uses({ profileId }: Profile): boolean {
+    return [this.snapshot.activeProfileId, this.snapshot.requestedProfileId].includes(profileId);
   }
 
   /** Everything that the service looks at before it stores or reviews a profile. */
@@ -595,6 +600,7 @@ export class DemoAgent implements Bridge {
       if (old?.managed) throw refusal("POLICY_MANAGED");
       this.checkProfile(profile);
       if (old && old.revision !== profile.revision) throw refusal("STALE_REVISION", { revision: old.revision });
+      if (old && this.uses(old) && protects(old) !== protects(profile)) throw refusal("CONFLICT", { reason: "PROFILE_IN_USE" }, "policy.preview");
       const saved = { ...profile, revision: profile.revision + 1 };
       this.profiles = old ? this.profiles.map((p) => (p === old ? saved : p)) : [...this.profiles, saved];
       this.emit("profiles.changed", {});
@@ -614,7 +620,7 @@ export class DemoAgent implements Bridge {
       const old = this.profiles.find((p) => p.profileId === profileId);
       if (!old) throw refusal("NOT_FOUND");
       if (old.managed) throw refusal("POLICY_MANAGED");
-      if ([this.snapshot.activeProfileId, this.snapshot.requestedProfileId].includes(profileId)) throw refusal("CONFLICT", { reason: "PROFILE_IN_USE" });
+      if (this.uses(old)) throw refusal("CONFLICT", { reason: "PROFILE_IN_USE" });
       this.profiles = this.profiles.filter((p) => p !== old);
       return { revision: 20 };
     },
@@ -663,15 +669,22 @@ export class DemoAgent implements Bridge {
       return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? "ads" : null, matchedRule: blocked ? name : null, listSource: blocked ? "Cave VPN baseline" : null, listVersion: blocked ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
     },
     "gateway.inspect": ({ invite }) => ({ binding: this.binding, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
-    "gateway.enroll": ({ label }) => (this.binding = { gatewayId: "gw-1", label, status: "pending", gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(300), group: "Οικογένεια" }),
+    "gateway.enroll": ({ label }) => {
+      if (this.binding?.status === "active") throw refusal("CONFLICT", { reason: "GATEWAY_JOINED" });
+      return this.join({ gatewayId: "gw-1", label, status: "pending", gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(300), group: "Οικογένεια" });
+    },
     "gateway.confirm": () => {
-      if (this.approved) return (this.binding = { ...this.binding!, status: "active", expiresAt: at(30 * 86_400) });
+      if (!this.binding) throw refusal("NOT_FOUND");
+      if (this.approved) return this.join({ ...this.binding, status: "active", expiresAt: at(30 * 86_400) });
       // A gateway says nothing to a key that it does not know. By the next try the owner has approved it.
       this.approved = true;
       throw new AgentError({ ...apiError("TIMEOUT"), safeParams: { reason: "GATEWAY_SILENT" }, retryable: true });
     },
     "gateway.leave": () => {
-      this.binding = null;
+      if (!this.binding) throw refusal("NOT_FOUND");
+      const running = this.profiles.find((p) => p.profileId === this.snapshot.activeProfileId);
+      if (running && viaGateway(running)) throw refusal("CONFLICT", { reason: "GATEWAY_IN_USE" });
+      this.join(null);
       return { revision: 20 };
     },
     "gatewayAdmin.open": () => ({ sessionId: "adm-1", expiresAt: at(1800) }),

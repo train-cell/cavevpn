@@ -147,6 +147,15 @@ describe("what the window asks for", () => {
     await settle();
     expect(gapOf(home, app.agent.store.get().gateway)).toBeNull();
   });
+  it("cannot join twice, nor leave the gateway that the connection goes through, as the service has it", async () => {
+    const { demo } = await start("scene=HOME_ACTIVE&gateway=active");
+    const refused = (reason: string) => expect.objectContaining({ detail: expect.objectContaining({ reasonCode: "CONFLICT", safeParams: { reason } }) });
+    await expect(demo.call("gateway.enroll", { invite: "x", label: "Σπίτι", deviceName: "x" } as never)).rejects.toEqual(refused("GATEWAY_JOINED"));
+    await expect(demo.call("gateway.leave", { gatewayId: "gw-1" } as never)).rejects.toEqual(refused("GATEWAY_IN_USE"));
+    demo.show("OFF");
+    await demo.call("gateway.leave", { gatewayId: "gw-1" } as never);
+    await expect(demo.call("gateway.leave", { gatewayId: "gw-1" } as never)).rejects.toMatchObject({ detail: { reasonCode: "NOT_FOUND" } });
+  });
   it("turns the row of the gateway into a profile, or opens the page where something is missing", async () => {
     const { app } = await start("gateway=active");
     app.ui.set({ exitId: "exit-fra", placeId: "city-de-frankfurt" });

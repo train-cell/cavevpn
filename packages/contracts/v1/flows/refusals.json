@@ -1279,6 +1279,179 @@
      "reason": "ROUTE_HAS_NO_EXIT"
     }
    }
+  },
+  {
+   "name": "a profile that is in use and would protect otherwise",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": null
+     },
+     "until": "HOME_ACTIVE"
+    }
+   ],
+   "command": "profiles.save",
+   "payload": {
+    "profile": {
+     "profileId": "p",
+     "displayName": "Profile",
+     "routingMode": "HOME_GATEWAY",
+     "dnsPolicy": "gateway",
+     "failureMode": "strict",
+     "preferredExitId": null,
+     "allowedExitIds": [],
+     "lanAccess": false,
+     "preset": "none",
+     "revision": 1,
+     "autoConnect": {
+      "onLogin": false,
+      "onUntrustedWifi": false,
+      "trustedNetworkIds": [],
+      "onlyOnAcPower": false
+     },
+     "blockWithoutExitIp": false,
+     "gatewayId": "$gateway"
+    }
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "PROFILE_IN_USE"
+    }
+   }
+  },
+  {
+   "name": "the removal of the profile that is in use",
+   "after": [
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": null
+     },
+     "until": "HOME_ACTIVE"
+    }
+   ],
+   "command": "profiles.remove",
+   "payload": {
+    "profileId": "p"
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "PROFILE_IN_USE"
+    }
+   }
+  },
+  {
+   "name": "another exit for a way that takes none",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "HOME_GATEWAY",
+       "dnsPolicy": "gateway",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": "$gateway"
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": null
+     },
+     "until": "HOME_ACTIVE"
+    }
+   ],
+   "command": "connection.switch",
+   "payload": {
+    "exitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "INVALID_REQUEST",
+    "safeParams": {
+     "reason": "ROUTE_HAS_NO_EXIT"
+    }
+   }
   }
  ]
 }

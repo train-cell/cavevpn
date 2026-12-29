@@ -28,3 +28,10 @@ export function exitProblem(p: Profile, exits: readonly Exit[]): "unknown" | "no
   if (p.preferredExitId && p.allowedExitIds.length && !p.allowedExitIds.includes(p.preferredExitId)) return "not-allowed";
   return [...p.allowedExitIds, ...(p.preferredExitId ? [p.preferredExitId] : [])].every((id) => exits.some((e) => e.exitId === id)) ? null : "unknown";
 }
+
+/** The part of a profile that decides what is protected. While it is in use, that changes only after a review. */
+export function protects({ displayName: _name, revision: _revision, managed: _managed, autoConnect, ...rest }: Profile): string {
+  // The networks count only where the local network is open in them.
+  const kept = { ...rest, trustedNetworkIds: rest.lanAccess ? autoConnect.trustedNetworkIds : null };
+  return JSON.stringify(Object.entries(kept).filter(([, value]) => value !== null && value !== undefined && value !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
