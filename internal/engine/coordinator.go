@@ -80,6 +80,9 @@ func (c *coordinator) init(*Engine) {
 }
 
 func (e *Engine) run() {
+	// The first start of a new program can take seconds, because the system may
+	// check it. Asking now means that no connection has to wait for that.
+	e.o.Resolver.Program()
 	e.unfinishedPolicy()
 	e.recover()
 	e.bg(e.observe)
