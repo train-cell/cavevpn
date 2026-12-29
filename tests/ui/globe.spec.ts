@@ -1,4 +1,4 @@
-import { Cave, expect, test, type Page } from "../../apps/desktop/e2e/harness";
+import { Cave, expect, inside, test, type Page } from "../../apps/desktop/e2e/harness";
 
 test.use({ globe: true });
 
@@ -284,7 +284,7 @@ test("fifty openings of the map use one graphics context and leave nothing behin
  * page stays, and in WebKit then neither "resize" nor a ResizeObserver says
  * anything. Chromium moves a real window between invented screens, and there
  * the Mac knows only whole numbers. WebKit has no such screens, so its test
- * build is told directly, by the message that Playwright itself uses.
+ * build is told directly.
  */
 async function screens(page: Page, browserName: string): Promise<{ ratios: number[]; move(ratio: number): Promise<void> }> {
   if (browserName === "chromium") {
@@ -292,11 +292,9 @@ async function screens(page: Page, browserName: string): Promise<{ ratios: numbe
     const { windowId } = await cdp.send("Browser.getWindowForTarget");
     return { ratios: [2, 1, 2, 1], move: (ratio) => cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: ratio === 1 ? 20 : 1620, top: 20 } }).then(() => undefined) };
   }
-  type Inner = { delegate: { _pageProxySession: { send(method: string, params: object): Promise<void> } } };
-  const inner = (page as unknown as { _connection: { toImpl(page: Page): Inner } })._connection.toImpl(page);
   return {
     ratios: [1.5, 2, 1, 1.5],
-    move: (deviceScaleFactor) => inner.delegate._pageProxySession.send("Emulation.setDeviceMetricsOverride", { ...page.viewportSize()!, fixedLayout: false, deviceScaleFactor }),
+    move: (deviceScaleFactor) => inside(page)._pageProxySession.send("Emulation.setDeviceMetricsOverride", { ...page.viewportSize()!, fixedLayout: false, deviceScaleFactor }),
   };
 }
 

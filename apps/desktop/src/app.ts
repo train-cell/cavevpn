@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ApiError, Exit, Profile } from "@cavevpn/contracts";
-import type { Lang } from "@cavevpn/ui";
+import { useZone, type Lang } from "@cavevpn/ui";
 import { geoIndex } from "./atlas/assets";
 import { clock } from "./lib/clock";
 import { isString, keep, kept } from "./lib/keep";
@@ -34,6 +34,8 @@ export const useFailure = (name: string): ApiError | null => useStore(useApp().a
 
 export const lang = (app: App): Lang => languageOf(app.agent.store.get().service.data?.preferences ?? app.ui.get().look);
 export function useLang(): Lang {
+  // What is written in a language can hold a time, and that follows the zone.
+  useZone();
   const remembered = useUi((s) => languageOf(s.look));
   const saved = useAgent((s) => (s.service.data ? languageOf(s.service.data.preferences) : null));
   return saved ?? remembered;

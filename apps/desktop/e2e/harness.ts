@@ -135,6 +135,24 @@ export class Cave {
   }
 }
 
+/**
+ * What WebKit under test understands and Playwright offers only for the start
+ * of a page: another density and another zone. A person changes both while the
+ * window is open. This uses the inside of the pinned Playwright, so a new
+ * version may need another way.
+ */
+interface Inside {
+  delegate: Record<"_session" | "_pageProxySession", { send(method: string, params: object): Promise<void> }>;
+}
+export const inside = (page: Page): Inside["delegate"] => (page as unknown as { _connection: { toImpl(page: Page): Inside } })._connection.toImpl(page).delegate;
+
+/** Gives a way to take the computer to another time zone. The page must come from a context without a zone of its own. */
+export async function travel(page: Page, browserName: string): Promise<(zone: string) => Promise<unknown>> {
+  if (browserName !== "chromium") return (timeZone) => inside(page)._session.send("Page.setTimeZone", { timeZone });
+  const cdp = await page.context().newCDPSession(page);
+  return (timezoneId) => cdp.send("Emulation.setTimezoneOverride", { timezoneId });
+}
+
 export const test = base.extend<{ cave: Cave; globe: boolean }>({
   /** Tests of the globe itself always draw it. Elsewhere the flat map stands in for it when the processor would have to draw. */
   globe: [true, { option: true }],

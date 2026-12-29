@@ -11,4 +11,5 @@ export * from "./cx";
 export * from "./i18n/state";
 export * from "./i18n/translate";
 export * from "./layout";
+export * from "./time";
 export * from "./tokens";
