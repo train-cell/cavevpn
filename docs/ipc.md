@@ -103,6 +103,7 @@ A person may also run a model on this computer and set `localModelUrl` and `loca
 
 A change that touches the running connection counts for 60 seconds. `policy.confirm` keeps it, `policy.rollback` takes it back, and so does the agent when nobody answers.
 
+- A change to less protection is never kept because the old connection cannot be made just then. The state is `BLOCKED` with the reason until it can. When the old profile protects less than the new one, the connection that is up goes on.
 - Only the account that made the change can answer it, or the administrator of the computer. To confirm means "I still have access", and nobody else can say that. Others get `NOT_FOUND`. The same goes for `policy.rollback` later on, also after a restart.
 - `policy.pending` goes only to the account that made the change. `pendingConfirmation` in the snapshot and `policy.settled` also reach the administrator. For everybody else `pendingConfirmation` is `null`.
 - A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
@@ -140,6 +141,7 @@ On a system without `hold-until-verified` a question about the address would let
 With `autoConnect` nobody may be there who sees that it did not work. A strict profile therefore closes everything before its first attempt, and stays `BLOCKED` with the reason when it cannot connect: no network yet, a wrong address, keys that are locked, a setting that is missing. It tries again when the network changes, and also by itself after a while. Where even the guard cannot be set, the state is `ERROR`.
 
 - When a person asks for the connection and nothing was changed yet, a failure still ends with `OFF` and the reason. The same goes for a profile that is not strict.
+- When several profiles fit the same moment, a strict one goes first, and the oldest among equal ones. Filters without a VPN stop no traffic, so they do not keep a rule for a VPN from connecting. If a profile that is not strict fails, they go on.
 - `connection.disconnect` opens the network again, and the profile stays off until the computer changes network. That works without a recovery journal, and also when somebody changed something in the guard. Only rules that another program put in its place stay, with `ERROR` and `RESTORE_CONFLICT`. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
 
 ### A connection that nobody ended
@@ -153,7 +155,7 @@ Whoever connects with a profile that is not strict decides alone when the connec
 | The service started again and the administrator asks for more protection now | `BLOCKED` with `POLICY_MANAGED` |
 | The service was interrupted in three attempts one after the other | `BLOCKED` with `INTERRUPTED`. It tries again on another network, or when a person connects. The same goes for a strict profile. |
 
-`connection.disconnect`, `cavevpn recover` and a restart of the computer open the network.
+`connection.disconnect`, `cavevpn recover` and a restart of the computer open the network. With a strict profile a restart does not.
 
 ### When the disk is full
 

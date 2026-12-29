@@ -67,6 +67,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 - `packages.json` says for every package which system and processor it is for, what it needs there, and that it is not signed.
 - `tools/release_check.py` refuses to call packages a release while a proof is missing, and names it. `RELEASING.md` describes the steps.
+- A notification says when the VPN ends without you, and that traffic may be leaving without protection. Turning it off yourself stays silent.
 
 ### Changed
 - The gateway gives the memory of a password check back at once. Before, it kept up to 130 MiB for minutes.
@@ -110,6 +111,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The guides now lead from the source code to an installed app and to a working exit server. They name the commands, the tools and the folder of the packages, and a page for testers covers macOS and Windows. They no longer say that a home gateway can be reached from outside, that filters without a VPN work on macOS and Windows, or that every key is stored encrypted.
 - In Greek, the help opens the Greek guides for a gateway and an exit.
 - `scripts/package.sh` without a target shows its usage. Before, it emptied `dist` and built every package.
+- A connection in which you decide yourself stays closed until you disconnect. Three things opened it although nobody had asked for that: the owner of a home gateway gave the computer another path, the settings could not be read when the service started again or an administrator had asked for more protection, and the service had broken off three times in a row. Everything stays closed now, the window says why, and you connect again or disconnect.
+- When another program takes the guard away, it is back within a minute, also where you decide yourself. Before, the connection went on without it. When nobody can confirm that the guard holds, the window says so. It could say that all was well.
+- macOS: the service notices that the packet filter was turned off, and turns it on again. On macOS and Windows the check of an address family that the exit does not carry looks at the guard now, and no longer calls it closed without a look.
+- When you try less protection and do not confirm it, it is gone after a minute in any case. Before, it stayed in use when there was no way to the exit just then, while the window showed the old settings.
+- "Connect on unknown Wi-Fi" works also while filters without a VPN are on. When several profiles are meant for that, the strict one goes first.
+- What you allowed on the network at home is closed on the next one also when you ask for another exit in the same moment.
+- Disconnecting gives the network back also when the record of the changes is missing, or when another program touched the guard. Before, the window could say "off" while the guard and the tunnel stayed.
+- After three attempts that broke off, a strict connection no longer ends the service again and again. It stays closed until you connect or the network changes.
 - When a pause ends and there is no way to the exit, for example because a laptop wakes up without Wi-Fi, everything is closed until the connection is back, and it comes back by itself. Before, a profile that is not strict left everything open, gave up after a few minutes and stayed off. The same goes for pressing connect during a pause. Disconnecting opens everything again.
 - Windows: when the network closes, the guard also stops single packets of connections that were already open. Before, one of them could still send after the guard was complete.
 - When another program changes the tunnel, the guard stays closed for the exit that it put there. Before, the attempt that brought the chosen exit back let packets go to the other one until the tunnel was right again, also with strict protection. Only a program with administrator rights on the same computer could cause it, nobody on the network. On Linux this was measured. macOS and Windows had the same lines and are changed too, but it was not tried there.
