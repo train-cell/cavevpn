@@ -96,6 +96,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Keyboard and screen reader: the focus no longer falls back to the top of the page after cancelling, pausing, clearing the selection, closing the card of a place or a message, or when a row of the list goes away. It goes to the next useful control.
+- Keyboard: the down arrow right after typing enters the list that belongs to the text, not the one before.
 - Close up, the map ends softly above the panel, and the legend and the coordinates stay readable over land.
 - While a connection opens, the panel names the exit it goes to and the map marks it with a dashed line. Before, neither said where it was going.
 - No text of the state or of the connection panel is cut any more, also in the smallest window. The advice for the first exit ended in dots.

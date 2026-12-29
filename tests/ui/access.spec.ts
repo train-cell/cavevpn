@@ -1,4 +1,4 @@
-import { AxeBuilder, PAGES, expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+import { AxeBuilder, BANNER, PAGES, expect, test, type Cave, type Locator, type Page } from "../../apps/desktop/e2e/harness";
 
 const scan = async (cave: Cave, what: string): Promise<void> => {
   // A colour in the middle of a fade is nobody's colour.
@@ -114,6 +114,165 @@ for (const view of ["", ...PAGES]) {
     expect(stops.filter((s) => !s.seen).map((s) => s.name), "hidden or covered").toEqual([]);
   });
 }
+
+/** Presses the key until this has the focus, as a person does who sees where it is. */
+async function tabTo(cave: Cave, target: Locator, back = false): Promise<void> {
+  const webkit = cave.page.context().browser()!.browserType().name() === "webkit";
+  const key = `${back ? "Shift+" : ""}${webkit ? "Alt+" : ""}Tab`;
+  const there = (): Promise<boolean> => target.evaluateAll((all) => all.includes(document.activeElement as HTMLElement));
+  for (let i = 0; i < 60; i++) {
+    await cave.page.keyboard.press(key);
+    if (!(await there())) continue;
+    const ring = (): Promise<boolean> =>
+      cave.page.evaluate(() => {
+        const el = document.activeElement!;
+        return [el, el.nextElementSibling, el.parentElement].some((e) => e !== null && getComputedStyle(e).outlineStyle !== "none" && parseFloat(getComputedStyle(e).outlineWidth) >= 2);
+      });
+    await expect.poll(ring, "the focus can be seen").toBe(true);
+    return;
+  }
+  throw new Error("The keyboard does not get there.");
+}
+
+for (const [width, height] of [[1440, 900], [960, 640]] as const) {
+  test(`the whole way works without a mouse, from the first run to a cancelled connection (${width} by ${height})`, async ({ cave }) => {
+    const { page } = cave;
+    const named = (name: string, within: Page | Locator = page): Locator => within.getByRole("button", { name, exact: true });
+    await page.addInitScript(() => {
+      const used: string[] = [];
+      (window as unknown as { used: string[] }).used = used;
+      for (const name of ["pointerdown", "mousedown", "mousemove", "wheel", "touchstart"]) window.addEventListener(name, () => used.push(name), true);
+    });
+    await page.setViewportSize({ width, height: height + BANNER });
+    await cave.open({ onboarding: true, lang: "en" });
+
+    // The first run. Each step starts at its title, so the next Tab is the first control of the step.
+    await expect(page.getByText("Step 1 of 4")).toBeVisible();
+    await tabTo(cave, named("Continue"));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await tabTo(cave, page.locator('input[name="way"]'));
+    await page.keyboard.press("ArrowDown");
+    await expect(page.locator('input[value="wireguard"]')).toBeChecked();
+    for (const step of [3, 4]) {
+      await tabTo(cave, named("Continue"));
+      await page.keyboard.press("Enter");
+      await expect(page.getByText(`Step ${step} of 4`)).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    }
+    await tabTo(cave, named("Open the map"));
+    await page.keyboard.press("Enter");
+    await expect(cave.status).toContainText("VPN is off");
+    await cave.mapReady();
+
+    // The list. In a narrow window it stands in a drawer of its own.
+    const narrow = width < 1000;
+    if (narrow) {
+      await tabTo(cave, named("Places"));
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(named("Places")).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
+    await tabTo(cave, cave.search);
+    await page.keyboard.type("Στοκ");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.locator("[data-row]:focus")).toContainText("Στοκχόλμη");
+    await page.keyboard.press("Enter");
+    await expect(cave.panel).toContainText("Στοκχόλμη");
+    await expect(page.locator('[data-row][aria-current="true"]')).toBeFocused();
+    expect((await cave.commands()).filter((c) => c !== "preferences.patch")).toEqual([]);
+
+    // A question that is answered with no. The focus goes back to what asked it.
+    const remove = named("Remove");
+    await tabTo(cave, remove);
+    await page.keyboard.press("Enter");
+    const question = page.locator("dialog[open]");
+    await expect(question).toContainText("Στοκχόλμη");
+    await tabTo(cave, named("Cancel", question));
+    await page.keyboard.press("Enter");
+    await expect(remove).toBeFocused();
+    if (narrow) {
+      await page.keyboard.press("Escape");
+      await expect(named("Places")).toBeFocused();
+    }
+
+    // The agreement and the way back out of it, both on the same button.
+    await tabTo(cave, cave.main);
+    await page.keyboard.press("Enter");
+    await expect(cave.main).toHaveText("Cancel");
+    await expect(cave.main).toBeFocused();
+    await cave.advance(500);
+    await page.keyboard.press("Enter");
+    await cave.advance(20_000);
+    await expect(cave.status).toContainText("VPN is off");
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.main).toBeFocused();
+
+    // The details.
+    const details = named("Details");
+    await tabTo(cave, details, true);
+    await page.keyboard.press("Enter");
+    const drawer = page.locator(".cv-drawer").last();
+    await expect(drawer).toBeVisible();
+    await expect.poll(() => drawer.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await expect(details).toBeFocused();
+
+    expect((await cave.sent()).filter((s) => s.command !== "preferences.patch")).toMatchObject([{ command: "exits.remove", payload: { dryRun: true } }, { command: "connection.connect", payload: { exitId: "exit-sto" } }, { command: "connection.cancel" }]);
+    expect(await page.evaluate(() => (window as unknown as { used: string[] }).used)).toEqual([]);
+  });
+}
+
+test("the focus goes to the next useful control when the pressed button goes away", async ({ cave }) => {
+  const { page } = cave;
+  const named = (name: string): Locator => page.getByRole("button", { name, exact: true });
+  const press = async (button: Locator): Promise<void> => {
+    await button.focus();
+    await page.keyboard.press("Enter");
+  };
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.pick("Στοκχόλμη");
+  await press(named("Clear selection"));
+  await expect(cave.main).toHaveText("Disconnect");
+  await expect(cave.main).toBeFocused();
+
+  await press(named("Pause"));
+  await page.keyboard.press("Enter");
+  await expect(cave.main).toHaveText("Resume protection");
+  await expect(cave.main).toBeFocused();
+
+  await cave.open({ scene: "BLOCKED", lang: "en" });
+  await press(named("Disconnect"));
+  await cave.advance(20_000);
+  await expect(cave.main).toHaveText("Connect");
+  await expect(cave.main).toBeFocused();
+
+  await cave.open({ lang: "en", fail: "connection.connect:PERMISSION_DENIED" });
+  await press(cave.main);
+  await press(named("Dismiss"));
+  await expect(cave.panel.getByRole("alert")).toHaveCount(0);
+  await expect(cave.main).toBeFocused();
+
+  // The card of a place gives the focus back to the row that opened it.
+  await cave.search.focus();
+  await page.keyboard.type("Στοκ");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await press(page.locator(".card-place").getByRole("button", { name: "Close", exact: true }));
+  await expect(page.locator(".card-place")).toHaveCount(0);
+  await expect(page.locator("[data-row]:focus")).toContainText("Στοκχόλμη");
+
+  // With the mouse nobody sees a ring appear somewhere else.
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.pick("Στοκχόλμη");
+  await named("Clear selection").click();
+  await expect(cave.main).toHaveText("Disconnect");
+  expect(await cave.main.evaluate((el) => el.matches(":focus-visible"))).toBe(false);
+});
 
 test("a dialog keeps the keyboard, Escape closes it, and the focus goes back", async ({ cave }) => {
   await cave.open({ lang: "en" });
