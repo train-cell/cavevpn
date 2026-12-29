@@ -25,6 +25,8 @@ NAME = "cavevpn-gateway"
 UNITS = "usr/lib/systemd/system"
 EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "1767225600"))
 
+# Unbound tells since 1.16 why it refuses an answer. Without that a false
+# signature would look like a provider that is silent.
 CONTROL = """Package: {name}
 Version: {version}
 Architecture: {arch}
@@ -32,7 +34,7 @@ Section: net
 Priority: optional
 Maintainer: Cave VPN contributors <noreply@cavevpn.invalid>
 Installed-Size: {size}
-Depends: systemd (>= 249), nftables (>= 1.0.2), unbound (>= 1.13), dns-root-data, ca-certificates, iproute2
+Depends: systemd (>= 249), nftables (>= 1.0.2), unbound (>= 1.16), dns-root-data, ca-certificates, iproute2
 Conflicts: cave-vpn
 Description: Cave VPN home gateway and exit server
  WireGuard gateway with filtering resolvers and strict paths for each group of
