@@ -167,3 +167,42 @@ func BenchmarkTwelveResources(b *testing.B) {
 		}
 	}
 }
+
+func TestReadingChangesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal")
+	j := open(t, path, Options{})
+	must(t, j.SetDesired(Desired{Mode: "DIRECT", Strict: true}), j.Begin(Op{ID: "op-1"}), j.Recorder("op-1").Intend(res("guard", "", "x")), j.Close())
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	must(t, err)
+	_, err = f.WriteString("half a li")
+	must(t, err, f.Close())
+	before, _ := os.ReadFile(path)
+	r, err := Read(path)
+	must(t, err)
+	if len(r.Resources()) != 1 || !r.Desired().Strict {
+		t.Errorf("read %v %v", r.Resources(), r.Desired())
+	}
+	if err := r.SetDesired(Desired{Mode: "OFF"}); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("writing says %v", err)
+	}
+	must(t, r.Close())
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("reading changed the file")
+	}
+	if _, err := Read(path + "-other"); !os.IsNotExist(err) {
+		t.Errorf("a missing file says %v", err)
+	}
+}
+
+func TestRenewKeepsTheDamagedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal")
+	must(t, os.WriteFile(path, []byte("no\njournal\nat all\n"), 0o600))
+	if _, err := Read(path); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("reading says %v", err)
+	}
+	j, err := Renew(path, time.Now(), Options{})
+	must(t, err, j.SetDesired(Desired{Mode: "OFF", Boot: "b"}), j.Close())
+	if old, _ := filepath.Glob(path + ".damaged-*"); len(old) != 1 {
+		t.Error("the damaged file is gone")
+	}
+}

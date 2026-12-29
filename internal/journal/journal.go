@@ -96,6 +96,14 @@ type Journal struct {
 	owned   map[string]Owned
 	order   []string // resource IDs in the order they were created
 	desired Desired
+	reading bool
+}
+
+func (j *Journal) trim(size int64) error {
+	if j.reading {
+		return nil
+	}
+	return j.f.Truncate(size)
 }
 
 // Open reads the log. A half-written last line is what a power cut leaves and
@@ -119,6 +127,33 @@ func Open(path string, o Options) (*Journal, error) {
 	return j, nil
 }
 
+// ErrReadOnly means the journal was opened only to look at it.
+var ErrReadOnly = errors.New("journal: opened for reading")
+
+// Read opens an existing journal without changing it, not even to tidy up after
+// a power cut. An agent may be writing to it at the same time.
+func Read(path string) (*Journal, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	j := &Journal{path: path, f: f, reading: true, ops: map[string]Op{}, owned: map[string]Owned{}, desired: Desired{Mode: "OFF"}}
+	if err := j.replay(); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return j, nil
+}
+
+// Renew puts a damaged journal aside, where somebody can still look at it, and
+// starts a new one.
+func Renew(path string, now time.Time, o Options) (*Journal, error) {
+	if err := os.Rename(path, path+".damaged-"+now.UTC().Format("20060102-150405")); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	return Open(path, o)
+}
+
 func (j *Journal) replay() error {
 	r := bufio.NewReader(j.f)
 	var good int64
@@ -126,7 +161,7 @@ func (j *Journal) replay() error {
 		b, err := r.ReadBytes('\n')
 		if err == io.EOF {
 			if len(b) > 0 {
-				if err := j.f.Truncate(good); err != nil {
+				if err := j.trim(good); err != nil {
 					return err
 				}
 			}
@@ -141,7 +176,7 @@ func (j *Journal) replay() error {
 			if _, err := r.Peek(1); err != io.EOF {
 				return ErrCorrupt
 			}
-			if err := j.f.Truncate(good); err != nil {
+			if err := j.trim(good); err != nil {
 				return err
 			}
 			break
@@ -233,6 +268,9 @@ func (j *Journal) write(l line, flush bool) error {
 	defer j.mu.Unlock()
 	if j.f == nil {
 		return os.ErrClosed
+	}
+	if j.reading {
+		return ErrReadOnly
 	}
 	if !flush {
 		j.apply(l)
