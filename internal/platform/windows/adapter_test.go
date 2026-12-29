@@ -396,6 +396,23 @@ func TestRecoveryIsNotUndoneByARestart(t *testing.T) {
 	}
 }
 
+// This exit does not carry IPv6. Only the filters keep it from leaving, so
+// without them nobody may call it closed.
+func TestFamilyThatOnlyTheGuardHolds(t *testing.T) {
+	for _, leaky := range []bool{false, true} {
+		a := newAdapter(t.TempDir(), &pc{leaky: leaky})
+		p := testPlan()
+		p.Tunnel.Addresses = []netip.Prefix{netip.MustParsePrefix("10.9.0.2/32")}
+		want := "unsupported"
+		if leaky {
+			want = "fail"
+		}
+		if v := connect(t, a, p, journal{}); v.EgressV6.Status != want {
+			t.Errorf("leaky %v: IPv6 %+v, block %+v", leaky, v.EgressV6, v.Block)
+		}
+	}
+}
+
 func TestVerifyLooksAtTraffic(t *testing.T) {
 	m := &pc{leaky: true}
 	a := newAdapter(t.TempDir(), m)

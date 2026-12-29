@@ -716,3 +716,62 @@ func TestConnectAgainAtOnce(t *testing.T) {
 		t.Errorf("connected again: %+v", v.Tunnel)
 	}
 }
+
+// offMac is a Mac on which another program turned PF off, or loaded main rules
+// that do not ask the anchors of Apple. macOS says nothing about either.
+type offMac struct {
+	*mac
+	off bool
+}
+
+func (m *offMac) run(ctx context.Context, stdin, tool string, args ...string) (string, error) {
+	cmd := strings.Join(args, " ")
+	switch {
+	case tool == pfctl && cmd == "-s info" && m.off:
+		return "Status: Disabled\n", nil
+	case strings.Contains(cmd, "pfctl -E"):
+		m.off = false
+	}
+	return m.mac.run(ctx, stdin, tool, args...)
+}
+
+func (m *offMac) probe(i int, v6 bool) error {
+	if m.off || mainEvaluates(m.mainRules) != nil {
+		return nil // the packet leaves
+	}
+	return m.mac.probe(i, v6)
+}
+
+func TestGuardThatIsNotAsked(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil   func(m *offMac)
+		repairs bool
+	}{
+		"PF was turned off":       {func(m *offMac) { m.off = true }, true},
+		"other main rules loaded": {func(m *offMac) { m.mainRules = "pass all\n" }, false}, // they belong to somebody else
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &offMac{mac: newMac()}
+			a := newAdapter(Options{StateDir: t.TempDir()}, m)
+			p := testPlan()
+			p.Tunnel.Addresses = []netip.Prefix{netip.MustParsePrefix("10.9.0.2/32")}
+			if v := connect(t, a, p, journal{}); v.Block.Status != "pass" || v.EgressV6.Status != "unsupported" {
+				t.Fatalf("block %+v, IPv6 %+v", v.Block, v.EgressV6)
+			}
+			if a.repairGuard(context.Background(), false) {
+				t.Error("it repairs what works")
+			}
+			c.spoil(m)
+			// This exit does not carry IPv6. Only PF keeps it from leaving.
+			if v, _ := a.Verify(context.Background(), p); v.Block.Status != "fail" || v.EgressV6.Status != "fail" || v.EgressV6.ReasonCode != v.Block.ReasonCode {
+				t.Errorf("block %+v, IPv6 %+v", v.Block, v.EgressV6)
+			}
+			if got := a.repairGuard(context.Background(), false); got != c.repairs {
+				t.Errorf("repaired %v", got)
+			}
+			if v, _ := a.Verify(context.Background(), p); (v.Block.Status == "pass") != c.repairs {
+				t.Errorf("after the look block is %+v", v.Block)
+			}
+		})
+	}
+}
