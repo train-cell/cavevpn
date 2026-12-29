@@ -51,6 +51,9 @@ type Exit struct {
 	InUse  bool
 }
 
+// Same reports whether both describe the same moment of the connection.
+func (f Facts) Same(g Facts) bool { return f.State == g.State && f.Reason == g.Reason }
+
 type pair struct{ el, en string }
 
 func (p pair) in(lang string) string {
