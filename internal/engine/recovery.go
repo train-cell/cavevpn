@@ -89,7 +89,7 @@ func (e *Engine) recover() {
 		if known && want.Strict {
 			look = func() { e.lookAtGuard(t) }
 		}
-		if on && want.Strict && !theirs {
+		if on && kept && !theirs {
 			look = secure // what somebody changed is not the guard
 		}
 		e.stay(t, known && want.Strict, ReasonConflict, look)

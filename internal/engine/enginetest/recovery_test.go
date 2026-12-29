@@ -91,6 +91,31 @@ func TestPauseEndsWithTheAgent(t *testing.T) {
 	})
 }
 
+// Another program changed the names, and the guard is gone too. The names stay as
+// they are, and nothing gets out.
+func TestForeignChangeWithoutAGuard(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			a.connect("p1")
+			w.stop()
+			w.os.set(func(o *fakeOS) {
+				o.c.Foreign["dns"], o.c.DNS, o.c.Guard = true, []string{"192.0.2.53"}, nil
+			})
+			w.start()
+			a = w.app(ann)
+			time.Sleep(10 * time.Minute)
+			if s := say(a.snap()); s != "BLOCKED RESTORE_CONFLICT" || w.os.now() != "closed" || !slices.Equal(w.os.c.DNS, []string{"192.0.2.53"}) {
+				t.Errorf("%s: it says %s, applications reach %q, names go to %v", mode, s, w.os.now(), w.os.c.DNS)
+			}
+			a.wantOp(a.op(a.ask("recovery.restore", set{"resourceIds": []string{}, "overrideConflicts": false})), "ok", "")
+			if a.until("OFF"); w.os.now() != "open" {
+				t.Errorf("%s: after the recovery applications reach %q", mode, w.os.now())
+			}
+		})
+	}
+}
+
 // Another program changed what we had set. That is never overwritten.
 func TestForeignChange(t *testing.T) {
 	for _, override := range []bool{false, true} {
