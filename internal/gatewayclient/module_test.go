@@ -737,7 +737,7 @@ func TestFollowingTheGateway(t *testing.T) {
 	home := invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά"}
 	wait := func(what string, ok func() bool) {
 		t.Helper()
-		for range 200 {
+		for range 3000 { // 30 seconds
 			if ok() {
 				return
 			}

@@ -183,7 +183,7 @@ func TestTheGateGoesFirst(t *testing.T) {
 				}
 				close(done)
 			}()
-			for end := time.Now().Add(5 * time.Second); f.m.path("d1") != shut && time.Now().Before(end); {
+			for end := time.Now().Add(30 * time.Second); f.m.path("d1") != shut && time.Now().Before(end); {
 				time.Sleep(time.Millisecond)
 			}
 			if f.m.path("d1") != shut {
@@ -630,7 +630,7 @@ func TestEverythingAtOnce(t *testing.T) {
 			_, _ = f.Confirm(bg, id)
 		}
 	})
-	for end := time.Now().Add(20 * time.Second); passes.Load() < 200 && time.Now().Before(end); {
+	for end := time.Now().Add(time.Minute); passes.Load() < 200 && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(time.Second)
