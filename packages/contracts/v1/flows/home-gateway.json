@@ -1,0 +1,163 @@
+{
+  "about": "What the window sends from a gateway that this computer has just joined to a connection through it: first with the address of the house, then with the exit that the gateway sets. Neither way names an exit of this computer.",
+  "requests": [
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "vpn",
+          "displayName": "VPN",
+          "routingMode": "DIRECT",
+          "dnsPolicy": "tunnel",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null
+        }
+      }
+    },
+    {
+      "command": "preferences.patch",
+      "payload": {
+        "onboardingDone": true
+      }
+    },
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "local-filters",
+          "displayName": "Local filters",
+          "routingMode": "LOCAL_FILTER",
+          "dnsPolicy": "local-filter",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null
+        }
+      }
+    },
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "$profile",
+          "displayName": "Σπίτι",
+          "routingMode": "HOME_GATEWAY",
+          "dnsPolicy": "gateway",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": "$gateway"
+        }
+      }
+    },
+    {
+      "command": "connection.connect",
+      "payload": {
+        "profileId": "$profile",
+        "exitId": null
+      },
+      "until": "HOME_ACTIVE"
+    },
+    {
+      "command": "connection.disconnect",
+      "payload": {},
+      "until": "OFF"
+    },
+    {
+      "command": "policy.preview",
+      "payload": {
+        "kind": "profile",
+        "profile": {
+          "profileId": "$profile",
+          "displayName": "Σπίτι",
+          "routingMode": "GATEWAY_EXIT",
+          "dnsPolicy": "gateway",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 1,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": "$gateway"
+        }
+      }
+    },
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "$profile",
+          "displayName": "Σπίτι",
+          "routingMode": "GATEWAY_EXIT",
+          "dnsPolicy": "gateway",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 1,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": "$gateway"
+        }
+      }
+    },
+    {
+      "command": "connection.connect",
+      "payload": {
+        "profileId": "$profile",
+        "exitId": null
+      },
+      "until": "EXIT_ACTIVE"
+    },
+    {
+      "command": "connection.disconnect",
+      "payload": {},
+      "until": "OFF"
+    }
+  ]
+}
