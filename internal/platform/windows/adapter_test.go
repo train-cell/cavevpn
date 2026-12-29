@@ -8,7 +8,9 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
@@ -19,6 +21,9 @@ import (
 // pc is a pretend computer. It keeps the state that Windows would keep, so the
 // tests look at the result and at the order of the steps.
 type pc struct {
+	hidden  atomic.Bool  // the router has not told its hardware address
+	lookups atomic.Int64 // how often it was looked up
+
 	silent    map[netip.Addr]bool // DNS servers that never answer
 	run, boot []filter
 	serial    int
@@ -100,6 +105,10 @@ func (m *pc) ask(ctx context.Context, s netip.Addr) bool {
 	return true
 }
 func (m *pc) network(uplink) (string, string, string, *bool) {
+	m.lookups.Add(1)
+	if m.hidden.Load() {
+		return "wifi", "Home", "", nil
+	}
 	return "wifi", "Home", "02:00:00:00:00:01", nil
 }
 func (m *pc) battery() *bool                               { return nil }
@@ -264,12 +273,12 @@ func TestVerifyLooksAtTraffic(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	ctx := context.Background()
 	for name, c := range map[string]struct {
-		pc   pc
+		pc   *pc
 		want string
 	}{
-		"driver missing": {pc{lacks: []string{"signed-wireguard-driver"}}, "PROFILE_UNSUPPORTED"},
+		"driver missing": {&pc{lacks: []string{"signed-wireguard-driver"}}, "PROFILE_UNSUPPORTED"},
 	} {
-		a := newAdapter(t.TempDir(), &c.pc)
+		a := newAdapter(t.TempDir(), c.pc)
 		if err := a.Prepare(ctx, testPlan(), nil); code(err) != c.want || len(c.pc.log) != 0 {
 			t.Errorf("%s: %v, steps %v", name, err, c.pc.log)
 		}
@@ -378,6 +387,70 @@ func TestObserve(t *testing.T) {
 	cancel()
 	for range ev { // the stream must end
 	}
+}
+
+// The address of the router can arrive long after the network itself. Nothing
+// announces it, and without it a trusted network looks like an unknown one.
+func TestRouterThatAnswersLate(t *testing.T) {
+	for after, atMost := range map[time.Duration]time.Duration{
+		2500 * time.Millisecond: 4 * time.Second, // before the network counts as unknown
+		5 * time.Minute:         5*time.Minute + slowCheck,
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m := &pc{changes: make(chan change, 4)}
+			a := newAdapter(t.TempDir(), m)
+			m.hidden.Store(true)
+			ctx, cancel := context.WithCancel(context.Background())
+			ev, err := a.Observe(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e := <-ev; e.Network.ID != "" {
+				t.Fatalf("a router nobody knows gave an identity: %+v", e)
+			}
+			start := time.Now()
+			time.AfterFunc(after, func() { m.hidden.Store(false) })
+			e := <-ev
+			if took := time.Since(start); e.Kind != platform.EventNetworkChanged || e.Network.ID == "" || took < after || took > atMost {
+				t.Errorf("the router answered after %v, reported after %v: %+v", after, took, e)
+			}
+			asked := m.lookups.Load()
+			time.Sleep(time.Hour)
+			if n := m.lookups.Load() - asked; n != 0 {
+				t.Errorf("asked %d more times for a router that is known", n)
+			}
+			cancel()
+			for range ev {
+			}
+		})
+	}
+}
+
+// A router that never answers may not keep the computer awake.
+func TestRouterThatNeverAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &pc{changes: make(chan change, 4)}
+		a := newAdapter(t.TempDir(), m)
+		m.hidden.Store(true)
+		ctx, cancel := context.WithCancel(context.Background())
+		ev, err := a.Observe(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-ev
+		time.Sleep(time.Hour)
+		if n, most := m.lookups.Load(), int64(2*askTimes+time.Hour/slowCheck); n < askTimes || n > most {
+			t.Errorf("asked %d times in an hour, at most %d expected", n, most)
+		}
+		select {
+		case e := <-ev:
+			t.Errorf("an event without a change: %+v", e)
+		default:
+		}
+		cancel()
+		for range ev {
+		}
+	})
 }
 
 func TestParseWifi(t *testing.T) {

@@ -40,6 +40,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - An exit with two DNS servers works when one of them is silent.
 - An exit that stops answering is noticed after about 15 seconds instead of up to a minute. This adds no traffic, and an idle tunnel is left alone.
 - Local filters start in about half a second also where IPv6 leads nowhere.
+- macOS and Windows: a trusted network is recognised also when its router answers late. Neither system announces that answer, so the service looks again.
+- macOS: the service no longer takes the answers to its own questions about routes for changes of the network, which kept it busy without end.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 
 ### Security
