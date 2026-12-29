@@ -1,8 +1,8 @@
 import { useState, type ReactElement } from "react";
 import { LifeBuoy } from "lucide-react";
 import type { Preferences } from "@cavevpn/contracts";
-import { Button, Segmented, Switch, TextField } from "@cavevpn/ui";
-import { go, useAgent, useApp, usePending, useReady, useText, useUi } from "../app";
+import { Badge, Button, Segmented, Switch, TextField } from "@cavevpn/ui";
+import { go, useAgent, useApp, useFailure, usePending, useReady, useText, useUi } from "../app";
 import { texts } from "../lib/text";
 import { PlaceField } from "../places/PlaceField";
 import { FailureOf, Group, Loaded } from "./parts";
@@ -36,6 +36,18 @@ const T = texts({
   historyHint: ["Μόνο αριθμοί, μόνο σε αυτόν τον υπολογιστή, έως 7 ημέρες. Αν το κλείσεις, όσα αποθηκεύτηκαν μένουν μέχρι να λήξουν. Η διαγραφή είναι στις Μετρήσεις.", "Numbers only, on this computer only, for up to 7 days. If you turn it off, what was stored stays until it expires. Deleting is in Metrics."],
   audit: ["Αρχείο ενεργειών", "Action log"],
   auditHint: ["Ώρα, είδος και αποτέλεσμα κάθε αλλαγής, έως 7 ημέρες. Χωρίς domains και χωρίς κλειδιά.", "Time, kind and result of each change, for up to 7 days. No domains and no keys."],
+  model: ["Μοντέλο σε αυτόν τον υπολογιστή", "A model on this computer"],
+  modelText: ["Προαιρετικό. Γράφει μια εξήγηση κάτω από το κείμενο των κανόνων. Παίρνει μόνο κωδικούς και αριθμούς, ποτέ ονόματα ή διευθύνσεις. Το Cave VPN δεν κατεβάζει μοντέλο: χρειάζεται ένα που τρέχεις ήδη εδώ.", "Optional. It writes an explanation below the text of the rules. It gets only codes and numbers, never names or addresses. Cave VPN does not download a model: you need one that you already run here."],
+  modelOn: ["Ανοιχτό", "On"],
+  modelOff: ["Κλειστό", "Off"],
+  modelTurnOn: ["Ενεργοποίηση", "Turn on"],
+  modelTurnOff: ["Απενεργοποίηση", "Turn off"],
+  modelUrl: ["Διεύθυνση του μοντέλου", "Address of the model"],
+  modelUrlHint: ["Μόνο σε αυτόν τον υπολογιστή, όπως http://127.0.0.1:11434", "Only on this computer, such as http://127.0.0.1:11434"],
+  modelUrlBad: ["Γράψε http://, μια διεύθυνση αυτού του υπολογιστή με αριθμούς και, αν χρειάζεται, τη θύρα. Το όνομα localhost δεν γίνεται δεκτό.", "Write http://, an address of this computer in numbers and, if needed, the port. The name localhost is not accepted."],
+  modelName: ["Όνομα του μοντέλου", "Name of the model"],
+  modelNameHint: ["Ακριβώς όπως το λέει το πρόγραμμα που το τρέχει", "Exactly as the program that runs it calls it"],
+  modelNameBad: ["Γράψε το όνομα με λατινικά γράμματα και αριθμούς, χωρίς κενά.", "Write the name in Latin letters and numbers, without spaces."],
   verifier: ["Υπηρεσία ελέγχου δημόσιας IP", "Public IP check service"],
   verifierHint: ["Διεύθυνση https που απαντά με την IP σου, κατά προτίμηση δική σου. Καλείται μόνο όταν γίνεται έλεγχος. Κενό σημαίνει χωρίς εξωτερικό έλεγχο.", "An https address that answers with your IP, preferably your own. It is called only when a check runs. Empty means no outside check."],
   badUrl: ["Γράψε μια πλήρη διεύθυνση που αρχίζει με https://.", "Write a full address that starts with https://."],
@@ -163,7 +175,50 @@ function General({ preferences }: { preferences: Preferences }): ReactElement {
           <Verifier key={preferences.exitIpVerifierUrl ?? ""} saved={preferences.exitIpVerifierUrl} />
         </div>
       </Group>
+      <LocalModel key={`${preferences.localModelUrl ?? ""} ${preferences.localModelName ?? ""}`} url={preferences.localModelUrl} name={preferences.localModelName} />
     </>
+  );
+}
+
+/** A model that the person runs on this computer. The two fields go together, because one without the other asks nobody. */
+function LocalModel({ url, name }: { url: string | null; name: string | null }): ReactElement {
+  const t = useText(T);
+  const ready = useReady();
+  const patch = usePatch();
+  const pending = usePending("prefs:model");
+  const failure = useFailure("prefs:model");
+  const [draft, setDraft] = useState({ url: url ?? "", name: name ?? "" });
+  const [tried, setTried] = useState(false);
+  const on = url !== null && name !== null;
+  const wanted = { url: draft.url.trim(), name: draft.name.trim() };
+  const changed = wanted.url !== (url ?? "") || wanted.name !== (name ?? "");
+  // The service knows which addresses are on this computer. Its answer says which field it is about.
+  const refused = failure?.reasonCode === "INVALID_REQUEST" ? failure.safeParams?.["field"] : null;
+  return (
+    <Group title={t("model")} text={t("modelText")} actions={<Badge tone={on ? "info" : "neutral"}>{t(on ? "modelOn" : "modelOff")}</Badge>}>
+      <form
+        className="box"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setTried(true);
+          if (wanted.url && wanted.name) patch("model", { localModelUrl: wanted.url, localModelName: wanted.name });
+        }}
+      >
+        <TextField label={t("modelUrl")} hint={t("modelUrlHint")} error={(tried && !wanted.url) || refused === "localModelUrl" ? t("modelUrlBad") : null} inputMode="url" spellCheck={false} autoComplete="off" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
+        <TextField label={t("modelName")} hint={t("modelNameHint")} error={(tried && !wanted.name) || refused === "localModelName" ? t("modelNameBad") : null} spellCheck={false} autoComplete="off" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        {failure && refused !== "localModelUrl" && refused !== "localModelName" ? <FailureOf name="prefs:model" /> : null}
+        <div className="row">
+          <Button type="submit" disabled={!ready || !changed} pending={pending ? t("saving") : null}>
+            {t(on ? "save" : "modelTurnOn")}
+          </Button>
+          {on ? (
+            <Button variant="quiet" disabled={!ready || pending} onClick={() => patch("model", { localModelUrl: null, localModelName: null })}>
+              {t("modelTurnOff")}
+            </Button>
+          ) : null}
+        </div>
+      </form>
+    </Group>
   );
 }
 

@@ -233,7 +233,7 @@ func TestSwitchHasNoGap(t *testing.T) {
 func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 	for mode, end := range map[string]struct{ state, flow string }{
 		"manual": {"OFF NO_HANDSHAKE", "open"},
-		"strict": {"BLOCKED TUNNEL_LOST", "closed"},
+		"strict": {"BLOCKED NO_HANDSHAKE", "closed"},
 	} {
 		t.Run(mode, func(t *testing.T) {
 			in(t, func(w *world) {
@@ -268,6 +268,63 @@ func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 				if slices.Contains(w.os.flows()[1:], "open") {
 					t.Errorf("a gap: %q", w.os.flows())
 				}
+			})
+		})
+	}
+}
+
+// "Lost, it reconnects by itself" is only said while that is what happens. A
+// first attempt has lost nothing, and after the last one nothing is promised.
+func TestLostIsOnlySaidWhileItReconnects(t *testing.T) {
+	for _, finding := range []struct{ check, reason, lost string }{
+		{"tunnel", "NO_HANDSHAKE", "TUNNEL_LOST"},
+		{"tunnel", "", "TUNNEL_LOST"}, // the check gave no answer in time
+		{"route", "ROUTE_OUTSIDE_TUNNEL", "ROUTE_LOST"},
+	} {
+		named := finding.reason
+		if named == "" {
+			named = "TIMEOUT"
+		}
+		breaks := func(w *world) {
+			status := "fail"
+			if finding.reason == "" {
+				status = "unknown"
+			}
+			w.os.set(func(o *fakeOS) {
+				o.broken[finding.check] = platform.Finding{Status: status, ReasonCode: finding.reason}
+			})
+		}
+		t.Run("first attempt "+named, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict"})
+				breaks(w)
+				n := len(a.states())
+				a.wantOp(a.connect("p1"), "error", named)
+				a.until("BLOCKED " + named)
+				for _, s := range a.states()[n:] {
+					if strings.HasSuffix(s, "_LOST") {
+						t.Errorf("it was never connected and says %q", s)
+					}
+				}
+			})
+		})
+		t.Run("was connected "+named, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict"})
+				a.wantOp(a.connect("p1"), "ok", "")
+				breaks(w)
+				w.os.emit(platform.EventTunnelLost)
+				time.Sleep(20 * time.Second)
+				if s := a.snap(); s.Operation.Result != "pending" || say(s) != "BLOCKED "+finding.lost && s.State != "CHECKING" {
+					t.Errorf("between two attempts: %s, operation %s", say(s), s.Operation.Result)
+				}
+				time.Sleep(3 * time.Minute)
+				if s := a.snap(); s.Operation.Result != "error" || say(s) != "BLOCKED "+named {
+					t.Errorf("given up: %s, operation %s", say(s), s.Operation.Result)
+				}
+				// Nobody promises it, and still nobody has to come back for it.
+				w.os.set(func(o *fakeOS) { delete(o.broken, finding.check) })
+				a.within(2*time.Minute, "EXIT_ACTIVE")
 			})
 		})
 	}
@@ -632,7 +689,7 @@ func TestForgedAddressOfAnExit(t *testing.T) {
 		answer("192.0.2.66")
 		w.os.set(func(o *fakeOS) { o.dead["192.0.2.66:51820"] = true })
 		a.ask("connection.connect", set{"profileId": "p1"})
-		a.until("BLOCKED TUNNEL_LOST") // after all attempts, not only the first one
+		a.until("BLOCKED NO_HANDSHAKE") // after all attempts, not only the first one
 		if flow := w.os.flows(); slices.Contains(flow[1:], "open") || w.os.now() != "closed" {
 			t.Errorf("applications reached %q", flow)
 		}

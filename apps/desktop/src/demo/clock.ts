@@ -1,7 +1,7 @@
 import type { Clock } from "../lib/clock";
 
-/** The moment at which every demo starts. */
-export const DEMO_START = Date.parse("2026-12-29T10:00:00Z");
+/** The moment at which the demo starts. The address can name another one, for example the night when the clock goes back. */
+export const DEMO_START = Date.parse(new URLSearchParams(globalThis.location?.search).get("start") ?? "2026-12-29T10:00:00Z");
 
 /**
  * Time for the demo. Frozen, it moves only through `advance`, so a picture and
@@ -9,6 +9,7 @@ export const DEMO_START = Date.parse("2026-12-29T10:00:00Z");
  */
 export class DemoClock implements Clock {
   private offset = 0;
+  private set = 0;
   private readonly origin = performance.now();
   private readonly timers = new Set<{ at: number; every: number | null; run: () => void }>();
 
@@ -19,7 +20,12 @@ export class DemoClock implements Clock {
   }
 
   now(): number {
-    return DEMO_START + this.mono();
+    return DEMO_START + this.set + this.mono();
+  }
+
+  /** Somebody sets the clock of the computer, forward or back. The running time knows nothing of it. */
+  turn(ms: number): void {
+    this.set += ms;
   }
 
   every(ms: number, run: () => void): () => void {

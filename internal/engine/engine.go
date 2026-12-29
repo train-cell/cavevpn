@@ -19,8 +19,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/dns/relay"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
@@ -62,7 +64,8 @@ type Options struct {
 	Platform string // as in capabilities, e.g. linux-x64
 	Boot     string // identifies this start of the computer
 	Mono     func() time.Duration
-	Users    []string // recorded at installation
+	Users    []string           // recorded at installation
+	Managed  *contracts.Profile // of the administrator, nil without one
 	Modules  []agentapi.Module
 	Tunnels  agentapi.TunnelSource // nil without the gateway module
 	Updates  func() []contracts.UpdateStatus
@@ -70,12 +73,14 @@ type Options struct {
 	// Download gets a filter list. Address asks the service the person chose
 	// for the public address. Lookup finds an exit given by name. Probe asks a
 	// name server inside the tunnel something it has to look up. Handshake
-	// times one WireGuard handshake without a tunnel.
+	// times one WireGuard handshake without a tunnel. Complete asks a model on
+	// this computer, if the person set one.
 	Download  func(ctx context.Context, s filters.Source, etag string, now time.Time) (*filters.List, error)
 	Address   func(ctx context.Context, url string, v4 bool) (netip.Addr, error)
 	Lookup    func(ctx context.Context, host string) ([]netip.Addr, error)
 	Probe     func(ctx context.Context, server netip.Addr) error
 	Handshake func(ctx context.Context, s exits.Spec, at netip.AddrPort) (time.Duration, error)
+	Complete  func(ctx context.Context, url, model string, question []advice.Message) (string, error)
 }
 
 // Engine is the running agent without its socket.
@@ -107,6 +112,7 @@ type Engine struct {
 	erasing atomic.Bool // eraseCopies is about to begin
 	calls   calls
 	drafts  drafts
+	models  modelUses
 
 	abilities abilities
 
@@ -199,6 +205,9 @@ func (e *Engine) load() error {
 	if len(st.HashKey) == 0 {
 		st.HashKey = randomKey()
 	}
+	if e.o.Managed != nil {
+		st.Profiles = append(st.Profiles, storage.Profile{Profile: *e.o.Managed}) // the first of the list, and never stored
+	}
 	e.hashKey = st.HashKey
 	recs := map[string]filters.Record{}
 	for c, raw := range st.Filters {
@@ -287,7 +296,7 @@ func (e *Engine) mono() time.Duration { return e.o.Mono() }
 // bg runs work that must be over before Close returns.
 func (e *Engine) bg(f func()) {
 	e.wg.Add(1)
-	go func() { defer e.wg.Done(); f() }()
+	go func() { defer e.wg.Done(); defer crash.Report(); f() }()
 }
 
 func randomKey() []byte {

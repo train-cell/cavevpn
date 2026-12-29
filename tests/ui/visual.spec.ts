@@ -1,4 +1,4 @@
-import { PAGES, STATES, expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+import { BANNER, PAGES, STATES, expect, test, type Cave } from "../../apps/desktop/e2e/harness";
 
 const LOOKS = [
   { theme: "dark", lang: "el" },
@@ -75,13 +75,14 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await ready(cave, "firewall");
     await cave.picture(cave.page, `firewall-moved-${look}`);
   });
-  for (const [name, width, height] of [["medium", 1100, 732], ["small", 880, 632]] as const) {
-    test(`main window ${name} ${look}`, async ({ cave }) => {
-      await cave.page.setViewportSize({ width, height });
+  // The three arrangements of the window and a large screen. Everything else is taken at 1440 by 900.
+  for (const [width, height] of [[960, 640], [1100, 700], [1280, 800], [1920, 1080]] as const) {
+    test(`main window ${width} by ${height} ${look}`, async ({ cave }) => {
+      await cave.page.setViewportSize({ width, height: height + BANNER });
       await cave.open({ scene: "EXIT_ACTIVE", theme, lang });
       await ready(cave, "");
       await cave.withoutGlobe();
-      await cave.picture(cave.page, `map-${name}-${look}`);
+      await cave.picture(cave.page, `map-${width}-${look}`);
     });
   }
   test(`details, search and dialogs ${look}`, async ({ cave }) => {
@@ -99,6 +100,24 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await expect(cave.page.locator(".guide code").first()).toBeVisible();
     await cave.picture(cave.page.locator("dialog"), `add-exit-${look}`);
   });
+  test(`explanations and the profile of the administrator ${look}`, async ({ cave }) => {
+    const say = (el: string, en: string): string => (lang === "el" ? el : en);
+    await cave.open({ scene: "BLOCKED", theme, lang, model: "answers" });
+    await cave.panel.getByRole("button", { name: say("Εξήγησέ το", "Explain this") }).click();
+    await cave.page.mouse.move(0, 0); // The drawer opened under the pointer.
+    await expect(cave.page.getByTestId("advice")).not.toBeEmpty();
+    await cave.advance(2000);
+    await expect(cave.page.getByTestId("advice").locator(".advice__model")).toBeVisible();
+    await cave.picture(cave.page.locator(".cv-drawer"), `explained-${look}`);
+    await cave.open({ theme, lang });
+    await ready(cave, "");
+    await cave.page.getByRole("button", { name: say("Σύγκριση εξόδων", "Compare exits") }).first().click();
+    await expect(cave.page.locator("dialog .advice")).toBeVisible();
+    await cave.picture(cave.page.locator("dialog"), `compare-${look}`);
+    await cave.open({ theme, lang, managed: true }, "profiles");
+    await cave.page.locator("main nav button").filter({ hasText: "Γραφείο" }).click();
+    await cave.picture(cave.page, `managed-${look}`);
+  });
   test(`components ${look}`, async ({ cave }) => {
     await cave.page.goto(`/gallery.html?theme=${theme}&lang=${lang}`);
     await expect(cave.page.locator("h1")).toBeVisible();
@@ -114,6 +133,35 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await cave.picture(cave.page, `welcome-denied-${look}`);
   });
 }
+
+test("the situations that a person meets", async ({ cave }) => {
+  const onlyHome = (): Promise<void> =>
+    cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: (all) => all.filter((e) => e.kind === "home-gateway"), profiles: (all) => all.filter((p) => p.routingMode === "HOME_GATEWAY" || p.routingMode === "LOCAL_FILTER") }));
+  const situations = {
+    "no-exit": { exits: 0 },
+    "only-home": { scene: "HOME_ACTIVE", then: onlyHome },
+    many: { exits: 1000 },
+    // Long enough for the panel to say so.
+    slow: { scene: "CONNECTING", then: () => cave.advance(32_000) },
+    lost: { scene: "lost" },
+  } as Record<string, { scene?: string; exits?: number; then?: () => Promise<void> }>;
+  for (const [name, { then, ...query }] of Object.entries(situations)) {
+    await cave.open({ ...query, theme: "dark", lang: "el" });
+    await then?.();
+    await ready(cave, "");
+    if (name === "many" || name === "slow") await cave.picture(cave.page.getByTestId("map"), `earth-${name}`, EARTH);
+    await cave.withoutGlobe();
+    await cave.picture(cave.page, `situation-${name}`);
+  }
+});
+
+test("close up, with two routes", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", theme: "dark", lang: "el" });
+  await ready(cave, "");
+  await cave.pick("Στοκχόλμη");
+  await ready(cave, "");
+  await cave.picture(cave.page.getByTestId("map"), "earth-close", EARTH);
+});
 
 test("high contrast", async ({ cave }) => {
   await cave.open({ scene: "DEGRADED", theme: "high-contrast", lang: "el" });

@@ -5,6 +5,7 @@
 //	ask run COMMAND JSON start an operation and wait for its end
 //	ask until STATE      wait for a state of the connection, print the snapshot
 //	ask states SECONDS   print every state the agent reports in that time
+//	ask advice JSON      ask for advice and wait for the model as well
 package main
 
 import (
@@ -37,7 +38,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ask COMMAND [JSON] | run COMMAND JSON | until STATE | states SECONDS")
+		return errors.New("usage: ask COMMAND [JSON] | run COMMAND JSON | until STATE | states SECONDS | advice JSON")
 	}
 	path := os.Getenv("CAVEVPN_AGENT_SOCKET")
 	if path == "" {
@@ -57,6 +58,8 @@ func run(args []string) error {
 		return a.until(args[1])
 	case args[0] == "states" && len(args) == 2:
 		return a.states(args[1])
+	case args[0] == "advice" && len(args) == 2:
+		return a.advice(args[1])
 	case args[0] == "run" && len(args) == 3:
 		return a.operation(args[1], args[2])
 	}
@@ -77,7 +80,7 @@ func (a app) ask(command, payload string) (json.RawMessage, error) {
 	if c == nil {
 		return nil, errors.New("no such command")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // two looks of a check on a bad line take 11
 	defer cancel()
 	env := contracts.Envelope{Command: command, Payload: json.RawMessage(payload)}
 	if c.Kind != "read" {
@@ -179,4 +182,43 @@ func (a app) states(seconds string) error {
 			return nil
 		}
 	}
+}
+
+// advice prints the text of the rules together with what the model said.
+func (a app) advice(payload string) error {
+	if _, err := a.ask("core.snapshot", `{"subscribe":true}`); err != nil {
+		return err
+	}
+	b, err := a.ask("advice.ask", payload)
+	if err != nil {
+		return err
+	}
+	var now contracts.AdviceAskResponse
+	if err := json.Unmarshal(b, &now); err != nil {
+		return err
+	}
+	out := map[string]any{"rules": now.Rules, "text": nil, "reasonCode": now.ReasonCode}
+	late := time.After(70 * time.Second)
+	for now.Waiting {
+		select {
+		case ev, ok := <-a.c.Events:
+			if !ok {
+				return errors.New("the agent hung up")
+			}
+			var said contracts.AdviceAnsweredEvent
+			if ev.Event != "advice.answered" || json.Unmarshal(ev.Data, &said) != nil || said.AdviceID != now.AdviceID {
+				continue
+			}
+			if err := a.reg.Events[ev.Event].Data.ValidateJSON(ev.Data); err != nil {
+				return err
+			}
+			out["text"], out["reasonCode"], now.Waiting = said.Text, said.ReasonCode, false
+		case <-late:
+			return errors.New("the model was asked and nobody says what came of it")
+		}
+	}
+	if b, err = json.Marshal(out); err == nil {
+		fmt.Println(string(b))
+	}
+	return err
 }

@@ -24,8 +24,8 @@ export function freezeTime(): DemoClock {
 
 export const loaded = <T>(data: T | null): Loadable<T> => ({ data, error: null, loading: false, at: 0 });
 
-type PanelState = Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities">;
-export const stateWith = (snapshot: Snapshot | null, more: Partial<PanelState> = {}): PanelState => ({ link: "ready", snapshot, operations: {}, exits: loaded(demoExits()), profiles: loaded(demoProfiles()), capabilities: loaded(demoCapabilities()), ...more });
+type PanelState = Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities" | "last">;
+export const stateWith = (snapshot: Snapshot | null, more: Partial<PanelState> = {}): PanelState => ({ link: "ready", snapshot, operations: {}, exits: loaded(demoExits()), profiles: loaded(demoProfiles()), capabilities: loaded(demoCapabilities()), last: null, ...more });
 
 /** A bridge that a test drives by hand. It answers only what the test gave it. */
 export class HandBridge implements Bridge {

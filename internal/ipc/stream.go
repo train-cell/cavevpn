@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"sync"
+
+	"github.com/train-cell/cavevpn/internal/agentapi"
 )
 
 // Event is something the agent tells every subscriber.
@@ -13,6 +15,9 @@ type Event struct {
 	Generation  int64
 	OperationID string
 	Data        []byte // one JSON object
+	// For makes Data for one subscriber, or nil when the event is not for that
+	// person. Without it everybody gets Data.
+	For func(agentapi.Caller) []byte
 	// Snapshot marks Data as the output of SnapshotBody, which still needs the
 	// stream identity of the subscriber it goes to.
 	Snapshot bool
@@ -38,7 +43,13 @@ func (h *Hub) Publish(ev Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.subs {
-		if !c.push(ev) {
+		one := ev
+		if ev.For != nil {
+			if one.Data = ev.For(c.Caller); one.Data == nil {
+				continue
+			}
+		}
+		if !c.push(one) {
 			delete(h.subs, c)
 			c.fail()
 		}

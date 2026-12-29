@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -57,6 +58,11 @@ func (e *Engine) ownProfile(c *call, id string) (*storage.Profile, *agentapi.Err
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.m.profiles[id]
+	if locked(p) { // everybody uses it with exits of their own
+		own := *p
+		own.Owner = c.who.UID
+		return &own, nil
+	}
 	if p == nil || !mine(p.Owner, c.who) {
 		return nil, refuse("NOT_FOUND")
 	}
@@ -178,7 +184,7 @@ func (e *Engine) profilesList(c *call) (any, *agentapi.Error) {
 	defer e.mu.Unlock()
 	var all []*storage.Profile
 	for _, p := range e.m.profiles {
-		if mine(p.Owner, c.who) {
+		if locked(p) || mine(p.Owner, c.who) {
 			all = append(all, p)
 		}
 	}
@@ -209,37 +215,50 @@ func (e *Engine) favoritesSet(c *call) (*change, *agentapi.Error) {
 
 var profileID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
-// checkProfile names the first field that does not fit. A profile that
-// contradicts itself is never stored, so nothing has to be weakened later.
+// contradiction names two settings that cannot be true together. Such a profile
+// is never stored, so nothing has to be weakened later.
+func contradiction(p *contracts.Profile) (field, rule string) {
+	gateway := p.RoutingMode == ModeHome || p.RoutingMode == ModeHomeExit
+	switch {
+	case p.RoutingMode == profileFilters && p.FailureMode == "strict":
+		return "failureMode", "STRICT_NEEDS_TUNNEL"
+	case p.RoutingMode == profileFilters && p.DNSPolicy != "local-filter", p.RoutingMode == ModeDirect && p.DNSPolicy == "gateway", gateway && p.DNSPolicy != "gateway":
+		return "dnsPolicy", "DNS_DOES_NOT_FIT_ROUTE"
+	case p.RoutingMode == profileFilters && p.Preset != "none":
+		return "preset", "PRESET_NEEDS_TUNNEL"
+	case p.RoutingMode == ModeHome && p.Preset == "combined":
+		return "preset", "COMBINED_NEEDS_EXIT"
+	case gateway && val(p.GatewayID) == "":
+		return "gatewayId", "GATEWAY_MISSING"
+	case !gateway && val(p.GatewayID) != "":
+		return "gatewayId", "GATEWAY_DOES_NOT_FIT_ROUTE"
+	case p.Preset == "combined" && p.FailureMode != "strict":
+		return "failureMode", "COMBINED_IS_STRICT"
+	case p.Preset == "combined" && p.LanAccess:
+		return "lanAccess", "COMBINED_HAS_NO_LAN"
+	case p.Preset == "combined" && p.RoutingMode == ModeDirect && p.DNSPolicy != "local-filter":
+		return "dnsPolicy", "COMBINED_NEEDS_FILTERS"
+	}
+	return "", ""
+}
+
+// checkProfile names the first field that does not fit.
 func (e *Engine) checkProfile(p *contracts.Profile, who agentapi.Caller) *agentapi.Error {
 	bad := func(field, rule string) *agentapi.Error {
 		return refuseWith("PROFILE_UNSUPPORTED", map[string]any{"field": field, "rule": rule, "missing": []string{rule}})
 	}
 	p.DisplayName = exits.CleanLabel(p.DisplayName)
-	gateway := p.RoutingMode == ModeHome || p.RoutingMode == ModeHomeExit
 	switch {
+	case p.Managed != nil && *p.Managed || p.ProfileID == managedID:
+		return refuse(ReasonManaged)
 	case p.DisplayName == "" || !profileID.MatchString(p.ProfileID):
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "displayName"})
-	case p.Managed != nil && *p.Managed:
-		return refuse("POLICY_MANAGED")
-	case p.RoutingMode == profileFilters && p.FailureMode == "strict":
-		return bad("failureMode", "STRICT_NEEDS_TUNNEL")
-	case p.RoutingMode == profileFilters && p.DNSPolicy != "local-filter", p.RoutingMode == ModeDirect && p.DNSPolicy == "gateway", gateway && p.DNSPolicy != "gateway":
-		return bad("dnsPolicy", "DNS_DOES_NOT_FIT_ROUTE")
-	case p.RoutingMode == profileFilters && p.Preset != "none":
-		return bad("preset", "PRESET_NEEDS_TUNNEL")
-	case p.RoutingMode == ModeHome && p.Preset == "combined":
-		return bad("preset", "COMBINED_NEEDS_EXIT")
-	case gateway && val(p.GatewayID) == "":
-		return bad("gatewayId", "GATEWAY_MISSING")
-	case !gateway && val(p.GatewayID) != "":
-		return bad("gatewayId", "GATEWAY_DOES_NOT_FIT_ROUTE")
-	case p.Preset == "combined" && p.FailureMode != "strict":
-		return bad("failureMode", "COMBINED_IS_STRICT")
-	case p.Preset == "combined" && p.LanAccess:
-		return bad("lanAccess", "COMBINED_HAS_NO_LAN")
-	case p.Preset == "combined" && p.RoutingMode == ModeDirect && p.DNSPolicy != "local-filter":
-		return bad("dnsPolicy", "COMBINED_NEEDS_FILTERS")
+	}
+	if field, rule := contradiction(p); field != "" {
+		return bad(field, rule)
+	}
+	if field := e.below(*p, false); field != "" {
+		return tooLow(field)
 	}
 	if p.AllowedExitIDs == nil {
 		p.AllowedExitIDs = []string{}
@@ -329,6 +348,9 @@ func (e *Engine) profilesClone(c *call) (*change, *agentapi.Error) {
 	if p.DisplayName == "" {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "displayName"})
 	}
+	if field := e.below(p.Profile, false); field != "" {
+		return nil, tooLow(field)
+	}
 	return e.putProfile(p), nil
 }
 
@@ -345,18 +367,20 @@ func (e *Engine) profilesRemove(c *call) (*change, *agentapi.Error) {
 	busy := e.m.usesProfile(req.ProfileID)
 	e.mu.Unlock()
 	switch {
+	case locked(p):
+		return nil, refuse(ReasonManaged)
 	case busy:
 		return nil, because("CONFLICT", "PROFILE_IN_USE")
-	case p.Managed != nil && *p.Managed:
-		return nil, refuse("POLICY_MANAGED")
+	case e.awaited(req.ProfileID):
+		return nil, e.waits(c.who)
 	}
-	return &change{bump: true, events: []string{"profiles.changed", "exits.changed"}, audit: "profile-removed",
+	return &change{bump: true, erases: true, events: []string{"profiles.changed", "exits.changed"}, audit: "profile-removed",
 		db: func(tx *storage.Tx) { tx.DeleteProfile(req.ProfileID) }, apply: func(m *model) { delete(m.profiles, req.ProfileID) }}, nil
 }
 
 func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	e.mu.Lock()
-	old := e.m.prefs
+	old := e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
 	n := old
 	// Only the fields that were sent change. null clears one.
@@ -370,23 +394,68 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelUrl"})
 	}
 	if n.LocalModelName != nil && !advice.ValidName(*n.LocalModelName) {
-		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelName"})
+		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "localModelName", "reason": "MODEL_NAME"})
 	}
 	if n.ResolverID != nil {
 		if _, ok := resolver.LookupProvider(*n.ResolverID); !ok {
 			return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "resolverId"})
 		}
 	}
-	return e.setPreferences(old, n)
+	return e.setPreferences(c.who.UID, old, n)
 }
 
-func (e *Engine) setPreferences(old, n contracts.Preferences) (*change, *agentapi.Error) {
+// ownPreferences belong to one account. Nobody else sees or uses them. Whoever
+// chooses the model gets the facts about the exits of the one who asks, and
+// writes the text that person reads.
+type ownPreferences struct {
+	ModelURL  *string `json:"modelUrl,omitempty"`
+	ModelName *string `json:"modelName,omitempty"`
+	Home      *string `json:"home,omitempty"` // the place this person calls home
+}
+
+func ownOf(p contracts.Preferences) ownPreferences {
+	return ownPreferences{p.LocalModelURL, p.LocalModelName, p.HomeLocationID}
+}
+
+// shared is p without what belongs to one account.
+func shared(p contracts.Preferences) contracts.Preferences {
+	p.LocalModelURL, p.LocalModelName, p.HomeLocationID = nil, nil, nil
+	return p
+}
+
+// setPreferences stores what everybody shares and what belongs to this account
+// apart from each other.
+func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*change, *agentapi.Error) {
+	was, is, all := ownOf(old), ownOf(n), shared(n)
+	other := val(was.ModelURL) != val(is.ModelURL) || val(was.ModelName) != val(is.ModelName)
+	onlyOwn := !reflect.DeepEqual(was, is) && reflect.DeepEqual(all, shared(old))
+	e.mu.Lock()
+	own := maps.Clone(e.m.own)
+	e.mu.Unlock()
+	if own == nil {
+		own = map[string]ownPreferences{}
+	}
+	if own[uid] = is; is == (ownPreferences{}) {
+		delete(own, uid)
+	}
 	ch := &change{result: n, bump: true,
-		db: func(tx *storage.Tx) { tx.PutSetting("preferences", n) }, apply: func(m *model) { m.prefs = n },
-		extra: func(send publisher) { send("preferences.changed", n) }}
-	if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
-		ch.after = func() {
-			e.co.consent.withdraw() // a running question was asked for the old choice
+		db:    func(tx *storage.Tx) { tx.PutSetting("preferences", all); tx.PutSetting("own-preferences", own) },
+		apply: func(m *model) { m.prefs, m.own = all, own },
+		extra: func(send publisher) {
+			everybody := e.everybodysPreferences()
+			send("preferences.changed", personal(func(to string) any {
+				if onlyOwn && to != uid {
+					return nil // nobody else has to know
+				}
+				return everybody(to)
+			}))
+		}}
+	ch.after = func() { // a running question was asked for the old choice
+		if other {
+			e.models.of(uid).setting.withdraw()
+		}
+		if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
+			e.co.consent.withdraw()
 			e.later(e.verifierChanged)
 		}
 	}
@@ -396,6 +465,12 @@ func (e *Engine) setPreferences(old, n contracts.Preferences) (*change, *agentap
 		}
 	}
 	return ch, nil
+}
+
+// everybodysPreferences tells each account the shared preferences together with
+// its own. It is used while mu is held.
+func (e *Engine) everybodysPreferences() personal {
+	return func(uid string) any { return e.m.prefsOf(uid) }
 }
 
 // changeProvider moves a running connection to another DNS provider. When that
@@ -423,7 +498,7 @@ func (e *Engine) keepPreference(old contracts.Preferences) (stored <-chan struct
 	return e.amend("preferences.changed", func(m *model) (any, func(*storage.Tx)) {
 		m.prefs.ResolverID = old.ResolverID
 		p := m.prefs
-		return p, func(tx *storage.Tx) { tx.PutSetting("preferences", p) }
+		return e.everybodysPreferences(), func(tx *storage.Tx) { tx.PutSetting("preferences", p) }
 	})
 }
 
@@ -462,11 +537,11 @@ func (e *Engine) resolverSetUpstream(c *call) (*change, *agentapi.Error) {
 		return nil, refuseWith("NOT_FOUND", map[string]any{"field": "resolverId"})
 	}
 	e.mu.Lock()
-	old := e.m.prefs
+	old := e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
 	n := old
 	n.ResolverID = &req.ResolverID
-	ch, err := e.setPreferences(old, n)
+	ch, err := e.setPreferences(c.who.UID, old, n)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +701,7 @@ func (e *Engine) exceptionsList(*call) (any, *agentapi.Error) {
 	defer e.mu.Unlock()
 	out := contracts.ExceptionsListResponse{Items: []contracts.Exception{}}
 	for _, l := range e.m.leases {
-		if d, ok := readException(l); ok && leaseLeft(l, e.now(), e.mono(), e.o.Boot) > 0 {
+		if d, ok := readException(l); ok && leaseLeft(l, e.now(), e.mono()) > 0 {
 			out.Items = append(out.Items, showException(l, d))
 		}
 	}
@@ -692,8 +767,8 @@ func (e *Engine) exceptionsRemove(c *call) (*change, *agentapi.Error) {
 	if !ok || l.Kind != leaseException {
 		return nil, refuse("NOT_FOUND")
 	}
-	ch := &change{bump: true, events: []string{"filters.changed"}, audit: "exception-removed",
-		db: func(tx *storage.Tx) { tx.DeleteLease(l.ID) }, apply: func(m *model) { delete(m.leases, l.ID) }, after: e.erased}
+	ch := &change{bump: true, events: []string{"filters.changed"}, audit: "exception-removed", erases: true,
+		db: func(tx *storage.Tx) { tx.DeleteLease(l.ID) }, apply: func(m *model) { delete(m.leases, l.ID) }}
 	next := slices.DeleteFunc(e.exceptions(), func(x dns.Exception) bool { return x.ID == l.ID })
 	if err := e.applyRules(ch, e.activeLists(), next, e.before); err != nil {
 		return nil, err

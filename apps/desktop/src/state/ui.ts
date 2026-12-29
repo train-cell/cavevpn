@@ -11,7 +11,8 @@ export type PlaceTab = "all" | "available" | "favorites";
 export type Dialog =
   | { kind: "exit-add"; source?: "wireguard" | "server" | "gateway"; locationId?: string | null }
   | { kind: "exit-edit"; exitId: string }
-  | { kind: "exit-remove"; exitId: string };
+  | { kind: "exit-remove"; exitId: string }
+  | { kind: "exit-compare" };
 
 /** Everything the person chose on the screen. Nothing here says what the network does. */
 export interface UiState {
@@ -24,6 +25,8 @@ export interface UiState {
   tab: PlaceTab;
   query: string;
   details: boolean;
+  /** The details were opened to read an explanation, so it is asked for at once. */
+  explain: boolean;
   /** The list as a surface that slides in, on narrow windows. */
   places: boolean;
   dialog: Dialog | null;
@@ -63,6 +66,7 @@ export function createUi(): Store<UiState> {
     tab: "all",
     query: "",
     details: false,
+    explain: false,
     places: false,
     dialog: null,
     focus: null,

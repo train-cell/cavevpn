@@ -4,12 +4,17 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Verdict is what a visit to a DNS provider showed.
@@ -18,13 +23,18 @@ type Verdict int
 const (
 	Unreachable Verdict = iota
 	Untrusted           // somebody answers there without the right certificate
-	Trusted
+	Trusted             // it is the right one, and its answer is late or does not come
+	Answers             // it is the right one and answers at once
 )
 
 const (
 	lookRole  = "look"
 	lookLimit = 3 * time.Second
-	codeBase  = 20 // lower exit codes have other meanings
+	// atOnce covers the three round trips of a new connection on a line in good
+	// order. Whoever needs longer may be too slow for the resolver as well, and
+	// then nothing is known about the answers it gets.
+	atOnce   = 500 * time.Millisecond
+	codeBase = 20 // lower exit codes have other meanings
 )
 
 // Look connects to a provider the way the resolver does and says what is there.
@@ -43,7 +53,7 @@ func Look(ctx context.Context, o Options, name, bundle string, at []netip.AddrPo
 		return Unreachable
 	}
 	var exit *exec.ExitError
-	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() < codeBase || exit.ExitCode() > codeBase+int(Trusted) {
+	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() < codeBase || exit.ExitCode() > codeBase+int(Answers) {
 		return Unreachable
 	}
 	return Verdict(exit.ExitCode() - codeBase)
@@ -70,13 +80,18 @@ func look(args []string) Verdict {
 	seen := make(chan Verdict, len(at))
 	for _, a := range at {
 		go func() {
+			began := time.Now()
 			d := tls.Dialer{Config: conf}
 			conn, err := d.DialContext(ctx, "tcp", a)
 			var cert *tls.CertificateVerificationError
 			switch {
 			case err == nil:
+				if answers(ctx, conn) && time.Since(began) < atOnce {
+					seen <- Answers
+				} else {
+					seen <- Trusted
+				}
 				_ = conn.Close()
-				seen <- Trusted
 			case errors.As(err, &cert):
 				seen <- Untrusted
 			default:
@@ -86,7 +101,37 @@ func look(args []string) Verdict {
 	}
 	best := Unreachable
 	for range at {
-		best = max(best, <-seen)
+		if best = max(best, <-seen); best == Answers {
+			break // the others cannot change that
+		}
 	}
 	return best
+}
+
+// answers asks for the start of the root zone, which every resolver knows.
+func answers(ctx context.Context, c net.Conn) bool {
+	const id = 1
+	m := dnsmessage.Message{Header: dnsmessage.Header{ID: id, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET}}}
+	q, err := m.Pack()
+	if err != nil {
+		return false
+	}
+	if t, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(t)
+	}
+	if _, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...)); err != nil {
+		return false
+	}
+	var size [2]byte
+	if _, err := io.ReadFull(c, size[:]); err != nil {
+		return false
+	}
+	b := make([]byte, binary.BigEndian.Uint16(size[:]))
+	if _, err := io.ReadFull(c, b); err != nil {
+		return false
+	}
+	var p dnsmessage.Parser
+	h, err := p.Start(b)
+	return err == nil && h.Response && h.ID == id
 }

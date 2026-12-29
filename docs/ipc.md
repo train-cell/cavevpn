@@ -87,18 +87,74 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 
 `advice.ask` explains the state, or compares the exits that a profile accepts. `rules` holds the text of fixed rules. It is always there.
 
-A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then.
+A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then. These two belong to the account that sets them, and so does `homeLocationId`. No other account sees them, uses them or can change them. The other preferences are the same for everybody on the computer.
 
 - The address is `http://` with a loopback address, not a name, and an optional port. Everything else is refused.
-- With a model, `waiting` is `true` and `advice.answered` brings its text once, or a reason code. The model may take longer than an answer on this channel. While one question is open, another one gets `BUSY`.
+- The name has up to 100 letters, digits and the signs `. : / _ - @`. What looks like a link or a mail address is refused, with the reason `MODEL_NAME`.
+- With a model, `waiting` is `true`, and `advice.answered` brings its text or a reason code within a minute. This event comes once for every question, and only to the account that asked.
+- Without one, `waiting` is `false` and `reasonCode` says why: `MODEL_OFF`, `NO_SAFE_EXIT` when there is nothing to compare, or `BUSY` while the model works on another question of the same account.
+- The agent sends the question to `/v1/chat/completions` without a proxy and follows no redirect. It holds codes, statuses, totals of the session and numbers in place of exits.
+- An answer is thrown away when it names another state, a number that is not in the facts, an address, a link or a command, or claims protection that nobody confirmed. This cannot find every mistake.
+- Nothing of a question or an answer is stored or logged.
 - `text` is plain text. Show it as text, next to `rules`, with the name in `model`. It changes nothing and proves nothing.
 - Both texts call the exits by number. `exitIds` says which exit has which number, so the app can show the names. The model never learns them.
 
+## A change that waits
+
+A change that touches the running connection counts for 60 seconds. `policy.confirm` keeps it, `policy.rollback` takes it back, and so does the agent when nobody answers.
+
+- Only the account that made the change can answer it, or the administrator of the computer. To confirm means "I still have access", and nobody else can say that. Others get `NOT_FOUND`. The same goes for `policy.rollback` later on, also after a restart.
+- `policy.pending` goes only to the account that made the change. `pendingConfirmation` in the snapshot and `policy.settled` also reach the administrator. For everybody else `pendingConfirmation` is `null`.
+- A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
+- A change that only takes access to the local network back never waits.
+
+## When names or the tunnel stay silent
+
+A name that is not answered does not say why. The counters of the tunnel do, so the agent looks at both before it cuts a connection:
+
+| What it finds | State | The connection |
+|---|---|---|
+| Names are late or the DNS provider does not answer, and the tunnel still brings something | `DEGRADED` with `DNS_NO_ANSWER` or `DNS_PROVIDER_UNREACHABLE` | stays as it is |
+| Nothing at all comes back | after 10 seconds `CHECKING` with `TUNNEL_SILENT`, after 20 seconds `TUNNEL_LOST` | is made again, or blocked |
+| Answers are wrong: false signatures, another server in place of the provider, a filter that does not filter | `DNS_UNAVAILABLE` | is made again, or blocked |
+
+A living exit answers a handshake within that time, also when it is slow. While the connection is tried again, the silence stays the reason until something comes back. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
+
 ## A profile of the administrator
 
-A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it. `profiles.save` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
+A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
 
-It is also a lower limit. While it exists, no profile with less protection can be saved, previewed or connected. The answer is `POLICY_MANAGED`, and `safeParams.field` names the first setting that is below the limit. Disconnecting stays possible.
+It is also a lower limit. No profile with less protection can be saved, previewed or connected. The answer is `POLICY_MANAGED`, and `safeParams.field` names the first setting that is below the limit:
+
+| Field | Below the limit |
+|---|---|
+| `routingMode` | Only local filters, when the limit is a VPN |
+| `dnsPolicy` | Anything but `local-filter`, when the limit is `local-filter` |
+| `failureMode` | `manual`, when the limit is `strict` |
+| `lanAccess` | On, when it is off in the limit. New rules for the local network are refused too, and older ones open nothing (`inactiveReason` is `POLICY_MANAGED`). |
+| `blockWithoutExitIp` | Off, when it is on in the limit or the limit is `combined`. `allowUnverifiedExitIp` is refused too. |
+
+What was stored before the limit came stays stored and cannot be used. If such a profile was connected, the agent does not connect it again after a restart. A strict guard stays in place then.
+
+A change that made a profile stronger cannot be taken back when the old profile is below the limit. `policy.rollback` answers `POLICY_MANAGED`. If such a change still waits for its confirmation when the minute ends or the service starts, it stays: the connection goes on with the stronger profile, `policy.settled` says `confirmed`, and an operation that wanted to go back ends with `POLICY_MANAGED`. The agent then forgets the old profile. After another restart `policy.rollback` answers `NOT_FOUND`, also when the limit is gone.
+
+The limit does not cover everything. Disconnecting stays possible, and so does choosing filter categories, exceptions for names and the DNS provider. An administrator of the computer can change all of this.
+
+The administrator writes a file and runs `sudo cavevpn-agent manage FILE`. It counts from the next start of the service. `sudo cavevpn-agent unmanage` takes it away.
+
+```json
+{
+  "displayName": "Office",
+  "routingMode": "DIRECT",
+  "dnsPolicy": "local-filter",
+  "failureMode": "strict",
+  "lanAccess": false,
+  "preset": "none",
+  "blockWithoutExitIp": true
+}
+```
+
+`routingMode` is `DIRECT` or `LOCAL_FILTER`. `lanAccess`, `preset` and `blockWithoutExitIp` may be left out. Anything else in the file is refused: exits, home gateways and networks have other IDs on every computer. If the stored file is damaged, the service does not start, because people could otherwise go below the limit without anybody noticing.
 
 ## Modules inside the agent
 
@@ -179,8 +235,8 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `DNS_PROVIDER_UNTRUSTED` | Ο πάροχος DNS δεν απέδειξε ποιος είναι. Μπορεί κάποιος να παρεμβαίνει. Δοκίμασε από άλλο δίκτυο. | The DNS provider did not prove who it is. Somebody may be interfering. Try from another network. |
 | `DNS_PROVIDER_UNREACHABLE` | Ο πάροχος DNS δεν απαντά. Δοκίμασε ξανά ή διάλεξε άλλον. | The DNS provider does not answer. Try again, or choose another one. |
 | `DNSSEC_FAILED` | Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής. Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο. | A DNS answer did not pass its signature check. It was not used. Try again, or choose another provider. |
-| `DNS_NO_ANSWER` | Κανείς δεν απάντησε σε μια ερώτηση DNS. Δοκίμασε ξανά. | Nobody answered a DNS question. Try again. |
-| `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Ξεκινά ξανά μόνο του. | The local DNS stopped. It starts again by itself. |
+| `DNS_NO_ANSWER` | Δεν ήρθε έγκαιρα απάντηση σε μια ερώτηση DNS. Δοκίμασε ξανά. | No answer to a DNS question came in time. Try again. |
+| `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Αν μείνει έτσι, συνδέσου ξανά. | The local DNS stopped. If it stays like this, connect again. |
 | `DNS_NOT_MANAGED` | Το σύστημα δεν ρωτά το DNS που ορίστηκε. Συνδέσου ξανά. | The system does not ask the DNS that was set. Connect again. |
 | `FILTER_NOT_WORKING` | Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα. Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά. | The filters did not block the test name. Try again. If it goes on, open diagnostics. |
 | `NO_HANDSHAKE` | Η έξοδος δεν απάντησε. Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί. | The exit did not answer. Check that the server runs and knows your key. |
@@ -231,13 +287,17 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `PREVIEW_EXPIRED` | Η προεπισκόπηση έληξε. Κάνε νέα. | The preview has expired. Make a new one. |
 | `PREVIEW_DIFFERS` | Αυτό δεν είναι ό,τι έδειξε η προεπισκόπηση. Κάνε νέα. | This is not what the preview showed. Make a new one. |
 | `WAITS_FOR_CONFIRMATION` | Μια άλλη αλλαγή περιμένει την επιβεβαίωσή σου. Απάντησε πρώτα σε εκείνη. | Another change waits for your confirmation. Answer that one first. |
+| `OTHER_CHANGE_WAITS` | Κάποιος άλλος σε αυτόν τον υπολογιστή άλλαξε κάτι και δεν έχει απαντήσει ακόμα αν λειτουργεί. Δοκίμασε ξανά σε ένα λεπτό. Χωρίς απάντηση, εκείνη η αλλαγή δεν περιμένει περισσότερο. | Somebody else on this computer changed something and has not said yet whether it works. Try again in a minute. Without an answer, that change does not wait any longer. |
 | `NOTHING_TO_CONFIRM` | Δεν περιμένει καμία αλλαγή. | No change is waiting. |
 | `KEY_REUSED` | Το ίδιο αναγνωριστικό στάλθηκε με άλλο περιεχόμενο. | The same identifier came with different content. |
 | `OUTCOME_UNKNOWN` | Η υπηρεσία σταμάτησε στη μέση. Δεν είναι γνωστό αν έγινε. Δες την κατάσταση πριν δοκιμάσεις ξανά. | The service stopped in the middle. Nobody knows whether it was done. Look at the state before you try again. |
 | `UNKNOWN_COMMAND` | Η υπηρεσία δεν γνωρίζει αυτή την εντολή. | The service does not know this command. |
 | `GUARD_ACTIVE` | Όσο ισχύει η προστασία, οι άλλες έξοδοι δεν είναι προσβάσιμες. Αποσυνδέσου για να τις συγκρίνεις. | While protection is active, other exits cannot be reached. Disconnect to compare them. |
 | `TOO_SOON` | Η τελευταία μέτρηση έγινε πριν από λίγο. Περίμενε λίγο. | The last measurement was a moment ago. Wait a little. |
+| `MANAGED_PROFILE_INVALID` | Αυτό δεν είναι προφίλ διαχειριστή που μπορεί να ισχύσει. Δεν άλλαξε τίποτα. Διόρθωσε το πεδίο που αναφέρεται. | This is not a managed profile that can work. Nothing was changed. Correct the field that is named. |
+| `MANAGED_PROFILE_DAMAGED` | Το προφίλ του διαχειριστή δεν διαβάζεται, οπότε η υπηρεσία δεν ξεκινά. Ο διαχειριστής μπορεί να το βάλει ξανά με cavevpn-agent manage ή να το αφαιρέσει με cavevpn-agent unmanage. | The managed profile cannot be read, so the service does not start. The administrator can put it in place again with cavevpn-agent manage, or take it away with cavevpn-agent unmanage. |
 | `MODEL_OFF` | Δεν έχεις ορίσει μοντέλο σε αυτόν τον υπολογιστή. Οι κανόνες απαντούν και χωρίς αυτό. | You did not set a model on this computer. The rules answer without one. |
+| `MODEL_NAME` | Αυτό το όνομα μοντέλου δεν γίνεται δεκτό. Επιτρέπονται έως 100 λατινικά γράμματα, αριθμοί και τα σημεία . : / _ - @. Δεν γίνεται δεκτό ό,τι μοιάζει με σύνδεσμο ή διεύθυνση email. | This model name is not accepted. Up to 100 Latin letters, digits and the signs . : / _ - @ are allowed. Anything that looks like a link or a mail address is not. |
 | `MODEL_UNREACHABLE` | Το μοντέλο δεν απάντησε. Έλεγξε ότι λειτουργεί και ότι η διεύθυνση και το όνομα είναι σωστά. | The model did not answer. Check that it runs and that the address and the name are right. |
 | `MODEL_TOO_SLOW` | Το μοντέλο άργησε πάρα πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο. | The model took too long. Try again, or choose a smaller model. |
 | `MODEL_ANSWER_UNUSABLE` | Η απάντηση του μοντέλου δεν ταιριάζει με όσα ισχύουν, οπότε δεν εμφανίζεται. | The answer of the model does not fit the facts, so it is not shown. |
@@ -441,6 +501,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `exit-ip-verifier` | Δεν έχει οριστεί υπηρεσία που επιβεβαιώνει τη δημόσια διεύθυνση. Όρισέ την στις ρυθμίσεις. | No service that confirms the public address is set. Set one in the settings. |
 | `gateway` | Κανόνες για άλλες συσκευές εφαρμόζει μόνο η οικιακή πύλη. Όρισέ τους στην πύλη. | Only the home gateway applies rules for other devices. Set them on the gateway. |
 | `block-rule` | Ό,τι δεν περνά από το VPN κόβεται ήδη, οπότε εδώ γίνονται μόνο εξαιρέσεις. | Everything outside the VPN is stopped already, so only exceptions can be made here. |
+| `no-exit` | Δεν έχεις προσθέσει ακόμη καμία έξοδο. Πρόσθεσε μία στις τοποθεσίες. | You have not added an exit yet. Add one under Places. |
 | `not-allowed` | Το προφίλ δεν επιτρέπει αυτή την έξοδο. Διάλεξε άλλη ή άλλαξε το προφίλ. | The profile does not allow this exit. Choose another one, or change the profile. |
 | `disabled` | Η έξοδος είναι απενεργοποιημένη. Διάλεξε άλλη. | The exit is disabled. Choose another one. |
 | `expired` | Η έξοδος έχει λήξει. Ζήτησε καινούριο αρχείο από τον διαχειριστή της. | The exit has expired. Ask whoever runs it for a new file. |

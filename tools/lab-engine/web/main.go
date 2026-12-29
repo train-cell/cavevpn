@@ -1,0 +1,89 @@
+// Command web plays services on the pretend Internet of the lab.
+//
+//	web doh ADDRESS CERT KEY ANSWER   DNS over HTTPS that gives every name one address
+//	web video ADDRESS                 a film service that refuses everybody
+//	web portal ADDRESS                the sign-in page of a hotel. It prints the
+//	                                  address of everybody who signs in.
+package main
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	switch {
+	case len(args) == 5 && args[0] == "doh":
+		to, err := netip.ParseAddr(args[4])
+		if err != nil {
+			return err
+		}
+		return serve(args[1], doh(to)).ListenAndServeTLS(args[2], args[3])
+	case len(args) == 2 && args[0] == "video":
+		return serve(args[1], func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "This film is not available through a VPN.", http.StatusForbidden)
+		}).ListenAndServe()
+	case len(args) == 2 && args[0] == "portal":
+		return serve(args[1], portal).ListenAndServe()
+	}
+	return errors.New("usage: web doh ADDRESS CERT KEY ANSWER | video ADDRESS | portal ADDRESS")
+}
+
+func serve(address string, h http.HandlerFunc) *http.Server {
+	return &http.Server{Addr: address, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+}
+
+func doh(to netip.Addr) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if r.Method == http.MethodGet {
+			b, err = base64.RawURLEncoding.DecodeString(r.URL.Query().Get("dns"))
+		}
+		var m dnsmessage.Message
+		if err != nil || m.Unpack(b) != nil || len(m.Questions) != 1 {
+			http.Error(w, "not a question", http.StatusBadRequest)
+			return
+		}
+		m.Response, m.Additionals = true, nil
+		if q := m.Questions[0]; q.Type == dnsmessage.TypeA {
+			m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}, Body: &dnsmessage.AResource{A: to.As4()}}}
+		}
+		if b, err = m.Pack(); err != nil {
+			http.Error(w, "no answer", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(b)
+		fmt.Println(m.Questions[0].Name)
+	}
+}
+
+// portal sends everybody to the sign-in page, whatever they asked for.
+func portal(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/hotel" && r.Method == http.MethodPost:
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		fmt.Println(host)
+		fmt.Fprintln(w, "Welcome.")
+	case r.URL.Path == "/hotel":
+		fmt.Fprintln(w, "Sign in to use the network of the hotel.")
+	default:
+		http.Redirect(w, r, "http://10.81.10.254:8080/hotel", http.StatusFound)
+	}
+}

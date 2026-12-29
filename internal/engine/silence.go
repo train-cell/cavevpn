@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -101,5 +102,74 @@ func (e *Engine) listen() {
 		m.f.set(CheckTunnel, proof{status: pending, wall: e.now(), at: e.mono(), ttl: localTTL})
 		m.f.reason = ReasonSilent
 	})
+	e.co.silence = true
 	e.recheck("", false)
+}
+
+const (
+	lateGap  = 2 * time.Second  // between looks at first, while names are not answered
+	lateFast = 30 * time.Second // and for how long
+	// deadLimit is longer than a living exit can stay silent. Without an answer
+	// WireGuard asks for a new handshake after 15 seconds, and gets one.
+	deadLimit = 20 * time.Second
+)
+
+// received is how much the tunnel has brought so far.
+func (e *Engine) received(ctx context.Context) (n uint64, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, blockLimit)
+	defer cancel()
+	r, err := ask(ctx, e, e.o.Adapter.ReadCounters)
+	if err != nil || r.RxBytes == nil {
+		return 0, false
+	}
+	return *r.RxBytes, true
+}
+
+// unanswered reports whether a check failed only because no name was answered.
+// A wrong answer is something else.
+func unanswered(f *failure) bool {
+	return f != nil && f.reason == ReasonDNS && (f.detail == "DNS_NO_ANSWER" || f.detail == "DNS_PROVIDER_UNREACHABLE")
+}
+
+// quiet is how long the tunnel has brought nothing, when before was the counter
+// at began. The last handshake counts for minutes and does not tell a dead exit
+// from a slow line, but this does. It goes on from one attempt to the next, until something comes back.
+func (e *Engine) quiet(ctx context.Context, began time.Duration, before uint64, counted bool) time.Duration {
+	c := &e.co
+	now, ok := e.received(ctx)
+	if !counted || !ok || now != before {
+		return 0
+	}
+	if c.quietSince == 0 || now != c.quietAt || began < c.quietSince {
+		c.quietSince, c.quietAt = began, now // it may have moved between two checks as well
+	}
+	return e.mono() - c.quietSince
+}
+
+func (e *Engine) noHandshake(f findings) *failure {
+	const detail = "NO_HANDSHAKE"
+	f.proofs[CheckTunnel] = proof{status: failed, detail: detail, wall: e.now(), at: e.mono(), ttl: localTTL}
+	return broken(ReasonTunnel, detail)
+}
+
+// waitForTunnel says that nothing comes back, and looks again soon.
+func (e *Engine) waitForTunnel() {
+	e.update(func(m *model) {
+		m.f.set(CheckTunnel, proof{status: pending, wall: e.now(), at: e.mono(), ttl: localTTL})
+		m.f.reason = ReasonSilent
+	})
+	e.planChecks()
+	e.co.nextCheck = e.mono() + lateGap
+}
+
+// withoutNames goes on without the check of the names, and returns what else is
+// wrong. A connection that works is not cut because answers are late: that would
+// not make them faster, and would end everything else as well. Nothing gets out
+// beside the tunnel in the meantime, and names stay without an answer.
+func (f *findings) withoutNames(bad *failure) *failure {
+	p := f.proofs[CheckDNS]
+	p.reason = bad.detail // shown as what it is, and not as DNS that failed
+	f.proofs[CheckDNS] = p
+	f.required = slices.DeleteFunc(slices.Clone(f.required), func(c string) bool { return c == CheckDNS })
+	return f.judge()
 }

@@ -18,15 +18,30 @@ export function mismatches(exit: Exit, profile: Profile, now: number): Mismatch[
   return found;
 }
 
+/** The profile accepts the exit. One that is off or has run out for now stays the answer, and the panel says why it cannot be used. */
+export const allows = (exit: Exit, profile: Profile, now: number): boolean => mismatches(exit, profile, now).every((one) => one === "disabled" || one === "expired");
+
 /**
- * The exit that one press should use when the person has not chosen another:
+ * The exit that one press should use when nothing was used or chosen yet:
  * the one of the profile, then the one the agent recommends, then the only one.
- * Without any of these the person chooses. Nothing is guessed.
+ * Without any of these the person chooses. Nothing is guessed. A preferred exit
+ * that cannot be used now is still the answer: the reason is said, and no exit
+ * in another country takes its place.
  */
 export function defaultExit(exits: readonly Exit[], profile: Profile | null, now: number): Exit | null {
   if (!profile || !usesTunnel(profile)) return null;
+  const preferred = exits.find((exit) => exit.exitId === profile.preferredExitId);
+  if (preferred) return preferred;
   const usable = exits.filter((exit) => mismatches(exit, profile, now).length === 0);
-  return usable.find((exit) => exit.exitId === profile.preferredExitId) ?? recommended(usable) ?? (usable.length === 1 ? usable[0]! : null);
+  return recommended(usable) ?? (usable.length === 1 ? usable[0]! : null);
+}
+
+/** The same inside one place that the person chose: the best there, or the only one with what it lacks. */
+export function exitInPlace(exits: readonly Exit[], profile: Profile | null, now: number): Exit | null {
+  if (!profile || !usesTunnel(profile)) return null;
+  const usable = exits.filter((exit) => mismatches(exit, profile, now).length === 0);
+  const ranked = usable.filter((exit) => exit.rank !== null).sort((a, b) => a.rank! - b.rank!);
+  return usable.find((exit) => exit.exitId === profile.preferredExitId) ?? ranked[0] ?? (usable.length === 1 ? usable[0]! : exits.length === 1 ? exits[0]! : null);
 }
 
 /** Only the agent ranks exits, because only it has measured them. */
@@ -43,16 +58,25 @@ export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "s
   if (last) return last;
   const exits = state.exits.data ?? [];
   // Without any exit the panel still speaks about one, and offers the filters apart from it.
-  return profiles.find((p) => usesTunnel(p) && defaultExit(exits, p, now)) ?? profiles.find(usesTunnel) ?? profiles[0] ?? null;
+  const works = (p: Profile): boolean => {
+    const exit = defaultExit(exits, p, now);
+    return exit !== null && mismatches(exit, p, now).length === 0;
+  };
+  return profiles.find(works) ?? profiles.find(usesTunnel) ?? profiles[0] ?? null;
 }
 
 const CONNECTION_TYPES: readonly Operation["type"][] = ["connect", "disconnect", "switch", "pause", "resume", "recovery-restore"];
 
-/** The change that is running now, with its newest stage. */
-export function runningOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
+/** What was last asked of the connection, with its newest stage. The console names the same one. */
+export function newestOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
   if (!isConfirmed(state)) return null;
   const own = state.snapshot.operation;
-  const newest = own ? (state.operations[own.operationId] ?? own) : null;
+  return own ? (state.operations[own.operationId] ?? own) : null;
+}
+
+/** The same while it is still running. */
+export function runningOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
+  const newest = newestOperation(state);
   return newest && newest.result === "pending" && CONNECTION_TYPES.includes(newest.type) ? newest : null;
 }
 

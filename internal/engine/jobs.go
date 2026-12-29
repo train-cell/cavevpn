@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/platform"
 )
 
@@ -272,6 +273,7 @@ func (e *Engine) system(ctx context.Context, f func(ctx context.Context) error) 
 	done := make(chan error, 1)
 	go func() {
 		defer func() { <-e.co.busy }()
+		defer crash.Report()
 		done <- f(ctx)
 	}()
 	select {
