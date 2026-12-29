@@ -116,6 +116,10 @@ func (e *Engine) recheck(reason string, address bool) findings {
 		}
 		address = address || e.asksAddress(l)
 	}
+	silence := c.silence
+	c.silence = false
+	began := e.mono()
+	before, counted := e.received(ctx)
 	f := e.check(ctx, l, l.plan, address)
 	bad := f.judge()
 	if bad != nil && !interrupted(ctx) {
@@ -135,6 +139,11 @@ func (e *Engine) recheck(reason string, address bool) findings {
 			bad = f.judge()
 		}
 	}
+	if unanswered(bad) && l.mode() != ModeFilters && !interrupted(ctx) {
+		if bad = e.withoutNames(ctx, l, f, bad, silence, began, before, counted); bad == nil && !interrupted(ctx) {
+			return f
+		}
+	}
 	switch {
 	case interrupted(ctx):
 		c.nextCheck = e.mono() + 1 // still to be done
@@ -151,6 +160,7 @@ func (e *Engine) recheck(reason string, address bool) findings {
 			return f
 		}
 	}
+	c.lateSince, c.quietSince = 0, 0
 	e.update(func(m *model) { e.adopt(m, l, f) })
 	e.planChecks()
 	return f
