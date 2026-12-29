@@ -1,0 +1,28 @@
+#!/bin/sh
+# Takes back what postinstall and the agent did. Running it again is safe.
+set -eu
+LABEL=io.github.train-cell.cavevpn.agent
+DIR="/Library/Application Support/Cave VPN"
+NAME=_cavevpndns
+
+if [ "$(id -u)" != 0 ]; then
+	echo "PERMISSION_DENIED: administrator rights are needed. Nothing was changed." >&2
+	exit 5
+fi
+
+# The agent first, because it would repair its rules.
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+
+# While the program is still here: rules, resolver entry and tunnel. If this
+# fails, everything stays in place, so that it can be tried again.
+if [ -x "$DIR/bin/cavevpn" ]; then
+	"$DIR/bin/cavevpn" recover
+fi
+
+rm -f "/Library/LaunchDaemons/$LABEL.plist" /usr/local/bin/cavevpn
+rm -rf "$DIR/bin"
+if dscl . -read "/Users/$NAME" UniqueID >/dev/null 2>&1; then dscl . -delete "/Users/$NAME"; fi
+if dscl . -read "/Groups/$NAME" PrimaryGroupID >/dev/null 2>&1; then dscl . -delete "/Groups/$NAME"; fi
+
+# Profiles and keys belong to the person. Only an explicit wish removes them.
+if [ "${1:-}" = "--with-data" ]; then rm -rf "$DIR"; fi
