@@ -58,6 +58,7 @@ type fakeOS struct {
 	net    platform.NetworkInfo
 	newest uint64
 	rx, tx uint64 // bytes through the tunnel
+	stuck  bool   // the counters cannot be read
 	deaf   bool   // finishes what it began, even when it was asked to stop
 	told   func(question string, v verdict)
 	opens  func() // runs at the moment applications get a way out
@@ -497,7 +498,14 @@ func (o *fakeOS) RemoveOwned(ctx context.Context) error {
 	return nil
 }
 
-func (o *fakeOS) ReadCounters(context.Context) (agentapi.Counters, error) {
+func (o *fakeOS) ReadCounters(ctx context.Context) (agentapi.Counters, error) {
+	o.mu.Lock()
+	stuck := o.stuck
+	o.mu.Unlock()
+	if stuck {
+		<-ctx.Done()
+		return agentapi.Counters{}, ctx.Err()
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	up := o.c.Tunnel != ""

@@ -36,7 +36,7 @@ func join(o *engine.Options) func(*engine.Engine) []agentapi.Module {
 	return func(e *engine.Engine) []agentapi.Module {
 		return []agentapi.Module{
 			home,
-			telemetry.New(telemetry.Options{Counters: e.Counters(), ClearAudit: e.ClearAudit, FilterAge: e.FilterAge, Status: e.Status}),
+			telemetry.New(telemetry.Options{Counters: e.Counters(), Began: e.Began, ClearAudit: e.ClearAudit, FilterAge: e.FilterAge, Status: e.Status}),
 			news,
 		}
 	}

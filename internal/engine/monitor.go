@@ -35,6 +35,9 @@ func (e *Engine) due() time.Duration {
 	if c.nameBy != 0 && at(c.nameBy-mono, e.noName) {
 		return 0
 	}
+	if e.unproven() && at(c.nextProof-mono, e.proveSoon) {
+		return 0
+	}
 	e.mu.Lock()
 	confirm := e.m.confirm
 	e.mu.Unlock()
@@ -394,6 +397,28 @@ func (e *Engine) watchBlock() {
 		e.mend(ctx, c.last)
 	}
 	e.planChecks()
+}
+
+// unproven reports whether a guard was put in place that nobody has seen working
+// since. On a slow computer, or while it joins a network, setting it may take
+// too long, and the look at it may be cut short.
+func (e *Engine) unproven() bool {
+	c := &e.co
+	if c.cur != nil || c.guard == nil || c.last == nil || c.theirs || c.pauseEnd != 0 || c.last.mode() == ModeFilters {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return c.shut != closes(*c.guard) || e.m.f.proofs[CheckBlock].now(e.mono()) != pass
+}
+
+// proveSoon does not leave that to the next regular check. Until then everything
+// could go past a guard that is not there.
+func (e *Engine) proveSoon() {
+	c := &e.co
+	e.watchBlock()
+	c.nextProof = e.mono() + min(time.Second<<min(c.proofs, 6), quietGap)
+	c.proofs++
 }
 
 // mend sets the guard again when a check has found that it stops nothing, or

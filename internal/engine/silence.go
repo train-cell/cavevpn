@@ -29,6 +29,8 @@ type flow struct {
 	rx      uint64
 	rxAt    time.Duration // when rx last moved
 	sent    []reading     // the last one is the newest
+	// began is the reading from the moment in which the tunnel came into use.
+	began *agentapi.Counters
 }
 
 type reading struct {
@@ -105,6 +107,35 @@ func (e *Engine) listen() {
 	})
 	e.co.silence = true
 	e.recheck("", false)
+}
+
+// beginLimit is how long a connection waits for its first numbers. They come
+// within milliseconds unless the computer is very busy.
+const beginLimit = time.Second
+
+// countFrom reads the counters before anybody hears that the tunnel is in use.
+// Everything that is shown counts from here. Otherwise whatever passes until
+// telemetry reads for the first time would be missing for as long as it lasts.
+func (e *Engine) countFrom(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, beginLimit)
+	defer cancel()
+	r, err := ask(ctx, e, e.Counters().ReadCounters)
+	r.At = e.mono()
+	e.flow.mu.Lock()
+	defer e.flow.mu.Unlock()
+	if e.flow.began = &r; err != nil {
+		e.flow.began = nil
+	}
+}
+
+// Began is what the counters showed when the present tunnel came into use.
+func (e *Engine) Began() (agentapi.Counters, bool) {
+	e.flow.mu.Lock()
+	defer e.flow.mu.Unlock()
+	if e.flow.began == nil {
+		return agentapi.Counters{}, false
+	}
+	return *e.flow.began, true
 }
 
 const (

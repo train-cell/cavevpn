@@ -932,7 +932,8 @@ def console_tool(line):
 def the_numbers_are_true(line):
     """What the session shows against what the kernel counted and what was really asked, from the first second on.
 
-    No window is open, so the next regular reading comes 30 seconds after the first one.
+    No window is open, so the next regular reading comes 30 seconds after the first one. A number may come later than that when
+    the computer is busy. What must not happen is that it never becomes right, so this waits, and says for how long.
     """
     def kernel():
         return [int(n) for n in sh(PC, "wg show cavevpn0 transfer").stdout.split()[1:3]]
@@ -949,17 +950,34 @@ def the_numbers_are_true(line):
     sh(PC, f"for i in $(seq {asked}); do dig +tries=1 +short @127.0.77.1 doubleclick.net; done", user="1000")
     traffic(2)
     time.sleep(32)
-    shown()  # whoever looks gets a new reading
-    time.sleep(1)
-    value, counted = shown(), [now - then for now, then in zip(kernel(), first)]
-    seen = {way: value("vpn_transfer_bytes_total", direction=way, leg="exit") for way in ("rx", "tx")}
-    for (way, got), real in zip(seen.items(), counted):
-        check(got and abs(got - real) < real / 10, f"{way}: {got} shown, the kernel counted {real}")
+    began = time.monotonic()
+    while True:
+        shown()  # whoever looks gets a new reading
+        time.sleep(1)
+        value, counted = shown(), [now - then for now, then in zip(kernel(), first)]
+        seen = {way: value("vpn_transfer_bytes_total", direction=way, leg="exit") or 0 for way in ("rx", "tx")}
+        blocked = value("vpn_dns_blocked_total") or 0
+        wrong = [f"{way}: {got} shown, the kernel counted {real}" for (way, got), real in zip(seen.items(), counted) if abs(got - real) >= real / 10]
+        if round(blocked, 1) != asked:
+            wrong.append(f"{blocked} blocked names shown, {asked} asked")
+        late = time.monotonic() - began
+        if not wrong:
+            break
+        check(late < 65, f"after {late:.0f} s more: {', '.join(wrong)}")
+    for way in seen:
         check(value("vpn_transfer_bytes_total", direction=way, leg="local") is None, "traffic to a gateway, and there is none")
-    blocked = value("vpn_dns_blocked_total")
-    check(round(blocked, 1) == asked, f"{blocked} blocked names shown, {asked} asked")
     disconnect()
-    return f"received {seen['rx']} shown and {counted[0]} counted, sent {seen['tx']} and {counted[1]}, {asked} of {asked} blocked names, nothing for a gateway that is not there"
+    return f"received {seen['rx']} shown and {counted[0]} counted, sent {seen['tx']} and {counted[1]}, {asked} of {asked} blocked names, right {32 + late:.0f} s after the traffic, nothing for a gateway that is not there"
+
+
+def the_numbers_are_true_on_a_busy_computer(line):
+    """The same while the service gets a tenth of one processor, so that every reading comes late."""
+    slow = "systemctl set-property --runtime cavevpn-agent.service CPUQuota="
+    sh(PC, slow + "10%")
+    try:
+        return the_numbers_are_true(line)
+    finally:
+        sh(PC, slow)
 
 
 def the_service_calls_nobody(line):
@@ -1077,11 +1095,11 @@ def a_crash_tells_nothing(line):
     disconnect()
 
     def breaks(variant):
-        """What the log gets when this variant is asked to measure the exits."""
+        """What the log gets when this variant is asked to measure Exit 1."""
         sh(PC, f"systemctl stop cavevpn-agent; install -m 755 /opt/cvlab/cavevpn-agent-{variant} {program}; systemctl start cavevpn-agent")
         old, at = pid(), time.time()
         with contextlib.suppress(Failed):
-            ask("exits.measure", {})
+            ask("exits.measure", {"exitIds": [exit_id(1)]})  # the one whose key is looked for
         until("a new service", lambda: pid() not in (0, old), 20)
         return journal(at - 1)
 
@@ -1514,7 +1532,10 @@ def a_hotel_wants_a_sign_in(line):
             ask("connection.connect", {"profileId": "strict"})
             until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
             line.reset(1)  # until here the computer was open, as it was before
-            s = until("the end of the attempts", lambda: (lambda s: s if s["operation"]["result"] != "pending" else None)(ask("core.snapshot")), 150)
+            # 7 attempts of 15 s, and up to 74 s of waiting in between.
+            began = time.monotonic()
+            s = until("the end of the attempts", lambda: (lambda s: s if s["operation"]["result"] != "pending" else None)(ask("core.snapshot")), 210)
+            took = time.monotonic() - began
             check(s["operation"]["result"] == "error" and s["state"] == "BLOCKED", f"{s['state']} {s['operation']}")
             r = sh(PC, page, ok=False, user="1000")
             check(r.returncode != 0 and not r.stdout, f"the page got through a closed guard: {r.stdout!r}")
@@ -1534,7 +1555,7 @@ def a_hotel_wants_a_sign_in(line):
     finally:
         with contextlib.suppress(Failed):
             disconnect()
-    return f"it says {' '.join(filter(None, said))}, the page stays closed and nothing leaks. After disconnecting and signing in it connects"
+    return f"after {took:.0f} s it says {' '.join(filter(None, said))}, the page stays closed and nothing leaks. After disconnecting and signing in it connects"
 
 
 MODEL = """python3 - <<'X'
@@ -1636,7 +1657,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
@@ -1667,6 +1688,9 @@ def test(only):
         except Exception as e:  # a mistake in a scenario must not leave its connection to the next one
             bad += 1
             print(f"FAIL {f.__name__}: {type(e).__name__} {e}", flush=True)
+            with contextlib.suppress(Exception):
+                s = ask("core.snapshot")
+                print({k: s[k] for k in ("state", "reasonCode", "activeExitId", "requestedExitId", "checks", "operation")}, flush=True)
             print(sh(PC, "journalctl -u cavevpn-agent --no-pager -n 15 -o cat", ok=False).stdout)
             ask("run", "connection.disconnect", {})
     return bad
