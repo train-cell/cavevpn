@@ -85,6 +85,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- With local filters the measurements showed a latency of a few milliseconds on any line. That was the time this computer needed. Now there is no number where none was measured.
 - When the background service breaks, its log names the place and no longer the values it worked with. The first bytes of a key could be among them.
 - When an exit never answers, the app says so. It used to say that the connection was lost and comes back by itself, although there had never been one.
 - Deleting a profile, an exit or a rule also removes its name and addresses from the record of earlier changes and from every copy of the database. The same happens when an exception ends by itself.
