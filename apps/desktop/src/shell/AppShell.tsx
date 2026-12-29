@@ -3,7 +3,7 @@ import { List, Plus } from "lucide-react";
 import { Alert, Button, Drawer, IconButton, Skeleton, ToastProvider, computeLayout } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useReady, useText, useUi } from "../app";
 import { texts } from "../lib/text";
-import { LocationExplorer, MeasureButton } from "../places/LocationExplorer";
+import { CompareButton, LocationExplorer, MeasureButton } from "../places/LocationExplorer";
 import { PlaceCard } from "../places/PlaceCard";
 import { viewFromHash, type View } from "../state/ui";
 import { watchLaterInstall } from "../state/updates";
@@ -139,6 +139,13 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
   }, [view]);
   const map = view === "map";
   const add = <IconButton label={t("add")} disabled={!ready} icon={<Plus size={20} aria-hidden="true" />} onClick={() => openDialog(app, { kind: "exit-add" })} />;
+  const tools = (
+    <>
+      <CompareButton />
+      <MeasureButton />
+      {add}
+    </>
+  );
   return (
     <>
       <header className="band" data-narrow={listInDrawer || undefined}>
@@ -152,10 +159,7 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
             </Button>
           ) : null}
           {map && !listInDrawer ? (
-            <span className="row row--tight">
-              <MeasureButton />
-              {add}
-            </span>
+            <span className="row row--tight">{tools}</span>
           ) : null}
         </div>
         <StatusStrip />
@@ -173,7 +177,7 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
           <>
             <MapView />
             {listInDrawer ? (
-              <Drawer side="left" open={places} title={t("places")} closeLabel={t("closePlaces")} onClose={() => app.ui.set({ places: false })} className="column column--drawer">
+              <Drawer side="left" open={places} title={t("places")} closeLabel={t("closePlaces")} onClose={() => app.ui.set({ places: false })} className="column column--drawer" actions={tools}>
                 <LocationExplorer />
                 <PlaceCard />
               </Drawer>

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowRight, Copy } from "lucide-react";
-import type { ApiError, ChangePreview, RequestOf } from "@cavevpn/contracts";
-import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, useToast, type Lang, reasonText } from "@cavevpn/ui";
+import type { ApiError, ChangePreview, Exit, Profile, RequestOf } from "@cavevpn/contracts";
+import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, reasonText, useToast, type Lang, type ReasonText } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatTime } from "../lib/format";
+import { isRecord } from "../lib/keep";
 import { say, texts } from "../lib/text";
 import type { ListName, Lists } from "../state/agent";
 import { ruleText } from "../state/lanRules";
@@ -89,7 +90,8 @@ export const NO_SERVICE = { reasonCode: "AGENT_UNREACHABLE" } as const;
 
 export function Problem({ error, onRetry, children }: { error: Pick<ApiError, "reasonCode" | "safeParams">; onRetry?: () => void; children?: ReactNode }): ReactElement {
   const t = useText(T);
-  const text = errorText(error, useLang());
+  const own = errorText(error, useLang());
+  const text = useLimit(error)?.text ?? own;
   return (
     <Alert tone="bad" live="alert" title={text.title} actions={onRetry ? <Button onClick={onRetry}>{t("again")}</Button> : undefined}>
       {text.next}
@@ -120,10 +122,17 @@ export function Group({ title, text, actions, wide = false, children }: { title:
   );
 }
 
+const L = texts({
+  title: ["Ο διαχειριστής ζητά περισσότερη προστασία", "The administrator asks for more protection"],
+  where: ["Το εμπόδιο είναι στο πεδίο «{field}» αυτού του προφίλ. Άλλαξέ το ή χρησιμοποίησε το προφίλ του διαχειριστή.", "The setting in the way is “{field}” of this profile. Change it, or use the profile of the administrator."],
+  whereAndWhat: ["Το εμπόδιο είναι στο πεδίο «{field}» αυτού του προφίλ. Στο προφίλ του διαχειριστή «{name}» είναι «{value}». Διάλεξε το ίδιο ή χρησιμοποίησε εκείνο το προφίλ.", "The setting in the way is “{field}” of this profile. In the administrator's profile “{name}” it is “{value}”. Choose the same, or use that profile."],
+});
+
+/** The words of the form, so that a difference and a refusal can be found there. */
 const P = texts({
   displayName: ["Όνομα", "Name"],
   routingMode: ["Διαδρομή", "Route"],
-  dnsPolicy: ["DNS", "DNS"],
+  dnsPolicy: ["Ποιος απαντά στα ερωτήματα DNS", "Who answers DNS queries"],
   failureMode: ["Αν χαθεί η προστασία", "If protection is lost"],
   preferredExitId: ["Προτιμώμενη έξοδος", "Preferred exit"],
   allowedExitIds: ["Επιτρεπόμενες έξοδοι", "Allowed exits"],
@@ -157,11 +166,11 @@ const P = texts({
   DIRECT: ["Απευθείας στην έξοδο", "Straight to the exit"],
   HOME_GATEWAY: ["Μέσω της πύλης", "Through the gateway"],
   GATEWAY_EXIT: ["Πύλη και μετά έξοδος", "Gateway, then exit"],
-  gateway: ["Της πύλης", "Of the gateway"],
-  "local-filter": ["Τοπικά φίλτρα", "Local filters"],
-  tunnel: ["Της εξόδου, μέσα στη σήραγγα", "Of the exit, inside the tunnel"],
-  strict: ["Αποκλεισμός του Internet", "Block the Internet"],
-  manual: ["Ερώτηση σε εμένα", "Ask me"],
+  gateway: ["Η πύλη του σπιτιού", "The home gateway"],
+  "local-filter": ["Τα τοπικά φίλτρα", "The local filters"],
+  tunnel: ["Η έξοδος, μέσα στη σήραγγα", "The exit, inside the tunnel"],
+  strict: ["Αποκλεισμός", "Block"],
+  manual: ["Απόφαση δική μου", "I decide"],
   movie: ["Ταινία", "Movie"],
   combined: ["Συνδυασμένη προστασία", "Combined protection"],
   allow: ["Επιτρέπεται", "Allow"],
@@ -180,6 +189,42 @@ function valueText(path: string, value: string | null, lang: Lang): string {
 export function pathText(path: string, lang: Lang): string {
   const last = path.split(".").at(-1)!;
   return Object.hasOwn(P, last) ? say(P, lang)(last as keyof typeof P) : path;
+}
+
+/** What a field of a profile is set to, in words. Null for a field that this app does not know. */
+function profileValue(profile: Profile, path: string, exits: readonly Exit[], lang: Lang): string | null {
+  const value = path.split(".").reduce<unknown>((part, key) => (isRecord(part) ? part[key] : undefined), profile);
+  const label = (id: string): string => exits.find((exit) => exit.exitId === id)?.label ?? "…";
+  if (typeof value === "boolean") return valueText(path, value ? "on" : "off", lang);
+  if (path === "allowedExitIds" && Array.isArray(value)) return value.length ? value.map((id) => label(String(id))).join(", ") : null;
+  if (typeof value !== "string") return null;
+  return path === "preferredExitId" ? label(value) : valueText(path, value, lang);
+}
+
+export interface Limit {
+  /** The field that is in the way, as the profile calls it. */
+  field: string;
+  /** What the administrator has there, in words. */
+  value: string | null;
+  text: ReasonText;
+}
+
+/** The administrator asks for more protection than a profile has: at which field, and how much. */
+export function limitOf(error: Pick<ApiError, "reasonCode" | "safeParams"> | null, profiles: readonly Profile[], exits: readonly Exit[], lang: Lang): Limit | null {
+  const field = error?.reasonCode === "POLICY_MANAGED" ? error.safeParams?.["field"] : null;
+  if (typeof field !== "string") return null;
+  const t = say(L, lang);
+  const own = profiles.find((profile) => profile.managed);
+  const value = own ? profileValue(own, field, exits, lang) : null;
+  const where = { field: pathText(field, lang), name: own?.displayName ?? "", value: value ?? "" };
+  return { field, value, text: { title: t("title"), next: value === null ? t("where", where) : t("whereAndWhat", where) } };
+}
+
+/** The same for a component. */
+export function useLimit(error: Pick<ApiError, "reasonCode" | "safeParams"> | null): Limit | null {
+  const lang = useLang();
+  const { profiles, exits } = useAgent((s) => ({ profiles: s.profiles.data, exits: s.exits.data }));
+  return limitOf(error, profiles ?? [], exits ?? [], lang);
 }
 
 export function Diff({ preview }: { preview: ChangePreview }): ReactElement {

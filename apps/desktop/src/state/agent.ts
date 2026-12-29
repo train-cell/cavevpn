@@ -2,6 +2,7 @@ import type { AgentEvent, ApiError, Bridge, Capabilities, Exception, Exit, LinkS
 import { toApiError } from "../bridge/errors";
 import { clock } from "../lib/clock";
 import { createStore, type Store } from "../lib/store";
+import { tellApart } from "./names";
 
 export type Filters = ResponseOf<"filters.list">;
 export type Service = ResponseOf<"service.status">;
@@ -40,6 +41,8 @@ export interface Tick {
   handshakeAgeSeconds: number | null;
 }
 
+export type ModelAnswer = Extract<AgentEvent, { event: "advice.answered" }>["data"];
+
 export interface AgentState extends Lists {
   link: LinkState;
   /** The line that lets this account use the service, exactly as it came. Only while the link is "denied". */
@@ -48,8 +51,15 @@ export interface AgentState extends Lists {
   /** When the snapshot arrived, on the clock that never goes back. */
   snapshotMono: number;
   operations: Readonly<Record<string, Operation>>;
+  /**
+   * The exit that was used or asked for last while this app runs, and whether
+   * the person picked it. Kept in memory only, because it is a history.
+   */
+  last: { exitId: string; picked: boolean } | null;
   settled: { changeId: string; outcome: "confirmed" | "rolled-back" } | null;
   ticks: readonly Tick[];
+  /** What the model of the person wrote, by the question it belongs to. */
+  answers: Readonly<Record<string, ModelAnswer>>;
 }
 
 const empty = <T>(): Loadable<T> => ({ data: null, error: null, loading: false, at: null });
@@ -67,6 +77,7 @@ export function isConfirmed(state: Pick<AgentState, "link" | "snapshot">): state
 
 const KEEP_TICKS = 120;
 const KEEP_OPERATIONS = 30;
+const KEEP_ANSWERS = 4;
 
 async function allPages<T>(page: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
   const items: T[] = [];
@@ -98,8 +109,10 @@ export function createAgent(bridge: Bridge): Agent {
     snapshot: null,
     snapshotMono: 0,
     operations: {},
+    last: null,
     settled: null,
     ticks: [],
+    answers: {},
     exits: empty(),
     profiles: empty(),
     filters: empty(),
@@ -112,8 +125,19 @@ export function createAgent(bridge: Bridge): Agent {
     recovery: empty(),
   });
 
+  // Whoever gives a profile another preferred exit says something newer than the exit that was picked before.
+  let known = store.get().profiles.data;
+  store.subscribe(() => {
+    const { profiles, last } = store.get();
+    const before = known;
+    known = profiles.data;
+    if (!last?.picked || !before || !known || before === known) return;
+    const newer = known.some((p) => p.preferredExitId && before.some((old) => old.profileId === p.profileId && old.preferredExitId !== p.preferredExitId));
+    if (newer) store.set({ last: { ...last, picked: false } });
+  });
+
   const readers: { [N in ListName]: () => Promise<NonNullable<Lists[N]["data"]>> } = {
-    exits: () => allPages((cursor) => bridge.call("exits.list", { cursor })),
+    exits: async () => tellApart(await allPages((cursor) => bridge.call("exits.list", { cursor }))),
     profiles: () => allPages((cursor) => bridge.call("profiles.list", { cursor })),
     filters: () => bridge.call("filters.list", {}),
     exceptions: async () => (await bridge.call("exceptions.list", {})).items,
@@ -159,7 +183,8 @@ export function createAgent(bridge: Bridge): Agent {
     // The shell already drops old events. This is a cheap second check: an
     // earlier attempt may never bring back a success.
     if (old && old.streamId === next.streamId && (next.generation < old.generation || (next.generation === old.generation && next.sequence < old.sequence))) return;
-    store.set({ snapshot: next, snapshotMono: clock().mono() });
+    const exitId = next.streamId === LAST_KNOWN_STREAM ? null : (next.requestedExitId ?? next.activeExitId);
+    store.set((s) => ({ snapshot: next, snapshotMono: clock().mono(), ...(exitId === null || exitId === s.last?.exitId ? {} : { last: { exitId, picked: false } }) }));
     noteOperation(next.operation);
   }
 
@@ -194,7 +219,8 @@ export function createAgent(bridge: Bridge): Agent {
         void load("service", ...(["networks"] as const).filter((name) => wanted.has(name)));
         break;
       case "filters.changed":
-        void load("filters", ...(["exceptions", "personalRules"] as const).filter((name) => wanted.has(name)));
+        // The service says the same word when an exception or a rule of the firewall ends, and the rules come with "service".
+        void load("filters", "service", ...(["exceptions", "personalRules"] as const).filter((name) => wanted.has(name)));
         break;
       case "preferences.changed":
         patch("service", (service) => ({ ...service, preferences: event.data }));
@@ -214,6 +240,10 @@ export function createAgent(bridge: Bridge): Agent {
         break;
       case "updates.changed":
         patch("service", (service) => ({ ...service, updates: [...service.updates.filter((u) => u.channel !== event.data.channel), event.data] }));
+        break;
+      case "advice.answered":
+        // It may come before the answer to the question, or long after it. Whoever asked knows which one is theirs.
+        store.set((s) => ({ answers: Object.fromEntries([...Object.entries(s.answers).slice(-KEEP_ANSWERS + 1), [event.data.adviceId, event.data]]) }));
         break;
       case "recovery.needed":
         store.set((s) => ({ recovery: { ...s.recovery, data: event.data, error: null, at: clock().now() } }));

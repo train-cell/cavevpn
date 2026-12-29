@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Copy, Lock, Trash2 } from "lucide-react";
 import type { Exit, Profile } from "@cavevpn/contracts";
-import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Switch, TextField, lackText, reasonText, useToast } from "@cavevpn/ui";
+import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Switch, TextField, lackText, useToast } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
@@ -10,21 +10,27 @@ import { isConfirmed } from "../state/agent";
 import { usesTunnel } from "../state/connection";
 import { strictLacks } from "../state/abilities";
 import { profileIssues, sameProfile, withPreset, type Issue } from "../state/profileRules";
-import { FailureOf, Group, Loaded, Problem, ReviewDialog, usePolicyChange } from "./parts";
+import { FailureOf, Group, Loaded, Problem, ReviewDialog, useLimit, usePolicyChange } from "./parts";
 
 const T = texts({
   list: ["Λίστα προφίλ", "Profile list"],
   none: ["Δεν υπάρχει προφίλ", "There is no profile"],
   noneText: ["Η υπηρεσία δεν έστειλε κανένα προφίλ. Δοκίμασε ξανά.", "The service sent no profile. Try again."],
   active: ["Ενεργό τώρα", "Active now"],
-  managed: ["Το ελέγχει ο διαχειριστής", "Controlled by the administrator"],
+  managed: ["Το όρισε ο διαχειριστής αυτού του υπολογιστή", "Set by the administrator of this computer"],
+  managedText: ["Μπορείς να το χρησιμοποιήσεις και να το αντιγράψεις. Δεν αλλάζει και δεν διαγράφεται από εδώ. Όσο υπάρχει, κανένα άλλο προφίλ δεν μπορεί να προστατεύει λιγότερο.", "You can use it and copy it. It cannot be changed or deleted here. While it exists, no other profile may protect less."],
+  managedShort: ["Του διαχειριστή", "Of the administrator"],
+  lockedField: ["Κλειδωμένο από τον διαχειριστή", "Locked by the administrator"],
+  floor: ["Ο διαχειριστής έχει ορίσει το ελάχιστο με το προφίλ «{name}». Προφίλ που προστατεύει λιγότερο δεν αποθηκεύεται και δεν συνδέεται.", "The administrator has set the minimum with the profile “{name}”. A profile that protects less is neither saved nor connected."],
+  wanted: ["Ο διαχειριστής ζητά: {value}", "The administrator asks for: {value}"],
+  wantedMore: ["Ο διαχειριστής ζητά περισσότερη προστασία εδώ", "The administrator asks for more protection here"],
   basics: ["Βασικά", "Basics"],
   name: ["Όνομα", "Name"],
   preset: ["Τύπος", "Type"],
   "preset.none": ["Κανονικό", "Standard"],
   "preset.movie": ["Ταινία", "Movie"],
   "preset.combined": ["Συνδυασμένη προστασία", "Combined protection"],
-  movieText: ["Κρατά την ίδια έξοδο και σταματά τις βαριές μετρήσεις όσο παίζει η ταινία. Οι κανόνες ασφάλειας μένουν όπως είναι. Μια υπηρεσία μπορεί να αρνείται συνδέσεις VPN.", "Keeps the same exit and stops heavy measurements while the movie plays. The safety rules stay as they are. A service may refuse VPN connections."],
+  movieText: ["Κρατά την ίδια έξοδο και σταματά τις βαριές μετρήσεις όσο παίζει η ταινία. Οι κανόνες ασφάλειας μένουν όπως είναι. Αν μια υπηρεσία αρνείται συνδέσεις VPN, τίποτα δεν αλλάζει μόνο του: διάλεξε άλλη έξοδό σου ή αποσυνδέσου.", "Keeps the same exit and stops heavy measurements while the movie plays. The safety rules stay as they are. If a service refuses VPN connections, nothing changes by itself: choose another exit of yours, or disconnect."],
   combinedText: ["Φίλτρα και εξωτερική έξοδος μαζί. Ο αποκλεισμός διαρροών και ο έλεγχος IP μένουν πάντα ενεργοί και δεν επιτρέπονται εξαιρέσεις τοπικού δικτύου.", "Filters and an external exit together. The leak block and the IP check always stay on, and no exceptions for the local network are allowed."],
   route: ["Διαδρομή", "Route"],
   routeText: ["Από πού βγαίνει η κίνηση στο Internet.", "Where traffic leaves for the Internet."],
@@ -131,6 +137,11 @@ function Editor({ profiles }: { profiles: Profile[] }): ReactElement {
               <button type="button" className="picker__item" aria-current={p.profileId === profile.profileId} onClick={() => setId(p.profileId)}>
                 <strong>{p.displayName}</strong>
                 <span>{p.profileId === activeId ? t("active") : routeText(p.routingMode, lang)}</span>
+                {p.managed ? (
+                  <span className="row row--tight">
+                    <Lock size={12} aria-hidden="true" /> {t("managedShort")}
+                  </span>
+                ) : null}
               </button>
             </li>
           ))}
@@ -153,10 +164,13 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   const exits = useAgent((s) => s.exits.data) ?? [];
   const gateway = useAgent((s) => s.gateway.data?.binding ?? null);
   // A draft has no secrets, so it may outlive the window.
-  const [draft, setDraft] = useState<Profile>(() => {
+  const [own, setDraft] = useState<Profile>(() => {
     const old = kept(DRAFT, isDraft);
     return old && old.profileId === saved.profileId && old.revision === saved.revision ? old : saved;
   });
+  // The administrator may have taken over a profile with a draft. What is in force is shown then.
+  const readOnly = saved.managed === true;
+  const draft = readOnly ? saved : own;
   const dirty = !sameProfile(draft, saved);
   const [removing, setRemoving] = useState(false);
   useEffect(() => reload(app, "gateway", "networks", "capabilities"), [app]);
@@ -175,15 +189,27 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   // The profile in use changes through the same transaction as a connection.
   const change = usePolicyChange("profile", active ? undefined : save);
   const saveFailure = useFailure("profile:save");
-  const set = (patch: Partial<Profile>): void => setDraft((d) => ({ ...d, ...patch }));
+  const limit = useLimit(change.failure ?? saveFailure);
+  const set = (patch: Partial<Profile>): void => {
+    setDraft((d) => ({ ...d, ...patch }));
+    // What the administrator refused was the draft before this change.
+    if (limit) {
+      change.drop();
+      app.actions.forget("profile:save");
+    }
+  };
   // Strict protection is offered only after the service has said that it exists here.
   const lacks = useAgent((s) => strictLacks(s.capabilities.data));
   const canStrict = lacks?.length === 0;
   const issues = profileIssues(draft, exits, gateway, lacks);
-  const issue = (name: keyof typeof issues): string | null => (issues[name] ? t(`issue.${issues[name] as Issue}`) : null);
+  const wanted = limit ? (limit.value === null ? t("wantedMore") : t("wanted", { value: limit.value })) : null;
+  const issue = (name: keyof typeof issues): string | null => (issues[name] ? t(`issue.${issues[name] as Issue}`) : limit?.field === name ? wanted : null);
+  /** For the fields that have no place of their own for a problem. */
+  const refused = (name: string): ReactElement | null => (limit?.field === name ? <Alert tone="bad" title={wanted} /> : null);
+  const floor = useAgent((s) => s.profiles.data?.find((p) => p.managed)?.displayName ?? null);
   const locked = draft.preset === "combined";
   const tunnel = usesTunnel(draft);
-  const readOnly = saved.managed === true;
+  const lock = readOnly ? <Lock size={18} role="img" aria-label={t("lockedField")} /> : null;
   const auto = draft.autoConnect;
   const setAuto = (patch: Partial<Profile["autoConnect"]>): void => set({ autoConnect: { ...auto, ...patch } });
 
@@ -202,21 +228,26 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
     >
       {readOnly ? (
         <Alert tone="neutral" icon={<Lock size={18} aria-hidden="true" />} title={t("managed")}>
-          {reasonText("POLICY_MANAGED", lang).next}
+          {t("managedText")}
         </Alert>
-      ) : null}
+      ) : floor === null ? null : (
+        <p className="row row--tight cv-muted">
+          <Lock size={16} aria-hidden="true" /> {t("floor", { name: floor })}
+        </p>
+      )}
       <fieldset disabled={readOnly} className="stack">
-        <Group title={t("basics")}>
+        <Group title={t("basics")} actions={lock}>
           <div className="box">
             <TextField label={t("name")} value={draft.displayName} maxLength={60} error={issue("displayName")} onChange={(e) => set({ displayName: e.target.value })} />
             <div className="stack stack--tight">
-              <Segmented label={t("preset")} name="preset" value={draft.preset} onChange={(preset) => setDraft((d) => withPreset(d, preset))} choices={(["none", "movie", "combined"] as const).map((value) => ({ value, label: t(`preset.${value}`), disabled: value === "combined" && !canStrict }))} />
+              <Segmented label={t("preset")} name="preset" value={draft.preset} onChange={(preset) => set(withPreset(draft, preset))} choices={(["none", "movie", "combined"] as const).map((value) => ({ value, label: t(`preset.${value}`), disabled: value === "combined" && !canStrict }))} />
               {canStrict ? null : <p className="cv-muted">{t(lacks ? "noCombined" : "notSaid")}</p>}
               {draft.preset === "none" ? null : <p className="cv-muted">{t(draft.preset === "movie" ? "movieText" : "combinedText")}</p>}
+              {refused("preset")}
             </div>
           </div>
         </Group>
-        <Group title={t("route")} text={t("routeText")}>
+        <Group title={t("route")} actions={lock} text={t("routeText")}>
           <ChoiceCards
             label={t("route")}
             name="route"
@@ -227,7 +258,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
           {issue("routingMode") ? <Alert tone="bad" title={issue("routingMode")} /> : null}
         </Group>
         {tunnel ? (
-          <Group title={t("exits")}>
+          <Group title={t("exits")} actions={lock}>
             <div className="box">
               {exits.length === 0 ? (
                 <p className="cv-muted">{t("noExits")}</p>
@@ -243,12 +274,13 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
                     ))}
                   </SelectField>
                   <AllowedExits exits={exits} value={draft.allowedExitIds} onChange={(allowedExitIds) => set({ allowedExitIds })} />
+                  {refused("allowedExitIds")}
                 </>
               )}
             </div>
           </Group>
         ) : null}
-        <Group title={t("safety")}>
+        <Group title={t("safety")} actions={lock}>
           <div className="box">
             <SelectField label={t("dns")} value={draft.dnsPolicy} error={issue("dnsPolicy")} onChange={(e) => set({ dnsPolicy: e.target.value as Profile["dnsPolicy"] })}>
               {(["local-filter", "tunnel", "gateway"] as const).map((value) => (
@@ -272,10 +304,12 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
               )}
             </div>
             <Switch label={t("lan")} hint={locked ? t("locked") : t("lanHint")} disabled={locked} checked={draft.lanAccess} onChange={(lanAccess) => set({ lanAccess })} />
+            {refused("lanAccess")}
             {tunnel && draft.routingMode !== "HOME_GATEWAY" ? <Switch label={t("ip")} hint={locked ? t("locked") : t("ipHint")} disabled={locked} checked={draft.blockWithoutExitIp === true} onChange={(blockWithoutExitIp) => set({ blockWithoutExitIp })} /> : null}
+            {refused("blockWithoutExitIp")}
           </div>
         </Group>
-        <Group title={t("auto")} text={t("autoText")}>
+        <Group title={t("auto")} actions={lock} text={t("autoText")}>
           <div className="box">
             <Switch label={t("onLogin")} checked={auto.onLogin} onChange={(onLogin) => setAuto({ onLogin })} />
             <Switch label={t("onWifi")} hint={t("onWifiHint")} checked={auto.onUntrustedWifi} onChange={(onUntrustedWifi) => setAuto({ onUntrustedWifi })} />
@@ -291,16 +325,18 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
         {change.failure && !change.preview ? <Problem error={change.failure} /> : null}
         {saveFailure ? <Problem error={saveFailure} /> : null}
         {dirty ? <p className="cv-muted">{t("draft")}</p> : null}
-        <div className="row">
-          <Button type="submit" variant="primary" disabled={!ready || !dirty || readOnly} pending={change.checking ? t("checking") : null}>
-            {t("check")}
-          </Button>
-          {dirty ? <Button onClick={() => setDraft(saved)}>{t("reset")}</Button> : null}
-          <Button variant="danger" icon={<Trash2 size={16} aria-hidden="true" />} disabled={!ready || active || readOnly} onClick={() => setRemoving(true)}>
-            {t("remove")}
-          </Button>
-          {active ? <Badge>{t("removeActive")}</Badge> : null}
-        </div>
+        {readOnly ? null : (
+          <div className="row">
+            <Button type="submit" variant="primary" disabled={!ready || !dirty} pending={change.checking ? t("checking") : null}>
+              {t("check")}
+            </Button>
+            {dirty ? <Button onClick={() => setDraft(saved)}>{t("reset")}</Button> : null}
+            <Button variant="danger" icon={<Trash2 size={16} aria-hidden="true" />} disabled={!ready || active} onClick={() => setRemoving(true)}>
+              {t("remove")}
+            </Button>
+            {active ? <Badge>{t("removeActive")}</Badge> : null}
+          </div>
+        )}
       </Group>
       <ReviewDialog change={change} onApplied={() => keep(DRAFT, null)} />
       {removing ? <RemoveDialog profile={saved} onClose={() => setRemoving(false)} onRemoved={onRemoved} /> : null}

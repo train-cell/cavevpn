@@ -3,7 +3,7 @@ import { LifeBuoy, Lock, Plus, Trash2 } from "lucide-react";
 import type { ApiError, RequestOf } from "@cavevpn/contracts";
 import { Badge, Button, Modal, SelectField, Table, TextField, reasonText, type Lang } from "@cavevpn/ui";
 import { go, reload, useAgent, useApp, useLang, useReady, useText } from "../app";
-import { clock, useTicker } from "../lib/clock";
+import { clock, useEnds } from "../lib/clock";
 import { formatClock, formatMoment } from "../lib/format";
 import { isRecord, keep, kept } from "../lib/keep";
 import { isLocalTarget } from "../lib/localTarget";
@@ -48,6 +48,7 @@ const T = texts({
   againTitle: ["Προσθήκη κανόνα σε αυτό το δίκτυο", "Add the rule on this network"],
   againText: ["Ο παλιός κανόνας μένει στη λίστα χωρίς να ανοίγει τίποτα, μέχρι να τον αφαιρέσεις.", "The old rule stays in the list, where it opens nothing, until you remove it."],
   here: ["Ο κανόνας θα ισχύει μόνο στο δίκτυο που είσαι τώρα. Το Wi-Fi και το καλώδιο του ίδιου σπιτιού είναι δύο διαφορετικά δίκτυα.", "The rule will apply only on the network you are on now. Wi-Fi and cable in the same home are two different networks."],
+  castHint: ["Ανοίγει μόνο τον χειρισμό αυτής της τηλεόρασης. Το βίντεο το παίρνει συνήθως η ίδια, με την οικιακή IP και χωρίς το VPN αυτού του υπολογιστή.", "Opens only the control of this TV. It usually fetches the video itself, with the home IP and without the VPN of this computer."],
   opens: ["Ο κανόνας επιτρέπει σε αυτόν τον υπολογιστή μία υπηρεσία του τοπικού δικτύου. Για ό,τι δεν επιτρέπεις εδώ ισχύει το προφίλ.", "The rule lets this computer use one service on the local network. The profile decides about everything that you do not allow here."],
   always: ["Μέχρι να αφαιρεθεί", "Until removed"],
   until: ["Έως {when}", "Until {when}"],
@@ -175,8 +176,10 @@ function word(t: (key: keyof typeof T) => string, prefix: "s", code: string): st
 function Rules({ rules, onRemove, onAgain, fixed }: { rules: readonly Rule[]; onRemove: ((ruleId: string) => void) | null; onAgain?: ((rule: Rule) => void) | null; fixed?: boolean }): ReactElement {
   const t = useText(T);
   const lang = useLang();
-  useTicker(rules.some((rule) => rule.expiresAt !== null), 10_000);
+  useEnds(rules.map((rule) => rule.expiresAt));
   const now = clock().now();
+  const over = (rule: Rule): boolean => rule.expiresAt !== null && Date.parse(rule.expiresAt) <= now;
+  const idle = (rule: Rule): boolean => Boolean(rule.inactiveReason) || over(rule);
   if (rules.length === 0) return <p className="cv-muted">{t("noRules")}</p>;
   return (
     <Table
@@ -189,8 +192,8 @@ function Rules({ rules, onRemove, onAgain, fixed }: { rules: readonly Rule[]; on
         { key: "source", title: t("source"), header: true, cell: (r) => word(t, "s", r.source) },
         { key: "destination", title: t("destination"), cell: (r) => targetText(r.destination, lang) },
         { key: "service", title: t("service"), cell: (r) => serviceText(r.service, lang) },
-        { key: "action", title: t("action"), cell: (r) => <Badge tone={r.action === "allow" && !r.inactiveReason ? "info" : "neutral"}>{t(r.inactiveReason ? "inactive" : r.action === "allow" ? "allow" : "deny")}</Badge> },
-        { key: "duration", title: t("duration"), cell: (r) => (r.expiresAt === null ? t("always") : Date.parse(r.expiresAt) > now ? t("until", { when: formatMoment(r.expiresAt, now, lang) }) : t("expired")) },
+        { key: "action", title: t("action"), cell: (r) => <Badge tone={r.action === "allow" && !idle(r) ? "info" : "neutral"}>{t(idle(r) ? "inactive" : r.action === "allow" ? "allow" : "deny")}</Badge> },
+        { key: "duration", title: t("duration"), cell: (r) => (r.expiresAt === null ? t("always") : over(r) ? t("expired") : t("until", { when: formatMoment(r.expiresAt, now, lang) })) },
         { key: "reason", title: t("reason"), cell: (r) => (r.builtin ? reasonText(r.reason, lang).title : r.reason) },
         fixed
           ? { key: "lock", title: t("change"), cell: () => <Lock size={16} role="img" aria-label={reasonText("POLICY_MANAGED", lang).title} /> }
@@ -284,7 +287,7 @@ function NewRule({ from, busy, failure, onCheck, onClose }: { from?: Rule; busy:
           {t("opens")} {t("here")} {from ? t("againText") : ""}
         </p>
         <TextField label={t("destination")} hint={t("destinationHint")} value={draft.destination} error={tried ? errors.destination : null} onChange={(e) => set({ destination: e.target.value })} />
-        <SelectField label={t("service")} value={draft.service} onChange={(e) => set({ service: e.target.value as RuleDraft["service"] })}>
+        <SelectField label={t("service")} hint={draft.service === "cast" ? t("castHint") : undefined} value={draft.service} onChange={(e) => set({ service: e.target.value as RuleDraft["service"] })}>
           {SERVICES.map((s) => (
             <option key={s} value={s}>
               {serviceText(s, lang)}

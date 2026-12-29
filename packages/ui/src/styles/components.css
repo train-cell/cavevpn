@@ -333,9 +333,9 @@
   outline-offset: 3px;
 }
 
-/* A choice that does not exist here. Words beside it say why. */
-.cv-segmented__item:has(input:disabled) > span,
-.cv-cards__item:has(input:disabled) {
+/* A choice that cannot be made here. Words beside it say why. The one that holds stays easy to read. */
+.cv-segmented__item:has(input:disabled:not(:checked)) > span,
+.cv-cards__item:has(input:disabled:not(:checked)) {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -691,6 +691,11 @@
   gap: 12px;
   min-height: 64px;
   padding: 8px 12px 8px 20px;
+}
+
+.cv-drawer__actions {
+  display: flex;
+  margin-left: auto;
 }
 
 .cv-drawer__body {
