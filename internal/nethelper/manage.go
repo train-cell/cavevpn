@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -59,7 +59,7 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 		h, ok := e.health[p.ID]
 		if !ok {
 			unknown := Finding{Status: "unknown"}
-			h = Health{ProfileID: p.ID, Resolver: unknown, Filters: unknown, Upstream: unknown, Tunnel: unknown, Route: unknown, IPv4: unknown, IPv6: unknown}
+			h = Health{ProfileID: p.ID, Resolver: unknown, Filters: unknown, Upstream: unknown, Tunnel: unknown, Route: unknown, IPv4: unknown, IPv6: unknown, Address: unknown}
 		}
 		h.Gate = gate(e.closed[p.Slot])
 		st.Health = append(st.Health, h)
@@ -70,6 +70,10 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 			f = Filter{Category: c, State: "needs-download"}
 		}
 		st.Filters = append(st.Filters, f)
+	}
+	st.Seen = maps.Clone(e.seen)
+	if st.Seen == nil {
+		st.Seen = map[string]ExitIP{}
 	}
 	st.Exits, st.Held, st.LastSettled = e.exitsLocked(), slices.Clone(e.st.Held), e.st.LastSettled
 	if p := e.pending; p != nil && !p.AppliedAt.IsZero() {
@@ -211,29 +215,6 @@ func (e *Engine) RemoveExit(id string) error {
 	}
 	e.publish(Event{Kind: "policy"})
 	return nil
-}
-
-// ExitAddress asks the owner's chosen service what it sees.
-func (e *Engine) ExitAddress(ctx context.Context, a ExitIPArgs) (ExitIP, error) {
-	u, err := url.Parse(a.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(a.URL) > 300 {
-		return ExitIP{}, fail("INVALID_REQUEST", "address-service")
-	}
-	v := e.view()
-	x, ok := v.Exits[a.ExitID]
-	if !ok {
-		return ExitIP{}, fail("NOT_FOUND", "exit")
-	}
-	if !slices.ContainsFunc(v.Policy.InUse(), func(p netstate.Profile) bool { return p.ExitID == a.ExitID }) {
-		return ExitIP{}, fail("NOT_FOUND", "exit-not-in-use")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	ip, err := e.sys.ExitAddress(ctx, v, x, u.String())
-	if err != nil {
-		return ExitIP{}, wrap("VERIFIER_UNREACHABLE", "", err)
-	}
-	return ip, nil
 }
 
 // PutFilter installs a filter list and puts it in force.

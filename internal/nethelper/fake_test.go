@@ -29,6 +29,7 @@ type machine struct {
 	onStep  func(name string)
 	broken  bool // somebody else changed the rules
 	exits   map[string]string
+	outside func() (ExitIP, error)
 	changes chan string
 }
 
@@ -152,7 +153,12 @@ func good() Health {
 	return Health{Resolver: ok, Filters: ok, Upstream: ok, Tunnel: ok, Route: ok, IPv4: ok, IPv6: ok}
 }
 func (m *machine) ExitAddress(context.Context, netstate.View, netstate.Exit, string) (ExitIP, error) {
-	return ExitIP{}, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.outside == nil {
+		return ExitIP{}, errBoom
+	}
+	return m.outside()
 }
 func (m *machine) Observe(_ context.Context, _ netstate.View, st *Status) error {
 	m.mu.Lock()

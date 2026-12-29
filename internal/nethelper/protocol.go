@@ -36,7 +36,7 @@ const (
 	OpPeerSync    = "peer.sync"
 	OpPeerList    = "peer.list"
 	OpProbe       = "probe"
-	OpExitIP      = "exit.address"
+	OpAddress     = "address.check"
 	OpExitPrepare = "exit.prepare" // root only from here on
 	OpExitSave    = "exit.save"
 	OpExitRemove  = "exit.remove"
@@ -83,6 +83,10 @@ func (e *Error) Error() string {
 func (e *Error) Unwrap() error { return e.Cause }
 
 func fail(code, detail string) *Error { return &Error{Code: code, Detail: detail} }
+
+// Refuse builds an Error. The detail is a fixed word the programs of a gateway
+// agree on, never text from the system or from a person.
+func Refuse(code, detail string) *Error { return fail(code, detail) }
 
 // Code extracts the reason code of any error.
 func Code(err error) string {
@@ -175,13 +179,6 @@ type GroupArgs struct {
 	GroupID string `json:"groupId"`
 }
 
-// ExitIPArgs asks which address websites see through an exit. It runs only
-// when the owner chose a service to ask.
-type ExitIPArgs struct {
-	ExitID string `json:"exitId"`
-	URL    string `json:"url"`
-}
-
 // ExitIP is the answer per family. A family that was not carried or did not
 // answer has a code instead of an address.
 type ExitIP struct {
@@ -252,6 +249,9 @@ type Health struct {
 	Route    Finding `json:"route"`    // no way out except the intended one
 	IPv4     Finding `json:"ipv4"`
 	IPv6     Finding `json:"ipv6"`
+	// Address compares what the owner's service sees with what the exit
+	// declared. Unknown while no service was chosen.
+	Address Finding `json:"address"`
 }
 
 // Local reports whether everything that depends on this machine and its second
@@ -296,6 +296,7 @@ type Status struct {
 	Resolvers   []ResolverStats   `json:"resolvers"`
 	Filters     []Filter          `json:"filters"`
 	Exits       []netstate.Exit   `json:"exits"`
+	Seen        map[string]ExitIP `json:"seen"` // by exit, what websites see
 	Pending     *PendingStatus    `json:"pending"`
 	LastSettled *Settled          `json:"lastSettled"`
 	CPUSeconds  float64           `json:"cpuSeconds"`

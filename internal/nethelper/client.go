@@ -204,8 +204,8 @@ func (c *Client) SyncPeers(ctx context.Context, p []netstate.Peer) error {
 func (c *Client) Probe(ctx context.Context, profile string) (h Health, err error) {
 	return h, c.call(ctx, OpProbe, ProfileArgs{profile}, &h)
 }
-func (c *Client) ExitAddress(ctx context.Context, a ExitIPArgs) (r ExitIP, err error) {
-	return r, c.call(ctx, OpExitIP, a, &r)
+func (c *Client) CheckAddress(ctx context.Context, profile string) (h Health, err error) {
+	return h, c.call(ctx, OpAddress, ProfileArgs{profile}, &h)
 }
 func (c *Client) PrepareExit(ctx context.Context, id string) (r KeyResult, err error) {
 	return r, c.call(ctx, OpExitPrepare, PeerIDArgs{id}, &r)

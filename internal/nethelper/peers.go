@@ -121,6 +121,10 @@ func (e *Engine) dropPeerLocked(ctx context.Context, id string, forever bool) er
 		return err
 	}
 	if err := e.sys.DropPeer(ctx, p); err != nil {
+		// The decision is on disk. A rebuild carries it out as soon as possible,
+		// because a revoked device must not wait for the next restart.
+		e.setHealthy(false)
+		e.poke()
 		return wrap("INTERNAL", "device", err)
 	}
 	return e.refreshRules(ctx, e.view(), p)

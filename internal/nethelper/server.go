@@ -225,8 +225,8 @@ func (s *Server) handle(ctx context.Context, q request) (any, error) {
 		return with(q, func(a SyncArgs) (any, error) { return done(e.SyncPeers(ctx, a.Peers)) })
 	case OpProbe:
 		return with(q, func(a ProfileArgs) (any, error) { return e.Probe(ctx, a.ProfileID) })
-	case OpExitIP:
-		return with(q, func(a ExitIPArgs) (any, error) { return e.ExitAddress(ctx, a) })
+	case OpAddress:
+		return with(q, func(a ProfileArgs) (any, error) { return e.CheckAddress(ctx, a.ProfileID) })
 	case OpExitPrepare:
 		return with(q, func(a PeerIDArgs) (any, error) { return e.PrepareExit(a.ID) })
 	case OpExitSave:
