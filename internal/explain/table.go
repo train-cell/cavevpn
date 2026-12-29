@@ -54,7 +54,7 @@ var table = []Entry{
 	{"DNS_PROVIDER_UNREACHABLE", Checks, Text{"Ο πάροχος DNS δεν απαντά.", "Δοκίμασε ξανά ή διάλεξε άλλον."}, Text{"The DNS provider does not answer.", "Try again, or choose another one."}},
 	{"DNSSEC_FAILED", Checks, Text{"Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής.", "Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο."}, Text{"A DNS answer did not pass its signature check.", "It was not used. Try again, or choose another provider."}},
 	{"DNS_NO_ANSWER", Checks, Text{"Κανείς δεν απάντησε σε μια ερώτηση DNS.", "Δοκίμασε ξανά."}, Text{"Nobody answered a DNS question.", "Try again."}},
-	{"DNS_NOT_RUNNING", Checks, Text{"Το τοπικό DNS σταμάτησε. Ξεκινά ξανά μόνο του.", ""}, Text{"The local DNS stopped. It starts again by itself.", ""}},
+	{"DNS_NOT_RUNNING", Checks, Text{"Το τοπικό DNS σταμάτησε.", "Αν μείνει έτσι, συνδέσου ξανά."}, Text{"The local DNS stopped.", "If it stays like this, connect again."}},
 	{"DNS_NOT_MANAGED", Checks, Text{"Το σύστημα δεν ρωτά το DNS που ορίστηκε.", "Συνδέσου ξανά."}, Text{"The system does not ask the DNS that was set.", "Connect again."}},
 	{"FILTER_NOT_WORKING", Checks, Text{"Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα.", "Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά."}, Text{"The filters did not block the test name.", "Try again. If it goes on, open diagnostics."}},
 	{"NO_HANDSHAKE", Checks, Text{"Η έξοδος δεν απάντησε.", "Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί."}, Text{"The exit did not answer.", "Check that the server runs and knows your key."}},

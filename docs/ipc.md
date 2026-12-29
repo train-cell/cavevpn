@@ -212,7 +212,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `DNS_PROVIDER_UNREACHABLE` | Ο πάροχος DNS δεν απαντά. Δοκίμασε ξανά ή διάλεξε άλλον. | The DNS provider does not answer. Try again, or choose another one. |
 | `DNSSEC_FAILED` | Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής. Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο. | A DNS answer did not pass its signature check. It was not used. Try again, or choose another provider. |
 | `DNS_NO_ANSWER` | Κανείς δεν απάντησε σε μια ερώτηση DNS. Δοκίμασε ξανά. | Nobody answered a DNS question. Try again. |
-| `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Ξεκινά ξανά μόνο του. | The local DNS stopped. It starts again by itself. |
+| `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Αν μείνει έτσι, συνδέσου ξανά. | The local DNS stopped. If it stays like this, connect again. |
 | `DNS_NOT_MANAGED` | Το σύστημα δεν ρωτά το DNS που ορίστηκε. Συνδέσου ξανά. | The system does not ask the DNS that was set. Connect again. |
 | `FILTER_NOT_WORKING` | Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα. Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά. | The filters did not block the test name. Try again. If it goes on, open diagnostics. |
 | `NO_HANDSHAKE` | Η έξοδος δεν απάντησε. Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί. | The exit did not answer. Check that the server runs and knows your key. |

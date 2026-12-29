@@ -622,7 +622,7 @@ func (e *Engine) try() {
 	if more && f.retry() {
 		c.retryAt = e.mono() + wait
 		e.update(func(m *model) {
-			m.f.reason = f.reason
+			m.f.reason = f.shown(c.was)
 			if c.was {
 				m.f.phase = phaseBlocked
 			} else {
@@ -646,7 +646,7 @@ func (e *Engine) giveUp(f *failure) {
 		e.stopResolver()
 		e.idle(f)
 	case c.want.strict() || c.was:
-		e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, f.reason })
+		e.update(func(m *model) { m.f.phase, m.f.reason = phaseBlocked, f.shown(false) })
 		e.planChecks()
 	default:
 		c.want = nil
