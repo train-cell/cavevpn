@@ -720,10 +720,15 @@ type fakeSecrets struct {
 	n     int
 	state string
 	fail  error
+	slow  time.Duration // a store that asks somebody first
 }
 
 func (s *fakeSecrets) State() string { s.mu.Lock(); defer s.mu.Unlock(); return s.state }
 func (s *fakeSecrets) Put(_ context.Context, kind string, b []byte) (string, error) {
+	s.mu.Lock()
+	slow := s.slow
+	s.mu.Unlock()
+	time.Sleep(slow)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state != "ready" || s.fail != nil {

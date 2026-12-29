@@ -542,11 +542,21 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	n := x.Exit
 	n.SecretRef, n.ExitIPStatus = ref, ipStale
 	ch := e.putExit(n, x.SecretRef, "", nil)
-	shown := &exit{Exit: n, health: x.health, checkedAt: x.checkedAt, samples: x.samples, ip: ipVerified}
-	ch.result = e.showExit(shown, nil, e.usedBy(n.ExitID))
+	// Somebody may measure it at this moment, so what is known about it is taken
+	// from the entry in use, when it is exchanged.
+	accepted := func(m *model) *exit {
+		out := &exit{Exit: n, health: unknown, ip: ipVerified}
+		if o := m.exits[n.ExitID]; o != nil {
+			out.health, out.checkedAt, out.samples = o.health, o.checkedAt, o.samples
+		}
+		return out
+	}
+	e.mu.Lock()
+	ch.result = e.showExit(accepted(&e.m), nil, e.m.usedBy(n.ExitID))
+	e.mu.Unlock()
 	ch.audit = "exit-address-confirmed"
 	ch.apply = func(m *model) {
-		m.exits[n.ExitID] = shown
+		m.exits[n.ExitID] = accepted(m)
 		if m.activeExit != n.ExitID {
 			return
 		}
