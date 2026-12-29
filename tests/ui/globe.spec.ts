@@ -306,6 +306,40 @@ test("the keyboard turns, zooms and centres the map", async ({ cave }) => {
   await expect.poll(async () => (await view(cave)).zoom).toBeCloseTo(before.zoom, 2);
 });
 
+for (const motion of ["off", "on"] as const) {
+  test(`a new connection is seen from end to end, ${motion === "off" ? "draws its way once and then rests" : "at once when movement is turned off"}`, async ({ cave }) => {
+    const [athens, tokyo]: Point[] = [[23.7, 38], [139.7, 35.7]];
+    const map = (point: Point): Promise<{ x: number; y: number; facing: number }> => cave.page.evaluate((p) => [...window.caveDemo!.maps][0]!.locate(p as [number, number]), point);
+    await cave.open({ scene: "OFF", lang: "en", motion });
+    await cave.mapReady();
+    await cave.pick("Tokyo");
+    await cave.mapReady();
+    const box = (await cave.page.getByTestId("map").boundingBox())!;
+    const seen = async (point: Point): Promise<boolean> => {
+      const { x, y, facing } = await map(point);
+      return facing > 0 && x > 0 && y > 0 && x < box.width && y < box.height;
+    };
+    expect(await seen(athens!), "the start is out of sight before").toBe(false);
+    await cave.main.click();
+    await cave.advance(20_000);
+    await expect(cave.page.getByLabel("Legend")).toContainText("Active route");
+    const from = (await view(cave)).frames;
+    await cave.mapReady();
+    expect([await seen(athens!), await seen(tokyo!)]).toEqual([true, true]);
+    const { frames } = await view(cave);
+    if (motion === "on") expect(frames - from, "no frames in between").toBeLessThan(8);
+    await cave.page.waitForTimeout(600);
+    expect((await view(cave)).frames).toBe(frames);
+
+    // Looking at another page is not a new connection.
+    await cave.page.evaluate(() => (window.location.hash = "#/filters"));
+    await expect(cave.page.getByTestId("map")).toHaveCount(0);
+    await cave.page.evaluate(() => (window.location.hash = "#/map"));
+    await cave.mapReady();
+    expect((await view(cave)).frames, "nothing draws itself again").toBeLessThan(12);
+  });
+}
+
 /** Remembers every graphics context that the page asks for. */
 const countContexts = (page: Page): Promise<unknown> =>
   page.addInitScript(() => {
