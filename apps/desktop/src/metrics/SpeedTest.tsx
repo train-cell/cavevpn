@@ -312,17 +312,18 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
       );
     }
     if (shown) {
+      const pair = (value: number | null): ReactElement => (value === null ? <span className="dial__note">{t("notMeasured")}</span> : <strong className="cv-num">{formatMbps(value, lang)}</strong>);
       // The card beside it says the same with all its words.
       return (
         <div aria-hidden="true" className="dial__result">
           <p className="dial__note">{t("last")}</p>
           <p className="dial__pair" data-series="rx">
             <ArrowDown size={20} />
-            <strong className="cv-num">{shown.downMbps === null ? "…" : formatMbps(shown.downMbps, lang)}</strong>
+            {pair(shown.downMbps)}
           </p>
           <p className="dial__pair" data-series="tx">
             <ArrowUp size={20} />
-            <strong className="cv-num">{shown.upMbps === null ? "…" : formatMbps(shown.upMbps, lang)}</strong>
+            {pair(shown.upMbps)}
           </p>
           <p className="dial__unit">Mbps</p>
         </div>
@@ -753,7 +754,7 @@ function Compare({ asking, ask }: { asking: boolean; ask: (open: boolean) => voi
       <div className="row row--between">
         <div className="line__text">
           <h3>{t("title")}</h3>
-          <p className="cv-muted">{t(block && !running ? `not.${block}` : "text")}</p>
+          <p className="cv-muted">{t(block && !comparison ? `not.${block}` : "text")}</p>
         </div>
         {running || block ? null : (
           <Button waiting={testing || starting} onClick={() => ask(true)}>
@@ -842,43 +843,50 @@ function CompareEnd({ comparison }: { comparison: Comparison }): ReactElement {
   const text = why?.kind === "failed" ? errorText(why.error, lang) : null;
   const again = failure ? errorText(failure, lang) : null;
   const back = comparison.steps.reconnect === "failed";
+  const place = useRef<HTMLDivElement>(null);
+  // Whoever is left without a VPN must not have to look for the words that say so.
+  useEffect(() => {
+    if (why) place.current?.scrollIntoView({ block: "nearest" });
+  }, [why]);
   return (
-    <Alert
-      tone={why ? (off || why.kind === "failed" ? "bad" : "wait") : "neutral"}
-      live={why ? "alert" : "status"}
-      title={t(back ? "end.back" : why ? `end.${why.kind}` : "end.done")}
-      actions={
-        <>
-          {off && why ? (
-            <Button variant="primary" pending={pending ? t("sending") : null} onClick={() => void connectAgain(app, comparison.way).then((outcome) => outcome.kind === "ok" && app.ui.set({ compare: null }))}>
-              {t("again")}
+    <div ref={place} className="speed__end">
+      <Alert
+        tone={why ? (off || why.kind === "failed" ? "bad" : "wait") : "neutral"}
+        live={why ? "alert" : "status"}
+        title={t(back ? "end.back" : why ? `end.${why.kind}` : "end.done")}
+        actions={
+          <>
+            {off && why ? (
+              <Button variant="primary" pending={pending ? t("sending") : null} onClick={() => void connectAgain(app, comparison.way).then((outcome) => outcome.kind === "ok" && app.ui.set({ compare: null }))}>
+                {t("again")}
+              </Button>
+            ) : null}
+            <Button
+              onClick={() => {
+                app.actions.forget(TEST, CONNECTION);
+                app.ui.set({ compare: null });
+              }}
+            >
+              {t("close")}
             </Button>
-          ) : null}
-          <Button
-            onClick={() => {
-              app.actions.forget(TEST, CONNECTION);
-              app.ui.set({ compare: null });
-            }}
-          >
-            {t("close")}
-          </Button>
-        </>
-      }
-    >
-      {text ? (
-        <p>
-          {text.title}. {text.next}
+          </>
+        }
+      >
+        {text ? (
+          <p>
+            {text.title}. {text.next}
+          </p>
+        ) : null}
+        {again && again.title !== text?.title ? (
+          <p>
+            {again.title}. {again.next}
+          </p>
+        ) : null}
+        <p className="speed__state">
+          <StatusIcon tone={status.tone} state={status.confirmed ? state : undefined} size={16} />
+          {t("now", { state: status.title })}
         </p>
-      ) : null}
-      {again && again.title !== text?.title ? (
-        <p>
-          {again.title}. {again.next}
-        </p>
-      ) : null}
-      <p className="speed__state">
-        <StatusIcon tone={status.tone} state={status.confirmed ? state : undefined} size={16} />
-        {t("now", { state: status.title })}
-      </p>
-    </Alert>
+      </Alert>
+    </div>
   );
 }

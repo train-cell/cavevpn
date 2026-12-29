@@ -189,6 +189,7 @@
 .dial__pair {
   display: flex;
   align-items: center;
+  min-height: 2rem;
   gap: 8px;
 }
 
@@ -208,7 +209,7 @@
   }
 
   .dial__middle {
-    inset: 28% 20% 16%;
+    inset: 32% 20% 14%;
   }
 
   .dial__number {
@@ -574,6 +575,11 @@
 .speed__steps [data-mark="failed"] > .speed__mark {
   border-color: var(--cv-bad);
   color: var(--cv-bad);
+}
+
+/* Seen whole, with some air below it. */
+.speed__end {
+  scroll-margin: 32px;
 }
 
 .speed__state {
