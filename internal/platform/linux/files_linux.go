@@ -83,7 +83,9 @@ func (a *Adapter) allowMarkedReplies(rec platform.Recorder) error {
 	if err := rec.Intend(r); err != nil {
 		return err
 	}
-	if err := local.WriteFile(filepath.Join(a.o.StateDir, sysctlFile), []byte(before)); err != nil {
+	// The note lives in a folder that a restart empties, because a restart also
+	// takes the setting back. So the note alone says whether it is still ours.
+	if err := local.WriteFile(filepath.Join(a.o.RunDir, sysctlFile), []byte(before)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(srcValidMark, []byte("1"), 0o644); err != nil {
@@ -92,12 +94,9 @@ func (a *Adapter) allowMarkedReplies(rec platform.Recorder) error {
 	return rec.Observed(r)
 }
 
-func (a *Adapter) restoreMarkedReplies(previous string) error {
-	saved := filepath.Join(a.o.StateDir, sysctlFile)
-	if previous == "" {
-		previous = readTrim(saved)
-	}
-	if previous == "0" && readTrim(srcValidMark) == "1" {
+func (a *Adapter) restoreMarkedReplies() error {
+	saved := filepath.Join(a.o.RunDir, sysctlFile)
+	if readTrim(saved) == "0" && readTrim(srcValidMark) == "1" {
 		if err := os.WriteFile(srcValidMark, []byte("0"), 0o644); err != nil {
 			return err
 		}
