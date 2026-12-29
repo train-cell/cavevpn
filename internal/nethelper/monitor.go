@@ -148,6 +148,7 @@ func (e *Engine) Repair(ctx context.Context) error {
 	}
 	if err := e.build(context.WithoutCancel(ctx)); err != nil {
 		e.log.Error("the machine is closed for devices until a retry succeeds", "code", Code(err), "detail", Detail(err), "cause", cause(err))
+		e.publish(Event{Kind: "policy"})
 		return err
 	}
 	e.publish(Event{Kind: "policy"})
@@ -234,11 +235,12 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		e.mu.Unlock()
 		// The gate follows before anything slow, such as the disk or the
 		// question about the next exit, which may take long to stay silent.
-		behind = !e.follow(ctx, gen)
-		e.saveWrong()
-		if changed {
+		var news bool
+		behind, news = e.follow(ctx, gen)
+		if changed || news {
 			e.publish(Event{Kind: "health"})
 		}
+		e.saveWrong()
 	}
 	switch {
 	case behind:
@@ -251,30 +253,31 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 }
 
 // follow moves the gate to where the proofs say: a profile that promises
-// everything closes when proof is missing and opens again when it returns. It
-// is false when that has to be tried again soon.
-func (e *Engine) follow(ctx context.Context, gen uint64) bool {
+// everything closes when proof is missing and opens again when it returns.
+// behind means that this has to be tried again soon. news means that people
+// hear something else about a path now, which can be later than the proof.
+func (e *Engine) follow(ctx context.Context, gen uint64) (behind, news bool) {
 	if !e.gateWaits() {
-		return true
+		return false, false
 	}
 	if !e.change.TryLock() {
-		return false // somebody changes something else right now
+		return true, false // somebody changes something else right now
 	}
 	defer e.change.Unlock()
 	e.mu.RLock()
-	waiting, same := e.pending != nil, e.gen == gen
+	waiting, same, known := e.pending != nil, e.gen == gen, e.gated
 	e.mu.RUnlock()
 	if !same {
-		return false
+		return true, false
 	}
 	if err := e.openProven(ctx); err != nil {
 		e.log.Error("the gate did not move, it is tried again", "cause", cause(err))
 		if !waiting {
 			e.setHealthy(false)
 		}
-		return false
+		return true, known // nobody knows where the gate is from now on
 	}
-	return true
+	return false, true
 }
 
 func (e *Engine) used(ctx context.Context, v netstate.View) bool {
