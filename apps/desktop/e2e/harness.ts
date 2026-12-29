@@ -94,7 +94,7 @@ export class Cave {
   /** Commands that the window sent, without the reading ones. */
   async sent(): Promise<{ command: Command; payload: unknown }[]> {
     const all = await this.page.evaluate(() => window.caveDemo!.agent.log.map((entry) => ({ command: entry.command, payload: entry.payload })));
-    const reading = /\.(list|snapshot|get|status|inspect|summary|deviceKey|explain)$/;
+    const reading = /\.(list|snapshot|get|status|inspect|summary|results|deviceKey|explain)$/;
     return all.filter((entry) => !reading.test(entry.command));
   }
   async commands(): Promise<Command[]> {

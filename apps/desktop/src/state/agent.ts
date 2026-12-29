@@ -3,12 +3,14 @@ import { toApiError } from "../bridge/errors";
 import { clock } from "../lib/clock";
 import { createStore, type Store } from "../lib/store";
 import { tellApart } from "./names";
+import { follow, withResult, type SoFar } from "./speed";
 
 export type Filters = ResponseOf<"filters.list">;
 export type Service = ResponseOf<"service.status">;
 export type PersonalRule = ResponseOf<"personalRules.list">["items"][number];
 export type KnownNetwork = ResponseOf<"networks.list">["items"][number];
 export type Gateway = ResponseOf<"gateway.inspect">;
+export type Speed = ResponseOf<"speed.results">;
 
 /** A list from the agent. Old data stays visible, marked, when a refresh fails. */
 export interface Loadable<T> {
@@ -30,6 +32,7 @@ export interface Lists {
   networks: Loadable<KnownNetwork[]>;
   gateway: Loadable<Gateway>;
   recovery: Loadable<RecoveryReport>;
+  speed: Loadable<Speed>;
 }
 export type ListName = keyof Lists;
 
@@ -60,6 +63,10 @@ export interface AgentState extends Lists {
   ticks: readonly Tick[];
   /** What the model of the person wrote, by the question it belongs to. */
   answers: Readonly<Record<string, ModelAnswer>>;
+  /** What the speed test that runs has said until now. */
+  soFar: SoFar | null;
+  /** The speed tests that this window asked for, or that the service told this account alone. */
+  ownTests: readonly string[];
 }
 
 const empty = <T>(): Loadable<T> => ({ data: null, error: null, loading: false, at: null });
@@ -98,6 +105,8 @@ export interface Agent {
   /** Asks for a full snapshot again. Used by "try again" and after a gap. */
   resync(): Promise<boolean>;
   load(...names: ListName[]): Promise<void>;
+  /** Remembers a speed test as one of this account. */
+  ownTest(operationId: string): void;
   /** Puts an answer into a list without waiting for the next event. */
   patch<N extends ListName>(name: N, change: (data: NonNullable<Lists[N]["data"]>) => NonNullable<Lists[N]["data"]>): void;
 }
@@ -113,6 +122,8 @@ export function createAgent(bridge: Bridge): Agent {
     settled: null,
     ticks: [],
     answers: {},
+    soFar: null,
+    ownTests: [],
     exits: empty(),
     profiles: empty(),
     filters: empty(),
@@ -123,6 +134,7 @@ export function createAgent(bridge: Bridge): Agent {
     networks: empty(),
     gateway: empty(),
     recovery: empty(),
+    speed: empty(),
   });
 
   // Whoever gives a profile another preferred exit says something newer than the exit that was picked before.
@@ -147,6 +159,11 @@ export function createAgent(bridge: Bridge): Agent {
     networks: async () => (await bridge.call("networks.list", {})).items,
     gateway: () => bridge.call("gateway.inspect", {}),
     recovery: () => bridge.call("recovery.inspect", {}),
+    speed: async () => {
+      const answer = await bridge.call("speed.results", {});
+      if (answer.running) ownTest(answer.running.operationId);
+      return answer;
+    },
   };
 
   // A late answer to an old question must not replace a newer one.
@@ -176,6 +193,10 @@ export function createAgent(bridge: Bridge): Agent {
       const others = Object.entries(s.operations).filter(([id]) => id !== operation.operationId);
       return { operations: Object.fromEntries([...others.slice(-KEEP_OPERATIONS + 1), [operation.operationId, operation]]) };
     });
+  }
+
+  function ownTest(operationId: string): void {
+    store.set((s) => (s.ownTests.includes(operationId) ? {} : { ownTests: [...s.ownTests.slice(-KEEP_OPERATIONS + 1), operationId] }));
   }
 
   function acceptSnapshot(next: Snapshot): void {
@@ -245,6 +266,17 @@ export function createAgent(bridge: Bridge): Agent {
         // It may come before the answer to the question, or long after it. Whoever asked knows which one is theirs.
         store.set((s) => ({ answers: Object.fromEntries([...Object.entries(s.answers).slice(-KEEP_ANSWERS + 1), [event.data.adviceId, event.data]]) }));
         break;
+      case "speed.changed": {
+        const { running, result } = event.data;
+        if (running) ownTest(running.operationId);
+        store.set((s) => ({ soFar: running && follow(s.soFar, running) }));
+        // One alone would look like the only one, so it waits for the others when they were not read yet.
+        const unread = store.get().speed.data === null;
+        patch("speed", ({ results }) => ({ running, results: result ? withResult(results, result) : results }));
+        // The new one is on the screen at once. Which older ones it replaced is for the service to say.
+        if (unread || result) void load("speed");
+        break;
+      }
       case "recovery.needed":
         store.set((s) => ({ recovery: { ...s.recovery, data: event.data, error: null, at: clock().now() } }));
         break;
@@ -252,11 +284,11 @@ export function createAgent(bridge: Bridge): Agent {
   }
 
   function onLink(link: LinkState, command: string | null = null): void {
-    const { link: before, snapshot } = store.get();
+    const { link: before, snapshot, speed } = store.get();
     if (link !== "ready") {
       // What was true before the break proves nothing after it. Only a new
       // snapshot can confirm a state again, even if the link comes back first.
-      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], settled: null, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
+      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], settled: null, soFar: null, speed: { ...speed, data: speed.data && { ...speed.data, running: null } }, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
       return;
     }
     store.set({ link, accessCommand: null });
@@ -301,6 +333,7 @@ export function createAgent(bridge: Bridge): Agent {
     load,
     patch,
     resync,
+    ownTest,
     start() {
       // Listeners first, so that nothing is missed between the two steps.
       const stops = [bridge.onEvent(onEvent), bridge.onLink(onLink)];

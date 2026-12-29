@@ -430,6 +430,16 @@
           },
           "notifications": {
             "type": "boolean"
+          },
+          "speedServer": {
+            "anyOf": [
+              {
+                "$ref": "speed-server.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -456,7 +466,8 @@
           "localModelUrl": null,
           "localModelName": null,
           "onboardingDone": false,
-          "notifications": true
+          "notifications": true,
+          "speedServer": null
         }
       }
     },
@@ -3067,6 +3078,134 @@
       }
     },
     {
+      "command": "speed.run",
+      "kind": "operation",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "operation"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "operation": {
+            "$ref": "operation.schema.json"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "operationId": "op-test-0061",
+          "operation": {
+            "operationId": "op-test-0061",
+            "idempotencyKey": "test-key-0061",
+            "type": "speed-test",
+            "revision": 19,
+            "stage": "PREFLIGHT",
+            "generation": 7,
+            "startedAt": "2026-12-29T10:00:00Z",
+            "finishedAt": null,
+            "result": "pending",
+            "reasonCode": null
+          }
+        }
+      }
+    },
+    {
+      "command": "speed.cancel",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {}
+      }
+    },
+    {
+      "command": "speed.results",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "running",
+          "results"
+        ],
+        "properties": {
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "speed-progress.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "speed-result.schema.json"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {},
+        "response": {
+          "running": null,
+          "results": [
+            {
+              "resultId": "speed-example",
+              "at": "2026-12-29T10:00:00Z",
+              "way": "tunnel",
+              "mode": "DIRECT",
+              "exitId": "exit-example",
+              "profileId": "prof-example",
+              "serverKind": "librespeed",
+              "serverHost": "speed.example.net",
+              "networkId": "net-example",
+              "downMbps": 187.4,
+              "upMbps": 41.9,
+              "idleMs": 21.6,
+              "jitterMs": 1.3,
+              "downLoadedMs": 38.2,
+              "upLoadedMs": 44.7,
+              "bytesUsed": 286700000,
+              "reasonCode": null
+            }
+          ]
+        }
+      }
+    },
+    {
       "command": "history.clear",
       "kind": "mutate",
       "request": {
@@ -3419,7 +3558,8 @@
             "localModelUrl": null,
             "localModelName": null,
             "onboardingDone": false,
-            "notifications": true
+            "notifications": true,
+            "speedServer": null
           },
           "updates": [
             {
@@ -3592,7 +3732,8 @@
         "localModelUrl": null,
         "localModelName": null,
         "onboardingDone": false,
-        "notifications": true
+        "notifications": true,
+        "speedServer": null
       }
     },
     {
@@ -3743,6 +3884,51 @@
         "rxBytes": 1024,
         "txBytes": 512,
         "handshakeAgeSeconds": 12.5
+      }
+    },
+    {
+      "event": "speed.changed",
+      "terminal": false,
+      "data": {
+        "type": "object",
+        "required": [
+          "running",
+          "result"
+        ],
+        "properties": {
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "speed-progress.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "speed-result.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "running": {
+          "operationId": "op-test-0061",
+          "phase": "download",
+          "percent": 42,
+          "mbps": 187.4,
+          "latencyMs": 23.1,
+          "bytesUsed": 93700000
+        },
+        "result": null
       }
     },
     {

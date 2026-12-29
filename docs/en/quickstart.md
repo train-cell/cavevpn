@@ -100,7 +100,7 @@ A printer or another device at home stays reachable if you add a rule for it in 
 
 ## When something is wrong
 
-`cavevpn status` says in a terminal what the service does right now, without administrator rights.
+`cavevpn status` says in a terminal what the service does right now, and `cavevpn speed` measures your line. Neither needs administrator rights.
 
 If the app does not open, or the Internet stays cut, these work without the app, without the service and without the Internet:
 

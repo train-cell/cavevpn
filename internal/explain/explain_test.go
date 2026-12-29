@@ -50,14 +50,14 @@ func TestLang(t *testing.T) {
 // Codes that are not reasons: states, stages, modes, lines of the history that
 // the app words itself, and names from file formats and other programs.
 var other = regexp.MustCompile(`^(OFF|LOCAL_FILTERS?|PAUSED|RECOVERING|DISCONNECTING|CONNECTING|CHECKING|HOME_ACTIVE|EXIT_ACTIVE|DEGRADED|BLOCKED|ERROR|` +
-	`DIRECT|HOME_GATEWAY|GATEWAY_EXIT|EXIT_SERVER|DNS_ONLY|PREFLIGHT|PREPARING|GUARDED|TUNNELING|VERIFYING|COMMITTING|` +
+	`DIRECT|HOME_GATEWAY|GATEWAY_EXIT|EXIT_SERVER|DNS_ONLY|PREFLIGHT|PREPARING|GUARDED|TUNNELING|VERIFYING|MONITORING|COMMITTING|` +
 	`CONNECTED|RECONNECTED|CONNECT_FAILED|PROTECTION_LIMITED|PROTECTION_RESTORED|PROTECTION_UNCONFIRMED|TRAFFIC_BLOCKED|SETTINGS_ROLLED_BACK|` +
 	`CVE1|CVS1|MIT|DNS|GET|ID|USB|VACUUM|BFE|SY|LS|NONE|OPEN|CREDENTIALS_DIRECTORY|NOTIFY_SOCKET|LANG|LC_ALL|LC_MESSAGES)$`)
 
 // Every code that a part of the agent can send has a text.
 func TestNoCodeWithoutText(t *testing.T) {
 	code, n := regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)"`), 0
-	for _, dir := range []string{"advice", "engine", "engine/rescue", "engine/daemon", "filters", "exits", "wgconf", "resolver", "verify", "secrets", "invite", "netstate",
+	for _, dir := range []string{"advice", "engine", "engine/rescue", "engine/daemon", "filters", "exits", "speed", "wgconf", "resolver", "verify", "secrets", "invite", "netstate",
 		"gatewayclient", "telemetry", "updates", "platform", "platform/linux", "platform/darwin", "platform/windows", "../cmd/cavevpn-agent"} {
 		files, _ := filepath.Glob("../" + dir + "/*.go")
 		if len(files) == 0 {

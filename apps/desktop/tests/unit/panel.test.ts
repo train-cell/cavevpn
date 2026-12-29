@@ -216,6 +216,9 @@ describe("the connection panel", () => {
   it("offers a pause only for a profile that allows traffic without the VPN", () => {
     expect(panel(SCENES.EXIT_ACTIVE()).canPause).toBe(true);
     for (const id of ["prof-movie", "prof-combined"]) expect(panel({ ...SCENES.EXIT_ACTIVE(), activeProfileId: id }, { profileId: id }).canPause).toBe(false);
+    // Nothing may leave without an address that was confirmed, and in a pause there is none.
+    const careful = demoProfiles().map((p) => ({ ...p, blockWithoutExitIp: true }));
+    expect(panelOf({ agent: stateWith(SCENES.EXIT_ACTIVE(), { profiles: loaded(careful) }), profile: careful[0]!, exitId: null, now: DEMO_START }).canPause).toBe(false);
   });
   it("has no active exit while paused", () => {
     expect(panel(SCENES.PAUSED()).active).toBeNull();

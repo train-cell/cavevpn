@@ -55,6 +55,9 @@ var CommandKind = map[string]string{
 	"dns.explain":           "read",
 	"advice.ask":            "mutate",
 	"metrics.summary":       "read",
+	"speed.run":             "operation",
+	"speed.cancel":          "mutate",
+	"speed.results":         "read",
 	"history.clear":         "mutate",
 	"diagnostics.preview":   "read",
 	"diagnostics.save":      "mutate",
@@ -76,6 +79,7 @@ var TerminalEvents = map[string]bool{
 	"policy.settled":      true,
 	"advice.answered":     true,
 	"metrics.tick":        false,
+	"speed.changed":       false,
 	"updates.changed":     false,
 	"recovery.needed":     true,
 }
@@ -759,39 +763,41 @@ type PolicySettledEvent struct {
 }
 
 type Preferences struct {
-	Language          string  `json:"language"`
-	Theme             string  `json:"theme"`
-	ReducedMotion     string  `json:"reducedMotion"`
-	LaunchAtLogin     bool    `json:"launchAtLogin"`
-	CloseToTray       bool    `json:"closeToTray"`
-	HistoryEnabled    bool    `json:"historyEnabled"`
-	UpdateChecks      bool    `json:"updateChecks"`
-	AuditLog          bool    `json:"auditLog"`
-	HomeLocationID    *string `json:"homeLocationId"`
-	ResolverID        *string `json:"resolverId"`
-	ExitIPVerifierURL *string `json:"exitIpVerifierUrl"`
-	LocalModelURL     *string `json:"localModelUrl"`
-	LocalModelName    *string `json:"localModelName"`
-	OnboardingDone    bool    `json:"onboardingDone"`
-	Notifications     bool    `json:"notifications"`
+	Language          string       `json:"language"`
+	Theme             string       `json:"theme"`
+	ReducedMotion     string       `json:"reducedMotion"`
+	LaunchAtLogin     bool         `json:"launchAtLogin"`
+	CloseToTray       bool         `json:"closeToTray"`
+	HistoryEnabled    bool         `json:"historyEnabled"`
+	UpdateChecks      bool         `json:"updateChecks"`
+	AuditLog          bool         `json:"auditLog"`
+	HomeLocationID    *string      `json:"homeLocationId"`
+	ResolverID        *string      `json:"resolverId"`
+	ExitIPVerifierURL *string      `json:"exitIpVerifierUrl"`
+	LocalModelURL     *string      `json:"localModelUrl"`
+	LocalModelName    *string      `json:"localModelName"`
+	OnboardingDone    bool         `json:"onboardingDone"`
+	Notifications     bool         `json:"notifications"`
+	SpeedServer       *SpeedServer `json:"speedServer"`
 }
 
 type PreferencesPatchRequest struct {
-	Language          *string `json:"language,omitempty"`
-	Theme             *string `json:"theme,omitempty"`
-	ReducedMotion     *string `json:"reducedMotion,omitempty"`
-	LaunchAtLogin     *bool   `json:"launchAtLogin,omitempty"`
-	CloseToTray       *bool   `json:"closeToTray,omitempty"`
-	HistoryEnabled    *bool   `json:"historyEnabled,omitempty"`
-	UpdateChecks      *bool   `json:"updateChecks,omitempty"`
-	AuditLog          *bool   `json:"auditLog,omitempty"`
-	HomeLocationID    *string `json:"homeLocationId,omitempty"`
-	ResolverID        *string `json:"resolverId,omitempty"`
-	ExitIPVerifierURL *string `json:"exitIpVerifierUrl,omitempty"`
-	LocalModelURL     *string `json:"localModelUrl,omitempty"`
-	LocalModelName    *string `json:"localModelName,omitempty"`
-	OnboardingDone    *bool   `json:"onboardingDone,omitempty"`
-	Notifications     *bool   `json:"notifications,omitempty"`
+	Language          *string      `json:"language,omitempty"`
+	Theme             *string      `json:"theme,omitempty"`
+	ReducedMotion     *string      `json:"reducedMotion,omitempty"`
+	LaunchAtLogin     *bool        `json:"launchAtLogin,omitempty"`
+	CloseToTray       *bool        `json:"closeToTray,omitempty"`
+	HistoryEnabled    *bool        `json:"historyEnabled,omitempty"`
+	UpdateChecks      *bool        `json:"updateChecks,omitempty"`
+	AuditLog          *bool        `json:"auditLog,omitempty"`
+	HomeLocationID    *string      `json:"homeLocationId,omitempty"`
+	ResolverID        *string      `json:"resolverId,omitempty"`
+	ExitIPVerifierURL *string      `json:"exitIpVerifierUrl,omitempty"`
+	LocalModelURL     *string      `json:"localModelUrl,omitempty"`
+	LocalModelName    *string      `json:"localModelName,omitempty"`
+	OnboardingDone    *bool        `json:"onboardingDone,omitempty"`
+	Notifications     *bool        `json:"notifications,omitempty"`
+	SpeedServer       *SpeedServer `json:"speedServer,omitempty"`
 }
 
 type Profile struct {
@@ -973,6 +979,67 @@ type SnapshotPendingConfirmation struct {
 	ChangeID         string `json:"changeId"`
 	ExpiresAt        string `json:"expiresAt"`
 	RemainingSeconds int64  `json:"remainingSeconds"`
+}
+
+type SpeedCancelRequest struct {
+}
+
+type SpeedCancelResponse struct {
+}
+
+type SpeedChangedEvent struct {
+	Running *SpeedProgress `json:"running"`
+	Result  *SpeedResult   `json:"result"`
+}
+
+type SpeedProgress struct {
+	OperationID string   `json:"operationId"`
+	Phase       string   `json:"phase"`
+	Percent     int64    `json:"percent"`
+	Mbps        *float64 `json:"mbps"`
+	LatencyMs   *float64 `json:"latencyMs"`
+	BytesUsed   int64    `json:"bytesUsed"`
+}
+
+type SpeedResult struct {
+	ResultID     string   `json:"resultId"`
+	At           string   `json:"at"`
+	Way          string   `json:"way"`
+	Mode         *string  `json:"mode"`
+	ExitID       *string  `json:"exitId"`
+	ProfileID    *string  `json:"profileId"`
+	ServerKind   string   `json:"serverKind"`
+	ServerHost   string   `json:"serverHost"`
+	NetworkID    *string  `json:"networkId"`
+	DownMbps     *float64 `json:"downMbps"`
+	UpMbps       *float64 `json:"upMbps"`
+	IdleMs       *float64 `json:"idleMs"`
+	JitterMs     *float64 `json:"jitterMs"`
+	DownLoadedMs *float64 `json:"downLoadedMs"`
+	UpLoadedMs   *float64 `json:"upLoadedMs"`
+	BytesUsed    int64    `json:"bytesUsed"`
+	ReasonCode   *string  `json:"reasonCode"`
+}
+
+type SpeedResultsRequest struct {
+}
+
+type SpeedResultsResponse struct {
+	Running *SpeedProgress `json:"running"`
+	Results []SpeedResult  `json:"results"`
+}
+
+type SpeedRunRequest struct {
+}
+
+type SpeedRunResponse struct {
+	OperationID string    `json:"operationId"`
+	Operation   Operation `json:"operation"`
+}
+
+type SpeedServer struct {
+	Kind string `json:"kind"`
+	URL  string `json:"url"`
 }
 
 type UpdateStatus struct {

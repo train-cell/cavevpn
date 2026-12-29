@@ -44,6 +44,7 @@ type model struct {
 	closed     string // the setting of the limit that closed the way back of policy
 	ops        map[string]contracts.Operation
 	opOrder    []string
+	private    map[string]string // whose business an operation is, when it is not everybody's
 
 	f                facts
 	desired          string
@@ -68,6 +69,7 @@ type model struct {
 
 	network      platform.NetworkInfo
 	networkKnown bool
+	moves        uint64                 // how often the network changed, or the computer slept
 	networks     []platform.NetworkInfo // seen since the start, newest last
 	storage      string                 // ok | full | read-only
 }
@@ -80,7 +82,7 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 	*m = model{
 		prefs: defaultPreferences, exits: map[string]*exit{}, profiles: map[string]*storage.Profile{},
 		leases: map[string]storage.Lease{}, personal: map[string]storage.PersonalRule{}, policy: st.LastPolicy,
-		ops: map[string]contracts.Operation{}, desired: ModeOff, answeredBy: "system", storage: "ok",
+		ops: map[string]contracts.Operation{}, private: map[string]string{}, desired: ModeOff, answeredBy: "system", storage: "ok",
 		f: facts{exitIP: ipNotConfigured}, previews: map[string]*preview{}, logins: map[string]string{},
 	}
 	_ = json.Unmarshal(st.Settings["logins"], &m.logins)
@@ -162,6 +164,7 @@ func (m *model) putOp(o contracts.Operation) {
 			continue
 		}
 		delete(m.ops, id)
+		delete(m.private, id)
 		m.opOrder = slices.Delete(m.opOrder, i, i+1)
 	}
 }
@@ -305,6 +308,25 @@ type personal func(uid string) any
 type only struct {
 	to   func(agentapi.Caller) bool
 	data any
+}
+
+// tellOp says how far an operation is. A connection belongs to the computer, so
+// everybody hears of it. A measurement that one account asked for is nobody
+// else's business. The caller holds mu.
+func (e *Engine) tellOp(from *feed, o contracts.Operation) {
+	uid, private := e.m.private[o.OperationID]
+	if !private {
+		e.publish(from, "operation.progress", o)
+		return
+	}
+	e.publish(from, "operation.progress", only{func(who agentapi.Caller) bool { return who.UID == uid }, o})
+}
+
+// others reports whether an operation is private and belongs to somebody else.
+// The caller holds mu.
+func (m *model) others(id string, who agentapi.Caller) bool {
+	uid, private := m.private[id]
+	return private && uid != who.UID
 }
 
 // publish sends an event. The caller holds mu, which keeps events in order.

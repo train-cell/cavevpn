@@ -43,9 +43,12 @@ func (e *Engine) questionOf(way string, key []byte, family string, want netip.Ad
 
 // notes locks what was seen, so that the journal shows no address to anybody
 // who reads it alone.
-func (e *Engine) notes() cipher.AEAD {
+func (e *Engine) notes() cipher.AEAD { return e.sealer("addresses that were seen") }
+
+// sealer encrypts for one purpose. Nobody can take what was sealed for another.
+func (e *Engine) sealer(purpose string) cipher.AEAD {
 	h := hmac.New(sha256.New, e.hashKey)
-	h.Write([]byte("addresses that were seen"))
+	h.Write([]byte(purpose))
 	block, err := aes.NewCipher(h.Sum(nil))
 	if err != nil {
 		panic(err) // the key has the right length

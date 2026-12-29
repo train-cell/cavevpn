@@ -8,6 +8,7 @@ import { formatAge, formatClock, formatDateTime, formatMs, formatNumber, formatR
 import { texts } from "../lib/text";
 import { TrafficChart } from "../metrics/TrafficChart";
 import { trafficOf } from "../metrics/series";
+import { SpeedTest } from "../metrics/SpeedTest";
 import { NO_SERVICE, FailureOf, Group, Problem } from "./parts";
 
 const T = texts({
@@ -74,7 +75,7 @@ const T = texts({
   storageStored: ["Η αποθήκευση είναι ανοιχτή", "Storing is on"],
   storageStopped: ["Η αποθήκευση είναι κλειστή", "Storing is off"],
   storageOn: ["Το ιστορικό αποθηκεύεται μόνο σε αυτόν τον υπολογιστή, ανά λεπτό για 24 ώρες και ανά ώρα για 7 ημέρες.", "History is stored on this computer only, by the minute for 24 hours and by the hour for 7 days."],
-  storageOff: ["Αν το ανοίξεις θα αποθηκεύονται μόνο αριθμοί: όγκος κίνησης, καθυστέρηση, πλήθος ερωτημάτων και μπλοκαρισμάτων. Ποτέ domains, διευθύνσεις IP ή ονόματα εφαρμογών. Μένουν σε αυτόν τον υπολογιστή, ανά λεπτό για 24 ώρες και ανά ώρα για 7 ημέρες.", "If you turn it on, only numbers are stored: traffic volume, latency, the count of queries and of blocks. Never domains, IP addresses or app names. They stay on this computer, by the minute for 24 hours and by the hour for 7 days."],
+  storageOff: ["Αν το ανοίξεις θα αποθηκεύονται μόνο αριθμοί: όγκος κίνησης, καθυστέρηση, πλήθος ερωτημάτων και μπλοκαρισμάτων. Ποτέ domains, διευθύνσεις IP ή ονόματα εφαρμογών. Μόνο τα αποτελέσματα του τεστ ταχύτητας κρατούν και ποιος server και ποια έξοδος μετρήθηκε. Μένουν σε αυτόν τον υπολογιστή, ανά λεπτό για 24 ώρες και ανά ώρα για 7 ημέρες.", "If you turn it on, only numbers are stored: traffic volume, latency, the count of queries and of blocks. Never domains, IP addresses or app names. Only the results of the speed test also keep which server and which exit was measured. They stay on this computer, by the minute for 24 hours and by the hour for 7 days."],
   start: ["Έναρξη αποθήκευσης", "Start storing"],
   stop: ["Διακοπή αποθήκευσης", "Stop storing"],
   startHint: ["Αποθηκεύονται μόνο όσα μετρηθούν από εδώ και πέρα.", "Only what is measured from now on is stored."],
@@ -159,11 +160,13 @@ export default function Metrics(): ReactElement {
   const now = clock().now();
   return (
     <>
-      <div className="row row--between">
+      {denied || ready ? null : <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} />}
+      <SpeedTest />
+      <div className="row row--between page__part">
         <Segmented<Window> label={t("window")} name="window" value={span} onChange={setSpan} choices={(["session", "24h", "7d"] as const).map((value) => ({ value, label: t(value) }))} />
         {shown?.lastSampleAt ? <p className="cv-muted cv-num">{t("last", { age: formatAge(shown.lastSampleAt, now, lang) })}</p> : null}
       </div>
-      {denied ? null : !ready ? <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
+      {ready && failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
       {shown ? <Shown summary={shown} /> : ready && !failure ? <Skeleton label={t("loading")} /> : null}
       <Storage enabled={history} />
     </>
@@ -338,6 +341,8 @@ function Storage({ enabled }: { enabled: boolean | null }): ReactElement {
                   if (!r.ok) return;
                   setClear(false);
                   toast(t("cleared"));
+                  // The results of the speed test went with it.
+                  void app.agent.load("speed");
                 })
               }
             >

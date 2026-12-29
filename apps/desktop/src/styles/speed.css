@@ -1,0 +1,681 @@
+/* The speed test on the page with measurements. */
+
+.speed {
+  display: grid;
+  grid-template-columns: clamp(19.5rem, 31cqi, 25rem) minmax(0, 1fr);
+  gap: 16px;
+}
+
+/* Everything that is pressed here is at least 44 pixels tall. */
+.speed :is(.cv-button, .cv-input) {
+  min-height: 44px;
+}
+
+.speed__help {
+  position: relative;
+}
+
+.speed__help::before {
+  content: "";
+  position: absolute;
+  inset: -12px -8px;
+}
+
+/* The dial --------------------------------------------------------------- */
+
+.speed__stage {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: var(--cv-radius-panel);
+  background: var(--cv-canvas);
+  box-shadow: 0 0 0 1px var(--cv-line);
+}
+
+/* With many results the dial stays at the top and does not grow with them. */
+.speed[data-many] > .speed__stage {
+  align-self: start;
+}
+
+/* A taller place gives its room above and below, not in one hole. */
+.speed__way {
+  display: grid;
+  margin-top: auto;
+  justify-items: center;
+  /* The lines of the rock step back behind the words. */
+  background: radial-gradient(closest-side, var(--cv-canvas) 55%, transparent);
+  text-align: center;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+.speed__way > strong {
+  font: var(--cv-type-exit);
+  color: var(--cv-text);
+  overflow-wrap: anywhere;
+}
+
+.speed__dial {
+  container: dial / inline-size;
+  position: relative;
+  width: 100%;
+  max-width: 23rem;
+  margin-inline: auto;
+}
+
+.dial {
+  position: relative;
+  aspect-ratio: 360 / 262;
+}
+
+.dial > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* The rock runs on behind the words around the dial and fades out where they begin. */
+.dial__rock {
+  z-index: -1;
+}
+
+.dial__ring {
+  stroke: var(--cv-line);
+}
+
+.dial__light {
+  stop-color: var(--cv-accent);
+}
+
+.dial[data-phase="download"] .dial__light {
+  stop-color: var(--cv-rx);
+}
+
+.dial[data-phase="upload"] .dial__light {
+  stop-color: var(--cv-tx);
+}
+
+.dial__track {
+  stroke: var(--cv-selected);
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.dial__track--up {
+  stroke-width: 6;
+}
+
+.dial__arc {
+  stroke: var(--cv-rx);
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.dial__arc[data-series="tx"] {
+  stroke: var(--cv-tx);
+  stroke-width: 6;
+}
+
+.dial__head {
+  fill: var(--cv-text);
+}
+
+.dial__tick {
+  stroke: var(--cv-control);
+  stroke-width: 1.2;
+}
+
+.dial__scale text {
+  font: 500 11.5px var(--cv-font);
+  fill: var(--cv-text-2);
+}
+
+.dial__middle {
+  position: absolute;
+  inset: 24% 22% 22%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.dial__what {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 0.9375rem/1.375rem var(--cv-font);
+}
+
+[data-series="rx"] > svg {
+  color: var(--cv-rx);
+}
+
+[data-series="tx"] > svg {
+  color: var(--cv-tx);
+}
+
+.dial__number {
+  min-width: 4ch;
+  font: 600 3.25rem/3.5rem var(--cv-font);
+  letter-spacing: -0.03em;
+}
+
+.dial__unit {
+  font: 500 0.875rem/1.25rem var(--cv-font);
+  color: var(--cv-text-2);
+}
+
+.dial__note {
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+.dial__title {
+  font: var(--cv-type-title);
+}
+
+.dial__result {
+  display: grid;
+  justify-items: center;
+}
+
+.dial__pair {
+  display: flex;
+  align-items: center;
+  min-height: 2rem;
+  gap: 8px;
+}
+
+.dial__pair > strong {
+  font: 600 2rem/2.375rem var(--cv-font);
+  letter-spacing: -0.02em;
+}
+
+/* The drawing shrinks with its box, the numbers of its scale should not, and the button needs its place. */
+@container dial (max-width: 310px) {
+  .dial {
+    margin-bottom: 22px;
+  }
+
+  .dial__scale text {
+    font-size: 14px;
+  }
+
+  .dial__middle {
+    inset: 32% 20% 14%;
+  }
+
+  .dial__number {
+    font: 600 2.75rem/2.875rem var(--cv-font);
+  }
+
+  .dial__pair > strong {
+    font: 600 1.625rem/2rem var(--cv-font);
+  }
+}
+
+/* In the mouth of the arch, where the scale has its gap. */
+.speed__main {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  min-width: 9.5rem;
+}
+
+.speed__main.cv-button--secondary,
+.speed__main[data-waiting] {
+  background: var(--cv-canvas);
+}
+
+/* Two lines are kept free, so that nothing moves when a test begins or ends. */
+.speed__status {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 2.5rem;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+  text-align: center;
+}
+
+.speed__bar {
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--cv-selected);
+  overflow: hidden;
+}
+
+.speed__bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--cv-accent);
+  transform-origin: left;
+  transition: transform 220ms linear;
+}
+
+.speed__line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.speed__phases {
+  display: flex;
+}
+
+.speed__phases li + li::before {
+  content: "›";
+  margin-inline: 5px;
+  font-weight: 400;
+  color: var(--cv-text-2);
+}
+
+.speed__phases [aria-current] {
+  font-weight: 600;
+  color: var(--cv-text);
+}
+
+.speed__failed {
+  position: relative;
+  padding-right: 44px;
+}
+
+.speed__failed .cv-alert__actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin: 0;
+}
+
+.speed__failed .cv-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.speed__said {
+  font: var(--cv-type-label);
+  text-align: center;
+}
+
+.speed__server {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--cv-line);
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* Its word ends where the bar above ends, also while the button waits. */
+.speed__server > .cv-button {
+  flex: none;
+  margin-right: -15px;
+  border-color: transparent;
+}
+
+/* The results -------------------------------------------------------------- */
+
+.speed__results {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 8px;
+  min-width: 0;
+}
+
+.speed__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
+  gap: 12px;
+}
+
+.speed__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 18px 16px;
+  border-radius: var(--cv-radius-dialog);
+  background: var(--cv-list);
+  box-shadow: 0 0 0 1px var(--cv-line);
+}
+
+.speed__card > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  /* One line of a name and one of a profile, so that the numbers of two cards stand on the same height. */
+  min-height: 2.625rem;
+}
+
+.speed__card > header > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--cv-text-2);
+}
+
+.speed__card > header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.speed__card > header p {
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+/* On the edge, where it takes no room from a long name. */
+.speed__card > .cv-badge {
+  position: absolute;
+  top: -0.6875rem;
+  right: 14px;
+  padding: 1px 9px;
+  border-radius: 1rem;
+  background: var(--cv-selected);
+  box-shadow: 0 0 0 1px var(--cv-line);
+  color: var(--cv-text);
+}
+
+.speed__speeds {
+  display: grid;
+  gap: 14px;
+}
+
+.speed__meter > dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--cv-type-label);
+  color: var(--cv-text-2);
+}
+
+.speed__value {
+  color: var(--cv-text-2);
+}
+
+.speed__value > strong {
+  font: 600 1.625rem/2.125rem var(--cv-font);
+  letter-spacing: -0.015em;
+  color: var(--cv-text);
+}
+
+/* As high as a number, also where there is none yet. */
+.speed__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
+  min-height: 2.125rem;
+}
+
+.speed__off {
+  margin-left: 5px;
+  font: 500 0.8125rem/1.25rem var(--cv-font);
+  color: var(--cv-text-2);
+  white-space: nowrap;
+}
+
+.speed__track {
+  display: block;
+  overflow: hidden;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--cv-hover);
+}
+
+.speed__track > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--cv-rx);
+  transform-origin: left;
+  transition: transform 420ms var(--cv-ease);
+}
+
+[data-series="tx"] .speed__track > i {
+  background: var(--cv-tx);
+}
+
+.speed__more {
+  display: grid;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--cv-line);
+  font: 400 0.8125rem/1.1875rem var(--cv-font);
+}
+
+.speed__more > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+}
+
+.speed__more dt {
+  color: var(--cv-text-2);
+}
+
+.speed__more dd {
+  margin-left: auto;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* An open place, not a finished card. */
+.speed__card[data-empty] {
+  background: none;
+  box-shadow: none;
+  outline: 1px dashed var(--cv-control);
+  outline-offset: -1px;
+}
+
+.speed__card > .cv-empty {
+  margin: auto;
+  padding: 8px 4px;
+}
+
+.speed__why,
+.speed__yet {
+  font: 400 0.8125rem/1.1875rem var(--cv-font);
+  color: var(--cv-text-2);
+}
+
+.speed__yet {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--cv-line);
+}
+
+/* Room for the sentence about the differences, which comes with the second result. */
+.speed__foot {
+  min-height: 2.25rem;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+/* With and without --------------------------------------------------------- */
+
+.speed__compare {
+  grid-column: 1 / -1;
+}
+
+.speed__compare,
+.speed__choice {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  padding: 18px;
+  border-radius: var(--cv-radius-dialog);
+  background: var(--cv-list);
+  box-shadow: 0 0 0 1px var(--cv-line);
+}
+
+.speed__steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: 8px 12px;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+.speed__steps > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.speed__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  border: 1px solid var(--cv-control);
+  font: 600 0.75rem/1 var(--cv-font);
+}
+
+.speed__steps [data-mark="running"],
+.speed__steps [data-mark="done"] {
+  color: var(--cv-text);
+}
+
+.speed__steps [data-mark="running"] {
+  font-weight: 600;
+}
+
+.speed__steps [data-mark="running"] > .speed__mark {
+  border-color: var(--cv-accent);
+  background: var(--cv-accent);
+  color: var(--cv-on-accent);
+}
+
+.speed__steps [data-mark="done"] > .speed__mark {
+  background: var(--cv-selected);
+}
+
+.speed__steps [data-mark="failed"] > .speed__mark {
+  border-color: var(--cv-bad);
+  color: var(--cv-bad);
+}
+
+/* Seen whole, with some air below it. */
+.speed__end {
+  scroll-margin: 32px;
+}
+
+.speed__state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cv-text);
+}
+
+.speed__plan {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.5rem;
+  list-style: decimal;
+}
+
+.speed__choice > p {
+  max-width: 68ch;
+}
+
+.speed__sees {
+  font: 400 0.8125rem/1.1875rem var(--cv-font);
+}
+
+/* A smaller page: the dial above, the results side by side as long as they fit. */
+@container page (max-width: 999px) {
+  .speed__foot {
+    min-height: 4.5rem;
+  }
+}
+
+@container page (max-width: 780px) {
+  .speed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* On the first visit the question comes first, because nothing works without its answer. */
+  .speed[data-first] > .speed__choice {
+    order: -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .speed__stage {
+    padding: 16px;
+  }
+}
+
+/* Only what can be read stays: no light, no rock, and the marks of the system. */
+:root[data-theme="high-contrast"] .dial__rock {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .dial__rock {
+    display: none;
+  }
+
+  .dial__track {
+    stroke: GrayText;
+    stroke-width: 1.5;
+  }
+
+  .dial__arc {
+    stroke: Highlight;
+  }
+
+  .dial__tick {
+    stroke: CanvasText;
+  }
+
+  .dial__head,
+  .dial__scale text {
+    fill: CanvasText;
+  }
+
+  .speed__bar,
+  .speed__track {
+    border: 1px solid CanvasText;
+  }
+
+  .speed__bar,
+  .speed__track {
+    height: 8px;
+  }
+
+  .speed__bar > i,
+  .speed__track > i {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .speed__stage,
+  .speed__card,
+  .speed__compare,
+  .speed__choice {
+    border: 1px solid CanvasText;
+  }
+}

@@ -80,7 +80,7 @@ func (e *Engine) endLocked(id, result, reason string) {
 	}
 	endOp(&o, result, reason, e.now())
 	e.m.putOp(o)
-	e.publish(nil, "operation.progress", o)
+	e.tellOp(nil, o)
 	e.bg(func() { e.keepOp(o) })
 }
 
@@ -193,6 +193,9 @@ func (e *Engine) noted(ev platform.Event) {
 	}
 	if e.m.network.ID != before { // some rules belong to one network only
 		e.publish(nil, "networks.changed", nil)
+	}
+	if moved || ev.Kind == platform.EventSuspend {
+		e.m.moves++
 	}
 	e.jobs.moved = e.jobs.moved || moved
 	e.jobs.events = slices.DeleteFunc(e.jobs.events, func(o platform.Event) bool { return o.Kind == ev.Kind })

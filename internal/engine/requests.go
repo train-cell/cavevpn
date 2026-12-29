@@ -35,6 +35,7 @@ func (e *Engine) register() {
 		"connection.connect": e.connectionConnect, "connection.switch": e.connectionSwitch, "connection.cancel": e.connectionCancel,
 		"connection.disconnect": e.connectionDisconnect, "connection.pause": e.connectionPause, "connection.resume": e.connectionResume,
 		"policy.apply": e.policyApply, "policy.confirm": e.policyConfirm, "policy.rollback": e.policyRollback,
+		"speed.run": e.speedRun, "speed.cancel": e.speedCancel,
 		"health.run": e.healthRun, "advice.ask": e.adviceAsk, "recovery.restore": e.recoveryRestore,
 	}
 }
@@ -44,6 +45,8 @@ func (e *Engine) slowReader(name string) reader {
 	switch name {
 	case "capabilities.get":
 		return func(c *call) (any, *agentapi.Error) { return e.o.Adapter.Capabilities(c.ctx), nil }
+	case "speed.results":
+		return e.speedResults // the first time it reads a file
 	case "recovery.inspect":
 		return func(c *call) (any, *agentapi.Error) { return anyError(e.report(c.ctx)) }
 	}
@@ -77,7 +80,7 @@ func (e *Engine) operationsGet(c *call) (any, *agentapi.Error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	o, ok := e.m.ops[req.OperationID]
-	if !ok {
+	if !ok || e.m.others(req.OperationID, c.who) {
 		return nil, refuse("NOT_FOUND")
 	}
 	return o, nil
@@ -245,6 +248,7 @@ func (e *Engine) connectionCancel(c *call) (*change, *agentapi.Error) {
 	}
 	e.mu.Lock()
 	o, ok := e.m.ops[req.OperationID]
+	ok = ok && !e.m.others(req.OperationID, c.who)
 	stop := e.jobs.background[req.OperationID]
 	ending := e.jobs.next != nil && slices.Contains([]string{"disconnect", "recovery-restore"}, e.m.ops[e.jobs.next.op].Type)
 	e.mu.Unlock()

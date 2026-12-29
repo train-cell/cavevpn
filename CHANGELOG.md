@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- A speed test on the page with measurements: download, upload and response time, without a VPN and through each exit, side by side. A guided comparison measures with the VPN, pauses it, measures without it and resumes it. It asks first. The service ends the pause by itself after five minutes at the latest, also when the window is closed. A profile that cannot be paused has no comparison. Nothing is asked before you choose a server and press the button. The test takes the way of your other programs, also measures the response time while the line is busy, and gives no number when the way changes meanwhile or when the server is in your own network. `cavevpn speed` does the same in a terminal. On Linux it was compared with lines of a known rate; a real server, of Cloudflare or with LibreSpeed, has not been tried yet.
 - `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
 - The title bar has the colour of the window, and both follow the chosen look, also when the computer changes between light and dark.
@@ -107,6 +108,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Linux with NetworkManager: after a change of the exit, a restart of NetworkManager no longer brings the earlier exit back onto the tunnel.
+- A tunnel that another program has changed is noticed at the next check, with a reason of its own, and set again. Before, an earlier exit with a recent answer could pass for the chosen one.
+- Linux: an exit that does not answer always counts as down for the next choice between your exits. Before, chance could decide whether the same exit was tried again.
+- Linux: when the services of a busy computer do not answer in time, the app no longer says that something is missing. The connection is tried again, and if that does not help, the app says that nobody could tell.
 - After a new installation the app can connect. It makes the first profiles itself, "VPN" and, where filters can run, "Local filters". Before, there was none and no way to make one, so nobody without a profile from elsewhere could connect at all.
 - The guide and the map ask who answers DNS queries before they turn filters on. Before, the button ended in a refusal, and the guide had no way to choose.
 - An exit without DNS is described as what it is. The app said that the local filters would answer in its place, which happens only with a profile that asks for them. The notice now leads to the profile.
@@ -117,6 +122,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - When a pause ends and there is no way to the exit, for example because a laptop wakes up without Wi-Fi, everything is closed until the connection is back, and it comes back by itself. Before, a profile that is not strict left everything open, gave up after a few minutes and stayed off. The same goes for pressing connect during a pause. Disconnecting opens everything again.
 - Windows: when the network closes, the guard also stops single packets of connections that were already open. Before, one of them could still send after the guard was complete.
 - When another program changes the tunnel, the guard stays closed for the exit that it put there. Before, the attempt that brought the chosen exit back let packets go to the other one until the tunnel was right again, also with strict protection. Only a program with administrator rights on the same computer could cause it, nobody on the network. On Linux this was measured. macOS and Windows had the same lines and are changed too, but it was not tried there.
+- Linux: while the services of the system do not answer, the service goes on without them after a few seconds and holds everything back for a strict profile. Before, it waited without an end, and everything was open when the guard was gone.
+- Somebody who wants to disconnect no longer waits for ever behind a question to a system that does not answer.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.
 - The amounts of data and of blocked names that a connection shows are complete also on a busy computer, after sleep and when the clock is corrected. Before, what passed until the first reading or around a failed one was missing for as long as the connection lasted.
 - When an exit is measured while you accept its address, the measurement is kept.

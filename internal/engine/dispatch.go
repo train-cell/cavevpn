@@ -47,19 +47,20 @@ type (
 // change is an accepted mutation before it happened. Either all of it happens
 // or nothing.
 type change struct {
-	result any                  // nil answers with the operation or the new revision; a func gets the revision
-	bump   bool                 // it changes settings or the requested connection
-	db     func(*storage.Tx)    // stored together with the answer
-	op     *contracts.Operation // starts with this change
-	job    *job                 // for the coordinator, handed over in the same step
-	apply  func(m *model)       // after it was stored, under mu
-	events []string             // events without data
-	extra  func(send publisher) // events with data
-	after  func()               // after everybody was told
-	undo   func()               // it could not be stored
-	audit  string               // kind for the administrative record
-	always bool                 // happens even when nothing can be stored
-	erases bool                 // something a person named is deleted with it
+	result  any                  // nil answers with the operation or the new revision; a func gets the revision
+	bump    bool                 // it changes settings or the requested connection
+	db      func(*storage.Tx)    // stored together with the answer
+	op      *contracts.Operation // starts with this change
+	job     *job                 // for the coordinator, handed over in the same step
+	apply   func(m *model)       // after it was stored, under mu
+	events  []string             // events without data
+	extra   func(send publisher) // events with data
+	after   func()               // after everybody was told
+	undo    func()               // it could not be stored
+	audit   string               // kind for the administrative record
+	always  bool                 // happens even when nothing can be stored
+	erases  bool                 // something a person named is deleted with it
+	private bool                 // only the account that asked hears of op
 }
 
 type publisher func(name string, data any)
@@ -68,7 +69,7 @@ type publisher func(name string, data any)
 // survive a restart, and some carry what must never be written: a file with
 // addresses, or the password of a gateway administrator.
 var memoryOnly = map[string]bool{
-	"exits.inspect": true, "exits.deviceKey": true, "health.run": true, "advice.ask": true, "diagnostics.save": true,
+	"exits.inspect": true, "exits.deviceKey": true, "health.run": true, "advice.ask": true, "diagnostics.save": true, "speed.cancel": true,
 	"updates.check": true, "updates.verify": true,
 	"gatewayAdmin.open": true, "gatewayAdmin.close": true, "gatewayAdmin.request": true,
 }
@@ -77,7 +78,7 @@ var memoryOnly = map[string]bool{
 var moduleBumps = map[string]bool{"gateway.enroll": true, "gateway.confirm": true, "gateway.leave": true}
 
 // These commands do not touch settings, so they do not wait for each other.
-var concurrent = map[string]bool{"exits.inspect": true, "health.run": true, "advice.ask": true}
+var concurrent = map[string]bool{"exits.inspect": true, "health.run": true, "advice.ask": true, "speed.cancel": true}
 
 // calls remembers which requests run and what was answered lately.
 type calls struct {
@@ -367,8 +368,11 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 	e.mu.Lock()
 	e.m.revision = rev
 	if ch.op != nil {
+		if ch.private {
+			e.m.private[ch.op.OperationID] = c.who.UID
+		}
 		e.m.putOp(*ch.op)
-		e.publish(nil, "operation.progress", *ch.op)
+		e.tellOp(nil, *ch.op)
 	}
 	if ch.apply != nil {
 		ch.apply(&e.m)

@@ -5,7 +5,7 @@ import { Button, EmptyState, TextField } from "@cavevpn/ui";
 import { normalizeName } from "@cavevpn/atlas";
 import { useApp, useLang, useText, useUi } from "../app";
 import { EXIT_SERVER } from "../lib/commands";
-import { HOW_TO_ADD } from "../lib/topics";
+import { HOW_TO_ADD, SPEED_NUMBERS } from "../lib/topics";
 import { texts, type Texts } from "../lib/text";
 import { FailureOf, Group } from "./parts";
 import { RecoveryCommands } from "./RecoveryCommands";
@@ -77,6 +77,15 @@ const TOPICS: Texts[] = [
     c: ["Αν δεις τέτοιο μήνυμα, διάλεξε άλλη έξοδό σου ή αποσυνδέσου και δες την ταινία με την οικιακή IP. Το αποφασίζεις εσύ. Μέχρι τότε η έξοδος, η χώρα, το DNS και το προφίλ μένουν όπως είναι.", "If you see such a message, choose another exit of yours, or disconnect and watch with the home IP. That is your decision. Until then the exit, the country, the DNS and the profile stay as they are."],
   },
   {
+    title: [SPEED_NUMBERS, "What the numbers of the speed test mean"],
+    a: ["Τα Mbps είναι εκατομμύρια bit το δευτερόλεπτο. Οκτώ bit είναι ένα byte, άρα με 100 Mbps έρχονται περίπου 12 MB το δευτερόλεπτο. Λήψη είναι ό,τι έρχεται σε αυτόν τον υπολογιστή και αποστολή ό,τι φεύγει.", "Mbps are millions of bits in a second. Eight bits are one byte, so at 100 Mbps about 12 MB arrive in a second. Download is what comes to this computer, upload is what leaves it."],
+    b: ["Τα ms είναι χιλιοστά του δευτερολέπτου. Ο χρόνος απόκρισης λέει πόσο αργεί να έρθει μια απάντηση από τον server όταν η γραμμή είναι ήσυχη. Μετριέται ξανά στη λήψη και στην αποστολή, γιατί τότε συνήθως μεγαλώνει. Η διακύμανση λέει πόσο διαφέρει μια απάντηση από την επόμενη.", "Ms are thousandths of a second. The response time says how long an answer of the server takes while the line is quiet. It is measured again during download and upload, because it usually grows then. Jitter says how much one answer differs from the next."],
+    c: ["Με VPN τα δεδομένα περνούν πρώτα κρυπτογραφημένα από την έξοδο. Ο δρόμος είναι μακρύτερος, η έξοδος έχει τη δική της γραμμή και η κρυπτογράφηση θέλει λίγο χώρο. Γι' αυτό τα Mbps είναι συνήθως λιγότερα και τα ms περισσότερα, ιδίως όταν η έξοδος είναι μακριά.", "With a VPN the data passes through the exit first, encrypted. The way is longer, the exit has a line of its own, and encryption needs a little room. That is why there are usually fewer Mbps and more ms, above all when the exit is far away."],
+    d: ["Ένα άλλο τεστ μπορεί να δείξει άλλους αριθμούς, γιατί έχει άλλον server, άλλη διάρκεια και άλλον τρόπο μέτρησης. Και το ίδιο τεστ αλλάζει με την ώρα, με το Wi-Fi και με ό,τι άλλο χρησιμοποιεί τη γραμμή. Συγκρίνονται μόνο αριθμοί από τον ίδιο server και το ίδιο δίκτυο, με μικρή απόσταση μεταξύ τους.", "Another test may show other numbers, because it has another server, another length and another way to measure. The same test changes too, with the hour, with the Wi-Fi and with whatever else uses the line. Only numbers from the same server and the same network, taken soon after each other, can be compared."],
+    e: ["Η λήψη και η αποστολή κρατούν περίπου 10 δευτερόλεπτα η καθεμία και χρησιμοποιούν έως 500 MB η καθεμία. Σε γραμμή 100 Mbps η λήψη είναι περίπου 125 MB. Σκέψου το αν η σύνδεσή σου έχει όριο δεδομένων. Τίποτα δεν μετριέται χωρίς να το πατήσεις.", "Download and upload take about 10 seconds each and use up to 500 MB each. On a line of 100 Mbps the download is about 125 MB. Keep that in mind if your connection has a data limit. Nothing is measured unless you press the button."],
+    f: ["Το τεστ πηγαίνει από τον ίδιο δρόμο με κάθε άλλο πρόγραμμα, άρα με ανοιχτό VPN μετρά το VPN. Αν βάλεις δικό σου server στο ίδιο μηχάνημα με την έξοδο, μετράς τον δρόμο μόνο μέχρι εκεί.", "The test goes the same way as every other program, so with the VPN on it measures the VPN. If you put a server of your own on the same machine as the exit, you measure the way only as far as there."],
+  },
+  {
     title: ["Τηλεόραση, εκτυπωτής και casting", "TV, printer and casting"],
     a: ["Με casting η τηλεόραση παίρνει συνήθως μόνη της το βίντεο, με τη δική της σύνδεση. Το VPN αυτού του υπολογιστή δεν την καλύπτει και η υπηρεσία βλέπει την οικιακή IP. Με αντιγραφή οθόνης το βίντεο έρχεται πρώτα σε αυτόν τον υπολογιστή, από την έξοδό του.", "With casting the TV usually fetches the video itself, over its own connection. The VPN of this computer does not cover it, and the service sees the home IP. With screen mirroring the video comes to this computer first, through its exit."],
     b: ["Για μία συσκευή πρόσθεσε κανόνα στο Firewall: τη διεύθυνσή της, μία υπηρεσία και διάρκεια. Το casting δεν χρειάζεται την «Πρόσβαση στο τοπικό δίκτυο» του προφίλ, που ανοίγει όλες τις συσκευές. Ο κανόνας δεν ανοίγει την αυτόματη αναζήτηση συσκευών, οπότε κάποιες εφαρμογές ίσως δεν δείχνουν την τηλεόραση.", "For one device, add a rule in Firewall: its address, one service and a duration. Casting does not need “Access to the local network” of the profile, which opens every device. The rule does not open the automatic search for devices, so some apps may not list the TV."],
@@ -95,7 +104,7 @@ const TOPICS: Texts[] = [
   {
     title: ["Τι αποθηκεύεται", "What is stored"],
     a: ["Προφίλ και ρυθμίσεις μένουν σε αυτόν τον υπολογιστή. Τα κλειδιά βρίσκονται στην ασφαλή αποθήκη του λειτουργικού. Δεν υπάρχει καταγραφή των σελίδων που ανοίγεις.", "Profiles and settings stay on this computer. Keys are in the secure storage of the operating system. The pages you open are not recorded."],
-    b: ["Το ιστορικό μετρήσεων είναι κλειστό μέχρι να το ανοίξεις και έχει μόνο αριθμούς.", "The history of measurements is off until you turn it on, and it holds numbers only."],
+    b: ["Το ιστορικό μετρήσεων είναι κλειστό μέχρι να το ανοίξεις και έχει μόνο αριθμούς. Τα αποτελέσματα του τεστ ταχύτητας κρατούν και ποιος server και ποια έξοδος μετρήθηκε.", "The history of measurements is off until you turn it on, and it holds numbers only. The results of the speed test also keep which server and which exit was measured."],
   },
   {
     title: ["Κλείσιμο παραθύρου και έξοδος", "Closing the window and quitting"],

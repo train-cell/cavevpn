@@ -53,6 +53,8 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 - `safeParams.reason` narrows a code down, for example `CONFLICT` with the reason `EXIT_IN_USE`. Show the text of the reason when there is one.
 - An answer to a line that could not be read carries the `requestId` `-`, and the connection closes.
 - `TIMEOUT` with `retryable` means there is no answer yet. The work may still go on. Send the same request again with the same `idempotencyKey`: it is not done twice, and the answer is there once it is finished.
+- `SYSTEM_SILENT` is not `PROFILE_UNSUPPORTED`: the services of the system did not say in time whether everything needed is there. A connection is tried again a few times before it ends with that reason, and nothing was changed. When the service starts again while the system says nothing, a strict connection that worked until then is closed, and it comes back when the system answers.
+- When the system does say that nothing would close its next start, a strict profile does not connect: `PROFILE_UNSUPPORTED`. If it was connected before, or a rule connects it, everything is closed until a person decides. The next start is not closed then.
 - `CONFLICT` with the reason `OUTCOME_UNKNOWN` means the agent stopped while it worked on that key, so it cannot say what happened. Read the state, and use a new key if the change is still wanted. The agent never repeats such a request by itself.
 
 ## When nobody answers
@@ -65,6 +67,7 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 | Windows, in a terminal with administrator rights | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" recover` |
 
 - `cavevpn status` needs no administrator. It says what the service does right now, in the words of the app, with the exit, the operation and the reason. It ends with 0 when the service answered, 1 when it did not, and 3 when this person may not use it. `--json` prints the [snapshot](../packages/contracts/v1/snapshot.schema.json), or nothing without an answer.
+- `cavevpn speed` runs the [speed test](#the-speed-test) in a terminal, also without an administrator. The first time it needs `--server cloudflare` or `--server https://...` for a server with LibreSpeed. It says who then sees what, and asks before it keeps the choice. Ctrl+C stops the test. It ends with 0 when there is a result, and `--json` prints that result or nothing.
 - `doctor` only reads. It ends with 0 when nothing is wrong, 1 when something needs attention, 2 for a wrong command line and 3 when it may not look. `--json` prints the [recovery report](../packages/contracts/v1/recovery-report.schema.json).
 - `recover` lists what it will undo, warns that traffic then leaves without the VPN, and asks. `--yes` skips the question. It may run again without harm.
 - `--lang el` and `--lang en` choose the language. Otherwise it follows the system.
@@ -82,6 +85,23 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 - **Comparing exits.** `exits.measure` makes a real WireGuard handshake without touching routes. It runs only when the person asks, at a limited rate. It skips the exit in use, because a second handshake with the same key would disturb it, and it is refused while a strict guard is active.
 - **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
 - **Fingerprints.** Every part shows a public key through [`internal/fingerprint`](../internal/fingerprint/fingerprint.go), so the text is the same on both sides.
+
+## The speed test
+
+`speed.run` measures how much data the line carries and how long an answer takes, with the server in the preference `speedServer`. That preference belongs to one account and is `null` at first, so nobody is asked before a person has chosen. The method and what it cannot say are in [telemetry.md](telemetry.md#the-speed-test).
+
+- The test takes the way of every other program. There is no option for another one. `way` is `tunnel` with the exit, the profile and the mode, or `direct` while the VPN is off, paused or only filters names.
+- `speed.run` answers with an operation of the type `speed-test`. It is refused with `CONFLICT` and `SPEED_NO_SERVER` without a server, with `CONFLICT` and `SPEED_NOT_NOW` while the state is `BLOCKED` or `ERROR`, and with `BUSY` while a connection changes or a test runs, also one of another account.
+- `speed.changed` carries `running` with the phase, the per cent and what was measured so far. `mbps` is `null` until there is something. The last one has `running: null` and the `result`, or no result when the test failed or was stopped. The operation says why.
+- The way must be the same from the first to the last byte. Otherwise the operation ends with `SPEED_WAY_CHANGED` and there is no result. With a tunnel its counters must also have grown by at least what was measured. If they did not, the server is not behind the tunnel, like one in the own network, and trying again would not help. That is `SPEED_BESIDE_VPN`, and most of the time it is noticed within the first seconds.
+- Without a tunnel the server has to be outside too. An address that is private, link-local or of this computer, or that belongs to the network of one of its cards, is refused with `SPEED_OWN_NETWORK` before anything is sent. The result would be the speed of the home network. A server at home that is reached by the public address of the router is not recognised.
+- A result can miss single numbers. They are `null`, and `reasonCode` says why the first of them is missing.
+- `speed.cancel` stops the test of the own account, also one that is just beginning. Choosing another server does that too.
+- Closing the window does not stop a test. It takes less than half a minute, and the result is there when the window opens again. `cavevpn speed` is different: whoever presses Ctrl+C has nothing left that would show the result, so the program stops the test first.
+- `speed.results` gives the running test and the last result of each way, newest first. An account sees only its own.
+- Two results are of the same way when `way`, `mode`, `exitId` and `profileId` are all equal. Then the newer one takes the place of the older. `mode` belongs to that: through the home gateway and through an exit behind it are different ways, and neither names an exit in `exitId`.
+- `operation.progress` of a speed test and of `exits.measure` goes only to the account that asked, and nobody else can read or cancel these operations. All others belong to the computer, and everybody hears of them. Another account can only tell from `BUSY` that a test runs.
+- To compare with and without the VPN, a window uses `connection.pause` and `connection.resume` around a test. The pause ends by itself when nobody is there any more. If the connection cannot come back then, traffic stops.
 
 ## Advice
 
@@ -286,6 +306,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `FILTER_NOT_WORKING` | Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα. Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά. | The filters did not block the test name. Try again. If it goes on, open diagnostics. |
 | `NO_HANDSHAKE` | Η έξοδος δεν απάντησε. Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί. | The exit did not answer. Check that the server runs and knows your key. |
 | `TUNNEL_DOWN` | Η σήραγγα δεν υπάρχει. | The tunnel does not exist. |
+| `TUNNEL_CHANGED` | Κάποιο άλλο πρόγραμμα άλλαξε τη σήραγγα. | Another program changed the tunnel. |
 | `ROUTE_MISSING` | Λείπει η διαδρομή προς τη σήραγγα. | The route into the tunnel is missing. |
 | `ROUTE_OUTSIDE_TUNNEL` | Μια διαδρομή περνά έξω από τη σήραγγα. Αποσύνδεσε άλλα VPN. | A route goes outside the tunnel. Disconnect other VPNs. |
 | `GUARD_MISSING` | Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση. | The rule that stops other traffic is missing. |
@@ -297,6 +318,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `FAMILY_NOT_ANSWERED` | Περνά από τη σήραγγα. Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων. | It goes through the tunnel. The exit has not answered for this address family yet. |
 | `FLOW_NOT_OBSERVED` | Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος. | There was no network to make the check with. |
 | `NOT_APPLICABLE` | Αυτός ο έλεγχος δεν αφορά το προφίλ. | This check does not concern the profile. |
+| `SYSTEM_SILENT` | Το σύστημα δεν απάντησε εγκαίρως, οπότε δεν είναι γνωστό αν υπάρχουν όλα όσα χρειάζονται. Περίμενε λίγο και δοκίμασε ξανά. | The system did not answer in time, so it is not known whether everything needed is there. Wait a moment and try again. |
 | `MISSING_REQUIREMENT` | Λείπει κάτι από το σύστημα. Δες τη λίστα με όσα χρειάζονται. | The system lacks something. See the list of what is needed. |
 
 ### Details of an error
@@ -348,6 +370,14 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `MODEL_TOO_SLOW` | Το μοντέλο άργησε πάρα πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο. | The model took too long. Try again, or choose a smaller model. |
 | `MODEL_ANSWER_UNUSABLE` | Η απάντηση του μοντέλου δεν ταιριάζει με όσα ισχύουν, οπότε δεν εμφανίζεται. | The answer of the model does not fit the facts, so it is not shown. |
 | `NOTHING_TO_MEASURE` | Δεν υπάρχει έξοδος για μέτρηση. | There is no exit to measure. |
+| `SPEED_NO_SERVER` | Δεν έχεις διαλέξει server για το τεστ ταχύτητας. Διάλεξε έναν πρώτα. | You have not chosen a server for the speed test. Choose one first. |
+| `SPEED_NOT_NOW` | Η ταχύτητα δεν μετριέται όσο η σύνδεση έχει πρόβλημα ή η κίνηση είναι σταματημένη. Συνδέσου ξανά ή αποσυνδέσου πρώτα. | Speed is not measured while the connection has a problem or traffic is stopped. Connect again or disconnect first. |
+| `SPEED_SERVER_FAILED` | Ο server του τεστ ταχύτητας δεν απάντησε όπως πρέπει. Δοκίμασε ξανά ή διάλεξε άλλον server. | The server of the speed test did not answer as it should. Try again, or choose another server. |
+| `SPEED_SERVER_BUSY` | Ο server του τεστ ταχύτητας δεν δέχεται άλλα αιτήματα προς το παρόν. Περίμενε λίγα λεπτά ή διάλεξε άλλον server. | The server of the speed test takes no more requests for now. Wait a few minutes, or choose another server. |
+| `SPEED_WAY_CHANGED` | Η σύνδεση ή το δίκτυο άλλαξε στη διάρκεια του τεστ, οπότε δεν υπάρχει αποτέλεσμα. Ξεκίνα το τεστ ξανά. | The connection or the network changed during the test, so there is no result. Start the test again. |
+| `SPEED_BESIDE_VPN` | Ο server του τεστ ταχύτητας δεν βρίσκεται πίσω από το VPN, οπότε το τεστ δεν θα μετρούσε αυτή τη σύνδεση. Αυτό συμβαίνει με server στο δικό σου δίκτυο ή σε αυτόν τον υπολογιστή. Διάλεξε έναν server στο Internet. | The server of the speed test is not reached through the VPN, so the test would not measure this connection. That happens with a server in your own network or on this computer. Choose a server on the Internet. |
+| `SPEED_OWN_NETWORK` | Αυτός ο server είναι στο δικό σου δίκτυο, οπότε δεν μπορεί να μετρήσει τη γραμμή σου. Διάλεξε έναν server στο Internet. | This server is in your own network, so it cannot measure your line. Choose a server on the Internet. |
+| `SPEED_LIMIT` | Το όριο δεδομένων του τεστ συμπληρώθηκε πριν μετρηθούν αρκετά. Κάθε κατεύθυνση χρησιμοποιεί έως 500 MB. | The data limit of the test was reached before enough was measured. Each direction uses up to 500 MB. |
 | `ALREADY_THERE` | Υπάρχει ήδη. | It is there already. |
 | `TOO_MANY` | Οι κανόνες είναι πάρα πολλοί. Αφαίρεσε κάποιους. | There are too many rules. Remove some. |
 | `STILL_THERE` | Κάτι δικό μας έμεινε στο σύστημα. Δοκίμασε ξανά ή τρέξε την ανάκτηση. | Something of ours is still on the system. Try again, or run recovery. |

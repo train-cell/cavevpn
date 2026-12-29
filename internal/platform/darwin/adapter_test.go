@@ -1,7 +1,9 @@
 package darwin
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -184,6 +186,8 @@ func (m *mac) probe(int, bool) error {
 type fakeWire struct {
 	m        *mac
 	endpoint netip.AddrPort
+	own      []byte
+	peers    [][]byte
 	card     int
 	dropped  int
 }
@@ -192,17 +196,26 @@ func (w *fakeWire) index() int { return 30 }
 func (w *fakeWire) configure(t *platform.Tunnel, card int) error {
 	w.m.log = append(w.m.log, "configure tunnel")
 	w.endpoint, w.card = t.Endpoint, card
+	w.own, w.peers = publicKey(t.PrivateKey), [][]byte{t.PublicKey}
 	return nil
 }
 func (w *fakeWire) moveTo(card int) error { w.card = card; return nil }
 func (w *fakeWire) dropStaged() error     { w.dropped++; return nil }
 func (w *fakeWire) stats() (wireStats, error) {
-	return wireStats{endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
+	return wireStats{own: w.own, peers: w.peers, endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
 }
 func (w *fakeWire) close() error {
 	w.m.log = append(w.m.log, "close tunnel")
 	w.m.link, w.m.routes = nil, map[string]bool{} // the kernel takes the routes away
 	return nil
+}
+
+func publicKey(private []byte) []byte {
+	k, err := ecdh.X25519().NewPrivateKey(private)
+	if err != nil {
+		panic(err)
+	}
+	return k.PublicKey().Bytes()
 }
 
 type journal map[string]platform.Resource
@@ -239,6 +252,32 @@ func connect(t *testing.T, a *Adapter, p platform.Plan, j journal) platform.Veri
 		t.Fatal(err)
 	}
 	return v
+}
+
+// Another program can bring an earlier exit back on our link. Its handshake may
+// be fresh, so only the keys tell. The next attempt sets them again.
+func TestSomebodyElseChangesTheTunnel(t *testing.T) {
+	earlier := bytes.Repeat([]byte{9}, 32)
+	for name, change := range map[string]func(*fakeWire){
+		"an earlier exit":           func(w *fakeWire) { w.peers = [][]byte{earlier} },
+		"an earlier exit beside it": func(w *fakeWire) { w.peers = append(w.peers, earlier) },
+		"the key for another exit":  func(w *fakeWire) { w.own = earlier },
+		"no exit":                   func(w *fakeWire) { w.peers = nil },
+	} {
+		m, j := newMac(), journal{}
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+			t.Fatalf("%+v", v.Tunnel)
+		}
+		change(m.link)
+		v, _ := a.Verify(context.Background(), testPlan())
+		if v.Tunnel.Status != "fail" || v.Tunnel.ReasonCode != "TUNNEL_CHANGED" || v.EgressV4.Status != "fail" {
+			t.Errorf("%s: tunnel %+v, IPv4 %+v", name, v.Tunnel, v.EgressV4)
+		}
+		if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+			t.Errorf("%s: a new attempt leaves it: %+v", name, v.Tunnel)
+		}
+	}
 }
 
 func TestConnectAndRestore(t *testing.T) {
