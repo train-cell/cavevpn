@@ -197,7 +197,12 @@ func (o *fakeOS) move(n platform.NetworkInfo) {
 }
 
 func (o *fakeOS) Capabilities(ctx context.Context) contracts.Capabilities {
-	_ = o.step(ctx, "Capabilities")
+	o.mu.Lock()
+	f := o.before
+	o.mu.Unlock()
+	if f != nil { // a question and no step, so it is not counted among them
+		_ = f(ctx, "Capabilities")
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	c := contracts.Capabilities{SchemaVersion: 1, Platform: "linux-x64", Items: []contracts.CapabilitiesItemsItem{}}
