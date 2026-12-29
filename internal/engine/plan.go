@@ -63,6 +63,12 @@ type link struct {
 	around   []platform.LANAllow // the exceptions that the routes know
 }
 
+// sameWay reports whether a target is reached like this link, so everything about
+// the way there is known already.
+func (l *link) sameWay(t target) bool {
+	return l.mode() == t.mode() && l.exit == t.exit && val(l.profile.GatewayID) == val(t.profile.GatewayID)
+}
+
 func (*link) String() string   { return "link" }
 func (*link) GoString() string { return "link" }
 
@@ -363,9 +369,10 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 // heldNames are the name servers behind a tunnel that only the agent may use for
 // now. The system waits together with all applications, so it cannot be asked.
 // Without this nobody could go from a wrong exit to one that is given by name,
-// other than by giving up the protection first.
+// other than by giving up the protection first. Without a tunnel, after a pause
+// for example, asking them would only take time.
 func (e *Engine) heldNames() []netip.Addr {
-	if g := e.co.guard; g != nil && g.Hold && g.Tunnel != nil {
+	if g := e.co.guard; g != nil && g.Hold && g.Tunnel != nil && !e.co.bare {
 		return g.DNS.Servers
 	}
 	return nil
@@ -391,6 +398,11 @@ func (a *abilities) forget() {
 func (e *Engine) ability(ctx context.Context, name string) (contracts.CapabilitiesItemsItem, bool) {
 	it, ok := e.able(ctx)[name]
 	return it, ok
+}
+
+func (e *Engine) can(ctx context.Context, name string) bool {
+	it, ok := e.ability(ctx, name)
+	return ok && it.Supported
 }
 
 // able asks the system. That can take as long as ctx allows, so nobody else

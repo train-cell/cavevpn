@@ -2,7 +2,7 @@
 
 [English](../en/verify.md)
 
-Η σελίδα είναι για κάποιον που δεν ξέρει το έργο και θέλει να δει μόνος του. Τίποτα εδώ δεν αλλάζει το δίκτυο του υπολογιστή σου: κάθε πραγματική σήραγγα, κάθε αλλαγή firewall και DNS γίνεται μέσα σε προσωρινά containers.
+Η σελίδα είναι για κάποιον που δεν ξέρει το έργο και θέλει να δει μόνος του. Τα τεστ δεν αλλάζουν καμία ρύθμιση DNS, firewall ή VPN του υπολογιστή σου: κάθε πραγματική σήραγγα, κάθε αλλαγή firewall και DNS γίνεται μέσα σε προσωρινά containers. Μόνο σε Linux τα εργαστήρια χρειάζονται [πρώτα δύο εντολές](#σε-υπολογιστή-linux), και η μία αλλάζει μια ρύθμιση μέχρι την επόμενη εκκίνηση.
 
 ## Πριν ξεκινήσεις
 
@@ -12,6 +12,29 @@
 python3 tools/task.py doctor
 pnpm install --frozen-lockfile
 ```
+
+Τα τεστ των σελίδων χρειάζονται μία φορά τους browsers τους:
+
+```bash
+pnpm --filter @cavevpn/desktop exec playwright install chromium webkit
+```
+
+Σε Debian και Ubuntu το παράθυρο χρειάζεται και αυτές τις βιβλιοθήκες:
+
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+```
+
+### Σε υπολογιστή Linux
+
+Τα εργαστήρια χρησιμοποιούν modules του πυρήνα σου. Φόρτωσέ τα πρώτα. Με το τελευταίο, ο υπολογιστής σου θα περνούσε την κίνηση ανάμεσα στα containers από το firewall του Docker και κανένα container δεν θα έπαιρνε διεύθυνση, γι' αυτό η δεύτερη γραμμή το κλείνει:
+
+```bash
+sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
+sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+```
+
+Και τα δύο ισχύουν μέχρι την επόμενη εκκίνηση. Ως τότε το Docker δεν φιλτράρει ούτε ανάμεσα σε containers της ίδιας γέφυρας, οπότε διάλεξε υπολογιστή για δοκιμές. Σε macOS με OrbStack, όπου τρέχουμε εμείς τα εργαστήρια, δεν χρειάζεσαι καμία από τις δύο.
 
 ## 1. Όσα δεν χρειάζονται εργαστήριο
 
@@ -45,6 +68,8 @@ python3 tools/lab-engine/agent_lab.py down
 
 ## 4. Η πύλη και ο server εξόδου
 
+Οι εντολές είναι για ARM. Σε υπολογιστή Intel ή AMD γράψε `linux-x64` και `_amd64.deb`.
+
 ```bash
 scripts/package.sh linux-arm64
 python3 tools/lab-gateway/run.py --deb dist/cavevpn-gateway_*_arm64.deb
@@ -62,6 +87,8 @@ python3 tools/lab-gateway/run.py --deb dist/cavevpn-gateway_*_arm64.deb video
 
 ## 5. Τι έχει μέσα ένα πακέτο
 
+Σε υπολογιστή Intel ή AMD γράψε `linux-desktop-x64`.
+
 ```bash
 scripts/package.sh linux-desktop-arm64
 python3 tools/secret_scan.py --packages dist
@@ -72,8 +99,8 @@ python3 tools/gen_sbom.py --check
 
 ## Τι δεν δείχνουν αυτοί οι έλεγχοι
 
-- Έτρεξαν σε υπολογιστές ARM. Τα πακέτα για Intel και AMD 64 bit έχουν τον ίδιο κώδικα και δεν έτρεξαν.
-- macOS: ο κώδικας έχει τεστ, αλλά η υπηρεσία δεν έχει αλλάξει ποτέ το δίκτυο πραγματικού υπολογιστή.
+- Οι περισσότεροι έτρεξαν σε υπολογιστές ARM. Για Intel και AMD τρέχουν σε μηχάνημα του GitHub το εργαστήριο δικτύου και το εργαστήριο των εγκατεστημένων πακέτων. Τα εργαστήρια της πύλης και ολόκληρου του agent δεν έχουν τρέξει εκεί.
+- macOS: η υπηρεσία και η σήραγγά της έχουν τρέξει σε εικονικό Mac του GitHub με macOS 26. Όταν έπεσε εκεί η έξοδος, δύο πακέτα μιας εφαρμογής βγήκαν εκτός σήραγγας. Αυτό είναι ανοικτό. Δεν έχουν δοκιμαστεί κανονικός Mac, αναστολή και Wi-Fi.
 - Windows: η εγκατάσταση και η φραγή έχουν τρέξει σε μηχάνημα του GitHub με Windows Server 2025. Η σήραγγα δεν έχει τρέξει ποτέ εκεί. Τα όρια είναι στο [ADR 0004](adr/0004-windows-wfp.md).
 - Κανείς έξω από το έργο δεν έχει ελέγξει τον κώδικα.
 - Αν ένας ιστότοπος δέχεται την έξοδό σου.

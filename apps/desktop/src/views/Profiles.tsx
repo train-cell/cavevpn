@@ -36,8 +36,8 @@ const T = texts({
   routeText: ["Από πού βγαίνει η κίνηση στο Internet.", "Where traffic leaves for the Internet."],
   LOCAL_FILTER: ["Η κίνηση βγαίνει κανονικά από το δίκτυό σου. Φιλτράρονται μόνο τα ερωτήματα DNS.", "Traffic leaves your network as usual. Only DNS queries are filtered."],
   DIRECT: ["Όλη η κίνηση πηγαίνει κρυπτογραφημένη στην έξοδό σου. Οι ιστοσελίδες βλέπουν τη δική της IP.", "All traffic goes encrypted to your exit. Websites see its IP."],
-  HOME_GATEWAY: ["Η κίνηση πηγαίνει στην πύλη του σπιτιού σου. Οι ιστοσελίδες βλέπουν την IP του σπιτιού.", "Traffic goes to the gateway in your home. Websites see the home IP."],
-  GATEWAY_EXIT: ["Πρώτα στην πύλη του σπιτιού και μετά στην εξωτερική έξοδο.", "First to the home gateway, then to the external exit."],
+  HOME_GATEWAY: ["Η κίνηση πηγαίνει στην πύλη του σπιτιού σου, μόνο όσο είσαι στο δίκτυο του σπιτιού. Οι ιστοσελίδες βλέπουν την IP του σπιτιού.", "Traffic goes to the gateway in your home, only while you are on the home network. Websites see the home IP."],
+  GATEWAY_EXIT: ["Πρώτα στην πύλη του σπιτιού, μόνο όσο είσαι στο δίκτυό του, και μετά στην εξωτερική έξοδο.", "First to the home gateway, only while you are on the home network, then to the external exit."],
   exits: ["Έξοδοι", "Exits"],
   preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
   preferredHint: ["Αυτή χρησιμοποιείται με ένα πάτημα στη Σύνδεση.", "One press of Connect uses this one."],
@@ -56,7 +56,8 @@ const T = texts({
   strictText: ["Αυστηρή προστασία: το Internet κόβεται μέχρι να επιστρέψει η προστασία.", "Strict protection: the Internet is cut until protection is back."],
   noCombined: ["Η Συνδυασμένη προστασία είναι πάντα αυστηρή και αυτός ο υπολογιστής δεν μπορεί να την κρατήσει.", "Combined protection is always strict, and this computer cannot keep that."],
   notSaid: ["Η υπηρεσία δεν έχει πει ακόμη αν αυτός ο υπολογιστής μπορεί αυστηρή προστασία.", "The service has not said yet whether this computer can do strict protection."],
-  manualText: ["Η κίνηση μπορεί να συνεχίσει χωρίς VPN και επιτρέπεται παύση.", "Traffic may go on without the VPN, and a pause is allowed."],
+  manualText: ["Αν πέσει η σήραγγα, το Internet κόβεται μέχρι να επιστρέψει ή μέχρι να αποσυνδεθείς. Χωρίς VPN βγαίνει η κίνηση στη διάρκεια μιας παύσης, μετά από επανεκκίνηση του υπολογιστή και όταν αποτύχει η πρώτη σύνδεση.", "If the tunnel drops, the Internet is cut until it is back or you disconnect. Traffic leaves without the VPN during a pause, after a restart of the computer and when the first connection fails."],
+  filtersText: ["Αυτό το προφίλ δεν ανοίγει σήραγγα. Η κίνηση βγαίνει χωρίς VPN και επιτρέπεται παύση.", "This profile opens no tunnel. Traffic leaves without the VPN, and a pause is allowed."],
   lan: ["Πρόσβαση στο τοπικό δίκτυο", "Access to the local network"],
   lanHint: ["Για εκτυπωτές και συσκευές στο ίδιο δίκτυο. Ανοίγει και την αντίστροφη κατεύθυνση μόνο με κανόνα στο Firewall.", "For printers and devices on the same network. The other direction needs a rule in Firewall."],
   ip: ["Αποκλεισμός χωρίς επιβεβαιωμένη IP", "Block without a confirmed IP"],
@@ -209,6 +210,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   const floor = useAgent((s) => s.profiles.data?.find((p) => p.managed)?.displayName ?? null);
   const locked = draft.preset === "combined";
   const tunnel = usesTunnel(draft);
+  const ifLost = t(draft.failureMode === "strict" ? "strictText" : tunnel ? "manualText" : "filtersText");
   const lock = readOnly ? <Lock size={18} role="img" aria-label={t("lockedField")} /> : null;
   const auto = draft.autoConnect;
   const setAuto = (patch: Partial<Profile["autoConnect"]>): void => set({ autoConnect: { ...auto, ...patch } });
@@ -293,7 +295,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
               <p className="cv-field__label">{t("failure")}</p>
               <Segmented label={t("failure")} name="failure" value={draft.failureMode} onChange={(failureMode) => set({ failureMode })} choices={(["strict", "manual"] as const).map((value) => ({ value, label: t(`failure.${value}`), disabled: value === "strict" ? !canStrict || !tunnel : locked }))} />
               <p className="cv-muted">
-                {t(draft.failureMode === "strict" ? "strictText" : "manualText")} {locked ? t("locked") : ""}
+                {ifLost} {locked ? t("locked") : ""}
               </p>
               {issue("failureMode") ? (
                 <Alert tone="bad" title={issue("failureMode")}>
@@ -320,7 +322,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
       </fieldset>
       <Group title={t("summary")}>
         <p>
-          {draft.displayName}: {routeText(draft.routingMode, lang)}. {t(draft.failureMode === "strict" ? "strictText" : "manualText")}
+          {draft.displayName}: {routeText(draft.routingMode, lang)}. {ifLost}
         </p>
         {change.failure && !change.preview ? <Problem error={change.failure} /> : null}
         {saveFailure ? <Problem error={saveFailure} /> : null}

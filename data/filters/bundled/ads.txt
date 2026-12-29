@@ -1,5 +1,5 @@
-# Cave VPN Bundled Filter Snapshot — Category: ads
-# Source: curated-permissive-ads-baseline (CC0-1.0 / public-domain baseline; opt-in online StevenBlack MIT / HaGeZi GPL-3.0)
+# Cave VPN starter list, category: ads
+# Collected by hand for this project, CC0-1.0. Nothing was copied from another list.
 # Updated: 2026-12-28
 doubleclick.net
 adservice.google.com

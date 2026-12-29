@@ -102,7 +102,7 @@ The package needs Unbound and the account without rights. On Linux the service f
 | System | What has run | What has not run |
 |---|---|---|
 | Linux arm64 | The package with its own Unbound on Ubuntu and Fedora, with port 53, the filters of the relay, DNSSEC and DNS over TLS | |
-| Linux x86_64 | The code builds | The package |
+| Linux x86_64 | The package with its own Unbound on Ubuntu and Fedora, on a hosted computer | |
 | macOS | The relay in the tests of the code | With a real Unbound. The package does not contain it yet, so local filters show as unavailable. |
 | Windows | The code builds | Everything: port 53, the restart of the relay, and `unbound.exe`, which the package does not contain |
 

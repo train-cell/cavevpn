@@ -27,7 +27,19 @@ type Sockets struct {
 // IPv6, or when another DNS program answers there. Whoever tells the system
 // where to ask must use Addrs and nothing else: questions to an address that is
 // left out would go around the filters.
-func Bind(port uint16, addrs ...netip.Addr) (*Sockets, error) {
+//
+// Port 0 takes any port that is free for both. The system chooses it for UDP
+// alone, so TCP may have to try again with another one.
+func Bind(port uint16, addrs ...netip.Addr) (s *Sockets, err error) {
+	for range 20 {
+		if s, err = bind(port, addrs); port != 0 || err != ErrPortInUse {
+			break
+		}
+	}
+	return s, err
+}
+
+func bind(port uint16, addrs []netip.Addr) (*Sockets, error) {
 	s := &Sockets{}
 	for i, a := range addrs {
 		if !a.IsLoopback() {

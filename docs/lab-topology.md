@@ -74,8 +74,9 @@ For the hold until the check is done, the recording happens on the exit server, 
 - Wi-Fi, sleep, a change of user, and battery. A container has none of these.
 - The loading of the kernel and the initramfs. A restart begins at systemd.
 - Real line speeds. Everything runs in the same kernel.
-- x86_64. The images are arm64 when the computer is arm64.
 - macOS and Windows.
+
+The images have the processor of the computer that builds them. `.github/workflows/linux-lab.yml` runs the same scenarios on a hosted computer with an Intel or AMD processor and Ubuntu 26.04, and there also builds the packages and runs their lab. There every computer of the lab uses that newer kernel.
 
 On OrbStack, the networks of the lab show as routes on the host while the lab is up. OrbStack adds them by itself, and they go away with `lab-down`.
 
@@ -99,4 +100,4 @@ The exit is a small program with an IP stack of its own (`tools/real-systems/exi
 
 What this does not show: Wi-Fi, a lid that closes, a login window for a captive network, the app window on the screen, other VPN programs on the same Mac, and an exit that is really far away.
 
-On Windows the package has no `wireguard.dll`, so the service cannot connect. The test checks that it says so and changes nothing. The guard needs no driver: the code of the product puts it into the filtering platform of Windows, and `pktmon` counts on the network card what still gets out, for an ordinary program, for the system and for connections from before. Then the process is ended by force, the network stays closed, and `cavevpn recover` has to open it. The tunnel itself, its routes and the sleep of a computer stay unproven on Windows until the driver is there. A run that is started by hand can fetch the driver with a pinned hash. That is off by default.
+On Windows the package has no `wireguard.dll`, so the service cannot connect. The test checks that it says so and changes nothing. The guard needs no driver: the code of the product puts it into the filtering platform of Windows, and `pktmon` counts on the network card what still gets out, for an ordinary program, for the system and for connections from before. One phase closes the network several times under more than 50 connections that go on sending, some of them without an answer. They go to a peer of our own: a Windows container behind the virtual switch, so every packet still passes the TCP stack and a network card. The phase first looks whether the peer and the counter see them. It does the same without the filters for single packets, and has to see a leak then. Then the process is ended by force, the network stays closed, and `cavevpn recover` has to open it. The tunnel itself, its routes and the sleep of a computer stay unproven on Windows until the driver is there. A run that is started by hand can fetch the driver with a pinned hash. That is off by default.

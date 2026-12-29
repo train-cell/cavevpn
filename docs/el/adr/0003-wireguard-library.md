@@ -41,4 +41,4 @@ English: [docs/adr/0003-wireguard-library.md](../../adr/0003-wireguard-library.m
 
 Διαβάστηκαν στις 2026-12-29: <https://www.wireguard.com/embedding/>, <https://git.zx2c4.com/wireguard-go/about/>, <https://git.zx2c4.com/wireguard-nt/about/>
 
-Στο Linux η επιλογή έχει τρέξει στο εργαστήριο. Στο macOS και στα Windows μένει ανοικτό αν δουλεύει σε πραγματικό υπολογιστή.
+Στο Linux η επιλογή έχει τρέξει στο εργαστήριο και στο macOS σε εικονικό Mac του GitHub. Μένει ανοικτό αν δουλεύει σε πραγματικά Windows.

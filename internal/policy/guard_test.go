@@ -3,6 +3,7 @@ package policy
 import (
 	"math/rand/v2"
 	"net/netip"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -301,6 +302,16 @@ func TestHoldWithoutTunnel(t *testing.T) {
 	ask.From = AccountAgent
 	if ok, _ := g.Decide(ask, now); !ok {
 		t.Error("the agent cannot check the resolver")
+	}
+}
+
+// Everything can be closed without a promise for the next start of the computer.
+// Until then it is the same guard.
+func TestHoldEverything(t *testing.T) {
+	lan := []platform.LANAllow{{Prefix: netip.MustParsePrefix("192.168.1.0/24")}}
+	hold, strict := BuildGuard(platform.Plan{Hold: true, LAN: lan}, now), BuildGuard(platform.Plan{Strict: true, LAN: lan}, now)
+	if !hold.Block || !reflect.DeepEqual(hold, strict) {
+		t.Errorf("held: %+v\nstrict: %+v", hold, strict)
 	}
 }
 

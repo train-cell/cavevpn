@@ -175,6 +175,14 @@ A guard that is on record already can be closed without another line in the jour
 | The exit has a wrong address | `BLOCKED` with `EXIT_MISMATCH` | `ERROR` with `EXIT_MISMATCH`, and the connection stays |
 | Nobody can tell whether the guard is in place | `ERROR` | `ERROR` |
 
+### When a pause ends
+
+Everything is closed before the connection is tried, in every profile, and stays closed until it works. The state says why, for example `BLOCKED` with `NO_ROUTE_TO_EXIT`. The agent tries again when the network is back. `connection.disconnect` and `cavevpn recover` open everything. Filters without a VPN stop no traffic, so after a pause of those alone nothing is closed.
+
+- **A sign-in page.** In a hotel the page cannot open while everything is closed. The state is `BLOCKED` with `CAPTIVE_PORTAL`, and the person disconnects, signs in and connects again.
+- **An exit with a name.** Nobody can look up a name while everything is closed, so the last known address is used. If the exit has moved during the pause, it stays closed until the person disconnects and connects again.
+- **An administrator who asks for strict protection during the pause.** If the service starts again before the pause is over, a profile that is not strict is not allowed any more. It is taken away and not closed: `OFF` with `POLICY_MANAGED`.
+
 ## A profile of the administrator
 
 A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.

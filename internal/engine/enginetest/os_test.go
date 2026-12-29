@@ -294,6 +294,10 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	o.mu.Lock()
 	o.plans[step] = p
+	if p.Strict && !o.caps["strict-killswitch"].Supported || p.Hold && !o.caps["hold-until-verified"].Supported {
+		o.mu.Unlock()
+		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED"}
+	}
 	if p.Generation < o.newest {
 		o.mu.Unlock()
 		return fmt.Errorf("a plan of generation %d after one of %d", p.Generation, o.newest)

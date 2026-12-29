@@ -29,15 +29,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
-- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has not been tested on a real Mac yet.
-- Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. It has not been tested on a real computer yet.
+- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac, where two packets left beside the tunnel when the exit died.
+- Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. The guard has run on a hosted Windows Server 2025, the tunnel on no real Windows yet.
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
-- Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
+- The app keeps its keys encrypted, with a key of the operating system. A locked store is reported, and keys are never written in the clear instead. A gateway and an exit server keep theirs in files that only root can read.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
 - A background service that owns the connection. It writes down every change before making it, so after a crash at any step it knows what to undo or go on with. It says "protected" only after it checked the tunnel, the routes, DNS and the guard, and goes back to "checking" when a check gets old.
 - `cavevpn status` says in the terminal what the window and the tray show at that moment.
 - `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
-- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why blocked?" names the list and the rule without asking anybody.
+- Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why is it blocked?" names the list and the rule without asking anybody.
 - Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
@@ -111,6 +111,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A tunnel that another program has changed is noticed at the next check, with a reason of its own, and set again. Before, an earlier exit with a recent answer could pass for the chosen one.
 - Linux: an exit that does not answer always counts as down for the next choice between your exits. Before, chance could decide whether the same exit was tried again.
 - Linux: when the services of a busy computer do not answer in time, the app no longer says that something is missing. The connection is tried again, and if that does not help, the app says that nobody could tell.
+- The filter lists that come with the app say what they are: small lists collected for this project, and test entries for phishing and malware that protect from nothing. Before, they named other projects as their source. The entries are the same.
+- The guides now lead from the source code to an installed app and to a working exit server. They name the commands, the tools and the folder of the packages, and a page for testers covers macOS and Windows. They no longer say that a home gateway can be reached from outside, that filters without a VPN work on macOS and Windows, or that every key is stored encrypted.
+- In Greek, the help opens the Greek guides for a gateway and an exit.
+- `scripts/package.sh` without a target shows its usage. Before, it emptied `dist` and built every package.
+- When a pause ends and there is no way to the exit, for example because a laptop wakes up without Wi-Fi, everything is closed until the connection is back, and it comes back by itself. Before, a profile that is not strict left everything open, gave up after a few minutes and stayed off. The same goes for pressing connect during a pause. Disconnecting opens everything again.
+- Windows: when the network closes, the guard also stops single packets of connections that were already open. Before, one of them could still send after the guard was complete.
 - When another program changes the tunnel, the guard stays closed for the exit that it put there. Before, the attempt that brought the chosen exit back let packets go to the other one until the tunnel was right again, also with strict protection. Only a program with administrator rights on the same computer could cause it, nobody on the network. On Linux this was measured. macOS and Windows had the same lines and are changed too, but it was not tried there.
 - When a rule connects a strict profile by itself on a slow computer, or while the network still changes, everything is closed within seconds, and the app says so. Before, a first attempt to close that took too long was repeated only after up to a minute, and the network was open until then.
 - The amounts of data and of blocked names that a connection shows are complete also on a busy computer, after sleep and when the clock is corrected. Before, what passed until the first reading or around a failed one was missing for as long as the connection lasted.
@@ -142,6 +148,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Close up, the map ends softly above the panel, and the legend and the coordinates stay readable over land.
 - While a connection opens, the panel names the exit it goes to and the map marks it with a dashed line. Before, neither said where it was going.
 - No text of the state or of the connection panel is cut any more, also in the smallest window. The advice for the first exit ended in dots.
+- The app and the panel of a gateway say that a gateway serves devices only inside the home network. Two texts promised it for somebody who is away, where its firewall lets nobody in.
+- A profile where you decide yourself says what it does: it blocks when the tunnel drops, and it is open during a pause, after a restart of the computer and when the first connection fails. It said that traffic may go on.
+- The guide for an exit server of your own says that you build the package yourself and where the command is. It named a download that does not exist.
 - The gateway at home stands once in the list, under "Home", and no longer again under the exits without a location.
 - When somebody sets the clock of the computer back, the window no longer shows more time for an exception, a rule or a pause than the service gives it. The service always ended them in time.
 - Times in the app and in the gateway panel follow the computer to another time zone while the window is open. They kept the zone of the start.

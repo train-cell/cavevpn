@@ -65,7 +65,7 @@ flowchart LR
 1. **Plain operational data**: profiles, public details of exits, the atlas, preferences, a short record of administrative changes (at most 7 days), and totals of measurements. The history of measurements is opt-in, off by default, and has a database of its own, `history.db`.
 2. **Secrets**: WireGuard private keys and preshared keys are never in SQLite, the DOM, logs, QR codes or backups.
    - On the desktop only the service keeps them. Each one is an encrypted file. The key that opens these files belongs to the operating system: a systemd credential on Linux, an item of the system keychain on macOS, DPAPI on Windows. The app sends the file of an import once and never sees the keys again.
-   - On the gateway only `net-helper` keeps them. `gatewayd` stores the password of the administrator as an Argon2id hash, and session secrets and one-time codes as SHA-256 hashes. None of these is part of a backup.
+   - On the gateway and on an exit server only `net-helper` keeps them, in files that only root can read. They are not encrypted, so a copy of the disk holds them. `gatewayd` stores the password of the administrator as an Argon2id hash, and session secrets and one-time codes as SHA-256 hashes. None of these is part of a backup.
 3. **Encrypted network traffic**: WireGuard packets (Noise_IKpsk2, ChaCha20-Poly1305, Curve25519), and DNS over TLS to the provider (port 853, with a check of the certificate and its name).
 4. **Forbidden data**: packets of users, SNI, logs of DNS questions, browsing history, hashes of visited domains, and metrics with a label that names a peer, an IP address, an SSID or a host.
 

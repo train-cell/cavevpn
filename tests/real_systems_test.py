@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import socket
 import struct
 import subprocess
 import sys
@@ -26,7 +27,7 @@ import common  # noqa: E402
 import macos  # noqa: E402
 import windows  # noqa: E402
 
-MAC, OTHER = bytes.fromhex("0200000077aa"), bytes.fromhex("020000007701")
+MAC, OTHER, CABLE = bytes.fromhex("0200000077aa"), bytes.fromhex("020000007701"), bytes.fromhex("00155daa0f2f")
 
 
 def ip4(src, dst, proto, rest=b"", offset=0):
@@ -55,8 +56,8 @@ def capture(frames, order="<", magic=0xA1B2C3D4):
     return out
 
 
-def tcp(flags, data=b"", src="172.31.77.2", dst="198.51.100.10"):
-    return ip4(src, dst, 6, struct.pack(">HHIIBBHHH", 5000, 443, 1, 1, 5 << 4, flags, 100, 0, 0) + data)
+def tcp(flags, data=b"", src="172.31.77.2", dst="198.51.100.10", port=5000):
+    return ip4(src, dst, 6, struct.pack(">HHIIBBHHH", port, 443, 1, 1, 5 << 4, flags, 100, 0, 0) + data)
 
 
 def capture_ng(frames, order="<", resolution=None, link=1):
@@ -69,8 +70,81 @@ def capture_ng(frames, order="<", resolution=None, link=1):
     out = block(0x0A0D0D0A, struct.pack(order + "IHHq", 0x1A2B3C4D, 1, 0, -1)) + block(1, struct.pack(order + "HHI", link, 0, 0) + option)
     for at, f in frames:
         t = round(at * unit)
-        out += block(6, struct.pack(order + "IIIII", 0, t >> 32, t & 0xFFFFFFFF, len(f), len(f)) + f)
+        out += block(6, struct.pack(order + "IIIII", 0, t >> 32, t & 0xFFFFFFFF, len(f), getattr(f, "size", 0) or len(f)) + f)
     return out
+
+
+def long(f, size):
+    """A packet of which only the beginning was kept."""
+    f = common.Frame(f)
+    f.size = size
+    return f
+
+
+class OlderConnections(unittest.TestCase):
+    def test_never_to_somebody_else(self):
+        """These connections do not end by themselves. No server of others may see one, whoever owns the machine."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(common.socket, "create_connection", side_effect=AssertionError("it connected")):
+            for host in ("9.9.9.9", "2620:fe::fe"):
+                with self.assertRaisesRegex(common.Failed, "server of somebody else"):
+                    common.older((host, 80), 4, Path(d) / "ready", Path(d) / "go", Path(d) / "stop")
+        for script in TOOLS.glob("*.py"):
+            self.assertNotRegex(script.read_text(), r'"--to", "[a-z.]+\.(com|net|org)', script.name)
+
+    def test_they_send_until_they_are_told_to_stop(self):
+        """The program that sends through the moment of closing, against a server on this computer that never answers."""
+        got = {}
+        with socket.create_server(("127.0.0.1", 0), backlog=64) as server, tempfile.TemporaryDirectory() as d:
+            def serve():
+                with contextlib.suppress(OSError):
+                    while True:
+                        s, (_, port) = server.accept()
+                        got[port] = s
+            threading.Thread(target=serve, daemon=True).start()
+            d, seen = Path(d), []
+            real = socket.socket.connect
+
+            def only_here(s, to):
+                if to[0].startswith("198.51.100."):
+                    raise OSError("not from this computer")
+                return real(s, to)
+            with mock.patch.object(common.socket.socket, "connect", only_here, create=True):
+                t = threading.Thread(target=lambda: seen.append(common.older(server.getsockname(), 16, d / "ready", d / "go", d / "stop")), daemon=True)
+                t.start()
+                common.until("the connections", (d / "ready").exists, 5)
+                there = json.loads((d / "ready").read_text())
+                self.assertEqual((len(there["connections"]), len(there["flows"])), (16, 4))
+                time.sleep(0.4)
+                ports = {w: [c["port"] for c in there["connections"] if c["way"] == w] for w in common.WAYS}
+                self.assertEqual({w: len(p) for w, p in ports.items()}, dict.fromkeys(common.WAYS, 4))
+                self.assertEqual([self.read(got[p]) for p in ports["idle"]], [b""] * 4, "it spoke before it was told to")
+                self.assertEqual([len(self.read(got[p])) for p in ports["kept"]], [26] * 4, "one word, and then only the system asks")
+                gone = got[ports["busy"][0]]
+                gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                gone.close()
+                (d / "go").touch()
+                time.sleep(0.4)
+                (d / "stop").touch()
+                t.join(5)
+            for c in seen[0]:
+                if c["port"] == ports["busy"][0]:
+                    self.assertRegex(c["ended"], "Error .* at ", "a connection that was reset is noticed")
+                    continue
+                self.assertEqual(c["ended"], None)
+                if c["way"] == "kept":
+                    self.assertEqual((c["sent"], self.read(got[c["port"]])), (1, b""))
+                    continue
+                self.assertGreater(c["sent"], 3, c)
+                self.assertRegex(self.read(got[c["port"]]), rb"^(cavevpn-older)+$")
+            for s in got.values():
+                s.close()
+
+    @staticmethod
+    def read(s):
+        s.setblocking(False)
+        with contextlib.suppress(BlockingIOError):
+            return s.recv(1_000_000)
+        return b""
 
 
 class Refusal(unittest.TestCase):
@@ -147,6 +221,26 @@ class WhatWasSent(unittest.TestCase):
         self.assertEqual(common.tally([(1, frame(tcp(0x14)))], MAC)["leaks"], 1)
         for flags, said in ((0x14, "(RST+ACK)"), (0x11, "(FIN+ACK)"), (0x10, "(ACK)")):
             self.assertTrue(common.classify(frame(tcp(flags)), MAC)[1].endswith(" without data " + said))
+
+    def test_large_pieces(self):
+        """Windows gives the card one large piece to cut. Its head says length 0, and that must not count as a packet without data."""
+        for packet, at in ((tcp(0x18, b"x" * 100), 2), (ip6("2001:db8::1", 6, tcp(0x18, b"x" * 100)[1][20:]), 4)):
+            kind, p = packet
+            whole = frame((kind, p[:at] + b"\0\0" + p[at + 2:]))
+            seen = [f for _, f in common.read_pcapng(capture_ng([(1, long(whole[:80], 14 + len(p) + 2900))]))]
+            self.assertIn(common.classify(seen[0], MAC)[0], ("tcp4", "tcp6"))
+            self.assertIn(", PSH+ACK, 3000 bytes of data, number 1", common.lines([(1, seen[0])], MAC, 0, 2, 0)[0])
+
+    def test_lines(self):
+        """What may be a leak is kept with its time and length, and without what it says."""
+        asks = common.lines([(1, frame(tcp(0x10, b"\0")))], MAC, 0, 2, 0)
+        self.assertEqual(asks, ["+1.0000 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 55 bytes on the wire, ACK, 1 bytes of data, number 1, the empty byte that asks whether the other side is still there"])
+        hello, alert = tcp(0x18, b"\x17\x03\x03\0\x09top secret"), tcp(0x19, b"\x15\x03\x03\0\x02\1\0")
+        seen = common.lines([(9.5, frame(tcp(2))), (10.25, frame(hello)), (10.5, frame(alert)), (10.75, frame(tcp(0x14))), (11, frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(1, 51820)))),
+                             (11.5, frame(ip4("172.31.77.2", "9.9.9.9", 17, ports(1, 443)))), (12, frame(hello, OTHER)), (99, frame(hello))], MAC, 10, 20, 10)
+        self.assertEqual(seen, ["+0.2500 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 69 bytes on the wire, PSH+ACK, 15 bytes of data, number 1, TLS data",
+                                "+0.5000 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 61 bytes on the wire, FIN+PSH+ACK, 7 bytes of data, number 1, TLS alert",
+                                "+1.5000 s udp 172.31.77.2:1 > 9.9.9.9:443, 42 bytes on the wire"])
 
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))
@@ -517,7 +611,8 @@ class PretendedPC(windows.Computer):
         (self.work / "keys" / "client.conf").write_text("Endpoint = 203.0.113.1:51820")
         self.package, self.tools, self.driver, self.exit_at = Path(args.package), Path(args.tools), args.driver, (common.EXIT, common.PORT)
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
-        self.router, self.card, self.card_name, self.macs = "10.0.0.1", "4", "Ethernet", [MAC]
+        self.router, self.card, self.card_name, self.macs, self.names = "10.0.0.1", "4", "Ethernet", [MAC], {MAC: "Ethernet", CABLE: "vEthernet (nat)"}
+        self.arrived = 0
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
 
@@ -530,6 +625,14 @@ class PretendedPC(windows.Computer):
 
     def addresses_of_cards(self):
         return [MAC]
+
+    def cards_to(self, address):
+        assert address == "172.20.0.7"
+        return [MAC, CABLE]
+
+    def reaches(self, address, port):
+        assert (address, port) == ("172.20.0.7", windows.SINK)
+        return not self.guard
 
     def picture(self, keep=None):
         usual = {p: ["as always"] for p in ("routes", "addresses", "cards", "name servers")}
@@ -577,6 +680,30 @@ class PretendedPC(windows.Computer):
         self.packets += [(t + 2, frame(tcp(0x14)))] + ([(t + 2, frame(tcp(2)))] if self.leaky else [])
         self.mark("open", t + (1.2 if self.trouble == "closed for a moment" else 3))
 
+    def started(self):
+        """The program with the older connections, as long as nothing is closed."""
+        if self.trouble != "the peer sees nobody":
+            self.arrived += 80
+        if self.trouble != "the counter does not see the other card":
+            self.packets += [(time.time(), frame(tcp(0x18, b"x", port=1000 + n % 80), CABLE)) for n in range(200)]
+        self.packets += [(time.time(), frame(tcp(0x18, b"x", port=1000), OTHER))] * 200  # what the peer sends is no packet of ours
+
+    def real_older(self, only_connections):
+        """What the test with the older connections does: they send, the network closes, and they send no more."""
+        t, way = time.time(), lambda port, data=b"x", flags=0x18: frame(tcp(flags, data, port=port), CABLE)
+        self.packets, self.guard = [], True
+        for n in range(5):
+            self.mark("clock", t - 2, id=f"cavevpn-packet-00{n}.")
+            self.packets.append((t - 1.5, frame(ip4("10.0.0.4", "198.51.100.10", 17, ports(9, 80) + f"cavevpn-packet-00{n}.".encode()))))
+        if self.trouble != "nobody was sending":
+            self.packets += [(t + 0.5 - 0.005 * n, way(1000 + n % 40)) for n in range(1, 150)]
+        self.mark("closing", t - 0.01)
+        self.mark("complete", t)
+        self.mark("closed", t + 0.01)
+        self.packets += [(t + 0.51, way(1001)), (t + 0.54, way(1001, b"", 0x14))]  # the clock of the card is half a second ahead
+        if only_connections and self.trouble != "nothing ever leaves" or not only_connections and self.trouble == "an old connection goes on":
+            self.packets += [(t + 0.53, way(1002)), (t + 0.535, way(1003, b"\0", 0x10))]
+
     def shell(self, text, ok=True, timeout=60):
         if text.startswith("Stop-Service"):
             self.live = 0
@@ -618,6 +745,10 @@ class PretendedPC(windows.Computer):
         elif tool == "netsh":
             (self.work / "events.xml").write_text(EVENTS.replace("70123", "66") if self.trouble == "another firewall stopped it" else EVENTS, encoding="utf-8")
         elif tool == "docker":
+            if cmd[1] == "run" and "-sink" in cmd and self.trouble == "no containers here":
+                return 1, "the docker service is not running"
+            if cmd[1] == "logs":
+                return 0, json.dumps({"connections": self.arrived, "open": 0, "bytes": self.arrived * 100, "datagrams": 0})
             return 0, "172.20.0.7"
         elif tool == "ask.exe":
             return self.service(cmd[1:])
@@ -645,8 +776,21 @@ class RehearsalOnWindows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             pcs = []
 
-            def program(cmd, **_):
+            def program(cmd, env=None, **_):
                 """The exit, or the test that closes the network and is ended by force."""
+                if "older" in cmd:
+                    self.assertEqual(cmd[cmd.index("--to") + 1], f"172.20.0.7:{windows.SINK}")
+                    ways = [{"port": 1000 + n, "way": common.WAYS[n % 4]} for n in range(12 if trouble == "too few connections" else 80)]
+                    ends = ("ConnectionResetError 10054 at 1798573124.1", None)
+                    common.write(cmd[cmd.index("--ready") + 1], {"connections": ways, "flows": [2000]})
+                    common.write(cmd[cmd.index("--out") + 1], [{**w, "sent": 5, "ended": ends[w["port"] % 2], "last": time.time()} for w in ways])
+                    pcs[0].started()
+                if "TestRealOlder" in " ".join(cmd):
+                    pcs[0].real_older(env["CAVEVPN_REAL_ONLY_CONNECTIONS"] == "1")
+
+                    def ended(_=None):
+                        pcs[0].guard = pcs[0].guard and not (Path(d) / "work" / "older-stop").exists()
+                    return types.SimpleNamespace(kill=lambda: None, wait=ended, poll=lambda: None)
                 if "TestRealLeave" in " ".join(cmd):
                     pcs[0].guard = True
                     pcs[0].mark("closed")
@@ -656,11 +800,12 @@ class RehearsalOnWindows(unittest.TestCase):
                 pcs.append(PretendedPC(args))
                 return pcs[0]
             nothing = types.SimpleNamespace(DEVNULL=None, PIPE=None, TimeoutExpired=subprocess.TimeoutExpired, Popen=program)
+            moment = {"rounds": 1, "before it is ended": 0, "closed": 0.05, "enough": 50}
 
             def opened():
                 pcs[0].guard = False
                 return "opened"
-            with mock.patch.multiple(windows, Computer=pc, subprocess=nothing, open_the_network=opened, PROGRAMS=Path(d) / "programs", DATA=Path(d) / "data",
+            with mock.patch.multiple(windows, Computer=pc, subprocess=nothing, open_the_network=opened, PROGRAMS=Path(d) / "programs", DATA=Path(d) / "data", OLDER=moment,
                                      CAVEVPN=Path(d) / "cavevpn.exe"):
                 code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, driver=driver, leaky=leaky, trouble=trouble))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
@@ -673,6 +818,13 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertIn("1 packets without data", seen["guard"]["text"])
         self.assertIn("1 datagrams were stopped and 1 left as they should; for datagrams Windows names a filter of ours 1 times", seen["guard"]["text"])
         self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
+        self.assertIn("2 times closed under 80 or more connections to a peer of our own: 0 packets with data later than 20 ms after the filters were complete (0 of them only ask whether the peer is there), "
+                      "2 within them, 2 without data; without the filters for single packets 1 times: 2 later (1 only ask), 1 at once, 1 without data; "
+                      "while it was open, the counter saw {'vEthernet (nat)': 200}", seen["older"]["text"])
+
+    def test_what_the_program_saw(self):
+        some = [{"sent": 5, "ended": "ConnectionResetError 10054 at 12.345", "last": 12.0}, {"sent": 2, "ended": None, "last": None}]
+        self.assertEqual(windows.seen_by(some, 11.5), {"connections": 2, "sent": 7, "ended": {"ConnectionResetError 10054": 1, "still open": 1}, "took something at last": 0.5})
 
     def test_with_the_driver(self):
         code, seen = self.play(driver=True)
@@ -687,6 +839,11 @@ class RehearsalOnWindows(unittest.TestCase):
     def test_no_trouble_is_overlooked(self):
         for trouble, where, text in (("Windows says sent, and it is true", "guard", "LEAK, it left"), ("a datagram gets lost", "guard", "it did not leave"),
                                      ("closed for a moment", "guard", "proves too little"), ("another firewall stopped it", "guard", "names a filter of ours only 0 times"), ("the counter goes blind", "recover", "blind"),
+                                     ("an old connection goes on", "older", "LEAK: 2 times"), ("an old connection goes on", "older", "vEthernet (nat): idle: +0.03"),
+                                     ("nothing ever leaves", "older", "NOT PROVOKED: nothing left"), ("nobody was sending", "older", "NOT PROVOKED: the counter hardly saw"),
+                                     ("too few connections", "older", "NOT PROVOKED: only 12 connections"), ("no containers here", "older", "NOT PROVOKED: there is no peer"),
+                                     ("the peer sees nobody", "older", "NOT PROVOKED: while everything was open, the peer saw too little"),
+                                     ("the counter does not see the other card", "older", "NOT PROVOKED: while everything was open, the counter saw too little"),
                                      ("it never ends to look", "install", "still says RECOVERING")):
             with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
                 code, seen = self.play(trouble=trouble)

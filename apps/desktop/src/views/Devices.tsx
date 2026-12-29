@@ -34,7 +34,7 @@ const T = texts({
   never: ["Ποτέ", "Never"],
   gateway: ["Πύλη σπιτιού", "Home gateway"],
   noGateway: ["Δεν έχεις πύλη", "You have no gateway"],
-  noGatewayText: ["Η πύλη είναι ένα μικρό Linux στο σπίτι σου. Από έξω, η κίνησή σου περνά από εκεί με τα φίλτρα της και οι ιστοσελίδες βλέπουν την IP του σπιτιού. Είναι προαιρετική.", "A gateway is a small Linux machine in your home. From outside, your traffic goes through it with its filters, and websites see your home IP. It is optional."],
+  noGatewayText: ["Η πύλη είναι ένα μικρό Linux στο σπίτι σου. Φιλτράρει τα ονόματα για τις συσκευές του σπιτιού και στέλνει την κίνησή τους από το σπίτι ή από μια έξοδο αλλού. Δουλεύει μόνο μέσα στο δίκτυο του σπιτιού, όχι όταν λείπεις. Είναι προαιρετική.", "A gateway is a small Linux machine in your home. It filters names for the devices there and sends their traffic out through the house or through an exit elsewhere. It works only inside your home network, not while you are away. It is optional."],
   add: ["Προσθήκη πύλης", "Add gateway"],
   "g.active": ["Συνδεδεμένη πύλη", "Linked gateway"],
   "g.pending": ["Η εγγραφή δεν ολοκληρώθηκε", "Registration is not complete"],

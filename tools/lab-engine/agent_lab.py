@@ -120,7 +120,9 @@ auth-zone:
     subprocess.run(["docker", "run", "--rm", "--network", "none", "--name", "cveng-keys", "-v", f"{d}:/w", "-w", "/w", "cveng-go:dev", "sh", "-ec",
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.signed root $k; mv $k.ds anchor; "
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.forged root $k; "
-                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test,IP:198.51.100.10") + "chmod 644 *.pem"], check=True)
+                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test,IP:198.51.100.10")
+                    # Docker on Linux leaves them to root, and then nobody else can copy or delete them.
+                    + f"chmod 644 *.pem; chown -R {os.getuid()}:{os.getgid()} ."], check=True)
     return (d / "anchor").read_text().strip()
 
 
@@ -1335,6 +1337,88 @@ def a_strict_profile_connects_by_itself(line):
     return f"closed {took:.1f} s after joining with {said}, also after a kill, and connected {back:.0f} s after the exit could be reached, 0 leaks"
 
 
+def a_pause_ends_without_a_way_to_the_exit(line):
+    """A laptop wakes up without its network after a pause, and nobody is there. The profile is not a strict one."""
+    add_profile("careful", failureMode="manual", preferredExitId=exit_id(1), allowedExitIds=[exit_id(1)])
+    over, told = threading.Event(), []
+
+    def busy():
+        while not over.is_set():
+            sh(PC, f"{CV} traffic -for 1s -card eth0 -router 10.81.10.254", ok=False)  # without a network it says that it could not try
+
+    def pause():
+        connect("careful")
+        o = ask("run", "connection.pause", {"minutes": 5})
+        check(o["result"] == "ok", f"the pause ended with {o}")
+
+    def closed_until_connected(when, words, back):
+        """From the moment that the pause is over until the exit answers again."""
+        line.reset(1)
+        time.sleep(20)
+        said, guard = says(), sh(PC, "nft list table inet cavevpn", ok=False).stdout
+        r = line.report()
+        check(r["Leaks"] == 0, f"{when}: it says {said}, and {line.told(r)}")
+        back()
+        began = time.monotonic()
+        until("the connection", lambda: says() == "EXIT_ACTIVE", 120)
+        took = time.monotonic() - began
+        r = line.no_leak()
+        check(seen_as() == "203.0.113.1", f"{when}: seen as {seen_as()}")
+        check(said in words and "drop" in guard, f"{when}: it says {said}, and the guard is {guard[-400:] or 'not there'}")
+        told.append(f"{when}: {said}, connected {took:.0f} s after the way was back, 0 of {r['Frames']} frames outside")
+
+    def no_way():
+        pause()
+        sh(PC, "ip route add unreachable 203.0.113.1")
+        ask("connection.resume", {})
+        until("the end of the pause", lambda: says() not in ("PAUSED", "CONNECTING"), 20)
+
+    def network():
+        sh(PC, "networkctl up eth0")
+        until("the network", lambda: "dev eth0" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
+
+    programs = threading.Thread(target=busy)
+    try:
+        programs.start()
+        pause()
+        line.reset(1)
+        time.sleep(3)
+        check(line.report()["Leaks"] > 0, "nothing went past the tunnel in the pause, so a count of 0 afterwards proves nothing")
+        disconnect()
+
+        no_way()
+        closed_until_connected("ended by hand without a way to the exit", ("BLOCKED NO_NETWORK", "BLOCKED NO_ROUTE_TO_EXIT"),
+                               lambda: sh(PC, "ip route del unreachable 203.0.113.1"))
+
+        # The service ends during the pause, and the next one knows about it only from its journal.
+        pause()
+        sh(PC, "ip route add unreachable 203.0.113.1")
+        old = pid()
+        sh(PC, f"kill -9 {old}")
+        until("the next service", lambda: started_again(old), 30)
+        until("a decision", lambda: says().startswith("BLOCKED"), 30)
+        closed_until_connected("killed in the pause without a way to the exit", ("BLOCKED NO_NETWORK", "BLOCKED NO_ROUTE_TO_EXIT"),
+                               lambda: sh(PC, "ip route del unreachable 203.0.113.1"))
+
+        # Without any network nobody can prove that the guard stops something, so the service does not say "blocked".
+        pause()
+        sh(PC, "networkctl down eth0")
+        until("the end of the pause", lambda: ask("core.snapshot")["state"] != "PAUSED", 320)
+        closed_until_connected("run out without a network", ("ERROR NO_NETWORK", "BLOCKED NO_NETWORK"), network)
+
+        no_way()  # and now the person decides otherwise
+        disconnect()
+        check(seen_as() not in (None, "203.0.113.1", "203.0.113.2"), f"after disconnecting: seen as {seen_as()}")
+    finally:
+        over.set()
+        programs.join()
+        sh(PC, "ip route del unreachable 203.0.113.1", ok=False)
+        network()
+        disconnect()
+        ask("profiles.remove", {"profileId": "careful"})
+    return "; ".join(told) + "; open again after disconnecting"
+
+
 def an_exit_that_never_answers(line):
     """The first connection to an exit that is off. Nothing was lost, so nobody says so, and it goes on when the exit is there."""
     sh(EXITS[1], "ip link set wg0 down")
@@ -1945,7 +2029,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():

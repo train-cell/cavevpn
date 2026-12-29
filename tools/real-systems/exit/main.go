@@ -10,7 +10,8 @@
 // the guard lets everything through.
 //
 // With -plain it uses the ordinary sockets of the system it runs on, for a
-// second computer or a container.
+// second computer or a container. With -sink it is only a place that many
+// connections can send to.
 package main
 
 import (
@@ -67,7 +68,15 @@ func main() {
 	endpoint := flag.String("endpoint", exitV4.String()+":51820", "where the client finds the exit")
 	dir := flag.String("dir", "", "folder for the keys and the file of the client")
 	control := flag.String("control", "127.0.0.1:47177", "where the test asks what was seen")
+	sink := flag.String("sink", "", "only take what comes at this address, over TCP and UDP")
 	flag.Parse()
+	if *sink != "" {
+		if err := serveSink(context.Background(), *sink, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*card, *plain, *endpoint, *dir, *control); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -38,6 +38,7 @@ var layers = map[layer]wf.LayerID{
 	connectV4: wf.LayerALEAuthConnectV4, connectV6: wf.LayerALEAuthConnectV6,
 	acceptV4: wf.LayerALEAuthRecvAcceptV4, acceptV6: wf.LayerALEAuthRecvAcceptV6,
 	forwardV4: wf.LayerIPForwardV4, forwardV6: wf.LayerIPForwardV6,
+	packetV4: wf.LayerOutboundTransportV4, packetV6: wf.LayerOutboundTransportV6,
 }
 
 func isCode(err error, codes ...uint32) bool {

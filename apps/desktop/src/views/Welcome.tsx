@@ -29,7 +29,7 @@ const T = texts({
   wireguard: ["Έχω σύνδεση WireGuard", "I have a WireGuard connection"],
   wireguardText: ["Η IP σου αλλάζει σε αυτή του server. Χρειάζεσαι το αρχείο .conf. Όλη η κίνηση πηγαίνει κρυπτογραφημένη στον server που σου το έδωσε.", "Your IP changes to that of the server. You need the .conf file. All traffic goes encrypted to the server that gave it to you."],
   own: ["Έχω δική μου πύλη ή server εξόδου", "I have my own gateway or exit server"],
-  ownText: ["Με server σε άλλο δίκτυο η IP σου αλλάζει. Με πύλη στο σπίτι οι σελίδες βλέπουν την οικιακή IP. Χρειάζεσαι ένα Linux με το cavectl. Η κίνηση πηγαίνει μόνο στα δικά σου μηχανήματα.", "With a server on another network your IP changes. With a gateway at home, sites see your home IP. You need a Linux machine with cavectl. Traffic goes only to your own machines."],
+  ownText: ["Με server σε άλλο δίκτυο η IP σου αλλάζει. Μια πύλη στο σπίτι δουλεύει μόνο μέσα στο δίκτυο του σπιτιού και οι σελίδες βλέπουν την οικιακή IP. Χρειάζεσαι ένα Linux με το cavectl. Η κίνηση πηγαίνει μόνο στα δικά σου μηχανήματα.", "With a server on another network your IP changes. A gateway at home works only inside your home network, and sites see your home IP. You need a Linux machine with cavectl. Traffic goes only to your own machines."],
   check: ["Μπορεί αυτός ο υπολογιστής;", "Can this computer do it?"],
   checkText: ["Αυτά βρήκε η υπηρεσία.", "This is what the service found."],
   yes: ["Υποστηρίζεται", "Supported"],

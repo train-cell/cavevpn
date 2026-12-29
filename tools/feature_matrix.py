@@ -7,6 +7,9 @@
 A status is only as good as its proof. "verified" needs at least one test, and every
 named test must exist in the repository. The status belongs to one kind of computer:
 a test that ran on Linux says nothing about Windows.
+
+"stage" and "tests" in features.json are numbers of a plan that is not in this
+repository. The pages leave them out, because they mean nothing to a reader.
 """
 from __future__ import annotations
 
@@ -33,8 +36,8 @@ WORDS = {
                "A feature is *verified* on a kind of computer only when a named test of this repository proved it there. "
                "Everything else says so.",
         "services": "Services", "tools": "Self-hosted tools", "own": "Asked for without an example",
-        "head": ("Feature", "Seen at", "What Cave VPN does", "Known limit", "Privacy", "Needs", "Status", "Stage"),
-        "proof": "Proof", "proofHead": ("Feature", "Tests of the plan", "Tests in this repository"),
+        "head": ("Feature", "Seen at", "What Cave VPN does", "Known limit", "Privacy", "Needs", "Status"),
+        "proof": "Proof", "proofHead": ("Feature", "Tests in this repository"),
         "verified": "verified", "implemented_unverified": "built, not verified", "planned": "planned", "not_applicable": "does not apply",
         "none": "none yet",
         "linux-arm64": "Linux arm64", "linux-x64": "Linux x86_64", "macos-arm64": "macOS arm64", "windows-x64": "Windows x64",
@@ -48,8 +51,8 @@ WORDS = {
                "Μια λειτουργία είναι *επαληθευμένη* σε ένα είδος υπολογιστή μόνο όταν την απέδειξε εκεί ένα τεστ που ονομάζεται εδώ. "
                "Για όλα τα άλλα η σελίδα το λέει.",
         "services": "Υπηρεσίες", "tools": "Εργαλεία για δική σου εγκατάσταση", "own": "Ζητήθηκαν χωρίς παράδειγμα",
-        "head": ("Λειτουργία", "Παράδειγμα από", "Τι κάνει το Cave VPN", "Γνωστό όριο", "Ιδιωτικότητα", "Χρειάζεται", "Κατάσταση", "Στάδιο"),
-        "proof": "Αποδείξεις", "proofHead": ("Λειτουργία", "Τεστ του σχεδίου", "Τεστ στο αποθετήριο"),
+        "head": ("Λειτουργία", "Παράδειγμα από", "Τι κάνει το Cave VPN", "Γνωστό όριο", "Ιδιωτικότητα", "Χρειάζεται", "Κατάσταση"),
+        "proof": "Αποδείξεις", "proofHead": ("Λειτουργία", "Τεστ στο αποθετήριο"),
         "verified": "επαληθευμένο", "implemented_unverified": "υπάρχει, δεν έχει επαληθευτεί", "planned": "αργότερα", "not_applicable": "δεν αφορά",
         "none": "καμία ακόμη",
         "linux-arm64": "Linux arm64", "linux-x64": "Linux x86_64", "macos-arm64": "macOS arm64", "windows-x64": "Windows x64",
@@ -119,11 +122,11 @@ def page(data: dict, lang: str) -> str:
         for row in data[key]:
             out.append("| " + " | ".join(cell(c) for c in (
                 f"`{row['id']}`", *([] if key == "own" else [f"[{row['source']}]({row['url']})"]), row["what"][lang], row["limit"][lang], row["privacy"][lang], row["needs"][lang],
-                status(row, words), row["stage"])) + " |")
+                status(row, words))) + " |")
         out.append("")
-    out += [f"## {words['proof']}", "", "| " + " | ".join(words["proofHead"]) + " |", "|" + "---|" * 3]
+    out += [f"## {words['proof']}", "", "| " + " | ".join(words["proofHead"]) + " |", "|" + "---|" * len(words["proofHead"])]
     for row in every(data):
-        out.append(f"| `{row['id']}` | {', '.join(row['tests']) or words['none']} | " + ("<br>".join(f"`{cell(p)}`" for p in row["proof"]) or words["none"]) + " |")
+        out.append(f"| `{row['id']}` | " + ("<br>".join(f"`{cell(p)}`" for p in row["proof"]) or words["none"]) + " |")
     return "\n".join(out) + "\n"
 
 

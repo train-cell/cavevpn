@@ -229,6 +229,21 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
   });
 
+  test("a profile says what it stops when the protection is lost, and what stays open", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    const main = cave.page.locator("main");
+    const texts = {
+      "Εξωτερική έξοδος": "If the tunnel drops, the Internet is cut until it is back or you disconnect. Traffic leaves without the VPN during a pause, after a restart of the computer and when the first connection fails.",
+      Ταινία: "Strict protection: the Internet is cut until protection is back.",
+      "Τοπικά φίλτρα": "This profile opens no tunnel. Traffic leaves without the VPN, and a pause is allowed.",
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      await main.locator("nav button").filter({ hasText: name }).click();
+      // Beside the choice, and once more in the summary.
+      await expect(main.getByText(text)).toHaveCount(2);
+    }
+  });
+
   test("a trusted network is chosen by its identity and not by its name", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     const automatic = cave.page.getByRole("region", { name: "Automatic connection" }).first();
@@ -441,6 +456,21 @@ test.describe("joining a gateway", () => {
     await expect(cave.page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   });
 
+  // Its firewall takes devices from private addresses only. Who leaves the house trusting it would be without it.
+  for (const [lang, inside, pick] of [["en", /only (inside your home network|while you are on the home network)/, "First to the home gateway"], ["el", /μόνο (μέσα στο δίκτυο του σπιτιού|όσο είσαι στο δίκτυ)/, "Πρώτα στην πύλη"]] as const) {
+    test(`every place that offers a gateway says that it serves the house only, ${lang}`, async ({ cave }) => {
+      await cave.open({ lang }, "devices");
+      await expect(cave.page.locator("main")).toContainText(inside);
+      await cave.open({ lang, onboarding: true });
+      await button(cave, lang === "el" ? "Συνέχεια" : "Continue").click();
+      await expect(cave.page.locator(".welcome")).toContainText(inside);
+      await cave.open({ lang }, "profiles");
+      const routes = cave.page.locator("label").filter({ hasText: pick }).or(cave.page.locator("label").filter({ hasText: inside }));
+      await expect(routes).toHaveCount(2);
+      for (const route of await routes.all()) await expect(route).toContainText(inside);
+    });
+  }
+
   test("a gateway that waits shows both steps, and its silence is a step and not an error", async ({ cave }) => {
     await cave.open({ lang: "en", gateway: "pending" }, "devices");
     const main = cave.page.locator("main");
@@ -597,6 +627,11 @@ test.describe("adding an exit", () => {
     await dialog.locator('input[value="server"]').check({ force: true });
     const steps = await dialog.locator(".guide code").allInnerTexts();
     expect(steps.map((s) => s.replace(/\s+/g, " "))).toEqual(["sudo apt install ./cavevpn-gateway_<version>_<arch>.deb", expect.stringMatching(/^sudo cavectl exit init --device-key \S+$/), "sudo cavectl exit confirm"]);
+    // Nobody offers the package for download, so the first step says who builds it and where the command is.
+    const install = dialog.locator(".guide li").first();
+    await expect(install).toContainText("There is no package to download yet. You build it on your own computer from the source of the project");
+    await expect(install).toContainText("the guide “My own exit server” in Help");
+    await expect(install).not.toContainText("releases");
     await expect(dialog.locator(".guide li").last()).toContainText("cavevpn-exit.json");
     await dialog.locator('input[value="another"]').check({ force: true });
     await expect(dialog.locator(".guide code").first()).toContainText("sudo cavectl exit add --device-key");

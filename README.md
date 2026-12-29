@@ -25,16 +25,16 @@
 
 With most VPN services you trust one company with everything you do online. With plain WireGuard you trust nobody else, but you are alone with text files, DNS leaks and firewall rules.
 
-Cave VPN is for the place between. You bring the exit: a small server that you rent, your home network, or a WireGuard file from a provider you trust. The app does the difficult part and shows you what it did.
+Cave VPN is for the place between. You bring the exit: a small server that you rent, a computer of yours somewhere else, or a WireGuard file from a provider you trust. The app does the difficult part and shows you what it did.
 
 ## What you get
 
 | | |
 |---|---|
 | **One button** | Connect, disconnect or pause. The map and the list offer the same places, in English and Greek. |
-| **A block that holds** | On Linux, strict mode lets nothing out before the tunnel is up, when it drops, after a crash or while the computer starts. It is offered only [where a system can hold it](docs/adapter-conformance.md), which leaves out macOS. |
+| **A block that holds** | On Linux, strict mode lets nothing out before the tunnel is up, when it drops, after a crash or while the computer starts. It is offered only [where a system can hold it](docs/adapter-conformance.md), which leaves out macOS. Two small gaps are known, and the [quick start](docs/en/quickstart.md#two-ways-to-be-protected) names them. |
 | **Proof instead of promises** | Tunnel, DNS, IPv6, address and block are checked one by one. A check that runs out stops being green by itself. |
-| **Filters on your computer** | Ads and trackers are stopped by name, also without a VPN. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
+| **Filters on your computer** | On Linux, ads and trackers are stopped by name, also without a VPN. The packages for macOS and Windows cannot do that yet. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
 | **Speed with and without the VPN** | Download, upload and response time through each exit, beside the ones of your line without a VPN. You choose the server, and nothing is measured until you press the button. |
 | **A gateway at home, if you want one** | Groups for family, guests and TV, each with its own rules. A device joins with a key that never leaves it. |
 | **A way back** | A change to a running connection shows its effect first and is undone if you do not confirm it. `cavevpn recover` works without the app and without the Internet. |
@@ -50,20 +50,22 @@ Cave VPN is for the place between. You bring the exit: a small server that you r
 
 ## Look at it in two minutes
 
-You need [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) and Python 3.9 or later. This opens the finished app with made-up data, and nothing on your computer changes:
+You need git, [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io) (`npm install -g pnpm@12`) and Python 3.9 or later. This opens the finished app in your browser, with made-up data, and nothing on your computer changes:
 
 ```bash
+git clone https://github.com/train-cell/cavevpn.git
+cd cavevpn
 pnpm install --frozen-lockfile
 python3 tools/task.py demo
 ```
 
-With [Rust](https://rustup.rs) you can also make a program with an icon of it. The first time takes some minutes, because it builds its own tool:
+With [Rust](https://rustup.rs) you can also make a program with an icon of it, in the folder `dist`. The first time takes some minutes, because it builds its own tool:
 
 ```bash
 python3 tools/task.py demo-app
 ```
 
-To install the real one, read the quick start in [English](docs/en/quickstart.md) or [Greek](docs/el/quickstart.md).
+To install the real one, follow the [quick start](docs/en/quickstart.md). For an address in another country you also need a server there. The guide for [an exit of your own](docs/en/exit.md) sets it up step by step.
 
 ## Is it for you?
 
@@ -73,10 +75,10 @@ To install the real one, read the quick start in [English](docs/en/quickstart.md
 | Account and subscription | Usually | None. A rented server or a provider may cost money. |
 | Countries | Many, ready to use | Only where you have an exit |
 | Who shares your address | Many customers | Often nobody, so it hides you less in a crowd |
-| Who sees where you go | The service | Whoever runs your exit |
+| Who sees where you go | The service | Whoever runs your exit. Your DNS provider sees the names you look up |
 | What the app does | Often closed source | All of it is in this repository, with its tests |
 | Checked by outsiders | Some services are | Not yet |
-| Phones | Yes | Only as devices of a home gateway, with the WireGuard app |
+| Phones | Yes | Only inside your home, as devices of a home gateway, with the WireGuard app |
 
 It is not an anonymity network, not a tool against censorship, and it does not get around the rules of streaming services.
 
@@ -85,9 +87,9 @@ It is not an anonymity network, not a tool against censorship, and it does not g
 | System | State |
 |---|---|
 | Linux on ARM | Real tunnels, firewall, DNS and packages are tested in a lab of containers |
-| Linux on Intel and AMD | Packages are built, a connection has not been tested |
-| macOS on Apple silicon | The window runs. The service has never run on a real Mac |
-| Windows 11 | The service is built and has never run on a real computer |
+| Linux on Intel and AMD | The same labs pass on a hosted computer: the network, and the installed packages on Ubuntu and Fedora |
+| macOS on Apple silicon | Early. The tunnel has run on a hosted virtual Mac with macOS 26. When the exit died, two packets left beside it, and that is not fixed yet |
+| Windows | Early. The setup and the guard have run on a hosted Windows Server 2025. A tunnel has never run there, and Windows 11 has not been tried |
 
 The [feature matrix](docs/feature-matrix.md) names, for each feature, the test that proves it and the system it ran on.
 
@@ -119,15 +121,15 @@ Read more in the [architecture record](docs/adr/0001-architecture.md) and in the
 
 You do not have to write code. These help the most right now:
 
-- **Try it on a computer that we do not have:** Windows 11, an Intel or AMD computer with Linux, or a Mac that you can spare for tests. Use a computer that you do not need.
+- **Try it on a computer that we do not have:** Windows 11, an Intel or AMD computer with Linux, or a Mac that you can spare for tests. Use a computer that you do not need. For Mac and Windows [there is a page](docs/en/testers.md) from the build to the removal.
 - **Use it with a screen reader** or with the keyboard alone and tell us where you got stuck.
 - **Look for a leak.** The lab shows packets on the wire outside the computer, and [this guide](docs/en/verify.md) shows how to repeat every test.
 - **Read a text** in the app or in the documents and tell us what you did not understand.
 - **Take something from the [roadmap](ROADMAP.md)**, such as a second protocol or a browser extension.
 
-[Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+[Open an issue](https://github.com/train-cell/cavevpn/issues/new/choose) before a large change, so nobody works for nothing. [CONTRIBUTING.md](CONTRIBUTING.md) explains the first steps, and everybody follows the [Code of Conduct](CODE_OF_CONDUCT.md). You can write in English or in Greek.
 
-To build and test everything you also need Go and Rust, and Docker for the lab. The lab changes no DNS, firewall or VPN setting of your computer:
+To build and test everything you also need Go and Rust, and Docker for the lab. The lab changes no DNS, firewall or VPN setting of your computer. On Linux it needs [two commands first](docs/en/verify.md#on-a-linux-computer):
 
 ```bash
 python3 tools/task.py doctor
