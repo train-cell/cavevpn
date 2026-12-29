@@ -31,5 +31,6 @@ docker run --rm --platform "linux/$ARCH" -v "$ROOT":/src -v "$CACHE":/cache -v "
   -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e CAVEVPN_TOOLS=/cache/tools \
   -e GOPATH=/cache/go -e GOCACHE=/cache/go-build -e GOFLAGS=-buildvcs=false \
   -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}" \
-  -e CAVEVPN_UNBOUND="/out/programs-$ARCH/unbound" -w /src "cavevpn-linux-build:$ARCH" \
+  -e CAVEVPN_UNBOUND="/out/programs-$ARCH/unbound" -e CAVEVPN_CHECK_LATER="/out/programs-$ARCH/cave-vpn" -w /src "cavevpn-linux-build:$ARCH" \
   bash -c 'scripts/desktop/bundle.sh /out "$@"; code=$?; chown -R "$0" /out; exit $code' "$(id -u):$(id -g)" "${kinds[@]}"
+python3 "$ROOT/tools/shipped_check.py" "$OUT/programs-$ARCH/cave-vpn"
