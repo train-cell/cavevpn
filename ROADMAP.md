@@ -1,11 +1,12 @@
-# Roadmap · Μελλοντικές επεκτάσεις εκτός πρώτης έκδοσης
+# Roadmap
 
-Τα παρακάτω αντικείμενα δεν ανήκουν στα 88 δεσμευτικά IDs της προδιαγραφής και δεν εμφανίζονται στο UI της πρώτης δημόσιας έκδοσης:
+None of this is in the first version, and the app does not show or promise it.
 
-1. **Κινητές πλατφόρμες (Android / iOS)** — απαιτούν χωριστές εφαρμογές, Android `VpnService`, iOS `NEPacketTunnelProvider` και App Store / Play Store signing.
-2. **Windows ARM64 & πρόσθετες διανομές Linux** — μόνο μετά από ξεχωριστή πιστοποίηση και πραγματικούς runners (Windows 11 ARM64 VM δεν κλείνει δοκιμές x64).
-3. **Εφαρμογές Smart TV & διαχείριση router** — ρητά επιλεγμένη πύλη ανά συσκευή ή απομονωμένο SSID χωρίς αλλαγή default gateway όλου του σπιτιού.
-4. **Πρόσθετο browser & τοπικός έλεγχος WebRTC** — ελάχιστα δικαιώματα, συνθετικό fixture, σαφής διάκριση local vs public candidates, χωριστή αξιολόγηση ασφάλειας.
-5. **Δεύτερο πρωτόκολλο (OpenVPN Community Edition)** — πάνω στην κοινή σύμβαση `BE-06` με ισοδύναμες δοκιμές T04–T06, T20 και έλεγχο αδειών.
-6. **Προαιρετική διασύνδεση Mesh (Headscale / NetBird)** — ανεξάρτητη από τη βασική οικιακή διαδρομή, χωρίς άνοιγμα θύρας προς το σπίτι ως παρενέργεια.
-7. **Υπηρεσίες εμπορικών πακέτων (εκτός πυρήνα VPN)** — antivirus, password manager, dark-web monitoring, cloud backup και RAM-only hardware fleets μένουν εκτός του πυρήνα Cave VPN.
+- **Phones.** Android and iOS need apps of their own on top of the VPN service of each system.
+- **Windows on ARM and more Linux distributions.** Only after tests on real computers with them.
+- **TVs and routers.** A gateway chosen for each device, or a separate Wi-Fi network for them. Never by taking over the whole home network.
+- **A browser extension** that shows what WebRTC gives away, with as few permissions as possible and a security review of its own.
+- **A second protocol**, such as OpenVPN, once it passes the same leak tests as WireGuard.
+- **Mesh networks** such as Headscale or NetBird, as an option, without opening a port at home.
+
+Not planned: an antivirus, a password manager, cloud backup, or servers run by this project.
