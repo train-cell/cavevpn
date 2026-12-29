@@ -725,6 +725,20 @@ def silent_provider(w: World) -> None:
     upstream = lambda: next(x["result"]["status"] for x in look()["verdict"]["checks"] if x["name"] == "upstream")
     says = lambda since: re.findall(r"combined protection is not proven.*", gw.run(f"journalctl -u cavevpn-net-helper --since @{since} -o cat --no-pager"))
     until(lambda: look()["gate"] == "open" and upstream() == "pass" and c.sees() == EXIT4, "combined protection is complete at the start", 40)
+
+    def closed_during(seconds: float, at: float = 0, do=lambda: None) -> list:
+        """When the path was closed, and why, with something done on the way."""
+        out, begin = [], time.monotonic()
+        while time.monotonic() - begin < seconds:
+            if at and time.monotonic() - begin >= at:
+                at = 0
+                do()
+            now = look()
+            if now["gate"] != "open":
+                out.append([round(time.monotonic() - begin, 1), now["verdict"]["missing"]])
+            time.sleep(0.4)
+        return out
+
     try:
         calm(c.m)
         c.m.run(f"rm -f /tmp/flow; systemd-run -q --unit=lab-flow-film sh -c 'curl -s -N http://{WEB4}/stream > /tmp/flow'; sleep 1")
@@ -738,17 +752,15 @@ def silent_provider(w: World) -> None:
         provider("STOP")
         # A new address anywhere on the machine makes the gateway look at once.
         gw.run("ip addr add 10.83.99.9/32 dev lo; ip addr del 10.83.99.9/32 dev lo")
-        time.sleep(4)
-        provider("CONT")
+        shut = closed_during(10, at=4, do=lambda: provider("CONT"))
         said = watch.communicate(timeout=60)[0].decode()
+        check(not shut and not says(since), f"one late answer does not close combined protection: closed at {shut}, log {says(since)}")
         asked: dict[str, list[float]] = {}
         for at, to in re.findall(r"^([\d.]+) .* > ([\d.]+)\.53: .*SOA\? \. ", questions.communicate(timeout=60)[0].decode(), re.M):
             asked.setdefault(to, []).append(float(at))
         waited = max((b - a for v in asked.values() for a, b in zip(v, v[1:]) if b - a < 4), default=0)
         check(waited > 2.5, f"the answer of the provider was late, so the gateway asked a second time after {waited:.1f} s")
         gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
-        now = look()
-        check(not says(since) and now["gate"] == "open", f"one late answer does not close combined protection: gate {now['gate']}, missing {now['verdict']['missing']}, log {says(since)}")
         check("alive" in said and gap < 1000, f"a download went on meanwhile, its longest pause was {gap} ms")
 
         cap = Capture(lab.isp, "wan0", LEAK)
@@ -756,13 +768,7 @@ def silent_provider(w: World) -> None:
         provider("STOP")
         took = until(lambda: upstream() == "fail", "the panel says that the provider does not answer", 40)
         note(f"the panel says that the provider does not answer after {took:.0f} s")
-        shut = []
-        begin = time.monotonic()
-        while time.monotonic() - begin < 25:
-            now = look()
-            if now["gate"] != "open":
-                shut.append([round(time.monotonic() - begin, 1), now["verdict"]["missing"]])
-            time.sleep(1)
+        shut = closed_during(25)
         check(not shut and not says(since), f"without the provider for longer the path stays open: closed at {shut}, log {says(since)}")
         check(p.ask("GET", "/v1/status")["state"] == "attention", "and the overview asks for attention")
         got = c.address(f"n{int(time.time())}.example")
