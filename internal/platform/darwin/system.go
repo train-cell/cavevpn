@@ -211,6 +211,21 @@ func parseRoute(out string) route {
 
 var macPattern = regexp.MustCompile(`\bat ([0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5})\b`)
 
+// tellsChange keeps out the messages that report no change. Every listener also
+// gets a copy of the answers to questions, those of our own route command
+// included, so an observer that took them for news would ask without end.
+func tellsChange(msg []byte) bool {
+	const kind = 3 // after the length and the version
+	if len(msg) <= kind {
+		return false
+	}
+	switch msg[kind] {
+	case 0x4, 0x14, 0x5, 0x7, 0xb: // get, get2, losing, miss, resolve
+		return false
+	}
+	return true
+}
+
 // parseNeighbor reads a hardware address from "arp -n" or "ndp -n" and gives it
 // one spelling, because macOS leaves out leading zeros.
 func parseNeighbor(out string) string {

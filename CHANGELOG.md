@@ -57,6 +57,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A rule for the local network counts only on the network it was given for, because the same address belongs to another device elsewhere. Rules from before name no network, so they open nothing any more. The list says so, and you can add them again.
 - Access to the local network can be taken back at any time and ends at once, also while the connection is stopped or being made. It needs no new connection. What was open at home is closed on another network, with or without a connection.
 - In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
+- macOS and Windows: a trusted network is recognised also when its router answers late. Neither system announces that answer, so the service looks again.
+- macOS: the service no longer takes the answers to its own questions about routes for changes of the network, which kept it busy without end.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
