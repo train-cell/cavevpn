@@ -151,6 +151,7 @@ Whoever connects with a profile that is not strict decides alone when the connec
 | The home gateway sends the computer another way, or does not take it any more | `BLOCKED` with the reason of the gateway |
 | The service started again and cannot read its settings, or the profile or its exit is gone | `BLOCKED` with `DATABASE_DAMAGED` or `EXIT_REMOVED` |
 | The service started again and the administrator asks for more protection now | `BLOCKED` with `POLICY_MANAGED` |
+| The service was interrupted in three attempts one after the other | `BLOCKED` with `INTERRUPTED`. It tries again on another network, or when a person connects. The same goes for a strict profile. |
 
 `connection.disconnect`, `cavevpn recover` and a restart of the computer open the network.
 

@@ -300,19 +300,17 @@ func TestSettingsThatCannotBeRead(t *testing.T) {
 
 // A fault that ends the agent in every attempt does not repeat for ever.
 func TestAgentDiesInEveryAttempt(t *testing.T) {
-	for mode, want := range map[string]string{"strict": "BLOCKED INTERRUPTED", "manual": "OFF INTERRUPTED"} {
+	for _, mode := range []string{"strict", "manual"} {
 		in(t, func(w *world) {
 			a, _ := w.ready(set{"failureMode": mode})
 			a.connect("p1")
-			dying := func() {
-				w.os.hook(func(ctx context.Context, step string) error {
-					if step == "Activate" {
-						<-ctx.Done() // the process ends in the middle
-					}
-					return nil
-				})
-			}
-			dying()
+			from := len(w.os.flows())
+			w.os.hook(func(ctx context.Context, step string) error {
+				if step == "Activate" {
+					<-ctx.Done() // the process ends in the middle
+				}
+				return nil
+			})
 			starts := 0
 			for ; starts < 10; starts++ {
 				n := w.os.count("Activate")
@@ -325,10 +323,62 @@ func TestAgentDiesInEveryAttempt(t *testing.T) {
 			if starts != 3 {
 				t.Errorf("%s: %d starts tried it", mode, starts)
 			}
+			// It stays closed, and the next fault does not come by itself.
 			a = w.app(ann)
-			a.until(want)
+			n := w.os.count("Activate")
+			for range 3 {
+				if s := say(a.snap()); s != "BLOCKED INTERRUPTED" || w.os.now() != "closed" {
+					t.Errorf("%s: it says %s, and applications reach %q", mode, s, w.os.now())
+				}
+				time.Sleep(20 * time.Minute)
+			}
+			if now := w.os.count("Activate"); now != n {
+				t.Errorf("%s: tried %d more times", mode, now-n)
+			}
+			if f := w.os.flows()[from:]; slices.Contains(f, "open") {
+				t.Errorf("%s: applications reached %q", mode, f)
+			}
 			w.os.hook(nil)
 			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+			if a.until("OFF"); w.os.now() != "open" {
+				t.Errorf("%s: after disconnecting applications reach %q", mode, w.os.now())
+			}
+		})
+	}
+}
+
+// Another network is a reason to try once more, and the computer starts with a
+// manual connection off.
+func TestAfterAgentDiedInEveryAttempt(t *testing.T) {
+	for _, next := range []string{"another network", "a restart of the computer"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": "manual"})
+			a.connect("p1")
+			w.os.hook(func(ctx context.Context, step string) error {
+				if step == "Activate" {
+					<-ctx.Done()
+				}
+				return nil
+			})
+			for range 4 {
+				w.crash()
+				time.Sleep(5 * time.Second)
+			}
+			w.os.hook(nil)
+			a = w.app(ann)
+			a.until("BLOCKED INTERRUPTED")
+			if next == "another network" {
+				w.os.move(platform.NetworkInfo{ID: "net-hotel", Kind: "wifi"})
+				a.within(time.Minute, "EXIT_ACTIVE")
+				return
+			}
+			w.reboot()
+			a = w.app(ann)
+			if a.until("OFF INTERRUPTED"); w.os.now() != "open" {
+				t.Errorf("applications reach %q", w.os.now())
+			}
 		})
 	}
 }

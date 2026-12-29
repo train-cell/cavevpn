@@ -103,11 +103,14 @@ func (e *Engine) recover() {
 		}
 	case !known:
 		e.release(&failure{reason: lost})
-	case crashes >= crashLimit && want.Strict:
-		e.stay(t, true, ReasonInterrupted, secure)
+	case crashes >= crashLimit && kept:
+		// The guard of an attempt lets a manual connection use its tunnel, and
+		// nobody has looked at that one.
+		e.stay(t, true, ReasonInterrupted, func() { e.close(t, nil) })
+		c.refused = true // until a person asks, or on another network
 	case crashes >= crashLimit:
 		e.release(&failure{reason: ReasonInterrupted})
-	case want.Strict || want.Boot == e.o.Boot:
+	case kept || want.Boot == e.o.Boot:
 		c.want, c.was = &t, true
 		e.replaceOp(e.startOp("connect").OperationID)
 		e.request(t)
