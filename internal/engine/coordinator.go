@@ -19,8 +19,9 @@ import (
 const (
 	attemptLimit = 30 * time.Second
 	tunnelLimit  = 15 * time.Second
-	secondLook   = time.Second // before one failed check counts
-	blockLimit   = 250 * time.Millisecond
+	secondLook   = time.Second            // before one failed check counts
+	countLimit   = 250 * time.Millisecond // to read the counters of the tunnel
+	guardLimit   = 3 * time.Second        // to look at the guard; a Mac starts ten programs for that
 )
 
 // coordinator is what the one goroutine that changes the system knows. Nobody
@@ -867,14 +868,16 @@ func (e *Engine) release(why *failure) bool {
 		e.stuck(f)
 		return false
 	}
-	if !ok {
-		e.forget()
+	if ok = ok || e.forget(); !ok {
+		// Nothing is stopped any more, but the next start would do what was wanted
+		// before. Nobody may read that all is over.
+		why = &failure{reason: "STORAGE_FULL"}
 	}
 	e.settle()
 	c.cur, c.back, c.last, c.guard, c.shut, c.theirs, c.quietSince, c.names = nil, nil, nil, nil, false, false, 0, names{}
 	e.stopResolver()
 	e.idle(why)
-	return true
+	return ok
 }
 
 // stopResolver also gives back a port that was only reserved.

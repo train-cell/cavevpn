@@ -353,6 +353,7 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 		return nil, err
 	}
 	reveal := req.RevealExitIP != nil && *req.RevealExitIP
+	closed := "" // the exit whose address keeps applications waiting
 	address := reveal || slices.Contains(req.Checks, CheckExitIP)
 	done := make(chan addresses, 1)
 	e.later(func() {
@@ -361,6 +362,9 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 			a = e.recheck("", address).ip
 		} else if e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
 			e.peek()
+			if e.co.cur == nil && e.co.want != nil {
+				closed = e.co.want.exit
+			}
 		} else if e.co.retryAt != 0 {
 			e.co.retryAt = e.mono() // whoever asks now does not want to wait for the next attempt
 		}
@@ -374,6 +378,14 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	}
 	v := e.current()
 	out := contracts.HealthRunResponse{Snapshot: v.snap}
+	if reveal && closed != "" {
+		// A person who is to accept the address wants to see it.
+		if x, err := e.ownExit(c, closed); err == nil {
+			if s, f := e.spec(c.ctx, x.SecretRef); f == nil {
+				a, _ = e.seenAddress(x.ExitID, s)
+			}
+		}
+	}
 	if !mine(v.maker, c.who) {
 		out.Snapshot = unasked(out.Snapshot)
 	}
@@ -389,13 +401,23 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	return &change{result: out}, nil
 }
 
-// seenAddress is the address of the exit that is in use now, or that was tried
-// last and stays closed because of it.
-func (e *Engine) seenAddress(exitID string) (addresses, bool) {
+// seenAddress is where an exit was seen last. A wrong address is also known
+// after a restart and with the service switched off, because then it is what
+// keeps the exit closed.
+func (e *Engine) seenAddress(exitID string, s exits.Spec) (addresses, bool) {
+	var a addresses
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	a := e.m.seen
-	return a, exitID != "" && e.m.seenAt == exitID && (a.v4.IsValid() || a.v6.IsValid())
+	if e.m.seenAt == exitID {
+		a = e.m.seen
+	}
+	e.mu.Unlock()
+	if !a.v4.IsValid() {
+		a.v4 = e.seenWrongly(e.questionOf(exitID, s.PublicKey[:], "ipv4", s.ExpectedV4))
+	}
+	if !a.v6.IsValid() {
+		a.v6 = e.seenWrongly(e.questionOf(exitID, s.PublicKey[:], "ipv6", s.ExpectedV6))
+	}
+	return a, a.v4.IsValid() || a.v6.IsValid()
 }
 
 // verifierChanged reacts to another choice of the address service. Without one
