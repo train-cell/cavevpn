@@ -107,6 +107,7 @@ export const demoPreferences = (): Preferences => ({
   localModelName: null,
   onboardingDone: true,
   notifications: true,
+  speedServer: null,
 });
 
 export type ResolverMode = "bundled" | "system" | "checking" | "broken" | "none";
