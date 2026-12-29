@@ -799,6 +799,9 @@ def address_check(w: World) -> None:
     lab.internet.run("rm /lab/lie")
     move(w.exit_id)
     until(lambda: c.sees() == EXIT4, "through the first exit again", 40)
+    # A device that has sent nothing since the restart of the machine needs up to
+    # 15 seconds for a new handshake. That must not count against what follows.
+    until(lambda: w.c2.sees() == HOME4, "the other device after the restart of the machine", 40)
 
     # The list of wrong addresses gets damaged. Nobody knows then which exits
     # were wrong, so they are closed until they are seen right again.
