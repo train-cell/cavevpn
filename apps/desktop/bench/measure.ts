@@ -12,7 +12,8 @@ import type { Browser, CDPSession, Page } from "@playwright/test";
 export interface Numbers {
   graphics: string;
   start: { usefulMs: number[]; globeMs: number[] };
-  search: { ms: number[] };
+  /** With the exits a build starts with, and with a thousand of them where it can have those. */
+  search: { ms: number[]; manyMs: number[] };
   drag: { frameMs: number[]; workMs: number[]; longTasksMs: number[]; seconds: number };
   idle: Quiet;
   hidden: Quiet;
@@ -46,6 +47,8 @@ export interface Options {
   /** 0 changes the page 50 times without a pause. */
   minutes: number;
   only?: ReadonlySet<string>;
+  /** Harm that runs in the page, to prove that the budget notices it. */
+  spoil?: () => void;
 }
 
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2" };
@@ -132,10 +135,11 @@ function install(action: string): void {
 const ready = (page: Page): Promise<unknown> => page.waitForFunction(() => window.caveProbe.usefulMs !== null && window.caveProbe.globeMs !== null, undefined, { timeout: 60_000 });
 const settle = (page: Page): Promise<void> => page.waitForTimeout(3000);
 
-async function open(browser: Browser, url: string): Promise<{ page: Page; tools: CDPSession; close: () => Promise<void> }> {
+async function open(browser: Browser, url: string, spoil?: () => void): Promise<{ page: Page; tools: CDPSession; close: () => Promise<void> }> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: "el-GR", timezoneId: "Europe/Athens" });
   const page = await context.newPage();
   await page.addInitScript(install, ACTION);
+  if (spoil) await page.addInitScript(spoil);
   const tools = await context.newCDPSession(page);
   await tools.send("Performance.enable");
   await page.goto(url);
@@ -237,8 +241,8 @@ const rss = (pid: number | undefined): number | null => {
   }
 };
 
-async function memory(browser: Browser, url: string, minutes: number): Promise<Numbers["memory"]> {
-  const { page, tools, close } = await open(browser, url);
+async function memory(browser: Browser, url: string, minutes: number, spoil?: () => void): Promise<Numbers["memory"]> {
+  const { page, tools, close } = await open(browser, url, spoil);
   const whole = await browser.newBrowserCDPSession();
   await settle(page);
   const sample = async (minute: number): Promise<Memory> => {
@@ -285,10 +289,10 @@ async function memory(browser: Browser, url: string, minutes: number): Promise<N
 }
 
 export async function measure(browser: Browser, options: Options): Promise<Partial<Numbers> & { graphics: string }> {
-  const { url, query, starts, quietSeconds, dragSeconds, minutes, only } = options;
+  const { url, query, starts, quietSeconds, dragSeconds, minutes, only, spoil } = options;
   const wants = (part: keyof Numbers): boolean => !only || only.has(part);
   const plain = `${url}?${query}`;
-  const main = await open(browser, plain);
+  const main = await open(browser, plain, spoil);
   const graphics = await main.page.evaluate(() => {
     const gl = document.createElement("canvas").getContext("webgl");
     const info = gl?.getExtension("WEBGL_debug_renderer_info");
@@ -324,12 +328,16 @@ export async function measure(browser: Browser, options: Options): Promise<Parti
   }
   await main.close();
   if (wants("search")) {
-    const many = await open(browser, `${plain}&exits=1000`);
-    await settle(many.page);
-    out.search = { ms: await search(many.page) };
-    await many.close();
+    const times = async (address: string): Promise<number[]> => {
+      const one = await open(browser, address, spoil);
+      await settle(one.page);
+      const all = await search(one.page);
+      await one.close();
+      return all;
+    };
+    out.search = { ms: await times(plain), manyMs: await times(`${plain}&exits=1000`) };
   }
-  if (wants("memory")) out.memory = await memory(browser, plain, minutes);
+  if (wants("memory")) out.memory = await memory(browser, plain, minutes, spoil);
   return out;
 }
 
@@ -338,6 +346,37 @@ export const quantile = (values: readonly number[], q: number): number => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]!;
 };
+
+/** What the interface may cost. Each sentence that comes back names a budget that was broken. */
+export function broken(n: Partial<Numbers>): string[] {
+  const out: string[] = [];
+  const most = (name: string, value: number, limit: number): void => {
+    if (!(value <= limit)) out.push(`${name}: ${value.toFixed(1)}, the limit is ${limit}`);
+  };
+  if (n.start) {
+    most("first useful screen in ms", quantile(n.start.usefulMs, 0.5), 300);
+    most("globe visible in ms", quantile(n.start.globeMs, 0.5), 800);
+  }
+  if (n.search) most("search answer p95 in ms", quantile(n.search.manyMs, 0.95), 16);
+  if (n.drag) {
+    // Every frame of a 60 Hz display, with a little room for the clock.
+    most("dragging, p95 between frames in ms", quantile(n.drag.frameMs, 0.95), 18);
+    most("dragging, longest task in ms", Math.max(0, ...n.drag.longTasksMs), 50);
+  }
+  for (const [name, quiet] of [["idle", n.idle], ["hidden", n.hidden]] as const) {
+    if (!quiet) continue;
+    most(`${name}, frames`, quiet.frames, 0);
+    most(`${name}, draws`, quiet.draws, 0);
+    most(`${name}, busy ms each second`, quiet.busyMs, 5);
+  }
+  if (n.memory) {
+    const [first, last] = [n.memory.samples[0]!, n.memory.samples.at(-1)!];
+    most("script memory gained in MB", last.heapMB - first.heapMB, 3);
+    most("page elements gained", last.nodes - first.nodes, 50);
+    most("event listeners gained", last.listeners - first.listeners, 5);
+  }
+  return out;
+}
 
 /** One line for each question, so that two builds can be read side by side. */
 export function lines(n: Partial<Numbers>): [name: string, value: string][] {
@@ -348,7 +387,9 @@ export function lines(n: Partial<Numbers>): [name: string, value: string][] {
     out.push(["first useful screen, median", ms(quantile(n.start.usefulMs, 0.5))], ["first useful screen, worst", ms(quantile(n.start.usefulMs, 1))]);
     out.push(["globe visible, median", ms(quantile(n.start.globeMs, 0.5))], ["globe visible, worst", ms(quantile(n.start.globeMs, 1))]);
   }
-  if (n.search) out.push(["search answer, median", ms(quantile(n.search.ms, 0.5))], ["search answer, p95", ms(quantile(n.search.ms, 0.95))]);
+  if (n.search) {
+    for (const [name, all] of [["", n.search.ms], [", 1,000 exits if the build can", n.search.manyMs]] as const) out.push([`search answer${name}, median`, ms(quantile(all, 0.5))], [`search answer${name}, p95`, ms(quantile(all, 0.95))]);
+  }
   if (n.drag) {
     out.push(["dragging, frames each second", (n.drag.frameMs.length / (n.drag.frameMs.reduce((a, b) => a + b, 0) / 1000)).toFixed(1)]);
     out.push(["dragging, time between frames p95", ms(quantile(n.drag.frameMs, 0.95))], ["dragging, own work in a frame p95", ms(quantile(n.drag.workMs, 0.95))], ["dragging, long tasks", `${n.drag.longTasksMs.length}${n.drag.longTasksMs.length ? `, worst ${ms(Math.max(...n.drag.longTasksMs))}` : ""}`]);

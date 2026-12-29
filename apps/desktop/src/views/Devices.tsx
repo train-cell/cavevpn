@@ -6,7 +6,7 @@ import { go, reload, useAgent, useApp, useFailure, useLang, usePending, useReady
 import { clock } from "../lib/clock";
 import { formatDateTime, formatMoment } from "../lib/format";
 import { texts } from "../lib/text";
-import { abilityName, resolverProgram } from "../state/abilities";
+import { abilityName } from "../state/abilities";
 import type { Gateway } from "../state/agent";
 import { GatewayAdmin, endAdminSession } from "./GatewayAdmin";
 import { CommandLine, FailureOf, Group, Loaded } from "./parts";
@@ -163,7 +163,7 @@ function ThisComputer(): ReactElement {
 function ResolverLine({ service }: { service: ServiceStatus }): ReactElement {
   const app = useApp();
   const t = useText(T);
-  const program = resolverProgram(service);
+  const program = service.resolverProgram;
   if (!program) return <>{t("resolver.none")}</>;
   if (program.state === "broken") {
     return (
