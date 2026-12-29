@@ -147,6 +147,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Gateway: an update of the package no longer ends the connections that devices have open. The start of the helper told every program that its path is closed. Now the connections pause for a moment and go on.
 - Gateway: a check that began in the middle of a change no longer closes the new path for a few seconds afterwards.
 - Gateway: a setup that is started while the machine goes back by itself waits for that. It could take over the wrong SSH port of the setup that was being removed, and then nobody got in over SSH.
+- Gateway: a change that is confirmed while the gateway reads the version in force is no longer replaced by the version before it. The panel then refused every further change, because somebody else had changed the settings, and a change that had just begun could be shown as failed.
 - Gateway: an open panel hears at once when a path closes or opens later than the proof for it, for example because a device was being added. It could show the old state for up to 15 seconds.
 - Gateway: a path is called closed only when the kernel has closed it. When the kernel refuses, the panel says that it is unknown and the gateway tries again.
 - Gateway: the panel shows the wrong address of an exit for as long as it counts, also when only the other address family answers.
