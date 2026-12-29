@@ -1,0 +1,211 @@
+import { expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+
+type Point = readonly [number, number];
+const FRANKFURT: Point = [8.68, 50.11];
+const PARIS: Point = [2.4, 47];
+
+const at = async (cave: Cave, point: Point): Promise<{ x: number; y: number }> => {
+  const box = (await cave.page.getByTestId("map").boundingBox())!;
+  const spot = await cave.page.evaluate((p) => [...window.caveDemo!.maps][0]!.locate(p as [number, number]), point);
+  expect(spot.facing).toBeGreaterThan(0);
+  return { x: box.x + spot.x, y: box.y + spot.y };
+};
+const view = (cave: Cave): Promise<{ centre: number[]; zoom: number; frames: number }> =>
+  cave.page.evaluate(() => {
+    const map = [...window.caveDemo!.maps][0]!;
+    return { centre: [...map.camera.centre], zoom: map.camera.zoom, frames: map.frames };
+  });
+
+test("starts at the exit that would be used", async ({ cave }) => {
+  await cave.open({ scene: "OFF" });
+  await cave.mapReady();
+  const { centre } = await view(cave);
+  expect(centre[0]).toBeCloseTo(FRANKFURT[0], 0);
+  expect(centre[1]).toBeCloseTo(FRANKFURT[1], 0);
+});
+
+test("without an exit and a region the view is neutral, whatever the language", async ({ cave }) => {
+  const seen: number[][] = [];
+  for (const lang of ["el", "en"] as const) {
+    await cave.open({ exits: 0, home: "none", lang });
+    await cave.mapReady();
+    seen.push((await view(cave)).centre);
+  }
+  expect(seen[0]).toEqual(seen[1]);
+});
+
+test("a click chooses a country, a drag turns the globe, and the line between them is five pixels", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  const start = await at(cave, PARIS);
+  const before = (await view(cave)).centre;
+
+  // Nine pixels turn the globe and choose nothing.
+  await cave.page.mouse.move(start.x, start.y);
+  await cave.page.mouse.down();
+  await cave.page.mouse.move(start.x + 5, start.y);
+  await cave.page.mouse.move(start.x + 9, start.y);
+  await cave.page.waitForTimeout(80);
+  await cave.page.mouse.up();
+  expect((await view(cave)).centre).not.toEqual(before);
+  await expect(cave.page.locator(".card-place")).toHaveCount(0);
+
+  // Four pixels are still a click.
+  const again = await at(cave, PARIS);
+  await cave.page.mouse.move(again.x, again.y);
+  await cave.page.mouse.down();
+  await cave.page.mouse.move(again.x + 4, again.y);
+  await cave.page.mouse.up();
+  await expect(cave.page.locator(".card-place")).toContainText("France");
+  expect(await cave.commands()).toEqual([]);
+});
+
+test("a click on an exit selects it and does not connect", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  const spot = await at(cave, [18.07, 59.33]);
+  await cave.page.mouse.click(spot.x, spot.y);
+  await expect(cave.page.locator(".card-place")).toContainText("Στοκχόλμη");
+  await expect(cave.panel).toContainText("Στοκχόλμη");
+  expect(await cave.commands()).toEqual([]);
+});
+
+test("servers at the same place open as a list instead of an endless zoom", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  await cave.page.evaluate(() => window.caveDemo!.agent.setExits((all) => all.map((e) => (e.locationId === "city-de-frankfurt" || e.exitId === "exit-ams" ? { ...e, locationId: "city-de-frankfurt" } : e))));
+  await cave.mapReady();
+  const spot = await at(cave, FRANKFURT);
+  await cave.page.mouse.click(spot.x, spot.y);
+  const group = cave.page.getByRole("dialog");
+  await expect(group).toBeVisible();
+  await expect(group.getByRole("button", { name: /Φρανκφούρτη 1/ })).toBeVisible();
+  await expect(group.getByRole("button", { name: /Άμστερνταμ/ })).toBeVisible();
+  await group.getByRole("button", { name: /Άμστερνταμ/ }).click();
+  await expect(cave.panel).toContainText("Άμστερνταμ");
+});
+
+test("the first new gesture stops a moving camera", async ({ cave }) => {
+  await cave.open({ scene: "OFF", motion: "off" });
+  await cave.mapReady();
+  await cave.pick("Στοκχόλμη");
+  const box = (await cave.page.getByTestId("map").boundingBox())!;
+  await cave.page.mouse.move(box.x + 200, box.y + 300);
+  await cave.page.mouse.down();
+  expect(await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.moving)).toBe(false);
+  await cave.page.mouse.up();
+});
+
+test("nothing is drawn while nothing changes", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE" });
+  await cave.mapReady();
+  const before = (await view(cave)).frames;
+  await cave.page.waitForTimeout(1500);
+  // New numbers and new proofs arrive, and still concern the map in no way.
+  await cave.advance(30_000);
+  await cave.page.waitForTimeout(300);
+  expect((await view(cave)).frames).toBe(before);
+});
+
+test("reduced motion jumps to the place without a flight", async ({ cave }) => {
+  await cave.open({ scene: "OFF", motion: "on" });
+  await cave.mapReady();
+  await cave.pick("Στοκχόλμη");
+  await expect.poll(async () => Math.round((await view(cave)).centre[1]!)).toBe(59);
+  expect(await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.moving)).toBe(false);
+});
+
+test("the system setting for reduced motion counts too", async ({ cave }) => {
+  await cave.page.emulateMedia({ reducedMotion: "reduce" });
+  await cave.open({ scene: "OFF", motion: null });
+  await cave.mapReady();
+  expect(await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.still)).toBe(true);
+});
+
+test("a lost graphics card shows the list at once and the flat map after it", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.mapReady();
+  const states = await cave.page.evaluate(async () => {
+    const map = document.querySelector<HTMLElement>('[data-testid="map"]')!;
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(map.dataset["status"]!));
+    watch.observe(map, { attributes: true, attributeFilter: ["data-status"] });
+    const canvas = [...map.querySelectorAll("canvas")].find((c) => c.getContext("webgl2"))!;
+    canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext();
+    await new Promise((done) => setTimeout(done, 1500));
+    return seen;
+  });
+  expect(states).toEqual(["lost", "flat"]);
+  // Everything but the globe goes on as before.
+  await expect(cave.search).toBeVisible();
+  await expect(cave.status).toContainText("External exit active");
+  await cave.pick("Στοκχόλμη");
+  await expect(cave.panel).toHaveAttribute("data-kind", "change");
+});
+
+test("the flat map has the same places and the same choices", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  await cave.page.getByRole("button", { name: /flat map/i }).click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  await cave.mapReady();
+  const spot = await at(cave, [139.69, 35.69]);
+  await cave.page.mouse.click(spot.x, spot.y);
+  await expect(cave.panel).toContainText("Tokyo");
+});
+
+test("the keyboard turns, zooms and centres the map", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  const before = await view(cave);
+  await cave.page.getByRole("button", { name: "Zoom in" }).press("Enter");
+  await expect.poll(async () => (await view(cave)).zoom).toBeGreaterThan(before.zoom);
+  await cave.page.getByRole("button", { name: /centre|center/i }).press("Enter");
+  await expect.poll(async () => (await view(cave)).zoom).toBeCloseTo(before.zoom, 2);
+});
+
+test("fifty openings of the map use one graphics context and leave nothing behind", async ({ cave }) => {
+  test.setTimeout(90_000);
+  await cave.page.addInitScript(() => {
+    const made: WebGL2RenderingContext[] = [];
+    (window as unknown as { made: typeof made }).made = made;
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof original>) {
+      const context = original.apply(this, args);
+      if (context instanceof WebGL2RenderingContext && !made.includes(context)) made.push(context);
+      return context;
+    } as typeof original;
+  });
+  await cave.open({ scene: "OFF" });
+  await cave.mapReady();
+  for (let i = 0; i < 50; i++) {
+    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(cave.page.getByTestId("map")).toHaveCount(0);
+    await cave.page.evaluate(() => (window.location.hash = "#/map"));
+    await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+  }
+  const contexts = (): Promise<{ made: number; alive: number; maps: number; canvases: number }> =>
+    cave.page.evaluate(() => {
+      const { made } = window as unknown as { made: WebGL2RenderingContext[] };
+      return { made: made.length, alive: made.filter((c) => !c.isContextLost()).length, maps: window.caveDemo!.maps.size, canvases: document.querySelectorAll("canvas").length };
+    });
+  expect(await contexts()).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+});
+
+test("the graphics memory goes back when the map stays closed", async ({ cave }) => {
+  await cave.page.clock.install();
+  await cave.open({ scene: "OFF" });
+  await cave.page.clock.runFor(3000);
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+  const canvas = await cave.page.evaluateHandle(() => [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].find((c) => c.getContext("webgl2"))!);
+  const lost = (): Promise<boolean> => canvas.evaluate((c) => c.getContext("webgl2")!.isContextLost());
+  await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+  await expect(cave.page.getByTestId("map")).toHaveCount(0);
+  await cave.page.clock.runFor(50_000);
+  expect(await lost()).toBe(false);
+  await cave.page.clock.runFor(15_000);
+  await expect.poll(lost).toBe(true);
+  await cave.page.evaluate(() => (window.location.hash = "#/map"));
+  await cave.page.clock.runFor(3000);
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+});

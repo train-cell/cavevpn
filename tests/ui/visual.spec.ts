@@ -1,0 +1,139 @@
+import { PAGES, STATES, expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+
+const LOOKS = [
+  { theme: "dark", lang: "el" },
+  { theme: "light", lang: "en" },
+  { theme: "dark", lang: "en" },
+  { theme: "light", lang: "el" },
+] as const;
+
+/** Graphics cards round differently, so the drawn Earth has pictures of its own, with more room. */
+const EARTH = { maxDiffPixels: undefined, maxDiffPixelRatio: 0.02 };
+
+const ready = async (cave: Cave, view: string): Promise<void> => {
+  if (!view) return cave.mapReady();
+  await expect(cave.page.locator("main .page > *").first()).toBeVisible();
+  await expect(cave.page.locator("main .cv-skeleton")).toHaveCount(0);
+};
+
+for (const { theme, lang } of LOOKS) {
+  const look = `${theme}-${lang}`;
+
+  test(`main window ${look}`, async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", theme, lang });
+    await ready(cave, "");
+    await cave.withoutGlobe();
+    await cave.picture(cave.page, `map-${look}`);
+  });
+
+  test(`states ${look}`, async ({ cave }) => {
+    // The head and the panel of every state. The map behind them has its own pictures.
+    for (const state of STATES) {
+      await cave.open({ scene: state, theme, lang });
+      await expect(cave.status).toBeVisible();
+      await cave.picture(cave.panel, `panel-${state.toLowerCase().replace("_", "-")}-${look}`);
+    }
+  });
+}
+
+for (const { theme, lang } of LOOKS.slice(0, 2)) {
+  const look = `${theme}-${lang}`;
+  for (const view of PAGES) {
+    test(`${view} ${look}`, async ({ cave }) => {
+      await cave.open({ scene: "EXIT_ACTIVE", theme, lang, gateway: "active", history: true, recovery: true }, view);
+      await ready(cave, view);
+      await cave.picture(cave.page, `${view}-${look}`);
+    });
+  }
+  for (const [name, width, height] of [["medium", 1100, 732], ["small", 880, 632]] as const) {
+    test(`main window ${name} ${look}`, async ({ cave }) => {
+      await cave.page.setViewportSize({ width, height });
+      await cave.open({ scene: "EXIT_ACTIVE", theme, lang });
+      await ready(cave, "");
+      await cave.withoutGlobe();
+      await cave.picture(cave.page, `map-${name}-${look}`);
+    });
+  }
+  test(`details, search and dialogs ${look}`, async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", theme, lang });
+    await ready(cave, "");
+    await cave.page.getByRole("button", { name: lang === "el" ? "Λεπτομέρειες" : "Details" }).click();
+    await cave.picture(cave.page.locator(".cv-drawer"), `details-${look}`);
+    await cave.open({ theme, lang });
+    await ready(cave, "");
+    await cave.find("Γερμ");
+    await expect(cave.page.locator(".places")).toContainText(lang === "el" ? "Γερμανία" : "Germany");
+    await cave.picture(cave.page.locator(".column"), `search-${look}`);
+    await cave.page.getByRole("button", { name: lang === "el" ? "Προσθήκη εξόδου" : "Add exit" }).first().click();
+    await cave.page.locator('input[value="server"]').check({ force: true });
+    await expect(cave.page.locator(".guide code").first()).toBeVisible();
+    await cave.picture(cave.page.locator("dialog"), `add-exit-${look}`);
+  });
+  test(`components ${look}`, async ({ cave }) => {
+    await cave.page.goto(`/gallery.html?theme=${theme}&lang=${lang}`);
+    await expect(cave.page.locator("h1")).toBeVisible();
+    await cave.page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await cave.picture(cave.page, `components-${look}`, { fullPage: true });
+  });
+  test(`first run ${look}`, async ({ cave }) => {
+    await cave.open({ onboarding: true, theme, lang });
+    await expect(cave.page.locator("h1")).toBeVisible();
+    await cave.picture(cave.page, `welcome-${look}`);
+  });
+}
+
+test("high contrast", async ({ cave }) => {
+  await cave.open({ scene: "DEGRADED", theme: "high-contrast", lang: "el" });
+  await ready(cave, "");
+  await cave.picture(cave.page.getByTestId("map"), "earth-high-contrast", EARTH);
+  await cave.withoutGlobe();
+  await cave.picture(cave.page, "map-high-contrast-el");
+});
+
+test("flat map", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
+  await ready(cave, "");
+  await cave.page.locator(".map__tools button").last().click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  await ready(cave, "");
+  await cave.picture(cave.page.getByTestId("map"), "earth-flat", EARTH);
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`globe ${theme}`, async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", theme, lang: "el" });
+    await ready(cave, "");
+    await cave.picture(cave.page.getByTestId("map"), `earth-${theme}`, EARTH);
+  });
+}
+
+/** A comparison that cannot fail proves nothing, so each kind of damage must be noticed. */
+test.describe("the comparison notices", () => {
+  test.beforeEach(() => {
+    // Recording must never write a damaged picture.
+    test.skip(["all", "changed"].includes(test.info().config.updateSnapshots));
+  });
+  const damage = {
+    "a changed word": () => {
+      document.querySelector(".panel__main")!.lastChild!.textContent = "Σύνδεση";
+    },
+    "a control that moved by four pixels": () => {
+      document.querySelector<HTMLElement>(".panel__main")!.style.transform = "translateX(4px)";
+    },
+    "a protected look that is not true": () => {
+      const fact = document.querySelector<HTMLElement>('[data-testid="fact-exit"]')!;
+      if (fact.dataset["tone"] === "ok") throw new Error("This fact is already green, so the test would prove nothing.");
+      // Only the small sign turns green. The word beside it stays as it was.
+      fact.querySelector("svg")!.style.color = getComputedStyle(document.documentElement).getPropertyValue("--cv-ok");
+    },
+  };
+  for (const [name, spoil] of Object.entries(damage)) {
+    test(name, async ({ cave }) => {
+      await cave.open({ scene: "BLOCKED", theme: "dark", lang: "el" });
+      await expect(cave.status).toBeVisible();
+      await cave.picture(cave.panel, "panel-blocked-dark-el");
+      await cave.page.evaluate(spoil);
+      await expect(cave.picture(cave.panel, "panel-blocked-dark-el", { timeout: 1500 })).rejects.toThrow(/pixels|ratio/);
+    });
+  }
+});

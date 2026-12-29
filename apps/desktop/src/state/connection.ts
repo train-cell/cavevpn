@@ -1,0 +1,79 @@
+import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
+import { isConfirmed, type AgentState } from "./agent";
+
+/** Why an exit cannot be used with a profile. Each one has a text. */
+export type Mismatch = "disabled" | "expired" | "not-allowed" | "needs-gateway" | "not-gateway" | "no-dns";
+
+export const usesTunnel = (profile: Pick<Profile, "routingMode"> | null | undefined): boolean => Boolean(profile && profile.routingMode !== "LOCAL_FILTER");
+
+/** Everything that stops this pair. The agent checks again before it connects. */
+export function mismatches(exit: Exit, profile: Profile, now: number): Mismatch[] {
+  const found: Mismatch[] = [];
+  if (!exit.enabled) found.push("disabled");
+  if (exit.validUntil && Date.parse(exit.validUntil) <= now) found.push("expired");
+  if (profile.allowedExitIds.length > 0 && !profile.allowedExitIds.includes(exit.exitId)) found.push("not-allowed");
+  if (profile.routingMode === "HOME_GATEWAY" && exit.kind !== "home-gateway") found.push("needs-gateway");
+  if ((profile.routingMode === "DIRECT" || profile.routingMode === "GATEWAY_EXIT") && exit.kind === "home-gateway") found.push("not-gateway");
+  if (profile.dnsPolicy === "tunnel" && !exit.providesDns) found.push("no-dns");
+  return found;
+}
+
+/**
+ * The exit that one press should use when the person has not chosen another:
+ * the one of the profile, then the one the agent recommends, then the only one.
+ * Without any of these the person chooses. Nothing is guessed.
+ */
+export function defaultExit(exits: readonly Exit[], profile: Profile | null, now: number): Exit | null {
+  if (!profile || !usesTunnel(profile)) return null;
+  const usable = exits.filter((exit) => mismatches(exit, profile, now).length === 0);
+  return usable.find((exit) => exit.exitId === profile.preferredExitId) ?? recommended(usable) ?? (usable.length === 1 ? usable[0]! : null);
+}
+
+/** Only the agent ranks exits, because only it has measured them. */
+export function recommended(exits: readonly Exit[]): Exit | null {
+  return exits.find((exit) => exit.rank === 1) ?? null;
+}
+
+export function defaultProfile(state: Pick<AgentState, "profiles" | "exits" | "snapshot">, remembered: string | null, now: number): Profile | null {
+  const profiles = state.profiles.data ?? [];
+  const byId = (id: string | null | undefined): Profile | undefined => profiles.find((p) => p.profileId === id);
+  const running = byId(state.snapshot?.requestedProfileId) ?? byId(state.snapshot?.activeProfileId);
+  if (running) return running;
+  const last = byId(remembered);
+  if (last) return last;
+  const exits = state.exits.data ?? [];
+  // Without any exit the panel still speaks about one, and offers the filters apart from it.
+  return profiles.find((p) => usesTunnel(p) && defaultExit(exits, p, now)) ?? profiles.find(usesTunnel) ?? profiles[0] ?? null;
+}
+
+const CONNECTION_TYPES: readonly Operation["type"][] = ["connect", "disconnect", "switch", "pause", "resume", "recovery-restore"];
+
+/** The change that is running now, with its newest stage. */
+export function runningOperation(state: Pick<AgentState, "link" | "snapshot" | "operations">): Operation | null {
+  if (!isConfirmed(state)) return null;
+  const own = state.snapshot.operation;
+  const newest = own ? (state.operations[own.operationId] ?? own) : null;
+  return newest && newest.result === "pending" && CONNECTION_TYPES.includes(newest.type) ? newest : null;
+}
+
+export const ACTIVE_STATES: readonly Snapshot["state"][] = ["HOME_ACTIVE", "EXIT_ACTIVE", "DEGRADED"];
+/**
+ * An own server that has never answered. The usual reason is that nobody
+ * confirmed its setup in time, so the server went back to its earlier state.
+ */
+export const neverAnswered = (exit: Exit): boolean => exit.kind === "own-server" && exit.rttMs === null && !["verified", "observed"].includes(exit.exitIpStatus);
+
+/** The exit that carries traffic now. Never while paused, blocked or unconfirmed. */
+export const carryingExit = (state: Pick<AgentState, "link" | "snapshot">): string | null => (isConfirmed(state) && ACTIVE_STATES.includes(state.snapshot.state) ? state.snapshot.activeExitId : null);
+export const MOVING_STATES: readonly Snapshot["state"][] = ["CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING"];
+
+/** Local proof that has run out and that the agent has not renewed. */
+export function expiredEvidence(snapshot: Snapshot, now: number): Snapshot["evidence"] {
+  return snapshot.evidence.filter((e) => e.status === "pass" && e.check !== "exitIp" && e.expiresAt !== null && Date.parse(e.expiresAt) < now);
+}
+
+/** Time of the oldest local proof that still holds. That is how fresh the whole state is. */
+export function lastProof(snapshot: Snapshot): string | null {
+  const times = snapshot.evidence.filter((e) => e.status === "pass" && e.checkedAt !== null).map((e) => e.checkedAt!);
+  return times.length ? times.reduce((a, b) => (Date.parse(a) < Date.parse(b) ? a : b)) : null;
+}

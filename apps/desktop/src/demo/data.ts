@@ -1,0 +1,212 @@
+import type { Capabilities, Exit, FilterCategory, Preferences, Profile, ResponseOf, ServiceStatus, Snapshot, UpdateStatus } from "@cavevpn/contracts";
+import { DEMO_START } from "./clock";
+
+/** Invented data. Names, places and numbers belong to nobody. */
+export const at = (seconds: number): string => new Date(DEMO_START + seconds * 1000).toISOString().replace(".000Z", "Z");
+
+const exit = (id: string, label: string, locationId: string | null, more: Partial<Exit> = {}): Exit => ({
+  exitId: id,
+  label,
+  kind: "own-server",
+  locationId,
+  locationKind: locationId ? "declared" : "unknown",
+  transport: "wireguard",
+  families: ["ipv4", "ipv6"],
+  providesDns: true,
+  enabled: true,
+  favorite: false,
+  health: "up",
+  lastCheckedAt: at(-240),
+  rttMs: 40,
+  exitIpStatus: "verified",
+  costNote: null,
+  validUntil: null,
+  usedByProfileIds: [],
+  rank: null,
+  rankReason: null,
+  ...more,
+});
+
+export const demoExits = (): Exit[] => [
+  exit("exit-fra", "Φρανκφούρτη 1", "city-de-frankfurt", { rttMs: 41, favorite: true, rank: 1, rankReason: "MEASURED", usedByProfileIds: ["prof-exit", "prof-combined"], costNote: "5 € / μήνα" }),
+  exit("exit-ams", "Άμστερνταμ", "city-nl-amsterdam", { rttMs: 46, rank: 2, favorite: true }),
+  exit("exit-sto", "Στοκχόλμη", "city-se-stockholm", { rttMs: 63, rank: 3, families: ["ipv4"] }),
+  exit("exit-nyc", "New York", "city-us-new-york", { kind: "wireguard-profile", rttMs: 118, exitIpStatus: "observed" }),
+  exit("exit-nyc-2", "New York 2", "city-us-new-york", { kind: "wireguard-profile", rttMs: 121, exitIpStatus: "not-configured", providesDns: false }),
+  exit("exit-tyo", "Tokyo", "city-jp-tokyo", { kind: "wireguard-profile", rttMs: null, lastCheckedAt: null, health: "unknown", exitIpStatus: "not-configured" }),
+  exit("exit-syd", "Sydney", "city-au-sydney", { kind: "wireguard-profile", enabled: false, health: "down", rttMs: null }),
+  exit("exit-new", "Reykjavík", "city-is-reykjavik", { rttMs: null, health: "down", exitIpStatus: "not-configured" }),
+  exit("exit-home", "Πύλη σπιτιού", null, { kind: "home-gateway", rttMs: 12, exitIpStatus: "not-configured" }),
+];
+
+/** A large catalogue, always the same for the same number. */
+export function manyExits(count: number, places: readonly { id: string }[]): Exit[] {
+  let seed = 7;
+  const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  return Array.from({ length: count }, (_, i) => {
+    const place = places[Math.floor(random() * places.length)]!;
+    const measured = random() > 0.3;
+    return exit(`exit-${String(i).padStart(4, "0")}`, `Server ${String(i + 1).padStart(4, "0")}`, random() > 0.05 ? place.id : null, {
+      kind: random() > 0.5 ? "own-server" : "wireguard-profile",
+      rttMs: measured ? Math.round(8 + random() * 240) : null,
+      health: measured ? "up" : "unknown",
+      enabled: random() > 0.04,
+      favorite: random() > 0.985,
+      providesDns: random() > 0.2,
+      families: random() > 0.4 ? ["ipv4", "ipv6"] : ["ipv4"],
+      rank: i === 0 ? 1 : null,
+      rankReason: i === 0 ? "MEASURED" : null,
+    });
+  });
+}
+
+const profile = (profileId: string, displayName: string, more: Partial<Profile>): Profile => ({
+  profileId,
+  displayName,
+  routingMode: "DIRECT",
+  dnsPolicy: "tunnel",
+  failureMode: "strict",
+  preferredExitId: null,
+  allowedExitIds: [],
+  lanAccess: false,
+  preset: "none",
+  revision: 4,
+  autoConnect: { onLogin: false, onUntrustedWifi: false, trustedNetworkIds: [], onlyOnAcPower: false },
+  blockWithoutExitIp: false,
+  gatewayId: null,
+  managed: false,
+  ...more,
+});
+
+export const demoProfiles = (): Profile[] => [
+  profile("prof-exit", "Εξωτερική έξοδος", { preferredExitId: "exit-fra", failureMode: "manual" }),
+  profile("prof-combined", "Συνδυασμένη προστασία", { preferredExitId: "exit-fra", preset: "combined", blockWithoutExitIp: true, dnsPolicy: "local-filter" }),
+  profile("prof-movie", "Ταινία", { preferredExitId: "exit-ams", preset: "movie" }),
+  profile("prof-home", "Σπίτι", { routingMode: "HOME_GATEWAY", preferredExitId: "exit-home", gatewayId: "gw-1", failureMode: "manual" }),
+  profile("prof-local", "Τοπικά φίλτρα", { routingMode: "LOCAL_FILTER", dnsPolicy: "local-filter", failureMode: "manual" }),
+];
+
+export const demoPreferences = (): Preferences => ({
+  language: "el",
+  theme: "dark",
+  reducedMotion: "system",
+  launchAtLogin: false,
+  closeToTray: true,
+  historyEnabled: false,
+  updateChecks: false,
+  auditLog: true,
+  homeLocationId: "city-gr-athens",
+  resolverId: "quad9",
+  exitIpVerifierUrl: null,
+  onboardingDone: true,
+  notifications: true,
+});
+
+export const demoService = (): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: "running", secretStore: "ready", storage: "ok" });
+
+export const demoRules = (): ResponseOf<"service.status">["rules"] => [
+  { ruleId: "base-1", source: "this-device", destination: "Internet", service: "all", action: "block", expiresAt: null, reason: "KILL_SWITCH", builtin: true },
+  { ruleId: "base-2", source: "this-device", destination: "DNS", service: "all", action: "block", expiresAt: null, reason: "DNS_GUARD", builtin: true },
+  { ruleId: "rule-1", source: "this-device", destination: "192.168.1.40", service: "printer", action: "allow", expiresAt: at(3 * 3600), reason: "Εκτυπωτής γραφείου", builtin: false },
+];
+
+export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
+export const demoUpdates = (mode: UpdateMode): UpdateStatus[] =>
+  (["app", "service", "atlas", "filters"] as const).map((channel) => {
+    const base: UpdateStatus = { channel, currentVersion: channel === "atlas" ? "5.1.2" : "0.1.0", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: "CONSENT_REQUIRED", sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" };
+    if (mode === "nokey") return { ...base, reasonCode: "SIGNING_KEY_MISSING" };
+    if (mode === "system") return { ...base, reasonCode: "NOT_MANAGED_HERE" };
+    if (mode === "ready" && channel === "service") return { ...base, state: "ready", availableVersion: "0.2.0", signatureOk: true, reasonCode: null, lastCheckedAt: at(-60) };
+    return mode === "off" ? base : { ...base, state: "idle", reasonCode: null };
+  });
+
+const category = (name: FilterCategory["category"], more: Partial<FilterCategory>): FilterCategory => ({
+  category: name,
+  enabled: true,
+  listState: "bundled",
+  source: "Cave VPN baseline",
+  license: "CC0-1.0",
+  version: "2026.12.28",
+  hash: null,
+  ruleCount: 120,
+  lastGoodFetch: at(-86_400),
+  reasonCode: null,
+  availableSources: [{ sourceId: `${name}-main`, name: "StevenBlack hosts", license: "MIT", url: "https://github.com/StevenBlack/hosts", approxRules: 130_000 }],
+  ...more,
+});
+
+export const demoFilters = (): ResponseOf<"filters.list"> => ({
+  categories: [category("ads", { ruleCount: 128 }), category("trackers", { ruleCount: 96 }), category("phishing", { enabled: false, listState: "needs-download", version: null, ruleCount: null, lastGoodFetch: null, source: null, license: null }), category("malware", { enabled: false, listState: "failed", reasonCode: "TIMEOUT", version: null, ruleCount: null, lastGoodFetch: null, source: null, license: null })],
+  resolverId: "quad9",
+  answeredBy: "local",
+  providers: [
+    { resolverId: "quad9", name: "Quad9", policyUrl: "https://quad9.net/privacy", sees: ["ip", "queries", "time"] },
+    { resolverId: "mullvad", name: "Mullvad DNS", policyUrl: "https://mullvad.net/privacy", sees: ["ip", "queries", "time"] },
+  ],
+});
+
+const ability = (name: string, supported: boolean, configured: boolean, verified: boolean, reasonCode: string | null = null): Capabilities["items"][number] => ({ name, supported, configured, verified, lastCheckedAt: verified ? at(-60) : null, reasonCode, requirements: [] });
+export const demoCapabilities = (): Capabilities => ({
+  schemaVersion: 1,
+  platform: "lab",
+  items: [ability("wireguard", true, true, true), ability("strict-killswitch", true, true, true), ability("local-filter", true, true, true), ability("ipv6-egress", true, true, false, "VERIFIER_UNREACHABLE"), ability("secret-store", true, true, true), ability("untrusted-wifi", false, false, false, "NOT_IMPLEMENTED")],
+});
+
+const none: Snapshot["checks"] = { tunnel: "unknown", dns: "unknown", egressV4: "unknown", egressV6: "unknown", block: "unknown" };
+const good: Snapshot["checks"] = { tunnel: "pass", dns: "pass", egressV4: "pass", egressV6: "pass", block: "pass" };
+
+function proof(checks: Snapshot["checks"], from = -8, life = 90): Snapshot["evidence"] {
+  const names = ["tunnel", "dns", "egressV4", "egressV6", "block"] as const;
+  const list: Snapshot["evidence"] = names.map((check) => ({ check, status: checks[check], checkedAt: checks[check] === "pass" || checks[check] === "fail" ? at(from) : null, expiresAt: checks[check] === "pass" ? at(from + life) : null, reasonCode: null }));
+  if (checks.tunnel === "pass") list.push({ check: "route", status: "pass", checkedAt: at(from), expiresAt: at(from + life), reasonCode: null });
+  return list;
+}
+
+export const demoSnapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
+  schemaVersion: 1,
+  streamId: "demo-1",
+  sequence: 1,
+  revision: 19,
+  generation: 1,
+  state: "OFF",
+  desired: "OFF",
+  activeProfileId: null,
+  requestedProfileId: null,
+  activeExitId: null,
+  requestedExitId: null,
+  checks: none,
+  evidence: [],
+  exitIp: { status: "not-configured", checkedAt: null },
+  filtersActive: [],
+  operation: null,
+  reasonCode: null,
+  pausedUntil: null,
+  pendingConfirmation: null,
+  ...more,
+});
+
+const both: Snapshot["filtersActive"] = ["ads", "trackers"];
+const running = { activeProfileId: "prof-exit", requestedProfileId: "prof-exit", activeExitId: "exit-fra", requestedExitId: "exit-fra", desired: "DIRECT", filtersActive: both } as const;
+const connecting = (stage: "TUNNELING" | "VERIFYING", reasonCode: string | null = null): Snapshot["operation"] => ({ operationId: "op-demo-1", type: "connect", stage, generation: 1, startedAt: at(-4), result: "pending", reasonCode });
+
+/** Every state that the window must be able to show, ready to load by name. */
+export const SCENES = {
+  OFF: () => demoSnapshot(),
+  LOCAL_FILTERS: () => demoSnapshot({ state: "LOCAL_FILTERS", desired: "LOCAL_FILTERS", activeProfileId: "prof-local", requestedProfileId: "prof-local", filtersActive: both, checks: { ...none, dns: "pass" }, evidence: proof({ ...none, dns: "pass" }) }),
+  PAUSED: () => demoSnapshot({ ...running, state: "PAUSED", pausedUntil: at(5 * 60 - 48), filtersActive: [] }),
+  RECOVERING: () => demoSnapshot({ state: "RECOVERING", reasonCode: null, checks: { ...none, block: "pass" }, evidence: proof({ ...none, block: "pass" }) }),
+  DISCONNECTING: () => demoSnapshot({ ...running, state: "DISCONNECTING", desired: "OFF", operation: { operationId: "op-demo-2", type: "disconnect", stage: "DISCONNECTING", generation: 1, startedAt: at(-1), result: "pending" } }),
+  CONNECTING: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", checks: { ...none, block: "pass", tunnel: "pending" }, evidence: proof({ ...none, block: "pass" }), operation: connecting("TUNNELING") }),
+  CHECKING: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CHECKING", checks: { ...good, dns: "pending", egressV4: "pending", egressV6: "pending" }, evidence: proof({ ...none, tunnel: "pass", block: "pass" }), operation: connecting("VERIFYING") }),
+  HOME_ACTIVE: () => demoSnapshot({ ...running, activeProfileId: "prof-home", requestedProfileId: "prof-home", state: "HOME_ACTIVE", desired: "HOME_GATEWAY", activeExitId: "exit-home", requestedExitId: "exit-home", checks: good, evidence: proof(good) }),
+  EXIT_ACTIVE: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good), exitIp: { status: "verified", checkedAt: at(-8) } }),
+  DEGRADED: () => demoSnapshot({ ...running, state: "DEGRADED", checks: good, evidence: proof(good), exitIp: { status: "stale", checkedAt: at(-900) }, reasonCode: "VERIFIER_UNREACHABLE" }),
+  BLOCKED: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), reasonCode: "NO_SAFE_EXIT" }),
+  ERROR: () => demoSnapshot({ ...running, state: "ERROR", activeExitId: null, checks: { ...none, dns: "fail", block: "unknown" }, evidence: proof({ ...none, dns: "fail" }), reasonCode: "DNS_UNAVAILABLE" }),
+  permission: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", operation: { ...connecting("TUNNELING", "PERMISSION_PENDING")!, stage: "PREFLIGHT" } }),
+  silent: () => demoSnapshot({ requestedExitId: "exit-new", operation: { operationId: "op-demo-4", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "NO_HANDSHAKE" } }),
+  denied: () => demoSnapshot({ operation: { operationId: "op-demo-3", type: "connect", stage: "failed", generation: 1, startedAt: at(-20), finishedAt: at(-2), result: "error", reasonCode: "PERMISSION_DENIED" } }),
+  pending: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good), exitIp: { status: "verified", checkedAt: at(-8) }, pendingConfirmation: { changeId: "chg-demo", expiresAt: at(45), remainingSeconds: 45 } }),
+  "last-known": () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", streamId: "last-known", sequence: 0, checks: none, evidence: [], exitIp: { status: "verified", checkedAt: at(-600) } }),
+} as const satisfies Record<string, () => Snapshot>;
+export type SceneName = keyof typeof SCENES;
