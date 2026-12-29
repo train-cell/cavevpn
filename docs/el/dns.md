@@ -58,4 +58,4 @@ docker run --network mynet ...
 
 Το `sudo cavevpn doctor` δείχνει ποιο Unbound χρησιμοποιείται, την έκδοσή του και αν λειτουργεί. Στα Windows τρέξε `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` σε τερματικό με δικαιώματα διαχειριστή.
 
-Πώς είναι φτιαγμένο, με μετρήσεις: [ADR-0005](../adr/0005-desktop-resolver.md). Από πού έρχονται οι λίστες και οι άδειές τους: [ADR-0006](../adr/0006-filter-lists.md).
+Πώς είναι φτιαγμένο, με μετρήσεις: [ADR-0005](adr/0005-desktop-resolver.md). Από πού έρχονται οι λίστες και οι άδειές τους: [ADR-0006](adr/0006-filter-lists.md).
