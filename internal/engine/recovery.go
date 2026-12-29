@@ -83,6 +83,11 @@ func (e *Engine) recover() {
 			lost = ReasonDatabase
 		}
 		e.stay(t, false, lost, secure)
+		if want.ExitID == "" {
+			// It was to connect by itself and something was missing. Say what.
+			c.rule = want.ProfileID
+			e.retryRule()
+		}
 	case !known:
 		e.release(&failure{reason: lost})
 	case crashes >= crashLimit && want.Strict:
@@ -151,8 +156,8 @@ func (e *Engine) secure(t target, gone bool) {
 	ls, f := e.links(lctx, t)
 	cancel()
 	switch {
-	case f == nil && e.barred(ls[0]) != nil:
-		bare()
+	case f == nil && (e.barred(ls[0]) != nil || gone && t.strict() && !ls[0].canHold):
+		bare() // also where no other guard would keep applications out of a tunnel
 	case f == nil:
 		// The guard an attempt begins with. If the tunnel still runs, a strict
 		// profile waits here until it has been checked again.
@@ -322,7 +327,7 @@ func (e *Engine) restore(op string, ids []string, override bool) func() {
 			e.settled("error", f.exact())
 			return
 		}
-		c.last, c.guard, c.shut, c.theirs = nil, nil, false, false
+		c.last, c.guard, c.shut, c.theirs, c.rule = nil, nil, false, false, ""
 		e.stopResolver()
 		e.update(func(m *model) { m.frozen = false })
 		e.idle(nil)

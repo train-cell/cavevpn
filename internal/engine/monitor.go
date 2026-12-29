@@ -332,6 +332,9 @@ func (e *Engine) askSoon(a addresses) {
 // keeps the proof fresh that traffic is stopped, and sees to it that it is.
 func (e *Engine) peek() {
 	c := &e.co
+	if e.retryRule(); c.cur != nil || c.retryAt != 0 {
+		return // it could begin this time
+	}
 	l := c.last
 	if l == nil || c.guard == nil {
 		c.nextCheck = e.mono() + quietGap
