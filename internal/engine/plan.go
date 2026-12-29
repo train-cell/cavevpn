@@ -121,7 +121,7 @@ var dnsReasons = []struct {
 }{
 	{resolver.ErrPortInUse, "DNS_PORT_IN_USE"}, {resolver.ErrMissing, "DNS_PROGRAM_MISSING"}, {resolver.ErrFilter, "FILTER_NOT_WORKING"},
 	{resolver.ErrUntrusted, "DNS_PROVIDER_UNTRUSTED"}, {resolver.ErrValidation, "DNSSEC_FAILED"}, {resolver.ErrUnreachable, "DNS_PROVIDER_UNREACHABLE"},
-	{resolver.ErrNotRunning, "DNS_NOT_RUNNING"},
+	{resolver.ErrNotRunning, "DNS_NOT_RUNNING"}, {resolver.ErrNoAnswer, "DNS_NO_ANSWER"},
 }
 
 func dnsDetail(err error) string {

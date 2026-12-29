@@ -20,6 +20,7 @@ import (
 	"time"
 
 	lists "github.com/train-cell/cavevpn/data/filters"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns/relay"
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/engine/daemon"
@@ -144,6 +145,8 @@ func refuse(code string) int {
 }
 
 func serve() int {
+	defer crash.Report()
+	crash.Signals()
 	c := thisComputer()
 	if undoUpdate(c.agentDir()) {
 		return 1 // the service manager starts the version before

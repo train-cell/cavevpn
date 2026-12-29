@@ -105,6 +105,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - After "Disconnect" and after "Cancel" the window and the tray offer the exit that was used last again. With several exits and a profile that prefers none, the app asked for the exit before every connection. The app remembers it only while it runs, and drops it when the exit is gone or the profile does not allow it.
 - The help on casting advised opening the whole local network first. It now names the rule for one TV, and says that a TV usually fetches the video itself, outside the VPN of this computer. The movie help says what you can do when a service refuses VPN connections.
 - Gateway panel: when the gateway is updated while the panel is open and speaks a version that the panel does not know, the panel stops and says so. A change that was on its way then is no longer sent a second time by itself.
+- Local filters: when a fast line suddenly gets slow, names keep working. They could stop for 10 seconds and more. A DNS provider that is only slow is no longer accused of false signatures.
+- With local filters the measurements showed a latency of a few milliseconds on any line. That was the time this computer needed. Now there is no number where none was measured.
+- When the background service breaks, its log names the place and no longer the values it worked with. The first bytes of a key could be among them.
 - When an exit never answers, the app says so. It used to say that the connection was lost and comes back by itself, although there had never been one.
 - Deleting a profile, an exit or a rule also removes its name and addresses from the record of earlier changes and from every copy of the database. The same happens when an exception ends by itself.
 - The first seconds of traffic after connecting are counted when no window is open.

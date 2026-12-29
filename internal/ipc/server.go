@@ -15,6 +15,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 )
 
 const (
@@ -359,6 +360,7 @@ func (c *Conn) read() {
 				c.srv.wg.Add(1)
 				go func() {
 					defer c.srv.wg.Done()
+					defer crash.Report()
 					c.serve(line)
 					clear(line) // an import carries a private key
 					<-inFlight

@@ -9,6 +9,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/backoff"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
@@ -197,7 +198,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	if l.local() {
 		rc, cancel := context.WithCancel(ctx)
 		finished := make(chan struct{})
-		go func() { defer close(finished); ready <- e.startResolver(rc, l) }()
+		go func() { defer close(finished); defer crash.Report(); ready <- e.startResolver(rc, l) }()
 		defer func() { cancel(); <-finished }()
 	} else {
 		ready <- nil
