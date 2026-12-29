@@ -3,6 +3,7 @@ package enginetest
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -297,5 +298,41 @@ func TestItGoesOnByItself(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// An exit that is given by name cannot be looked up while everything is closed.
+// The address that worked last is used. Without one it stays closed, and the
+// person gets out by disconnecting and connecting again.
+func TestExitByNameThatConnectsByItself(t *testing.T) {
+	for name, before := range map[string]bool{"connected before": true, "never connected": false} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				w.lookup["exit.example"] = []netip.Addr{addr("203.0.113.1")}
+				w.start()
+				a := w.app(ann)
+				a.watch(true)
+				a.addExitWith("Athens", wg("exit.example:51820", ""))
+				a.addProfile("p1", set{"failureMode": "strict", "autoConnect": alone(true, false)})
+				if before {
+					a.wantOp(a.connect("p1"), "ok", "")
+					a.op(a.ask("connection.disconnect", set{}))
+				}
+				w.reboot()
+				a = w.app(ann)
+				a.watch(true)
+				if before {
+					a.within(time.Minute, "EXIT_ACTIVE")
+					return
+				}
+				time.Sleep(10 * time.Minute)
+				if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" {
+					t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+				}
+				a.op(a.ask("connection.disconnect", set{}))
+				a.wantOp(a.connect("p1"), "ok", "")
+				a.until("EXIT_ACTIVE")
+			})
+		})
 	}
 }
