@@ -14,7 +14,12 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
    python3 tools/task.py doctor
    python3 tools/task.py bootstrap
    ```
-2. Make changes inside the appropriate workspace module (`crates/`, `internal/`, `cmd/`, `packages/`, `apps/`, `deploy/`, `docs/`).
+2. Make changes inside the appropriate workspace module (`crates/`, `internal/`, `cmd/`, `packages/`, `apps/`, `deploy/`, `docs/`). To see them in the app:
+   ```bash
+   python3 tools/task.py demo   # made-up data, needs no Docker
+   python3 tools/task.py dev    # the real service in a lab, pages reload by themselves
+   ```
+   With `dev` the window shows a computer in a container. Your own computer is neither changed nor protected.
 3. **Never touch host networking during tests**: run all real WireGuard/`nftables`/Unbound tests inside the disposable isolated Docker/OrbStack lab:
    ```bash
    python3 tools/task.py lab-up && python3 tools/task.py lab-test && python3 tools/task.py lab-down
