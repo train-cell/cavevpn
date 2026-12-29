@@ -368,6 +368,18 @@ func routeArgs(verb string, p netip.Prefix) []string {
 	return []string{"-n", verb, fam, p.String(), "-interface", tunnelLink}
 }
 
+// ownRoutes reads "netstat -rn" and finds the ways into the tunnel.
+func ownRoutes(out string) (list []netip.Prefix) {
+	for l := range strings.SplitSeq(out, "\n") {
+		if f := strings.Fields(l); len(f) >= 4 && f[3] == tunnelLink {
+			if p, ok := parseDestination(f[0]); ok {
+				list = append(list, p)
+			}
+		}
+	}
+	return list
+}
+
 // otherRoute is one that leads neither into the tunnel nor to this computer.
 type otherRoute struct {
 	to    netip.Prefix

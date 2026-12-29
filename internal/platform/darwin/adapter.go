@@ -729,9 +729,9 @@ func (a *Adapter) activate(ctx context.Context, p platform.Plan, rec platform.Re
 		// The exit code says little: "add" also fails when the route is already
 		// ours. What counts is where the packets would go.
 		_, _ = a.sys.run(ctx, "", routeCmd, routeArgs("add", r)...)
-		if a.linkFor(ctx, sample(r)) != tunnelLink {
-			return errForeignRoute // another VPN uses the same route
-		}
+	}
+	if out, _ := a.sys.run(ctx, "", netstat, "-rn"); !a.leadIntoTunnel(ctx, routes, out) {
+		return errForeignRoute // another VPN uses one of them
 	}
 	// Last, so that the first answer of the exit finds everything in place.
 	if err := w.configure(t, up.index); err != nil {

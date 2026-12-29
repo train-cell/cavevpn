@@ -157,6 +157,9 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		for r, l := range m.other {
 			out += r + " " + l + " USc " + l + "\n"
 		}
+		for r := range m.routes {
+			out += r + " " + tunnelLink + " USc " + tunnelLink + "\n"
+		}
 		return out, nil
 	case strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
 		strings.HasPrefix(cmd, "ipconfig"):
@@ -629,6 +632,31 @@ func TestAnchorBeforeAnythingIsClosed(t *testing.T) {
 		if m.anchor == "" || slices.Contains(m.log, load) {
 			t.Errorf("the guard of the last run was replaced: %v", m.log)
 		}
+	}
+}
+
+// Every program that a check starts wakes the computer, and there is a check every
+// minute for as long as the tunnel is up.
+func TestACheckStartsFewPrograms(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), journal{})
+	from := len(m.log)
+	if v, err := a.Verify(context.Background(), testPlan()); err != nil || v.Route.Status != "pass" {
+		t.Fatalf("%+v %v", v.Route, err)
+	}
+	if n := len(m.log) - from; n > 16 {
+		t.Errorf("%d programs: %v", n, m.log[from:])
+	}
+	// One route in the middle is gone. The kernel is asked, and that is a fault.
+	delete(m.routes, "8.0.0.0/5")
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonRouteMissing {
+		t.Errorf("a route is missing: %+v", v.Route)
+	}
+	// So is one that leads somewhere else.
+	m.other["8.0.0.0/5"] = "utun3"
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonRouteMissing {
+		t.Errorf("a route belongs to another VPN: %+v", v.Route)
 	}
 }
 

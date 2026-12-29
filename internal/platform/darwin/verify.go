@@ -127,17 +127,37 @@ func waitHandshake(ctx context.Context, w wire) platform.Finding {
 }
 
 func (a *Adapter) checkRoute(ctx context.Context, p platform.Plan) platform.Finding {
-	for _, r := range tunnelRoutes(p) {
-		if a.linkFor(ctx, sample(r)) != tunnelLink {
-			return finding("fail", reasonRouteMissing)
-		}
+	table, err := a.sys.run(ctx, "", netstat, "-rn")
+	if !a.leadIntoTunnel(ctx, tunnelRoutes(p), table) {
+		return finding("fail", reasonRouteMissing)
 	}
 	// macOS has no second routing table. Traffic to these places does not leave
 	// in the open, because the guard blocks it, but it does not work either.
-	if out, err := a.sys.run(ctx, "", netstat, "-rn"); err == nil && len(bypassRoutes(out, p.Tunnel.Endpoint.Addr())) > 0 {
+	if err == nil && len(bypassRoutes(table, p.Tunnel.Endpoint.Addr())) > 0 {
 		return finding("unknown", reasonBypassRoute)
 	}
 	return finding("pass", "")
+}
+
+// leadIntoTunnel reports whether all these routes are there and are ours. The kernel
+// is asked about one of each family, about every single address, and about whatever
+// is not in the table. Asking about all of them would start a program for each, and
+// that every minute.
+func (a *Adapter) leadIntoTunnel(ctx context.Context, routes []netip.Prefix, table string) bool {
+	ours, asked := ownRoutes(table), map[bool]bool{}
+	for _, r := range routes {
+		v6 := r.Addr().Is6()
+		if !r.IsSingleIP() {
+			if asked[v6] && slices.Contains(ours, r) {
+				continue
+			}
+			asked[v6] = true
+		}
+		if a.linkFor(ctx, sample(r)) != tunnelLink {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, answered bool) platform.Finding {

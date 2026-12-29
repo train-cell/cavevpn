@@ -153,6 +153,16 @@ func TestRoutesAndLinks(t *testing.T) {
 	if got := bypassRoutes(table, addr("203.0.113.7")); !slices.Equal(got, want) {
 		t.Errorf("%v", got)
 	}
+	// As macOS 26 writes them.
+	const written = "1 utun4300 USc utun4300\n2/7 utun4300 USc utun4300\n16/4 utun4300 USc utun4300\n128.0/1 utun4300 USc utun4300\n10.77.201.1/32 utun4300 USc utun4300\n" +
+		"100::/8 utun4300 USc utun4300\n64:ff9b::/32 utun4300 USc utun4300\n8000::/1 utun4300 USc utun4300\n192.168.1 link#15 UCS en0\n"
+	want = nil
+	for _, p := range []string{"1.0.0.0/8", "2.0.0.0/7", "16.0.0.0/4", "128.0.0.0/1", "10.77.201.1/32", "100::/8", "64:ff9b::/32", "8000::/1"} {
+		want = append(want, netip.MustParsePrefix(p))
+	}
+	if got := ownRoutes(written); !slices.Equal(got, want) {
+		t.Errorf("%v", got)
+	}
 	for line, want := range map[string]bool{"0/1 utun3 UScg utun3": true, "128.0/1 10.8.0.1 UGSc utun3": true, "0/1 utun4300 USc utun4300": false,
 		"default 192.168.1.1 UGScg en0": false, "10.8/16 utun3 USc utun3": false, "8000::/1 utun3 USc utun3": false} {
 		if halfTaken(line+"\n", tunnelRoutes(testPlan())[:9]) != want {
