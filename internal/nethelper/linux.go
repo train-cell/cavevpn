@@ -499,7 +499,7 @@ type flows struct {
 }
 
 func (f flows) MatchConntrackFlow(c *netlink.ConntrackFlow) bool {
-	if to, ok := netip.AddrFromSlice(c.Forward.DstIP); ok && c.Forward.Protocol == unix.IPPROTO_TCP && c.Forward.DstPort == netstate.SelfPort && slices.Contains(f.keep, to.Unmap()) {
+	if to, ok := netip.AddrFromSlice(c.Forward.DstIP); ok && (c.Forward.Protocol == unix.IPPROTO_TCP || c.Forward.Protocol == unix.IPPROTO_UDP) && c.Forward.DstPort == netstate.SelfPort && slices.Contains(f.keep, to.Unmap()) {
 		return false
 	}
 	for _, ip := range []net.IP{c.Forward.SrcIP, c.Forward.DstIP, c.Reverse.SrcIP, c.Reverse.DstIP} {

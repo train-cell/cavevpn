@@ -1,3 +1,5 @@
+//go:build linux
+
 // Command gatewayd is the unprivileged daemon of a home gateway. It keeps the
 // database and serves the management interface on this machine only. Every
 // change of the network is made by net-helper, which checks it again.
@@ -99,11 +101,17 @@ func open(ctx context.Context, host netstate.Host) (l gatewaydaemon.Listeners, e
 		return l, err
 	}
 	for _, a := range []string{host.Gateway4().String(), host.Gateway6().String()} {
-		x, err := gatewaydaemon.ListenInside(ctx, net.JoinHostPort(a, strconv.Itoa(netstate.SelfPort)))
+		at := net.JoinHostPort(a, strconv.Itoa(netstate.SelfPort))
+		x, err := gatewaydaemon.ListenInside(ctx, at)
 		if err != nil {
 			return l, err
 		}
 		l.Self = append(l.Self, x)
+		c, err := gatewaydaemon.ListenDatagrams(ctx, at)
+		if err != nil {
+			return l, err
+		}
+		l.Inside = append(l.Inside, c)
 	}
 	return l, nil
 }

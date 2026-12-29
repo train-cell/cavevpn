@@ -285,8 +285,8 @@ func (v View) input(w *writer, used []Profile, outer []string) {
 	}
 	w.chain("from_device", "", func() {
 		if h.Role == RoleGateway {
-			w.line(2, "ip daddr %s tcp dport %d accept", h.Gateway4(), SelfPort)
-			w.line(2, "ip6 daddr %s tcp dport %d accept", h.Gateway6(), SelfPort)
+			w.line(2, "ip daddr %s meta l4proto { tcp, udp } th dport %d accept", h.Gateway4(), SelfPort)
+			w.line(2, "ip6 daddr %s meta l4proto { tcp, udp } th dport %d accept", h.Gateway6(), SelfPort)
 		}
 		w.line(2, "meta mark 0x0 counter name drop_other drop")
 		w.line(2, "jump gate")
