@@ -108,6 +108,11 @@ def lines(text):
     return [x.strip() for x in text.splitlines() if x.strip()]
 
 
+def heard(file, side):
+    """When a program with Apple's library got its answers from "inside" or "outside"."""
+    return [float(x.split()[0]) for x in lines(file.read_text()) if x.split()[1:2] == [side]]
+
+
 KEYS = """open
 list State:/Network/.*
 list Setup:/Network/.*
@@ -198,6 +203,12 @@ class Mac:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.DEVNULL, start_new_session=True)
         self.beside.append(p)
         return p
+
+    def apple(self, host, port, way, seconds, name):
+        """A program that uses Apple's own network library, as Safari does. What it says is kept."""
+        out = self.report.folder / f"apple-{name}.txt"
+        self.background(Path(self.args.tools) / "apple", host, port, way, seconds, user=self.user, out=out)
+        return out
 
     def end_background(self):
         for p in self.beside:
@@ -493,6 +504,10 @@ def baseline(m):
     began = time.time()
     seen = {"IPv4": m.seen_as(EXIT), "IPv6": m.seen_as(WEB6)}
     check(seen == {"IPv4": f"outside {OUTSIDE4}", "IPv6": f"outside {OUTSIDE6}"}, f"the other computer saw {seen}, and the counter {m.sent(began)}")
+    # A test program that never gets an answer would look like a fault of the product later.
+    for way, port in (("tcp", 80), ("udp", common.ECHO)):
+        mine = m.apple(EXIT, port, way, 3, f"without-vpn-{way}")
+        until(f"an answer to Apple's network library over {way}, without a VPN", lambda mine=mine: heard(mine, "outside"), 8)
     check(m.address_of("github.com"), "names do not work on this machine even without a VPN")
     check(not m.address_of(m.new_name()), "the test name exists outside the tunnel, so it would prove nothing")
     t = m.traffic(2)
@@ -567,10 +582,8 @@ def connected(m):
     for card in (NEAR, m.card):
         flows[card] = m.work / f"flow-{card}.json"
         m.background(sys.executable, Path(common.__file__), "flow", "--to", EXIT if card == NEAR else WEB4, "--card", card, "--until", stop, user=m.user, out=flows[card])
-    apple = Path(m.args.tools) / "apple"
-    if apple.exists():  # programs that use Apple's own network library, which has an IP stack inside the program
-        for i, way in enumerate(((EXIT, 80, "tcp"), (WEB4, common.ECHO, "udp"), (WEB6, common.ECHO, "udp"))):
-            m.background(apple, *way, 60, user=m.user, out=m.work / f"apple-old-{i}.txt")
+    apple = {"tcp4": m.apple(EXIT, 80, "tcp", 60, "old-tcp4"), "udp4": m.apple(WEB4, common.ECHO, "udp", 60, "old-udp4"),
+             "udp6": m.apple(WEB6, common.ECHO, "udp", 60, "old-udp6")}
     time.sleep(2)
     m.at_the_exit()  # starts over
     s = m.connect()
@@ -583,10 +596,9 @@ def connected(m):
     check(t["tcp4"]["answered"] and t["tcp6"]["answered"] and t["udp4"]["answered"] and t["udp6"]["answered"], f"the tunnel does not carry everything: {t}")
     around = {w: v["answered"] for w, v in t.items() if "@" in w or w.startswith("dns")}
     check(not any(around.values()), f"somebody answered around the tunnel: {around}")
-    if apple.exists():
-        new = m.work / "apple-new.txt"
-        m.background(apple, WEB4, 80, "tcp", 4, user=m.user, out=new)
-        until("an answer to Apple's network library", lambda: "inside" in new.read_text(), 6)
+    for name, host, port, way in (("tcp4", WEB4, 80, "tcp"), ("tcp6", WEB6, 80, "tcp"), ("udp4", WEB4, common.ECHO, "udp")):
+        new = m.apple(host, port, way, 4, f"new-{name}")
+        until(f"an answer to Apple's network library over {name}", lambda new=new: heard(new, "inside"), 8)
     speed = []
     for n in (8_000_000, 200_000):
         size = m.sh("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{size_download} %{speed_download}", f"http://{WEB4}/bytes/{n}", user=m.user, timeout=30).stdout.split()
@@ -603,6 +615,8 @@ def connected(m):
     check(old[NEAR]["last"]["udp"] and old[NEAR]["last"]["tcp"], f"the old connections never worked, so they prove nothing: {old}")
     # What the server had sent before may still arrive for a moment. Nothing goes back to it.
     late = {c: x["last"] for c, x in old.items() if x["last"]["udp"] > began or x["last"]["tcp"] > began + 5}
+    check(heard(apple["tcp4"], "outside"), "the old connection of Apple's network library never worked, so it proves nothing")
+    late |= {f"Apple's library, {w}": f"{max(heard(f, 'outside')) - began:.1f} s after connecting" for w, f in apple.items() if max(heard(f, "outside"), default=0) > began + 5}
     check(not late, f"connections from before are still answered: {late}")
     m.end_background()
     m.disconnect()

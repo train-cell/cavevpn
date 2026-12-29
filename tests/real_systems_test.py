@@ -439,8 +439,13 @@ class PretendedMac(macos.Mac):
     def background(self, *cmd, user=None, out=None):
         if "flow" in cmd:
             out.write_text(json.dumps({"last": {"tcp": time.time() - 9, "udp": time.time() - 9}, "sent": {}}))
-        elif out:
-            out.write_text("1.0 inside 10.77.201.2\n")
+        elif Path(cmd[0]).name == "apple":
+            side = "inside 10.77.201.2" if self.tunnel() else "outside 172.31.77.2"
+            if not (self.guard or self.on) or self.tunnel():
+                # As the Swift program printed it for a while: no word, but a list of characters.
+                out.write_text(f"{time.time()} state ready\n{time.time()} {[*side] if self.broken == 'apple' else side}\n")
+            else:
+                out.write_text("")
 
     def at_the_exit(self):
         return {"names": {"n1.where.test.": 1}, "packets": {}}
@@ -568,7 +573,6 @@ class Rehearsal(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
                 macos, Mac=PretendedMac, subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
                 mock.patch.object(macos.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
-            (Path(d) / "apple").touch()
             code = macos.run(types.SimpleNamespace(package="x.pkg", tools=d, out=f"{d}/out", work=f"{d}/work", user="runner", minutes=5, only=None, broken=broken))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
@@ -585,6 +589,13 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"install", "baseline", "name_servers", "import_exit", "strict", "without_guard", "network_moves", "recover", "uninstall"})
         self.assertIn("names do not go through the tunnel", seen["connected"]["text"])
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
+
+
+    def test_a_program_that_never_worked_proves_nothing(self):
+        """What Apple's library gets has to be readable without a VPN, or its silence with one says nothing."""
+        code, seen = self.play("apple")
+        self.assertEqual((code, seen["baseline"]["result"]), (1, "FAIL"))
+        self.assertIn("Apple's network library over tcp, without a VPN", seen["baseline"]["text"])
 
 
 STATE = """<?xml version="1.0"?>
