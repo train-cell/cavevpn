@@ -4,6 +4,7 @@ import { apiError } from "../../src/bridge/errors";
 import { readLink } from "../../src/bridge/tauri";
 import type { DemoClock } from "../../src/demo/clock";
 import { SCENES, demoExits, demoSnapshot } from "../../src/demo/data";
+import { resultOf } from "../../src/demo/speed";
 import { Actions } from "../../src/state/actions";
 import { createAgent, isConfirmed } from "../../src/state/agent";
 import { HandBridge, freezeTime, settle } from "./helpers";
@@ -64,6 +65,43 @@ describe("the picture of the agent", () => {
     await settle();
     expect(bridge.count("service.status")).toBe(before + 2);
     expect(bridge.count("networks.list")).toBe(2);
+  });
+
+  describe("a speed test", () => {
+    const running = { operationId: "op-1", phase: "download" as const, percent: 30, mbps: 90, latencyMs: 60, bytesUsed: 1000 };
+    const past = [resultOf({ way: "direct", exitId: null, profileId: null }, -900)];
+    const own = resultOf({ way: "tunnel", exitId: "exit-fra", profileId: "prof-exit" }, 0);
+    const started = async () => {
+      const agent = createAgent(bridge);
+      bridge.answers["speed.results"] = () => ({ running: null, results: past });
+      agent.start();
+      await settle();
+      return agent;
+    };
+    it("asks for all results when it hears of one before it has read them", async () => {
+      const agent = await started();
+      expect(bridge.count("speed.results")).toBe(0);
+      bridge.emit("speed.changed", { running: null, result: own });
+      await settle();
+      expect(bridge.count("speed.results")).toBe(1);
+      expect(agent.store.get().speed.data?.results).toEqual(past);
+    });
+    it("puts a result beside the others and forgets the numbers on the way to it", async () => {
+      const agent = await started();
+      await agent.load("speed");
+      bridge.emit("speed.changed", { running, result: null });
+      expect(agent.store.get()).toMatchObject({ speed: { data: { running, results: past } }, soFar: { downMbps: 90 } });
+      bridge.emit("speed.changed", { running: null, result: own });
+      expect(agent.store.get().speed.data).toEqual({ running: null, results: [own, ...past] });
+      expect(agent.store.get().soFar).toBeNull();
+    });
+    it("does not go on in the window when the service is gone", async () => {
+      const agent = await started();
+      await agent.load("speed");
+      bridge.emit("speed.changed", { running, result: null });
+      bridge.setLink("unreachable");
+      expect(agent.store.get()).toMatchObject({ speed: { data: { running: null, results: past } }, soFar: null });
+    });
   });
 
   it("confirms nothing after a lost link until a new snapshot arrives", async () => {

@@ -51,6 +51,9 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     pace: Math.max(20, Number(query.get("pace") ?? 5000)),
     managed: query.has("managed"),
     model: (query.get("model") as DemoOptions["model"] | null) ?? "off",
+    speedServer: (query.get("speedserver") as DemoOptions["speedServer"] | null) ?? "none",
+    speedPast: (query.get("speedpast") as DemoOptions["speedPast"] | null) ?? "none",
+    speedEnd: (query.get("speedend") as DemoOptions["speedEnd"] | null) ?? "ok",
     look,
   };
 }

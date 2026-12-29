@@ -1,3 +1,4 @@
+import type { Comparison } from "./comparison";
 import type { LaterInstall } from "./updates";
 import type { Preferences } from "@cavevpn/contracts";
 import type { Lang, ThemeName } from "@cavevpn/ui";
@@ -40,6 +41,8 @@ export interface UiState {
   recents: readonly string[];
   /** An installation that waits until the person disconnects. It lasts as long as the window. */
   later: LaterInstall | null;
+  /** The guided speed test, running or just over. It lasts as long as the window. */
+  compare: Comparison | null;
 }
 
 export interface Look {
@@ -77,6 +80,7 @@ export function createUi(): Store<UiState> {
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
     recents: kept("recents", isIdList) ?? [],
     later: null,
+    compare: null,
   });
   let before = store.get();
   store.subscribe(() => {
