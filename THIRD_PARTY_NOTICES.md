@@ -339,9 +339,9 @@ The Linux packages of the desktop app bring their own Unbound. It is built from 
 | [@fontsource/inter](https://www.npmjs.com/package/@fontsource/inter/v/5.2.5) | 5.2.5 | OFL-1.1 |  |
 | [@tauri-apps/api](https://www.npmjs.com/package/@tauri-apps/api/v/2.13.0) | 2.13.0 | Apache-2.0 | Apache-2.0 OR MIT |
 | [lucide-react](https://www.npmjs.com/package/lucide-react/v/0.475.0) | 0.475.0 | ISC |  |
-| [react](https://www.npmjs.com/package/react/v/19.0.0) | 19.0.0 | MIT |  |
-| [react-dom](https://www.npmjs.com/package/react-dom/v/19.0.0) | 19.0.0 | MIT |  |
-| [scheduler](https://www.npmjs.com/package/scheduler/v/0.25.0) | 0.25.0 | MIT |  |
+| [react](https://www.npmjs.com/package/react/v/19.3.1) | 19.3.1 | MIT |  |
+| [react-dom](https://www.npmjs.com/package/react-dom/v/19.3.1) | 19.3.1 | MIT |  |
+| [scheduler](https://www.npmjs.com/package/scheduler/v/0.28.0) | 0.28.0 | MIT |  |
 | [three](https://www.npmjs.com/package/three/v/0.172.0) | 0.172.0 | MIT |  |
 | [vite](https://www.npmjs.com/package/vite/v/6.4.6) | 6.4.6 | MIT |  |
 | [unbound](https://snapshot.debian.org/package/unbound/1.26.3-0%2Bdeb13u1/) | 1.26.3-0+deb13u1 | BSD-3-Clause and CC0-1.0 and ISC |  |
@@ -831,7 +831,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### react 19.0.0, react-dom 19.0.0, scheduler 0.25.0
+### react 19.3.1, react-dom 19.3.1, scheduler 0.28.0
 
 ```text
 MIT License
