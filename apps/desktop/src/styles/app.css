@@ -535,6 +535,16 @@
   outline-offset: -4px;
 }
 
+/* Close up, the map would stop above the panel like a cut sheet. The whole Earth never reaches this far down. */
+.map::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 5cqh;
+  background: linear-gradient(to bottom, transparent, var(--cv-canvas));
+  pointer-events: none;
+}
+
 .map__canvas {
   position: absolute;
   inset: 0;
@@ -576,10 +586,18 @@
 }
 
 /* Everything that belongs to the map stands at the top, where the panel never covers it. */
+/* Close up there is land behind these words. Their ground has the colour of the scene, so around the whole Earth nobody sees it. */
+.map__readout,
+.legend {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cv-canvas) 86%, transparent);
+}
+
 .map__readout {
   position: absolute;
-  right: 88px;
-  top: 12px;
+  right: 80px;
+  top: 8px;
   font: var(--cv-type-small);
   color: var(--cv-text-2);
   white-space: pre;
@@ -600,8 +618,8 @@
 
 .legend {
   position: absolute;
-  left: 24px;
-  top: 12px;
+  left: 16px;
+  top: 8px;
   display: grid;
   gap: 4px;
   font: var(--cv-type-small);
