@@ -328,6 +328,11 @@ def pid():
     return int(sh(PC, "systemctl show -p MainPID --value cavevpn-agent").stdout)
 
 
+def started_again(old):
+    """The new process has a number before it listens, so the number alone is too early."""
+    return pid() not in (0, old) and sh(PC, "systemctl is-active cavevpn-agent", ok=False).stdout.strip() == "active"
+
+
 # ---------------------------------------------------------------- scenarios
 
 
@@ -1115,7 +1120,7 @@ def a_crash_tells_nothing(line):
     for signal in signals:
         old = pid()
         sh(PC, f"kill -{signal} {old}")
-        until("a new service", lambda: pid() not in (0, old), 20)
+        until("a new service", lambda: started_again(old), 20)
         ask("until", "EXIT_ACTIVE")
     disconnect()
 
@@ -1125,7 +1130,7 @@ def a_crash_tells_nothing(line):
         old, at = pid(), time.time()
         with contextlib.suppress(Failed):
             ask("exits.measure", {"exitIds": [exit_id(1)]})  # the one whose key is looked for
-        until("a new service", lambda: pid() not in (0, old), 20)
+        until("a new service", lambda: started_again(old), 20)
         return journal(at - 1)
 
     # As text, as bytes, and the way Go prints the arguments of a function.
