@@ -305,7 +305,8 @@ const lookupLimit = 5 * time.Second
 // endpoints finds the addresses of an exit. While our guard is up without a
 // working tunnel no name can be looked up: the question would have to go
 // through the tunnel it is needed for. Then the last known address has to do.
-// While an exit is exchanged for another one, the old tunnel still works.
+// While an exit is exchanged for another one, the old tunnel still works, and a
+// tunnel that is held back still works for the agent.
 func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.AddrPort, *failure) {
 	if a, err := netip.ParseAddrPort(endpoint); err == nil {
 		return []netip.AddrPort{a}, nil
@@ -316,9 +317,10 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 		return nil, &failure{reason: "SECRET_MISSING"}
 	}
 	var out []netip.AddrPort
-	if e.co.cur != nil || e.co.back != nil || !e.holding() {
+	names := e.heldNames()
+	if e.co.cur != nil || e.co.back != nil || !e.holding() || len(names) > 0 {
 		c, cancel := context.WithTimeout(ctx, lookupLimit)
-		found, _ := e.o.Lookup(c, host)
+		found, _ := e.o.Lookup(c, host, names)
 		cancel()
 		if interrupted(ctx) {
 			return nil, &failure{interrupted: true}
@@ -352,6 +354,17 @@ func (e *Engine) endpoints(ctx context.Context, endpoint, ref string) ([]netip.A
 		return nil, broken(ReasonOffline, "EXIT_NOT_FOUND")
 	}
 	return out, nil
+}
+
+// heldNames are the name servers behind a tunnel that only the agent may use for
+// now. The system waits together with all applications, so it cannot be asked.
+// Without this nobody could go from a wrong exit to one that is given by name,
+// other than by giving up the protection first.
+func (e *Engine) heldNames() []netip.Addr {
+	if g := e.co.guard; g != nil && g.Hold && g.Tunnel != nil {
+		return g.DNS.Servers
+	}
+	return nil
 }
 
 const abilityTime = time.Minute

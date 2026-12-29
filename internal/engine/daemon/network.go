@@ -18,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/train-cell/cavevpn/internal/advice"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/exits"
@@ -29,12 +30,35 @@ import (
 func Network(o *engine.Options) {
 	o.Download = (&filters.Downloader{}).Download
 	o.Address = verify.Client{}.Address
-	o.Lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
-		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	}
+	o.Lookup = lookup
 	o.Probe = Probe
 	o.Handshake = Handshake
 	o.Complete = advice.Complete
+}
+
+func lookup(ctx context.Context, host string, names []netip.Addr) ([]netip.Addr, error) {
+	if len(names) == 0 {
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	}
+	servers := make([]netip.AddrPort, len(names))
+	for i, n := range names {
+		servers[i] = netip.AddrPortFrom(n, 53)
+	}
+	return lookupAt(ctx, host, servers)
+}
+
+func lookupAt(ctx context.Context, host string, servers []netip.AddrPort) ([]netip.Addr, error) {
+	six := make(chan []netip.Addr, 1)
+	go func() {
+		defer crash.Report()
+		defer close(six)
+		six <- dns.Addresses(ctx, servers, host, dnsmessage.TypeAAAA)
+	}()
+	found := append(dns.Addresses(ctx, servers, host, dnsmessage.TypeA), <-six...)
+	if len(found) == 0 {
+		return nil, errors.New("no address")
+	}
+	return found, nil
 }
 
 // Probe asks a name server for a name nobody has asked for before, so the answer

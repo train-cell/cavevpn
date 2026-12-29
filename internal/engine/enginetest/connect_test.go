@@ -669,8 +669,6 @@ func TestClosingTheWindowChangesNothing(t *testing.T) {
 	})
 }
 
-// An exit is known by name and was never used. While the old tunnel is still
-// up, the name can be looked up through it.
 // A hostile network answers with an address of its own when the name of an exit
 // is looked up. Nobody there has the key of the exit, so no tunnel comes up.
 // Strict protection stays closed and says that the exit does not answer. A name
@@ -703,6 +701,8 @@ func TestForgedAddressOfAnExit(t *testing.T) {
 	})
 }
 
+// An exit is known by name and was never used. While the old tunnel is still
+// up, the name can be looked up through it.
 func TestSwitchToAnExitKnownByName(t *testing.T) {
 	for _, mode := range []string{"manual", "strict"} {
 		in(t, func(w *world) {
@@ -719,4 +719,26 @@ func TestSwitchToAnExitKnownByName(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The exit in use turned out to be the wrong one, so applications wait. The one
+// to go to instead is known by name and was never used. The system cannot look
+// the name up, because it waits as well. The servers of the held tunnel can.
+func TestAwayFromAWrongExitByName(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		other := a.addExit("By name", "exit.example.org:51820")
+		w.mu.Lock()
+		w.lookup["exit.example.org"] = []netip.Addr{addr("203.0.113.2")}
+		w.mu.Unlock()
+		w.says(ofSomebody, nil)
+		a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+		w.says("", errSilent)
+		before := len(w.os.flows())
+		a.wantOp(a.op(a.ask("connection.connect", set{"profileId": "p1", "exitId": other})), "ok", "")
+		if now := w.os.now(); now != "tunnel "+berlin || slices.Contains(w.os.flows()[before:], "open") {
+			t.Errorf("applications reach %q after %q", now, w.os.flows()[before:])
+		}
+	})
 }

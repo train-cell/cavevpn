@@ -712,3 +712,23 @@ func TestWrongAddressOfAFamilyThatIsGone(t *testing.T) {
 		})
 	}
 }
+
+// A person accepts another address, and then the first one again. The first one
+// had a wrong answer once, from the time before. Accepting it is the right
+// answer to the same question, so that is over, also when nobody can be asked.
+func TestAcceptingTwoAddressesInTurn(t *testing.T) {
+	in(t, func(w *world) {
+		a, x := w.ready(set{"failureMode": "strict"})
+		a.known(x)
+		for _, now := range []string{ofSomebody, ofExit} {
+			w.says(now, nil)
+			a.within(10*time.Minute, "BLOCKED EXIT_MISMATCH")
+			w.says("", errSilent)
+			a.ask("exits.confirmIp", set{"exitId": x})
+			a.within(2*time.Minute, "DEGRADED VERIFIER_UNREACHABLE")
+		}
+		w.restart()
+		a = w.app(ann)
+		a.within(2*time.Minute, "DEGRADED VERIFIER_UNREACHABLE")
+	})
+}
