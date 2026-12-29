@@ -115,10 +115,10 @@ A name that is not answered does not say why. The counters of the tunnel do, so 
 | What it finds | State | The connection |
 |---|---|---|
 | Names are late or the DNS provider does not answer, and the tunnel still brings something | `DEGRADED` with `DNS_NO_ANSWER` or `DNS_PROVIDER_UNREACHABLE` | stays as it is |
-| Nothing at all comes back | `CHECKING` with `TUNNEL_SILENT`, after 20 seconds `TUNNEL_LOST` | is made again, or blocked |
+| Nothing at all comes back | after 10 seconds `CHECKING` with `TUNNEL_SILENT`, after 20 seconds `TUNNEL_LOST` | is made again, or blocked |
 | Answers are wrong: false signatures, another server in place of the provider, a filter that does not filter | `DNS_UNAVAILABLE` | is made again, or blocked |
 
-A living exit answers a handshake within that time, also when it is slow. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
+A living exit answers a handshake within that time, also when it is slow. While the connection is tried again, the silence stays the reason until something comes back. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
 
 ## A profile of the administrator
 
