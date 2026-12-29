@@ -42,6 +42,9 @@ Description: Cave VPN home gateway and exit server
 POSTINST = """#!/bin/sh
 set -e
 if [ "$1" = configure ]; then
+    if aa-enabled --quiet 2>/dev/null; then
+        apparmor_parser -r -T -W /etc/apparmor.d/cavevpn-resolver || echo "The AppArmor profile of the name service could not be loaded. Run: sudo cavectl doctor" >&2
+    fi
     systemd-sysusers cavevpn.conf
     systemd-tmpfiles --create cavevpn.conf
     if [ -d /run/systemd/system ]; then
@@ -61,14 +64,18 @@ fi
 
 PRERM = """#!/bin/sh
 set -e
-if [ "$1" = remove ] && [ -e /etc/cavevpn/host.json ]; then
-    cavectl uninstall --keep-data --yes
+if [ "$1" = remove ]; then
+    if [ -e /etc/cavevpn/host.json ]; then cavectl uninstall --keep-data --yes > /dev/null; fi
+    if [ -d /run/systemd/system ]; then systemctl stop cavevpn.slice || true; fi
+    if aa-enabled --quiet 2>/dev/null; then apparmor_parser -R /etc/apparmor.d/cavevpn-resolver 2>/dev/null || true; fi
 fi
 """
 
 POSTRM = """#!/bin/sh
 set -e
 if [ "$1" = purge ]; then
+    rm -f /etc/apparmor.d/local/cavevpn-resolver /etc/apparmor.d/disable/cavevpn-resolver
+    find /var/cache/apparmor -name cavevpn-resolver -delete 2>/dev/null || true
     rm -rf /etc/cavevpn /var/lib/cavevpn-gateway /var/lib/cavevpn-net /var/lib/cavevpn-filters /var/lib/cavevpn-dns /var/lib/cavevpn-setup /run/cavevpn-net /run/cavevpn-gateway /run/cavevpn-dns
     # Everything these accounts owned is gone, so their numbers are free again.
     for user in cavevpn cavevpn-dns; do
@@ -96,6 +103,7 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
         files[f"{UNITS}/{unit.name}"] = (unit.read_bytes(), 0o644)
     for source, place in (("sysusers.conf", "sysusers.d"), ("tmpfiles.conf", "tmpfiles.d"), ("modules.conf", "modules-load.d")):
         files[f"usr/lib/{place}/cavevpn.conf"] = ((linux / source).read_bytes(), 0o644)
+    files["etc/apparmor.d/cavevpn-resolver"] = ((linux / "apparmor.conf").read_bytes(), 0o644)
     for source in sorted((ROOT / "data/filters/bundled").iterdir()):
         files[f"usr/share/cavevpn/filters/{source.name}"] = (source.read_bytes(), 0o644)
     panel = ROOT / "apps/admin-web/dist"
@@ -138,6 +146,8 @@ def package(files: dict[str, tuple[bytes, int]], arch: str, version: str) -> byt
     control = archive({
         "control": (CONTROL.format(name=NAME, version=version, arch=arch, size=size).encode(), 0o644),
         "md5sums": (sums.encode(), 0o644),
+        # Changes an administrator makes to these survive an upgrade.
+        "conffiles": ("".join(f"/{n}\n" for n in sorted(files) if n.startswith("etc/")).encode(), 0o644),
         "postinst": (POSTINST.encode(), 0o755), "prerm": (PRERM.encode(), 0o755), "postrm": (POSTRM.encode(), 0o755),
     })
     out = io.BytesIO(b"!<arch>\n")

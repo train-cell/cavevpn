@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -122,11 +123,51 @@ func (c *cli) checkMachine(r *report, f hostsetup.Facts, err error) {
 	}
 }
 
+// confined reads the kernel's list. Without our profile the resolvers fall
+// under the one the distribution has for unbound, which does not let them read
+// their configuration.
+func confined(profiles string) (ours, distribution string) {
+	for l := range strings.Lines(profiles) {
+		name, mode, _ := strings.Cut(strings.TrimSuffix(strings.TrimSpace(l), ")"), " (")
+		switch name {
+		case "cavevpn-resolver":
+			ours = mode
+		case "unbound", "/usr/sbin/unbound":
+			distribution = mode
+		}
+	}
+	return ours, distribution
+}
+
+func (c *cli) checkConfinement(r *report) {
+	b, err := os.ReadFile("/sys/kernel/security/apparmor/profiles")
+	if errors.Is(err, os.ErrNotExist) {
+		return // this kernel runs without AppArmor
+	}
+	const load = "sudo apparmor_parser -r /etc/apparmor.d/cavevpn-resolver"
+	switch mode, theirs := confined(string(b)); {
+	case err != nil:
+		r.add("confinement", "unknown", [2]string{"The rules of AppArmor could not be read.", "Οι κανόνες του AppArmor δεν διαβάστηκαν."}, [2]string{})
+	case mode == "" && theirs != "enforce":
+		r.add("confinement", "warning", [2]string{"The name service runs without the protection of AppArmor.", "Η υπηρεσία ονομάτων τρέχει χωρίς την προστασία του AppArmor."},
+			[2]string{"Install the package apparmor. Then run: " + load, "Εγκατάστησε το πακέτο apparmor. Μετά εκτέλεσε: " + load})
+	case mode == "":
+		r.add("confinement", "problem", [2]string{"AppArmor does not know the profile of the name service, so it stops the name service from starting.", "Το AppArmor δεν έχει το προφίλ της υπηρεσίας ονομάτων, γι' αυτό δεν την αφήνει να ξεκινήσει."},
+			[2]string{"Load it with: " + load, "Φόρτωσέ το με: " + load})
+	case mode != "enforce":
+		r.add("confinement", "warning", [2]string{"AppArmor only watches the name service and stops nothing.", "Το AppArmor μόνο παρακολουθεί την υπηρεσία ονομάτων και δεν εμποδίζει τίποτα."},
+			[2]string{"Turn it on with: " + load, "Ενεργοποίησέ το με: " + load})
+	default:
+		r.ok("confinement", "The name service may only touch its own files.", "Η υπηρεσία ονομάτων αγγίζει μόνο τα δικά της αρχεία.")
+	}
+}
+
 func active(unit string) bool {
 	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
 }
 
 func (c *cli) checkSetup(ctx context.Context, r *report, h netstate.Host, f hostsetup.Facts) {
+	c.checkConfinement(r)
 	services := []string{"cavevpn-net-helper"}
 	if h.Role == netstate.RoleGateway {
 		services = append(services, "cavevpn-gatewayd")

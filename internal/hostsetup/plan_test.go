@@ -2,7 +2,10 @@ package hostsetup
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/train-cell/cavevpn/internal/netstate"
@@ -165,6 +168,45 @@ func TestSetupAfterRemovalKnowsTheOldAddresses(t *testing.T) {
 	}
 	if p.Host.Tunnel4 == old.Host.Tunnel4 {
 		t.Fatal("an exit server took the range of a gateway")
+	}
+}
+
+func TestOwnResolverBringsItsFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	anchor := write("root.key", "one")
+	file := write("dns.json", `{"providerId":"own","servers":["192.0.2.53:853"],"tlsName":"dns.example","trustAnchorFile":"`+anchor+`"}`)
+	read := func(before *netstate.Host) Plan {
+		o := Options{Role: netstate.RoleExit}
+		if err := o.ReadResolver(file); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Make(server(), o, before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := read(nil)
+	kept := p.Host.Upstream.TrustAnchorFile
+	if !strings.HasPrefix(kept, "/etc/cavevpn/resolver/") || string(p.Files[kept]) != "one" {
+		t.Fatalf("%q %v", kept, p.Files)
+	}
+	if read(&p.Host).Changes {
+		t.Fatal("the same files are no change")
+	}
+	write("root.key", "two")
+	if q := read(&p.Host); !q.Changes || q.Host.Upstream.TrustAnchorFile == kept {
+		t.Fatal("new content was not noticed")
+	}
+	if err := (&Options{}).ReadResolver(write("bad.json", `{"providerId":"own","caFile":"/does/not/exist"}`)); err == nil {
+		t.Fatal("a file that is missing was accepted")
 	}
 }
 
