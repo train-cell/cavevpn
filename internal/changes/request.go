@@ -266,6 +266,17 @@ func (r Request) next(s state) (netstate.Policy, names, error) {
 	}
 	// What has ended by itself does not need to be carried along.
 	p = p.WithoutExpired(s.now)
+	for _, x := range p.Rules {
+		g := p.GroupByID(x.GroupID)
+		if g == nil {
+			continue
+		}
+		// An exit has no way back into the house, so a rule there would promise
+		// something that cannot work.
+		if pr := p.ProfileByID(g.ProfileID); pr != nil && (pr.Mode != netstate.ModeHome || pr.Combined) {
+			return p, n, refuse("CONFLICT", "local-access-needs-home-profile")
+		}
+	}
 	for id := range p.Members {
 		if !slices.ContainsFunc(s.devices, func(d gatewaystore.Device) bool { return d.ID == id && live(d) }) {
 			delete(p.Members, id)

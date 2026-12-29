@@ -3,6 +3,7 @@ package changes_test
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,11 @@ import (
 )
 
 var bg = context.Background()
+
+var (
+	me    = changes.By{Role: "admin", Login: "lo-1", Fresh: true}
+	stale = changes.By{Role: "admin", Login: "lo-1"} // signed in a while ago
+)
 
 type rig struct {
 	*changes.Service
@@ -63,7 +69,7 @@ func (r *rig) policy() (p netstate.Policy) {
 
 func (r *rig) preview(q changes.Request) changes.Preview {
 	r.t.Helper()
-	p, err := r.Preview(bg, r.policy().Revision, q)
+	p, err := r.Preview(bg, me, r.policy().Revision, q)
 	r.must(err)
 	return p
 }
@@ -72,7 +78,7 @@ func (r *rig) preview(q changes.Request) changes.Preview {
 func (r *rig) run(q changes.Request) changes.State {
 	r.t.Helper()
 	p := r.preview(q)
-	st, err := r.Apply(bg, p.ChangeID, true, "admin")
+	st, err := r.Apply(bg, me, p.ChangeID)
 	r.must(err)
 	if st.Stage == gatewaystore.Waiting {
 		st, err = r.Confirm(bg, p.ChangeID, time.Now().Add(time.Second))
@@ -113,12 +119,12 @@ func TestProfileChangeFromPreviewToConfirmation(t *testing.T) {
 		t.Fatal("a preview changed the machine")
 	}
 	opened := time.Now()
-	st, err := r.Apply(bg, p.ChangeID, false, "admin")
+	st, err := r.Apply(bg, stale, p.ChangeID)
 	r.must(err)
 	if st.Stage != gatewaystore.Waiting || st.RemainingMs <= 0 || st.RemainingMs > 60000 {
 		t.Fatalf("%+v", st)
 	}
-	_, err = r.Apply(bg, p.ChangeID, false, "admin")
+	_, err = r.Apply(bg, stale, p.ChangeID)
 	code(t, err, "CONFLICT", "change-used")
 	_, err = r.Confirm(bg, p.ChangeID, opened)
 	code(t, err, "CONFLICT", "same-connection")
@@ -137,22 +143,22 @@ func TestProfileChangeFromPreviewToConfirmation(t *testing.T) {
 	if !back.Critical() || !slices.Contains(back.Warnings, "home-address-becomes-visible") {
 		t.Fatalf("%+v", back)
 	}
-	_, err = r.Apply(bg, back.ChangeID, false, "admin")
+	_, err = r.Apply(bg, stale, back.ChangeID)
 	code(t, err, "PERMISSION_DENIED", "password-again")
 }
 
 func TestTwoAdministratorsOneWins(t *testing.T) {
 	r := setup(t)
 	base := r.policy().Revision
-	a, err := r.Preview(bg, base, changes.Request{Kind: "block.add", Domain: "one.example.com"})
+	a, err := r.Preview(bg, me, base, changes.Request{Kind: "block.add", Domain: "one.example.com"})
 	r.must(err)
-	b, err := r.Preview(bg, base, changes.Request{Kind: "block.add", Domain: "two.example.com"})
+	b, err := r.Preview(bg, me, base, changes.Request{Kind: "block.add", Domain: "two.example.com"})
 	r.must(err)
-	_, err = r.Apply(bg, a.ChangeID, true, "admin")
+	_, err = r.Apply(bg, me, a.ChangeID)
 	r.must(err)
-	_, err = r.Apply(bg, b.ChangeID, true, "admin")
+	_, err = r.Apply(bg, me, b.ChangeID)
 	code(t, err, "STALE_REVISION", "")
-	_, err = r.Preview(bg, base, changes.Request{Kind: "block.add", Domain: "two.example.com"})
+	_, err = r.Preview(bg, me, base, changes.Request{Kind: "block.add", Domain: "two.example.com"})
 	code(t, err, "STALE_REVISION", "")
 	if got := r.policy().Blocked; !slices.Equal(got, []string{"one.example.com"}) {
 		t.Fatal(got)
@@ -164,9 +170,9 @@ func TestSecondChangeWaits(t *testing.T) {
 	away := r.away()
 	p := r.preview(changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: away})
 	q := r.preview(changes.Request{Kind: "block.add", Domain: "x.example.com"})
-	_, err := r.Apply(bg, p.ChangeID, true, "admin")
+	_, err := r.Apply(bg, me, p.ChangeID)
 	r.must(err)
-	_, err = r.Apply(bg, q.ChangeID, true, "admin")
+	_, err = r.Apply(bg, me, q.ChangeID)
 	code(t, err, "BUSY", "change-waiting")
 }
 
@@ -176,7 +182,7 @@ func TestFailureIsShownWithItsReason(t *testing.T) {
 	before := r.policy()
 	r.h.Kernel.Fail("paths", true)
 	p := r.preview(changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: away})
-	_, err := r.Apply(bg, p.ChangeID, true, "admin")
+	_, err := r.Apply(bg, me, p.ChangeID)
 	code(t, err, "INTERNAL", "paths")
 	st, err := r.Get(bg, p.ChangeID)
 	r.must(err)
@@ -193,7 +199,7 @@ func TestTheHelperDecidesHowAChangeEnded(t *testing.T) {
 	r := setup(t)
 	away := r.away()
 	p := r.preview(changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: away})
-	_, err := r.Apply(bg, p.ChangeID, true, "admin")
+	_, err := r.Apply(bg, me, p.ChangeID)
 	r.must(err)
 	// The daemon was away while the helper went back.
 	_, err = r.h.Rollback(bg, p.ChangeID)
@@ -221,7 +227,7 @@ func TestGroupsFollowTheirDevices(t *testing.T) {
 	if st.Preview.NeedsConfirmation {
 		t.Error("both groups follow the same profile, nothing can break")
 	}
-	_, err := r.Preview(bg, r.policy().Revision, changes.Request{Kind: "group.delete", GroupID: tv})
+	_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "group.delete", GroupID: tv})
 	code(t, err, "CONFLICT", "group-has-devices")
 	r.must(r.Store.Do(bg, func(tx *gatewaystore.Tx) error {
 		d, err := tx.Device(r.dev.ID)
@@ -240,13 +246,20 @@ func TestGroupsFollowTheirDevices(t *testing.T) {
 func TestLocalAccessIsNarrow(t *testing.T) {
 	r := setup(t)
 	ask := func(dest string) error {
-		_, err := r.Preview(bg, r.policy().Revision, changes.Request{Kind: "rule.add", GroupID: "home", Destination: dest, Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting"})
+		_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "rule.add", GroupID: "home", Destination: dest, Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting"})
 		return err
 	}
 	for _, bad := range []string{"8.8.8.8", "192.168.1.0/24", "0.0.0.0", "10.83.100.1", "router.lan", "fe80::1%eth0", "::ffff:192.168.1.4"} {
 		code(t, ask(bad), "INVALID_REQUEST", "destination")
 	}
 	r.must(ask("192.168.1.40"))
+	r.run(changes.Request{Kind: "rule.add", GroupID: "home", Destination: "192.168.1.40", Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting"})
+	_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: r.away()})
+	if nethelper.Code(err) == "STALE_REVISION" { // away() made a new version
+		p := r.policy()
+		_, err = r.Preview(bg, me, p.Revision, changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: p.Profiles[1].ID})
+	}
+	code(t, err, "CONFLICT", "local-access-needs-home-profile")
 }
 
 func TestOnlyTheFieldsOfAKindAreAccepted(t *testing.T) {
@@ -261,7 +274,7 @@ func TestOnlyTheFieldsOfAKindAreAccepted(t *testing.T) {
 		"terminal control":  {Kind: "group.create", Name: "a\x1b[0m", ProfileID: "home"},
 		"line in a name":    {Kind: "block.add", Domain: "a.example.com\nlocal-zone: x"},
 	} {
-		if _, err := r.Preview(bg, r.policy().Revision, q); nethelper.Code(err) != "INVALID_REQUEST" {
+		if _, err := r.Preview(bg, me, r.policy().Revision, q); nethelper.Code(err) != "INVALID_REQUEST" {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -270,7 +283,7 @@ func TestOnlyTheFieldsOfAKindAreAccepted(t *testing.T) {
 func TestCombinedProtectionAsksForEverything(t *testing.T) {
 	r := setup(t)
 	yes := true
-	_, err := r.Preview(bg, r.policy().Revision, changes.Request{Kind: "profile.create", Name: "All", Mode: netstate.ModeExit, ExitID: "ex-1", Filters: &[]string{"ads"}, Combined: &yes})
+	_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "profile.create", Name: "All", Mode: netstate.ModeExit, ExitID: "ex-1", Filters: &[]string{"ads"}, Combined: &yes})
 	if nethelper.Code(err) != "INVALID_REQUEST" {
 		t.Fatalf("%v", err)
 	}
@@ -303,6 +316,41 @@ func TestEveryKindOfTheListWorks(t *testing.T) {
 	r.run(changes.Request{Kind: "profile.update", ProfileID: "home", Filters: &[]string{"malware"}, Name: "Σπίτι"})
 	away := r.away()
 	r.run(changes.Request{Kind: "profile.delete", ProfileID: away})
-	_, err := r.Preview(bg, r.policy().Revision, changes.Request{Kind: "profile.delete", ProfileID: "home"})
+	_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "profile.delete", ProfileID: "home"})
 	code(t, err, "CONFLICT", "profile-in-use")
+}
+
+func TestAnotherSignInNeedsItsOwnPreview(t *testing.T) {
+	r := setup(t)
+	p := r.preview(changes.Request{Kind: "block.add", Domain: "x.example.com"})
+	_, err := r.Apply(bg, changes.By{Role: "admin", Login: "lo-2", Fresh: true}, p.ChangeID)
+	code(t, err, "CONFLICT", "preview-expired")
+	if len(r.policy().Blocked) != 0 {
+		t.Fatal("applied")
+	}
+}
+
+func TestRestoredPolicyBecomesStricterNotWeaker(t *testing.T) {
+	r := setup(t)
+	yes := true
+	r.run(changes.Request{Kind: "profile.create", Name: "All", Mode: netstate.ModeExit, ExitID: "ex-1", Filters: &netstate.Categories, Combined: &yes})
+	r.run(changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: r.policy().Profiles[1].ID})
+	old := r.policy()
+	r.run(changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: "home"})
+	old.Profiles[1].ExitID = "ex-gone"
+	old.Rules = []netstate.Rule{{ID: "ru-1", GroupID: "home", Destination: netip.MustParseAddr("8.8.8.8"), Service: netstate.Port{Protocol: "tcp", Port: 80}, Reason: "x"}}
+	p, err := r.Replace(bg, me, old)
+	r.must(err)
+	for _, w := range []string{"exit-missing", "rule-for-another-network"} {
+		if !slices.Contains(p.Warnings, w) {
+			t.Errorf("no %s in %v", w, p.Warnings)
+		}
+	}
+	_, err = r.Apply(bg, me, p.ChangeID)
+	r.must(err)
+	_, err = r.Confirm(bg, p.ChangeID, time.Now().Add(time.Second))
+	r.must(err)
+	if got := r.h.Kernel.Path(r.dev.ID); got != "DNS_ONLY" {
+		t.Fatalf("the device uses %s", got)
+	}
 }
