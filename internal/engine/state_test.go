@@ -4,6 +4,8 @@ import (
 	"maps"
 	"testing"
 	"time"
+
+	"github.com/train-cell/cavevpn/internal/storage"
 )
 
 func TestDeriveState(t *testing.T) {
@@ -97,6 +99,32 @@ func TestDeriveState(t *testing.T) {
 	} {
 		if s, r := derive(tc.f, now); s != tc.state || r != tc.reason {
 			t.Errorf("%s: %s %q, want %s %q", tc.name, s, r, tc.state, tc.reason)
+		}
+	}
+}
+
+// An exception of an hour is over after an hour, whatever happens to the clock.
+func TestLeaseLeft(t *testing.T) {
+	made := time.Date(2027, 3, 28, 0, 30, 0, 0, time.UTC)
+	athens := time.FixedZone("summer time", 3*60*60)
+	l := storage.Lease{CreatedAt: made, ExpiresAt: made.Add(time.Hour), Boot: "this start", Mono: 5 * time.Hour}
+	for name, c := range map[string]struct {
+		clock, ran time.Duration // since the exception was made
+		boot       string
+		want       time.Duration
+	}{
+		"nothing special":                       {40 * time.Minute, 40 * time.Minute, "this start", 20 * time.Minute},
+		"the clock is set back":                 {10 * time.Minute, 40 * time.Minute, "this start", 20 * time.Minute},
+		"the clock is set back and it is over":  {10 * time.Minute, 61 * time.Minute, "this start", 0},
+		"the clock is set before the exception": {-2 * time.Hour, 40 * time.Minute, "this start", 0},
+		"the clock is set forward":              {2 * time.Hour, 10 * time.Minute, "this start", 0},
+		"after a restart":                       {40 * time.Minute, -5 * time.Hour, "next start", 20 * time.Minute},
+		"after a restart with an older clock":   {-24 * time.Hour, -5 * time.Hour, "next start", 0},
+	} {
+		for _, zone := range []*time.Location{time.UTC, athens} {
+			if got := leaseLeft(l, made.Add(c.clock).In(zone), l.Mono+c.ran, c.boot); got != c.want {
+				t.Errorf("%s: %v left instead of %v", name, got, c.want)
+			}
 		}
 	}
 }
