@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netlink/nl"
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl"
@@ -710,6 +711,9 @@ func (l *Linux) exitPath(ctx context.Context, v netstate.View, e netstate.Exit) 
 	if _, err := os.Stat(filepath.Join(nsDir, netstate.Namespace(e.Slot))); err != nil {
 		// When somebody removed the namespace, its resolvers still live in the
 		// old one and hold the other end of the link pair. They start again.
+		if err := endTunnel(e.Slot); err != nil {
+			return err
+		}
 		if old, err := netlink.LinkByName(netstate.OuterLink(e.Slot)); err == nil {
 			if err := netlink.LinkDel(old); err != nil {
 				return err
@@ -1100,6 +1104,41 @@ func (l *Linux) Tidy(ctx context.Context, v netstate.View) error {
 	return nil
 }
 
+// endTunnel removes the second tunnel of a slot from its namespace. Removing the
+// namespace is not enough: a connection of the resolver that nobody closed keeps
+// it alive without a name for a minute, and the tunnel in it. If the same exit
+// is used again by then, two tunnels with one key take the session from each
+// other, and devices hear nothing for 15 seconds each time.
+func endTunnel(slot int) error {
+	name := netstate.ExitLink(slot)
+	outer, err := netlink.LinkByName(netstate.OuterLink(slot))
+	if err == nil && outer.Attrs().NetNsID >= 0 {
+		// The other end of the pair leads there, also when the name is gone.
+		r := nl.NewNetlinkRequest(unix.RTM_DELLINK, unix.NLM_F_ACK)
+		r.AddData(nl.NewIfInfomsg(unix.AF_UNSPEC))
+		r.AddData(nl.NewRtAttr(unix.IFLA_TARGET_NETNSID, nl.Uint32Attr(uint32(outer.Attrs().NetNsID))))
+		r.AddData(nl.NewRtAttr(unix.IFLA_IFNAME, nl.ZeroTerminated(name)))
+		if _, err := r.Execute(unix.NETLINK_ROUTE, 0); err != nil && !errors.Is(err, unix.ENODEV) {
+			return fmt.Errorf("second tunnel: %w", err)
+		}
+		return nil
+	}
+	ns, err := openNamespace(slot)
+	if err != nil {
+		return nil // neither a pair nor a namespace, so there is no tunnel
+	}
+	defer ns.Close()
+	h, err := netlink.NewHandleAt(ns)
+	if err != nil {
+		return err
+	}
+	defer h.Close()
+	if link, err := h.LinkByName(name); err == nil {
+		return h.LinkDel(link)
+	}
+	return nil
+}
+
 func (l *Linux) dropExitPath(ctx context.Context, slot int) error {
 	for _, fam := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
 		old, err := netlink.RouteListFiltered(fam, &netlink.Route{Table: netstate.RoutingTable(slot)}, netlink.RT_FILTER_TABLE)
@@ -1109,6 +1148,9 @@ func (l *Linux) dropExitPath(ctx context.Context, slot int) error {
 		for _, r := range old {
 			_ = netlink.RouteDel(&r)
 		}
+	}
+	if err := endTunnel(slot); err != nil {
+		return err
 	}
 	if link, err := netlink.LinkByName(netstate.OuterLink(slot)); err == nil {
 		if err := netlink.LinkDel(link); err != nil {

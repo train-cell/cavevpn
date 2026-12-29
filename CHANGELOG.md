@@ -113,6 +113,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Turning movement off, in the app or in the system, also ends a flight of the map that is under way. It went on to its end before.
 - A word of a newer service that this app has no text for no longer empties the window. A plain sentence stands in its place.
 - Full protection on a gateway no longer closes because one answer of the encrypted name service was late or lost. It asks again at once. When the name service is down for longer, open connections go on and only new names do not open. The path still closes when the exit itself does not answer.
+- A group that leaves an exit and returns to it within a minute no longer loses its connection twice for 15 seconds. The tunnel of before was still alive and fought with the new one for the session.
 - The overview of a gateway says when the encrypted name service does not answer. Before, it said that everything is in order.
 - After "Disconnect" and after "Cancel" the window and the tray offer the exit that was used last again. With several exits and a profile that prefers none, the app asked for the exit before every connection. The app remembers it only while it runs, and drops it when the exit is gone or the profile does not allow it.
 - The help on casting advised opening the whole local network first. It now names the rule for one TV, and says that a TV usually fetches the video itself, outside the VPN of this computer. The movie help says what you can do when a service refuses VPN connections.
