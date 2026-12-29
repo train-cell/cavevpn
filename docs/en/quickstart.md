@@ -56,9 +56,9 @@ Websites now see the address of that server. A country you gave the exit is your
 
 You need a Linux server somewhere else. The app shows every command, and it takes about ten minutes: [exit server](exit.md).
 
-### I want to go out through my home
+### I want filters and an exit for every device at home
 
-You need a Linux computer or a virtual machine at home that stays on: [home gateway](gateway.md).
+You need a Linux computer or a virtual machine at home that stays on: [home gateway](gateway.md). It serves devices inside your home network only. When you are away you cannot reach it.
 
 ## What the window tells you
 

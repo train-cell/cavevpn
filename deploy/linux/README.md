@@ -1,6 +1,6 @@
 # Cave VPN on a Linux server
 
-One package holds both roles. A **home gateway** gives your devices a way home, filtered names and a separate path for each group. An **exit server** somewhere else is the address websites see.
+One package holds both roles. A **home gateway** gives the devices inside your home filtered names and a separate way out for each group. It cannot be reached from the Internet. An **exit server** somewhere else is the address websites see.
 
 It belongs on a computer or virtual machine of its own, and it cannot be installed next to the Cave VPN desktop app.
 

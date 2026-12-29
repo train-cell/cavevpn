@@ -1,15 +1,16 @@
 # Set up a home gateway
 
-A computer at home that stays on becomes the way home for your devices. They can go out through the house or through an exit elsewhere, and names are filtered before they leave.
+A computer at home that stays on takes over the way out for the devices in your home. They go out through the house or through an exit elsewhere, and names are filtered before they leave.
+
+**It works only inside your home network, and that is on purpose.** Its firewall accepts WireGuard only from private addresses, so a phone on the road cannot reach it, not even through a forwarded port. If you want a VPN for the road, set up an [exit server](exit.md).
 
 ## What you need
 
 - A computer or a virtual machine with Ubuntu 24.04 or Debian 13, 64 bit, Intel, AMD or ARM. The package needs Unbound 1.16 or newer, which both have. Ubuntu 22.04 does not.
 - Not the computer you work on. The gateway cannot be installed next to the Cave VPN desktop app, so use a virtual machine there.
 - A way to its screen or console, in case SSH stops working.
-- To reach it from outside: one UDP port that your router forwards to it.
 
-**In a virtual machine** choose the *bridged* network, so the machine gets an address of its own from your router. Behind the *NAT* network of the virtualisation program, devices outside cannot reach it.
+**In a virtual machine** choose the *bridged* network, so the machine gets an address of its own from your router. Behind the *NAT* network of the virtualisation program your other devices cannot reach it.
 
 ## 1. Install
 
@@ -72,9 +73,9 @@ The Cave VPN app reaches the gateway through your own `ssh`, on Linux with these
 
 On macOS this way over SSH is not tested.
 
-## 6. Forward the port
+## 6. Leave your router as it is
 
-In your router, forward UDP port 51820 to the gateway. The panel stays closed to the Internet. Never forward port 7879 or 7443.
+Forward no port to the gateway. Devices outside your home cannot use it, and its panel must never be open to the Internet.
 
 ## Filters
 
@@ -94,7 +95,7 @@ A **path** says where a group goes out and what is filtered. In the panel you gi
 |---|---|---|
 | Through the house | Your home | The device is offline |
 | Through an exit | The exit | The group is offline. It never goes through the house instead |
-| Names only | The place where the device is | Names stop, the rest goes on |
+| Names only | Your home, as before | Names stop, the rest goes on |
 | For a TV | Your home | As above, with a filter for malicious names only |
 
 **Full protection** adds every filter without exceptions, and closes the path when any part of it is missing.

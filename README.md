@@ -25,7 +25,7 @@
 
 With most VPN services you trust one company with everything you do online. With plain WireGuard you trust nobody else, but you are alone with text files, DNS leaks and firewall rules.
 
-Cave VPN is for the place between. You bring the exit: a small server that you rent, your home network, or a WireGuard file from a provider you trust. The app does the difficult part and shows you what it did.
+Cave VPN is for the place between. You bring the exit: a small server that you rent, a computer of yours somewhere else, or a WireGuard file from a provider you trust. The app does the difficult part and shows you what it did.
 
 ## What you get
 
@@ -75,7 +75,7 @@ To install the real one, read the quick start in [English](docs/en/quickstart.md
 | Who sees where you go | The service | Whoever runs your exit |
 | What the app does | Often closed source | All of it is in this repository, with its tests |
 | Checked by outsiders | Some services are | Not yet |
-| Phones | Yes | Only as devices of a home gateway, with the WireGuard app |
+| Phones | Yes | Only inside your home, as devices of a home gateway, with the WireGuard app |
 
 It is not an anonymity network, not a tool against censorship, and it does not get around the rules of streaming services.
 
