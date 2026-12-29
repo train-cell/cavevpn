@@ -127,6 +127,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The tray no longer shows words that were written for the state before. A window that froze at that moment could have left "External exit active" next to the sign for a block.
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 - A hidden window whose screen was unplugged opens on a screen that is still there. Linux did this by itself; on Windows and macOS it has not been tried on a real computer.
+- With the contrast themes of Windows, small icons such as the one of the search follow the colour of the text beside them. Two of them were hard to see.
 
 ### Security
 - The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.
