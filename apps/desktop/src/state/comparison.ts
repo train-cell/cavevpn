@@ -96,6 +96,7 @@ async function finished(app: App, operation: Operation, ms: number): Promise<Out
 
 /** One test, from the press to its end. */
 export async function measure(app: App, stopped: () => boolean = () => false): Promise<Outcome> {
+  app.actions.forget(STOP_TEST);
   const answer = await app.actions.call(TEST, "speed.run", {});
   if (!answer.ok) return answer.error ? { kind: "failed", error: answer.error } : failed("BUSY");
   const { operation } = answer.value;
@@ -107,7 +108,17 @@ export async function measure(app: App, stopped: () => boolean = () => false): P
   return finished(app, operation, TEST_MS);
 }
 
-export const stopTest = (app: App): Promise<unknown> => app.actions.call(STOP_TEST, "speed.cancel", {});
+/**
+ * Ends the test that runs. The service refuses what was asked on an old picture
+ * of it. To stop depends on nothing in that picture, so it is asked once more.
+ */
+export async function stopTest(app: App): Promise<void> {
+  const stop = () => app.actions.call(STOP_TEST, "speed.cancel", {});
+  const answer = await stop();
+  if (answer.ok || answer.error?.reasonCode !== "STALE_REVISION") return;
+  await app.agent.resync();
+  await stop();
+}
 
 /** Waits while somebody else measures. A wish to stop can come in every wait, and no test starts after it. */
 async function measureWhenFree(app: App, stopped: () => boolean): Promise<Outcome> {

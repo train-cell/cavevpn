@@ -48,6 +48,7 @@ const T = texts({
   noServer: ["Χωρίς server", "No server"],
   noServerText: ["Διάλεξε έναν για να ξεκινήσεις", "Choose one to begin"],
   last: ["Τελευταία μέτρηση", "Last measurement"],
+  notStopped: ["Η μέτρηση συνεχίζει, γιατί δεν σταμάτησε. {why}. {next}", "The measurement goes on, because it could not be stopped. {why}. {next}"],
   cost: ["Διαρκεί περίπου μισό λεπτό και χρησιμοποιεί έως 1 GB δεδομένων.", "It takes about half a minute and uses up to 1 GB of data."],
   offline: ["Χωρίς σύνδεση με την υπηρεσία δεν μετριέται τίποτα.", "Without a link to the service nothing is measured."],
   progress: ["Πορεία της μέτρησης", "Progress of the measurement"],
@@ -271,6 +272,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const starting = usePending(TEST);
   const stopping = usePending(STOP_TEST);
   const failure = useFailure(TEST);
+  const notStopped = useFailure(STOP_TEST);
   const failed = useAgent((s) => endedBadly(s, failure));
   const [closed, setClosed] = useState<string | null>(null);
   // The dial keeps the last speed of the download while the upload is measured.
@@ -374,8 +376,8 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
             className="speed__main"
             data-testid="speed-main"
             variant={busy || comparing ? "secondary" : "primary"}
-            waiting={comparing ? comparison.stopping || step === "resume" : !busy && (not !== null || choosing)}
-            pending={comparing ? (comparison.stopping ? t("stopping") : null) : stopping ? t("cancelling") : starting ? t("starting") : null}
+            waiting={comparing ? (comparison.stopping && !notStopped) || step === "resume" : !busy && (not !== null || choosing)}
+            pending={comparing ? (comparison.stopping && !notStopped ? t("stopping") : null) : stopping ? t("cancelling") : starting ? t("starting") : null}
             onClick={press}
           >
             {t(comparing ? "stop" : busy ? "cancel" : "measure")}
@@ -404,6 +406,11 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
       ) : (
         <div className="speed__status">{busy ? <Progress running={running} /> : <p>{reason ? `${reason.title}. ${reason.next}` : not ? t("offline") : t("cost")}</p>}</div>
       )}
+      {busy && notStopped ? (
+        <p role="alert" className="speed__said">
+          {t("notStopped", { why: errorText(notStopped, lang).title, next: errorText(notStopped, lang).next })}
+        </p>
+      ) : null}
       {!busy && !comparison && cancelled && !problem ? (
         <p role="status" className="speed__said">
           {t("cancelled")}

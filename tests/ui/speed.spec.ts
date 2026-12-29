@@ -213,6 +213,23 @@ test.describe("a speed test", () => {
     await expect(frankfurt(cave)).toContainText("12:00");
   });
 
+  test("says that it goes on when it could not be stopped, and lets one try again", async ({ cave }) => {
+    await cave.open({ ...READY, speedpast: "both", fail: "speed.cancel:BUSY" }, "metrics");
+    await main(cave).click();
+    await pass(cave, 3000);
+    await expect(stage(cave).getByRole("alert")).toHaveCount(0);
+    await main(cave).click();
+    const alert = stage(cave).getByRole("alert");
+    await expect(alert).toHaveText("The measurement goes on, because it could not be stopped. Something else is in progress. Wait a moment and try again.");
+    await expect(cave.page.getByRole("progressbar")).toBeVisible();
+    await expect(main(cave)).toHaveText("Cancel");
+    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("speed.cancel", null));
+    await main(cave).click();
+    await expect(main(cave)).toHaveText("Measure");
+    await expect(alert).toHaveCount(0);
+    await expect(stage(cave)).toContainText("The measurement was cancelled");
+  });
+
   test("ends without a result when the connection changes under it", async ({ cave }) => {
     await cave.open({ ...READY }, "metrics");
     await main(cave).click();
@@ -461,6 +478,21 @@ test.describe("the comparison with and without the VPN", () => {
     const commands = await cave.commands();
     expect(commands.filter((c) => c === "speed.run")).toHaveLength(before);
     expect(commands).not.toContain("connection.pause");
+  });
+
+  test("says that it could not be stopped, and can be asked again", async ({ cave }) => {
+    await cave.open({ ...READY, fail: "speed.cancel:BUSY" }, "metrics");
+    await pressCompare(cave);
+    await button(cave, "Start the comparison").click();
+    await passUntil(cave, step(cave, "Measure without the VPN", "in progress"));
+    await pass(cave, 2000);
+    await main(cave).click();
+    await expect(stage(cave).getByRole("alert")).toContainText("could not be stopped");
+    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("speed.cancel", null));
+    await expect(main(cave)).toHaveText("Stop");
+    await main(cave).click();
+    await passUntil(cave, comparison(cave).getByText("The comparison was stopped"));
+    await expect(comparison(cave)).toContainText("State now: External exit active");
   });
 
   /** A comparison that stays in the pause, because the service refuses to end it. */
@@ -755,8 +787,13 @@ test.describe("for everybody", () => {
       await scan("a way is missing");
       await cave.open({ ...look, scene: "PAUSED", speedpast: "many" }, "metrics");
       await scan("paused, many results");
-      await cave.open({ ...look, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway" }, "metrics");
+      await cave.open({ ...look, scene: "HOME_ACTIVE", gateway: "active", speedpast: "gateway", fail: "speed.cancel:BUSY" }, "metrics");
       await scan("a gateway, and another network");
+      await main(cave).click();
+      await pass(cave, 3000);
+      await main(cave).click();
+      await expect(stage(cave).getByRole("alert")).toBeVisible();
+      await scan("could not be stopped");
       await cave.open({ ...look, speedend: "busy" }, "metrics");
       await pressCompare(cave);
       await scan("question");

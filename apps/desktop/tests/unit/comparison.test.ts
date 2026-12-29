@@ -166,6 +166,23 @@ describe("a stop", () => {
     expect(changes(demo)).toEqual(["speed.run", "speed.cancel", "speed.cancel"]);
     expect(app.agent.store.get().speed.data?.running).toBeNull();
   });
+  it("is asked once more when the picture was old, and not again after another refusal", async () => {
+    const { app, demo } = await start();
+    void measure(app);
+    await pass(1000);
+    demo.elsewhere({}, true);
+    await stopTest(app);
+    expect(changes(demo)).toEqual(["speed.run", "speed.cancel", "speed.cancel"]);
+    expect(app.agent.store.get().speed.data?.running).toBeNull();
+    expect(app.actions.store.get().failures).toEqual({});
+
+    void measure(app);
+    await pass(1000);
+    demo.setFailure("speed.cancel", "BUSY");
+    await stopTest(app);
+    expect(changes(demo).slice(3)).toEqual(["speed.run", "speed.cancel"]);
+    expect(app.actions.store.get().failures["speed:cancel"]).toMatchObject({ reasonCode: "BUSY" });
+  });
 });
 
 describe("the comparison", () => {
