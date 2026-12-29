@@ -1,0 +1,21 @@
+#!/bin/sh
+# Docker has already configured the network card and resolv.conf. Undo both, so
+# that the computer under test configures itself from the lab's DHCP server.
+for i in /sys/class/net/eth*; do
+  d=${i##*/}
+  ip link set "$d" down
+  ip addr flush dev "$d"
+done
+# Only the first card is plugged in. A test moves the computer to the second.
+echo 1 > /proc/sys/net/ipv6/conf/eth0/accept_ra 2>/dev/null
+umount /etc/resolv.conf 2>/dev/null
+rm -f /etc/resolv.conf
+if [ -e /etc/systemd/system/systemd-resolved.service ]; then
+  echo "nameserver 10.82.10.254" > /etc/resolv.conf # masked: a plain file
+else
+  ln -s ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+fi
+# Programs from before the first network manager starts count too. They run as an
+# ordinary user, because the guard treats the administrator differently.
+setpriv --reuid 1000 --regid 1000 --clear-groups /opt/cvlab/cvlab traffic -forever -quiet >/dev/null 2>&1 &
+exit 0

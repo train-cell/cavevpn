@@ -1,0 +1,430 @@
+package darwin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/policy"
+)
+
+// mac is a pretend computer. It keeps the state that the tools would keep, so
+// the tests look at the result and at the order of the steps.
+type mac struct {
+	mainRules string
+	anchor    string
+	other     map[string]string // routes of other programs
+	routes    map[string]bool
+	dns       string
+	link      *fakeWire
+	foreign   bool // somebody else owns our link name
+	tokens    int
+	drops     uint64
+	leaky     bool // PF accepts the rules but does not ask them
+	skipLo    bool
+	noAccount bool
+	wake      int64
+	user      uint32
+	routeCh   chan struct{}
+	log       []string
+	failOn    string
+}
+
+func newMac() *mac {
+	return &mac{mainRules: "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all\n",
+		routes: map[string]bool{}, other: map[string]string{}, routeCh: make(chan struct{}, 1)}
+}
+
+func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string, error) {
+	cmd := tool[strings.LastIndex(tool, "/")+1:] + " " + strings.Join(args, " ")
+	m.log = append(m.log, cmd)
+	if m.failOn != "" && strings.Contains(cmd, m.failOn) {
+		return "", errors.New("a system tool failed")
+	}
+	switch {
+	case cmd == "pfctl -s rules":
+		return m.mainRules, nil
+	case cmd == "pfctl -a "+anchor+" -f -":
+		m.anchor = stdin
+	case cmd == "pfctl -a "+anchor+" -F rules":
+		m.anchor = ""
+	case cmd == "pfctl -a "+anchor+" -s rules":
+		return m.anchor, nil
+	case cmd == "pfctl -a "+anchor+" -s labels":
+		if m.anchor == "" {
+			return "", nil
+		}
+		return fmt.Sprintf("cavevpn:guard_drops 1 %d 0 0 0 0 0 0\n", m.drops), nil
+	case strings.Contains(cmd, "pfctl -E"):
+		m.tokens++
+		return "pf enabled\nToken : 4242\n", nil
+	case cmd == "pfctl -X 4242":
+		m.tokens--
+	case cmd == "pfctl -s info":
+		return "Status: Enabled for 0 days\n", nil
+	case cmd == "pfctl -v -s Interfaces":
+		if m.skipLo {
+			return "all\nlo0 (skip)\n", nil
+		}
+		return "all\nlo0\n", nil
+	case strings.HasPrefix(cmd, "pfctl"):
+		if !strings.Contains(cmd, "states") {
+			return "", fmt.Errorf("unexpected: %s", cmd)
+		}
+	case strings.HasPrefix(cmd, "scutil --dns"):
+		s, _ := parseEntry(m.dns)
+		out := "DNS configuration\n\nresolver #1\n"
+		for i, a := range s {
+			out += fmt.Sprintf("  nameserver[%d] : %s\n", i, a)
+		}
+		return out, nil
+	case cmd == "scutil ":
+		switch {
+		case strings.Contains(stdin, "show "):
+			return m.dns, nil
+		case strings.Contains(stdin, "remove "+storeBase+"/DNS"):
+			m.dns = ""
+		default:
+			_, rest, _ := strings.Cut(stdin, "ServerAddresses * ")
+			line, _, _ := strings.Cut(rest, "\n")
+			m.dns = "<dictionary> {\n  ServerAddresses : <array> {\n"
+			for i, s := range strings.Fields(line) {
+				m.dns += fmt.Sprintf("    %d : %s\n", i, s)
+			}
+			m.dns += "  }\n}\n"
+		}
+	case strings.HasPrefix(cmd, "route -n add"):
+		if m.other[args[3]] == "" {
+			m.routes[args[3]] = true
+		} // like the real tool, it does not always say that it failed
+	case strings.HasPrefix(cmd, "route -n get"):
+		return m.lookup(args[3]), nil
+	case strings.HasPrefix(cmd, "netstat"), strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
+		strings.HasPrefix(cmd, "ipconfig"):
+		return "", nil
+	case strings.HasPrefix(cmd, "arp"), strings.HasPrefix(cmd, "ndp"):
+		return "? (192.168.1.1) at 2:0:0:0:0:1 on en0", nil
+	default:
+		return "", fmt.Errorf("unexpected: %s", cmd)
+	}
+	return "", nil
+}
+
+func (m *mac) lookup(dst string) string {
+	best, link := -1, "en0"
+	if a, err := netip.ParseAddr(dst); err == nil {
+		for r := range m.routes {
+			if p := netip.MustParsePrefix(r); p.Contains(a) && p.Bits() > best && m.link != nil {
+				best, link = p.Bits(), tunnelLink
+			}
+		}
+		for r, l := range m.other {
+			if p := netip.MustParsePrefix(r); p.Contains(a) && p.Bits() > best {
+				best, link = p.Bits(), l
+			}
+		}
+	}
+	return "   gateway: 192.168.1.1\n interface: " + link + "\n"
+}
+
+func (m *mac) openTunnel(int) (wire, error) {
+	m.log = append(m.log, "open tunnel")
+	m.link = &fakeWire{m: m}
+	return m.link, nil
+}
+func (m *mac) linkExists(n string) bool                              { return n == tunnelLink && (m.link != nil || m.foreign) }
+func (m *mac) card(n string) (uplink, error)                         { return uplink{index: 4, mtu: 1500, name: n}, nil }
+func (m *mac) nets() []policy.LocalNet                               { return nil }
+func (m *mac) account(n string) (uint32, bool)                       { return dnsUID, n == DNSAccount && !m.noAccount }
+func (m *mac) admin() bool                                           { return true }
+func (m *mac) ask(context.Context, netip.Addr) bool                  { return m.link != nil }
+func (m *mac) wakeTime() int64                                       { return m.wake }
+func (m *mac) consoleUser() uint32                                   { return m.user }
+func (m *mac) powerChanges(context.Context) <-chan struct{}          { return nil }
+func (m *mac) routeChanges(context.Context) (<-chan struct{}, error) { return m.routeCh, nil }
+func (m *mac) probe(int, bool) error {
+	if !m.leaky && strings.Contains(m.anchor, "block drop out quick all") {
+		m.drops++
+		return errors.New("no route to host")
+	}
+	return nil
+}
+
+type fakeWire struct {
+	m        *mac
+	endpoint netip.AddrPort
+	card     int
+	dropped  int
+}
+
+func (w *fakeWire) index() int { return 30 }
+func (w *fakeWire) configure(t *platform.Tunnel, card int) error {
+	w.m.log = append(w.m.log, "configure tunnel")
+	w.endpoint, w.card = t.Endpoint, card
+	return nil
+}
+func (w *fakeWire) moveTo(card int) error { w.card = card; return nil }
+func (w *fakeWire) dropStaged() error     { w.dropped++; return nil }
+func (w *fakeWire) stats() (wireStats, error) {
+	return wireStats{endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
+}
+func (w *fakeWire) close() error {
+	w.m.log = append(w.m.log, "close tunnel")
+	w.m.link, w.m.routes = nil, map[string]bool{} // the kernel takes the routes away
+	return nil
+}
+
+type journal map[string]platform.Resource
+
+func (j journal) Intend(r platform.Resource) error   { j[r.ID] = r; return nil }
+func (j journal) Observed(r platform.Resource) error { j[r.ID] = r; return nil }
+func (j journal) Released(id string) error           { delete(j, id); return nil }
+
+func (j journal) list() (rs []platform.Resource) {
+	for _, r := range j {
+		rs = append(rs, r)
+	}
+	return rs
+}
+
+func code(err error) string {
+	var ae *agentapi.Error
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return fmt.Sprint(err)
+}
+
+func connect(t *testing.T, a *Adapter, p platform.Plan, j journal) platform.Verification {
+	t.Helper()
+	ctx := context.Background()
+	for _, step := range []func(context.Context, platform.Plan, platform.Recorder) error{a.Prepare, a.Guard, a.Activate} {
+		if err := step(ctx, p, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := a.Verify(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestConnectAndRestore(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	j := journal{}
+	v := connect(t, a, testPlan(), j)
+	for name, f := range map[string]platform.Finding{"tunnel": v.Tunnel, "route": v.Route, "dns": v.DNS, "block": v.Block, "v4": v.EgressV4} {
+		if f.Status != "pass" {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+	guard := slices.IndexFunc(m.log, func(s string) bool { return strings.HasSuffix(s, "-f -") })
+	if open := slices.Index(m.log, "open tunnel"); guard < 0 || open < guard {
+		t.Errorf("the tunnel came before the guard: %v", m.log)
+	}
+	for _, c := range m.log {
+		if strings.HasPrefix(c, "pfctl") && strings.Contains(c, " -f") && !strings.Contains(c, "-a "+anchor) {
+			t.Errorf("this replaces the rules of the person: %s", c)
+		}
+		if strings.Contains(c, "delete") || strings.Contains(c, "change") {
+			t.Errorf("this touches a route of somebody else: %s", c)
+		}
+	}
+
+	// A new process knows nothing. The link died with the old one.
+	m.link, m.routes = nil, map[string]bool{}
+	next := newAdapter(Options{StateDir: a.dir}, m)
+	states, _ := next.Inspect(context.Background(), nil)
+	if len(states) != 2 {
+		t.Errorf("found by marks alone: %+v", states)
+	}
+	m.log = nil
+	if _, err := next.Restore(context.Background(), j.list(), false, j); err != nil {
+		t.Fatal(err)
+	}
+	if m.anchor != "" || m.dns != "" || m.tokens != 0 || len(j) != 0 {
+		t.Errorf("left: %q %q %d %v", m.anchor, m.dns, m.tokens, j)
+	}
+	if dns, fw := slices.Index(m.log, "scutil "), slices.Index(m.log, "pfctl -a "+anchor+" -F rules"); fw < dns {
+		t.Error("the protection went first")
+	}
+	if err := next.RemoveOwned(context.Background()); err != nil {
+		t.Error("running it twice is safe:", err)
+	}
+}
+
+func TestVerifyLooksAtTraffic(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	m.leaky = true // the rules are listed, but packets pass
+	if v := connect(t, a, testPlan(), journal{}); v.Block.Status != "fail" {
+		t.Errorf("a guard that blocks nothing was believed: %+v", v.Block)
+	}
+	m.leaky = false
+	m.anchor = strings.Replace(m.anchor, "block drop out quick all", "pass out quick all", 1)
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Block.ReasonCode != reasonGuardTampered {
+		t.Errorf("%+v", v.Block)
+	}
+	if !a.repairGuard(context.Background(), false) || !strings.Contains(m.anchor, "block drop out quick all") {
+		t.Error("the guard was not put back")
+	}
+	if a.repairGuard(context.Background(), false) {
+		t.Error("an intact guard was written again")
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		mac  func(*mac)
+		plan func(*platform.Plan)
+		want string
+	}{
+		"strict":              {plan: func(p *platform.Plan) { p.Strict = true }, want: "PROFILE_UNSUPPORTED"},
+		"hold, no account":    {mac: func(m *mac) { m.noAccount = true }, plan: func(p *platform.Plan) { p.Hold = true }, want: "PROFILE_UNSUPPORTED"},
+		"no anchor":           {mac: func(m *mac) { m.mainRules = "pass all\n" }, want: "PROFILE_UNSUPPORTED"},
+		"link name taken":     {mac: func(m *mac) { m.foreign = true }, want: "CONFLICT"},
+		"hold, open loopback": {mac: func(m *mac) { m.skipLo = true }, plan: func(p *platform.Plan) { p.Hold = true; p.DNS.Servers = []netip.Addr{addr("127.0.0.1")} }, want: "PROFILE_UNSUPPORTED"},
+	} {
+		m := newMac()
+		if c.mac != nil {
+			c.mac(m)
+		}
+		p := testPlan()
+		if c.plan != nil {
+			c.plan(&p)
+		}
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		if err := a.Prepare(ctx, p, nil); code(err) != c.want {
+			t.Errorf("%s: %v", name, err)
+		}
+		if name == "link name taken" {
+			continue // Guard does not need the link
+		}
+		if err := a.Guard(ctx, p, nil); code(err) != c.want || m.anchor != "" || m.tokens != 0 {
+			t.Errorf("%s: refused with %v, but something changed", name, err)
+		}
+	}
+}
+
+func TestAnotherVPNKeepsItsRoutes(t *testing.T) {
+	m := newMac()
+	m.other["0.0.0.0/1"] = "utun3"
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	ctx, p := context.Background(), testPlan()
+	if err := a.Guard(ctx, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Activate(ctx, p, nil); code(err) != "CONFLICT" {
+		t.Errorf("%v", err)
+	}
+	if m.other["0.0.0.0/1"] != "utun3" {
+		t.Error("the other VPN lost its route")
+	}
+}
+
+func TestForeignRulesStay(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), journal{})
+	const theirs = "pass in quick on en9 all no state"
+	m.anchor += theirs + "\n"
+	err := a.RemoveOwned(context.Background())
+	if code(err) != "RESTORE_CONFLICT" || strings.TrimSpace(m.anchor) != theirs {
+		t.Errorf("%v, anchor %q", err, m.anchor)
+	}
+	if m.link != nil || m.dns != "" {
+		t.Error("the rest must be removed all the same")
+	}
+}
+
+func TestSwitchAndHold(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	j := journal{}
+	p := testPlan()
+	connect(t, a, p, j)
+	next := testPlan()
+	next.Hold = true
+	next.Tunnel.Endpoint = netip.MustParseAddrPort("203.0.113.8:51820")
+	if err := a.Guard(context.Background(), next, j); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.anchor, "203.0.113.7") || !strings.Contains(m.anchor, "203.0.113.8") {
+		t.Error("the old exit must work until the new one takes over")
+	}
+	if m.link.dropped != 1 {
+		t.Error("packets of applications still wait inside the tunnel")
+	}
+	if err := a.Activate(context.Background(), next, j); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.anchor, "203.0.113.7") {
+		t.Error("the old exit is still open")
+	}
+}
+
+func TestObserve(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	ctx, cancel := context.WithCancel(context.Background())
+	ev, err := a.Observe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := <-ev
+	if first.Kind != platform.EventNetworkChanged || !strings.HasPrefix(first.Network.ID, "net_") || first.Network.Label != "" {
+		t.Errorf("%+v", first)
+	}
+	m.routeCh <- struct{}{} // nothing really changed
+	select {
+	case e := <-ev:
+		t.Errorf("an event without a change: %+v", e)
+	case <-time.After(3 * settle):
+	}
+	cancel()
+	if _, open := <-ev; open {
+		t.Error("the stream must end")
+	}
+
+	o := &observer{a: a, out: make(chan platform.Event, 4), done: make(chan struct{})}
+	m.wake, m.user = 5, 502
+	o.slow(context.Background())
+	if e := <-o.out; e.Kind != platform.EventResume {
+		t.Errorf("%+v", e)
+	}
+	if e := <-o.out; e.Kind != platform.EventUserSwitched {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestCounters(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	c, err := a.ReadCounters(context.Background())
+	if err != nil || c.RxBytes != nil || c.HandshakeAge != nil {
+		t.Errorf("without a tunnel there is nothing to count: %+v", c)
+	}
+	connect(t, a, testPlan(), journal{})
+	m.drops = 5
+	c, _ = a.ReadCounters(context.Background())
+	if *c.FirewallDrops != 5 || *c.RxBytes != 7 || *c.TxBytes != 9 || !*c.InterfaceUp {
+		t.Errorf("%+v", c)
+	}
+	if err := a.Guard(context.Background(), testPlan(), nil); err != nil {
+		t.Fatal(err)
+	}
+	m.drops = 1 // PF starts again at zero with new rules
+	if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 6 {
+		t.Errorf("the count went backwards: %d", *c.FirewallDrops)
+	}
+}

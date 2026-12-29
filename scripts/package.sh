@@ -57,7 +57,6 @@ build_linux_role_bundle() {
     GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/gatewayd" ./cmd/gatewayd
     GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/net-helper" ./cmd/net-helper
     GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/cavectl" ./cmd/cavectl
-    GOOS=linux GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$pkgroot/usr/local/bin/cavevpn-linux-agent" ./cmd/cavevpn-linux-agent
   )
 
   cp -R "$ROOT/apps/admin-web/dist/." "$pkgroot/usr/share/cavevpn/admin-web/"

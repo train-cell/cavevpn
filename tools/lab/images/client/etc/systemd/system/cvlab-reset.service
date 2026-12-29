@@ -1,0 +1,13 @@
+[Unit]
+Description=Start with an unconfigured network card, like a real computer
+DefaultDependencies=no
+Before=cavevpn-guard.service network-pre.target sysinit.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/cvlab-reset
+
+[Install]
+WantedBy=sysinit.target
