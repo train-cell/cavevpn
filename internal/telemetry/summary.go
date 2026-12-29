@@ -92,6 +92,12 @@ func (c chart) series(i int, s Series) contracts.MetricSummarySeriesItem {
 		point := contracts.MetricSummarySeriesItemPointsItem{At: stamp(c.when(r.start))}
 		if v, ok := r.cells[i].Value(s.Metric.Kind); ok {
 			point.Value = ptr(tidy(v))
+			// An amount says little without the time it took. The bucket that
+			// is still running, the first one and those next to a sleep are
+			// only partly measured.
+			if t := r.cells[i].Covered; s.Metric.Kind == Total && t > 0 && t < 0.99*float64(c.width) {
+				point.MeasuredSeconds = ptr(max(tidy(t), 0.001))
+			}
 		}
 		item.Points = append(item.Points, point)
 		next = r.start + c.width
