@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -51,7 +52,8 @@ type Engine struct {
 	peers    []netstate.Peer
 	revoked  map[string]time.Time
 	pending  *pendingChange
-	closed   map[int]bool // slots shut by a running change or missing proof
+	closed   map[int]bool // slots shut by a running change or missing proof, never edited in place
+	gated    bool         // the kernel has accepted closed, so it can be told to people
 	health   map[string]Health
 	seen     map[string]ExitIP  // by exit
 	verdicts map[string]verdict // by exit, what the seen address means
@@ -224,7 +226,7 @@ func (e *Engine) build(ctx context.Context) error {
 	}
 	e.mu.Lock()
 	e.machine = m
-	e.closed = map[int]bool{}
+	e.closed, e.gated = map[int]bool{}, false
 	for _, p := range e.running.InUse() {
 		e.closed[p.Slot] = true
 	}
@@ -240,6 +242,11 @@ func (e *Engine) build(ctx context.Context) error {
 	} {
 		if err := step.run(ctx, v); err != nil {
 			return wrap("INTERNAL", step.name, err)
+		}
+		if step.name == "rules" { // they carry the gate
+			e.mu.Lock()
+			e.gated = true
+			e.mu.Unlock()
 		}
 	}
 	for _, h := range e.probeAll(ctx, v) {
@@ -272,38 +279,66 @@ func (e *Engine) unprovenLocked() map[int]bool {
 func (e *Engine) gateWaits() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.healthy && !reflect.DeepEqual(e.unprovenLocked(), e.closed)
+	return e.healthy && (!e.gated || !maps.Equal(e.unprovenLocked(), e.closed))
 }
 
 // openProven opens every slot except profiles that promise full protection
 // and cannot prove it right now.
 func (e *Engine) openProven(ctx context.Context) error {
 	e.mu.Lock()
-	closed := e.unprovenLocked()
-	for _, p := range e.running.InUse() {
-		h := e.health[p.ID]
-		if closed[p.Slot] && !e.closed[p.Slot] {
-			e.log.Warn("combined protection is not proven, so its path is closed", "profile", p.ID, "missing", strings.Join(h.missing(), " "))
-		} else if e.closed[p.Slot] && !closed[p.Slot] {
-			e.log.Info("the path is open again", "profile", p.ID)
-		}
-	}
-	same := reflect.DeepEqual(closed, e.closed)
-	e.closed = closed
-	for id, h := range e.health {
-		if p := e.running.ProfileByID(id); p != nil {
-			h.Gate = gate(closed[p.Slot])
-			e.health[id] = h
-		}
+	before, closed := e.closed, e.unprovenLocked()
+	same := e.gated && maps.Equal(closed, before)
+	if same {
+		e.tellGatesLocked()
 	}
 	e.mu.Unlock()
 	if same {
 		return nil
 	}
-	if err := e.sys.SetClosed(ctx, slots(closed)); err != nil {
+	if err := e.setGate(ctx, closed); err != nil {
 		return wrap("INTERNAL", "gate", err)
 	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for _, p := range e.running.InUse() {
+		if closed[p.Slot] && !before[p.Slot] {
+			e.log.Warn("combined protection is not proven, so its path is closed", "profile", p.ID, "missing", strings.Join(e.health[p.ID].missing(), " "))
+		} else if before[p.Slot] && !closed[p.Slot] {
+			e.log.Info("the path is open again", "profile", p.ID)
+		}
+	}
 	return nil
+}
+
+// setGate tells the kernel which slots pass nothing. It is the only place that
+// moves the gate of a machine that runs. What people hear about a path follows
+// the kernel: when it refuses, the old value stays and counts as unknown until
+// another try works.
+func (e *Engine) setGate(ctx context.Context, closed map[int]bool) error {
+	err := e.sys.SetClosed(ctx, slots(closed))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.gated = err == nil; e.gated {
+		e.closed = closed
+	}
+	e.tellGatesLocked()
+	return err
+}
+
+func (e *Engine) tellGatesLocked() {
+	for id, h := range e.health {
+		if p := e.running.ProfileByID(id); p != nil {
+			h.Gate = e.gateLocked(p.Slot)
+			e.health[id] = h
+		}
+	}
+}
+
+func (e *Engine) gateLocked(slot int) string {
+	if !e.gated {
+		return "unknown"
+	}
+	return gate(e.closed[slot])
 }
 
 func gate(closed bool) string {
@@ -439,17 +474,17 @@ func (e *Engine) result(p *pendingChange) ApplyResult {
 func (e *Engine) move(ctx context.Context, from, to netstate.Policy, prove bool) error {
 	d := compare(from, to, e.Peers())
 
-	e.mu.Lock()
+	e.mu.RLock()
+	shut := maps.Clone(e.closed)
+	e.mu.RUnlock()
 	for s := range d.path {
-		e.closed[s] = true
+		shut[s] = true
 	}
-	shut := slots(e.closed)
-	e.mu.Unlock()
 	if len(d.path) > 0 {
 		if err := e.stage(stageClosed); err != nil {
 			return err
 		}
-		if err := e.sys.SetClosed(ctx, shut); err != nil {
+		if err := e.setGate(ctx, shut); err != nil {
 			return wrap("INTERNAL", "gate", err)
 		}
 	}
@@ -773,13 +808,13 @@ func (e *Engine) goBack(ctx context.Context, reason string) error {
 // shutAll closes every profile. It is the last resort and must not depend on
 // anything that just failed.
 func (e *Engine) shutAll(ctx context.Context) {
-	e.mu.Lock()
+	e.mu.RLock()
+	all := maps.Clone(e.closed)
 	for _, p := range e.running.InUse() {
-		e.closed[p.Slot] = true
+		all[p.Slot] = true
 	}
-	all := slots(e.closed)
-	e.mu.Unlock()
-	if err := e.sys.SetClosed(ctx, all); err != nil {
+	e.mu.RUnlock()
+	if err := e.setGate(ctx, all); err != nil {
 		e.log.Error("closing failed", "cause", cause(err))
 	}
 }

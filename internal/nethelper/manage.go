@@ -61,7 +61,7 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 			unknown := Finding{Status: "unknown"}
 			h = Health{ProfileID: p.ID, Resolver: unknown, Filters: unknown, Upstream: unknown, Tunnel: unknown, Route: unknown, IPv4: unknown, IPv6: unknown, Address: unknown}
 		}
-		h.Gate = gate(e.closed[p.Slot])
+		h.Gate = e.gateLocked(p.Slot)
 		st.Health = append(st.Health, h)
 	}
 	for _, c := range netstate.Categories {

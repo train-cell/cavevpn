@@ -123,6 +123,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Gateway: the panel keeps getting news from the network part when the first exchange with it after a start failed.
 - Gateway: which address websites see is now remembered for each exit. After full protection moved to another exit, the new one counted as right because the old one was, for up to five minutes. Now it is asked about at once, and a wrong address of the old exit no longer closes the new one.
 - Gateway: a wrong address stays wrong until the right one is seen, also after a restart of the gateway, and also when only the other address family answers. Before, a restart opened the path if the checking service was silent just then.
+- Gateway: a path that has to close closes as soon as the wrong address is known. It no longer waits for the question about the next exit, and a broken profile no longer stops the questions about another one.
+- Gateway: a path is called closed only when the kernel has closed it. When the kernel refuses, the panel says that it is unknown and the gateway tries again.
 - Gateway: the package needs Unbound 1.16 or newer. Ubuntu 24.04 and Debian 13 have it.
 - Gateway: full protection closes also when a check finds something missing in the moment in which something else is being changed. Before, the path could stay open until the next check found something new.
 - Gateway: a DNS provider whose answers have false signatures closes the path of full protection. It was treated like one that does not answer. No false name was ever accepted.
