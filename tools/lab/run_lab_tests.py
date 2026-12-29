@@ -91,7 +91,9 @@ class Computer:
 
     def wait_online(self, v4=True):
         want = "ip -4 route show default | grep -q 'dev eth0' && " if v4 else ""
-        until("the network", lambda: sh(self.box, want + "ip -6 route show default | grep -q 'dev eth0'", ok=False).returncode == 0, 40)
+        # A lost first question to the DHCP server is repeated after longer and
+        # longer pauses. NetworkManager starts over after 45 s.
+        until("the network", lambda: sh(self.box, want + "ip -6 route show default | grep -q 'dev eth0'", ok=False).returncode == 0, 100)
 
     def plan(self, exit=1, **over):
         e = EXITS[exit]
