@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { FlaskConical } from "lucide-react";
 import { Button, Modal } from "@cavevpn/ui";
-import { useAgent, useText } from "../app";
+import { useAgent, useText, useUi } from "../app";
 import { texts } from "../lib/text";
 import "./demo.css";
 
@@ -9,6 +9,7 @@ const T = texts({
   title: ["Προσομοίωση", "Simulation"],
   text: ["Οι servers είναι φανταστικοί. Η IP σου δεν αλλάζει και τίποτα δεν προστατεύεται.", "The servers are invented. Your IP does not change and nothing is protected."],
   connected: ["Δεν συνδέθηκες πραγματικά. Οι ιστοσελίδες βλέπουν ακόμη τη δική σου IP.", "You are not really connected. Websites still see your own IP."],
+  numbers: ["Οι αριθμοί αυτής της σελίδας είναι φανταστικοί. Η δική σου σύνδεση δεν μετρήθηκε.", "The numbers on this page are invented. Your own connection was not measured."],
   how: ["Πώς συνδέομαι αληθινά", "How to connect for real"],
   real: ["Αληθινή σύνδεση", "A real connection"],
   only: ["Αυτό το πρόγραμμα δείχνει μόνο πώς μοιάζει η εφαρμογή. Δεν μπορεί να αλλάξει το δίκτυό σου.", "This program only shows what the app looks like. It cannot change your network."],
@@ -24,11 +25,13 @@ export function DemoBanner(): ReactElement {
   const [open, setOpen] = useState(false);
   // The moment when a person believes it: the window looks as it will look with a real exit.
   const connected = useAgent((s) => ["EXIT_ACTIVE", "HOME_ACTIVE", "DEGRADED"].includes(s.snapshot?.state ?? ""));
+  // A speed that somebody could take for their own is the worst kind of invented number.
+  const metrics = useUi((s) => s.view === "metrics");
   return (
     <section className="demo-banner" aria-label={t("title")} data-testid="demo-banner">
       <FlaskConical size={16} aria-hidden="true" />
       <strong>{t("title")}</strong>
-      <span role="status">{t(connected ? "connected" : "text")}</span>
+      <span role="status">{t(metrics ? "numbers" : connected ? "connected" : "text")}</span>
       <button type="button" onClick={() => setOpen(true)}>
         {t("how")}
       </button>
