@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/resolver"
 )
 
@@ -212,6 +213,55 @@ func TestMissingNamesDoNotCutALivingTunnel(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Late names excuse nothing else. What a connection needs besides them still
+// ends it, and what the app says is what the guard does.
+func TestLateNamesExcuseNothingElse(t *testing.T) {
+	t.Run("no way out", func(t *testing.T) {
+		in(t, func(w *world) {
+			a := w.filtered()
+			w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrNoAnswer })
+			w.os.set(func(o *fakeOS) { o.broken["egressV4"] = platform.Finding{Status: "fail", ReasonCode: "NO_ANSWER"} })
+			over := make(chan struct{})
+			go func() { w.send(10*time.Second, 900, 9000); close(over) }()
+			a.ask("health.run", set{"checks": []string{"dns"}, "revealExitIp": false})
+			a.within(5*time.Second, "BLOCKED EGRESS_FAILED")
+			time.Sleep(3 * time.Second) // the attempts begin, and hold everything back
+			if w.os.now() != "closed" {
+				t.Errorf("applications reach %q", w.os.now())
+			}
+			<-over
+		})
+	})
+	t.Run("the wrong address", func(t *testing.T) {
+		in(t, func(w *world) {
+			a, x := w.ready(set{"failureMode": "strict", "dnsPolicy": "local-filter"})
+			a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+			a.known(x)
+			w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrNoAnswer })
+			w.says("198.51.100.99", nil)
+			stop, over := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(over)
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						w.send(time.Second, 900, 9000)
+					}
+				}
+			}()
+			a.ask("health.run", set{"checks": []string{"dns", "exitIp"}, "revealExitIp": false})
+			a.within(15*time.Second, "BLOCKED EXIT_MISMATCH")
+			if w.os.now() != "closed" {
+				t.Errorf("applications reach %q", w.os.now())
+			}
+			close(stop)
+			<-over
+		})
+	})
 }
 
 // Nothing but a handshake now and then. The quiet times between them do not add
