@@ -540,6 +540,10 @@ SCENARIOS = [connects, local_filters, own_unbound, filters_with_tunnel, resolver
 
 
 def prepare():
+    for box in EXITS.values():
+        # A scenario takes the tunnel of an exit down and up again. Without this
+        # the exit would come back without its IPv6 address.
+        sh(box, "sysctl -qw net.ipv6.conf.wg0.keep_addr_on_down=1")
     ids = {e["label"] for e in ask("exits.list")["items"]}
     for n in EXITS:
         if f"Exit {n}" not in ids:
