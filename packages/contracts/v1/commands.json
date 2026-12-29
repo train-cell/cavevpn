@@ -413,6 +413,18 @@
               "null"
             ]
           },
+          "localModelUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "localModelName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "onboardingDone": {
             "type": "boolean"
           },
@@ -441,6 +453,8 @@
           "homeLocationId": null,
           "resolverId": null,
           "exitIpVerifierUrl": null,
+          "localModelUrl": null,
+          "localModelName": null,
           "onboardingDone": false,
           "notifications": true
         }
@@ -2895,6 +2909,93 @@
       }
     },
     {
+      "command": "advice.ask",
+      "kind": "mutate",
+      "request": {
+        "type": "object",
+        "required": [
+          "topic",
+          "language"
+        ],
+        "properties": {
+          "topic": {
+            "enum": [
+              "state",
+              "exits"
+            ]
+          },
+          "language": {
+            "enum": [
+              "el",
+              "en"
+            ]
+          },
+          "profileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the topic exits: only exits that this profile accepts are compared."
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "adviceId",
+          "rules",
+          "exitIds",
+          "waiting",
+          "reasonCode"
+        ],
+        "properties": {
+          "adviceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rules": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the fixed rules say. Always there, with a model and without one."
+          },
+          "exitIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The exits by the numbers that both texts use, starting with 1."
+          },
+          "waiting": {
+            "type": "boolean",
+            "description": "A model was asked. Its answer comes once with advice.answered."
+          },
+          "reasonCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why no model was asked."
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "topic": "state",
+          "language": "en"
+        },
+        "response": {
+          "adviceId": "advice-1",
+          "rules": "Traffic is stopped. The exit did not answer.",
+          "exitIds": [],
+          "waiting": true,
+          "reasonCode": null
+        }
+      }
+    },
+    {
       "command": "metrics.summary",
       "kind": "read",
       "request": {
@@ -3315,6 +3416,8 @@
             "homeLocationId": null,
             "resolverId": null,
             "exitIpVerifierUrl": null,
+            "localModelUrl": null,
+            "localModelName": null,
             "onboardingDone": false,
             "notifications": true
           },
@@ -3486,6 +3589,8 @@
         "homeLocationId": null,
         "resolverId": null,
         "exitIpVerifierUrl": null,
+        "localModelUrl": null,
+        "localModelName": null,
         "onboardingDone": false,
         "notifications": true
       }
@@ -3548,6 +3653,52 @@
       "example": {
         "changeId": "chg-1",
         "outcome": "confirmed"
+      }
+    },
+    {
+      "event": "advice.answered",
+      "terminal": true,
+      "data": {
+        "type": "object",
+        "required": [
+          "adviceId",
+          "text",
+          "model",
+          "reasonCode"
+        ],
+        "properties": {
+          "adviceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text of the model, at most 1200 characters. Show it as text and next to the rules. It is never a command and never a proof."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasonCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is no text of the model."
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "adviceId": "advice-1",
+        "text": "The exit does not answer. Check whether the server is on.",
+        "model": "small-local-model",
+        "reasonCode": null
       }
     },
     {
