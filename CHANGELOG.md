@@ -34,6 +34,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
 - Rules per network, exceptions for devices next to you that end by themselves, and changes that are taken back when you do not confirm them within 60 seconds.
+- The privacy page lists every call to the outside, with its reason, its time and how to stop it. A test compares the list with the code of the service.
 - An administrator can put a profile in place with `cavevpn-agent manage`. Everybody on the computer may use it, and nobody can save or connect one with less protection.
 - An explanation of the current state and a comparison of the exits that a profile accepts, written by fixed rules. If you run a language model on this computer yourself, it can add its own words beside them. This is off at first, the model gets no names or addresses, and its answer changes nothing.
 - Every reason and every missing requirement has a text in both languages that says what is wrong and what helps.

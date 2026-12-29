@@ -15,6 +15,7 @@ Cave VPN measures the connection for the person who uses it. The numbers stay on
 - `history.db` lives in the private folder of the service and only the service can read it. Together with SQLite's journal it never grows beyond 32 MiB. A full history is about a tenth of that.
 - Stopping and deleting are two separate actions. When history is turned off, nothing more is written from that moment. What is already stored stays readable and keeps expiring after 24 hours and 7 days, also when the service was not running in between: expired rows are removed at the next start, before anything can read them.
 - "Delete history" removes the file at once and leaves the switch as it is. SQLite's extra files are deleted with it, and the service checks that none is left. The file is written with a plain journal, so there is no write-ahead log that could keep deleted rows. On an SSD the drive itself may keep old blocks for a while; disk encryption covers that.
+- The first reading is taken as soon as a tunnel is up. What passes between the last reading and the end of a tunnel is not counted: up to 5 seconds with a window, up to 30 without.
 - A reading looks back at the time since the one before it, up to 30 seconds. After you turn history on or delete it, only the part from that moment on is stored.
 - The list of administrative changes is separate. It belongs to the service and has its own switch.
 - When something goes wrong with a measurement, the value is missing. The connection does not notice.
@@ -99,15 +100,27 @@ While a window is open, `metrics.tick` carries the totals of the session. They k
 
 ## Calls to the outside
 
-Without an action of the person, neither the app nor the service calls anything on the Internet.
+This is the complete list. Every line needs something that a person chose first: an exit, a gateway, a provider, a switch or a button. No line leads to the authors, apart from the pages of the documentation.
 
-| Destination | When | What is sent |
-|---|---|---|
-| The chosen WireGuard server, UDP | While connected | Encrypted packets |
-| The chosen DNS provider, TLS | While filters or a provider are on | Encrypted DNS questions |
-| The sources of filter lists, HTTPS | On an update of the lists | A plain request without identifiers |
-| The address for checking the exit, HTTPS | Only if the person entered one | A plain request |
-| The source of updates, HTTPS | Only if the person turned update checks on | A plain request without identifiers |
+| Who | Why | When | What is sent | How to stop it |
+|---|---|---|---|---|
+| The server of the exit or home gateway in use | It is the VPN | While connected, and while the service tries to connect again | Encrypted WireGuard packets | Disconnect |
+| Your other exits | To compare how fast they answer | Only when you press "Measure exits" | One WireGuard handshake for each exit, outside a tunnel | Do not measure |
+| A home gateway you join | To prove that the invitation is real and that its owner let you in | Only while you join it | WireGuard handshakes, and the code that you compare | Cancel, or leave the gateway |
+| The DNS of the network you are on | To find an exit whose file gives a name and not a number | Before a connection. While a tunnel works, the question goes through it | The name of the exit's server, readable for that network | Use a file with a number, or ask the provider for one |
+| The DNS provider you chose | To look up the names that your programs ask for | While local filters are on. The checks add a question for a made-up name every 30 to 60 seconds | DNS questions, encrypted with TLS | Turn local filters off, or choose another provider |
+| The DNS of the exit or home gateway | The same, with a profile that uses its DNS | While connected. The checks add a question for a made-up name below `example.com` | DNS questions, inside the tunnel | Choose a profile with local filters |
+| `192.0.2.1` and `2001:db8::1` | To start the tunnel and to test that nothing gets around it. These addresses are reserved for examples and belong to nobody | With every connection and every check | One byte. It goes into the tunnel, or the guard stops it | Disconnect |
+| The service that checks the exit's address | To see whether your traffic leaves where it should | Only if you entered one. After connecting, then every 5 minutes, or every 30 in the "movie" profile | A plain HTTPS request. The service sees the address of the exit | Clear the address in the settings |
+| The sources of the filter lists | To get a newer list | Only when you press "Update" | A plain HTTPS request, with the mark of the version you have | Do not update. The lists that came with the app stay |
+| The source of updates | To see whether there is a new version, and to download it when you say so | Once a day, only if you turned update checks on. Off at first | A plain HTTPS request without identifiers | Turn update checks off |
+| A gateway you manage | To show and change its settings | Only after you open its page and sign in | What you do there, over TLS, and over SSH when it is another computer | Sign out, or do not open its page |
+| A language model on this computer | To explain the state in other words | Only if you set one, and only when you ask. Off at first | Codes and totals to a loopback address. What that program does with them is up to it | Clear its address in the settings |
+| Help pages | To read more | Only when you open one | Your browser opens a page on github.com or wireguard.com | Do not open them |
+
+Signing in to a hotel or café network is not in the list, because Cave VPN calls no test page for that. It takes the answer from the system, which may ask a server of its own.
+
+`go test ./cmd/cavevpn-agent -run Outside` goes through the code of the service for all systems and fails when a file can open a connection that no line covers.
 
 ## Checking it yourself
 
