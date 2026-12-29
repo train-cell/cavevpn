@@ -22,6 +22,8 @@ const (
 	HostFile    = ConfigDir + "/host.json"
 	ProgramDir  = "/usr/lib/cavevpn"
 	FilterSeed  = "/usr/share/cavevpn/filters"
+	Panel       = "/usr/share/cavevpn/panel"
+	Filters     = "/var/lib/cavevpn-filters"
 	DaemonState = "/var/lib/cavevpn-gateway"
 	DaemonRun   = "/run/cavevpn-gateway"
 	Console     = DaemonRun + "/console.sock"

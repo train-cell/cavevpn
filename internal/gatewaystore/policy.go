@@ -59,6 +59,7 @@ const (
 type Operation struct {
 	ID           string
 	Kind         string
+	Login        string // the sign-in that saw the preview
 	BaseRevision uint64
 	Policy       netstate.Policy
 	Preview      json.RawMessage
@@ -71,14 +72,14 @@ type Operation struct {
 	SettledAt    *time.Time
 }
 
-const operationColumns = "id, kind, base_revision, policy, preview, names, stage, reason, created_at, expires_at, applied_at, settled_at"
+const operationColumns = "id, kind, login, base_revision, policy, preview, names, stage, reason, created_at, expires_at, applied_at, settled_at"
 
 func scanOperation(scan func(...any) error) (Operation, error) {
 	var o Operation
 	var policy, preview, names string
 	var base, created, expires int64
 	var applied, settled sql.NullInt64
-	if err := scan(&o.ID, &o.Kind, &base, &policy, &preview, &names, &o.Stage, &o.Reason, &created, &expires, &applied, &settled); err != nil {
+	if err := scan(&o.ID, &o.Kind, &o.Login, &base, &policy, &preview, &names, &o.Stage, &o.Reason, &created, &expires, &applied, &settled); err != nil {
 		return o, err
 	}
 	o.BaseRevision, o.Preview, o.Names = uint64(base), json.RawMessage(preview), json.RawMessage(names)
@@ -112,8 +113,8 @@ func (t *Tx) AddOperation(o Operation) error {
 	if err != nil {
 		return err
 	}
-	_, err = t.exec("INSERT INTO operations ("+operationColumns+") VALUES (?, ?, ?, ?, ?, ?, 'previewed', '', ?, ?, NULL, NULL)",
-		o.ID, o.Kind, int64(o.BaseRevision), string(raw), string(o.Preview), string(o.Names), o.CreatedAt.UnixMilli(), o.ExpiresAt.UnixMilli())
+	_, err = t.exec("INSERT INTO operations ("+operationColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, 'previewed', '', ?, ?, NULL, NULL)",
+		o.ID, o.Kind, o.Login, int64(o.BaseRevision), string(raw), string(o.Preview), string(o.Names), o.CreatedAt.UnixMilli(), o.ExpiresAt.UnixMilli())
 	return err
 }
 

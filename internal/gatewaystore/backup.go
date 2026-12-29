@@ -43,6 +43,9 @@ type BackupDevice struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
+// portable are the settings that mean the same on another machine.
+var portable = []string{"audit", "history"}
+
 // Export collects a backup.
 func (t *Tx) Export(gatewayKey string) (Backup, error) {
 	b := Backup{SchemaVersion: 1, Kind: BackupKind, CreatedAt: t.now, GatewayKey: gatewayKey, Devices: []BackupDevice{}, Settings: map[string]string{}}
@@ -75,7 +78,9 @@ func (t *Tx) Export(gatewayKey string) (Backup, error) {
 	return b, t.many("SELECT key, value FROM settings", nil, func(scan func(...any) error) error {
 		var k, v string
 		err := scan(&k, &v)
-		b.Settings[k] = v
+		if slices.Contains(portable, k) {
+			b.Settings[k] = v
+		}
 		return err
 	})
 }
@@ -168,6 +173,9 @@ func (t *Tx) Import(b Backup, sameGateway bool) error {
 		}
 	}
 	for k, v := range b.Settings {
+		if !slices.Contains(portable, k) || v != "on" && v != "off" {
+			continue
+		}
 		if err := t.Set(k, v); err != nil {
 			return err
 		}

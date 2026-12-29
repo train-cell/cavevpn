@@ -88,6 +88,7 @@ func (t *Tx) UseCode(purpose, code string) (bool, error) {
 // Session is a signed-in administrator. Tokens exist only as hashes.
 type Session struct {
 	Role        string
+	Login       string // the sign-in it belongs to, the same after the password was given again
 	CreatedAt   time.Time
 	ExpiresAt   time.Time // the earlier of idle and absolute end
 	ConfirmedAt time.Time // last time the password was given
@@ -102,14 +103,18 @@ func (s Session) CSRF(token string) bool {
 	return subtle.ConstantTimeCompare(s.csrf, digest(token)) == 1
 }
 
-func (t *Tx) StartSession(token, csrf, role string) (Session, error) {
+// StartSession signs a screen in. An empty login begins a new one.
+func (t *Tx) StartSession(token, csrf, role, login string) (Session, error) {
 	a, err := t.Admin()
 	if err != nil {
 		return Session{}, err
 	}
-	s := Session{Role: role, CreatedAt: t.now, ExpiresAt: t.now.Add(SessionIdle), ConfirmedAt: t.now, csrf: digest(csrf)}
-	_, err = t.exec("INSERT INTO admin_sessions (token_hash, csrf_hash, admin_id, role, created_at, seen_at, expires_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		digest(token), digest(csrf), a.ID, role, t.now.UnixMilli(), t.now.UnixMilli(), t.now.Add(SessionMax).UnixMilli(), t.now.UnixMilli())
+	if login == "" {
+		login = NewID("lo")
+	}
+	s := Session{Role: role, Login: login, CreatedAt: t.now, ExpiresAt: t.now.Add(SessionIdle), ConfirmedAt: t.now, csrf: digest(csrf)}
+	_, err = t.exec("INSERT INTO admin_sessions (token_hash, csrf_hash, admin_id, role, login, created_at, seen_at, expires_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		digest(token), digest(csrf), a.ID, role, login, t.now.UnixMilli(), t.now.UnixMilli(), t.now.Add(SessionMax).UnixMilli(), t.now.UnixMilli())
 	return s, err
 }
 
@@ -119,8 +124,8 @@ func (t *Tx) UseSession(token string, touch bool) (Session, error) {
 	var s Session
 	var created, seen, expires, confirmed int64
 	id := digest(token)
-	if err := t.one("SELECT role, created_at, seen_at, expires_at, confirmed_at, csrf_hash FROM admin_sessions WHERE token_hash = ?", []any{id},
-		&s.Role, &created, &seen, &expires, &confirmed, &s.csrf); err != nil {
+	if err := t.one("SELECT role, login, created_at, seen_at, expires_at, confirmed_at, csrf_hash FROM admin_sessions WHERE token_hash = ?", []any{id},
+		&s.Role, &s.Login, &created, &seen, &expires, &confirmed, &s.csrf); err != nil {
 		return s, err
 	}
 	s.CreatedAt, s.ConfirmedAt = fromMilli(created), fromMilli(confirmed)
