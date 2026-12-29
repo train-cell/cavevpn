@@ -123,7 +123,7 @@ A person may also run a model on this computer and set `localModelUrl` and `loca
 
 A change that touches the running connection counts for 60 seconds. `policy.confirm` keeps it, `policy.rollback` takes it back, and so does the agent when nobody answers.
 
-- A change to less protection is never kept because the old connection cannot be made just then. Less protection is everything that an administrator can set a limit for, and going out through the home gateway in place of an exit. The state is `BLOCKED` with the reason until it can. When the old profile protects less than the new one, the connection that is up goes on.
+- A change to less protection is never kept because the old connection cannot be made just then. Less protection is everything that an administrator can set a limit for, more of the local network, going out through the home gateway in place of an exit, and names that go to another provider. When the computer starts again before anybody confirmed the change, the old profile counts. If that one is strict, everything is closed as soon as the service runs. Between the start of the system and that of the service it is not, because the tried profile had asked for less. The state is `BLOCKED` with the reason until it can. When the old profile protects less than the new one, the connection that is up goes on.
 - Only the account that made the change can answer it, or the administrator of the computer. To confirm means "I still have access", and nobody else can say that. Others get `NOT_FOUND`. The same goes for `policy.rollback` later on, also after a restart.
 - `policy.pending` goes only to the account that made the change. `pendingConfirmation` in the snapshot and `policy.settled` also reach the administrator. For everybody else `pendingConfirmation` is `null`.
 - A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
@@ -161,7 +161,9 @@ On a system without `hold-until-verified` a question about the address would let
 With `autoConnect` nobody may be there who sees that it did not work. A strict profile therefore closes everything before its first attempt, and stays `BLOCKED` with the reason when it cannot connect: no network yet, a wrong address, keys that are locked, a setting that is missing. It tries again when the network changes, and also by itself after a while. Where even the guard cannot be set, the state is `ERROR`.
 
 - When a person asks for the connection and nothing was changed yet, a failure still ends with `OFF` and the reason. The same goes for a profile that is not strict.
-- When several profiles fit the same moment, a strict one goes first, and the oldest among equal ones. Filters without a VPN stop no traffic, so they do not keep a rule for a VPN from connecting. If a profile that is not strict fails, they go on.
+- When several profiles fit the same moment, a strict one goes first, and the oldest among equal ones. Filters without a VPN stop no traffic, so they do not keep a rule for a VPN from connecting, also not while they are lost and made again. If a profile that is not strict fails, they go on.
+- What a rule connected stays until a person ends it, also when the computer is back on a trusted network. Filters that were on before do not come back after `connection.disconnect`.
+- A person who asks for filters alone has decided against the VPN on this network, as with `connection.disconnect`. No rule connects until the computer changes network or the service starts again.
 - `connection.disconnect` opens the network again, and the profile stays off until the computer changes network. That works without a recovery journal, and also when somebody changed something in the guard. Only rules that another program put in its place stay, with `ERROR` and `RESTORE_CONFLICT`. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
 
 ### A connection that nobody ended
@@ -191,8 +193,11 @@ A guard that is on record already can be closed without another line in the jour
 | Wrong answers about names, and the tunnel works | `BLOCKED` | `DEGRADED`: applications use the tunnel, and nothing leaves beside it |
 | The exit has a wrong address | `BLOCKED` with `EXIT_MISMATCH` | `ERROR` with `EXIT_MISMATCH`, and the connection stays |
 | The guard does not hold, or nobody can tell whether it does | `ERROR` | `ERROR` with `BLOCK_NOT_CONFIRMED`, and the connection stays |
+| The guard is in place, and without a network there is nothing to try it with (`FLOW_NOT_OBSERVED`) | `CHECKING` with the reason | `CHECKING` with `NO_NETWORK` |
 
-When a look shows that the guard is missing, the agent sets it again at once and looks a second time, so what another program took away is back within a minute. Only what is still wrong then is said. In a profile that is not strict a guard that did not help is not set again for the same reason until it has worked in between, because on macOS every time ends the connections of the other programs.
+When a look shows that the guard is missing, the agent sets it again at once and looks a second time after a second, so what another program took away is back within a minute. Only what is still wrong then is said, and the next look follows after three seconds. When a look does not see the guard at work in a profile that is not strict, the last proof counts until that next look.
+
+In a profile that is not strict the guard is set again three times at once. After that the time in between doubles, from 30 seconds up to about an hour, because another program does not let it stay, and on macOS every time ends the connections of the other programs. The state is `ERROR` meanwhile. With a strict profile there is no such limit.
 
 ### When a pause ends
 
