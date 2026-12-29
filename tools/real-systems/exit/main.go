@@ -11,7 +11,7 @@
 //
 // With -plain it uses the ordinary sockets of the system it runs on, for a
 // second computer or a container. With -sink it is only a place that many
-// connections can send to.
+// connections can send to, and with -call it sends to somewhere outside as well.
 package main
 
 import (
@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -69,8 +70,17 @@ func main() {
 	dir := flag.String("dir", "", "folder for the keys and the file of the client")
 	control := flag.String("control", "127.0.0.1:47177", "where the test asks what was seen")
 	sink := flag.String("sink", "", "only take what comes at this address, over TCP and UDP")
+	call := flag.String("call", "", "with -sink: keep sending to this address, which is reserved for documentation")
 	flag.Parse()
 	if *sink != "" {
+		if *call != "" {
+			go func() {
+				if err := callOut(context.Background(), *call, 100*time.Millisecond); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+			}()
+		}
 		if err := serveSink(context.Background(), *sink, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

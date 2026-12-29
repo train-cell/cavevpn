@@ -49,13 +49,15 @@ type Console struct {
 
 // scene is everything that is known about this computer.
 type scene struct {
-	agent    string // running | silent | absent
-	state    string
-	reason   string
-	report   contracts.RecoveryReport
-	service  contracts.ServiceStatusResponse
-	starts   bool  // a connection would come up again at the next start
-	damaged  bool  // the journal
+	agent   string // running | silent | absent
+	state   string
+	reason  string
+	report  contracts.RecoveryReport
+	service contracts.ServiceStatusResponse
+	starts  bool // a connection would come up again at the next start
+	damaged bool // the journal
+	// What is wrong although nothing is connected, by reason.
+	wrong    []string
 	unlooked error // the system could not be asked
 	client   *ipc.Client
 	revision int64
@@ -98,6 +100,9 @@ func (c *Console) look(ctx context.Context) *scene {
 		if err == nil {
 			// Good to know, but nothing depends on it.
 			_ = c.ask(ctx, s, "service.status", struct{}{}, &s.service)
+			var can contracts.Capabilities
+			_ = c.ask(ctx, s, "capabilities.get", struct{}{}, &can)
+			s.wrong = wrong(can)
 			s.state = snap.State
 			if snap.ReasonCode != nil {
 				s.reason = *snap.ReasonCode
@@ -126,6 +131,17 @@ func (c *Console) look(ctx context.Context) *scene {
 	}
 	s.survey(ctx, c, jn)
 	return s
+}
+
+// wrong names what a part of the system says about itself although it is there and
+// nothing is connected. With a connection the state and its checks say it.
+func wrong(can contracts.Capabilities) (reasons []string) {
+	for _, it := range can.Items {
+		if it.Supported && !it.Configured && it.ReasonCode != nil && !slices.Contains(reasons, *it.ReasonCode) {
+			reasons = append(reasons, *it.ReasonCode)
+		}
+	}
+	return reasons
 }
 
 // survey asks the system itself.
@@ -206,7 +222,7 @@ func (c *Console) Doctor(ctx context.Context) int {
 	s := c.look(ctx)
 	defer s.close()
 	code := Fine
-	if s.agent != "running" || s.report.Needed || slices.Contains([]string{"BLOCKED", "ERROR", "DEGRADED"}, s.state) {
+	if s.agent != "running" || s.report.Needed || len(s.wrong) > 0 || slices.Contains([]string{"BLOCKED", "ERROR", "DEGRADED"}, s.state) {
 		code = Attention
 	}
 	if s.unlooked != nil {
@@ -252,6 +268,9 @@ func (c *Console) Doctor(ctx context.Context) int {
 		c.list(other)
 	}
 	fmt.Fprintln(c.Out)
+	for _, reason := range s.wrong {
+		c.why(reason)
+	}
 	switch {
 	case s.report.Needed || s.guarded() && s.agent != "running" || s.state == "BLOCKED" || s.state == "ERROR":
 		c.say("next recover", c.Command+" recover")
@@ -262,6 +281,7 @@ func (c *Console) Doctor(ctx context.Context) int {
 		c.say("next start", c.Start)
 	case s.agent == "silent":
 		c.say("next stop", c.Stop, c.Start)
+	case len(s.wrong) > 0: // what to do has just been said
 	default:
 		c.say("next nothing")
 	}

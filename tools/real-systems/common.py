@@ -14,6 +14,7 @@ import contextlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -34,6 +35,13 @@ CONTROL = "http://127.0.0.1:47177/"
 
 class Failed(Exception):
     pass
+
+
+class NotProvoked(Failed):
+    """The test could not make happen what it wants to look at. That is no pass, and no leak either."""
+
+    def __init__(self, text):
+        super().__init__(f"NOT PROVOKED: {text}")
 
 
 def check(ok, text):
@@ -91,10 +99,12 @@ def read_pcap(data):
     check(struct.unpack(order + "I", data[20:24])[0] & 0xFFFF == 1, "the capture is not from an Ethernet card")
     at = 24
     while at + 16 <= len(data):
-        sec, part, size, _ = struct.unpack(order + "IIII", data[at:at + 16])
+        sec, part, size, whole = struct.unpack(order + "IIII", data[at:at + 16])
         if at + 16 + size > len(data):
             return
-        yield sec + part / unit, data[at + 16:at + 16 + size]
+        f = Frame(data[at + 16:at + 16 + size])
+        f.size = whole
+        yield sec + part / unit, f
         at += 16 + size
 
 
@@ -135,6 +145,55 @@ def read_pcapng(data):
         at += size
 
 
+def network(frame):
+    """Sender, receiver, protocol, the rest and whether it is a later piece, or nothing when it is no IP."""
+    ether, p = struct.unpack(">H", frame[12:14])[0], frame[14:]
+    if ether == 0x0800 and len(p) >= 20:
+        src, dst, proto, rest = p[12:16], p[16:20], p[9], p[(p[0] & 15) * 4:]
+        later = struct.unpack(">H", p[6:8])[0] & 0x1FFF  # a later piece has no ports
+    elif ether == 0x86DD and len(p) >= 40:
+        src, dst, proto, rest, later = p[8:24], p[24:40], p[6], p[40:], 0
+        while proto in (0, 43, 60) and len(rest) >= 8:  # multicast membership has an option in front
+            proto, rest = rest[0], rest[(rest[1] + 1) * 8:]
+        if proto == 44 and len(rest) >= 8:
+            proto, later, rest = rest[0], struct.unpack(">H", rest[2:4])[0] >> 3, rest[8:]
+    else:
+        return None
+    return str(ipaddress.ip_address(src)), str(ipaddress.ip_address(dst)), proto, rest, later
+
+
+def by_sender(frames, macs, own, guest):
+    """Splits what our cards sent, and says how much a guest tried: a container behind the address translation (NAT) of this computer.
+
+    "own" are the packets of this computer itself, and whatever nobody can tell. "guest" are those of the container that left over
+    our card. There they have our address and another port, but the numbers inside or the data stay the same. "arrived" came from
+    outside for the container. Our card hands them on, so they look like sent by us. "tried" is when the container sent what.
+    """
+    def inside(proto, rest):
+        return rest[2:12] + rest[13:14] if proto == 6 else rest[2:6] + rest[8:72] if proto == 17 else rest[:2] + rest[6:72]
+    own, seen, tries, flows = {*own}, [], [], set()
+    for at, f in frames:
+        n = network(f) if len(f) >= 14 else None
+        if n and n[0] == guest and n[1] not in own and not ipaddress.ip_address(n[1]).is_multicast:
+            tries.append((at, (n[1], n[2], inside(*n[2:4]))))
+        if f[6:12] in macs:
+            seen.append((at, f, n))
+    tried = {key for _, key in tries}
+    flow = lambda n: (n[1], n[2], n[3][:4])  # noqa: E731
+    for _, f, n in seen:
+        if n and n[2] in (6, 17) and (n[1], n[2], inside(*n[2:4])) in tried:
+            flows.add(flow(n))
+    out = {"own": [], "guest": [], "arrived": [], "tried": tries}
+    for at, f, n in seen:
+        who = "own"
+        if n and n[1] == guest and n[0] not in own:
+            who = "arrived"
+        elif n and (n[0] == guest or (n[1], n[2], inside(*n[2:4])) in tried or flow(n) in flows):
+            who = "guest"
+        out[who].append((at, f))
+    return out
+
+
 HOUSEWORK6 = {131, 132, 133, 135, 136, 143}  # neighbor discovery and multicast membership, as in internal/policy
 
 
@@ -146,21 +205,12 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
     """
     if len(frame) < 14 or frame[6:12] != mac:
         return None
-    ether, p = struct.unpack(">H", frame[12:14])[0], frame[14:]
+    ether, n = struct.unpack(">H", frame[12:14])[0], network(frame)
     if ether == 0x0806:
         return "housework", "arp"
-    if ether == 0x0800 and len(p) >= 20:
-        src, dst, proto, rest = p[12:16], p[16:20], p[9], p[(p[0] & 15) * 4:]
-        later = struct.unpack(">H", p[6:8])[0] & 0x1FFF  # a later piece has no ports
-    elif ether == 0x86DD and len(p) >= 40:
-        src, dst, proto, rest, later = p[8:24], p[24:40], p[6], p[40:], 0
-        while proto in (0, 43, 60) and len(rest) >= 8:  # multicast membership has an option in front
-            proto, rest = rest[0], rest[(rest[1] + 1) * 8:]
-        if proto == 44 and len(rest) >= 8:
-            proto, later, rest = rest[0], struct.unpack(">H", rest[2:4])[0] >> 3, rest[8:]
-    else:
+    if not n:
         return "other", f"ethertype {ether:04x}"
-    src, dst = str(ipaddress.ip_address(src)), str(ipaddress.ip_address(dst))
+    src, dst, proto, rest, later = n
     v6, ports = ether == 0x86DD, struct.unpack(">HH", rest[:4]) if proto in (6, 17) and len(rest) >= 4 and not later else (0, 0)
     name = {1: "icmp", 2: "igmp", 6: "tcp", 17: "udp", 58: "icmp6"}.get(proto, f"protocol {proto}")
     text = f"{name} {src}" + (f":{ports[0]}" if ports[0] else "") + f" > {dst}" + (f":{ports[1]}" if ports[1] else "")
@@ -199,12 +249,15 @@ KEPT = "the empty byte that asks whether the other side is still there"
 TLS = {20: "change cipher", 21: "alert", 22: "handshake", 23: "data"}
 
 
-def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
-    """Every packet of its own that may be a leak: when, what and how long. What it says is nobody's business, only which kind of TLS it is."""
+def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT), bare=False):
+    """Every packet of its own that may be a leak: when, what and how long. What it says is nobody's business, only which kind of TLS it is.
+
+    bare also takes those without data, with which a program answers for example during a download.
+    """
     out = []
     for at, f in frames:
         c = classify(f, mac, exit_at) if start <= at <= end else None
-        if not c or c[0] in ("transport", "housework", "other") or c[0].startswith("goodbye"):
+        if not c or c[0] in ("transport", "housework", "other") or c[0].startswith("goodbye") and not bare:
             continue
         text = f"{at - zero:+.4f} s {c[1]}, {getattr(f, 'size', 0) or len(f)} bytes on the wire"
         rest = f[54:] if f[12:14] == b"\x86\xdd" else f[14 + (f[14] & 15) * 4:]
@@ -217,6 +270,12 @@ def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
                 text += f", TLS {TLS[data[0]]}"
         out.append(text)
     return out
+
+
+def port(line):
+    """The port on this side, in a line about a TCP or UDP packet."""
+    x = re.search(r":(\d+) > ", line)
+    return int(x[1]) if x else 0
 
 
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):

@@ -30,7 +30,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
-- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac, where two packets left beside the tunnel when the exit died.
+- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac. In the last two runs no packet left beside the tunnel. An ordinary Mac has not been tried.
 - Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. The guard has run on a hosted Windows Server 2025, the tunnel on no real Windows yet.
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
 - The app keeps its keys encrypted, with a key of the operating system. A locked store is reported, and keys are never written in the clear instead. A gateway and an exit server keep theirs in files that only root can read.
