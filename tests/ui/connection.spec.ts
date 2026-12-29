@@ -1,0 +1,97 @@
+import { expect, test } from "../../apps/desktop/e2e/harness";
+
+test("one press from the start connects to the chosen exit", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await expect(cave.main).toHaveText("Connect");
+  await cave.main.click();
+  await expect(cave.main).toHaveText("Cancel");
+  expect(await cave.sent()).toEqual([{ command: "connection.connect", payload: { profileId: "prof-exit", exitId: "exit-fra" } }]);
+  await expect(cave.status).toHaveAttribute("data-tone", "wait");
+  await cave.advance(10_000);
+  await expect(cave.status).toContainText("External exit active");
+  await expect(cave.fact("exit")).toContainText("Φρανκφούρτη 1");
+});
+
+test("the same press works with the keyboard alone", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.main.focus();
+  await cave.page.keyboard.press("Enter");
+  expect(await cave.commands()).toEqual(["connection.connect"]);
+});
+
+test("a double click sends one command", async ({ cave }) => {
+  await cave.open({ scene: "OFF" });
+  await cave.main.dblclick();
+  const commands = await cave.commands();
+  expect(commands.filter((c) => c === "connection.connect")).toHaveLength(1);
+  expect(commands).not.toContain("connection.disconnect");
+});
+
+test("a selection changes nothing until the person agrees", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.row("Στοκχόλμη").first().click();
+  await expect(cave.panel).toHaveAttribute("data-kind", "change");
+  await expect(cave.page.getByTestId("change")).toContainText("Φρανκφούρτη 1");
+  await expect(cave.page.getByTestId("change")).toContainText("Στοκχόλμη");
+  await expect(cave.fact("exit")).toContainText("Φρανκφούρτη 1");
+  expect(await cave.commands()).toEqual([]);
+  await cave.main.click();
+  expect(await cave.sent()).toEqual([{ command: "connection.switch", payload: expect.objectContaining({ exitId: "exit-sto" }) }]);
+});
+
+test("a refused command keeps the old state and says what to do", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en", fail: "connection.connect:PERMISSION_DENIED" });
+  await cave.main.click();
+  await expect(cave.panel.getByRole("alert")).toContainText(/permission/i);
+  await expect(cave.status).toContainText("VPN is off");
+  await expect(cave.main).toBeEnabled();
+});
+
+test("blocked traffic offers a retry and recovery, and never opens the network by itself", async ({ cave }) => {
+  await cave.open({ scene: "BLOCKED", lang: "en" });
+  await expect(cave.status).toContainText("Internet is cut for protection");
+  await expect(cave.panel).toContainText("Disconnect");
+  await cave.advance(120_000);
+  await expect(cave.status).toContainText("Internet is cut for protection");
+  expect(await cave.commands()).toEqual([]);
+});
+
+test("a server that never answered names the missing confirmation first", async ({ cave }) => {
+  await cave.open({ scene: "silent", lang: "en" });
+  await expect(cave.panel).toContainText("sudo cavectl exit confirm");
+  await expect(cave.panel).toContainText("run the first command again with the same key");
+});
+
+test("the menu bar action does the main action, and opens the window when a choice is needed", async ({ cave }) => {
+  await cave.open({ scene: "OFF" });
+  await cave.page.evaluate(() => window.caveDemo!.agent.pressTray());
+  await expect.poll(() => cave.commands()).toEqual(["connection.connect"]);
+  const tray = await cave.page.evaluate(() => window.caveDemo!.agent.tray.at(-1));
+  expect(JSON.stringify(tray)).toContain("Ακύρωση");
+});
+
+test.describe("the public address", () => {
+  const open = async (cave: import("../../apps/desktop/e2e/harness").Cave): Promise<void> => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+    await cave.page.getByRole("button", { name: "Details" }).click();
+    await expect(cave.page.getByTestId("ip")).toHaveCount(0);
+    await cave.page.getByRole("button", { name: "Show IP" }).click();
+    await expect(cave.page.getByTestId("ip")).toContainText("203.0.113.24");
+  };
+  test("hides again after thirty seconds", async ({ cave }) => {
+    await open(cave);
+    await cave.advance(29_000);
+    await expect(cave.page.getByTestId("ip")).toContainText("203.0.113.24");
+    await cave.advance(1500);
+    await expect(cave.page.getByTestId("ip")).toHaveCount(0);
+  });
+  test("hides when the window loses focus", async ({ cave }) => {
+    await open(cave);
+    await cave.page.evaluate(() => window.caveDemo!.agent.blur());
+    await expect(cave.page.getByTestId("ip")).toHaveCount(0);
+  });
+  test("never reaches the storage of the page", async ({ cave }) => {
+    await open(cave);
+    expect(await cave.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("203.0.113");
+  });
+});
