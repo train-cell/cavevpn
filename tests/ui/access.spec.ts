@@ -25,6 +25,22 @@ for (const [theme, lang] of [["dark", "el"], ["light", "en"], ["high-contrast", 
   });
 }
 
+test("nothing inside a page can scroll the window around it", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+  await expect(cave.page.locator("main .page > *").first()).toBeVisible();
+  const moved = await cave.page.evaluate(() => {
+    // Stands for a hidden control or an animation that reaches out of the page.
+    const far = document.createElement("i");
+    far.style.cssText = "position: absolute; top: 3000px; width: 1px; height: 1px";
+    const frame = document.querySelector<HTMLElement>(".window")!;
+    frame.append(far);
+    far.scrollIntoView();
+    frame.scrollTop += 50;
+    return [frame.scrollTop, document.scrollingElement!.scrollTop];
+  });
+  expect(moved).toEqual([0, 0]);
+});
+
 test("axe finds nothing in the administration of the gateway", async ({ cave }) => {
   await cave.open({ lang: "el", theme: "dark", gateway: "active" }, "devices");
   await cave.page.getByLabel("Κωδικός διαχειριστή").fill("demo");
@@ -36,6 +52,8 @@ test("axe finds nothing in the administration of the gateway", async ({ cave }) 
   await dialog.getByRole("checkbox").check({ force: true });
   await dialog.getByRole("button", { name: "Έγκριση" }).click();
   await expect(dialog.getByLabel("Δημόσιο κλειδί της συσκευής")).toHaveAttribute("aria-invalid", "true");
+  // The button comes back a moment after the mistakes are named.
+  await expect(dialog.locator("[aria-busy='true'], [data-waiting], :disabled")).toHaveCount(0);
   await scan(cave, "approval with two mistakes");
   await cave.page.keyboard.press("Escape");
   await cave.advance(5 * 60_000 + 1000);

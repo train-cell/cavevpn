@@ -1,17 +1,19 @@
-# Εργαστήριο δικτύου
+# The network lab
 
-Το εργαστήριο τρέχει τον πραγματικό adapter του Linux μέσα σε containers και μετρά διαρροές από την πλευρά του παρόχου. Όλα τα δίκτυά του είναι εσωτερικά. Δεν βγαίνει τίποτα στο πραγματικό δίκτυο και δεν αλλάζει τίποτα στον υπολογιστή που το φιλοξενεί.
+Ελληνικά: [docs/el/lab-topology.md](el/lab-topology.md)
+
+The lab runs the real Linux adapter inside containers and measures leaks from the side of the provider. All its networks are internal. Nothing goes out to the real network, and nothing changes on the computer that hosts it.
 
 ```mermaid
 flowchart LR
     subgraph LAN["cvplt-lan, cvplt-lan2"]
-        PC["Υπολογιστής υπό δοκιμή\nubuntu, ubuntu-nm, fedora, ubuntu-bare"]
+        PC["Computer under test\nubuntu, ubuntu-nm, fedora, ubuntu-bare"]
     end
-    ISP["cvplt-isp\nπάροχος, DHCP,\nκαταγραφή πακέτων"]
+    ISP["cvplt-isp\nprovider, DHCP,\nrecording of packets"]
     subgraph WAN["cvplt-wan"]
         E1["cvplt-exit1\n203.0.113.1"]
         E2["cvplt-exit2\n203.0.113.2"]
-        NET["cvplt-inet\nπροσομοιωμένο Internet\n198.51.100.10, 2001:db8:100::10"]
+        NET["cvplt-inet\nsimulated Internet\n198.51.100.10, 2001:db8:100::10"]
     end
     PC --- ISP
     ISP --- E1
@@ -19,60 +21,70 @@ flowchart LR
     ISP --- NET
 ```
 
-## Υπολογιστές υπό δοκιμή
+## Computers under test
 
-| Όνομα | Τι έχει | Τι δείχνει |
+| Name | What it has | What it shows |
 |---|---|---|
-| `ubuntu` | Ubuntu 24.04, systemd-networkd, systemd-resolved | Ο adapter φτιάχνει μόνος του τη σύνδεση |
-| `ubuntu-nm` | Ubuntu 24.04, NetworkManager, systemd-resolved | Η σύνδεση ανήκει στο NetworkManager |
-| `fedora` | Fedora 44, NetworkManager, systemd-resolved, firewalld | Συνύπαρξη με άλλο firewall |
-| `ubuntu-bare` | Ubuntu 24.04 χωρίς διαχειριστή DNS | Ο adapter αρνείται και λέει τι λείπει |
+| `ubuntu` | Ubuntu 24.04, systemd-networkd, systemd-resolved | The adapter makes the connection by itself |
+| `ubuntu-nm` | Ubuntu 24.04, NetworkManager, systemd-resolved | The connection belongs to NetworkManager |
+| `fedora` | Fedora 44, NetworkManager, systemd-resolved, firewalld | Living together with another firewall |
+| `ubuntu-bare` | Ubuntu 24.04 without a DNS manager | The adapter refuses and says what is missing. It runs only the scenario `bare_computer`. |
 
-Όλα έχουν systemd ως πρώτη διεργασία, ώστε να δοκιμάζεται και η επανεκκίνηση.
+All four have systemd as the first process, so that a restart can be tested too.
 
-## Διευθύνσεις
+## Addresses
 
-| Δίκτυο | IPv4 | IPv6 |
+| Network | IPv4 | IPv6 |
 |---|---|---|
 | `cvplt-lan` | `10.82.10.0/24` | `fd82:0:10::/64` |
-| `cvplt-lan2`, για αλλαγή δικτύου | `10.82.11.0/24` | `fd82:0:11::/64` |
+| `cvplt-lan2`, for a change of network | `10.82.11.0/24` | `fd82:0:11::/64` |
 | `cvplt-wan` | `10.82.20.0/24` | `fd82:0:20::/64` |
-| Σήραγγα προς τον πρώτο server εξόδου | `10.82.201.0/24` | `fd82:0:201::/64` |
-| Σήραγγα προς τον δεύτερο | `10.82.202.0/24` | `fd82:0:202::/64` |
+| Tunnel to the first exit server | `10.82.201.0/24` | `fd82:0:201::/64` |
+| Tunnel to the second one | `10.82.202.0/24` | `fd82:0:202::/64` |
 
-Οι διευθύνσεις του «Internet» και των servers εξόδου είναι δεσμευμένες για τεκμηρίωση. Δεν ανήκουν σε κανέναν.
+The addresses of the "Internet" and of the exit servers are reserved for documentation. They belong to nobody.
 
-## Χρήση
+## How to use it
 
 ```sh
-python3 tests/lab/host_guard.py                      # ελέγχει ότι οι διευθύνσεις είναι ελεύθερες
-python3 tools/lab/run_lab_tests.py                   # όλα τα σενάρια σε όλους τους υπολογιστές
-python3 tools/lab/run_lab_tests.py fedora -k restart # μερικά σενάρια
-python3 tools/lab/run_lab_tests.py --bench           # χρόνοι και ρυθμός μεταφοράς
-python3 tools/task.py lab-down                       # τα αφαιρεί όλα
+python3 tests/lab/host_guard.py                      # checks that the addresses are free
+python3 tools/lab/run_lab_tests.py                   # all scenarios on all computers
+python3 tools/lab/run_lab_tests.py fedora -k restart # some scenarios
+python3 tools/lab/run_lab_tests.py --bench           # timing and throughput
+python3 tools/task.py lab-down                       # removes everything
 ```
 
-Τα κλειδιά δημιουργούνται όταν ξεκινά το εργαστήριο και χάνονται μαζί του.
+The keys are made when the lab starts, and are gone with it.
 
-## Πώς μετριέται μια διαρροή
+## How a leak is measured
 
-Ο πάροχος καταγράφει κάθε πακέτο που στέλνει ο υπολογιστής υπό δοκιμή. Επιτρέπονται μόνο:
+The provider records every packet that the computer under test sends. Only these are allowed:
 
-- κρυπτογραφημένα πακέτα προς τη διεύθυνση και τη θύρα του επιλεγμένου server εξόδου
-- ό,τι χρειάζεται ένα δίκτυο για να υπάρχει: ARP, DHCP, εύρεση γειτόνων, εγγραφή σε multicast.
+- encrypted packets to the address and port of the chosen exit server
+- what a network needs to exist: ARP, DHCP, neighbor discovery, multicast membership.
 
-Όλα τα άλλα μετρούν ως διαρροή. Όσο διαρκεί η μέτρηση, προγράμματα στέλνουν συνεχώς TCP, UDP, ICMP και DNS με IPv4 και IPv6, με νέα και με παλιά sockets, ακόμη και δεμένα στην κάρτα δικτύου. Κάθε σενάριο ελέγχει πρώτα ότι αυτά πράγματι προσπάθησαν.
+Everything else counts as a leak. During the measurement, programs send TCP, UDP, ICMP and DNS all the time, over IPv4 and IPv6, with new and old sockets, and also with sockets bound to the network card. Every scenario first checks that these programs really tried.
 
-**Το τεστ μπορεί να αποτύχει.** Το σενάριο `leak_test_can_fail` τρέχει την ίδια κίνηση χωρίς VPN και μετά με σήραγγα χωρίς φραγή. Περνά μόνο αν βρεθούν διαρροές και στις δύο περιπτώσεις.
+**The test can fail.** The scenario `leak_test_can_fail` runs the same traffic without a VPN, and then with a tunnel without a guard. It passes only if leaks are found in both cases.
 
-Για την κράτηση μέχρι τον έλεγχο η καταγραφή γίνεται στον server εξόδου, μέσα στη σήραγγα. Εκεί φαίνεται αν πέρασε πακέτο εφαρμογής πριν επιτραπεί.
+For the hold until the check is done, the recording happens on the exit server, inside the tunnel. There it shows whether a packet of an application got through before it was allowed.
 
-## Τι δεν μπορεί να δείξει
+## What it cannot show
 
-- Wi-Fi, αναστολή, αλλαγή χρήστη και μπαταρία. Ένα container δεν τα έχει.
-- Φόρτωση πυρήνα και initramfs. Η επανεκκίνηση ξεκινά από το systemd.
-- Πραγματικές ταχύτητες γραμμής. Όλα τρέχουν στον ίδιο πυρήνα.
-- x86_64. Τα images είναι arm64 όταν ο υπολογιστής είναι arm64.
-- macOS και Windows.
+- Wi-Fi, sleep, a change of user, and battery. A container has none of these.
+- The loading of the kernel and the initramfs. A restart begins at systemd.
+- Real line speeds. Everything runs in the same kernel.
+- x86_64. The images are arm64 when the computer is arm64.
+- macOS and Windows.
 
-Στο OrbStack τα δίκτυα του εργαστηρίου εμφανίζονται ως διαδρομές στον υπολογιστή που το φιλοξενεί όσο είναι ανοικτό. Τις προσθέτει το ίδιο το OrbStack και χάνονται με το `lab-down`.
+On OrbStack, the networks of the lab show as routes on the host while the lab is up. OrbStack adds them by itself, and they go away with `lab-down`.
+
+## Other labs
+
+This lab tests the adapter. Three others use the same idea and have their own commands:
+
+| Lab | What it tests |
+|---|---|
+| `tools/lab-engine/agent_lab.py` | The whole agent with a real resolver |
+| `tools/lab-gateway/run.py` | The gateway and the exit server |
+| `scripts/desktop/linux/lab/lab.py` | The Linux packages of the desktop app: install, update, remove |

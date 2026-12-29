@@ -1,6 +1,18 @@
 # Contributing to Cave VPN
 
-Thank you for your interest in contributing! Cave VPN prioritizes verifiable security, honest status reporting, and offline-first privacy.
+Thank you for being here. Every kind of help counts: a test on your computer, a text that is easier to read, a bug report, or code. You can write to us in English or Greek.
+
+## Where to start
+
+| You want to | Go to |
+|---|---|
+| Try it and tell us how it went | [I tried it on my computer](https://github.com/train-cell/cavevpn/issues/new?template=tried_it.yml) |
+| Report a bug | [Bug report](https://github.com/train-cell/cavevpn/issues/new?template=bug_report.yml) |
+| Suggest something | [Feature request](https://github.com/train-cell/cavevpn/issues/new?template=feature_request.yml), after a look at the [roadmap](ROADMAP.md) |
+| Report a security problem | [SECURITY.md](SECURITY.md), never an issue |
+| Understand the code | The [map of all documents](docs/README.md) |
+
+The easiest way into the code is the interface: `python3 tools/task.py demo` needs no Docker, no server and no rights on your computer. For a small fix just open a pull request. Before a large change open an issue first, so that nobody works for nothing.
 
 ## What you need
 Go, Rust, Node with pnpm (through Corepack) and Python 3.9 or newer. Docker is needed only for the lab. On Debian or Ubuntu the desktop window also needs:
@@ -40,7 +52,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 
 How a release is made is in [RELEASING.md](RELEASING.md).
 
-## Hard Engineering Rules
+## Rules that never bend
 - **No fabricated passes**: Never hardcode `Verify() -> true` or mark platform targets verified without running on that platform.
 - **No weakening security defaults**: Keep CSP strict (no `unsafe-eval`, no remote script/style/font CDNs), keep `gatewayd` loopback-only, and keep WireGuard config hook rejection (`PreUp`/`PostUp`) enabled.
 - **Nothing leaves the computer**: Measurements stay in the local database and are never sent anywhere. All UI assets (fonts, atlas packs, icons) must be bundled locally.

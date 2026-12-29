@@ -16,7 +16,8 @@
   min-height: 0;
   display: grid;
   grid-template: 64px minmax(0, 1fr) / var(--rail) var(--list) minmax(0, 1fr);
-  overflow: hidden;
+  /* Not "hidden": focus and search inside the page may scroll that, and the head would be gone. */
+  overflow: clip;
 }
 
 .skip {
