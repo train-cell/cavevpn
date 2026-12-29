@@ -112,6 +112,53 @@ func TestTornLastLineIsDroppedAndDamageIsReported(t *testing.T) {
 	}
 }
 
+type batch interface {
+	IntendAll([]platform.Resource) error
+}
+
+// One entry for several changes must be as good as one for each: complete after
+// a power cut at any byte or not there at all, and never half.
+func TestSeveralChangesInOneEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{})
+	all := []platform.Resource{res("link", "", ""), res("dns", "dhcp", ""), res("rules", "none", "")}
+	must(t, j.Begin(Op{ID: "a"}), j.Recorder("a").Intend(res("dns", "router", "old")))
+	start, _ := os.ReadFile(path)
+	r := j.Recorder("a").(batch)
+	must(t, r.IntendAll(nil), r.IntendAll(all))
+	got := j.Owned()
+	if len(got) != 3 || got[0].Resource.Previous != "router" || got[0].Observed || got[1].Resource.ID != "link" || got[2].Resource.Previous != "none" {
+		t.Fatalf("got %+v", got)
+	}
+	whole, _ := os.ReadFile(path)
+	must(t, j.Recorder("a").Observed(res("link", "", "v")), j.Recorder("a").Released("rules"))
+	if again := open(t, path, Options{}).Owned(); !reflect.DeepEqual(again, j.Owned()) || len(again) != 2 || !again[1].Observed {
+		t.Fatalf("read back %+v, had %+v", again, j.Owned())
+	}
+	for cut := len(start); cut <= len(whole); cut++ {
+		must(t, os.WriteFile(path, whole[:cut], 0o600))
+		k, err := Open(path, Options{})
+		must(t, err)
+		want := 1
+		if cut == len(whole) {
+			want = 3
+		}
+		if n := len(k.Owned()); n != want {
+			t.Fatalf("cut at byte %d of %d: %d resources, want %d", cut, len(whole), n, want)
+		}
+		must(t, k.Close())
+	}
+	bad := j.Recorder("a").(batch).IntendAll([]platform.Resource{res("good", "", ""), {ID: "without a kind"}})
+	if bad == nil || len(j.Owned()) != 2 {
+		t.Errorf("a resource nobody could undo was accepted: %v, %+v", bad, j.Owned())
+	}
+	small := open(t, filepath.Join(t.TempDir(), "j.log"), Options{MaxBytes: 300})
+	must(t, small.Begin(Op{ID: "a"}))
+	if err := small.Recorder("a").(batch).IntendAll(all); !errors.Is(err, ErrFull) || len(small.Owned()) != 0 {
+		t.Errorf("without space: %v, %+v", err, small.Owned())
+	}
+}
+
 func TestNoSpaceRefusesTheChangeAndKeepsTheState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "j.log")
 	j := open(t, path, Options{MaxBytes: 700})

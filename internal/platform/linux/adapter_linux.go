@@ -174,7 +174,7 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 	if l, err := ownLink(tunnelLink); err == nil && l != nil {
 		tunnelUp = l.Attrs().Flags&unix.IFF_UP != 0
 	}
-	armed := fileExists(filepath.Join(a.o.StateDir, armedFile))
+	armed := a.armed()
 	noV6 := append([]string(nil), c.MissingTunnel...)
 	if !f.IPv6 {
 		noV6 = append(noV6, "kernel-ipv6")
@@ -376,7 +376,11 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec pl
 		o.Endpoints = append([]netip.AddrPort{p.Tunnel.Endpoint}, old...)
 	}
 	o.Inside = a.insideNow(notInside(p, o.Endpoints))
-	if err := rec.Intend(res); err != nil {
+	planned := []platform.Resource{res}
+	if p.Strict && !a.armed() {
+		planned = append(planned, bootGuard) // follows right after, in setBootGuard
+	}
+	if err := local.IntendAll(rec, planned...); err != nil {
 		return err
 	}
 	live, err := applyGuard(g, o, now)
@@ -547,22 +551,23 @@ func (a *Adapter) rememberGuard(p *platform.Plan, o guardOptions, g liveGuard) {
 	a.state.guard, a.state.leases = noted{Digest: g.Digest, Epoch: g.Epoch}, g.Leases
 }
 
+var bootGuard = platform.Resource{ID: resBoot, Kind: "file", Previous: "absent", Written: "armed"}
+
+func (a *Adapter) armed() bool { return fileExists(filepath.Join(a.o.StateDir, armedFile)) }
+
 // setBootGuard decides whether the next start of the computer is blocked too.
+// setGuard has recorded the change together with its own.
 func (a *Adapter) setBootGuard(strict bool, rec platform.Recorder) error {
 	path := filepath.Join(a.o.StateDir, armedFile)
-	res := platform.Resource{ID: resBoot, Kind: "file", Previous: "absent", Written: "armed"}
 	switch {
-	case strict && !fileExists(path):
-		if err := rec.Intend(res); err != nil {
-			return err
-		}
-		if err := local.WriteFile(path, []byte("1\n")); err != nil {
-			return err
-		}
-		return rec.Observed(res)
 	case strict:
-		return rec.Observed(res)
-	case fileExists(path):
+		if !a.armed() {
+			if err := local.WriteFile(path, []byte("1\n")); err != nil {
+				return err
+			}
+		}
+		return rec.Observed(bootGuard)
+	case a.armed():
 		if err := local.RemoveFile(path); err != nil {
 			return err
 		}
@@ -630,8 +635,26 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	if err := a.dropLink(ctx, dnsLink, resDNSOwn, rec); err != nil {
 		return err
 	}
-	if f.RestrictedRPF {
-		if err := a.allowMarkedReplies(rec); err != nil {
+	link := platform.Resource{ID: resLink, Kind: "interface"}
+	routes := platform.Resource{ID: resRoutes, Kind: "route"}
+	rules := platform.Resource{ID: resRules, Kind: "rule"}
+	dns := platform.Resource{ID: resDNS, Kind: "dns"}
+	planned := []platform.Resource{link, routes, rules}
+	if p.DNS.Manage {
+		planned = append(planned, dns)
+	}
+	replies, mark := markedReplies(f)
+	if mark {
+		planned = append(planned, replies)
+	}
+	// Everything at once, because every entry waits for the disk. After a crash
+	// the ones that were never reached are looked for and not found. What is
+	// written where is only known later, so nothing is claimed about it here.
+	if err := local.IntendAll(rec, planned...); err != nil {
+		return err
+	}
+	if mark {
+		if err := a.allowMarkedReplies(replies, rec); err != nil {
 			return err
 		}
 	}
@@ -642,10 +665,6 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	outer := up.mtu
 	if _, m, err := routeTo(t.Endpoint.Addr(), transportMark, 0); err == nil && m > 0 {
 		outer = m
-	}
-	link := platform.Resource{ID: resLink, Kind: "interface"}
-	if err := rec.Intend(link); err != nil {
-		return err
 	}
 	// A plan without managed DNS leaves NetworkManager nothing to do that the
 	// kernel cannot do directly.
@@ -678,10 +697,6 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	// The first packet starts the handshake while the rest is still set up.
 	kick(idx, t.Addresses)
 
-	routes := platform.Resource{ID: resRoutes, Kind: "route"}
-	if err := rec.Intend(routes); err != nil {
-		return err
-	}
 	if err := setRoutes(idx, t.AllowedIPs, f.IPv6, !useNM); err != nil {
 		return err
 	}
@@ -694,10 +709,6 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 		return err
 	}
 
-	rules := platform.Resource{ID: resRules, Kind: "rule"}
-	if err := rec.Intend(rules); err != nil {
-		return err
-	}
 	if rules.Written, err = setRules(ourRules(policy.ActiveLAN(p.LAN, time.Now()), f.IPv6)); err != nil {
 		return err
 	}
@@ -708,10 +719,6 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 	_ = a.setInside()
 
 	if p.DNS.Manage {
-		dns := platform.Resource{ID: resDNS, Kind: "dns", Written: digest(p.DNS.Servers)}
-		if err := rec.Intend(dns); err != nil {
-			return err
-		}
 		if !useNM {
 			if err := a.setResolved(ctx, idx, p.DNS.Servers); err != nil {
 				return err
@@ -720,6 +727,7 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 		if err := a.waitDNS(ctx, tunnelLink, p.DNS.Servers); err != nil {
 			return err
 		}
+		dns.Written = digest(p.DNS.Servers)
 		if err := rec.Observed(dns); err != nil {
 			return err
 		}
@@ -868,8 +876,12 @@ func (a *Adapter) dropTunnel(ctx context.Context, rec platform.Recorder) error {
 			return err
 		}
 		_, routes, err := routesNow()
-		if err != nil || rules+routes == 0 {
+		if err != nil {
 			return err
+		}
+		if rules+routes == 0 {
+			// The last attempt may have recorded more than it got to.
+			return errors.Join(rec.Released(resLink), rec.Released(resRoutes), rec.Released(resRules), rec.Released(resDNS))
 		}
 	}
 	a.wantRouting(nil)
@@ -964,7 +976,7 @@ func (a *Adapter) inspect(ctx context.Context, r platform.Resource) (string, err
 		}
 		return changed, nil
 	case resBoot:
-		if fileExists(filepath.Join(a.o.StateDir, armedFile)) {
+		if a.armed() {
 			return owned, nil
 		}
 		return gone, nil
