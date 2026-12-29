@@ -1375,19 +1375,24 @@ def two_homes(w: World) -> None:
 
 @test("backup")
 def foreign_backup(w: World) -> None:
-    """Somebody who can write to the backup file adds a device of their own."""
+    """Somebody who can write to the backup file adds a device of their own, or
+    gives a device that has joined the place of another one."""
     gw = w.lab.gw
     peers = lambda: set(gw.run("wg show cavevpn0 peers").split())
     gw.run("cd /tmp && rm -f b.json forged.json && cavectl backup --out b.json >/dev/null")
     thief = gw.run("wg genkey | wg pubkey").strip()
-    gw.run(f"""python3 - <<'X'
+
+    def forge(file: str, how: str) -> None:
+        gw.run(f"""python3 - <<'X'
 import hashlib, json
 b = json.load(open("/tmp/b.json"))["backup"]
-index = max(d["addressIndex"] for d in b["devices"]) + 1
-b["devices"].append(dict(b["devices"][0], id="dv-ffffffffffff", publicKey="{thief}", addressIndex=index))
+{how}
 raw = json.dumps(b, separators=(",", ":"), ensure_ascii=False)
-open("/tmp/forged.json", "w").write('{{"sha256":"' + hashlib.sha256(raw.encode()).hexdigest() + '","backup":' + raw + '}}')
+open("/tmp/{file}", "w").write('{{"sha256":"' + hashlib.sha256(raw.encode()).hexdigest() + '","backup":' + raw + '}}')
 X""")
+
+    forge("forged.json", f"""index = max(d["addressIndex"] for d in b["devices"]) + 1
+b["devices"].append(dict(b["devices"][0], id="dv-ffffffffffff", publicKey="{thief}", addressIndex=index))""")
     mine = peers()
     said = gw.run("cavectl restore --yes /tmp/forged.json")
     code = re.search(r"^  ([0-9A-F]{4}(?:-[0-9A-F]{4}){5})  ", said, re.M)
@@ -1402,6 +1407,17 @@ X""")
     w.panel.ask("POST", "/v1/devices/dv-ffffffffffff/revoke")
     said = gw.run("cavectl restore --yes --accept-unknown-devices /tmp/forged.json")
     check(peers() == mine and "does not know" not in said, "revoked, it does not come back, whatever the file and the options say")
+    forge("swapped.json", f"""one = next(d for d in b["devices"] if d["publicKey"] == "{w.c1.public}")
+two = next(d for d in b["devices"] if d["publicKey"] == "{w.c2.public}")
+one["publicKey"], two["publicKey"] = two["publicKey"], one["publicKey"]""")
+    said = gw.run("cavectl restore --yes /tmp/swapped.json")
+    lines = re.findall(r"^      (?:name|group|address): .+ -> .+$", said, re.M)
+    check("would change them" in said and len(lines) >= 4 and any("group:" in x for x in lines), "two known devices that changed places are shown with what is new: " + "; ".join(x.strip() for x in lines))
+    check(peers() == mine - {w.c1.public, w.c2.public}, "for a script neither of them gets the place of the other, and the rest stays connected")
+    gw.run("cavectl restore --yes --accept-unknown-devices /tmp/b.json")
+    check(peers() == mine, "the honest backup brings both back")
+    said = gw.run("cavectl restore --yes /tmp/b.json")
+    check(peers() == mine and "would change them" not in said and "does not know" not in said, "a backup of how things are now raises no question")
     w.panel = w.sign_in(gw)
     until(lambda: w.c2.sees() == HOME4, "the devices of the house are online", 60)
 
