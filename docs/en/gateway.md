@@ -180,5 +180,6 @@ Unbound, the name service program, stays installed and switched off. `sudo apt p
 ## Known limits
 
 - When you move a device to another path, its app can show the old one for up to 20 seconds. The traffic follows the new path at once. If the profile in the app asks for another path, the app then closes the line and says so. Choose the profile that fits.
+- After you move a device that is not connected, wait 20 seconds before you connect it. A connection before that can be refused, with the reason that the gateway gives another path.
 - A computer with a strict block cannot join a gateway. Disconnect first, join, then connect again.
 - On Windows the app cannot open the panel yet. Use the browser through SSH.
