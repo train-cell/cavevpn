@@ -12,8 +12,8 @@
         "el": "Υδρόγειος χωρίς Internet, με αναζήτηση σε ελληνικά και αγγλικά. Η επιλογή δείχνει προεπισκόπηση και συνδέει μόνο με δεύτερο πάτημα."
       },
       "limit": {
-        "en": "A gateway at home and one exit are not the same as two exits in two places.",
-        "el": "Μια πύλη στο σπίτι και μία έξοδος δεν ισοδυναμούν με δύο εξόδους σε δύο τόπους."
+        "en": "Only countries where you have an exit can be used.",
+        "el": "Χρησιμοποιούνται μόνο χώρες όπου έχεις έξοδο."
       },
       "privacy": {
         "en": "No map tiles and no place names are asked from anybody.",
@@ -627,8 +627,8 @@
         "el": "Προστατεύει ολόκληρο τον υπολογιστή και όχι ένα πρόγραμμα."
       },
       "limit": {
-        "en": "Programs in containers on Linux are still being worked on.",
-        "el": "Τα προγράμματα σε containers στο Linux είναι ακόμη σε εξέλιξη."
+        "en": "On Linux, a container with an address of its own on the real network card (macvlan or ipvlan) goes past it.",
+        "el": "Στο Linux την παρακάμπτει ένα container με δική του διεύθυνση πάνω στην πραγματική κάρτα δικτύου (macvlan ή ipvlan)."
       },
       "privacy": {
         "en": "The leak tests watch the wire outside the computer.",
@@ -651,7 +651,9 @@
       ],
       "proof": [
         "tools/lab/run_lab_tests.py::connect_and_verify",
-        "tools/lab/run_lab_tests.py::exit_disappears"
+        "tools/lab/run_lab_tests.py::exit_disappears",
+        "tools/lab/run_lab_tests.py::containers",
+        "tools/lab/run_lab_tests.py::containers_come_and_go"
       ]
     },
     {
@@ -757,7 +759,8 @@
       "proof": [
         "internal/engine/enginetest/address_test.go::TestMovieAsksLessOften",
         "internal/engine/enginetest/settings_test.go::TestNoSilentReplacementOfAnExit",
-        "apps/desktop/tests/unit/rules.test.ts::locks the safety fields of combined protection and leaves them alone for a movie"
+        "apps/desktop/tests/unit/rules.test.ts::locks the safety fields of combined protection and leaves them alone for a movie",
+        "tools/lab-gateway/run.py::video"
       ]
     },
     {
@@ -998,8 +1001,8 @@
         "el": "Χωρίς λογαριασμό και χωρίς δικό μας server. Κάθε εγκατάσταση φτιάχνει τα δικά της κλειδιά."
       },
       "limit": {
-        "en": "Two homes from one package have not been tried side by side yet.",
-        "el": "Δύο σπίτια από το ίδιο πακέτο δεν έχουν δοκιμαστεί ακόμη δίπλα δίπλα."
+        "en": "You look after your keys and your exit yourself. Nobody can restore them for you.",
+        "el": "Τα κλειδιά και την έξοδό σου τα φροντίζεις εσύ. Κανείς δεν μπορεί να σου τα επαναφέρει."
       },
       "privacy": {
         "en": "The window asks nobody outside the computer.",
@@ -1353,7 +1356,7 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -1364,7 +1367,10 @@
       ],
       "proof": [
         "internal/hostsetup/plan_test.go::TestExitPlanNamesEverythingThatCloses",
-        "internal/exits/exits_test.go::TestExitFile"
+        "internal/exits/exits_test.go::TestExitFile",
+        "tools/lab-gateway/run.py::exit_server",
+        "tools/lab-gateway/run.py::exit_confirmation_needs_a_new_connection",
+        "tools/lab-gateway/run.py::exit_restart"
       ]
     },
     {
@@ -1377,8 +1383,8 @@
         "el": "Μέθοδος μέτρησης της ταχύτητας απέναντι σε απλό WireGuard στον ίδιο υπολογιστή."
       },
       "limit": {
-        "en": "Used only as an example of a method.",
-        "el": "Χρησιμοποιείται μόνο ως παράδειγμα μεθόδου."
+        "en": "The numbers come from containers on one computer, not from a line to another country.",
+        "el": "Οι αριθμοί είναι από containers σε έναν υπολογιστή, όχι από γραμμή προς άλλη χώρα."
       },
       "privacy": {
         "en": "No server of others takes part.",
@@ -1390,7 +1396,7 @@
       },
       "stage": "M6",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
@@ -1398,7 +1404,9 @@
       "tests": [
         "E12"
       ],
-      "proof": []
+      "proof": [
+        "tools/lab-gateway/run.py::speed"
+      ]
     },
     {
       "id": "T-MESH-HEADSCALE",
