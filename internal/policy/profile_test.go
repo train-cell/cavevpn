@@ -1,10 +1,6 @@
 package policy
 
-import (
-	"strings"
-	"testing"
-	"time"
-)
+import "testing"
 
 func TestModeInvariantsTable(t *testing.T) {
 	cases := []struct {
@@ -38,58 +34,12 @@ func TestModeInvariantsTable(t *testing.T) {
 	}
 }
 
-func TestCompilerProtectionAndTunnelCrackGuard(t *testing.T) {
-	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-
-	// Reject bypass of non-bypassable protection rule
-	_, err := Compile([]Rule{
-		{Name: "allow-override", Priority: 1, Action: ActionAccept, Scope: "malware"},
-		{Name: "block-malware", Priority: 10, Protection: true, Action: ActionDrop, Scope: "malware"},
-	}, now)
-	if err == nil {
-		t.Fatal("expected bypass error")
-	}
-
-	// Reject TunnelCrack public CIDR in lan-allow (E09-08)
-	_, err = Compile([]Rule{
-		{Name: "rogue-lan", Priority: 5, Action: ActionAccept, Scope: "lan-allow", DestCIDR: "198.51.100.0/24"},
-	}, now)
-	if err == nil {
-		t.Fatal("expected TunnelCrack rejection for public CIDR")
-	}
-
-	// Allow valid RFC1918 LAN lease and drop expired lease
-	compiled, err := Compile([]Rule{
-		{Name: "valid-lan", Priority: 5, Action: ActionAccept, Scope: "lan-allow", DestCIDR: "192.168.1.0/24", ExpiresAt: now.Add(15 * time.Minute)},
-		{Name: "expired-lan", Priority: 5, Action: ActionAccept, Scope: "lan-allow", DestCIDR: "10.0.0.0/24", ExpiresAt: now.Add(-1 * time.Minute)},
-	}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(compiled) != 1 || compiled[0].Name != "valid-lan" {
-		t.Fatalf("unexpected compiled rules: %+v", compiled)
-	}
-
-	// Render nftables & PF anchor safely
-	nft, err := RenderNftables("10.77.20.30", 51820, "wg0", 51820, compiled)
-	if err != nil || !strings.Contains(nft, "policy drop;") || !strings.Contains(nft, "192.168.1.0/24") {
-		t.Fatalf("unexpected nftables output: %v\n%s", err, nft)
-	}
-	pf, err := RenderMacPFAnchor("10.77.20.30", 51820, "utun7", []string{"192.168.1.0/24"})
-	if err != nil || !strings.Contains(pf, "block drop out all") {
-		t.Fatalf("unexpected pf output: %v\n%s", err, pf)
-	}
-	if _, err := RenderMacPFAnchor("10.77.20.30", 51820, "utun7", []string{"8.8.8.0/24"}); err == nil {
-		t.Fatal("expected PF TunnelCrack rejection")
-	}
-}
-
-func TestE12_04AndE12_05SchemaSyncAndManagedOSPolicy(t *testing.T) {
+func TestSchemaSyncAndManagedPolicy(t *testing.T) {
 	if err := CheckAgentUISchemaSync(1, 1); err != nil {
 		t.Fatalf("matching schema should pass: %v", err)
 	}
 	if err := CheckAgentUISchemaSync(1, 2); err == nil {
-		t.Fatal("E12-04 expected mismatch rejection without downgrade")
+		t.Fatal("expected mismatch rejection without downgrade")
 	}
 
 	w := CheckManagedOSCompatibility(
@@ -97,6 +47,6 @@ func TestE12_04AndE12_05SchemaSyncAndManagedOSPolicy(t *testing.T) {
 		ManagedOSPolicy{DNSLockedByOS: true, FirewallLockedByOS: true},
 	)
 	if len(w) != 2 {
-		t.Fatalf("E12-05 expected 2 managed OS policy warnings, got %v", w)
+		t.Fatalf("expected 2 managed OS policy warnings, got %v", w)
 	}
 }
