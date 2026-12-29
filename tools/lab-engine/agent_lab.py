@@ -1986,6 +1986,38 @@ def the_service_dies_during_a_change(line):
     return f"killed {len(found)} times ({', '.join(f'{found.count(x)} {x}' for x in sorted(set(found)))}), connected again each time, 0 of {r['Frames']} frames went anywhere but to the two exits"
 
 
+def the_system_says_nothing(line):
+    """A pause of a strict profile ends while the bus of the system stands still. Nobody can say then whether the next start would be closed."""
+    connect("strict")
+    armed = lambda: "armed" in sh(PC, "ls /var/lib/cavevpn/guard").stdout.split()
+    closed = lambda: "cavevpn: default" in sh(PC, "nft list table inet cavevpn", ok=False).stdout
+    check(armed(), "a strict profile does not close the next start")
+    o = ask("run", "connection.pause", {"minutes": 5})
+    check(o["result"] == "ok" and not closed(), f"the pause ended with {o}, and the guard is still there: {closed()}")
+    bus = sh(PC, "systemctl show -p MainPID --value dbus").stdout.strip()
+    time.sleep(6)  # what was known about the system is too old by now
+    sh(PC, f"kill -STOP {bus}")
+    try:
+        began = time.monotonic()
+        ask("connection.resume", {})
+        until("a closed guard", closed, 60)
+        took = time.monotonic() - began
+        line.reset(1)
+        traffic(10)
+        r = line.report()
+        said = says()
+        check(r["Leaks"] == 0 and closed(), f"it says {said}, closed {closed()}, {line.told(r)}")
+    finally:
+        sh(PC, f"kill -CONT {bus}")
+    until("the connection", lambda: says() == "EXIT_ACTIVE", 120)
+    check(armed(), "the next start would not be closed")
+    line.reset(1)
+    traffic(2)
+    line.no_leak()
+    disconnect()
+    return f"closed {took:.1f} s after the pause ended with {said}, 0 of {r['Frames']} frames outside while nobody answered, and strict again afterwards"
+
+
 def the_administrator_sets_a_limit(line):
     """A profile of the administrator: everybody may use it, nobody can change it or go below it."""
     agent = "/usr/libexec/cavevpn/cavevpn-agent"
@@ -2029,7 +2061,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, the_system_says_nothing, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():

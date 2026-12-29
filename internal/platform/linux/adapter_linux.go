@@ -331,7 +331,15 @@ func (a *Adapter) Guard(ctx context.Context, p platform.Plan, rec platform.Recor
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	f, c := a.factsNow(ctx, false)
+	// Everything is open while this waits. Only a strict guard needs an answer from
+	// the services of the system, and the rest is read from the machine itself.
+	patience := time.Second
+	if p.Strict {
+		patience = 5 * time.Second
+	}
+	fctx, cancel := context.WithTimeout(ctx, patience)
+	f, c := a.factsNow(fctx, false)
+	cancel()
 	if p.Strict && len(c.MissingStrict) > 0 {
 		return c.lacks(c.MissingStrict)
 	}
