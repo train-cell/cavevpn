@@ -456,6 +456,59 @@ func TestNothingRunsWhileNothingIsConnected(t *testing.T) {
 	})
 }
 
+// While a tunnel is being made there is nothing to read yet. The first traffic
+// of a person comes right after that, and without a window the next reading
+// would be half a minute away.
+func TestTheFirstSecondsOfATunnelAreCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		l.hidden = true
+		tunnel, bytes := "", uint64(0)
+		l.answer = func(int) (agentapi.Counters, error) {
+			if tunnel == "" {
+				return agentapi.Counters{}, errors.New("no tunnel")
+			}
+			up := true
+			return agentapi.Counters{InterfaceUp: &up, RxBytes: ptr(bytes), TxBytes: ptr(bytes), SessionID: tunnel}, nil
+		}
+		m := l.start(t, Options{})
+		defer m.Stop()
+		add := func(n uint64) { l.set(func() { bytes += n }) }
+		l.enter(m, state("CONNECTING", "DIRECT"))
+		time.Sleep(4 * time.Second)
+		l.set(func() { tunnel, bytes = "a", 500 }) // the handshake and the checks
+		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
+		time.Sleep(time.Second)
+		add(7000)
+		time.Sleep(31 * time.Second)
+		rx := map[string]any{"direction": "rx", "leg": "exit"}
+		if sum, _ := total(find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rx)); math.Abs(sum-7000) > 5 { // every point is rounded
+			t.Errorf("%v of 7000 bytes", sum)
+		}
+
+		// Another exit brings another tunnel, without a gap in the state.
+		next := state("EXIT_ACTIVE", "DIRECT")
+		next.ActiveExitID = ptr("other")
+		l.set(func() { tunnel, bytes = "b", 300 })
+		l.enter(m, next)
+		add(2000)
+		time.Sleep(31 * time.Second)
+		if sum, _ := total(find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rx)); math.Abs(sum-9000) > 10 {
+			t.Errorf("%v of 9000 bytes after the switch", sum)
+		}
+
+		// Other news about the same tunnel start no extra reading.
+		time.Sleep(time.Second)
+		before := l.count()
+		for range 20 {
+			l.enter(m, next)
+		}
+		if n := l.count() - before; n != 0 {
+			t.Errorf("%d extra readings", n)
+		}
+	})
+}
+
 func TestE10_03ClocksThatJump(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// 2000-01-01 is where the bubble begins; move close to the hour that

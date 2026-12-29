@@ -22,6 +22,8 @@ CMD ["/sbin/init"]
 FROM ubuntu AS ubuntu-ready
 RUN dpkg-deb -f /packages/*0.1.0*.deb Depends | sed 's/([^)]*)//g; s/,/ /g' \
     | xargs apt-get install -y --no-install-recommends --no-upgrade
+# Every desktop has it. The tests read the window with it, like a screen reader.
+RUN apt-get install -y --no-install-recommends at-spi2-core
 
 FROM fedora:44 AS fedora
 RUN dnf install -y --setopt=install_weak_deps=False systemd systemd-resolved dbus-broker NetworkManager firewalld iproute \

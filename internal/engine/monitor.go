@@ -29,6 +29,9 @@ func (e *Engine) due() time.Duration {
 	if left, ok := e.nextLease(now, mono); ok && at(left, e.endLeases) {
 		return 0
 	}
+	if e.limited() && at(c.nextSpent-mono, e.noteSpent) {
+		return 0
+	}
 	if c.nameBy != 0 && at(c.nameBy-mono, e.noName) {
 		return 0
 	}
@@ -487,13 +490,33 @@ func (e *Engine) portal() bool {
 	return e.m.network.CaptivePortal != nil && *e.m.network.CaptivePortal
 }
 
+// limited reports whether an exception with an end is in place.
+func (e *Engine) limited() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.m.spent(0)) > 0
+}
+
+// noteSpent writes down once a minute how much of the exceptions is used up.
+func (e *Engine) noteSpent() {
+	e.co.nextSpent = e.mono() + spentEach
+	e.bg(func() {
+		e.writeMu.Lock()
+		defer e.writeMu.Unlock()
+		e.mu.Lock()
+		spent := e.m.spent(e.mono())
+		e.mu.Unlock()
+		_ = e.store(func(tx *storage.Tx) error { tx.PutSetting(spentKey, spent); return nil })
+	})
+}
+
 // nextLease is the time until the first exception ends.
 func (e *Engine) nextLease(now time.Time, mono time.Duration) (time.Duration, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	left := forever
 	for _, l := range e.m.leases {
-		left = min(left, leaseLeft(l, now, mono, e.o.Boot))
+		left = min(left, leaseLeft(l, now, mono))
 	}
 	return left, left != forever
 }
@@ -505,7 +528,7 @@ func (e *Engine) endLeases() {
 	var gone []storage.Lease
 	e.mu.Lock()
 	for id, l := range e.m.leases {
-		if leaseLeft(l, now, mono, e.o.Boot) <= 0 {
+		if leaseLeft(l, now, mono) <= 0 {
 			gone = append(gone, l)
 			delete(e.m.leases, id)
 		}
@@ -515,12 +538,19 @@ func (e *Engine) endLeases() {
 	for _, l := range gone {
 		names, rules = names || l.Kind == leaseException, rules || l.Kind == leaseRule
 	}
-	e.amend("filters.changed", func(*model) (any, func(*storage.Tx)) {
+	stored := e.amend("filters.changed", func(*model) (any, func(*storage.Tx)) {
 		return nil, func(tx *storage.Tx) {
 			for _, l := range gone {
 				tx.DeleteLease(l.ID)
 			}
 		}
+	})
+	e.bg(func() {
+		<-stored
+		e.writeMu.Lock()
+		defer e.writeMu.Unlock()
+		e.tidyPolicy()
+		e.erased()
 	})
 	if names && e.o.Resolver.Running() {
 		_ = e.o.Resolver.SetRules(e.ctx, e.activeLists(), e.exceptions())

@@ -17,6 +17,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/exits"
@@ -33,6 +34,7 @@ func Network(o *engine.Options) {
 	}
 	o.Probe = Probe
 	o.Handshake = Handshake
+	o.Complete = advice.Complete
 }
 
 // Probe asks a name server for a name nobody has asked for before, so the answer

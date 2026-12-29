@@ -65,6 +65,10 @@ const agentUsage = `cavevpn-agent is the service of Cave VPN. The system starts 
 
   cavevpn-agent             run the service
   cavevpn-agent allow ID    let the user with this ID use the app (when installing)
+  cavevpn-agent manage FILE
+                            put a profile in place that everybody gets and
+                            nobody can go below, from the next start on
+  cavevpn-agent unmanage    take it away again, from the next start on
   cavevpn-agent version     print the version
 
 To see or undo what Cave VPN did to this computer, use cavevpn instead.
@@ -92,6 +96,35 @@ func agent(args []string) int {
 			return refuse("STORAGE_READ_ONLY")
 		}
 		return 0
+	case cmd == "manage" && len(args) == 2, cmd == "unmanage" && len(args) == 1:
+		if !admin() {
+			return refuse("PERMISSION_DENIED")
+		}
+		dir := thisComputer().agentDir()
+		if cmd == "unmanage" {
+			if daemon.Unmanage(dir) != nil {
+				return refuse("STORAGE_READ_ONLY")
+			}
+			return 0
+		}
+		var wrong *engine.ManagedError
+		var file *os.PathError
+		switch err := daemon.Manage(dir, args[1]); {
+		case err == nil:
+			return 0
+		case errors.As(err, &wrong):
+			refuse("MANAGED_PROFILE_INVALID")
+			switch {
+			case wrong.Rule != "":
+				fmt.Fprintln(os.Stderr, "  "+wrong.Field+": "+explain.For(wrong.Rule, "en").What)
+			case wrong.Field != "":
+				fmt.Fprintln(os.Stderr, "  "+wrong.Field)
+			}
+			return 1
+		case errors.As(err, &file) && file.Path == args[1]:
+			return refuse("FILE_UNREADABLE")
+		}
+		return refuse("STORAGE_READ_ONLY")
 	case cmd == "run" && len(args) <= 1:
 		if !admin() {
 			return refuse("PERMISSION_DENIED")
@@ -123,6 +156,8 @@ func serve() int {
 		return 0
 	case errors.Is(err, rescue.ErrHeld), errors.Is(err, ipc.ErrInUse):
 		return refuse("BUSY")
+	case errors.Is(err, daemon.ErrManaged):
+		return refuse("MANAGED_PROFILE_DAMAGED")
 	case errors.Is(err, os.ErrPermission):
 		return refuse("PERMISSION_DENIED")
 	case errors.Is(err, syscall.ENOSPC):
