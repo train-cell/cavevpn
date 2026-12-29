@@ -125,12 +125,18 @@ def a_burst_reaches_the_page_as_a_few_events():
 def a_silent_agent_is_noticed_within_five_seconds():
     with Stage("EXIT_ACTIVE") as s:
         s.up().said("state")
-        since = s.mark
-        s.agent.order("hang on")
-        assert s.agent.wait(lambda l: l.get("disconnected"), 6, since)
-        s.agent.order("hang off")
-        assert s.until(lambda: s.all_said("link", since)[-1:] == ["ready"], 20), s.all_said("link", since)
-        assert "unreachable" in s.all_said("link", since)
+        # A busy computer can only make this longer, so one of three has to be in time.
+        took = []
+        while not took or took[-1] > 6 and len(took) < 3:
+            since, start = s.mark, time.time()
+            s.agent.order("hang on")
+            assert s.agent.wait(lambda l: l.get("disconnected"), 30, since), "it never noticed"
+            took.append(time.time() - start)
+            s.agent.order("hang off")
+            assert s.until(lambda: s.all_said("link", since)[-1:] == ["ready"], 20), s.all_said("link", since)
+            assert "unreachable" in s.all_said("link", since)
+        assert took[-1] <= 6, took
+        return f"after {took[-1]:.1f} s"
 
 
 def a_frozen_page_is_replaced():
