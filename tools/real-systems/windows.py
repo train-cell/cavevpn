@@ -248,6 +248,19 @@ class Computer:
         with contextlib.suppress(Exception):
             self.picture(keep=f"failed-{name}")
 
+    def settled(self, seconds=15):
+        """After a start the service looks for what was left. It has to come to OFF by itself, and to say nothing else on the way."""
+        began, said = time.monotonic(), []
+        while True:
+            s = self.state()
+            if said[-1:] != [s]:
+                said.append(s)
+            if s.startswith("OFF"):
+                return f"{' then '.join(said)} in {time.monotonic() - began:.1f} s"
+            check(s.startswith("RECOVERING"), f"after its start it says {' then '.join(said)}")
+            check(time.monotonic() - began < seconds, f"it still says {s} after {seconds} s")
+            time.sleep(0.1)
+
     def back_to_off(self):
         self.sh("pktmon", "stop", ok=False)
         with contextlib.suppress(Exception):
@@ -287,7 +300,7 @@ def install(m):
         m.sh(PROGRAMS / "cavevpn-agent.exe", "allow", me)
         m.shell(f"Restart-Service {SERVICE}")
         until("the service for this person", m.answers, 30, 0.5)
-    check(m.state().startswith("OFF"), f"it starts with {m.state()}")
+    m.settled()
     can = {i["name"]: i for i in m.ask("capabilities.get")["items"]}
     m.report.keep("capabilities.json", can)
     check(can["firewall-guard"]["supported"] and can["strict-killswitch"]["supported"], f"no guard on this Windows: {can}")
@@ -396,8 +409,8 @@ def service_killed(m):
     m.sh("taskkill", "/f", "/pid", old)
     until("the next service", lambda: m.pid() not in (0, old), 30, 0.2)
     until("its channel", m.answers, 30, 0.3)
-    check(m.state().startswith("OFF"), f"it says {m.state()}")
-    return f"there again after {time.time() - began:.1f} s"
+    there = time.time() - began
+    return f"there again after {there:.1f} s: {m.settled()}"
 
 
 @phase("The network stays closed after a violent end. Does cavevpn open it again?", 200, ("install", "baseline"))
@@ -431,8 +444,7 @@ def recover(m):
     n = m.same_as(before)
     m.shell(f"Start-Service {SERVICE}")
     until("the service", m.answers, 30, 0.5)
-    check(m.state().startswith("OFF"), f"after the next start it says {m.state()}")
-    return f"closed without any process, 0 packets left; doctor names it, recover opened it; {n} lines are the same as before"
+    return f"closed without any process, 0 packets left; doctor names it, recover opened it; {n} lines are the same as before; the next start: {m.settled()}"
 
 
 @phase("Connected through the real driver.", 200, ("import_exit", "baseline"), driver=True)
@@ -486,6 +498,7 @@ def install_again(m):
     until("the new service", lambda: m.pid() not in (0, old) and m.answers(), 40, 0.5)
     rest = [x.name for x in PROGRAMS.iterdir() if x.suffix in (".old", ".new")]
     check(not rest, f"left from the update: {rest}")
+    m.settled()
     return f"a new service with the same people and {len(m.ask('exits.list')['items'])} exit"
 
 

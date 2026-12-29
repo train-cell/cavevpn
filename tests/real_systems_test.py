@@ -492,13 +492,14 @@ class PretendedPC(windows.Computer):
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
         self.router, self.card, self.card_name, self.macs = "10.0.0.1", "4", "Ethernet", [MAC]
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
+        self.trouble, self.looking = args.trouble, 0
 
     def send(self, *packets):
         self.packets += [(time.time(), frame(p)) for p in packets]
 
     def start(self):
         self.pids += 1
-        self.live = self.pids
+        self.live, self.looking = self.pids, 2
 
     def addresses_of_cards(self):
         return [MAC]
@@ -589,11 +590,14 @@ class PretendedPC(windows.Computer):
             self.on = args[1] == "connection.connect"
             return 0, json.dumps({"result": "ok"})
         can = [{"name": n, "supported": n != "wireguard" or self.driver, "requirements": [] if self.driver else [windows.DRIVER]} for n in ("wireguard", "firewall-guard", "strict-killswitch")]
-        return 0, json.dumps({"state": "EXIT_ACTIVE" if self.on else "OFF", "reasonCode": None, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
+        state = "EXIT_ACTIVE" if self.on else "OFF"
+        if args[0] == "core.snapshot" and self.looking:
+            state, self.looking = "RECOVERING", self.looking - (self.trouble != "it never ends to look")
+        return 0, json.dumps({"state": state, "reasonCode": None, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
 
 
 class RehearsalOnWindows(unittest.TestCase):
-    def play(self, driver=False, leaky=False):
+    def play(self, driver=False, leaky=False, trouble=None):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             pcs = []
 
@@ -614,7 +618,7 @@ class RehearsalOnWindows(unittest.TestCase):
                 return "opened"
             with mock.patch.multiple(windows, Computer=pc, subprocess=nothing, open_the_network=opened, PROGRAMS=Path(d) / "programs", DATA=Path(d) / "data",
                                      CAVEVPN=Path(d) / "cavevpn.exe"):
-                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, driver=driver, leaky=leaky))
+                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, driver=driver, leaky=leaky, trouble=trouble))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
     def test_without_the_driver(self):
@@ -623,6 +627,7 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertEqual((code, [*seen]), (0, [p[0] for p in windows.PHASES]))
         self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["connected", "strict_holds"])
         self.assertIn("1 packets without data", seen["guard"]["text"])
+        self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
 
     def test_with_the_driver(self):
         code, seen = self.play(driver=True)
@@ -633,6 +638,13 @@ class RehearsalOnWindows(unittest.TestCase):
         code, seen = self.play(leaky=True)
         self.assertEqual((code, [n for n, p in seen.items() if p["result"] == "FAIL"]), (1, ["guard", "recover"]))
         self.assertIn("packets left", seen["guard"]["text"])
+
+    def test_no_trouble_is_overlooked(self):
+        for trouble, where, text in (("it never ends to look", "install", "still says RECOVERING"),):
+            with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
+                code, seen = self.play(trouble=trouble)
+                self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen[where]["text"])
 
 
 class TheWatchdog(unittest.TestCase):
