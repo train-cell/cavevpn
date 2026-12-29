@@ -39,7 +39,7 @@ var lacking = []Entry{
 	{"exit-ip-verifier", Profile, Text{"Δεν έχει οριστεί υπηρεσία που επιβεβαιώνει τη δημόσια διεύθυνση.", "Όρισέ την στις ρυθμίσεις."}, Text{"No service that confirms the public address is set.", "Set one in the settings."}},
 	{"gateway", Profile, Text{"Κανόνες για άλλες συσκευές εφαρμόζει μόνο η οικιακή πύλη.", "Όρισέ τους στην πύλη."}, Text{"Only the home gateway applies rules for other devices.", "Set them on the gateway."}},
 	{"block-rule", Profile, Text{"Ό,τι δεν περνά από το VPN κόβεται ήδη, οπότε εδώ γίνονται μόνο εξαιρέσεις.", ""}, Text{"Everything outside the VPN is stopped already, so only exceptions can be made here.", ""}},
-	{"no-exit", Profile, Text{"Δεν έχεις προσθέσει ακόμη καμία έξοδο.", "Πρόσθεσε μία στις τοποθεσίες."}, Text{"You have not added an exit yet.", "Add one under Locations."}},
+	{"no-exit", Profile, Text{"Δεν έχεις προσθέσει ακόμη καμία έξοδο.", "Πρόσθεσε μία στις τοποθεσίες."}, Text{"You have not added an exit yet.", "Add one under Places."}},
 	{"not-allowed", Profile, Text{"Το προφίλ δεν επιτρέπει αυτή την έξοδο.", "Διάλεξε άλλη ή άλλαξε το προφίλ."}, Text{"The profile does not allow this exit.", "Choose another one, or change the profile."}},
 	{"disabled", Profile, Text{"Η έξοδος είναι απενεργοποιημένη.", "Διάλεξε άλλη."}, Text{"The exit is disabled.", "Choose another one."}},
 	{"expired", Profile, Text{"Η έξοδος έχει λήξει.", "Ζήτησε καινούριο αρχείο από τον διαχειριστή της."}, Text{"The exit has expired.", "Ask whoever runs it for a new file."}},
