@@ -219,7 +219,7 @@ func (c *Console) Doctor(ctx context.Context) int {
 	}
 	c.say("agent " + s.agent)
 	if s.state != "" {
-		c.say("state " + s.state)
+		fmt.Fprintln(c.Out, explain.State(s.state, c.Lang))
 	}
 	if s.reason != "" {
 		c.why(s.reason)
