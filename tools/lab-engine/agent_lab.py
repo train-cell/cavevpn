@@ -231,16 +231,19 @@ def ask(*args, user="1000"):
 ENDPOINTS = {}  # of the exits that were added in this run
 
 
-def add_exit(n, label="", at="", host=2):
+def exit_file(n, at="", host=2):
     """Somebody runs a WireGuard server and hands over its file."""
     net, net6 = f"10.81.20{n}", f"fd81:0:20{n}:"
     keys = sh(EXITS[n], "wg genkey | tee /dev/stderr | wg pubkey")
     private, public = keys.stderr.strip(), keys.stdout.strip()
     sh(EXITS[n], f"wg set wg0 peer {public} allowed-ips {net}.{host}/32,{net6}:{host}/128")
     server = sh(EXITS[n], "cat /tmp/pub").stdout.strip()
-    conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.{host}/32, {net6}:{host}/128\nDNS = {net}.1, {net6}:1\n"
+    return (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.{host}/32, {net6}:{host}/128\nDNS = {net}.1, {net6}:1\n"
             f"[Peer]\nPublicKey = {server}\nEndpoint = {at or f'203.0.113.{n}'}:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 15\n")
-    d = ask("exits.inspect", {"format": "wireguard", "content": conf})
+
+
+def add_exit(n, label="", at="", host=2):
+    d = ask("exits.inspect", {"format": "wireguard", "content": exit_file(n, at, host)})
     id_ = ask("exits.save", {"handle": d["handle"], "label": label or f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
     ENDPOINTS[id_] = f"203.0.113.{n}:51820"
     return id_
