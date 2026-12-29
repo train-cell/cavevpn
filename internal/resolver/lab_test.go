@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -304,6 +305,54 @@ func TestReasonsAreToldApart(t *testing.T) {
 			}
 			s.Stop()
 		})
+	}
+}
+
+// On a slow line the provider is there and its answer does not come in time. That
+// is no false signature, and a new resolver would only have to begin again.
+func TestNoAnswerIsNotAFalseSignature(t *testing.T) {
+	p := startProvider(t, "dns.provider.test")
+	p.kill()
+	dir := filepath.Dir(p.conf)
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := tls.Listen("tcp", p.Endpoints()[0].String(), &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var asked atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				for b := make([]byte, 512); ; asked.Add(1) {
+					if _, err := c.Read(b); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	s := service(t, p, nil)
+	if err := s.Start(short(t, 10*time.Second), p.Provider, false); err != nil {
+		t.Fatal(err)
+	}
+	before := s.back
+	if err := s.Check(short(t, 8*time.Second)); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("got %v", err)
+	}
+	if asked.Load() == 0 {
+		t.Error("the provider was never asked, so this proves nothing")
+	}
+	if s.back != before {
+		t.Error("the resolver was started again")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
+	"github.com/train-cell/cavevpn/internal/crash"
 )
 
 const (
@@ -74,6 +75,7 @@ func (e *Engine) measure(ctx context.Context, ids []string) string {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer crash.Report()
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()

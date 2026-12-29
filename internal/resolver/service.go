@@ -30,6 +30,7 @@ var (
 	ErrUnreachable = errors.New("the DNS provider cannot be reached")
 	ErrUntrusted   = errors.New("the DNS provider has a wrong certificate")
 	ErrValidation  = errors.New("answers fail DNSSEC validation")
+	ErrNoAnswer    = errors.New("no answer came in time")
 )
 
 // Options describe the installation.
@@ -465,8 +466,10 @@ func bogus(code uint16) bool { return code >= 5 && code <= 12 || code == 1 || co
 // diagnose finds out why the provider does not answer.
 func (s *Service) diagnose(ctx context.Context, p Provider) error {
 	switch relay.Look(ctx, relay.Options{Command: s.o.RelayCommand, Account: s.o.Account}, p.TLSName, s.o.CABundle, p.Endpoints()) {
+	case relay.Answers:
+		return ErrValidation // it is the right one and it answers, but its answers were refused
 	case relay.Trusted:
-		return ErrValidation // it is there and it is the right one, but its answers were refused
+		return ErrNoAnswer
 	case relay.Untrusted:
 		return ErrUntrusted
 	}

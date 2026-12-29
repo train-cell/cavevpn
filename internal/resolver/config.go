@@ -139,6 +139,10 @@ func (c Config) render(anchors []string) (string, error) {
 	p("  prefer-ip4: yes")
 	// A connection that was lost must not silence the provider for minutes.
 	p("  infra-host-ttl: 60\n  infra-keep-probing: yes")
+	// How long it waits follows the answers before. When a fast line gets slow all
+	// at once, it would give up its encrypted connection again and again before the
+	// new one stands, and answer nothing for 10 to 14 seconds.
+	p("  infra-cache-min-rtt: 1000")
 	modules := "validator iterator"
 	if len(c.Zones) > 0 {
 		modules = "respip " + modules

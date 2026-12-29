@@ -70,7 +70,7 @@ What the numbers do not say:
 - The speed of a point is `8 × value / resolutionSeconds / 1 000 000` Mbps.
 - A pause, a failed reading or a restarted counter is a point with the value `null`. It is never zero and never a spike.
 - When somebody sets the clock back, points that would lie in the future are removed. Sleep is a pause.
-- `latency` is the round trip of the IPv4 and IPv6 checks. The histograms of all points are added before the percentiles are taken, so p95 is a real p95 and off by at most an eighth. `enough` is true from 20 samples.
+- `latency` is the round trip of the IPv4 and IPv6 checks, to the DNS server of the exit and back. With local filters nobody there is asked, so there is no latency and no number is shown. The histograms of all points are added before the percentiles are taken, so p95 is a real p95 and off by at most an eighth. `enough` is true from 20 samples.
 - `dns.blockedRatio` goes from 0 to 1. It is missing when one of the two counters is missing or nobody asked anything.
 - `24h` and `7d` show what is stored even while history is off. `historyEnabled` tells whether more is being added.
 - A series without values has `available: false` and a reason: `NO_SESSION`, `NOT_MEASURED`, `HISTORY_OFF` (history is off and nothing is stored) or `HISTORY_UNUSABLE`.

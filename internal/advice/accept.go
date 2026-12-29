@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const maxText = 1200 // characters that a person gets to see
@@ -112,7 +114,7 @@ func (f Facts) Accept(answer string) (string, bool) {
 			return ' '
 		case r == '\u2028' || r == '\u2029':
 			return '\n'
-		case unicode.Is(unicode.C, r):
+		case unicode.In(r, unicode.C, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			return -1 // also what turns the direction of a text, or cannot be seen
 		}
 		return r
@@ -128,10 +130,37 @@ func (f Facts) Accept(answer string) (string, bool) {
 	}
 	text = markup.Replace(bullets.ReplaceAllString(text, ""))
 	text = strings.TrimSpace(gaps.ReplaceAllString(spaces.ReplaceAllString(text, " "), "\n"))
-	if text == "" || !f.fits(text) {
+	// Once more, because taking markup out of a word can make another one of it.
+	if text == "" || disguised(text) || !f.fits(text) {
 		return "", false
 	}
 	return shorten(text), true
+}
+
+// disguised looks at a text the way a person reads it. Wide letters and dots
+// become ordinary ones. A letter of a third alphabet, or two alphabets in one
+// word, has no place in a Greek or English answer, but can look like another.
+func disguised(text string) bool {
+	text = norm.NFKC.String(text)
+	latin, greek := false, false
+	for _, r := range text {
+		switch {
+		case !unicode.IsLetter(r):
+			if !unicode.Is(unicode.M, r) {
+				latin, greek = false, false
+			}
+		case unicode.Is(unicode.Latin, r):
+			latin = true
+		case unicode.Is(unicode.Greek, r):
+			greek = true
+		default:
+			return true
+		}
+		if latin && greek {
+			return true
+		}
+	}
+	return foreign.MatchString(text)
 }
 
 func (f Facts) fits(text string) bool {
