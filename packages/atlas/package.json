@@ -15,6 +15,6 @@
   "devDependencies": {
     "@types/node": "22.19.3",
     "earcut": "3.3.0",
-    "vitest": "3.2.7"
+    "vitest": "4.1.12"
   }
 }
