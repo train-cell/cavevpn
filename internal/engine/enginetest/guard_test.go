@@ -2,13 +2,17 @@ package enginetest
 
 import (
 	"context"
+	"errors"
+	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/platform"
 )
 
@@ -124,6 +128,133 @@ func TestLostRoutesAreSetAgain(t *testing.T) {
 		}
 		if s := a.states()[n:]; slices.Contains(s, "BLOCKED ROUTE_LOST") {
 			t.Errorf("a short loss became a new connection: %v", s)
+		}
+	})
+}
+
+func noRoute(_ context.Context, step string) error {
+	if step == "Prepare" {
+		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"ipv4-route-to-exit"}}}
+	}
+	return nil
+}
+
+// Whether the guard is there does not depend on how far an attempt gets, or on
+// whether there is one at all.
+func TestStrictWithoutItsGuardAtTheStart(t *testing.T) {
+	locked := func(w *world, state string) {
+		w.secrets.mu.Lock()
+		w.secrets.state = state
+		w.secrets.mu.Unlock()
+	}
+	for name, c := range map[string]struct {
+		spoil func(w *world)
+		state string
+	}{
+		"no way to the exit": {func(w *world) { w.os.hook(noRoute) }, "BLOCKED NO_NETWORK"},
+		"keys are locked":    {func(w *world) { locked(w, "locked") }, "BLOCKED SECRET_STORE_LOCKED"},
+		"the system does not say what is there": {func(w *world) {
+			w.os.hook(func(ctx context.Context, step string) error {
+				if step == "Inspect" {
+					return errors.New("not now")
+				}
+				return noRoute(ctx, step)
+			})
+		}, "BLOCKED NO_NETWORK"},
+		"the database is damaged": {func(w *world) {
+			if err := os.WriteFile(w.file(engine.DatabaseFile), []byte("not a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "BLOCKED DATABASE_DAMAGED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict"})
+				a.wantOp(a.connect("p1"), "ok", "")
+				w.stop()
+				w.os.set(func(o *fakeOS) { o.c.Guard, o.c.Tunnel, o.c.Route = nil, "", false })
+				w.boot = "boot-2"
+				c.spoil(w)
+				before := len(w.os.flows())
+				w.start()
+				a = w.app(ann)
+				time.Sleep(time.Second)
+				if f := w.os.flows()[before-1:]; !slices.Equal(f, []string{"open", "closed"}) {
+					t.Fatalf("a second after the start applications could reach %q", f)
+				}
+				time.Sleep(time.Hour)
+				if s := say(a.snap()); s != c.state {
+					t.Errorf("an hour later the state is %s, not %s", s, c.state)
+				}
+				// Something takes it away again, and the adapter does not notice.
+				w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+				time.Sleep(time.Minute)
+				if now := w.os.now(); now != "closed" {
+					t.Errorf("a minute after the guard was removed applications reach %q", now)
+				}
+				if s := say(a.snap()); s != c.state {
+					t.Errorf("with the guard back the state is %s, not %s", s, c.state)
+				}
+			})
+		})
+	}
+}
+
+// Between two attempts the guard is watched as well.
+func TestRemovedGuardWhileAttemptsGoOn(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.os.hook(noRoute)
+		w.os.emit(platform.EventTunnelLost)
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		a.until("BLOCKED NO_NETWORK")
+		for range 40 {
+			time.Sleep(3 * time.Second)
+			if s := say(a.snap()); !strings.HasPrefix(s, "BLOCKED") {
+				t.Fatalf("between two attempts the state is %s", s)
+			}
+		}
+		w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+		w.os.emit(platform.EventGuardTampered)
+		time.Sleep(time.Second)
+		if s := say(a.snap()); !strings.HasPrefix(s, "BLOCKED") || w.os.now() != "closed" {
+			t.Errorf("a second after the guard was removed: %s, applications reach %q", s, w.os.now())
+		}
+	})
+}
+
+// What stopped the attempts may be over without any other sign.
+func TestAttemptsGoOnWhenTheKeysCanBeRead(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.secrets.mu.Lock()
+		w.secrets.state = "locked"
+		w.secrets.mu.Unlock()
+		w.reboot()
+		a = w.app(ann)
+		time.Sleep(10 * time.Minute)
+		a.until("BLOCKED SECRET_STORE_LOCKED")
+		w.secrets.mu.Lock()
+		w.secrets.state = "ready"
+		w.secrets.mu.Unlock()
+		a.within(time.Minute, "EXIT_ACTIVE")
+		if slices.Contains(w.os.flows()[1:], "open") {
+			t.Errorf("a gap: %q", w.os.flows())
+		}
+	})
+}
+
+func TestRestartOfTheAgentWithoutAWayToTheExit(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.os.hook(noRoute)
+		w.crash()
+		time.Sleep(time.Hour)
+		if slices.Contains(w.os.flows()[1:], "open") {
+			t.Errorf("a gap: %q", w.os.flows())
 		}
 	})
 }

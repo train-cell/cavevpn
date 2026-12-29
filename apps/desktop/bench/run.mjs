@@ -1,5 +1,8 @@
 // Measures one or more finished builds under the same conditions and prints them side by side.
 //
+// It needs nothing from a build except its folder, so an older version is
+// built in a checkout of its own and named here:
+//
 //   node bench/run.mjs new=build/demo old=/path/to/the/old/dist
 //   node bench/run.mjs new=build/demo --minutes 10 --only memory
 //

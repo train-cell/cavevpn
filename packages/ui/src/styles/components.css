@@ -333,6 +333,22 @@
   outline-offset: 3px;
 }
 
+/* A choice that does not exist here. Words beside it say why. */
+.cv-segmented__item:has(input:disabled) > span,
+.cv-cards__item:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cv-segmented__item input:disabled,
+.cv-cards__item input:disabled {
+  cursor: not-allowed;
+}
+
+.cv-segmented__item:hover > input:disabled + span {
+  color: var(--cv-text-2);
+}
+
 .cv-cards {
   display: grid;
   gap: 8px;
@@ -887,6 +903,13 @@
 
   .cv-switch__track[aria-checked="true"] .cv-switch__thumb {
     background: HighlightText;
+  }
+
+  .cv-segmented__item input:disabled + span,
+  .cv-cards__item:has(input:disabled) {
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
   }
 
   .cv-scene__line,

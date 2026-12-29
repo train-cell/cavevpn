@@ -133,7 +133,7 @@ func OpenAgent(path string, o AgentOptions) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	pragmas := []string{"journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)", "busy_timeout(2000)", "trusted_schema(OFF)"}
+	pragmas := []string{"journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)", "busy_timeout(2000)", "trusted_schema(OFF)", "secure_delete(ON)"}
 	if o.MaxPages > 0 {
 		pragmas = append(pragmas, fmt.Sprintf("max_page_count(%d)", o.MaxPages))
 	}
@@ -513,6 +513,21 @@ func (a *Agent) Update(ctx context.Context, fn func(*Tx) error) error {
 		return classify(err)
 	}
 	return classify(tx.Commit())
+}
+
+var errRead = errors.New("another program reads the database")
+
+// Scrub takes deleted records out of the journal file too. Until then a copy of
+// them stays next to the database. It fails while another program reads it.
+func (a *Agent) Scrub(ctx context.Context) error {
+	var busy, pages, moved int
+	if err := a.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &pages, &moved); err != nil {
+		return classify(err)
+	}
+	if busy != 0 {
+		return errRead
+	}
+	return nil
 }
 
 // Tx collects writes. The first error sticks and makes Update roll back, so

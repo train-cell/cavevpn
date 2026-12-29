@@ -12,6 +12,10 @@ import (
 	"github.com/train-cell/cavevpn/internal/platform"
 )
 
+// detailNoAnswer comes with a passed check: the packets of this family go into
+// the tunnel, and nobody has seen an answer to them.
+const detailNoAnswer = "FAMILY_NOT_ANSWERED"
+
 const (
 	probeLimit = 5 * time.Second
 	localTTL   = 90 * time.Second
