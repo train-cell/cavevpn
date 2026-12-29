@@ -23,6 +23,7 @@ import (
 	"golang.org/x/crypto/curve25519"
 
 	lists "github.com/train-cell/cavevpn/data/filters"
+	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
@@ -59,6 +60,9 @@ type world struct {
 	probeErr  error
 	lookup    map[string][]netip.Addr
 	handshake func(ctx context.Context, at netip.AddrPort) (time.Duration, error)
+	model     func(ctx context.Context) (string, error) // on this computer
+	managed   *contracts.Profile
+	prompts   []string // what it was asked
 	measured  []string
 	download  func(s filters.Source, etag string) (*filters.List, error)
 	lists     fs.FS // of the package, when a test has its own
@@ -105,7 +109,7 @@ func (w *world) options() engine.Options {
 	}
 	return engine.Options{
 		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: shipped, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
-		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels,
+		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels, Managed: w.managed,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
 				return nil, &filters.Error{Reason: filters.ReasonUnreachable}
@@ -145,6 +149,16 @@ func (w *world) options() engine.Options {
 				return 20 * time.Millisecond, nil
 			}
 			return f(ctx, at)
+		},
+		Complete: func(ctx context.Context, url, model string, q []advice.Message) (string, error) {
+			w.mu.Lock()
+			w.prompts = append(w.prompts, url+" "+model+"\n"+q[0].Content+"\n"+q[1].Content)
+			f := w.model
+			w.mu.Unlock()
+			if f == nil {
+				return "", advice.ErrUnreachable
+			}
+			return f(ctx)
 		},
 	}
 }

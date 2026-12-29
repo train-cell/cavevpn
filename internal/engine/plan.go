@@ -76,6 +76,17 @@ type failure struct {
 func (f *failure) before() *failure { f.untouched = true; return f }
 
 func (f *failure) exact() string { return orElse(f.detail, f.reason) }
+
+// shown is the reason next to a state that goes on. "Lost" is only said while
+// the agent brings back what was there. A first attempt has lost nothing, and
+// after the last one nobody should wait for the next.
+func (f *failure) shown(returning bool) string {
+	if !returning && (f.reason == ReasonTunnel || f.reason == ReasonRoute) {
+		return f.exact()
+	}
+	return f.reason
+}
+
 func (f *failure) retry() bool {
 	return backoff.ShouldRetry(f.reason) && (f.detail == "" || backoff.ShouldRetry(f.detail))
 }
@@ -144,7 +155,7 @@ func (e *Engine) lan(t target) []platform.LANAllow {
 		}
 	}
 	for _, l := range e.m.leases {
-		if r, ok := readRule(l); ok && r.inactive(e.m.network.ID) == "" {
+		if r, ok := readRule(l); ok && !e.lanClosed() && r.inactive(e.m.network.ID) == "" {
 			out = append(out, r.allow(l.ExpiresAt)...)
 		}
 	}

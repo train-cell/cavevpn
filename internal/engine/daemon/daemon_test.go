@@ -21,6 +21,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/wgconf"
 )
@@ -208,5 +209,51 @@ func TestClocks(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if d := sinceBoot() - before; before <= 0 || d < 15*time.Millisecond || d > 5*time.Second {
 		t.Errorf("%v later is %v", 20*time.Millisecond, d)
+	}
+}
+
+func TestManagedProfileOfTheAdministrator(t *testing.T) {
+	dir, file := filepath.Join(t.TempDir(), "agent"), filepath.Join(t.TempDir(), "office.json")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err := Managed(dir); p != nil || err != nil {
+		t.Fatalf("without one: %v, %v", p, err)
+	}
+	write(`{"displayName":"Office","routingMode":"DIRECT","dnsPolicy":"tunnel","failureMode":"strict"}`)
+	if err := Manage(dir, file); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Managed(dir)
+	if err != nil || p == nil || p.DisplayName != "Office" || p.FailureMode != "strict" {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	// A wrong file leaves the one that works.
+	write(`{"displayName":"Office","routingMode":"DIRECT","dnsPolicy":"tunnel","failureMode":"off"}`)
+	var wrong *engine.ManagedError
+	if err := Manage(dir, file); !errors.As(err, &wrong) || wrong.Field != "failureMode" {
+		t.Errorf("%v", err)
+	}
+	if err := Manage(dir, file+".missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%v", err)
+	}
+	if p, err := Managed(dir); err != nil || p == nil {
+		t.Fatalf("gone: %v", err)
+	}
+	// A damaged one must not count as none.
+	if err := os.WriteFile(filepath.Join(dir, managedFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Managed(dir); p != nil || !errors.Is(err, ErrManaged) {
+		t.Errorf("damaged: %v, %v", p, err)
+	}
+	if err := errors.Join(Unmanage(dir), Unmanage(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Managed(dir); p != nil || err != nil {
+		t.Errorf("after taking it away: %v, %v", p, err)
 	}
 }

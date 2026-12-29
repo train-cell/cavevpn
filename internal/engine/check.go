@@ -140,7 +140,11 @@ func (f findings) judge() *failure {
 		if c == CheckBlock && p.status == unknown {
 			return broken(ReasonOffline, p.detail)
 		}
-		return broken(checkReason[c], p.detail)
+		detail := p.detail
+		if c == CheckTunnel || c == CheckRoute {
+			detail = orElse(detail, "TIMEOUT") // no answer before the check had to end
+		}
+		return broken(checkReason[c], detail)
 	}
 	return nil
 }
@@ -226,8 +230,7 @@ func compareAddress(a, want addresses) string {
 	return status
 }
 
-// consent ends running questions to the address service when the person
-// switches it off.
+// consent ends running questions to a service when the person switches it off.
 type consent struct {
 	mu   sync.Mutex
 	next int
