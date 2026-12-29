@@ -23,7 +23,6 @@
 @keyframes page-in {
   from {
     opacity: 0.35;
-    transform: translateY(6px);
   }
 }
 
@@ -527,6 +526,10 @@ td > .row--tight {
   max-width: 68ch;
   padding: 0 4px 18px 29px;
   color: var(--cv-text-2);
+}
+
+/* A closed text would keep its animation waiting for ever. */
+:is(.help details, .more)[open] > div {
   animation: page-in 180ms var(--cv-ease);
 }
 
