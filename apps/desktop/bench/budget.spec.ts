@@ -45,16 +45,17 @@ test.describe("the budget notices", () => {
     for (const name of ["first useful screen", "globe visible", "search answer", "p95 between frames", "longest task"]) expect(found).toContain(name);
   });
 
-  test("elements and listeners that stay behind", async ({ browser }) => {
+  test("elements, listeners and files that a change of view should not cost", async ({ browser }) => {
     const leak = (): void => {
       const kept: unknown[] = [];
       document.addEventListener("click", () => {
         const more = Array.from({ length: 200 }, () => document.createElement("i"));
         kept.push(more, new Array(20_000).fill(Math.random()).map(String));
         window.addEventListener("resize", () => kept.length);
+        void fetch("/index.html");
       });
     };
     const found = broken(await run(browser, { only: new Set(["memory"]), spoil: leak })).join("\n");
-    for (const name of ["script memory", "page elements", "event listeners"]) expect(found).toContain(name);
+    for (const name of ["script memory", "living objects", "page elements", "event listeners", "files loaded again"]) expect(found).toContain(name);
   });
 });

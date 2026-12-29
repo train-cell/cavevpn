@@ -60,6 +60,32 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview", "policy.apply"]);
   });
 
+  test("a rule that was given for another network does not read as if it opened something here", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", moved: true }, "firewall");
+    const rules = cave.page.getByRole("region", { name: "Rules", exact: true }).first();
+    const [office, television] = [rules.getByRole("row").filter({ hasText: "192.168.1.40" }), rules.getByRole("row").filter({ hasText: "192.168.1.60" })];
+    await expect(office).toContainText("The rule was given for another network and opens nothing here");
+    await expect(television).toContainText("Remove it and add it again on the network where you need it.");
+    for (const row of [office, television]) {
+      await expect(row).toContainText("Not in force now");
+      await expect(row).not.toContainText("Allow");
+      await expect(row.getByRole("button", { name: /Remove/ })).toBeEnabled();
+    }
+  });
+
+  test("a rule stops reading as open when the computer moves to another network", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    const office = cave.page.getByRole("row").filter({ hasText: "192.168.1.40" });
+    await expect(office).toContainText("Allow");
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      agent["rules"] = agent["rules"].map((rule) => (rule.builtin ? rule : { ...rule, inactiveReason: "RULE_OTHER_NETWORK" }));
+    });
+    await cave.show("CHECKING");
+    await expect(office).toContainText("Not in force now");
+    await expect(office).not.toContainText("Allow");
+  });
+
   test("the basic guarantees are visible and have no switch", async ({ cave }) => {
     await cave.open({ lang: "en" }, "firewall");
     const basic = cave.page.getByRole("region", { name: "Basic guarantees" }).first();
@@ -90,6 +116,19 @@ test.describe("changes with a preview", () => {
     expect(await cave.commands()).toEqual([]);
     await button(cave, "Check").click();
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
+  });
+
+  test("a trusted network is chosen by its identity and not by its name", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    const automatic = cave.page.getByRole("region", { name: "Automatic connection" }).first();
+    for (const choice of await automatic.getByRole("switch").all()) await expect(choice).not.toBeChecked();
+    await automatic.getByRole("switch", { name: /Wi-Fi/ }).check({ force: true });
+    const trusted = cave.page.getByRole("group", { name: "Networks I trust" });
+    await trusted.getByRole("checkbox", { name: /Γραφείο/ }).check({ force: true });
+    await button(cave, "Check").click();
+    await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
+    const [preview] = await cave.sent();
+    expect(preview!.payload).toMatchObject({ kind: "profile", profile: { autoConnect: { onLogin: false, onUntrustedWifi: true, trustedNetworkIds: ["net-1"] } } });
   });
 
   test("combined protection locks its safety fields and says so", async ({ cave }) => {
@@ -436,11 +475,15 @@ test.describe("the first run", () => {
     await expect.poll(async () => (await cave.commands()).filter((c) => c.startsWith("connection."))).toEqual(["connection.connect"]);
   });
 
-  test("can be left at once without turning anything on", async ({ cave }) => {
-    await cave.open({ lang: "en", onboarding: true });
-    await button(cave, "Look around without turning anything on").click();
-    await expect(cave.status).toContainText("VPN is off");
-    expect((await cave.commands()).filter((c) => c !== "preferences.patch")).toEqual([]);
+  test("can be left at every step without turning anything on", async ({ cave }) => {
+    for (const step of [1, 2, 3, 4]) {
+      await cave.open({ lang: "en", onboarding: true });
+      for (let at = 1; at < step; at++) await button(cave, "Continue").click();
+      await expect(cave.page.getByText(`Step ${step} of 4`)).toBeVisible();
+      await button(cave, "Look around without turning anything on").click();
+      await expect(cave.status).toContainText("VPN is off");
+      expect((await cave.commands()).filter((c) => c !== "preferences.patch")).toEqual([]);
+    }
   });
 });
 

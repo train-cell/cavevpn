@@ -525,7 +525,6 @@
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 100ms linear;
 }
 
 .map[data-ready] {

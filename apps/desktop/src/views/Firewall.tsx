@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { LifeBuoy, Lock, Plus, Trash2 } from "lucide-react";
 import type { ApiError, RequestOf } from "@cavevpn/contracts";
 import { Badge, Button, Modal, Segmented, SelectField, Table, TextField, reasonText } from "@cavevpn/ui";
-import { go, useAgent, useApp, useLang, useReady, useText } from "../app";
+import { go, reload, useAgent, useApp, useLang, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatClock, formatMoment } from "../lib/format";
 import { isRecord, keep, kept } from "../lib/keep";
@@ -42,6 +42,7 @@ const T = texts({
   change: ["Αλλαγή", "Change"],
   allow: ["Επιτρέπεται", "Allow"],
   deny: ["Αποκλείεται", "Block"],
+  inactive: ["Δεν ισχύει τώρα", "Not in force now"],
   always: ["Μέχρι να αφαιρεθεί", "Until removed"],
   until: ["Έως {when}", "Until {when}"],
   expired: ["Έληξε", "Ended"],
@@ -80,6 +81,11 @@ export default function Firewall(): ReactElement {
   const ready = useReady();
   const change = usePolicyChange("rule");
   const [adding, setAdding] = useState(false);
+  const state = useAgent((s) => s.snapshot?.state);
+  // A rule counts on one network only, and no event says that the network is another one now.
+  useEffect(() => {
+    if (ready) reload(app, "service");
+  }, [app, ready, state]);
   return (
     <>
       <Now />
@@ -182,7 +188,7 @@ function Rules({ rules, onRemove, fixed }: { rules: readonly Rule[]; onRemove: (
         { key: "source", title: t("source"), header: true, cell: (r) => word(t, "s", r.source) },
         { key: "destination", title: t("destination"), cell: (r) => r.destination },
         { key: "service", title: t("service"), cell: (r) => word(t, "v", r.service) },
-        { key: "action", title: t("action"), cell: (r) => <Badge tone={r.action === "allow" ? "info" : "neutral"}>{t(r.action === "allow" ? "allow" : "deny")}</Badge> },
+        { key: "action", title: t("action"), cell: (r) => (r.inactiveReason ? <Inactive reason={r.inactiveReason} /> : <Badge tone={r.action === "allow" ? "info" : "neutral"}>{t(r.action === "allow" ? "allow" : "deny")}</Badge>) },
         { key: "duration", title: t("duration"), cell: (r) => (r.expiresAt === null ? t("always") : Date.parse(r.expiresAt) > now ? t("until", { when: formatMoment(r.expiresAt, now, lang) }) : t("expired")) },
         { key: "reason", title: t("reason"), cell: (r) => (Object.hasOwn(REASONS, r.reason) ? REASONS[r.reason as keyof typeof REASONS][lang === "el" ? 0 : 1] : r.reason) },
         fixed
@@ -198,6 +204,18 @@ function Rules({ rules, onRemove, fixed }: { rules: readonly Rule[]; onRemove: (
             },
       ]}
     />
+  );
+}
+
+/** A rule of another network opens nothing here, so it must not read as if it did. */
+function Inactive({ reason }: { reason: string }): ReactElement {
+  const t = useText(T);
+  const { title, next } = reasonText(reason, useLang());
+  return (
+    <>
+      <Badge tone="neutral">{t("inactive")}</Badge>
+      <p className="cv-muted">{[title, next].filter(Boolean).join(". ")}</p>
+    </>
   );
 }
 
