@@ -239,10 +239,40 @@ func TestShortLossOfTheNetworkIsNoAlarm(t *testing.T) {
 	})
 }
 
+// Something takes the guard away every few minutes, for example a program that
+// loads its own rules again. Setting it again helps every time, so it is done
+// every time, however long that goes on.
+func TestGuardThatHelpsEveryTime(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		a.until("EXIT_ACTIVE")
+		without := time.Duration(0)
+		for range 72 { // six hours
+			w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+			for range 300 {
+				if time.Sleep(time.Second); !w.os.has("guard") {
+					without += time.Second
+				}
+			}
+		}
+		if without > 72*time.Minute {
+			t.Errorf("without a guard for %v of six hours", without)
+		}
+		if s := say(a.snap()); s != "EXIT_ACTIVE" {
+			t.Errorf("it says %s", s)
+		}
+	})
+}
+
 // Another firewall takes the guard away as often as it is set. It is not a race:
 // after a few times it is said, and tried again from time to time.
 func TestAnotherFirewallTakesTheGuardAway(t *testing.T) {
-	for _, told := range []bool{false, true} {
+	for _, c := range []struct {
+		told  bool
+		every time.Duration
+	}{{false, 300 * time.Millisecond}, {true, 300 * time.Millisecond}, {false, time.Minute}} {
+		told := c.told
 		in(t, func(w *world) {
 			a, _ := w.ready(nil)
 			a.wantOp(a.connect("p1"), "ok", "")
@@ -253,7 +283,7 @@ func TestAnotherFirewallTakesTheGuardAway(t *testing.T) {
 			go func() {
 				defer close(over)
 				for ctx.Err() == nil {
-					time.Sleep(300 * time.Millisecond)
+					time.Sleep(c.every)
 					if !w.os.has("guard") {
 						continue
 					}
@@ -264,10 +294,10 @@ func TestAnotherFirewallTakesTheGuardAway(t *testing.T) {
 			}()
 			time.Sleep(time.Hour)
 			if n = w.os.count("Guard") - n; n < 3 || n > 12 || w.os.count("Activate") != active {
-				t.Errorf("told %v: the guard was set %d times, and the tunnel %d times", told, n, w.os.count("Activate")-active)
+				t.Errorf("told %v, every %v: the guard was set %d times, and the tunnel %d times", told, c.every, n, w.os.count("Activate")-active)
 			}
 			if s := say(a.snap()); s != "ERROR BLOCK_NOT_CONFIRMED" {
-				t.Errorf("told %v: it says %s", told, s)
+				t.Errorf("told %v, every %v: it says %s", told, c.every, s)
 			}
 			stop()
 			<-over

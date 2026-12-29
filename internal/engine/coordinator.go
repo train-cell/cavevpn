@@ -19,12 +19,12 @@ import (
 const (
 	attemptLimit = 30 * time.Second
 	tunnelLimit  = 15 * time.Second
-	secondLook   = time.Second      // before one failed check counts
-	unprovenGap  = 3 * time.Second  // to the next look at a guard that was not seen at work, and longer every time
-	quickLooks   = 4                // until it is looked at like everything else
-	renewTries   = 3                // times that a guard is set again at once
-	renewGap     = 30 * time.Second // after them, doubled every time
-	renewRest    = 10 * time.Minute
+	secondLook   = time.Second            // before one failed check counts
+	unprovenGap  = 3 * time.Second        // to the next look at a guard that was not seen at work, and longer every time
+	quickLooks   = 4                      // until it is looked at like everything else
+	renewTries   = 3                      // times that a guard is set again at once
+	renewGap     = 30 * time.Second       // after them, doubled every time
+	renewRest    = 2 * time.Minute        // when it has helped
 	countLimit   = 250 * time.Millisecond // to read the counters of the tunnel
 	guardLimit   = 3 * time.Second        // to look at the guard; a Mac starts ten programs for that
 )

@@ -201,7 +201,7 @@ A guard that is on record already can be closed without another line in the jour
 
 When a look shows that the guard is missing, the agent sets it again at once and looks a second time after a second, so what another program took away is back within a minute. Only what is still wrong then is said, and the next looks follow after three seconds, six, nine and twelve. When a look does not see the guard at work in a profile that is not strict, the last proof counts until that next look.
 
-In a profile that is not strict the guard is set again three times at once. After that the time in between doubles, from 30 seconds up to about an hour, because another program does not let it stay, and on macOS every time ends the connections of the other programs. The state is `ERROR` meanwhile. With a strict profile there is no such limit.
+In a profile that is not strict the guard is set again three times at once. After that the time in between doubles, from 30 seconds up to about an hour, because another program does not let it stay, and on macOS every time ends the connections of the other programs. The state is `ERROR` meanwhile. A guard that is proven two minutes after it was set again has helped, and gets its full protection back: the next time counts as the first one. Traffic is to be stopped for as long as the system allows it, and that weighs more than connections of other programs that end on a Mac. With a strict profile there is no such limit.
 
 ### When a pause ends
 
