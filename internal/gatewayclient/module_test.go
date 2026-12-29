@@ -601,6 +601,9 @@ func TestNobodyIsToldAboutAnotherPath(t *testing.T) {
 	}
 	change(obj{"kind": "group.profile", "groupId": "home", "profileId": away})
 	w.e.later(time.Minute)
+	// That minute is only told to the module. WireGuard has its own clock, and
+	// drops a handshake that comes within 20 ms of the last one with that key.
+	time.Sleep(60 * time.Millisecond)
 	spec, err := w.m.Tunnel(t.Context(), b.GatewayID, "GATEWAY_EXIT")
 	if err != nil {
 		t.Fatal(err)
