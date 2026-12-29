@@ -96,6 +96,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Close up, the map ends softly above the panel, and the legend and the coordinates stay readable over land.
 - While a connection opens, the panel names the exit it goes to and the map marks it with a dashed line. Before, neither said where it was going.
 - No text of the state or of the connection panel is cut any more, also in the smallest window. The advice for the first exit ended in dots.
 - The gateway at home stands once in the list, under "Home", and no longer again under the exits without a location.
