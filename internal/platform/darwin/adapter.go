@@ -578,7 +578,11 @@ func (a *Adapter) activate(ctx context.Context, p platform.Plan, rec platform.Re
 	}
 	var before wireStats
 	link := platform.Resource{ID: resLink, Kind: kinds[resLink]}
-	if err := rec.Intend(link); err != nil {
+	planned := []platform.Resource{link}
+	if p.DNS.Manage {
+		planned = append(planned, platform.Resource{ID: resDNS, Kind: kinds[resDNS]})
+	}
+	if err := local.IntendAll(rec, planned...); err != nil {
 		return err
 	}
 	mtu := t.MTU
@@ -636,8 +640,10 @@ func (a *Adapter) setDNS(ctx context.Context, p platform.Plan, rec platform.Reco
 		return rec.Released(resDNS)
 	}
 	res := platform.Resource{ID: resDNS, Kind: kinds[resDNS], Written: serversText(p.DNS.Servers)}
-	if err := rec.Intend(res); err != nil {
-		return err
+	if p.Tunnel == nil { // otherwise it is on record together with the link
+		if err := rec.Intend(res); err != nil {
+			return err
+		}
 	}
 	var addrs []netip.Prefix
 	if p.Tunnel != nil {
