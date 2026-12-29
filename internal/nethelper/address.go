@@ -208,14 +208,21 @@ func (e *Engine) CheckAddress(ctx context.Context, profile string) (Health, erro
 		h.Address = f
 		e.health[p.ID] = h
 		e.mu.Unlock()
-		if p.Combined {
-			e.change.Lock()
-			err := e.openProven(ctx)
-			e.change.Unlock()
-			if err != nil {
-				return h, err
-			}
+		// Any profile on the same exit may have to follow, not only this one,
+		// but nothing opens on a machine that is not built.
+		e.change.Lock()
+		err := error(nil)
+		if e.gateWaits() {
+			err = e.openProven(ctx)
 		}
+		e.change.Unlock()
+		if err != nil {
+			e.poke()
+			return h, err
+		}
+		e.mu.RLock()
+		h = e.health[p.ID]
+		e.mu.RUnlock()
 		e.publish(Event{Kind: "health"})
 		return h, nil
 	}
