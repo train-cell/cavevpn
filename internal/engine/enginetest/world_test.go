@@ -58,6 +58,7 @@ type world struct {
 	addrErr   error
 	asked     int // questions to the address service
 	probeErr  error
+	told      func(question string, v verdict) // hears every answer the agent gets
 	lookup    map[string][]netip.Addr
 	handshake func(ctx context.Context, at netip.AddrPort) (time.Duration, error)
 	model     func(ctx context.Context) (string, error) // on this computer
@@ -129,6 +130,7 @@ func (w *world) options() engine.Options {
 			if err == nil && !a.IsValid() {
 				err = errors.New("no answer")
 			}
+			w.tell(map[bool]string{true: "address", false: "address6"}[v4], aboutAddress(a, err))
 			return a, err
 		},
 		Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
@@ -139,7 +141,13 @@ func (w *world) options() engine.Options {
 			}
 			return nil, errors.New("no such host")
 		},
-		Probe: func(context.Context, netip.Addr) error { w.mu.Lock(); defer w.mu.Unlock(); return w.probeErr },
+		Probe: func(context.Context, netip.Addr) error {
+			w.mu.Lock()
+			err := w.probeErr
+			w.mu.Unlock()
+			w.tell("names", aboutNames(err))
+			return err
+		},
 		Handshake: func(ctx context.Context, _ exits.Spec, at netip.AddrPort) (time.Duration, error) {
 			w.mu.Lock()
 			w.measured = append(w.measured, at.String())
@@ -163,9 +171,19 @@ func (w *world) options() engine.Options {
 	}
 }
 
+func (w *world) tell(question string, v verdict) {
+	w.mu.Lock()
+	f := w.told
+	w.mu.Unlock()
+	if f != nil {
+		f(question, v)
+	}
+}
+
 func (w *world) start() {
 	w.t.Helper()
 	w.os.set(func(o *fakeOS) { o.newest = 0 })
+	w.os.told, w.dns.told = w.tell, w.tell
 	e, err := engine.Open(w.options())
 	if err != nil {
 		w.t.Fatal(err)
@@ -491,8 +509,13 @@ func wg(endpoint, more string) string {
 
 func (a *app) addExit(label, endpoint string) string {
 	a.w.t.Helper()
+	return a.addExitWith(label, wg(endpoint, ""))
+}
+
+func (a *app) addExitWith(label, config string) string {
+	a.w.t.Helper()
 	time.Sleep(time.Second) // the oldest one is the first choice
-	d := a.ask("exits.inspect", map[string]any{"format": "wireguard", "content": wg(endpoint, "")})
+	d := a.ask("exits.inspect", map[string]any{"format": "wireguard", "content": config})
 	x := a.ask("exits.save", map[string]any{"handle": d["handle"], "label": label, "locationId": nil, "locationKind": "unknown", "costNote": nil})
 	return x["exitId"].(string)
 }
@@ -556,6 +579,7 @@ type fakeDNS struct {
 	reserved bool // the port is ours
 	program  resolver.Program
 	changed  chan struct{}
+	told     func(question string, v verdict)
 }
 
 func newDNS() *fakeDNS {
@@ -590,11 +614,15 @@ func (d *fakeDNS) SetRules(_ context.Context, l map[string]*dns.Index, ex []dns.
 
 func (d *fakeDNS) Check(context.Context) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	err := d.checkErr
 	if !d.running {
-		return resolver.ErrNotRunning
+		err = resolver.ErrNotRunning
 	}
-	return d.checkErr
+	d.mu.Unlock()
+	if d.told != nil {
+		d.told("names", aboutNames(err))
+	}
+	return err
 }
 func (d *fakeDNS) CheckFilter(context.Context) error { return nil }
 func (d *fakeDNS) Totals(context.Context) (relay.Totals, bool) {

@@ -151,6 +151,8 @@ func (e *Engine) secure(t target, gone bool) {
 	ls, f := e.links(lctx, t)
 	cancel()
 	switch {
+	case f == nil && e.barred(ls[0]) != nil:
+		bare()
 	case f == nil:
 		// The guard an attempt begins with. If the tunnel still runs, a strict
 		// profile waits here until it has been checked again.
@@ -193,11 +195,12 @@ func (e *Engine) lookAtGuard(t target) {
 	for _, hold := range []bool{false, ls[0].hold} {
 		plan := ls[0].plan
 		plan.Hold = hold
-		c.guard = &plan
+		c.guard, c.shut = &plan, closes(plan)
 		if e.proveBlock(ctx, ls[0], plan) == nil {
-			break
+			return
 		}
 	}
+	c.shut = false
 }
 
 func (e *Engine) request(t target) {
@@ -319,7 +322,7 @@ func (e *Engine) restore(op string, ids []string, override bool) func() {
 			e.settled("error", f.exact())
 			return
 		}
-		c.last, c.guard, c.theirs = nil, nil, false
+		c.last, c.guard, c.shut, c.theirs = nil, nil, false, false
 		e.stopResolver()
 		e.update(func(m *model) { m.frozen = false })
 		e.idle(nil)
