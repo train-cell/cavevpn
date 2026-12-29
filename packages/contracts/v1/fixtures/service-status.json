@@ -10,6 +10,7 @@
   "storage": "ok",
   "resolverProgram": {
     "origin": "bundled",
+    "state": "ready",
     "version": "1.26.3"
   }
 }

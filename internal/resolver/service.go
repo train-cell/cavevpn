@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -46,8 +45,9 @@ type Options struct {
 	Addrs        []netip.Addr // where applications ask; the first one is required
 	Port         uint16
 
-	anchors []string // tests have their own root
-	roots   *x509.CertPool
+	patience time.Duration // for the version, 0 means versionLimit
+	anchors  []string      // tests have their own root
+	roots    *x509.CertPool
 }
 
 // Service is the running DNS of this computer.
@@ -67,10 +67,10 @@ type Service struct {
 	stop     context.CancelFunc
 	seq      int
 
-	look    sync.Mutex
-	program Program
-	seen    os.FileInfo // the file that program describes
+	program program
 }
+
+const startLimit = 10 * time.Second
 
 // NewService prepares a service. Nothing runs before Start.
 func NewService(o Options) *Service {
@@ -119,42 +119,6 @@ func (s *Service) reserveLocked() error {
 		s.sockets = sockets
 	}
 	return err
-}
-
-// Program says which Unbound this computer uses.
-type Program struct {
-	Bundled bool
-	Version string
-}
-
-var versionLine = regexp.MustCompile(`(?m)^Version ([0-9][0-9A-Za-z.+~-]{0,31})\r?$`)
-
-// Program asks Unbound for its version, once for every file it sees. It is
-// false when there is none that works.
-func (s *Service) Program(ctx context.Context) (Program, bool) {
-	s.look.Lock()
-	defer s.look.Unlock()
-	st, err := os.Stat(s.o.Unbound)
-	if err != nil || st.IsDir() {
-		return Program{}, false
-	}
-	if s.seen != nil && os.SameFile(st, s.seen) && st.ModTime().Equal(s.seen.ModTime()) && st.Size() == s.seen.Size() {
-		return s.program, true
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, s.o.Unbound, "-V")
-	cmd.Env, cmd.Dir, cmd.WaitDelay = []string{}, filepath.Dir(s.o.Unbound), 100*time.Millisecond
-	if relay.Restrict(cmd, s.o.Account) != nil {
-		return Program{}, false
-	}
-	out, err := cmd.Output()
-	m := versionLine.FindSubmatch(out)
-	if err != nil || m == nil {
-		return Program{}, false
-	}
-	s.seen, s.program = st, Program{Bundled: s.o.Bundled, Version: string(m[1])}
-	return s.program, true
 }
 
 // Running reports whether both processes are there.
@@ -579,8 +543,9 @@ func (s *Service) tryUnbound(ctx context.Context, p Provider) (*unbound, error) 
 	_ = os.WriteFile(filepath.Join(dir, pidFile), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 	u := &unbound{addr: at, cmd: cmd, dir: dir, done: make(chan struct{})}
 	go func() { _ = cmd.Wait(); close(u.done) }()
-	// Ready means it answers, not that the process exists.
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && u.alive() && ctx.Err() == nil; time.Sleep(2 * time.Millisecond) {
+	// Ready means it answers, not that the process exists. A slow disk, or a system
+	// that checks a new program before its first start, may need seconds.
+	for end := time.Now().Add(startLimit); time.Now().Before(end) && u.alive() && ctx.Err() == nil; time.Sleep(2 * time.Millisecond) {
 		c, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		r, err := dns.Exchange(c, "udp", at, dns.CheckAllowed, dnsmessage.TypeA)
 		cancel()
