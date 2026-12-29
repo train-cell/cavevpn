@@ -154,6 +154,7 @@ const C = texts({
   "do.pause": ["Παύση του VPN", "Pause the VPN"],
   "do.direct": ["Μέτρηση χωρίς VPN", "Measure without the VPN"],
   "do.resume": ["Συνέχεια του VPN όπως πριν, με το προφίλ {profile}", "Resume the VPN as before, with the profile {profile}"],
+  bothSeen: ["Ο server {host} βλέπει μέσα σε ένα λεπτό και τη δική σου IP και την IP της εξόδου. Μπορεί λοιπόν να καταλάβει ότι ανήκουν στο ίδιο άτομο.", "Within a minute the server {host} sees both your own IP and that of the exit. So it can tell that they belong to the same person."],
   cost: ["Διαρκεί περίπου ένα λεπτό και χρησιμοποιεί έως 2 GB δεδομένων.", "It takes about a minute and uses up to 2 GB of data."],
   begin: ["Έναρξη σύγκρισης", "Start the comparison"],
   cancel: ["Ακύρωση", "Cancel"],
@@ -818,6 +819,7 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
   const t = useText(C);
   const names = useNames();
   const way = useAgent(wayNow);
+  const host = useAgent((s) => (s.service.data?.preferences.speedServer ? hostOf(s.service.data.preferences.speedServer) : null));
   if (!way) return null;
   const words: Partial<Record<Step, Record<string, string>>> = { tunnel: { way: names.way(way) }, resume: { profile: names.profile(way.profileId) ?? "…" } };
   return (
@@ -844,6 +846,8 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
             <li key={step}>{t(`do.${step}`, words[step])}</li>
           ))}
         </ol>
+        {/* Through the house websites see the same address as without the VPN. */}
+        {host && way.mode !== "HOME_GATEWAY" ? <p>{t("bothSeen", { host })}</p> : null}
         <p className="cv-muted">{t("cost")}</p>
       </div>
     </Modal>

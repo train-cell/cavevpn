@@ -364,6 +364,8 @@ test.describe("the comparison with and without the VPN", () => {
     await expect(dialog).toContainText("for about half a minute, every program reaches the Internet without the VPN");
     await expect(dialog).toContainText("The VPN comes back by itself after 5 minutes at the latest, even if the app is closed. If it cannot connect then, traffic stops. Only after a restart of the computer you connect yourself.");
     await expect(dialog.getByRole("listitem")).toHaveText(["Measure with the VPN: Frankfurt 1", "Pause the VPN", "Measure without the VPN", "Resume the VPN as before, with the profile External exit"]);
+    // One server sees both addresses. That is said before anything is sent.
+    await expect(dialog).toContainText("Within a minute the server speed.cloudflare.com sees both your own IP and that of the exit. So it can tell that they belong to the same person.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await pass(cave, 5000);
     expect(await cave.commands()).toEqual([]);
