@@ -120,7 +120,8 @@ def second_package(packages, arch):
                     "-v", f"{cache}:/cache", "-e", "GOPATH=/cache/go", "-e", "GOCACHE=/cache/go-build", "-w", "/src",
                     "-e", "GOFLAGS=-buildvcs=false -overlay=/lab/overlay.inside.json", "-e", "PYTHONDONTWRITEBYTECODE=1", f"cavevpn-linux-build:{arch}",
                     "bash", "-ec", "dpkg-deb -x /first.deb /first; python3 scripts/desktop/linux/package.py --out /lab/next "
-                    f"--app /first/usr/bin/cave-vpn --unbound /first/usr/libexec/cavevpn/unbound --version {NEXT} --deb --rpm"], check=True)
+                    f"--app /first/usr/bin/cave-vpn --unbound /first/usr/libexec/cavevpn/unbound --version {NEXT} --deb --rpm; "
+                    f"chown -R {os.getuid()}:{os.getgid()} /lab/next"], check=True)
 
 
 def up(packages):
