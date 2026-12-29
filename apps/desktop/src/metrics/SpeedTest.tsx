@@ -279,7 +279,8 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const comparing = comparison?.state === "running";
   const step = comparing ? STEPS.find((one) => comparison.steps[one] === "running") : undefined;
   const between = step === "pause" || step === "resume";
-  const busy = !between && (running !== null || begun || starting);
+  // A step of the comparison goes on also while it waits for the test of somebody else to end.
+  const busy = !between && (running !== null || begun || starting || step !== undefined);
   const phase = busy ? (running?.phase ?? "latency") : null;
 
   const key = way ? wayKey(way) : null;

@@ -446,6 +446,23 @@ test.describe("the comparison with and without the VPN", () => {
     expect(await cave.commands()).toEqual(["speed.run", "connection.pause", "speed.run", "speed.cancel", "connection.resume"]);
   });
 
+  test("waits for the test of somebody else, and starts none after it was stopped", async ({ cave }) => {
+    await cave.open(READY, "metrics");
+    await cave.page.evaluate(() => window.caveDemo!.agent.speed.someoneElse(60_000));
+    await pressCompare(cave);
+    await button(cave, "Start the comparison").click();
+    await cave.advance(1500);
+    await expect(stage(cave)).toContainText("Preparing");
+    await expect(main(cave)).toHaveText("Stop");
+    const before = (await cave.commands()).filter((c) => c === "speed.run").length;
+    await main(cave).click();
+    await passUntil(cave, comparison(cave).getByText("The comparison was stopped"));
+    await pass(cave, 5000);
+    const commands = await cave.commands();
+    expect(commands.filter((c) => c === "speed.run")).toHaveLength(before);
+    expect(commands).not.toContain("connection.pause");
+  });
+
   /** A comparison that stays in the pause, because the service refuses to end it. */
   const leftPaused = async (cave: Cave): Promise<Locator> => {
     await cave.open({ ...READY, fail: "connection.resume:BUSY" }, "metrics");

@@ -88,6 +88,53 @@ describe("one test", () => {
 });
 
 describe("a service that somebody else uses too", () => {
+  const busy = (demo: DemoAgent): number => demo.log.filter((l) => l.command === "speed.run").length;
+  it("lets the comparison wait and go on", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(2500);
+    void compare(app);
+    await pass(2000);
+    expect(app.ui.get().compare?.steps.tunnel).toBe("running");
+    await passUntil(over(app));
+    expect(app.ui.get().compare).toMatchObject({ state: "done", why: null });
+    expect(app.agent.store.get().speed.data?.results).toHaveLength(2);
+  });
+  it("ends the comparison when it does not become free, and touches nothing", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(60_000);
+    void compare(app);
+    await passUntil(over(app), 10_000);
+    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "failed", error: { reasonCode: "BUSY" } } });
+    expect(changes(demo)).not.toContain("connection.pause");
+  });
+  it("starts no test after somebody has stopped the comparison in the wait", async () => {
+    const { app, demo } = await start();
+    demo.speed.someoneElse(1500);
+    void compare(app);
+    await pass(300);
+    expect(busy(demo)).toBe(1);
+    stopComparison(app);
+    await passUntil(over(app));
+    expect(app.ui.get().compare).toMatchObject({ state: "stopped", why: { kind: "cancelled" } });
+    await pass(5000);
+    expect(busy(demo)).toBe(1);
+    expect(app.agent.store.get().speed.data).toEqual({ running: null, results: [] });
+  });
+  it("does not keep the VPN paused for a test that nobody wants any more", async () => {
+    const { app, demo } = await start();
+    void compare(app);
+    await passUntil(stepIs(app, "tunnel", "done"));
+    demo.speed.someoneElse(4000);
+    await passUntil(stepIs(app, "direct", "running"));
+    await pass(300);
+    stopComparison(app);
+    await pass(4000);
+    expect(over(app)()).toBe(true);
+    expect(wayNow(app.agent.store.get())).toEqual(WAY);
+    // One with the VPN, and one that found the service busy.
+    expect(busy(demo)).toBe(2);
+    expect(app.ui.get().compare).toMatchObject({ why: { kind: "cancelled" } });
+  });
   it("does not take the news of the other test for its own", async () => {
     const { app, demo } = await start();
     demo.speed.someoneElse(2000, true, "cancelled");
@@ -95,6 +142,29 @@ describe("a service that somebody else uses too", () => {
     expect(newestTest(app.agent.store.get())).toBeNull();
     await pass(3000);
     expect([newestTest(app.agent.store.get()), endedBadly(app.agent.store.get(), null)]).toEqual([null, null]);
+  });
+});
+
+describe("a stop", () => {
+  it("that comes before the answer to the start ends the test all the same", async () => {
+    const { app, demo } = await start();
+    const call = demo.call.bind(demo);
+    demo.call = async (command, payload) => {
+      const answer = await call(command, payload);
+      if (command === "speed.run") await new Promise<void>((done) => clock.after(500, done));
+      return answer;
+    };
+    // A service that looks for the test only after it has told of it.
+    const cancel = demo.speed.cancel.bind(demo.speed);
+    let told = 0;
+    demo.speed.cancel = () => void (++told > 1 && cancel());
+    void compare(app);
+    await pass(200);
+    stopComparison(app);
+    await pass(2000);
+    expect(over(app)()).toBe(true);
+    expect(changes(demo)).toEqual(["speed.run", "speed.cancel", "speed.cancel"]);
+    expect(app.agent.store.get().speed.data?.running).toBeNull();
   });
 });
 
