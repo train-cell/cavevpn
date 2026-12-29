@@ -544,6 +544,32 @@ def what_the_administrator_chose_stays(pc, line):
     return "a service that was switched off stays off, and nobody new is on the list"
 
 
+def another_server(pc, line):
+    """The website sees the computer, the first server, the second, the first again, and the computer. Each server knows it by another key."""
+    install(pc)
+    lab.prepare()
+    alone, took = lab.seen_as(), []
+    check(alone not in (None, "203.0.113.1", "203.0.113.2"), f"seen as {alone} without the VPN")
+    ids = {x["label"]: x["exitId"] for x in lab.ask("exits.list")["items"]}
+    seen = [alone]
+    for n, (command, more) in zip((1, 2, 1), (("connect", {"profileId": "strict"}), ("switch", {}), ("switch", {}))):
+        line.reset(1, 2)
+        began = time.monotonic()
+        o = lab.ask("run", f"connection.{command}", {**more, "exitId": ids[f"Exit {n}"]})
+        took.append(time.monotonic() - began)
+        check(o["result"] == "ok", f"{command} to Exit {n} ended with {o}")
+        line.no_leak()
+        line.reset(n)
+        lab.traffic()
+        seen.append(lab.seen_as())
+        check(seen[-1] == f"203.0.113.{n}", f"asked for Exit {n}, seen as {seen[-1]}")
+        line.no_leak()
+    lab.disconnect()
+    seen.append(until("the Internet without the VPN", lab.seen_as, 20))
+    check(seen[-1] == alone, f"seen as {seen[-1]} afterwards")
+    return f"a website sees {' > '.join(seen)}, a change takes {max(took[1:]):.1f} s, and no frame went anywhere else"
+
+
 def restart_of_the_computer(pc, line):
     """With strict protection nothing leaves before the tunnel, also at the start."""
     connected(pc, line)
@@ -983,7 +1009,7 @@ SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the
              upgrade_that_was_cut_off, the_version_before_again, what_does_not_fit, what_the_administrator_chose_stays,
              restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
              removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
-             own_resolver, unbound_of_ubuntu, somebody_without_access, app_connects, three_places_say_the_same, without_a_tray]
+             own_resolver, unbound_of_ubuntu, somebody_without_access, another_server, app_connects, three_places_say_the_same, without_a_tray]
 # With a kernel of its own. The rest says nothing new there, or needs a screen.
 ON_THE_COMPUTER = {honest_computer, first_installation, own_resolver, unbound_of_ubuntu, removed_while_connected, back_after_a_removal, nothing_stays_when_asked}
 
