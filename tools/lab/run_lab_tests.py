@@ -1568,8 +1568,12 @@ def prepare():
     r = subprocess.run([*COMPOSE, "up", "-d", "--build", "--force-recreate", *infra], capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"The lab did not start:\n{r.stderr[-2000:]}")
-    for n in EXITS:
-        until(f"exit {n}", lambda: sh(f"cvplt-exit{n}", "test -e /tmp/ready", ok=False).returncode == 0, 30)
+    try:
+        for n in EXITS:
+            until(f"exit {n}", lambda: sh(f"cvplt-exit{n}", "test -e /tmp/ready", ok=False).returncode == 0, 30)
+    except Failed as e:
+        r = subprocess.run([*COMPOSE, "logs", "--no-color", "--tail", "30"], capture_output=True, text=True)
+        sys.exit(f"The lab did not start, {e}:\n{r.stdout}{r.stderr}")
     sh("cvplt-isp", "/opt/images/dhcp.sh normal")
 
 
