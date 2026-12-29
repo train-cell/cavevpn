@@ -272,10 +272,14 @@ func story(t *testing.T, w *world, r *rand.Rand, length int, blocked, open, hear
 	answer(ofExit, ofExit6, nil)
 	w.os.set(func(o *fakeOS) { still = false; clear(o.dead) })
 	a.try("preferences.patch", set{"exitIpVerifierUrl": service})
-	if s := a.snap(); s.State == "OFF" || s.State == "ERROR" {
-		connect(profiles[0])
-	}
+	// An attempt of the person that began while names were wrong may still end
+	// as off. So they press once, whenever it says so, and that has to do.
+	pressed := false
 	for end := time.Now().Add(12 * time.Minute); say(a.snap()) != "EXIT_ACTIVE"; look(time.Second) {
+		if s := a.snap(); !pressed && (s.State == "OFF" || s.State == "ERROR") {
+			connect(profiles[0])
+			pressed = true
+		}
 		if time.Now().After(end) {
 			complain("everything is right for 12 minutes, and it says %s", say(a.snap()))
 			return
