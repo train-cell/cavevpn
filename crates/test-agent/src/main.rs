@@ -423,6 +423,7 @@ impl Agent {
                 "gap" => drop(self.pushes.send(Push::Gap)),
                 "duplicate" => drop(self.pushes.send(Push::Duplicate)),
                 "drop" => drop(self.pushes.send(Push::Drop)),
+                "prefer" => self.world.lock().unwrap().preferences[value] = json!(true),
                 "lose-next" => self.world.lock().unwrap().lose_next = true,
                 "hang" => self.world.lock().unwrap().hang = on,
                 "schema" => self.world.lock().unwrap().schema = value.parse().unwrap_or(1),

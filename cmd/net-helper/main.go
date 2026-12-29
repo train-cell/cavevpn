@@ -1,3 +1,5 @@
+//go:build linux
+
 // net-helper is the only privileged program of a gateway or exit server. It
 // changes WireGuard, routing, nftables and the resolvers, and it accepts a
 // short list of typed requests on a local socket from root and from the

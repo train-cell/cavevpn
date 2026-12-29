@@ -6,7 +6,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus udev kmod procps \
       nftables unbound unbound-anchor dns-root-data ca-certificates iproute2 openssl \
-      openssh-server openssh-client \
+      openssh-server openssh-client sudo \
       wireguard-tools tcpdump curl dnsutils iputils-ping netcat-openbsd conntrack python3 ldnsutils sqlite3 \
   && rm -rf /var/lib/apt/lists/* \
   && systemctl mask getty.target console-getty.service systemd-logind.service systemd-resolved.service \

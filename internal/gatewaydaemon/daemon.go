@@ -101,7 +101,7 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 	bus := api.NewBus()
 	devices := &enrollment.Service{Store: d.store, Helper: o.Helper, Host: o.Host, Who: d.identity, Log: o.Log, Changed: func() { bus.Publish(api.TopicDevices); d.nudge() }}
 	change := &changes.Service{Store: d.store, Helper: o.Helper, Host: o.Host, Changed: func() { bus.Publish(api.TopicChange); bus.Publish(api.TopicPolicy) }}
-	d.api = &api.Server{Store: d.store, Devices: devices, Changes: change, Helper: o.Helper, Metrics: d.metrics, Events: bus, Host: o.Host, Version: o.Version, Filters: o.Filters, Panel: o.Panel, Log: o.Log}
+	d.api = &api.Server{Store: d.store, Devices: devices, Changes: change, Helper: o.Helper, Metrics: d.metrics, Events: bus, Host: o.Host, Version: o.Version, Filters: o.Filters, Panel: o.Panel, Key: d.channel.key, Log: o.Log}
 	d.api.Prepare()
 	return d, nil
 }
@@ -127,6 +127,7 @@ type Listeners struct {
 	Desktop []net.Listener // TLS on loopback
 	Console net.Listener   // local socket for root
 	Self    []net.Listener
+	Inside  []net.PacketConn
 }
 
 // Run serves until ctx ends.
@@ -155,11 +156,18 @@ func (d *Daemon) Run(ctx context.Context, l Listeners) error {
 	}
 	run, stop := context.WithCancel(ctx)
 	defer stop()
-	failed := make(chan error, len(all))
+	failed := make(chan error, len(all)+len(l.Inside))
 	var wg sync.WaitGroup
 	for _, p := range all {
 		wg.Go(func() {
 			if err := p.s.Serve(p.l); !errors.Is(err, http.ErrServerClosed) {
+				failed <- err
+			}
+		})
+	}
+	for _, c := range l.Inside {
+		wg.Go(func() {
+			if err := d.api.ServeInside(run, c); err != nil {
 				failed <- err
 			}
 		})

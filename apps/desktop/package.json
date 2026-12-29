@@ -4,28 +4,36 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 1420 --strictPort",
+    "dev": "vite",
+    "dev:demo": "vite --mode demo",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --port 4173 --strictPort",
-    "test": "node --test tests/*.test.mjs"
+    "build:demo": "tsc --noEmit && vite build --mode demo",
+    "preview:demo": "vite preview --mode demo",
+    "test": "vitest run",
+    "test:e2e": "pnpm run build && pnpm run build:demo && playwright test",
+    "bench": "pnpm run build:demo && playwright test --config playwright.bench.config.ts"
   },
   "dependencies": {
-    "@fontsource/inter": "5.2.5",
     "@cavevpn/atlas": "workspace:*",
     "@cavevpn/contracts": "workspace:*",
     "@cavevpn/ui": "workspace:*",
+    "@fontsource/inter": "5.2.5",
+    "@tauri-apps/api": "2.13.0",
     "lucide-react": "0.475.0",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "three": "0.172.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.19.3",
     "@types/react": "19.0.10",
     "@types/react-dom": "19.0.4",
     "@types/three": "0.172.0",
     "@vitejs/plugin-react": "4.3.4",
-    "playwright-core": "1.50.1",
-    "vite": "6.1.1"
+    "vite": "6.1.1",
+    "vitest": "3.2.7"
   }
 }

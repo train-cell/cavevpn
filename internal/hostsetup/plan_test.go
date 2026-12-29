@@ -156,3 +156,32 @@ func TestGatewayAnnouncesLocalAddressesOnly(t *testing.T) {
 		t.Error(p.Notes)
 	}
 }
+
+func TestWhoMayConfirm(t *testing.T) {
+	p := Pending{Boot: "now", Applied: 100, SSH: true}
+	for name, c := range map[string]struct {
+		boot string
+		s    *Session
+		want string
+	}{
+		"a new connection":                 {"now", &Session{Started: 101}, ""},
+		"the connection that ran setup":    {"now", &Session{Started: 40}, "same-session"},
+		"one that opened in the same tick": {"now", &Session{Started: 100}, "same-session"},
+		"tmux, whose age is unknown":       {"now", &Session{}, "same-session"},
+		"the keyboard of the machine":      {"now", nil, "needs-ssh"},
+		"after a restart":                  {"later", &Session{Started: 900}, "restarted"},
+	} {
+		err := p.Accepts(c.boot, c.s)
+		got := ""
+		if x, ok := IsProblem(err); ok {
+			got = x.Code
+		}
+		if got != c.want || (err == nil) != (c.want == "") {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	p.SSH = false
+	if err := p.Accepts("now", nil); err != nil {
+		t.Errorf("a setup made at the machine needs no SSH: %v", err)
+	}
+}

@@ -62,6 +62,18 @@ func TestBadPayloadsAreRefusedWithoutRepeatingThem(t *testing.T) {
 	}
 }
 
+func TestExclusiveMinimum(t *testing.T) {
+	s, err := Compile([]byte(`{"type":"number","exclusiveMinimum":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, ok := range map[string]bool{"0": false, "-1": false, "0.001": true, "7": true} {
+		if err := s.ValidateJSON([]byte(in)); (err == nil) != ok {
+			t.Errorf("%s gives %v", in, err)
+		}
+	}
+}
+
 func TestUnknownKeywordFailsToLoad(t *testing.T) {
 	if _, err := Compile([]byte(`{"type":"string","maxLength":3}`)); err == nil {
 		t.Fatal("a keyword this package does not know must not be ignored")

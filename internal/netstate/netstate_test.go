@@ -209,6 +209,25 @@ func TestAnswersCarryTheirProfileBeforeRouting(t *testing.T) {
 	if !strings.Contains(in, "hook prerouting") || strings.Count(in, "ct direction reply meta mark set ct original") != 2 {
 		t.Errorf("marking of answers:\n%s", in)
 	}
+	for line := range strings.Lines(in) {
+		if strings.Contains(line, "ct direction reply") && strings.Contains(line, "cavevpnr") {
+			t.Errorf("answers from an exit are left out: %s", line)
+		}
+	}
+}
+
+// Behind an exit server stand the owner's own resolvers. They send encrypted
+// lookups through it, and only readable ones have to stop there.
+func TestExitServerPassesEncryptedNamesOnly(t *testing.T) {
+	v := testView()
+	if home := chain(t, v.Main(), "leave_1"); !strings.Contains(home, "th dport { 53, 853 } counter name drop_dns") {
+		t.Errorf("home:\n%s", home)
+	}
+	v.Host.Role, v.Host.LANIface = RoleExit, ""
+	v.Policy = Policy{SchemaVersion: 1, Profiles: []Profile{{ID: "server", Slot: 1, Mode: ModeServer}}, Groups: []Group{{"devices", "server"}}}
+	if out := chain(t, v.Main(), "leave_1"); !strings.Contains(out, "th dport 53 counter name drop_dns") || strings.Contains(out, "853") {
+		t.Errorf("exit:\n%s", out)
+	}
 }
 
 func TestSharedMachineKeepsItsOwnTraffic(t *testing.T) {

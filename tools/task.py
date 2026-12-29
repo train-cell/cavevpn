@@ -434,6 +434,7 @@ def cmd_test(_args):
         ("contracts-py", [sys.executable, "tools/contract_check.py"]),
         ("rust", ["cargo", "test", "--workspace", "--quiet"]),
         ("go", ["go", "test", "./..."]),
+        ("licences", [sys.executable, "tests/licences_test.py"]),
     ]
     if has_registry():
         steps.append(("registry", [sys.executable, "tools/validate_registry.py"]))

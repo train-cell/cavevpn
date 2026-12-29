@@ -1,0 +1,248 @@
+import { Component, lazy, Suspense, useEffect, useRef, type ReactElement, type ReactNode } from "react";
+import { List, Plus } from "lucide-react";
+import { Alert, Button, Drawer, IconButton, Skeleton, ToastProvider, computeLayout } from "@cavevpn/ui";
+import { go, openDialog, useAgent, useApp, useReady, useText, useUi } from "../app";
+import { texts } from "../lib/text";
+import { LocationExplorer, MeasureButton } from "../places/LocationExplorer";
+import { PlaceCard } from "../places/PlaceCard";
+import { viewFromHash, type View } from "../state/ui";
+import { watchLaterInstall } from "../state/updates";
+import { DetailsDrawer } from "./DetailsDrawer";
+import { useDocumentLook, useWidth } from "./look";
+import { MapView } from "./MapView";
+import { PendingChange, RecoveryNeeded } from "./PendingChange";
+import { Rail } from "./Rail";
+import { StatusStrip } from "./StatusStrip";
+import { useTray } from "./tray";
+
+const Profiles = lazy(() => import("../views/Profiles"));
+const Filters = lazy(() => import("../views/Filters"));
+const Firewall = lazy(() => import("../views/Firewall"));
+const Devices = lazy(() => import("../views/Devices"));
+const Metrics = lazy(() => import("../views/Metrics"));
+const SettingsView = lazy(() => import("../views/Settings"));
+const Help = lazy(() => import("../views/Help"));
+const Recovery = lazy(() => import("../views/Recovery"));
+const Welcome = lazy(() => import("../views/Welcome"));
+const ExitDialogs = lazy(() => import("../views/ExitDialogs"));
+
+const T = texts({
+  skip: ["Μετάβαση στο περιεχόμενο", "Skip to content"],
+  map: ["Τοποθεσίες", "Places"],
+  profiles: ["Προφίλ", "Profiles"],
+  filters: ["Φίλτρα", "Filters"],
+  firewall: ["Firewall", "Firewall"],
+  devices: ["Συσκευές και πύλη", "Devices and gateway"],
+  metrics: ["Μετρήσεις", "Metrics"],
+  settings: ["Ρυθμίσεις", "Settings"],
+  help: ["Βοήθεια", "Help"],
+  recovery: ["Ανάκτηση δικτύου", "Network recovery"],
+  welcome: ["Καλωσόρισμα", "Welcome"],
+  add: ["Προσθήκη εξόδου", "Add exit"],
+  places: ["Τοποθεσίες", "Places"],
+  closePlaces: ["Κλείσιμο λίστας", "Close the list"],
+  loading: ["Φόρτωση", "Loading"],
+  broken: ["Αυτή η σελίδα δεν άνοιξε", "This page did not open"],
+  brokenText: ["Η σύνδεσή σου δεν επηρεάζεται. Δοκίμασε ξανά ή άνοιξε άλλη σελίδα.", "Your connection is not affected. Try again or open another page."],
+  again: ["Δοκιμή ξανά", "Try again"],
+});
+
+const PAGES: Record<Exclude<View, "map" | "welcome">, () => ReactElement> = {
+  profiles: () => <Profiles />,
+  filters: () => <Filters />,
+  firewall: () => <Firewall />,
+  devices: () => <Devices />,
+  metrics: () => <Metrics />,
+  settings: () => <SettingsView />,
+  help: () => <Help />,
+  recovery: () => <Recovery />,
+};
+
+export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const view = useUi((s) => s.view);
+  const dialog = useUi((s) => s.dialog);
+  const details = useUi((s) => s.details);
+  const firstRun = useAgent((s) => s.link === "ready" && s.service.data?.preferences.onboardingDone === false);
+  useDocumentLook();
+  useTray();
+  useEffect(() => watchLaterInstall(app), [app]);
+  useShortcuts();
+
+  // The first run opens once, and only when the service says it is the first.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!firstRun || offered.current) return;
+    offered.current = true;
+    if (app.ui.get().view === "map") go(app, "welcome");
+  }, [app, firstRun]);
+
+  return (
+    <ToastProvider>
+      <div className="app">
+        {banner}
+        {view === "welcome" ? (
+          <Boundary key="welcome" t={t}>
+            <Suspense fallback={null}>
+              <Welcome />
+            </Suspense>
+          </Boundary>
+        ) : (
+          <div className="window" data-view={view} data-details={details || undefined}>
+            <a className="skip" href="#main" onClick={(event) => {
+              event.preventDefault();
+              document.getElementById("main")?.focus();
+            }}>
+              {t("skip")}
+            </a>
+            <Rail />
+            <Frame view={view} />
+            <DetailsDrawer />
+          </div>
+        )}
+        {dialog ? (
+          <Suspense fallback={null}>
+            <ExitDialogs dialog={dialog} />
+          </Suspense>
+        ) : null}
+      </div>
+    </ToastProvider>
+  );
+}
+
+function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const { listInDrawer } = computeLayout(useWidth());
+  const places = useUi((s) => s.places);
+  const ready = useReady();
+  const title = useRef<HTMLHeadingElement>(null);
+  const first = useRef(true);
+  // A new page starts at its title, for the keyboard and for a screen reader.
+  useEffect(() => {
+    if (first.current) first.current = false;
+    else title.current?.focus({ preventScroll: true });
+  }, [view]);
+  const map = view === "map";
+  const add = <IconButton label={t("add")} disabled={!ready} icon={<Plus size={20} aria-hidden="true" />} onClick={() => openDialog(app, { kind: "exit-add" })} />;
+  return (
+    <>
+      <header className="band" data-narrow={listInDrawer || undefined}>
+        <div className="band__title">
+          <h1 ref={title} tabIndex={-1} className={map && listInDrawer ? "cv-hidden" : undefined}>
+            {t(view)}
+          </h1>
+          {map && listInDrawer ? (
+            <Button icon={<List size={18} aria-hidden="true" />} aria-expanded={places} onClick={() => app.ui.set((s) => ({ places: !s.places }))}>
+              {t("places")}
+            </Button>
+          ) : null}
+          {map && !listInDrawer ? (
+            <span className="row row--tight">
+              <MeasureButton />
+              {add}
+            </span>
+          ) : null}
+        </div>
+        <StatusStrip />
+      </header>
+      {map && !listInDrawer ? (
+        <section className="column" aria-label={t("places")}>
+          <LocationExplorer />
+          <PlaceCard />
+        </section>
+      ) : null}
+      <main id="main" className="stage" tabIndex={-1}>
+        <PendingChange />
+        <RecoveryNeeded />
+        {map ? (
+          <>
+            <MapView />
+            {listInDrawer ? (
+              <Drawer side="left" open={places} title={t("places")} closeLabel={t("closePlaces")} onClose={() => app.ui.set({ places: false })} className="column column--drawer">
+                <LocationExplorer />
+                <PlaceCard />
+              </Drawer>
+            ) : null}
+          </>
+        ) : (
+          <Boundary key={view} t={t}>
+            <Suspense fallback={<div className="page"><Skeleton label={t("loading")} /></div>}>
+              <div className="page">{PAGES[view]()}</div>
+            </Suspense>
+          </Boundary>
+        )}
+      </main>
+    </>
+  );
+}
+
+function useShortcuts(): void {
+  const app = useApp();
+  useEffect(() => {
+    const order: readonly View[] = ["map", "profiles", "filters", "firewall", "devices", "metrics"];
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const command = event.metaKey || event.ctrlKey;
+      if (command && !event.altKey && !event.shiftKey) {
+        const { view } = app.ui.get();
+        if (event.code === "KeyK") {
+          event.preventDefault();
+          if (view === "welcome") return;
+          app.ui.set({ view: "map", places: true });
+          // The field may appear with this very change.
+          requestAnimationFrame(() => {
+            const field = document.getElementById("place-search");
+            if (field instanceof HTMLInputElement) {
+              field.focus();
+              field.select();
+            }
+          });
+          return;
+        }
+        const page = event.code === "Comma" ? "settings" : /^Digit[1-6]$/.test(event.code) ? order[Number(event.code[5]) - 1] : undefined;
+        if (page && view !== "welcome") {
+          event.preventDefault();
+          go(app, page);
+        }
+        return;
+      }
+      // Escape closes the top layer only.
+      if (event.key === "Escape" && !app.ui.get().dialog) {
+        const { details, places } = app.ui.get();
+        if (details) app.ui.set({ details: false });
+        else if (places) app.ui.set({ places: false });
+      }
+    };
+    const onHash = (): void => {
+      const view = viewFromHash(window.location.hash);
+      if (view !== app.ui.get().view) app.ui.set({ view, details: false, places: false });
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("hashchange", onHash);
+    };
+  }, [app]);
+}
+
+/** A page that breaks leaves the state of the connection and the rail in place. */
+class Boundary extends Component<{ t: (key: "broken" | "brokenText" | "again") => string; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override render(): ReactNode {
+    const { t, children } = this.props;
+    if (!this.state.failed) return children;
+    return (
+      <div className="page">
+        <Alert tone="bad" live="alert" title={t("broken")} actions={<Button onClick={() => window.location.reload()}>{t("again")}</Button>}>
+          {t("brokenText")}
+        </Alert>
+      </div>
+    );
+  }
+}

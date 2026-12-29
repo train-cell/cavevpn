@@ -17,6 +17,7 @@ FORBIDDEN = {
     b"CAVEVPN_AGENT_SOCKET": "the switch to another agent",
     b"CAVEVPN_TIMING": "the measuring output",
     b"CAVEVPN_KEEP_HIDDEN": "a test switch",
+    b"CAVEVPN_PICTURE": "the switch that saves pictures",
     b"dns.explain\", { name: `probe": "the probe page",
     b"127.0.0.1:1420": "the development server",
     b"PRIVATE KEY-----": "a private key",

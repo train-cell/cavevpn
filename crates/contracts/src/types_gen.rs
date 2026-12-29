@@ -825,6 +825,12 @@ pub struct MetricSummarySeriesItemPointsItem {
     pub at: String,
     #[serde(rename = "value")]
     pub value: Option<f64>,
+    #[serde(
+        rename = "measuredSeconds",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub measured_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

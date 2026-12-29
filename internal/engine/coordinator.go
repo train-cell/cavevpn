@@ -47,6 +47,9 @@ type coordinator struct {
 	portal      bool   // the network had a sign-in page
 	dnsOwner    string // whose names are in the resolver's memory
 
+	refused   bool // the gateway no longer offers what is wanted
+	pathTries int
+
 	known   map[string]string // addresses of exits by name, as they are stored
 	busy    chan struct{}
 	consent consent
@@ -404,7 +407,9 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 		return false
 	}
 	m := &e.m
-	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP}
+	// The gateway may have spoken up while this attempt ran. That question is
+	// answered after it, not by it.
+	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP, asking: m.f.asking}
 	m.desired, m.pausedUntil, m.link = l.mode(), time.Time{}, l.target
 	m.activeProfile, m.activeExit = l.profile.ProfileID, l.exit
 	m.requestedProfile, m.requestedExit = "", ""
@@ -493,7 +498,7 @@ func (e *Engine) connect(op string, t target) func() {
 		if c.cur != nil {
 			c.back = c.cur
 		}
-		c.want, c.cur, c.was, c.tries, c.pauseEnd = &t, nil, blocked, 0, 0
+		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
 		e.try()
 	}
 }

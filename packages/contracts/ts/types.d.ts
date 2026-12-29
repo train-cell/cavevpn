@@ -195,6 +195,7 @@ export interface MetricSummary {
     points: Array<{
       at: string;
       value: number | null;
+      measuredSeconds?: number;
     }>;
     sampleCount: number;
     available: boolean;
