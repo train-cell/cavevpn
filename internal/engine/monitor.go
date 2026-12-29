@@ -360,7 +360,18 @@ func (e *Engine) peek() {
 	}
 	// An attempt would ask for the address as well. Asking here first keeps one
 	// from starting that can only end the same way.
-	f := e.check(ctx, l, plan, l.needsIP() || l.strict() && e.seenWrong(l))
+	ask := l.needsIP() || l.strict() && e.seenWrong(l)
+	f := e.check(ctx, l, plan, ask)
+	if f.taken() && f.proofs[CheckBlock].status != failed && !c.theirs && !e.frozen() && !interrupted(ctx) {
+		// Nobody can look through a tunnel that is not there, so the exit could
+		// come back unnoticed and everything would stay closed.
+		actx, cancel := context.WithTimeout(ctx, tunnelLimit)
+		err := e.system(actx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, plan, e.recorder(c.op)) })
+		cancel()
+		if err == nil {
+			f = e.check(ctx, l, plan, ask)
+		}
+	}
 	if interrupted(ctx) {
 		c.nextCheck = e.mono() + 1
 		return
