@@ -543,6 +543,119 @@ def change_is_undone(line):
     return f"taken back after {took:.0f} s and after the death of the agent, 0 leaks, the rules of others are the same"
 
 
+def less_protection_is_not_kept(line):
+    """Somebody tries a profile that is not strict and takes that back. There is no way to the exit just then."""
+    profile = lambda: next(p for p in ask("profiles.list")["items"] if p["profileId"] == "tried")  # noqa: E731
+    boot = lambda: sh(PC, "ls /var/lib/cavevpn/guard 2>/dev/null | grep -v key", ok=False).stdout.strip() != ""  # noqa: E731
+    add_profile("tried", preferredExitId=exit_id(1), allowedExitIds=[exit_id(1)])
+    try:
+        connect("tried")
+        v = ask("policy.preview", {"kind": "profile", "profile": {**profile(), "failureMode": "manual"}})
+        o = ask("run", "policy.apply", {"changeId": v["changeId"], "draftHash": v["draftHash"]})
+        ask("until", "EXIT_ACTIVE")
+        check(profile()["failureMode"] == "manual" and not boot(), f"the change is not there: {o}")
+        sh(PC, "ip route add unreachable 203.0.113.1")
+        line.reset(1)
+        ask("run", "policy.rollback", {"changeId": v["changeId"]})
+        check(profile()["failureMode"] == "strict", "it was not taken back")
+        until("a decision", lambda: says().startswith("BLOCKED"), 60)
+        check(boot(), "the profile says strict, and the next start of the computer would be open")
+        r = line.report()
+        check(r["Leaks"] == 0, line.told(r))
+        nothing_passes(line, "taken back without a way to the exit")
+        sh(PC, "ip route del unreachable 203.0.113.1")
+        until("the connection", lambda: says() == "EXIT_ACTIVE", 120)
+        check(boot(), "connected again, and not with the strict guard")
+        line.reset(1)
+        traffic()
+        line.no_leak()
+    finally:
+        sh(PC, "ip route del unreachable 203.0.113.1", ok=False)
+        disconnect()
+        ask("profiles.remove", {"profileId": "tried"})
+    return "closed until the way was back, then connected with the strict guard, 0 leaks"
+
+
+def the_last_network_is_forgotten(line):
+    """Devices at home are allowed. On the way to another network somebody asks for an exit that cannot be reached."""
+    listen = subprocess.Popen(["docker", "exec", ISP, "sh", "-c", f". /etc/lab/links; for l in $LAN $LAN2; do ip addr add {NAS}/32 dev $l; done; "
+                               "echo $$ > /tmp/nas; while :; do nc -l -p 8445 </dev/null >/dev/null; done"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sh(EXITS[1], f"ip route add unreachable {NAS}")
+    sh(PC, f"""cd /etc/systemd/network; sed s/eth0/eth1/ 10-eth0.network > 11-eth1.network
+               for f in 10-eth0 11-eth1; do mkdir -p $f.network.d; printf '[Network]\nAddress={AT_HOME}/24\n' > $f.network.d/home.conf; done""")
+    over, asked = threading.Event(), []
+
+    def busy():
+        while not over.is_set():
+            with contextlib.suppress(Refused):
+                ask("connection.switch", {"exitId": exit_id(2)})
+                asked.append(time.monotonic())
+            time.sleep(0.05)
+
+    programs = threading.Thread(target=busy)
+    try:
+        plug_in("eth0")
+        until("the device at home", reaches_nas, 10)
+        home = next(n["networkId"] for n in ask("networks.list")["items"] if n["current"])
+        add_profile("neighbours", lanAccess=True, preferredExitId=exit_id(1), allowedExitIds=[exit_id(1), exit_id(2)],
+                    autoConnect={"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [home], "onlyOnAcPower": False})
+        connect("neighbours")
+        until("the way to the device at home", reaches_nas, 15)
+        sh(PC, "ip route add unreachable 203.0.113.2")
+        programs.start()
+        plug_in("eth1")
+        until("the other network", lambda: any(n["current"] and n["networkId"] != home for n in ask("networks.list")["items"]), 20)
+        time.sleep(3)
+        over.set()
+        programs.join()
+        check(asked, "nobody asked for the other exit, so this proves nothing")
+        until("the connection", lambda: says() == "EXIT_ACTIVE", 120)
+        check("192.168.0.0/16" not in guard_rules() and not reaches_nas(), f"the devices of the other network can be reached: {guard_rules()[-600:]}")
+        line.reset(1)
+        traffic()
+        line.no_leak()
+        plug_in("eth0")
+        until("the way to the device at home again", reaches_nas, 90)
+    finally:
+        over.set()
+        if programs.ident:
+            programs.join()
+        sh(PC, "ip route del unreachable 203.0.113.2", ok=False)
+        disconnect()
+        with contextlib.suppress(Refused):
+            ask("profiles.remove", {"profileId": "neighbours"})
+        sh(ISP, f"kill $(cat /tmp/nas); killall nc; . /etc/lab/links; ip route del {AT_HOME}/32; for l in $LAN $LAN2; do ip addr del {NAS}/32 dev $l; done", ok=False)
+        listen.wait(10)
+        sh(EXITS[1], f"ip route del unreachable {NAS}", ok=False)
+        sh(PC, "cd /etc/systemd/network; rm -rf 11-eth1.network *.network.d; networkctl reload; ip link set eth1 down; networkctl up eth0", ok=False)
+        until("the usual network", lambda: "dev eth0" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
+    return f"asked {len(asked)} times for an exit without a way during the move, the devices of the other network stay out of reach"
+
+
+def the_record_is_gone(line):
+    """The file with what was changed is missing. Whoever disconnects gets the network back, and not only the word "off"."""
+    add_profile("own choice", failureMode="manual")
+    try:
+        for profile in ("strict", "own choice"):
+            connect(profile)
+            sh(PC, "systemctl stop cavevpn-agent; test -s /var/lib/cavevpn/agent/journal; rm /var/lib/cavevpn/agent/journal; systemctl start cavevpn-agent")
+            until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 20)
+            until("a word about it", lambda: says() == "ERROR RECOVERY_RECORD_MISSING", 20)
+            check(ours_left() != "", "it was taken away without a question")
+            line.reset()
+            traffic()
+            r = line.report()
+            check(r["Leaks"] == 0, line.told(r))
+            disconnect()
+            check(ours_left() == "", f"{profile}: it says off, and this is left: {ours_left()}")
+            check(seen_as() not in (None, "203.0.113.1", "203.0.113.2"), f"{profile}: after disconnecting seen as {seen_as()}")
+            connect(profile)  # with a new record
+            disconnect()
+    finally:
+        ask("profiles.remove", {"profileId": "own choice"})
+    return "the guard stays until the person decides, disconnecting leaves nothing behind and opens the network, connecting works again"
+
+
 def agent_dies(line):
     """The agent is killed twice while it filters names behind the exit."""
     connect("both")
@@ -1913,7 +2026,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, less_protection_is_not_kept, the_last_network_is_forgotten, the_record_is_gone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
