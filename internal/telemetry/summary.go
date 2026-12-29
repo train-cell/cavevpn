@@ -56,13 +56,21 @@ func (c chart) fill(out *contracts.MetricSummary) {
 	out.DNS = dnsOf(queries, blocked, compared)
 }
 
-func (c chart) series(i int, s Series) contracts.MetricSummarySeriesItem {
-	labels := make(map[string]any, len(s.Labels))
-	for k, v := range s.Labels {
-		labels[k] = v
+// labelsOf has a place only for the labels of the contract.
+func labelsOf(m map[string]string) contracts.MetricSummarySeriesItemLabels {
+	get := func(k string) *string {
+		if v, ok := m[k]; ok {
+			return &v
+		}
+		return nil
 	}
+	return contracts.MetricSummarySeriesItemLabels{Direction: get("direction"), Leg: get("leg"), Family: get("family"), Outcome: get("outcome"),
+		Check: get("check"), Cause: get("cause"), Process: get("process")}
+}
+
+func (c chart) series(i int, s Series) contracts.MetricSummarySeriesItem {
 	item := contracts.MetricSummarySeriesItem{
-		Name: s.Metric.Name, Unit: s.Metric.Unit, Labels: labels,
+		Name: s.Metric.Name, Unit: s.Metric.Unit, Labels: labelsOf(s.Labels),
 		Points: []contracts.MetricSummarySeriesItemPointsItem{},
 	}
 	first, last := -1, -1

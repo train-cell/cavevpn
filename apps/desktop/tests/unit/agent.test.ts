@@ -96,6 +96,20 @@ describe("the picture of the agent", () => {
     expect(isConfirmed(agent.store.get())).toBe(false);
   });
 
+  it("remembers the exit of this run, and none from the run before", async () => {
+    const agent = createAgent(bridge);
+    agent.start();
+    await settle();
+    bridge.setLink("connecting");
+    bridge.send(active({ streamId: "last-known", sequence: 90, generation: 90, activeExitId: "exit-old", requestedExitId: null }));
+    expect(agent.store.get().last).toBeNull();
+    bridge.setLink("ready");
+    bridge.send(active({ sequence: 91, generation: 91, activeExitId: "exit-fra", requestedExitId: "exit-sto" }));
+    expect(agent.store.get().last).toEqual({ exitId: "exit-sto", picked: false });
+    bridge.send(demoSnapshot({ state: "OFF", sequence: 92, generation: 92 }));
+    expect(agent.store.get().last).toEqual({ exitId: "exit-sto", picked: false });
+  });
+
   it("reads every page of a long list", async () => {
     const all = Array.from({ length: 450 }, (_, i) => ({ ...demoExits()[0]!, exitId: `e${i}` }));
     bridge.answers["exits.list"] = ({ cursor }) => {

@@ -47,11 +47,11 @@ func (c *Console) Status(ctx context.Context) int {
 		if err.Error() == "PERMISSION_DENIED" {
 			return c.unanswered("PERMISSION_DENIED")
 		}
-		return c.unanswered("SILENT")
+		return c.unanswered("silent")
 	}
 	var now contracts.Snapshot
 	if err := json.Unmarshal(raw, &now); err != nil {
-		return c.unanswered("SILENT")
+		return c.unanswered("silent")
 	}
 	if c.JSON {
 		b, _ := json.MarshalIndent(raw, "", "  ")
@@ -112,7 +112,7 @@ func (c *Console) unanswered(why string) int {
 	switch why {
 	case "PERMISSION_DENIED":
 		c.why(why)
-	case "SILENT":
+	case "silent":
 		c.say("agent silent")
 		c.say("next stop", c.Stop, c.Start)
 	default:

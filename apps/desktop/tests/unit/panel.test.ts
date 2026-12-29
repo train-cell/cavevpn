@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Capabilities, Exit, Snapshot } from "@cavevpn/contracts";
+import type { Capabilities, Exit, Profile, Snapshot } from "@cavevpn/contracts";
 import { STATE_LABELS } from "@cavevpn/ui";
 import { DEMO_START } from "../../src/demo/clock";
 import { SCENES, at, demoCapabilities, demoExits, demoProfiles } from "../../src/demo/data";
@@ -112,6 +112,29 @@ describe("the connection panel", () => {
     const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(exits) }), profile: { ...profile("prof-exit"), preferredExitId: null }, exitId: null, now: DEMO_START });
     expect([p.kind, p.main.action, p.chosen]).toEqual(["choose", "choose-exit", null]);
   });
+  it("says why the preferred exit cannot be used instead of taking the best one of another country", () => {
+    const exits = demoExits().map((e) => (e.exitId === "exit-ams" ? { ...e, enabled: false } : e));
+    const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(exits) }), profile: profile("prof-movie"), exitId: null, now: DEMO_START });
+    expect([p.chosen?.exitId, p.mismatches, p.main]).toEqual(["exit-ams", ["disabled"], { action: "connect", enabled: false }]);
+  });
+  it("stays inside the place that was picked", () => {
+    const inside = (id: string, exitIds: string[], snapshot = SCENES.OFF()) => panelOf({ agent: stateWith(snapshot), profile: profile("prof-exit"), exitId: null, place: { id, exitIds }, now: DEMO_START });
+    expect(inside("country-se", ["exit-sto"]).chosen?.exitId).toBe("exit-sto");
+    // Several fit and the service has ranked them.
+    expect(inside("country-xx", ["exit-sto", "exit-ams"]).chosen?.exitId).toBe("exit-ams");
+    const none = inside("country-pt", []);
+    expect([none.kind, none.main.action, none.chosen, none.place]).toEqual(["choose", "choose-exit", null, { id: "country-pt", exits: 0, missing: [] }]);
+    const unfit = inside("country-xx", ["exit-nyc-2", "exit-syd"]);
+    expect([unfit.main.action, unfit.chosen, unfit.place?.missing]).toEqual(["choose-exit", null, ["no-dns", "disabled"]]);
+    // Looking at a country while connected asks for nothing.
+    expect(inside("country-se", ["exit-sto"], SCENES.EXIT_ACTIVE()).main.action).toBe("disconnect");
+    // An attempt that failed elsewhere does not pull the choice out of the place.
+    expect(inside("country-se", ["exit-sto"], SCENES.silent()).chosen?.exitId).toBe("exit-sto");
+  });
+  it("names an exit that is gone, and puts nothing in its place", () => {
+    const p = panel(SCENES.OFF(), { exitId: "exit-old" });
+    expect([p.gone, p.chosen, p.main.action]).toEqual([true, null, "choose-exit"]);
+  });
   it("does not call an unread list empty", () => {
     const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded<Exit[]>(null) }), profile: profile("prof-exit"), exitId: null, now: DEMO_START });
     expect([p.kind, p.main]).toEqual(["ready", { action: "connect", enabled: false }]);
@@ -119,6 +142,39 @@ describe("the connection panel", () => {
   it("speaks about an exit first when the person has not chosen anything", () => {
     expect(defaultProfile({ profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), snapshot: SCENES.OFF() }, null, DEMO_START)?.profileId).toBe("prof-exit");
     expect(defaultProfile({ profiles: loaded(demoProfiles()), exits: loaded<Exit[]>([]), snapshot: SCENES.OFF() }, "prof-local", DEMO_START)?.profileId).toBe("prof-local");
+  });
+  describe("after an exit was used while the app runs", () => {
+    const free: Profile = { ...profile("prof-exit"), preferredExitId: null };
+    const unranked = () => demoExits().map((e) => ({ ...e, rank: null }));
+    const next = (exitId: string, more: { picked?: boolean; profile?: Profile; exits?: Exit[]; place?: { id: string; exitIds: string[] }; pick?: string } = {}) =>
+      panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(more.exits ?? unranked()), last: { exitId, picked: more.picked ?? false } }), profile: more.profile ?? free, exitId: more.pick ?? null, place: more.place ?? null, now: DEMO_START });
+
+    it("goes on with it when the profile prefers none", () => {
+      const p = next("exit-sto");
+      expect([p.kind, p.main, p.chosen?.exitId]).toEqual(["ready", { action: "connect", enabled: true }, "exit-sto"]);
+      // The best one of the moment does not take its place.
+      expect(next("exit-sto", { exits: demoExits() }).chosen?.exitId).toBe("exit-sto");
+    });
+    it("gives way to what the person picks now", () => {
+      expect(next("exit-sto", { picked: true, pick: "exit-ams" }).chosen?.exitId).toBe("exit-ams");
+      expect(next("exit-sto", { picked: true, place: { id: "country-nl", exitIds: ["exit-ams"] } }).chosen?.exitId).toBe("exit-ams");
+      expect(next("exit-sto", { place: { id: "country-xx", exitIds: ["exit-ams", "exit-sto"] }, exits: demoExits() }).chosen?.exitId).toBe("exit-sto");
+    });
+    it("comes before the preferred exit of a profile only when the person picked it", () => {
+      expect(next("exit-sto", { picked: true, profile: profile("prof-exit") }).chosen?.exitId).toBe("exit-sto");
+      expect(next("exit-sto", { profile: profile("prof-exit") }).chosen?.exitId).toBe("exit-fra");
+    });
+    it("is not taken where the profile does not allow it", () => {
+      const only = { ...free, allowedExitIds: ["exit-fra", "exit-ams"] };
+      expect(next("exit-sto", { picked: true, profile: only })).toMatchObject({ kind: "choose", chosen: null, main: { action: "choose-exit" } });
+      expect(next("exit-sto", { picked: true, profile: { ...profile("prof-exit"), allowedExitIds: only.allowedExitIds } }).chosen?.exitId).toBe("exit-fra");
+      expect(next("exit-fra", { picked: true, profile: profile("prof-home") }).chosen?.kind).not.toBe("own-server");
+    });
+    it("leaves the choice open when it is gone, and says why when it is off", () => {
+      expect(next("exit-sto", { picked: true, exits: unranked().filter((e) => e.exitId !== "exit-sto") })).toMatchObject({ kind: "choose", chosen: null, gone: false });
+      const off = next("exit-sto", { exits: unranked().map((e) => (e.exitId === "exit-sto" ? { ...e, enabled: false } : e)) });
+      expect([off.chosen?.exitId, off.mismatches, off.main.enabled]).toEqual(["exit-sto", ["disabled"], false]);
+    });
   });
   it("tries the same exit again after a failed attempt", () => {
     expect(panel(SCENES.silent()).chosen?.exitId).toBe("exit-new");

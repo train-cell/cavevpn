@@ -901,6 +901,54 @@
   }
 }
 
+/* Explanations ------------------------------------------------------------------ */
+
+.text-button {
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--cv-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-button:hover {
+  text-decoration-thickness: 2px;
+}
+
+.advice {
+  display: grid;
+  gap: 12px;
+}
+
+.advice__rules {
+  display: grid;
+  gap: 6px;
+}
+
+/* The lines of a model are its own, and a long word of it must not push the page. */
+.advice__text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.advice__name {
+  font-weight: 600;
+}
+
+.advice__model {
+  display: grid;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--cv-line);
+}
+
+.advice__from {
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+
 /* Details ---------------------------------------------------------------------- */
 
 /* With room, the scene moves aside, so the main action is never under the drawer. */
