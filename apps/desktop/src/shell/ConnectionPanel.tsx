@@ -32,6 +32,13 @@ const T = texts({
   noExitText: ["Πρόσθεσε έναν server ή ένα αρχείο WireGuard.", "Add a server or a WireGuard file."],
   pick: ["Διάλεξε έξοδο", "Choose an exit"],
   pickText: ["Από τη λίστα ή από τον χάρτη.", "From the list or from the map."],
+  noneHere: ["Καμία έξοδος: {place}", "No exit: {place}"],
+  noneFits: ["Καμία έξοδος που να ταιριάζει: {place}", "No exit that fits: {place}"],
+  pickHere: ["{n} {n|έξοδος|έξοδοι}: {place}", "{n} {n|exit|exits}: {place}"],
+  gone: ["Η έξοδος που είχες επιλέξει δεν υπάρχει πια", "The exit you selected no longer exists"],
+  goneText: ["Καμία άλλη δεν πήρε τη θέση της. Διάλεξε εσύ την επόμενη.", "No other exit took its place. Choose the next one yourself."],
+  unfit: ["Εδώ καμία έξοδος δεν καλύπτει το προφίλ «{profile}»", "No exit here meets the profile “{profile}”"],
+  unfitText: ["Δεν άλλαξα ούτε τη χώρα ούτε το προφίλ. Αυτό το αποφασίζεις εσύ.", "Neither the country nor the profile was changed. That is for you to decide."],
   filtersOnly: ["Τοπικά φίλτρα", "Local filters"],
   filtersText: ["Η δημόσια IP σου δεν αλλάζει.", "Your public IP does not change."],
   localFilters: ["Τοπικά φίλτρα", "Local filters"],
@@ -210,10 +217,15 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
   if (panel.kind === "filters") return box(t("exit"), t("filtersOnly"), t("filtersText"));
   if (panel.kind === "empty") return box(t("exit"), t("noExit"), t("noExitText"));
   if (panel.chosen) {
-    const label = picked ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.rank === 1 ? "recommended" : "exit";
+    const label = picked || panel.place ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.rank === 1 ? "recommended" : "exit";
     return box(t(label), panel.chosen.label, placeOf(panel.chosen.locationId, lang));
   }
-  return box(t("exit"), panel.kind === "choose" ? t("pick") : "…", panel.kind === "choose" ? t("pickText") : null);
+  if (panel.kind !== "choose") return box(t("exit"), "…", null);
+  if (!panel.place) return box(t("exit"), t("pick"), t("pickText"));
+  const place = geoIndex.place(panel.place.id);
+  const names = { place: place ? placeName(place, lang) : "…", n: panel.place.exits };
+  if (panel.place.exits === 0) return box(t("chosen"), t("noneHere", names), t("pickText"));
+  return panel.place.missing.length ? box(t("chosen"), t("noneFits", names), t("pickText")) : box(t("chosen"), t("pick"), t("pickHere", names));
 }
 
 /** The real step and the real time. There is no percentage, because nobody can compute one. */
@@ -313,7 +325,23 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       </Alert>
     );
   }
-  if (panel.lacks.length && !panel.main.enabled) {
+  if (panel.gone) {
+    return (
+      <Alert
+        tone="wait"
+        live="alert"
+        title={t("gone")}
+        actions={
+          <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.ui.set({ exitId: null, placeId: null })}>
+            {t("close")}
+          </Button>
+        }
+      >
+        {t("goneText")}
+      </Alert>
+    );
+  }
+  if (panel.lacks.length && (!panel.main.enabled || panel.kind === "choose")) {
     return (
       <Alert
         tone="wait"
@@ -337,6 +365,13 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="wait" title={t("cannot")}>
         {panel.mismatches.map((code) => mismatchText(code, lang)).join(" ")}
+      </Alert>
+    );
+  }
+  if (panel.place?.missing.length && !panel.chosen && (panel.kind === "choose" || panel.kind === "change")) {
+    return (
+      <Alert tone="wait" live="status" title={t("unfit", { profile: panel.profile?.displayName ?? "" })}>
+        {panel.place.missing.map((code) => mismatchText(code, lang)).join(" ")} {t("unfitText")}
       </Alert>
     );
   }

@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { ApiError, Exit, Profile } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
+import { geoIndex } from "./atlas/assets";
 import { clock } from "./lib/clock";
 import { isString, keep, kept } from "./lib/keep";
 import { useStore, type Store } from "./lib/store";
@@ -8,7 +9,7 @@ import { say, type Say, type Texts } from "./lib/text";
 import type { Actions, Outcome } from "./state/actions";
 import { isConfirmed, type Agent, type AgentState, type ListName } from "./state/agent";
 import { defaultProfile, usesTunnel } from "./state/connection";
-import { panelOf, type ActionId, type Panel } from "./state/panel";
+import { panelOf, type ActionId, type Panel, type PanelInput } from "./state/panel";
 import { languageOf, type Dialog, type UiState, type View } from "./state/ui";
 
 /** The parts of the running app. Made once, outside React. */
@@ -81,16 +82,23 @@ function pickProfile(state: Pick<AgentState, "profiles" | "exits" | "snapshot">,
   return own ?? defaultProfile(state, kept(LAST_PROFILE, isString), clock().now());
 }
 
+/** The exits of a place that was picked. A country has those of its cities, a city only its own. */
+function pickedPlace(exits: readonly Exit[] | null, id: string | null): PanelInput["place"] {
+  if (id === null || !exits) return null;
+  const inside = (exit: Exit): boolean => exit.locationId === id || geoIndex.countryOf(exit.locationId)?.id === id;
+  return { id, exitIds: exits.filter(inside).map((exit) => exit.exitId) };
+}
+
 export function currentPanel(app: App): Panel {
   const ui = app.ui.get();
   const agent = app.agent.store.get();
-  return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, now: clock().now() });
+  return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, place: pickedPlace(agent.exits.data, ui.placeId), now: clock().now() });
 }
 
 export function usePanel(): Panel {
   const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, capabilities: s.capabilities }));
-  const ui = useUi((s) => ({ profileId: s.profileId, exitId: s.exitId }));
-  return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, now: clock().now() });
+  const ui = useUi((s) => ({ profileId: s.profileId, exitId: s.exitId, placeId: s.placeId }));
+  return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, place: pickedPlace(agent.exits.data, ui.placeId), now: clock().now() });
 }
 
 /** One name for every change of the connection, so two can never start together. */
@@ -103,8 +111,8 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
   const done = { ok: true, value: undefined } as const;
   const start = async <T>(run: Promise<Outcome<T>>): Promise<Outcome<T>> => {
     const result = await run;
-    // The person now follows the agent again. A selection that failed stays.
-    if (result.ok) ui.set({ exitId: null });
+    // The person now follows the agent again, and the place came only with the exit. A selection that failed stays.
+    if (result.ok) ui.set((s) => (s.exitId === null ? {} : { exitId: null, placeId: null }));
     return result;
   };
   switch (action) {
@@ -161,7 +169,7 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
     case "retry-link":
       return actions.run("link", () => agent.resync());
     case "clear-selection":
-      ui.set({ exitId: null, profileId: null });
+      ui.set({ exitId: null, placeId: null, profileId: null });
       actions.forget(CONNECTION);
       return done;
     case "add-exit":
