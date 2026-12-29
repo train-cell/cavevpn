@@ -110,9 +110,14 @@ export function splitAtAntimeridian(path: readonly LonLat[]): LonLat[][] {
   return parts;
 }
 
-/** "37,98° Β 23,73° Α" in Greek, "37.98° N 23.73° E" in English. */
+const degrees = {
+  el: new Intl.NumberFormat("el", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  en: new Intl.NumberFormat("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+};
+
+/** "38,0° Β 23,7° Α" in Greek, "38.0° N 23.7° E" in English. */
 export function formatCoordinates(point: LonLat, lang: "el" | "en"): string {
-  const number = new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const number = degrees[lang];
   const [n, s, e, w] = lang === "el" ? ["Β", "Ν", "Α", "Δ"] : ["N", "S", "E", "W"];
   const lat = `${number.format(Math.abs(point[1]))}° ${point[1] < 0 ? s : n}`;
   const lon = `${number.format(Math.abs(point[0]))}° ${point[0] < 0 ? w : e}`;

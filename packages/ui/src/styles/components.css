@@ -1,4 +1,5 @@
 /* Buttons ------------------------------------------------------------- */
+/* `data-show` lets the gallery hold a button in a state that needs a pointer. */
 
 .cv-button {
   display: inline-grid;
@@ -42,11 +43,11 @@
   color: var(--cv-on-accent);
 }
 
-.cv-button--primary:hover {
+.cv-button--primary:is(:hover, [data-show="hover"]) {
   background: var(--cv-accent-hover);
 }
 
-.cv-button--primary:active {
+.cv-button--primary:is(:active, [data-show="pressed"]) {
   background: var(--cv-accent-pressed);
 }
 
@@ -55,13 +56,13 @@
   color: var(--cv-text);
 }
 
-.cv-button--secondary:hover,
-.cv-button--quiet:hover {
+.cv-button--secondary:is(:hover, [data-show="hover"]),
+.cv-button--quiet:is(:hover, [data-show="hover"]) {
   background: var(--cv-hover);
 }
 
-.cv-button--secondary:active,
-.cv-button--quiet:active {
+.cv-button--secondary:is(:active, [data-show="pressed"]),
+.cv-button--quiet:is(:active, [data-show="pressed"]) {
   background: var(--cv-selected);
 }
 
@@ -74,14 +75,14 @@
   color: var(--cv-bad);
 }
 
-.cv-button--danger:hover {
+.cv-button--danger:is(:hover, [data-show="hover"]) {
   background: var(--cv-bad-soft);
 }
 
 .cv-button:disabled {
   background: none;
   border-color: var(--cv-line);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-icon-button {
@@ -91,16 +92,16 @@
   width: 36px;
   height: 36px;
   border-radius: var(--cv-radius-field);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
   transition: background-color var(--cv-time-hover) linear, color var(--cv-time-hover) linear;
 }
 
-.cv-icon-button:hover {
+.cv-icon-button:is(:hover, [data-show="hover"]) {
   background: var(--cv-hover);
   color: var(--cv-text);
 }
 
-.cv-icon-button:active {
+.cv-icon-button:is(:active, [data-show="pressed"]) {
   background: var(--cv-selected);
 }
 
@@ -134,7 +135,7 @@
 .cv-field__hint {
   display: block;
   font: var(--cv-type-small);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-field__error {
@@ -161,7 +162,7 @@
 }
 
 .cv-input::placeholder {
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
   opacity: 1;
 }
 
@@ -171,7 +172,7 @@
 
 .cv-input:disabled {
   border-color: var(--cv-line);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-input--area {
@@ -196,7 +197,7 @@
   top: 50%;
   margin-top: -8px;
   pointer-events: none;
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-switch {
@@ -237,7 +238,7 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--cv-text2);
+  background: var(--cv-text-2);
   transition: transform var(--cv-time-select) var(--cv-ease);
 }
 
@@ -314,7 +315,7 @@
   padding: 4px 12px;
   border-radius: var(--cv-radius-field);
   font: var(--cv-type-label);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
   transition: background-color var(--cv-time-hover) linear;
 }
 
@@ -364,7 +365,7 @@
 }
 
 .cv-cards__icon {
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-cards__text {
@@ -379,7 +380,7 @@
 
 .cv-cards__text > span {
   font: 400 0.8125rem/1.1875rem var(--cv-font);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-cards__dot {
@@ -426,7 +427,7 @@
 }
 
 .cv-alert--neutral .cv-alert__icon {
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-alert--ok .cv-alert__icon,
@@ -459,7 +460,7 @@
   display: grid;
   gap: 6px;
   font: 400 0.8125rem/1.1875rem var(--cv-font);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-alert__actions {
@@ -474,7 +475,7 @@
   align-items: center;
   gap: 5px;
   font: 500 0.75rem/1.125rem var(--cv-font);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-badge--info {
@@ -501,7 +502,7 @@
 }
 
 .cv-empty__text {
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-empty__actions {
@@ -558,7 +559,7 @@
 
 .cv-scene--empty .cv-scene__opening {
   fill: none;
-  stroke: var(--cv-text2);
+  stroke: var(--cv-text-2);
   stroke-width: 1.6;
 }
 
@@ -567,7 +568,7 @@
 }
 
 .cv-scene__path {
-  stroke: var(--cv-text2);
+  stroke: var(--cv-text-2);
   stroke-width: 2;
   stroke-dasharray: 1 7;
   stroke-linecap: round;
@@ -730,7 +731,7 @@
 .cv-menu__item small {
   display: block;
   font: var(--cv-type-small);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-menu__item:hover,
@@ -747,7 +748,7 @@
 }
 
 .cv-menu__item[aria-disabled="true"] {
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-menu__item--danger {
@@ -830,7 +831,7 @@
 
 .cv-table thead th {
   font: var(--cv-type-small);
-  color: var(--cv-text2);
+  color: var(--cv-text-2);
 }
 
 .cv-table tbody tr {
