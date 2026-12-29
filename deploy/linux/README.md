@@ -8,6 +8,8 @@ Installing changes nothing on the network of the machine. Only `cavectl setup` o
 
 ## Install
 
+There is no download yet. `scripts/package.sh linux-x64` or `linux-arm64` builds the package and `SHA256SUMS.txt` into `dist/`. Copy both to the machine, then:
+
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS.txt
 sudo apt install ./cavevpn-gateway_*.deb

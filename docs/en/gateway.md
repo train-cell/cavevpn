@@ -1,5 +1,7 @@
 # Set up a home gateway
 
+[Ελληνικά](../el/gateway.md)
+
 A computer at home that stays on takes over the way out for the devices in your home. They go out through the house or through an exit elsewhere, and names are filtered before they leave.
 
 **It works only inside your home network, and that is on purpose.** Its firewall accepts WireGuard only from private addresses, so a phone on the road cannot reach it, not even through a forwarded port. If you want a VPN for the road, set up an [exit server](exit.md).
@@ -12,9 +14,19 @@ A computer at home that stays on takes over the way out for the devices in your 
 
 **In a virtual machine** choose the *bridged* network, so the machine gets an address of its own from your router. Behind the *NAT* network of the virtualisation program your other devices cannot reach it.
 
-## 1. Install
+## 1. Build the package and install it
 
-Check the file, then install it:
+There is no download yet. On your own computer, in the folder of the project:
+
+```bash
+pnpm install --frozen-lockfile
+scripts/package.sh linux-x64
+scp dist/cavevpn-gateway_*_amd64.deb dist/SHA256SUMS.txt you@gateway:
+```
+
+This is for a gateway with an Intel or AMD processor. For ARM write `linux-arm64` and `_arm64.deb`. The build needs Go, Rust, Node.js with pnpm and Python, and no Docker.
+
+Then on the gateway check the file and install it:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS.txt
@@ -91,6 +103,8 @@ sudo cavectl filters import ads list.txt --source "name of the list" --license "
 
 The categories are `malware`, `phishing`, `trackers` and `ads`. When a page does not open, **Filters** in the panel says which list blocks it.
 
+A new gateway has no real list for phishing and malware. Until you import one for malware, the path **For a TV** cannot be used. **Full protection** needs the lists of all four. Lists whose licence we have read are in [ADR-0006](../adr/0006-filter-lists.md).
+
 ## Different paths for different devices
 
 A **path** says where a group goes out and what is filtered. In the panel you give each group one path:
@@ -146,7 +160,7 @@ sudo cavectl backup --out gateway.json
 sudo cavectl restore gateway.json
 ```
 
-The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own, or give it the name and the group of another one. Restoring names each device the gateway does not know now, and each one that would come back with another name, group or address, with both. Then it asks once. Say yes only when each code matches the one on the device. With an old backup it is normal to see devices you renamed or moved since.
+The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own, or give it the name and the group of another one. Restoring names each device the gateway does not know now, and each one that would come back with another name, group or address, with both. Then it asks whether these devices may get in. Say yes only when each code matches the one on the device. With a no they come back as expired, and you invite them again. At the end it asks whether to use the profiles and rules of the backup too. With an old backup it is normal to see devices you renamed or moved since.
 
 ## Update and remove
 
