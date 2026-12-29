@@ -442,6 +442,9 @@ class PretendedMac(macos.Mac):
     def process(self, name):
         return [str(self.named)]
 
+    def burden(self):
+        return {"wakeups": time.time() * (4_000_000 if self.broken == "it never sleeps" and self.on else 5), "ms of CPU": 0.0}
+
     def start(self):
         self.pids += 1
         self.live, self.loaded = self.pids, True
@@ -687,7 +690,7 @@ class Rehearsal(unittest.TestCase):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""
         code, seen = self.play("dscacheutil")
         self.assertEqual(code, 1)
-        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "strict", "older", "without_guard", "network_moves", "recover", "every_packet", "uninstall"})
+        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "strict", "older", "without_guard", "at_rest", "network_moves", "recover", "every_packet", "uninstall"})
         self.assertIn("names do not go through the tunnel", seen["connected"]["text"])
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
 
@@ -700,6 +703,7 @@ class Rehearsal(unittest.TestCase):
         self.assertIn('{"new programs, everything stopped": {}, "with a state from before": 4}; 5 times connected over older connections, and each time the exit died: [0, 0, 0, 0, 0] packets of anybody',
                       seen["older"]["text"])
         self.assertIn("5 deaths, 0 packets of anybody beside the tunnel", seen["exit_dies"]["text"])
+        self.assertRegex(seen["at_rest"]["text"], r"^off: [45]\.\d+ wakeups and 0\.0 ms of CPU a second, .*; connected: ")
         self.assertRegex(seen["every_packet"]["text"], r"^1\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
         for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
                                     ("the name service keeps its ways", "install", "these still go around PF after the installation: [['mDNSResponder', 61778"),
@@ -710,6 +714,7 @@ class Rehearsal(unittest.TestCase):
                                     ("somebody else sends", "older", "each time the exit died: [1, 1, 1, 1, "),
                                     ("somebody else sends", "exit_dies", "packets left beside the tunnel in 5 of 5 deaths: ["),
                                     ("somebody else sends", "every_packet", "LEAK in "),
+                                    ("it never sleeps", "at_rest", "connected, the limit is "),
                                     ("the usual two halves", "connected", "such a socket finds no way while the tunnel is up")):
             with self.subTest(broken, text=text), mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(5))), None) or (_ for _ in ()).throw(common.Failed(f"timed out waiting for {what}"))):
                 code, seen = self.play(broken)

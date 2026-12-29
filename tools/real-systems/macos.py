@@ -17,6 +17,7 @@ all of them: one with a state passes without a rule, and a program with a networ
 """
 import argparse
 import contextlib
+import ctypes
 import errno
 import json
 import os
@@ -305,6 +306,16 @@ class Mac:
 
     def process(self, name):
         return self.sh("pgrep", "-x", name, ok=False).stdout.split()
+
+    def burden(self):
+        """What the service has cost since it started, with the programs that it started and that have ended."""
+        x, base = (ctypes.c_uint64 * 40)(), (ctypes.c_uint32 * 2)()
+        c = ctypes.CDLL(None, use_errno=True)
+        check(c.proc_pid_rusage(self.pid(), 1, ctypes.byref(x)) == 0, "macOS does not say what the service needs")
+        c.mach_timebase_info(ctypes.byref(base))
+        user, system, _, wakes = x[2:6]  # after the identifier of 16 bytes; those of the children are 10 places further on
+        kids = x[12:16]
+        return {"wakeups": wakes + kids[3], "ms of CPU": (user + system + kids[0] + kids[1]) * base[0] / base[1] / 1e6}
 
     @contextlib.contextmanager
     def pf(self, rules):
@@ -1003,6 +1014,29 @@ def exit_dies(m):
     said, _ = deaths[0]
     return (f"{len(deaths)} deaths, 0 packets of anybody beside the tunnel. The first time it said {', '.join(f'{w} after {t} s' for w, t in said)}; the terminal says: "
             f"{status.splitlines()[0] if status else '-'}; connected again {', '.join(str(b) for _, b in deaths)} s after the exit was back")
+
+
+@phase("Nobody uses it: how often does the service wake the computer?", 150, ("import_exit",))
+def at_rest(m):
+    """macOS itself complains above 150 wakeups a second. A fifth of that is the limit here, and more only for packets that programs of the system send."""
+    seen = {}
+    for name, limit in (("off", 10), ("connected", 30)):
+        if name == "connected":
+            m.connect()
+        time.sleep(5)
+        began, use = time.time(), m.burden()
+        time.sleep(20 if name == "off" else 65)  # with a regular check of the connection in it, which comes every minute
+        took, now = time.time() - began, m.burden()
+        packets = m.sent(began)[NEAR]["kinds"].get("transport", 0)
+        x = {k: round((now[k] - use[k]) / took, 2) for k in use}
+        seen[name] = {**x, "encrypted packets sent in a second": round(packets / took, 1), "limit": round(limit + 10 * packets / took, 1)}
+    m.disconnect()
+    m.report.keep("at-rest.json", seen)
+    text = "; ".join(f"{n}: {x['wakeups']} wakeups and {x['ms of CPU']} ms of CPU a second, {x['encrypted packets sent in a second']} packets a second" for n, x in seen.items())
+    for n, x in seen.items():
+        check(x["wakeups"] <= x["limit"], f"{n}, the limit is {x['limit']}: {text}")
+        check(x["ms of CPU"] <= 10, f"{n}, it needs more than a hundredth of one core: {text}")
+    return text
 
 
 @phase("Somebody kills the service. What stays, and what comes back?", 150, ("import_exit",))
