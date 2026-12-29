@@ -182,20 +182,16 @@ debugfs -w -R 'rm /etc/resolv.conf' /disk""")
 def start(name: str, places: dict[str, int], boot: str, image: str = "") -> Machine:
     """One machine with systemd, an SSH server that is off, and its network."""
     m = Machine(name)
-    first, *rest = places.items()
 
-    def where(net: str, host: int) -> list[str]:
+    def card(net: str, host: int) -> str:
+        # Docker gives a machine another network card at every start and announces it,
+        # and its neighbours believe in the old one for a while. A real one keeps it.
         n = NETS[net]
-        return ["--ip", f"10.83.{n}.{host}", "--ip6", f"fd83:{n}::{host:x}"]
+        return f"name={PREFIX}{net},ip=10.83.{n}.{host},ip6=fd83:{n}::{host:x},mac-address=02:cf:00:00:{n:02x}:{host:02x}"
 
     docker("create", "--name", m.id, "--hostname", name, "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp",
-           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", "--network", PREFIX + first[0], *where(*first), image or IMAGE)
-    for net, host in rest:
-        docker("network", "connect", *where(net, host), PREFIX + net, m.id)
-    # The container system gives a machine another network card at every start, and
-    # its neighbours believe in the old one for up to a minute. A real one keeps it.
+           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", *(x for place in places.items() for x in ("--network", card(*place))), image or IMAGE)
     names = "\n".join(f"""i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.{NETS[net]}\\./ {{print $2; exit}}'); [ "$i" = {net}0 ] || {{ ip link set $i down; ip link set $i name {net}0; ip link set {net}0 up; }}
-ip link set {net}0 address 02:cf:00:00:{NETS[net]:02x}:{host:02x}
 ip -6 addr replace fd83:{NETS[net]}::{host:x}/64 dev {net}0 nodad""" for net, host in places.items())
     # The bridge of the container system is no router of this story.
     script = f"#!/bin/sh\nsleep 0.2\n{names}\nip route del default 2>/dev/null; ip -6 route del default 2>/dev/null\n{boot}\nexit 0\n"
@@ -288,6 +284,27 @@ printf 'Port {port}\\nPasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/lab
 systemctl enable -q ssh.service; systemctl restart ssh.service""")
 
 
+def free_tools(m: Machine) -> None:
+    """The kernel applies the AppArmor rules of the computer that runs the lab to
+    programs in here as well. A tool that is held by them fails somewhere in the
+    middle, or sees nothing where there is something."""
+    held = m.run("""me=$(cat /proc/self/attr/current 2>/dev/null)
+look() { p=$1; shift; "$@" < /run/lab-wait > /dev/null 2>&1 & sleep 0.3; is=$(cat /proc/$!/attr/current 2>/dev/null); [ "$is" = "$me" ] || echo "$p ($is)"; kill $! 2>/dev/null; }
+mkfifo /run/lab-wait; sleep 5 > /run/lab-wait & w=$!
+look wg wg pubkey; look dig dig +time=3 +tries=1 @127.0.0.99 -f -; look nc nc -l -p 9; look tcpdump tcpdump -i lo
+kill $w; rm /run/lab-wait""").split("\n")
+    held = [x for x in held if x]
+    if held:
+        raise Failed(f"this computer applies its own AppArmor rules to the tools of the lab, so nothing they say counts: {', '.join(held)}")
+
+
+def refusals(m: Machine, seconds: float) -> list[str]:
+    """What AppArmor refused in the last seconds, on the whole computer."""
+    up = float(m.run("cut -d' ' -f1 /proc/uptime"))
+    found = re.findall(r"^\[\s*([\d.]+)\] .*?(apparmor=\"DENIED\".*)$", m.run("dmesg 2>/dev/null; true"), re.M)
+    return [what for at, what in found if float(at) > up - seconds]
+
+
 class Lab:
     def __init__(self) -> None:
         for n in MACHINES:
@@ -301,6 +318,7 @@ class Lab:
             docker("network", "create", "--internal", "--ipv6", "--subnet", f"10.83.{n}.0/24", "--gateway", f"10.83.{n}.254", "--subnet", f"fd83:{n}::/64", "--gateway", f"fd83:{n}::fe", PREFIX + net)
         for name, places in MACHINES.items():
             start(name, places, BOOT.get(name, ""))
+        free_tools(self.admin)
         self.internet.write("/lab/internet.py", (HERE / "internet.py").read_text(), "755")
         self.internet.run("systemd-run -q --unit=lab-internet python3 /lab/internet.py")
         for _ in range(100):
@@ -308,7 +326,7 @@ class Lab:
                 break
             time.sleep(0.2)
         else:
-            raise Failed(self.internet.run("journalctl -u lab-internet --no-pager | tail -20"))
+            raise Failed("the simulated Internet does not start\n" + self.internet.run("systemctl status lab-internet --no-pager -l", check=False))
         self.admin.run("mkdir -p /root/.ssh && ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519")
         key = self.admin.run("cat /root/.ssh/id_ed25519.pub").strip()
         for m in (self.gw, self.exit):

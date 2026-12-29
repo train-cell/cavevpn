@@ -26,7 +26,7 @@ import traceback
 from collections.abc import Iterator
 
 import player
-from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
+from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, refusals, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -94,7 +94,9 @@ class Client:
     def connect(self, endpoint: str, server: str, addresses: list[str], dns: list[str], mtu: int = 1420) -> None:
         self.dns = dns
         v4 = any("." in a for a in addresses)
-        self.m.run(f"""ip link del wg0 2>/dev/null; ip link add wg0 mtu {mtu} type wireguard; echo {self.private} > /run/key; wg set wg0 private-key /run/key peer {server} endpoint {endpoint} allowed-ips 0.0.0.0/0,::/0 persistent-keepalive 5; rm /run/key
+        # Nobody would hear a failure of the first line otherwise. The test would
+        # wait for a handshake and blame the gateway.
+        self.m.run(f"""ip link del wg0 2>/dev/null; ip link add wg0 mtu {mtu} type wireguard && echo {self.private} | wg set wg0 private-key /dev/stdin peer {server} endpoint {endpoint} allowed-ips 0.0.0.0/0,::/0 persistent-keepalive 5 || exit 1
 {'; '.join(f'ip addr add {a} dev wg0' + (' nodad' if ':' in a else '') for a in addresses)}; ip link set wg0 up
 {'ip route replace default dev wg0;' if v4 else ''} ip -6 route replace default dev wg0; printf 'nameserver %s\\noptions timeout:2 attempts:1\\n' {dns[0]} > /etc/resolv.conf""")
 
@@ -1425,7 +1427,9 @@ def combined_protection(w: World) -> None:
 
 @test("P11-03")
 def television(w: World) -> None:
-    p, tv = w.panel, Client(w.lab.tv)
+    p, tv, other = w.panel, Client(w.lab.tv), w.lab.neighbour
+    network = "ip route; ip -6 route; ip rule; cat /etc/resolv.conf"
+    untouched = other.run(network)
     w.lists()
     w.fresh()
     p.change({"kind": "profile.create", "name": "TV", "mode": "DNS_ONLY", "filters": ["ads", "malware"]})
@@ -1435,8 +1439,12 @@ def television(w: World) -> None:
     tv.join(p, "Television", group)
     until(lambda: tv.address("web.example") == WEB4, "names for the TV", 20)
     check(tv.address("doubleclick.net") == "NXDOMAIN" and tv.sees() == "-", "the TV gets filtered names and no path through the gateway, as the profile says")
-    neighbour = w.lab.neighbour.run("ip route; cat /etc/resolv.conf; nc -z -w1 10.83.10.2 53 && echo dns; true", check=False)
-    check("dns" not in neighbour, "machines at home that did not join are not touched and get no service from the gateway")
+    check(other.run(network) == untouched, "routes and name servers of a machine at home that did not join stay as they are")
+    reaches = lambda: other.ok("nc -z -w2 10.83.10.2 22")
+    asks = lambda m, server: (m.ok(f"nc -z -w2 {server} 53"), "status:" in m.run(f"dig +time=2 +tries=1 @{server} web.example", check=False))
+    check(reaches(), "a machine at home that did not join reaches the gateway")
+    joined, stranger = asks(tv.m, tv.invite["dns"][0]), asks(other, "10.83.10.2")
+    check(joined == (True, True) and stranger == (False, False) and reaches(), f"it gets no names from it over TCP or UDP, {stranger}, while the TV does, {joined}")
     w.tv = tv
 
 
@@ -1645,7 +1653,7 @@ one["publicKey"], two["publicKey"] = two["publicKey"], one["publicKey"]""")
     until(lambda: w.c2.sees() == HOME4, "the devices of the house are online", 60)
 
 
-LEFT = """find / -xdev \( -path /proc -o -path /sys -o -path /lab -o -path /tmp -o -path /var/lib/dpkg \) -prune -o -iname '*cavevpn*' -print -o -name cavectl -print
+LEFT = r"""find / -xdev \( -path /proc -o -path /sys -o -path /lab -o -path /tmp -o -path /var/lib/dpkg \) -prune -o -iname '*cavevpn*' -print -o -name cavectl -print
 find /run -iname '*cavevpn*'; getent passwd | grep cavevpn; getent group | grep cavevpn; ip -br link | grep cavevpn; ip netns; nft list tables | grep cavevpn; ip rule | grep 177; systemctl list-units --all --no-legend 'cavevpn*'; true"""
 
 
@@ -2195,6 +2203,11 @@ def main() -> int:
             print("   FAIL", str(e)[:3000], flush=True)
             if not isinstance(e, Failed):
                 traceback.print_exc()
+            try:
+                for what in refusals(lab.gw, time.monotonic() - t)[-10:]:
+                    print("   refused by AppArmor:", what[:300], flush=True)
+            except (Failed, ValueError, subprocess.TimeoutExpired) as e2:
+                print(f"   what AppArmor refused is unknown: {e2}", flush=True)
             if o.out:
                 try:
                     keep_logs(pathlib.Path(o.out).with_suffix("").with_name(f"{pathlib.Path(o.out).stem}-{name}"), time.monotonic() - t)
