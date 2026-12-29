@@ -532,7 +532,12 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 		case platform.EventSuspend:
 			asleep = true
 		case platform.EventTunnelLost:
-			reason = orElse(reason, ReasonTunnel)
+			// Without a connection it is the tunnel of an attempt, which finds out
+			// by itself that nobody answers. Counted as news, it would start the
+			// attempts from the beginning, and the person would wait for longer.
+			if c.cur != nil {
+				reason = orElse(reason, ReasonTunnel)
+			}
 		case platform.EventGuardTampered:
 			tampered = true
 		}

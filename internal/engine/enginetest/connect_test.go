@@ -240,6 +240,10 @@ func TestSixFailuresAndThenAPersonDecides(t *testing.T) {
 				a, _ := w.ready(set{"failureMode": mode})
 				w.os.set(func(o *fakeOS) { o.dead[athens] = true })
 				begin := time.Now()
+				// Linux notices after a minute that nothing comes back through the
+				// tunnel. An attempt knows that by itself, and it is no new reason.
+				silent := time.AfterFunc(50*time.Second, func() { w.os.emit(platform.EventTunnelLost) })
+				defer silent.Stop()
 				a.wantOp(a.connect("p1"), "error", "NO_HANDSHAKE")
 				took := time.Since(begin)
 				if n := w.os.count("Prepare"); n != 7 {
