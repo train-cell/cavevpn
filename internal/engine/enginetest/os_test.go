@@ -371,6 +371,7 @@ func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verifica
 func (o *fakeOS) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	out := make(chan platform.Event)
 	o.mu.Lock()
+	o.calls = append(o.calls, "Observe")
 	first := platform.Event{Kind: platform.EventNetworkChanged, Network: o.net, At: time.Now()}
 	o.mu.Unlock()
 	go func() {

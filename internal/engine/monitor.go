@@ -101,7 +101,7 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	defer done()
 	if reason != "" {
 		e.update(func(m *model) { m.f.proofs, m.f.reason = nil, reason })
-		if f := e.renewLAN(ctx, l); f != nil && !f.interrupted {
+		if f := e.renewGuard(ctx, l, true); f != nil && !f.interrupted {
 			e.lost(f)
 			return findings{}
 		}
@@ -110,6 +110,13 @@ func (e *Engine) recheck(reason string, address bool) findings {
 	f := e.check(ctx, l, l.plan, address)
 	bad := f.judge()
 	if bad != nil && !interrupted(ctx) {
+		if f.proofs[CheckRoute].status == failed {
+			// Something took the routes away. Setting them again is quicker than a
+			// new connection, and the second look tells whether it helped.
+			actx, cancel := context.WithTimeout(ctx, tunnelLimit)
+			_ = e.system(actx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, l.plan, e.recorder(c.op)) })
+			cancel()
+		}
 		// One lost packet is not a lost connection.
 		select {
 		case <-ctx.Done():
@@ -279,11 +286,12 @@ func (e *Engine) again() {
 	c.tries, c.retryAt, c.refused = 0, e.mono()+1, false
 }
 
-// renewLAN adapts the exceptions for the local network to the network the
-// computer is on now.
-func (e *Engine) renewLAN(ctx context.Context, l *link) *failure {
+// renewGuard adapts the exceptions for the local network to the network the
+// computer is on now. After sleep and on another network the system may have
+// changed underneath, so again sets the guard even when it should be the same.
+func (e *Engine) renewGuard(ctx context.Context, l *link, again bool) *failure {
 	lan := e.lan(l.target)
-	if slices.EqualFunc(lan, l.plan.LAN, sameAllow) {
+	if !again && slices.EqualFunc(lan, l.plan.LAN, sameAllow) {
 		return nil
 	}
 	plan := l.plan
@@ -443,7 +451,7 @@ func (e *Engine) lanChanged() {
 		return
 	}
 	ctx, done := e.begin(false)
-	f := e.renewLAN(ctx, l)
+	f := e.renewGuard(ctx, l, false)
 	done()
 	if f != nil && !f.interrupted {
 		e.lost(f)
