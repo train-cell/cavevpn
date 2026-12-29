@@ -59,7 +59,13 @@ func connectBus(ctx context.Context) (*dbus.Conn, error) {
 // system returns the shared connection to the system bus and reconnects after
 // the bus was restarted.
 func (a *Adapter) system(ctx context.Context) (*dbus.Conn, error) {
-	a.busMu.Lock()
+	for !a.busMu.TryLock() { // somebody else may be waiting for the greeting, with more time
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(errNoBus, ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	defer a.busMu.Unlock()
 	if a.bus != nil && a.bus.Connected() {
 		return a.bus, nil

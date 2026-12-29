@@ -42,6 +42,15 @@ func TestABusThatHangs(t *testing.T) {
 	if d := time.Since(began); d > 2*time.Second {
 		t.Errorf("it waited for %v", d)
 	}
+	// Somebody else may hold the line for longer than this one has time.
+	a.busMu.Lock()
+	defer a.busMu.Unlock()
+	began = time.Now()
+	short, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	if _, err := a.system(short); !silent(err) || time.Since(began) > time.Second {
+		t.Errorf("after %v: %v", time.Since(began), err)
+	}
 	// Nobody knows what is there, so nothing is called missing.
 	if !f.BusSilent {
 		t.Error("nobody answered, and it does not say so")
