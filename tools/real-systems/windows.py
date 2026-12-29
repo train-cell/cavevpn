@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import traceback
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -61,6 +62,42 @@ class Refused(Failed):
 def our_filters(xml):
     """The names of our entries in what "netsh wfp show state" writes: filters, sublayer and provider."""
     return sorted(x for x in re.findall(r"<name>([^<]*)</name>", xml) if re.match(r"cavevpn( boot)?: |Cave VPN$", x))
+
+
+def read_text(raw):
+    return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace")
+
+
+def items(xml):
+    """Every <item> in what netsh writes. A list that was cut off has none."""
+    with contextlib.suppress(ET.ParseError):
+        return [*ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", xml.lstrip("\ufeff"))).iter("item")]
+    return []
+
+
+def filter_names(xml):
+    """Number and name of every filter in what "netsh wfp show state" writes."""
+    found = ((i.findtext("filterId"), i.findtext("displayData/name")) for i in items(xml))
+    return {n: name or "" for n, name in found if n}
+
+
+def drops(xml, names):
+    """What Windows itself says it threw away, from "netsh wfp show netevents": time, protocol, where to, and which filter it was."""
+    out = []
+    for i in items(xml):
+        head, drop = i.find("header"), i.find("classifyDrop")
+        if head is None or drop is None:
+            continue
+        number = drop.findtext("filterId")
+        out.append({"at": head.findtext("timeStamp") or "", "protocol": head.findtext("ipProtocol") or "",
+                    "to": f"{head.findtext('remoteAddrV4') or head.findtext('remoteAddrV6') or '?'}:{head.findtext('remotePort') or '?'}",
+                    "filter": names.get(number, f"unknown filter {number}")})
+    return out
+
+
+def datagrams(marks, packets):
+    """Every datagram the test sent carries a number. Whether it left is what the network card saw, not what Windows answered."""
+    return [{**{k: m[k] for k in ("text", "want", "said")}, "left": sum(m["id"].encode() in frame for _, frame in packets)} for m in marks if m["state"] == "datagram"]
 
 
 def alive(pid):
@@ -133,8 +170,7 @@ class Computer:
         out = {k: sorted(v) for k, v in json.loads(self.shell(PICTURE)).items()}
         file = self.work / "wfp.xml"
         self.sh("netsh", "wfp", "show", "state", f"file={file}", timeout=90)
-        raw = file.read_bytes()
-        out["our filters"] = our_filters(raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace"))
+        out["our filters"] = our_filters(read_text(file.read_bytes()))
         out["our key for names"] = ["there"] if "CAFE00000001" in self.sh("reg", "query", NAMES, ok=False).stdout.upper() else []
         if keep:
             self.report.keep(f"{keep}.json", out)
@@ -247,6 +283,19 @@ class Computer:
                     f.write(f"### {title} [{r.returncode}]\n{r.stdout}{r.stderr}\n")
         with contextlib.suppress(Exception):
             self.picture(keep=f"failed-{name}")
+
+    def dropped(self, seconds):
+        """What Windows threw away in that time. The names come from the lists that the test kept while its filters were there."""
+        file, names = self.work / "events.xml", {}
+        for f in (self.work / "wfp.xml", *sorted(self.work.glob("filters-*.xml"))):
+            if f.exists():
+                names |= filter_names(read_text(f.read_bytes()))
+        self.sh("netsh", "wfp", "show", "netevents", f"file={file}", f"timewindow={int(seconds)}", ok=False, timeout=90)
+        raw = read_text(file.read_bytes()) if file.exists() else ""
+        out = drops(raw, names)
+        if not out:
+            self.report.keep("events.txt", self.sh("netsh", "wfp", "show", "options", "optionsfor=netevents", ok=False).stdout + "\n" + raw[:100_000])
+        return out
 
     def settled(self, seconds=15):
         """After a start the service looks for what was left. It has to come to OFF by itself, and to say nothing else on the way."""
@@ -367,11 +416,17 @@ def refused(m):
 @phase("The guard in the real filtering platform: does it hold, for whom, and does it go?", 240, ("baseline",))
 def guard(m):
     m.marks.unlink(missing_ok=True)
+    began = time.time()
     with m.counting() as packets:
         r = m.real("TestRealGuard")
     m.report.keep("guard.txt", r.stdout + r.stderr)
-    marks = m.marked()
-    open_, closed = 0, []
+    said, sent = m.marked(), []
+    dropped = m.dropped(time.time() - began + 5)
+    m.report.keep("dropped.json", [d for d in dropped if re.match(r"(192\.0\.2|198\.51\.100|203\.0\.113)\.", d["to"])] or dropped[-200:])
+    sent = datagrams(said, packets)
+    m.report.keep("datagrams.txt", "".join(f"{'LEFT' if d['left'] else 'gone'} {d['left']}x, wanted {d['want']}, Windows said {d['said']}: {d['text']}\n" for d in sent))
+    marks = [x for x in said if x["state"] in ("open", "closed")]
+    open_, closed, short = 0, [], []
     for a, b in zip(marks, marks[1:]):
         # The first moments belong to packets that were on their way.
         t = m.tally(packets, a["at"] + (0.3 if a["state"] == "closed" else 0), b["at"])
@@ -379,14 +434,22 @@ def guard(m):
             open_ += t["leaks"]
         else:
             closed.append((a["text"], t))
-    m.report.keep("guard.json", {"marks": marks, "closed": closed, "open": open_})
-    leaks = [(w, t["samples"]) for w, t in closed if t["leaks"]]
-    check(not leaks, f"packets left although the guard was closed: {leaks}")
-    check(r.returncode == 0, "the filters do not do what they should: " + " / ".join(x.strip() for x in re.findall(r"^\s+real_windows_test\.go:\d+: (.*)$", r.stdout, re.M)[-12:]))
-    check(closed and open_ > 0, f"nothing was counted, so this proves nothing: {marks}")
+            if b["at"] - a["at"] < 1.5:
+                short.append(f"{a['text']}: {b['at'] - a['at']:.1f} s")
+    m.report.keep("guard.json", {"marks": marks, "closed": closed, "open": open_, "frames": len(packets)})
+    wrong = [f"LEAK, packets left although the guard was closed: {t['samples']} ({w})" for w, t in closed if t["leaks"]]
+    wrong += [f"LEAK, it left: {d['text']}" for d in sent if d["want"] == "blocked" and d["left"]]
+    wrong += [f"it did not leave: {d['text']} (Windows said {d['said']})" for d in sent if d["want"] == "sent" and not d["left"]]
+    if short or not closed or open_ == 0 or not sent:
+        wrong.append(f"this proves too little: {len(closed)} times closed, too short: {short}, {open_} packets while it was open, {len(sent)} datagrams")
+    if r.returncode:
+        wrong.append("the filters do not do what they should: " + " / ".join(x.strip() for x in re.findall(r"^\s+real_windows_test\.go:\d+: (.*)$", r.stdout, re.M)[-14:]))
+    check(not wrong, " // ".join(wrong))
     goodbye = sum(t["goodbye"] for _, t in closed)
     filters = re.search(r"\d+ filters now.*", r.stdout)
-    return (f"{len(closed)} times closed with 0 packets beside, {open_} while it was open; {filters[0] if filters else ''}; "
+    stopped = [d for d in sent if d["want"] == "blocked"]
+    return (f"{len(closed)} times closed with 0 packets beside, {open_} while it was open; {len(stopped)} datagrams were stopped and {len(sent) - len(stopped)} left as they should; "
+            f"{sum(d['filter'].startswith('cavevpn') for d in dropped)} times Windows names a filter of ours for a drop; {filters[0] if filters else ''}; "
             f"{goodbye} packets without data that end older connections" + (" (they show the provider an address, nothing else)" if goodbye else ""))
 
 
@@ -443,7 +506,7 @@ def recover(m):
         again = time.time()
         m.traffic(1)
     s, after = m.tally(packets, began, end), m.tally(packets, again)
-    m.report.keep("closed.json", {"programs": programs, "closed": s, "open again": after})
+    m.report.keep("closed.json", {"programs": programs, "closed": s, "open again": after, "dropped": m.dropped(time.time() - began + 5)[-200:]})
     check(s["leaks"] == 0, f"packets left: {s}")
     check({"tcp4", "udp4", "dns"} <= {*after["kinds"]}, f"the counter was blind, so its 0 proves nothing: {after}")
     n = m.same_as(before)
