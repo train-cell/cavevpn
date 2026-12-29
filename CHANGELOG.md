@@ -5,7 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
-- A speed test on the page with measurements: download, upload and response time, without a VPN and through each exit, side by side. A guided comparison measures with the VPN, pauses it, measures without it and resumes it. It asks first. The service ends the pause by itself after five minutes at the latest, also when the window is closed. A profile that cannot be paused has no comparison. Nothing is asked before you choose a server and press the button. This is the window and the demo. The service cannot measure yet, and the page says so.
+- A speed test on the page with measurements: download, upload and response time, without a VPN and through each exit, side by side. A guided comparison measures with the VPN, pauses it, measures without it and resumes it. It asks first. The service ends the pause by itself after five minutes at the latest, also when the window is closed. A profile that cannot be paused has no comparison. Nothing is asked before you choose a server and press the button. The test takes the way of your other programs, also measures the response time while the line is busy, and gives no number when the way changes meanwhile. `cavevpn speed` does the same in a terminal. On Linux it was compared with lines of a known rate; a real server, of Cloudflare or with LibreSpeed, has not been tried yet.
 - `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
 - The title bar has the colour of the window, and both follow the chosen look, also when the computer changes between light and dark.
@@ -42,7 +42,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
-- A speed test for your line and for every exit: download and upload in Mbps, and the response time when the line is quiet and when it is busy. It takes the way of your other programs, runs only when you ask, and with a server that you chose. When the way changes during the test, there is no number. `cavevpn speed` does the same in a terminal.
 - Rules per network, exceptions for devices next to you that end by themselves, and changes that are taken back when you do not confirm them within 60 seconds.
 - The privacy page lists every call to the outside, with its reason, its time and how to stop it. A test compares the list with the code of the service.
 - An administrator can put a profile in place with `cavevpn-agent manage`. Everybody on the computer may use it, and nobody can save or connect one with less protection.

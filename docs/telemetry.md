@@ -93,13 +93,13 @@ The test measures the way that every other program takes at that moment: through
 What the numbers do not say:
 
 - They hold for this server, this moment and this way. A server that is far away or busy gives lower numbers than your line has.
-- What is counted is the data of the requests. The headers of TCP, TLS and WireGuard come on top, a few per cent, so the numbers are a little below what your provider sells.
+- What is counted is the data of the requests. The headers of TCP, TLS and WireGuard come on top, so the numbers are below what your provider sells. On lines of a known rate in the lab they were 5 to 8 per cent below it without the VPN and 9 to 12 per cent through an exit.
 - Each direction ends after 500 MB at the latest. On a line of more than about 400 Mbps that is before the 10 seconds are over. When too little is left after the first 2 seconds, there is no number, and the result says so.
 - With a very long response time an upload can read up to a tenth too low.
 
 There is no result when the way changes during the test: another state, another exit, another network, sleep, or a pause that ends. With the VPN on, the counters of the tunnel must also have grown by at least what was measured. A number that is missing has a reason and is never zero.
 
-You can choose Cloudflare's service or a server with [LibreSpeed](https://github.com/librespeed/speedtest), also one of your own. For Cloudflare the test uses the two addresses that its [open source test](https://github.com/cloudflare/speedtest) uses, `/__down` and `/__up`. Whoever runs the server sees the address you come from, the time and the amount of data. Cave VPN sends no result to anybody.
+You can choose Cloudflare's service or a server with [LibreSpeed](https://github.com/librespeed/speedtest), also one of your own. For Cloudflare the test uses the two addresses that its [open source test](https://github.com/cloudflare/speedtest) uses, `/__down` and `/__up`. Both kinds have only been tried with a stand-in for the server so far, not with a real one. Whoever runs the server sees the address you come from, the time and the amount of data. Cave VPN sends no result to anybody.
 
 ## The report
 

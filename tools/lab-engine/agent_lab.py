@@ -120,7 +120,7 @@ auth-zone:
     subprocess.run(["docker", "run", "--rm", "--network", "none", "--name", "cveng-keys", "-v", f"{d}:/w", "-w", "/w", "cveng-go:dev", "sh", "-ec",
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.signed root $k; mv $k.ds anchor; "
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.forged root $k; "
-                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test") + "chmod 644 *.pem"], check=True)
+                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + cert.format("3", "address.site.lab,DNS:address.ok.test,IP:198.51.100.10") + "chmod 644 *.pem"], check=True)
     return (d / "anchor").read_text().strip()
 
 
@@ -1537,6 +1537,110 @@ def a_film_is_not_disturbed(line):
     return f"refused 8 times, and a name took {slowest:.0f} ms instead of {before:.0f}, with {' and '.join(sorted(seen))}: the same exit, DNS, profile, guard and generation, 0 leaks"
 
 
+@contextlib.contextmanager
+def narrow(down, up, delay=10):
+    """The line of this computer with a known rate in each direction, in Mbit/s, and a known round trip.
+
+    The queue in front of it holds what passes in 50 ms, so a busy line answers later, as real ones do. Inside one computer
+    packets travel as bundles of up to 64 KB that would pass with a single header, so both ends send them one by one.
+    """
+    shape = lambda rate: f"root netem delay {delay}ms rate {rate}mbit limit {int(rate * 1e6 * (delay + 50) / 1000 / 12000) + 10}"
+    ends = PC, "cveng-inet"
+    try:
+        for box in ends:
+            sh(box, "ip link set dev eth0 gso_max_segs 1")
+        sh(ISP, f". /etc/lab/links; tc qdisc replace dev $LAN {shape(down)}")
+        sh(PC, f"tc qdisc replace dev eth0 {shape(up)}")
+        yield
+    finally:
+        sh(ISP, ". /etc/lab/links; tc qdisc del dev $LAN root", ok=False)
+        sh(PC, "tc qdisc del dev eth0 root", ok=False)
+        for box in ends:
+            sh(box, "ip link set dev eth0 gso_max_segs 65535", ok=False)
+
+
+def the_speed_is_true(line):
+    """A line with known rates, measured without the VPN, through the exit and in a pause.
+
+    The headers of every packet take their part of the line, so less than its rate is left for data. How much is computed from
+    the sizes of the packets, and the result has to be within a tenth of that. It can never be more than the line has. curl
+    moves a file over the same line just before, so that a line that is not what it should be is not blamed on the test.
+    """
+    mtu = lambda card: int(sh(PC, f"cat /sys/class/net/{card}/mtu").stdout)
+    # IP and TCP inside, and what WireGuard puts around it. The rate counts the header of Ethernet too.
+    share = lambda inside, around: (inside - 52) / (inside + around + 14)
+    moved = lambda: [int(n) for n in sh(PC, "cat /sys/class/net/eth0/statistics/rx_bytes /sys/class/net/eth0/statistics/tx_bytes").stdout.split()]
+    said = []
+
+    def curl(what, rate):
+        n = int(rate * 6 / 8)  # MB, so about six seconds
+        url = "https://198.51.100.10:8444/backend/"
+        how = f"-o /dev/null '{url}garbage.php?ckSize={n}'" if what == "download" else f"-T - -X POST {url}empty.php"
+        r = sh(PC, f"head -c {n}M /dev/zero | curl -s -m 60 -w '%{{speed_{what}}}' {how}", user="1000")
+        return float(r.stdout) * 8 / 1e6
+
+    def measure(where, rates, part, way, by_hand=False):
+        other = curl("download", rates[0]), curl("upload", rates[1])
+        before = moved()
+        asked = len(who())
+        if by_hand:
+            r = json.loads(sh(PC, "cavevpn speed --json", user="1000", timeout=60).stdout)
+        else:
+            o = ask("run", "speed.run", {})
+            check(o["result"] == "ok", f"{where}: the test ended with {o}")
+            r = ask("speed.results")["results"][0]
+        active = ask("core.snapshot")["activeExitId"]
+        exit_ip = (endpoint(active) or "none:").split(":")[0]
+        check(r["way"] == way and r["exitId"] == active and (active is not None) == (way == "tunnel") and r["reasonCode"] is None, f"{where}: {r}")
+        for name, got, rate, seen in ("download", r["downMbps"], rates[0], other[0]), ("upload", r["upMbps"], rates[1], other[1]):
+            check(abs(seen - rate * part) < rate * part / 10, f"{where}: the line is wrong, curl gets {seen:.1f} Mbps for the {name}, and the test says {got}")
+            check(got <= rate and abs(got - rate * part) < rate * part / 10, f"{where}: {name} {got} Mbps on a line of {rate} Mbit/s, where {rate * part:.1f} is left for data")
+        # Both directions have a delay of 10 ms.
+        check(20 <= r["idleMs"] < 26, f"{where}: a response of {r['idleMs']} ms on a way of 20 ms")
+        check(r["downLoadedMs"] > r["idleMs"] and r["upLoadedMs"] > r["idleMs"], f"{where}: a busy line answers as fast as a quiet one: {r}")
+        real = sum(now - then for now, then in zip(moved(), before))
+        check(r["bytesUsed"] <= real < r["bytesUsed"] * 1.3, f"{where}: {r['bytesUsed']} bytes shown, the card moved {real}")
+        seen = set(who()[asked:])
+        check(seen == {exit_ip} if way == "tunnel" else seen and not seen & {"203.0.113.1", "203.0.113.2"}, f"{where}: the server saw {seen}")
+        said.append(f"{where} {r['downMbps']} and {r['upMbps']} Mbps on {rates[0]} and {rates[1]} (curl {other[0]:.2f} and {other[1]:.2f}), response {r['idleMs']} ms")
+
+    add_profile("byhand", failureMode="manual")
+    ask("preferences.patch", {"speedServer": {"kind": "librespeed", "url": "https://198.51.100.10:8444/backend/"}})
+    try:
+        with web("cveng-inet", "speed", "198.51.100.10:8444", "/tmp/dns/cert3.pem", "/tmp/dns/key3.pem") as who:
+            plain = share(mtu("eth0"), 0)
+            for rates in (80, 20), (12, 3):
+                with narrow(*rates):
+                    measure("without the VPN", rates, plain, "direct")
+            connect("strict")
+            inside = share(mtu("cavevpn0"), 60)
+            line.reset()
+            for rates in (80, 20), (12, 3):
+                with narrow(*rates):
+                    measure("through the exit", rates, inside, "tunnel", by_hand=rates == (12, 3))
+            line.no_leak()
+            disconnect()
+            connect("byhand")
+            o = ask("run", "connection.pause", {"minutes": 5})
+            check(o["result"] == "ok", f"the pause ended with {o}")
+            with narrow(80, 20):
+                measure("in a pause", (80, 20), plain, "direct")
+                begun = ask("speed.run", {})
+                time.sleep(6)
+                ask("run", "connection.resume", {})
+                end = until("the end of the test", lambda: (lambda o: o if o["result"] != "pending" else None)(ask("operations.get", {"operationId": begun["operationId"]})), 10)
+                check(end["result"] == "error" and end["reasonCode"] == "SPEED_WAY_CHANGED", f"the pause ended during the test, and it says {end}")
+            ask("until", "EXIT_ACTIVE")
+            check(seen_as() == endpoint(ask("core.snapshot")["activeExitId"]).split(":")[0], f"seen as {seen_as()}")
+    finally:
+        disconnect()
+        ask("preferences.patch", {"speedServer": None})
+        ask("profiles.remove", {"profileId": "byhand"})
+    log = journal(0)
+    check(b"198.51.100.10" not in log and b"librespeed" not in log, "the server is in the log")
+    return "; ".join(said) + "; 0 leaks through the exit, and no number when the pause ended during the test"
+
+
 def the_computer_stands_still(line):
     """The computer stops for longer than a check counts, and goes on.
 
@@ -1742,7 +1846,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
