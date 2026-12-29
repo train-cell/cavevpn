@@ -29,6 +29,7 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 // The three states of agentapi.SecretStore.
@@ -116,7 +117,7 @@ func (s *Store) Put(ctx context.Context, kind string, secret []byte) (string, er
 	out := append([]byte(magic), nonce...)
 	// The reference is authenticated, so one file cannot take another's place.
 	out = seal.Seal(out, nonce, secret, []byte(ref))
-	if err := writeFile(filepath.Join(s.dir, ref+suffix), out); err != nil {
+	if err := local.WriteFile(filepath.Join(s.dir, ref+suffix), out); err != nil {
 		return "", fail(err)
 	}
 	return ref, nil
@@ -169,7 +170,7 @@ func (s *Store) Delete(_ context.Context, ref string) error {
 	if err != nil {
 		return fail(err)
 	}
-	return fail(syncDir(s.dir))
+	return fail(local.SyncDir(s.dir))
 }
 
 // List returns the references in the store, also while it is locked.
@@ -208,11 +209,11 @@ func (s *Store) open(ctx context.Context, create bool) (cipher.AEAD, error) {
 	if s.failed != nil && time.Now().Before(s.until) {
 		return nil, s.failed
 	}
-	if err := secureDir(s.dir); err != nil {
+	if err := local.PrivateDir(s.dir); err != nil {
 		return nil, s.remember(err)
 	}
 	// A power cut can leave an unfinished file. It holds only encrypted data.
-	if old, err := filepath.Glob(filepath.Join(s.dir, "tmp-*")); err == nil {
+	if old, err := filepath.Glob(filepath.Join(s.dir, local.TempPrefix+"*")); err == nil {
 		for _, f := range old {
 			_ = os.Remove(f)
 		}
@@ -272,7 +273,7 @@ func fail(err error) error {
 		return &agentapi.Error{Code: "PERMISSION_DENIED", Params: map[string]any{"store": Locked}, Retryable: true, Cause: err}
 	case errors.Is(err, errDamaged):
 		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": "SECRET_DAMAGED"}, Cause: err}
-	case errors.Is(err, errUnavailable):
+	case errors.Is(err, errUnavailable), errors.Is(err, local.ErrForeign):
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"secret-store"}}, Cause: err}
 	case noSpace(err):
 		return &agentapi.Error{Code: "STORAGE_FULL", Cause: err}
@@ -282,28 +283,4 @@ func fail(err error) error {
 		return &agentapi.Error{Code: "TIMEOUT", Retryable: true, Cause: err}
 	}
 	return &agentapi.Error{Code: "INTERNAL", Cause: err}
-}
-
-// writeFile makes sure the file is complete or absent, also after a power cut.
-func writeFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "tmp-") // readable by the owner only
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(dir)
 }

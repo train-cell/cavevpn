@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 const (
@@ -58,7 +60,7 @@ func (c *credentials) create(ctx context.Context, key []byte) error {
 	if err != nil || len(out) == 0 {
 		return errUnavailable
 	}
-	return writeFile(filepath.Join(c.dir, credFile), out)
+	return local.WriteFile(filepath.Join(c.dir, credFile), out)
 }
 
 // run passes the key only through pipes, never in an argument or a variable.
