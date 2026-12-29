@@ -307,12 +307,39 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
   });
 }
 
+test("what another program did is not blamed on the exit", async ({ cave }) => {
+  for (const [lang, what, next, wrong] of [
+    ["en", "Another program changed the tunnel.", "close other VPN programs", "another exit"],
+    ["el", "Κάποιο άλλο πρόγραμμα άλλαξε τη σήραγγα.", "κλείσε άλλα προγράμματα VPN", "άλλη έξοδο"],
+  ] as const) {
+    await cave.open({ scene: "changed", lang });
+    const notice = cave.panel.getByRole("alert");
+    await expect(notice).toContainText(what);
+    await expect(notice).toContainText(next);
+    await expect(notice).not.toContainText(wrong);
+    // After its last attempt the service has it as the reason of the state. A tunnel that somebody removed is the same matter.
+    for (const reasonCode of ["TUNNEL_CHANGED", "TUNNEL_DOWN"]) {
+      await cave.page.evaluate((code) => window.caveDemo!.agent.push({ reasonCode: code }), reasonCode);
+      await expect(notice).toContainText(next);
+      await expect(notice).not.toContainText(wrong);
+    }
+  }
+});
+
 test("a pause is offered only while there is something to pause", async ({ cave }) => {
   await cave.open({ scene: "gone", lang: "en" });
   await expect(cave.main).toHaveText("Disconnect");
   await expect(cave.panel.getByRole("button", { name: "Pause" })).toHaveCount(0);
   await cave.open({ scene: "DEGRADED", lang: "en" });
   await expect(cave.panel.getByRole("button", { name: "Pause" })).toBeVisible();
+});
+
+test("a tunnel that works without a proven guard says both, and what helps", async ({ cave }) => {
+  await cave.open({ scene: "unproven", lang: "en" });
+  await expect(cave.status).toContainText("The tunnel works. It is not proven that nothing leaves beside it.");
+  await expect(cave.fact("exit")).toContainText("Φρανκφούρτη 1");
+  await expect(cave.panel).toContainText("Some connections of macOS that are older than Cave VPN go around the protection. Restart the computer once.");
+  await expect(cave.panel.getByRole("button", { name: "Disconnect" })).toBeVisible();
 });
 
 test("going on without the check of the IP is offered only after the address service was silent", async ({ cave }) => {

@@ -53,7 +53,7 @@ test("the main button says what it will do", async ({ cave }) => {
 
 for (const lang of ["el", "en"] as const) {
   test(`no word of the head and the panel is cut in any state, from the smallest window on (${lang})`, async ({ cave }) => {
-    const scenes = [...STATES, "restart", "tampered", "gone", "quiet", "recheck", "permission", "silent", "lost", "pending", "last-known"];
+    const scenes = [...STATES, "restart", "tampered", "changed", "gone", "unproven", "quiet", "recheck", "permission", "silent", "lost", "pending", "last-known"];
     for (const query of [...scenes.map((scene) => ({ scene })), { exits: 0 }]) {
       await cave.open({ ...query, lang });
       for (const [width, height] of [[880, 600], [960, 640], [1100, 700], [1280, 800]] as const) {

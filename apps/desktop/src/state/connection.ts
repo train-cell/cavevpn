@@ -115,6 +115,10 @@ export function isBroken(snapshot: Snapshot): boolean {
   return failed("tunnel") || failed("route") || failed("dns") || ((egressV4 === "fail" || egressV6 === "fail") && egressV4 !== "pass" && egressV6 !== "pass");
 }
 
+/** The tunnel works, and nobody can tell whether something goes beside it. A guard that is known not to hold is another matter. */
+export const isUpUnproven = (snapshot: Snapshot): boolean =>
+  snapshot.state === "ERROR" && snapshot.reasonCode === "BLOCK_NOT_CONFIRMED" && snapshot.activeProfileId !== null && snapshot.checks.block === "unknown" && snapshot.checks.tunnel === "pass" && !isBroken(snapshot);
+
 export const MOVING_STATES: readonly Snapshot["state"][] = ["CONNECTING", "CHECKING", "DISCONNECTING", "RECOVERING"];
 
 /** Local proof that has run out and that the agent has not renewed. */

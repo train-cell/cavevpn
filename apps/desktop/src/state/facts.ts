@@ -2,7 +2,7 @@ import type { Exit, Profile, Snapshot } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import { say, texts } from "../lib/text";
 import { isConfirmed, type AgentState } from "./agent";
-import { expiredEvidence, noteOnPass } from "./connection";
+import { expiredEvidence, isUpUnproven, noteOnPass } from "./connection";
 import type { StatusTone } from "./status";
 
 export interface Fact {
@@ -92,7 +92,7 @@ export function factsOf(state: Pick<AgentState, "link" | "snapshot">, active: Ex
       case "BLOCKED":
         return fact("exit", t("nothing"), "blocked");
       case "ERROR":
-        return fact("exit", t("unknown"), "unknown");
+        return isUpUnproven(snapshot) && (active || gateway) ? fact("exit", way(), "warn") : fact("exit", t("unknown"), "unknown");
       default:
         return fact("exit", t("checking"), "wait");
     }

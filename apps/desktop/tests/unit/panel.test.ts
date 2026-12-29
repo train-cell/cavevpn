@@ -102,6 +102,15 @@ describe("a connection that is not whole", () => {
     // Limited in another way it still carries the traffic, and the service lets it pause.
     expect(panel(SCENES.DEGRADED()).canPause).toBe(true);
   });
+  it("is not called unprotected when only the proof is missing that nothing goes beside it", () => {
+    const [exit, , , block] = factsOf(stateWith(SCENES.unproven()), demoExits()[0]!, DEMO_START, "en");
+    expect([exit, block]).toMatchObject([{ value: "Φρανκφούρτη 1", tone: "warn" }, { tone: "unknown" }]);
+    expect(statusOf(stateWith(SCENES.unproven()), DEMO_START, "en")).toMatchObject({ tone: "warn", title: "Protection not confirmed", detail: "The tunnel works. It is not proven that nothing leaves beside it." });
+    // A guard that does not hold, a wrong address and a tunnel that is gone are no question of proof.
+    const open = SCENES.unproven();
+    for (const worse of [SCENES.ERROR(), { ...open, reasonCode: "EXIT_MISMATCH" }, { ...open, checks: { ...open.checks, block: "fail" as const } }])
+      expect(statusOf(stateWith(worse), DEMO_START, "en")).toMatchObject({ tone: "error", detail: "Traffic from this computer may leave without protection." });
+  });
 });
 
 describe("a profile that asks for a check of the public IP", () => {

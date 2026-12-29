@@ -267,8 +267,12 @@ export const SCENES = {
   restart: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, requestedProfileId: "prof-movie", requestedExitId: "exit-ams", state: "RECOVERING", operation: { ...connecting("PREFLIGHT")!, startedAt: at(-2) } }),
   // Another program removed the guard. It is back already, and that moment still has to be told.
   tampered: () => demoSnapshot({ ...running, state: "ERROR", checks: { ...good, block: "fail" }, evidence: proof({ ...good, block: "fail" }), reasonCode: "GUARD_TAMPERED" }),
+  // Another program took the tunnel. Nobody lost the exit, and the service makes the tunnel again.
+  changed: () => demoSnapshot({ ...running, state: "BLOCKED", activeExitId: null, checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }, evidence: found(proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "fail" }), "tunnel", "TUNNEL_CHANGED"), reasonCode: "TUNNEL_LOST" }),
   // A computer that cannot hold applications back, with an exit that is gone. The guard still keeps everything in the tunnel.
   gone: () => demoSnapshot({ ...running, state: "DEGRADED", checks: { ...good, tunnel: "fail", egressV4: "fail", egressV6: "unsupported" }, evidence: found(proof({ ...good, tunnel: "fail", egressV4: "fail", egressV6: "unsupported" }), "tunnel", "NO_HANDSHAKE"), reasonCode: "NO_HANDSHAKE" }),
+  // The tunnel works, and older connections of the system may go beside it until the next restart.
+  unproven: () => demoSnapshot({ ...running, state: "ERROR", checks: { ...good, block: "unknown" }, evidence: found(proof({ ...good, block: "unknown" }), "block", "OLDER_CONNECTIONS_AROUND"), reasonCode: "BLOCK_NOT_CONFIRMED" }),
   // Nothing leaks, and no page over IPv6 opens, because the exit has not answered there.
   quiet: () => demoSnapshot({ ...running, state: "EXIT_ACTIVE", checks: good, evidence: proof(good).map((e) => (e.check === "egressV6" ? { ...e, reasonCode: "FAMILY_NOT_ANSWERED" } : e)), exitIp: { status: "verified", checkedAt: at(-8) } }),
   // A check of its own, for example because the exit went silent. No operation of the person runs.

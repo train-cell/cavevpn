@@ -4,7 +4,7 @@ import { endOf } from "../lib/clock";
 import { formatTime } from "../lib/format";
 import { say, texts } from "../lib/text";
 import { isConfirmed, type AgentState } from "./agent";
-import { expiredEvidence } from "./connection";
+import { expiredEvidence, isUpUnproven } from "./connection";
 
 /**
  * How a state looks. `ok` belongs to a confirmed VPN route only. `blocked` is a
@@ -50,6 +50,7 @@ const T = texts({
   route: ["διαδρομή", "route"],
   exitIp: ["δημόσια IP", "public IP"],
   missing: ["Δεν επιβεβαιώθηκε: {list}.", "Not confirmed: {list}."],
+  beside: ["Η σήραγγα λειτουργεί. Δεν αποδείχθηκε ότι δεν βγαίνει τίποτα δίπλα της.", "The tunnel works. It is not proven that nothing leaves beside it."],
   affected: ["Η κίνηση του υπολογιστή μπορεί να βγαίνει χωρίς προστασία.", "Traffic from this computer may leave without protection."],
   expired: ["Το στοιχείο ελέγχου έληξε και περιμένω νέο: {list}.", "The proof has run out and a new one is awaited: {list}."],
   notRecent: ["Έλεγχος σε αναμονή", "Check overdue"],
@@ -65,6 +66,19 @@ export function missingChecks(snapshot: Snapshot): CheckName[] {
   const missing: CheckName[] = parts.filter(([, value]) => value === "fail" || value === "unknown").map(([name]) => name);
   if (["mismatch", "stale", "unreachable"].includes(snapshot.exitIp.status)) missing.push("exitIp");
   return missing;
+}
+
+const CHECKS_OF: Partial<Record<string, readonly CheckName[]>> = {
+  TUNNEL_LOST: ["tunnel"],
+  ROUTE_LOST: ["route"],
+  BLOCK_NOT_CONFIRMED: ["block"],
+  DNS_UNAVAILABLE: ["dns"],
+  EGRESS_FAILED: ["egressV4", "egressV6"],
+};
+/** What exactly a check found, when it says more than the reason of the state. Often only this tells what helps. */
+export function findingOf({ reasonCode, evidence }: Snapshot): string | null {
+  const checks = CHECKS_OF[reasonCode ?? ""] ?? [];
+  return evidence.find((e) => checks.includes(e.check) && (e.status === "fail" || e.status === "unknown") && e.reasonCode)?.reasonCode ?? null;
 }
 
 /** "Not confirmed: DNS, route." Null when nothing is missing. */
@@ -94,7 +108,8 @@ export function statusOf(state: Pick<AgentState, "link" | "snapshot">, now: numb
     case "PAUSED":
       return { ...status, detail: t("outside") };
     case "ERROR":
-      return { ...status, detail: t("affected") };
+      // The tunnel carries the traffic. What is missing is the proof that nothing goes beside it, and that is not the same as no protection.
+      return isUpUnproven(snapshot) ? { ...status, tone: "warn", detail: t("beside") } : { ...status, detail: t("affected") };
     case "DEGRADED":
       return { ...status, detail: missing.length ? t("missing", { list: list(missing) }) : status.detail };
     case "HOME_ACTIVE":

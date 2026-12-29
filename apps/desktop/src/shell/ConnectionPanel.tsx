@@ -9,14 +9,14 @@ import { clock, endOf, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
 import { confirmHint, mismatchText } from "../places/exitText";
-import { lastProof, neverAnswered, newestOperation } from "../state/connection";
+import { isUpUnproven, lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import { FIRST_PROFILES } from "../state/firstProfiles";
 import { NO_VERIFIER, type ActionId, type Panel } from "../state/panel";
 import { gapText } from "../state/route";
 import { runningTest } from "../state/speed";
-import { missingText, stageName } from "../state/status";
+import { findingOf, missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
 
@@ -80,6 +80,7 @@ const T = texts({
   blockedWaits: ["Τίποτα δεν βγαίνει στο Internet. Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος.", "Nothing leaves for the Internet. It goes on by itself when the exit answers."],
   lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
   noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
+  taken: ["Η υπηρεσία το φτιάχνει ξανά μόνη της. Αν ξανασυμβεί, κλείσε άλλα προγράμματα VPN.", "The service puts it right by itself. If it happens again, close other VPN programs."],
   noAddress: ["Δεν έγινε σύνδεση. Δοκίμασε ξανά, άλλαξε υπηρεσία στις Ρυθμίσεις ή συνδέσου χωρίς τον έλεγχο.", "Nothing was connected. Try again, change the service in Settings, or connect without the check."],
   asksIp: ["Το προφίλ ζητά έλεγχο της δημόσιας IP", "The profile asks for a check of the public IP"],
   openSettings: ["Άνοιγμα ρυθμίσεων", "Open Settings"],
@@ -94,13 +95,16 @@ const T = texts({
 });
 
 /** Reasons that mean "the server did not answer". */
-const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST", "TUNNEL_SILENT"]);
+const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_LOST", "TUNNEL_SILENT"]);
 
 /** With these a block ends without anybody: the service keeps looking for the exit behind it. "Lost" says so in its own text. */
 const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
+
+/** Something on this computer did it, and not the exit. The service makes it again, and another exit would not help. */
+const TAKEN = new Set(["TUNNEL_CHANGED", "TUNNEL_DOWN", "ROUTE_MISSING"]);
 
 /** The person has not chosen yet who answers what the filters let through. */
 const lacksProvider = ({ safeParams }: Pick<ApiError, "safeParams">): boolean => {
@@ -133,6 +137,8 @@ export function ConnectionPanel(): ReactElement {
     </Button>
   );
 
+  // Without the proof the map shows no exit in use. The line of facts names it, with a warning.
+  const unproven = useAgent((state) => (state.snapshot && isUpUnproven(state.snapshot) ? (state.exits.data?.find((exit) => exit.exitId === state.snapshot!.activeExitId) ?? null) : null));
   return (
     <section ref={root} className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
       <Notice panel={panel} />
@@ -158,7 +164,7 @@ export function ConnectionPanel(): ReactElement {
       <div className="panel__bottom">
         <div className="panel__facts">
           <dl className="facts">
-            {factsOf({ link, snapshot }, panel.active, now, lang).map((fact) => (
+            {factsOf({ link, snapshot }, panel.active ?? unproven, now, lang).map((fact) => (
               <div key={fact.id} className="facts__item" data-testid={`fact-${fact.id}`} data-tone={fact.tone}>
                 <dt>{fact.label}</dt>
                 <dd>
@@ -309,6 +315,15 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const unread = useAgent((s) => (s.gateway.data === null ? s.gateway.error : null));
   const { operation } = panel;
   const limit = useLimit(failure);
+  const finding = snapshot && findingOf(snapshot);
+  /** What helps now. What exactly was found comes first, because the reason of the state only says what is missing. */
+  const advice = (code: string): string => {
+    if (finding && !NO_ANSWER.has(finding)) {
+      const { title, next } = reasonText(finding, lang);
+      return `${title}. ${next || (TAKEN.has(finding) ? t("taken") : reasonText(code, lang).next)}`;
+    }
+    return silent(code) ?? (TAKEN.has(code) ? t("taken") : reasonText(code, lang).next);
+  };
   // Only when the exit itself is silent. A refused permission has another reason.
   const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
@@ -380,7 +395,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
         <p>
-          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
+          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {snapshot.reasonCode ? advice(snapshot.reasonCode) : null} <Explain />
         </p>
       </Alert>
     );
@@ -390,11 +405,12 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     const missing = missingText(snapshot, lang);
     // The strip above already names the missing part of a limited protection.
     const names = panel.kind === "unsure" ? missing : null;
+    const bad = panel.kind === "unsure" && !isUpUnproven(snapshot);
     if (reason || names) {
       return (
-        <Alert tone={panel.kind === "unsure" ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
+        <Alert tone={bad ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
           <p>
-            {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null} <Explain />
+            {snapshot.reasonCode ? advice(snapshot.reasonCode) : null} {reason ? names : null} <Explain />
           </p>
         </Alert>
       );
