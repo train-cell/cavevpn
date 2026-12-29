@@ -1125,6 +1125,10 @@ def containers(pc, line):
     with Boxes(pc) as boxes:
         direct = boxes.seen_as("job")
         check(direct and direct != EXITS[1]["v4"] and len(boxes.private(*OF_BOXES, by="")) == 2, f"the containers do not work without a VPN either: {direct!r}")
+        boxes.servers.append(serving(pc.box, pc.box))
+        own = [f"{a}:8000" for a in ("172.30.7.1", "[fd82:0:30::1]")]
+        published = ["172.30.7.1:8080", "[fd82:0:30::1]:8080", sh(pc.box, "ip -4 -o addr show eth0").stdout.split()[3].split("/")[0] + ":8080"]
+        until("the published ports without a VPN, which need the kernel module br_netfilter", lambda: boxes.private(*published) == published, 5)
         for mode in ({"Strict": True}, {"Strict": False}):
             all_pass(pc.connect(pc.plan(**mode)))
             line.reset(E1)
@@ -1140,9 +1144,8 @@ def containers(pc, line):
             check("NXDOMAIN" in boxes.inside("job", "dig +time=2 +tries=1 @172.30.7.2 exit1.test"), f"{mode}: a resolver in another container was not left alone")
             got = boxes.private(*OF_BOXES, by="")
             check(got == OF_BOXES, f"{mode}: the computer reaches only {got} of its containers")
-            published = ["172.30.7.1:8080", "[fd82:0:30::1]:8080", sh(pc.box, "ip -4 -o addr show eth0").stdout.split()[3].split("/")[0] + ":8080"]
-            got = boxes.private(*OF_BOXES, *published)
-            check(got == OF_BOXES + published, f"{mode}: a container reaches only {got}")
+            got = boxes.private(*OF_BOXES, *own, *published)
+            check(got == OF_BOXES + own + published, f"{mode}: a container reaches only {got}")
             boxes.inside("job", f"{CV} traffic -for 1.5s -router 172.30.7.1")
             r = line.no_leak(transport=True)
             check(not any(from_exit(*OF_BOXES).values()), f"{mode}: the exit reaches a container")
