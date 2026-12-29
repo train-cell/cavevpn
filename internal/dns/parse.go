@@ -171,7 +171,7 @@ func addRule(name []byte, below bool, b *Builder, st *ParseStats) bool {
 	}
 	// A rule for "co.uk" would take a whole country off the Internet. No list
 	// means that, so it is a mistake or an attack.
-	if s == "" || sharedSuffix(s) {
+	if s == "" || SharedSuffix(s) {
 		st.Skipped++
 		return true
 	}
@@ -182,7 +182,9 @@ func addRule(name []byte, below bool, b *Builder, st *ParseStats) bool {
 	return true
 }
 
-func sharedSuffix(name string) bool {
+// SharedSuffix reports whether a name is an ending like "com" or "co.uk" that
+// belongs to many people.
+func SharedSuffix(name string) bool {
 	suffix, icann := publicsuffix.PublicSuffix(name)
 	return icann && suffix == name
 }

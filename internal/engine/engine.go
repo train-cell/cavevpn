@@ -55,6 +55,7 @@ type Options struct {
 	Resolver Resolver
 	Lists    fs.FS  // the lists that ship with the program
 	Dir      string // private to the service, 0700
+	MaxPages int    // limit for the database in pages of 4 KiB, 0 for none
 	Version  string
 	Platform string // as in capabilities, e.g. linux-x64
 	Boot     string // identifies this start of the computer
@@ -164,7 +165,7 @@ const (
 // load fills the model. A damaged database is left where it is, and the agent
 // goes on without it: a person still has to be able to get the network back.
 func (e *Engine) load() error {
-	db, err := storage.OpenAgent(filepath.Join(e.o.Dir, DatabaseFile), storage.AgentOptions{})
+	db, err := storage.OpenAgent(filepath.Join(e.o.Dir, DatabaseFile), storage.AgentOptions{MaxPages: e.o.MaxPages})
 	var st storage.AgentState
 	if err == nil {
 		st, err = db.Load(e.ctx)
