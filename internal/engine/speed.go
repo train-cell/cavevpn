@@ -330,10 +330,12 @@ func (e *Engine) addSpeed(uid string, r speedResult) {
 func (e *Engine) keepSpeed(uid string, r contracts.SpeedResult) {
 	e.loadSpeed(e.ctx)
 	e.mu.Lock()
-	on := e.m.prefs.HistoryEnabled
+	on, loaded := e.m.prefs.HistoryEnabled, e.speed.loaded
 	e.addSpeed(uid, speedResult{r, on})
 	e.mu.Unlock()
-	if a := e.speedArchive(); on && a != nil {
+	// What is written takes the place of everything in the archive, so not before
+	// the older results are here. Then this one is written with them.
+	if a := e.speedArchive(); on && loaded && a != nil {
 		_ = a.KeepSpeed(e.ctx, e.sealSpeed) // without room it stays in memory
 	}
 }
@@ -378,12 +380,21 @@ func (e *Engine) loadSpeed(ctx context.Context) {
 	if err != nil {
 		return // the next question tries again
 	}
+	if e.takeOver(rows) {
+		_ = a.KeepSpeed(e.ctx, e.sealSpeed)
+	}
+}
+
+// takeOver puts the results of the last run behind the ones of this run. It
+// reports whether some of these still have to be written.
+func (e *Engine) takeOver(rows []speed.Kept) (unwritten bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.speed.loaded {
-		return // it was deleted in the meantime
+		return false // it was deleted in the meantime
 	}
-	e.speed.loaded = true
+	recent := e.speed.results
+	e.speed.results, e.speed.loaded = nil, true
 	slices.SortStableFunc(rows, func(a, b speed.Kept) int { return a.At.Compare(b.At) })
 	for _, k := range rows {
 		var s sealedSpeed
@@ -391,6 +402,13 @@ func (e *Engine) loadSpeed(ctx context.Context) {
 			e.addSpeed(s.Owner, speedResult{s.Result, true})
 		}
 	}
+	for uid, all := range recent {
+		for _, r := range slices.Backward(all) {
+			e.addSpeed(uid, r)
+			unwritten = unwritten || r.stored
+		}
+	}
+	return unwritten
 }
 
 // ForgetSpeed removes the results of everybody from memory. The archive calls it

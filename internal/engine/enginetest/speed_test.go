@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -445,6 +446,66 @@ func TestWhoHearsOfAnOperation(t *testing.T) {
 func (w *world) remembers() {
 	m := telemetry.New(telemetry.Options{Counters: &late{w: w}, ForgetSpeed: func() { w.eng.ForgetSpeed() }})
 	w.modules, w.archive = []agentapi.Module{m}, m
+}
+
+// moody is an archive that cannot be read for a while.
+type moody struct {
+	engine.SpeedArchive
+	fails *atomic.Bool
+}
+
+func (m moody) Speed(ctx context.Context) ([]speed.Kept, error) {
+	if m.fails.Load() {
+		return nil, errors.New("the disk is busy")
+	}
+	return m.SpeedArchive.Speed(ctx)
+}
+
+// The archive cannot be read right after a start. What is measured meanwhile
+// neither replaces what is in it nor gets lost, and the newer one of a way wins.
+func TestSpeedArchiveIsReadLate(t *testing.T) {
+	in(t, func(w *world) {
+		w.remembers()
+		a, _ := w.ready(nil)
+		a.ask("preferences.patch", set{"speedServer": libre, "historyEnabled": true})
+		measure := func() string {
+			t.Helper()
+			a.wantOp(a.op(a.ask("speed.run", set{})), "ok", "")
+			return a.speeds().Results[0].ResultID
+		}
+		w.fast(false)
+		measure() // directly
+		ways["connected"].reach(w, a)
+		w.fast(true)
+		inside := measure()
+
+		w.stop()
+		w.remembers()
+		fails := &atomic.Bool{}
+		fails.Store(true)
+		w.archive = moody{w.archive, fails}
+		w.start()
+		time.Sleep(time.Second)
+		a = w.app(ann)
+		a.until("EXIT_ACTIVE")
+		a.op(a.ask("connection.disconnect", set{}))
+		w.fast(false)
+		direct := measure()
+		both := func(when string) {
+			t.Helper()
+			var ids []string
+			for _, r := range a.speeds().Results {
+				ids = append(ids, r.ResultID)
+			}
+			if !slices.Equal(ids, []string{direct, inside}) {
+				t.Errorf("%s: %q instead of %q", when, ids, []string{direct, inside})
+			}
+		}
+		fails.Store(false)
+		both("read late")
+		a = w.again()
+		both("after a restart")
+	})
 }
 
 // again starts a new agent on the same files.
