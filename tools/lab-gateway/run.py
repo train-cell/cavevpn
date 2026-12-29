@@ -436,8 +436,10 @@ def exit_restart(w: World) -> None:
     ex = w.lab.exit
     ex.run("rm -f /tmp/second.json")
     ex.restart()
-    until(lambda: w.direct.sees() == EXIT4, "the computer is connected again after a restart of the server", 60)
-    note("after a restart the server serves the same computer without help")
+    # The container system gives the server another network card, and the router
+    # in front of it believes in the old one for some seconds, above all with IPv6.
+    until(lambda: w.direct.sees() == EXIT4 and w.direct.sees(6) == EXIT6, "the computer is connected again after a restart of the server, with both families", 60)
+    note("after a restart the server serves the same computer without help, with both families")
 
 
 @test("P09-03 T03")
@@ -462,7 +464,8 @@ def two_paths(w: World) -> None:
     s = p.change({"kind": "device.group", "deviceId": w.c1.id, "groupId": w.group})
     check(s["preview"]["affectedDevices"] == 1, "the preview counted one affected device")
     until(lambda: w.c1.sees() == EXIT4, "the first device leaves through the exit", 30)
-    check(w.c1.sees(6) == EXIT6 and w.c2.sees() == HOME4 and w.c2.sees(6) == HOME6, f"at the same time websites see {EXIT4} for one device and {HOME4} for the other, and the same holds for IPv6")
+    seen = [w.c1.sees(), w.c1.sees(6), w.c2.sees(), w.c2.sees(6)]
+    check(seen == [EXIT4, EXIT6, HOME4, HOME6], f"at the same time websites see the exit for one device and the house for the other: {', '.join(seen)}")
     # Separate resolvers: what one asks is not in the memory of the other.
     w.c2.ask("check.example")
     first = w.c1.ask("check.example", more="+noall +answer +stats +norecurse")
