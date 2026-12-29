@@ -627,6 +627,11 @@ test.describe("adding an exit", () => {
     await dialog.locator('input[value="server"]').check({ force: true });
     const steps = await dialog.locator(".guide code").allInnerTexts();
     expect(steps.map((s) => s.replace(/\s+/g, " "))).toEqual(["sudo apt install ./cavevpn-gateway_<version>_<arch>.deb", expect.stringMatching(/^sudo cavectl exit init --device-key \S+$/), "sudo cavectl exit confirm"]);
+    // Nobody offers the package for download, so the first step says who builds it and where the command is.
+    const install = dialog.locator(".guide li").first();
+    await expect(install).toContainText("There is no package to download yet. You build it on your own computer from the source of the project");
+    await expect(install).toContainText("the guide “My own exit server” in Help");
+    await expect(install).not.toContainText("releases");
     await expect(dialog.locator(".guide li").last()).toContainText("cavevpn-exit.json");
     await dialog.locator('input[value="another"]').check({ force: true });
     await expect(dialog.locator(".guide code").first()).toContainText("sudo cavectl exit add --device-key");
