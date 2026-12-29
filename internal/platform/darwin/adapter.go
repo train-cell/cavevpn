@@ -511,24 +511,27 @@ func (a *Adapter) enable(ctx context.Context) error {
 			return nil
 		}
 	}
-	// pfctl prints the reference among its messages, not on standard output.
-	out, err := a.sys.run(ctx, "", "/bin/sh", "-c", pfctl+" -E 2>&1")
-	if err != nil {
+	if err := local.PrivateDir(a.dir); err != nil {
 		return err
 	}
-	token := parseToken(out)
-	if token == "" {
-		return errors.New("PF gave no reference")
+	// pfctl itself writes the reference into the file, among its messages. If the
+	// service had to do that, a kill in between would lose it, and PF would stay on
+	// until the next start of the computer.
+	_, err := a.sys.run(ctx, "", "/bin/sh", "-c", `umask 077; exec `+pfctl+` -E > "$0" 2>&1`, filepath.Join(a.dir, tokenFile))
+	if err == nil && a.token() == "" {
+		err = errors.New("PF gave no reference")
 	}
-	return a.write(tokenFile, token)
+	return err
 }
+
+func (a *Adapter) token() string { return parseToken(a.read(tokenFile)) }
 
 // held reports whether the reference in the file is still one. A restart of the
 // computer ends it, and so does somebody who turns PF off. Then PF depends on
 // others, and refuses to take the reference back. When PF does not say, the file
 // is believed.
 func (a *Adapter) held(ctx context.Context) bool {
-	token := a.read(tokenFile)
+	token := a.token()
 	if token == "" {
 		return false
 	}
@@ -575,7 +578,7 @@ func (a *Adapter) clearGuard(ctx context.Context) error {
 		return err
 	}
 	if a.held(ctx) {
-		if _, err := a.sys.run(ctx, "", pfctl, "-X", a.read(tokenFile)); err != nil {
+		if _, err := a.sys.run(ctx, "", pfctl, "-X", a.token()); err != nil {
 			return err
 		}
 	}
@@ -912,7 +915,7 @@ func (a *Adapter) Restore(ctx context.Context, rs []platform.Resource, override 
 			continue
 		}
 		// A restart of the computer takes the rules away, and leaves the files.
-		if s != gone || id == resGuard && a.read(tokenFile) != "" {
+		if s != gone || id == resGuard && a.token() != "" {
 			if err := a.undo(ctx, id); errors.Is(err, errForeignRules) {
 				out = append(out, platform.ResourceState{Resource: rs[i], State: changed})
 				continue

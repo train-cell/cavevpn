@@ -122,7 +122,7 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		return fmt.Sprintf("cavevpn:guard_drops 1 %d 0 0 0 0 0 0\n", m.drops), nil
 	case strings.Contains(cmd, "pfctl -E"):
 		m.tokens++
-		return "pf enabled\nToken : 4242\n", nil
+		return "", os.WriteFile(args[len(args)-1], []byte("No ALTQ support in kernel\npf enabled\nToken : 4242\n"), 0o600)
 	case cmd == "pfctl -s References":
 		out := "TOKENS:\nPID      Process Name                 TOKEN                    TIMESTAMP\n"
 		for range m.tokens {
@@ -531,6 +531,43 @@ func TestRefusals(t *testing.T) {
 		}
 		if err := a.Guard(ctx, p, nil); code(err) != c.want || m.anchor != "" || m.tokens != 0 {
 			t.Errorf("%s: refused with %v, but something changed", name, err)
+		}
+	}
+}
+
+// killedMac ends the service while pfctl switches PF on: it was done, and nobody
+// is there any more to hear about it.
+type killedMac struct{ *mac }
+
+func (m killedMac) run(ctx context.Context, stdin, tool string, args ...string) (string, error) {
+	out, err := m.mac.run(ctx, stdin, tool, args...)
+	if strings.Contains(strings.Join(args, " "), "pfctl -E") {
+		return "", context.Canceled
+	}
+	return out, err
+}
+
+// PF stays on until every reference is given back. One whose number is lost would
+// keep it on until the next start of the computer, also after removal.
+func TestAKillDoesNotLoseTheReference(t *testing.T) {
+	ctx := context.Background()
+	for name, next := range map[string]func(*Adapter, journal) error{
+		"the next start gives up": func(a *Adapter, j journal) error {
+			_, err := a.Restore(ctx, j.list(), false, j)
+			return err
+		},
+		"the next start goes on": func(a *Adapter, j journal) error {
+			return errors.Join(a.Guard(ctx, testPlan(), j), a.Guard(ctx, platform.Plan{}, j))
+		},
+		"it is removed": func(a *Adapter, _ journal) error { return a.RemoveOwned(ctx) },
+	} {
+		m, j, dir := newMac(), journal{}, t.TempDir()
+		if newAdapter(Options{StateDir: dir}, killedMac{m}).Guard(ctx, testPlan(), j) == nil || m.tokens != 1 || m.anchor != "" {
+			t.Fatalf("%s: it was not ended in between: %d references, %q", name, m.tokens, m.anchor)
+		}
+		a := newAdapter(Options{StateDir: dir}, m)
+		if err := next(a, j); err != nil || m.tokens != 0 || a.read(tokenFile) != "" {
+			t.Errorf("%s: %v, %d references are left, and the file says %q", name, err, m.tokens, a.read(tokenFile))
 		}
 	}
 }
