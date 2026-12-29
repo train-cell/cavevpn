@@ -19,7 +19,11 @@ import (
 const (
 	attemptLimit = 30 * time.Second
 	tunnelLimit  = 15 * time.Second
-	secondLook   = time.Second            // before one failed check counts
+	secondLook   = time.Second      // before one failed check counts
+	unprovenGap  = 3 * time.Second  // to the next look at a guard that was not seen at work
+	renewTries   = 3                // times that a guard is set again at once
+	renewGap     = 30 * time.Second // after them, doubled every time
+	renewRest    = 10 * time.Minute
 	countLimit   = 250 * time.Millisecond // to read the counters of the tunnel
 	guardLimit   = 3 * time.Second        // to look at the guard; a Mac starts ten programs for that
 )
@@ -41,8 +45,11 @@ type coordinator struct {
 	// theirs says that somebody else changed the guard. Then a person decides
 	// about it, and until then nobody touches it.
 	theirs bool
-	// futile is what is wrong with the guard although it was set again.
-	futile string
+	// renewals counts how often the guard of a connection that goes on without
+	// it was set again, and unproven the looks in a row that did not see it work.
+	renewals  int
+	renewedAt time.Duration
+	unproven  int
 
 	op      string // running operation
 	then    *hooks // what depends on how it ends
@@ -672,6 +679,7 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked || over, 0, 0, false
 		c.nextProof, c.proofs = 0, 0
 		c.asked, c.owed, c.names, c.rule, c.made = asked, false, names{}, "", false
+		c.renewals, c.unproven = 0, 0
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
 		if over {
 			e.close(t, c.paused)

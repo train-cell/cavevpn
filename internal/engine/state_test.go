@@ -75,6 +75,14 @@ func TestDeriveState(t *testing.T) {
 			f.required = []string{CheckTunnel, CheckRoute}
 			f.proofs = with(CheckBlock, at(unknown, 0))
 		}), StateError, ReasonBlock},
+		{"without a network there is nothing to try that guard with", edit(func(f *facts) {
+			f.required = []string{CheckTunnel, CheckRoute}
+			f.proofs = with(CheckBlock, proof{status: unknown, detail: ReasonUnseen, at: now, ttl: time.Minute})
+		}), StateChecking, ReasonOffline},
+		{"what nobody could tell long ago is no alarm", edit(func(f *facts) {
+			f.required = []string{CheckTunnel, CheckRoute}
+			f.proofs = with(CheckBlock, at(unknown, 91*time.Second))
+		}), StateExit, ""},
 		{"this network tries to pull traffic out", edit(func(f *facts) {
 			f.required = []string{CheckTunnel}
 			f.proofs = with(CheckRoute, proof{status: unknown, reason: ReasonBypass, at: now, ttl: time.Minute})
