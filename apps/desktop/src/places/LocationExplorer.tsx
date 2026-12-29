@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
@@ -183,6 +183,13 @@ export function LocationExplorer(): ReactElement {
     if (!cities && query) void loadCities().catch(() => undefined);
   }, [cities, query]);
 
+  // The field keeps its own text, and only a change from elsewhere is written into it.
+  // While React held the text, WebKit lost about one entry in ten that came without a
+  // key press: the page had seen the letter, and then the text of before was back.
+  useLayoutEffect(() => {
+    if (input.current && input.current.value !== query) input.current.value = query;
+  }, [query]);
+
   // The field shows every key at once. The list may follow a moment later.
   const wanted = useDeferredValue(query);
   const build = useCallback(
@@ -257,7 +264,7 @@ export function LocationExplorer(): ReactElement {
             aria-keyshortcuts="Control+K Meta+K"
             autoComplete="off"
             spellCheck={false}
-            value={query}
+            defaultValue={query}
             onChange={(event) => {
               enterSoon.current = false;
               setQuery(app, event.target.value);
