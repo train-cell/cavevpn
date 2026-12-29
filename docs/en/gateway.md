@@ -123,6 +123,15 @@ sudo cavectl recover     # a one-time code for a new password
 
 A lost device: **Devices**, the device, **Revoke access**. Its key stops at once and is not accepted again, also after a restart or a restored backup.
 
+## Backup
+
+```bash
+sudo cavectl backup --out gateway.json
+sudo cavectl restore gateway.json
+```
+
+The file holds devices, groups, profiles and settings, but no private key and no password. Keep it where only you can write: whoever can change it can add a device of their own. Restoring names each device the gateway does not know now and asks about it. Say yes only when each code matches the one on the device.
+
 ## Update and remove
 
 Install the newer package over the old one. Connected devices stay connected.
