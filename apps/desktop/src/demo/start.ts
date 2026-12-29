@@ -46,6 +46,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     updates: (query.get("updates") as DemoOptions["updates"] | null) ?? "off",
     platform: (query.get("platform") as DemoOptions["platform"] | null) ?? "lab",
     resolver: (query.get("resolver") as DemoOptions["resolver"] | null) ?? "bundled",
+    moved: query.has("moved"),
     look,
   };
 }

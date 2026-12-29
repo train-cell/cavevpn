@@ -27,6 +27,8 @@ export interface DemoOptions {
   platform: Capabilities["platform"];
   /** Who brought Unbound, or that it is missing. */
   resolver: ResolverMode;
+  /** The computer left the network that its rules were given for. */
+  moved: boolean;
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
@@ -56,7 +58,7 @@ export class DemoAgent implements Bridge {
   private profiles = demoProfiles();
   private filters = demoFilters();
   private preferences: Preferences;
-  private rules = demoRules();
+  private rules: ReturnType<typeof demoRules>;
   private updates: UpdateStatus[];
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
@@ -78,6 +80,7 @@ export class DemoAgent implements Bridge {
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
     this.updates = demoUpdates(options.updates);
+    this.rules = demoRules(options.moved);
     this.preferences = { ...demoPreferences(), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
     this.stored = options.history || options.stored;
     this.binding =
