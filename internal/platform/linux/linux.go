@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -208,6 +209,19 @@ func Choose(f Facts) Choice {
 		c.Unsure = append(slices.Clone(c.MissingDNS), GuardUnit)
 	}
 	return c
+}
+
+const handshakeTime = 5 * time.Second
+
+// unanswered is what a wait for the handshake means when somebody else ends it.
+// Whoever asks may give it exactly as long as handshakeTime, and then a few
+// microseconds would decide whether an exit counts as down. After a much
+// shorter time, or when the question was taken back, nobody can say that.
+func unanswered(err error, waited time.Duration) string {
+	if errors.Is(err, context.DeadlineExceeded) && waited >= handshakeTime*4/5 {
+		return "fail"
+	}
+	return "unknown"
 }
 
 // silent reports whether a service was asked and did not answer. One that says

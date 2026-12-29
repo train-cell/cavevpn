@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -110,6 +111,23 @@ func TestWhatNobodyAnswered(t *testing.T) {
 				t.Errorf("shown as %s %v", r, need)
 			}
 		})
+	}
+}
+
+func TestUnanswered(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		waited time.Duration
+		want   string
+	}{
+		{context.DeadlineExceeded, 5 * time.Second, "fail"},
+		{context.DeadlineExceeded, 5*time.Second - time.Microsecond, "fail"},
+		{context.DeadlineExceeded, time.Second, "unknown"},
+		{context.Canceled, 5 * time.Second, "unknown"},
+	} {
+		if got := unanswered(c.err, c.waited); got != c.want {
+			t.Errorf("%v after %v: %s", c.err, c.waited, got)
+		}
 	}
 }
 

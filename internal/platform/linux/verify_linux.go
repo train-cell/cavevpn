@@ -180,7 +180,7 @@ func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
 const rejectAfter = 180 * time.Second
 
 func (a *Adapter) waitHandshake(ctx context.Context, link int, addrs []netip.Prefix) platform.Finding {
-	deadline := time.Now().Add(5 * time.Second)
+	began := time.Now()
 	wait := time.Millisecond
 	for {
 		s, err := a.peer()
@@ -190,7 +190,7 @@ func (a *Adapter) waitHandshake(ctx context.Context, link int, addrs []netip.Pre
 		if !s.handshake.IsZero() && time.Since(s.handshake) < rejectAfter {
 			return finding("pass", "")
 		}
-		if time.Now().After(deadline) {
+		if time.Since(began) > handshakeTime {
 			return finding("fail", ReasonNoHandshake)
 		}
 		if wait == time.Millisecond {
@@ -198,7 +198,7 @@ func (a *Adapter) waitHandshake(ctx context.Context, link int, addrs []netip.Pre
 		}
 		select {
 		case <-ctx.Done():
-			return finding("unknown", ReasonNoHandshake)
+			return finding(unanswered(ctx.Err(), time.Since(began)), ReasonNoHandshake)
 		case <-time.After(wait):
 			wait = min(wait*2, 50*time.Millisecond)
 		}
