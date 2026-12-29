@@ -67,3 +67,31 @@ var index = func() map[string]Entry {
 	}
 	return m
 }()
+
+// states say what is the case. What somebody can do depends on the reason.
+var states = map[string]struct{ el, en string }{
+	"OFF":           {"Δεν υπάρχει ενεργή σύνδεση.", "There is no active connection."},
+	"LOCAL_FILTERS": {"Λειτουργούν μόνο τα τοπικά φίλτρα, χωρίς VPN.", "Only local filters are on, without a VPN."},
+	"PAUSED":        {"Η προστασία είναι σε παύση.", "Protection is paused."},
+	"RECOVERING":    {"Η υπηρεσία ελέγχει τι έμεινε από πριν.", "The service checks what was left from before."},
+	"DISCONNECTING": {"Γίνεται αποσύνδεση.", "It is disconnecting."},
+	"CONNECTING":    {"Γίνεται σύνδεση.", "It is connecting."},
+	"CHECKING":      {"Γίνεται έλεγχος της σύνδεσης.", "The connection is being checked."},
+	"HOME_ACTIVE":   {"Υπάρχει σύνδεση με την οικιακή πύλη.", "Connected to the home gateway."},
+	"EXIT_ACTIVE":   {"Υπάρχει σύνδεση με έξοδο VPN.", "Connected to a VPN exit."},
+	"DEGRADED":      {"Υπάρχει σύνδεση, αλλά κάτι δεν επιβεβαιώθηκε.", "Connected, but something could not be confirmed."},
+	"BLOCKED":       {"Η κίνηση είναι σταματημένη για προστασία.", "Traffic is stopped for protection."},
+	"ERROR":         {"Κάτι πήγε στραβά.", "Something went wrong."},
+}
+
+// State says what a state of the connection means.
+func State(state, lang string) string {
+	s, ok := states[state]
+	switch {
+	case ok && lang == "el":
+		return s.el
+	case ok:
+		return s.en
+	}
+	return For(state, lang).What
+}

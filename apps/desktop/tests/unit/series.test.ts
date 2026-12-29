@@ -30,16 +30,16 @@ describe("traffic", () => {
     expect(ratesOf([{ at: at(0), value: 5, measuredSeconds: 0 }], 5)[0]!.value).toBeNull();
   });
   it("keeps the measured time when IPv4 and IPv6 are added up", () => {
-    const part = (family: string, value: number | null, measuredSeconds?: number): MetricSummary["series"][number] => ({ ...series("exit", "rx", 0), labels: { leg: "exit", direction: "rx", family }, points: [{ at: at(0), value, ...(measuredSeconds ? { measuredSeconds } : {}) }] });
-    expect(trafficOf(summary([part("ipv4", 2000, 2), part("ipv6", 400, 2)])).rx[0]!.value).toBe(1200);
+    const part = (family: "v4" | "v6", value: number | null, measuredSeconds?: number): MetricSummary["series"][number] => ({ ...series("exit", "rx", 0), labels: { leg: "exit", direction: "rx", family }, points: [{ at: at(0), value, ...(measuredSeconds ? { measuredSeconds } : {}) }] });
+    expect(trafficOf(summary([part("v4", 2000, 2), part("v6", 400, 2)])).rx[0]!.value).toBe(1200);
     // One of them started later: 1000 and 200 bytes in a second make 1200.
-    expect(trafficOf(summary([part("ipv4", 4000, 4), part("ipv6", 400, 2)])).rx[0]!.value).toBe(1200);
-    expect(trafficOf(summary([part("ipv4", 5000), part("ipv6", 400, 2)])).rx[0]!.value).toBe(1200);
-    expect(trafficOf(summary([part("ipv4", null), part("ipv6", 400, 2)])).rx[0]!.value).toBeNull();
-    expect(trafficOf(summary([part("ipv6", 400, 2), part("ipv4", null)])).rx[0]!.value).toBeNull();
+    expect(trafficOf(summary([part("v4", 4000, 4), part("v6", 400, 2)])).rx[0]!.value).toBe(1200);
+    expect(trafficOf(summary([part("v4", 5000), part("v6", 400, 2)])).rx[0]!.value).toBe(1200);
+    expect(trafficOf(summary([part("v4", null), part("v6", 400, 2)])).rx[0]!.value).toBeNull();
+    expect(trafficOf(summary([part("v6", 400, 2), part("v4", null)])).rx[0]!.value).toBeNull();
   });
 
-  const series = (leg: string, direction: string, value: number | null, available = true): MetricSummary["series"][number] => ({ name: "vpn_transfer_bytes_total", unit: "bytes", labels: { leg, direction }, points: available ? [{ at: at(0), value }] : [], sampleCount: 1, available, reasonCode: available ? null : "NO_SESSION" });
+  const series = (leg: "local" | "exit", direction: "rx" | "tx", value: number | null, available = true): MetricSummary["series"][number] => ({ name: "vpn_transfer_bytes_total", unit: "bytes", labels: { leg, direction }, points: available ? [{ at: at(0), value }] : [], sampleCount: 1, available, reasonCode: available ? null : "NO_SESSION" });
   const summary = (list: MetricSummary["series"]): MetricSummary => ({ window: "session", resolutionSeconds: 5, historyEnabled: false, sessionStartedAt: null, lastSampleAt: null, series: list, latency: { p50Ms: null, p95Ms: null, sampleCount: 0, enough: false }, dns: { queries: null, blocked: null, blockedRatio: null, available: false }, events: [] });
 
   it("never adds the way to the gateway to the way to the exit", () => {
