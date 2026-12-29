@@ -466,6 +466,19 @@ func (r *recorder) isDue(m *Metric, now moment, watched bool) bool {
 	return true
 }
 
+// reads is isDue for numbers that may be missing. What was not there does not
+// count as a reading, so the next one need not wait. It has nothing before it to
+// compare with.
+func (r *recorder) reads(m *Metric, there bool, now moment, watched bool, of ...*meter) bool {
+	if there {
+		return r.isDue(m, now, watched)
+	}
+	for _, x := range of {
+		*x = meter{}
+	}
+	return false
+}
+
 // sample takes one reading. A missing reading is passed as nil.
 func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Duration, now moment, watched bool) {
 	x := r.step(now)
@@ -520,7 +533,7 @@ func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Durat
 			}
 		}
 	}
-	if r.isDue(&dnsQueries, now, watched) {
+	if r.reads(&dnsQueries, c.DNSQueries != nil, now, watched, &r.queries, &r.blocked) {
 		q, qs, qOK := r.queries.advance(c.DNSQueries, session, now)
 		b, bs, bOK := r.blocked.advance(c.DNSBlocked, session, now)
 		if qOK {
@@ -533,7 +546,7 @@ func (r *recorder) sample(c *agentapi.Counters, p process, filterAge *time.Durat
 			s.queries, s.blocked, s.ratio = s.queries+q, s.blocked+b, true
 		}
 	}
-	if r.isDue(&fwDrops, now, watched) {
+	if r.reads(&fwDrops, c.FirewallDrops != nil, now, watched, &r.drops) {
 		if d, ds, ok := r.drops.advance(c.FirewallDrops, session, now); ok {
 			r.add(sDrops, x, ds, d)
 		}
