@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -471,6 +472,7 @@ class PretendedMac(macos.Mac):
         self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
+        self.log = "2026-12-30T00:00:00Z cavevpn-agent: from before\n"
 
     def tied(self, card, v6=False):
         return "ENETUNREACH" if self.on and self.broken == "the usual two halves" else "yes"
@@ -501,8 +503,14 @@ class PretendedMac(macos.Mac):
     def size(self, path):
         return 1234
 
-    def kill_service(self):
+    def kill_service(self, how=signal.SIGKILL):
         self.live = 0
+        if how != signal.SIGKILL:
+            self.log += {"the log shows an argument": "SIGABRT: abort\ngoroutine 1 [running]:\nmain.f(0xa1b2)\n", "the log is empty": "",
+                         "the log shows more than the reason": "ended by a signal: abort trap\ngoroutine 1 [running]:\nmain.f(0xa1b2)\n"}.get(self.broken, "ended by a signal: abort trap\n")
+
+    def logged(self):
+        return self.log
 
     def picture(self, keep=None):
         usual = {p: ["as always"] for p in ("routes IPv6", "cards", "names", "network settings")}
@@ -601,7 +609,8 @@ class PretendedMac(macos.Mac):
             if cmd[1] == "print":
                 if self.loaded and not self.live:
                     self.start()
-                return (0, f"\tpid = {self.live}\n") if self.loaded else (113, "")
+                loud = "" if self.broken == "the service prints everything" else "\t\tGOTRACEBACK => none\n"
+                return (0, f"\tpid = {self.live}\n\tenvironment = {{\n{loud}\t\tXPC_SERVICE_NAME => x\n\t}}\n") if self.loaded else (113, "")
             if cmd[1] == "bootout":
                 self.loaded, self.live = False, 0
             else:
@@ -781,6 +790,10 @@ class Rehearsal(unittest.TestCase):
                                     ("somebody else sends", "exit_dies", "packets left beside the tunnel in 5 of 5 deaths: ["),
                                     ("somebody else sends", "every_packet", "LEAK in "),
                                     ("it never sleeps", "at_rest", "connected, the limit is "),
+                                    ("the service prints everything", "crash", "the installed service prints everything about a crash: ['\\t\\tXPC_SERVICE_NAME => x']"),
+                                    ("the log shows an argument", "crash", "the log does not say why the service ended"),
+                                    ("the log is empty", "crash", "the log does not say why the service ended"),
+                                    ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
                                     ("the usual two halves", "connected", "such a socket finds no way while the tunnel is up")):
             with self.subTest(broken, text=text), mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(5))), None) or (_ for _ in ()).throw(common.Failed(f"timed out waiting for {what}"))):
                 code, seen = self.play(broken)
@@ -833,7 +846,7 @@ class PretendedPC(windows.Computer):
         self.package, self.tools, self.driver, self.exit_at = Path(args.package), Path(args.tools), args.driver, (common.EXIT, common.PORT)
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
         self.router, self.card, self.card_name, self.macs, self.names = "10.0.0.1", "4", "Ethernet", [MAC], {MAC: "Ethernet", CABLE: "vEthernet (nat)"}
-        self.arrived = 0
+        self.arrived = self.setups = 0
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
         self.refused = []  # when Windows refused something of the container
@@ -969,6 +982,7 @@ class PretendedPC(windows.Computer):
                 windows.PROGRAMS.rmdir()
             else:
                 windows.PROGRAMS.mkdir(exist_ok=True)
+                self.setups += 1
                 self.start()
             return 0, "done"
         if tool == "sc" and cmd[2] == "docker":
@@ -978,6 +992,18 @@ class PretendedPC(windows.Computer):
                 self.docker = "START_PENDING"
             self.asked.append((cmd[1], *cmd[3:]))
             return 0, f"        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : 1  {self.docker} \n        WIN32_EXIT_CODE    : 1077  (0x435)\n"
+        if tool == "reg" and cmd[1] == "query" and "Environment" in cmd:
+            loud = {"the service prints everything": 1, "the update prints everything": 2}.get(self.trouble, 9) <= self.setups
+            return (1, "") if loud else (0, "\r\nHKEY_LOCAL_MACHINE\\x\r\n    Environment    REG_MULTI_SZ    GOTRACEBACK=none\r\n\r\n")
+        if tool == "reg" and cmd[1] == "add" and "Environment" in cmd:
+            return 0, "done"
+        if tool == "sc" and cmd[2] == f"{windows.SERVICE}Test":
+            if cmd[1] == "create":
+                self.helper = Path(cmd[-1].split("> ")[1])
+            if cmd[1] == "start":
+                self.helper.write_text("OS=Windows_NT\n" + ("" if self.trouble == "Windows keeps the environment" else "GOTRACEBACK=none\n"))
+                return 1053, "it did not answer"
+            return 0, ""
         if tool == "sc":
             if cmd[1] == "queryex":
                 return 0, f"        PID                : {self.live}"
@@ -1137,6 +1163,9 @@ class RehearsalOnWindows(unittest.TestCase):
                                      ("docker never answers", "older", "docker did not answer within 0.2 s; its service was STOPPED, exit code 1077 and is START_PENDING, exit code 1077; the service docker is START_PENDING"),
                                      ("the peer sees nobody", "older", "NOT PROVOKED: while everything was open, the peer saw too little"),
                                      ("the counter does not see the other card", "older", "NOT PROVOKED: while everything was open, the counter saw too little"),
+                                     ("the service prints everything", "install", "the installed service prints everything about a panic: ''"),
+                                     ("the update prints everything", "install_again", "the installed service prints everything about a panic: ''"),
+                                     ("Windows keeps the environment", "service_killed", "Windows does not pass the environment on to a service"),
                                      ("it never ends to look", "install", "still says RECOVERING")):
             with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)), \
                     mock.patch.object(windows.Computer.start_docker, "__defaults__", (0.2, 0.01)):

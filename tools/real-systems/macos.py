@@ -538,8 +538,15 @@ class Mac:
         m = re.search(r"^\tpid = (\d+)", r.stdout, re.M)
         return int(m[1]) if m else 0
 
-    def kill_service(self):
-        os.kill(self.pid(), signal.SIGKILL)
+    def kill_service(self, how=signal.SIGKILL):
+        os.kill(self.pid(), how)
+
+    @staticmethod
+    def logged():
+        """What the service has written before it ended, each time. Only an administrator can read it."""
+        with contextlib.suppress(OSError):
+            return Path(f"{HOME}/service.log").read_text(errors="replace")
+        return ""
 
     @staticmethod
     def exists(path):
@@ -1086,6 +1093,27 @@ def service_killed(m):
     m.disconnect()
     n = m.same_as(before)
     return f"{rules} rules stayed; the next service was there after {restart:.1f} s and connected again after {took:.1f} s, 0 packets beside the tunnel; {n} lines are the same afterwards"
+
+
+@phase("The service ends as in a crash. Does its log say so, and nothing else?", 90, ("import_exit",))
+def crash(m):
+    """What Go prints about a crash shows the first bytes of every argument, and an argument can be a key."""
+    said = m.sh("launchctl", "print", f"system/{LABEL}").stdout
+    check(re.search(r"GOTRACEBACK\s*=>\s*none", said), f"the installed service prints everything about a crash: {re.findall(r'.*=>.*', said)}")
+    m.connect()
+    began, old, before = time.time(), m.pid(), len(m.logged())
+    m.kill_service(signal.SIGABRT)
+    until("the next service", lambda: m.pid() not in (0, old), 30)
+    until("its channel", m.answers, 30)
+    m.ask("until", "EXIT_ACTIVE")
+    m.works()
+    m.no_leak(began)
+    m.disconnect()
+    new = m.logged()[before:].strip()
+    check("ended by a signal" in new, f"the log does not say why the service ended: {new[-300:]!r}")
+    loud = [x[:80] for x in new.splitlines() if re.search(r"goroutine \d|0x[0-9a-f]{2}|\.go:\d", x)]
+    check(not loud, f"the log shows where and with what it broke: {loud[:5]}")
+    return f"the log says {new.splitlines()[-1]!r} and shows no argument; connected again, 0 packets beside the tunnel"
 
 
 @phase("The network card goes away and comes back, as when a laptop changes its network.", 240, ("import_exit",))
