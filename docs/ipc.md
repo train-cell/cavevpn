@@ -168,7 +168,9 @@ A guard that is on record already can be closed without another line in the jour
 | The tunnel or its routes are lost | `BLOCKED` | `BLOCKED` where the system has `hold-until-verified`, otherwise `DEGRADED` |
 | Wrong answers about names, and the tunnel works | `BLOCKED` | `DEGRADED`: applications use the tunnel, and nothing leaves beside it |
 | The exit has a wrong address | `BLOCKED` with `EXIT_MISMATCH` | `ERROR` with `EXIT_MISMATCH`, and the connection stays |
-| Nobody can tell whether the guard is in place | `ERROR` | `ERROR` |
+| The guard does not hold, or nobody can tell whether it does | `ERROR` | `ERROR` with `BLOCK_NOT_CONFIRMED`, and the connection stays |
+
+When a look shows that the guard is missing, the agent sets it again at once and looks a second time, so what another program took away is back within a minute. Only what is still wrong then is said.
 
 ### When a pause ends
 

@@ -30,6 +30,64 @@ func TestRemovedGuardLeavesATrace(t *testing.T) {
 	})
 }
 
+// Another program takes the guard away, and the system says nothing about it.
+// The next look puts it back, and nobody loses a connection that works.
+func TestGuardIsPutBack(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			n, from := len(a.states()), w.os.count("Activate")
+			w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+			time.Sleep(2 * time.Minute)
+			if s := say(a.snap()); s != "EXIT_ACTIVE" || !w.os.has("guard") {
+				t.Errorf("%s: it says %s, guard %v", mode, s, w.os.has("guard"))
+			}
+			if s := a.states()[n:]; mode == "manual" && (len(s) > 0 || w.os.count("Activate") != from) {
+				t.Errorf("states %v, and the tunnel was set %d times", s, w.os.count("Activate")-from)
+			}
+		})
+	}
+}
+
+// Without a proof that everything beside the tunnel is closed nobody is told
+// that all is well, in no profile. The connection itself is no worse for it.
+func TestGuardWithoutAProof(t *testing.T) {
+	for name, b := range map[string]platform.Finding{
+		"nobody can tell":     {Status: "unknown", ReasonCode: "GUARD_NOT_CONFIRMED"},
+		"and nobody says why": {Status: "unknown"},
+		"it does not hold":    {Status: "fail", ReasonCode: "GUARD_INEFFECTIVE"},
+	} {
+		for _, mode := range []string{"manual", "strict"} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": mode})
+					a.wantOp(a.connect("p1"), "ok", "")
+					a.until("EXIT_ACTIVE")
+					w.os.set(func(o *fakeOS) { o.broken["block"] = b })
+					time.Sleep(2 * time.Minute)
+					for range 3 {
+						s := a.snap()
+						if s.State != "ERROR" {
+							t.Errorf("it says %s", say(s))
+						}
+						if mode == "manual" && (say(s) != "ERROR BLOCK_NOT_CONFIRMED" || s.Checks.Tunnel != "pass" || w.os.now() == "closed") {
+							t.Errorf("it says %s, tunnel %s, applications reach %q", say(s), s.Checks.Tunnel, w.os.now())
+						}
+						if s.Checks.EgressV6 == "unsupported" {
+							t.Error("IPv6 counts as closed")
+						}
+						time.Sleep(20 * time.Minute)
+					}
+					w.os.set(func(o *fakeOS) { delete(o.broken, "block") })
+					a.within(2*time.Minute, "EXIT_ACTIVE")
+				})
+			})
+		}
+	}
+}
+
 // After a restart nothing is called a failure before somebody has looked.
 func TestStartInStrictModeWithoutNetwork(t *testing.T) {
 	unseen := platform.Finding{Status: "unknown", ReasonCode: "FLOW_NOT_OBSERVED"}

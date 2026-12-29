@@ -122,6 +122,14 @@ func required(l *link, proofs map[string]proof) []string {
 		return []string{CheckDNS}
 	}
 	r := []string{CheckTunnel, CheckRoute, CheckDNS, CheckV4, CheckV6}
+	// Where the exit does not carry a family of addresses, only the guard holds it
+	// back. Then the guard is what is wrong, and not the exit.
+	if guard := proofs[CheckBlock]; guard.status != pass {
+		r = slices.DeleteFunc(r, func(c string) bool {
+			p := proofs[c]
+			return (c == CheckV4 || c == CheckV6) && p.status == guard.status && p.detail == guard.detail
+		})
+	}
 	if l.strict() {
 		return append(r, CheckBlock)
 	}
@@ -130,7 +138,7 @@ func required(l *link, proofs map[string]proof) []string {
 	if p := proofs[CheckRoute]; p.status == unknown && p.detail == ReasonBypass {
 		p.reason = ReasonBypass
 		proofs[CheckRoute] = p
-		r = slices.Delete(r, 1, 2)
+		r = slices.DeleteFunc(r, func(c string) bool { return c == CheckRoute })
 	}
 	return r
 }

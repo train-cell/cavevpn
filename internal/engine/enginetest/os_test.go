@@ -399,6 +399,10 @@ func (o *fakeOS) verify(p platform.Plan) platform.Verification {
 			*into = b
 		}
 	}
+	if _, ok := o.broken["egressV6"]; !ok && v.Block.Status != "pass" {
+		// No exit here carries IPv6, so nothing but the guard holds it back.
+		v.EgressV6.Status, v.EgressV6.ReasonCode = v.Block.Status, v.Block.ReasonCode
+	}
 	return v
 }
 
