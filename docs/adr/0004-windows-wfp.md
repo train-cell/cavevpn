@@ -45,7 +45,11 @@ Windows does not list the filters for the time before its filtering service. So 
 
 ## What has been checked
 
-The code builds for x64 and ARM64. The filters are compared with the shared policy on 300,000 random connections that leave and 120,000 that arrive. Of the leaving ones, the test skips those that cannot exist. **It has never run on real Windows.** That needs Windows 11 x64 with administrator rights and the signed `wireguard.dll`.
+The code builds for x64 and ARM64. The filters are compared with the shared policy on 300,000 random connections that leave and 120,000 that arrive. Of the leaving ones, the test skips those that cannot exist.
+
+On 2026-12-29 the package ran for the first time on a real Windows, a hosted machine with Windows Server 2025. There the setup installed, updated and removed the service, and nothing was left. The guard was set without a tunnel, and a capture on the network card counted: none of 36 datagrams that had to be stopped left, and all 38 that may leave did. It held for ordinary programs, for the system and for Local Service. After a violent end the network stayed closed, and `cavevpn recover` opened it.
+
+**The tunnel has never run on a real Windows.** That needs the signed `wireguard.dll`. Windows 11, sleep, Wi-Fi and WSL 2 are not tried either.
 
 ## Sources
 
