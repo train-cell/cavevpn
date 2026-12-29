@@ -102,7 +102,7 @@ export const demoPreferences = (): Preferences => ({
   notifications: true,
 });
 
-export const demoService = (): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: "running", secretStore: "ready", resolverProgram: { origin: "bundled", version: "1.26.3" }, storage: "ok" });
+export const demoService = (): ServiceStatus => ({ agentVersion: "0.1.0", schemaVersion: 1, platform: "lab", startedAt: at(-3600), installedForUser: true, managedByOther: false, resolver: "running", secretStore: "ready", resolverProgram: { origin: "bundled", state: "ready", version: "1.26.3" }, storage: "ok" });
 
 export const demoRules = (): ResponseOf<"service.status">["rules"] => [
   { ruleId: "base-1", source: "this-device", destination: "Internet", service: "all", action: "block", expiresAt: null, reason: "KILL_SWITCH", builtin: true },
