@@ -194,7 +194,8 @@ export function createAgent(bridge: Bridge): Agent {
         void load("service", ...(["networks"] as const).filter((name) => wanted.has(name)));
         break;
       case "filters.changed":
-        void load("filters", ...(["exceptions", "personalRules"] as const).filter((name) => wanted.has(name)));
+        // The service says the same word when an exception or a rule of the firewall ends, and the rules come with "service".
+        void load("filters", "service", ...(["exceptions", "personalRules"] as const).filter((name) => wanted.has(name)));
         break;
       case "preferences.changed":
         patch("service", (service) => ({ ...service, preferences: event.data }));
