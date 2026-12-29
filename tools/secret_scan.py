@@ -41,6 +41,9 @@ ALLOWED = {
     "2620:fe::fe", "2620:fe::9", "194.242.2.2", "2a07:e340::2",
     # What tests use as "somewhere on the Internet", and the first address after a private range.
     "1.2.3.4", "93.184.216.34", "1.1.1.0", "8.8.8.0", "172.32.0.1", "2600::1", "2606:4700::1", "2606:2800:220:1::1",
+    # An address in one of the pieces that the routes on macOS are split into. And two in older versions of a test:
+    # the first one of Apple's network, and a server of Apple that a hosted Mac had talked to.
+    "2.0.0.1", "17.0.0.1", "17.248.245.233",
 }
 LICENCE_TEXT = re.compile(r"(?:^|[/ :])(?:THIRD_PARTY_NOTICES\.md$|licences/)")
 # What can never be the address of somebody's line, besides the documentation ranges.

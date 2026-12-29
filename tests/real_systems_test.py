@@ -351,9 +351,9 @@ class Pictures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "programs.txt").write_text(
                 "tcpdump: listening on pktap, link-type PKTAP\n"
-                "1798575345.1 (en0, proc cloudd:352, out) IP 192.168.64.10.49179 > 17.0.0.1.443: UDP, length 31\n"
-                "1798575345.2 (en0, proc curl:9, out) IP 192.168.64.10.50000 > 17.0.0.1.443: tcp 0\n"
-                "1798575345.3 (en0, in) IP 17.0.0.1.443 > 192.168.64.10.49179: UDP, length 31\n")
+                "1798575345.1 (en0, proc cloudd:352, out) IP 192.168.64.10.49179 > 192.0.2.17.443: UDP, length 31\n"
+                "1798575345.2 (en0, proc curl:9, out) IP 192.168.64.10.50000 > 192.0.2.17.443: tcp 0\n"
+                "1798575345.3 (en0, in) IP 192.0.2.17.443 > 192.168.64.10.49179: UDP, length 31\n")
             m = types.SimpleNamespace(work=Path(d))
             who, raw = macos.Mac.owners(m, {49179})
             self.assertEqual((who, len(raw)), (["cloudd:352"], 1))
@@ -437,10 +437,10 @@ class PretendedMac(macos.Mac):
 
     def ways(self):
         """macOS ends those of the others when our anchor appears, and the service those of the name service."""
-        names = [["mDNSResponder", 61778, "17.248.245.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
+        names = [["mDNSResponder", 61778, "192.0.2.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
         if self.patient and self.broken in ("a program takes its time", "nobody says it", "doctor does not say it"):
             self.patient -= self.live != 0  # it ends by itself some time after the service is there
-            names.append(["parsecd", 56032, "54.69.185.163.443"])
+            names.append(["parsecd", 56032, "192.0.2.163.443"])
         return names + [["apple", p["port"], p["to"]] for p in self.beside if p["own"] and not self.anchor]
 
     def process(self, name):
@@ -530,8 +530,8 @@ class PretendedMac(macos.Mac):
 
     def seen(self, start, end=None):
         if self.broken == "somebody else sends":
-            return ["en0: +59.4000 s udp 192.168.64.8:61778 > 17.248.245.233:443, 83 bytes on the wire" for t in self.strays if start <= t <= (end or time.time())] + [*self.programs()]
-        return [f"en0: +0.1 s udp 192.168.64.10:49179 > 17.0.0.1:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])] + [*self.programs()]
+            return ["en0: +59.4000 s udp 192.168.64.8:61778 > 192.0.2.233:443, 83 bytes on the wire" for t in self.strays if start <= t <= (end or time.time())] + [*self.programs()]
+        return [f"en0: +0.1 s udp 192.168.64.10:49179 > 192.0.2.17:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])] + [*self.programs()]
 
     def tunnel(self):
         return self.on and self.live and self.exit_process and not self.card_down
@@ -748,15 +748,15 @@ class Rehearsal(unittest.TestCase):
                 self.assertIn(text, seen[where]["text"])
 
     def test_the_list_of_ways_around_the_firewall(self):
-        """Taken from a real macOS 26. The kernel owns the connections of ordinary programs, which pass PF."""
+        """Taken from a real macOS 26, with other addresses. The kernel owns the connections of ordinary programs, which pass PF."""
         text = """Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
- tcp4 192.168.64.8.49158  140.82.113.21.443       10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
- tcp4 192.168.64.8.57631  17.253.5.159.443        7654    2693     14/11          13/0             BE  en0   8    10  tc-qwe---------S_  CLOSING      FIN_WAIT_2     0.38 ms     3.94 ms trustd.376(managedappdistri.2721)
+ tcp4 192.168.64.8.49158  192.0.2.21.443          10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
+ tcp4 192.168.64.8.57631  192.0.2.159.443         7654    2693     14/11          13/0             BE  en0   8    10  tc-qwe---------S_  CLOSING      FIN_WAIT_2     0.38 ms     3.94 ms trustd.376(managedappdistri.2721)
 quic6 *.61377             *.*                     0       0        0/0            0/0              BE  en0   10   0   --lq------------_                                                  replicatord.472
-quic4 192.168.64.8.61778  17.248.245.233.443      6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
- udp4 10.77.201.2.54065   17.248.245.139.443      0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
+quic4 192.168.64.8.61778  192.0.2.233.443         6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
+ udp4 10.77.201.2.54065   192.0.2.139.443         0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
 """
-        ways = [["trustd", 57631, "17.253.5.159.443"], ["mDNSResponder", 61778, "17.248.245.233.443"]]
+        ways = [["trustd", 57631, "192.0.2.159.443"], ["mDNSResponder", 61778, "192.0.2.233.443"]]
         self.assertEqual(macos.own_ways(text), ways)
         looks = [(10.0, ways), (10.1, ways[1:]), (12.5, ways[1:]), (12.6, [])]
         self.assertEqual(macos.ended(looks, ways), {"trustd": [0.0], "mDNSResponder": [2.5]})

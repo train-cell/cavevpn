@@ -53,14 +53,14 @@ type mac struct {
 }
 
 const flows = `Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
- tcp4 192.168.64.8.49158  140.82.113.21.443       10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
+ tcp4 192.168.64.8.49158  192.0.2.21.443          10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
 quic6 *.61377             *.*                     0       0        0/0            0/0              BE  en0   10   0   --lq------------_                                                  replicatord.472
 quic6 fe80::1%awdl0.61378 fe80::2%awdl0.61379     10      10       1/0            1/0              BE  awdl0 10   0   tc-q------------_  MULTIPLE     MULTIPLE                           sharingd.473
- udp4 10.77.201.2.54065   17.248.245.139.443      0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
+ udp4 10.77.201.2.54065   192.0.2.139.443         0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
 `
-const otherWay = ` tcp4 192.168.64.11.56032  54.69.185.163.443     11370   3039     16/10          12/0             BE  en0   26   0   tc-qwe----------_  ESTABLISHED  ESTABLISHED  10.250ms     5.250ms    parsecd.453
+const otherWay = ` tcp4 192.168.64.11.56032  192.0.2.163.443       11370   3039     16/10          12/0             BE  en0   26   0   tc-qwe----------_  ESTABLISHED  ESTABLISHED  10.250ms     5.250ms    parsecd.453
 `
-const oldWay = `quic4 192.168.64.8.61778  17.248.245.233.443      6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
+const oldWay = `quic4 192.168.64.8.61778  192.0.2.233.443         6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
 `
 
 func newMac() *mac {
