@@ -13,7 +13,9 @@ import (
 
 // PutPeer adds a device or updates it.
 func (e *Engine) PutPeer(ctx context.Context, a PeerArgs) error {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return err
+	}
 	defer e.change.Unlock()
 	if _, err := netstate.ParseKey(a.Peer.PublicKey); err != nil {
 		return fail("INVALID_REQUEST", "device-key")
@@ -98,7 +100,9 @@ func (e *Engine) RevokePeer(ctx context.Context, id string) error { return e.dro
 func (e *Engine) RemovePeer(ctx context.Context, id string) error { return e.dropPeer(ctx, id, false) }
 
 func (e *Engine) dropPeer(ctx context.Context, id string, forever bool) error {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return err
+	}
 	defer e.change.Unlock()
 	return e.dropPeerLocked(context.WithoutCancel(ctx), id, forever)
 }
@@ -133,7 +137,9 @@ func (e *Engine) dropPeerLocked(ctx context.Context, id string, forever bool) er
 // SyncPeers makes the helper agree with the daemon after a restart or a
 // restored backup. Revoked keys stay out whatever the list says.
 func (e *Engine) SyncPeers(ctx context.Context, list []netstate.Peer) error {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return err
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	keep := slices.DeleteFunc(slices.Clone(list), func(p netstate.Peer) bool { _, no := e.revoked[p.PublicKey]; return no })
@@ -227,7 +233,9 @@ func (e *Engine) bury(key string) error {
 
 // dropExpired forgets invitations that nobody confirmed in time.
 func (e *Engine) dropExpired(ctx context.Context) {
-	e.change.Lock()
+	if e.take() != nil {
+		return
+	}
 	defer e.change.Unlock()
 	now := e.now()
 	for _, p := range e.Peers() {

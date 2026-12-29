@@ -74,6 +74,7 @@ type Engine struct {
 	timers map[string]func() bool
 	wake   chan struct{}
 	stop   context.CancelFunc
+	life   context.Context // ends when the helper has to end
 	done   sync.WaitGroup
 }
 
@@ -100,7 +101,7 @@ func New(o Options) (*Engine, error) {
 	}
 	e := &Engine{
 		o: o, sys: o.System, clock: o.Clock, log: o.Log, files: store{o.Dir}, runID: hex.EncodeToString(id),
-		revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{}, seen: map[string]ExitIP{}, verdicts: map[string]verdict{},
+		life: context.Background(), revoked: map[string]time.Time{}, closed: map[int]bool{}, health: map[string]Health{}, seen: map[string]ExitIP{}, verdicts: map[string]verdict{},
 		watchers: map[chan Event]struct{}{}, timers: map[string]func() bool{}, wake: make(chan struct{}, 1),
 	}
 	e.files.sweep()
@@ -138,6 +139,7 @@ func New(o Options) (*Engine, error) {
 // returns once devices are either connected or safely closed.
 func (e *Engine) Start(ctx context.Context) error {
 	ctx, e.stop = context.WithCancel(ctx)
+	e.life = ctx
 	e.change.Lock()
 	err := e.recover(ctx)
 	if err == nil {
@@ -157,17 +159,39 @@ func (e *Engine) Start(ctx context.Context) error {
 }
 
 // Stop ends the background work. The machine keeps its rules and tunnels.
+// After it nothing changes the machine any more, so somebody else may.
 func (e *Engine) Stop() {
 	if e.stop != nil {
 		e.stop()
 	}
 	e.done.Wait()
+	e.change.Lock()   // a timer or a request may be in the middle of something
+	e.change.Unlock() //nolint:staticcheck // the wait was all
 	e.mu.Lock()
 	for _, stop := range e.timers {
 		stop()
 	}
 	e.mu.Unlock()
 	e.saveWrong() // the last chance, when the disk was full before
+}
+
+// take keeps the machine for one change. From the moment on in which the
+// helper has to end it is refused, because whoever ends it may be about to take
+// the machine apart, and nothing may be put back then.
+func (e *Engine) take() error {
+	e.change.Lock()
+	return e.takenLocked()
+}
+
+// tryTake is take for work that can wait for the next look.
+func (e *Engine) tryTake() bool { return e.change.TryLock() && e.takenLocked() == nil }
+
+func (e *Engine) takenLocked() error {
+	if e.life.Err() != nil {
+		e.change.Unlock()
+		return fail("AGENT_UNREACHABLE", "stopping")
+	}
+	return nil
 }
 
 // recover settles what an interruption left behind and prepares first use.
@@ -400,7 +424,9 @@ func (e *Engine) Apply(ctx context.Context, a ApplyArgs) (ApplyResult, error) {
 	if !netstate.ValidID(a.ChangeID) || a.ConfirmWithin != 0 && (a.ConfirmWithin < 5*time.Second || a.ConfirmWithin > 10*time.Minute) {
 		return ApplyResult{}, fail("INVALID_REQUEST", "change")
 	}
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return ApplyResult{}, err
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	pending, settled, cur, healthy := e.pending, e.st.LastSettled, e.running, e.healthy
@@ -666,7 +692,9 @@ func (e *Engine) stage(s string) error {
 
 // Confirm keeps the waiting policy.
 func (e *Engine) Confirm(ctx context.Context, id string) (Settled, error) {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return Settled{}, err
+	}
 	defer e.change.Unlock()
 	return e.confirm(ctx, id)
 }
@@ -726,7 +754,9 @@ func stillHeld(held []string, p netstate.Policy) []string {
 
 // Rollback returns to the last confirmed policy because the owner asked.
 func (e *Engine) Rollback(ctx context.Context, id string) (Settled, error) {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return Settled{}, err
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	p, last := e.pending, e.st.LastSettled
@@ -748,7 +778,9 @@ func (e *Engine) Rollback(ctx context.Context, id string) (Settled, error) {
 // expire is the watchdog. It runs inside this process, so neither the daemon
 // nor a browser has to be alive for it.
 func (e *Engine) expire(id string) {
-	e.change.Lock()
+	if e.take() != nil {
+		return
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	p := e.pending
@@ -825,7 +857,9 @@ func (e *Engine) shutAll(ctx context.Context) {
 
 // Reopen lets a held group use its profile again.
 func (e *Engine) Reopen(ctx context.Context, group string) error {
-	e.change.Lock()
+	if err := e.take(); err != nil {
+		return err
+	}
 	defer e.change.Unlock()
 	e.mu.RLock()
 	st := e.st

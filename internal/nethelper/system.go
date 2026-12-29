@@ -65,8 +65,6 @@ type System interface {
 	// Missing names a link or namespace that v needs and that is gone, or
 	// nothing.
 	Missing(v netstate.View) string
-	// Remove deletes everything the project created and restores what it changed.
-	Remove(ctx context.Context) error
 }
 
 // Machine are facts about the computer that the rules depend on.

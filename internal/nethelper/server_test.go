@@ -64,7 +64,6 @@ func TestDaemonCannotTouchKeysOrTheMachine(t *testing.T) {
 	wantCode(t, err, "PERMISSION_DENIED")
 	_, err = c.SaveExit(bg, ExitSaveArgs{})
 	wantCode(t, err, "PERMISSION_DENIED")
-	wantCode(t, c.RemoveAll(bg), "PERMISSION_DENIED")
 	_, err = c.PutFilter(bg, FilterArgs{Category: "ads"})
 	wantCode(t, err, "PERMISSION_DENIED")
 	root := serve(t, r.Engine, 0, nil)

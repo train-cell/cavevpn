@@ -221,7 +221,6 @@ func (k *Kernel) Machine() (nethelper.Machine, error)                 { return n
 func (k *Kernel) Changes(context.Context) (<-chan string, error)      { return k.events, nil }
 func (k *Kernel) Intact(context.Context, netstate.View) (bool, error) { return true, nil }
 func (k *Kernel) Missing(netstate.View) string                        { return "" }
-func (k *Kernel) Remove(context.Context) error                        { return k.do("remove", nil) }
 
 // Host is a gateway for tests.
 func Host() netstate.Host {

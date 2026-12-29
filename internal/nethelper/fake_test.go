@@ -201,7 +201,6 @@ func (m *machine) Missing(netstate.View) string {
 	defer m.mu.Unlock()
 	return m.gone
 }
-func (m *machine) Remove(context.Context) error { return m.step("remove") }
 
 func (m *machine) seen() []string {
 	m.mu.Lock()
@@ -317,6 +316,13 @@ func boot(t *testing.T, dir string, m *machine, c *clock) *rig {
 	}
 	t.Cleanup(e.Stop)
 	return &rig{Engine: e, m: m, c: c, dir: dir, t: t}
+}
+
+// quiet ends the background. From then on only the test works on the machine,
+// so everything happens when it asks for it.
+func (r *rig) quiet() {
+	r.Stop()
+	r.life = context.Background()
 }
 
 func fresh(t *testing.T) *rig {
