@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -45,6 +46,7 @@ type mac struct {
 	lookups   atomic.Int64 // how often it was looked up
 	anchored  bool         // PF knows our anchor since an earlier start of the service
 	ways      string       // what the name service has open past PF, and which signal ends it
+	others    int          // how many more looks find a connection of another program past PF
 	noList    bool         // macOS does not say who goes around PF
 	nameless  bool         // the name service does not come back
 	cardGone  atomic.Bool
@@ -53,7 +55,10 @@ type mac struct {
 const flows = `Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
  tcp4 192.168.64.8.49158  140.82.113.21.443       10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
 quic6 *.61377             *.*                     0       0        0/0            0/0              BE  en0   10   0   --lq------------_                                                  replicatord.472
+quic6 fe80::1%awdl0.61378 fe80::2%awdl0.61379     10      10       1/0            1/0              BE  awdl0 10   0   tc-q------------_  MULTIPLE     MULTIPLE                           sharingd.473
  udp4 10.77.201.2.54065   17.248.245.139.443      0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
+`
+const otherWay = ` tcp4 192.168.64.11.56032  54.69.185.163.443     11370   3039     16/10          12/0             BE  en0   26   0   tc-qwe----------_  ESTABLISHED  ESTABLISHED  10.250ms     5.250ms    parsecd.453
 `
 const oldWay = `quic4 192.168.64.8.61778  17.248.245.233.443      6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
 `
@@ -81,10 +86,15 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		if m.noList {
 			return "", errors.New("no such tool")
 		}
-		if m.ways != "" {
-			return flows + oldWay, nil
+		out := flows
+		if m.others > 0 {
+			m.others--
+			out += otherWay
 		}
-		return flows, nil
+		if m.ways != "" {
+			out += oldWay
+		}
+		return out, nil
 	case strings.HasPrefix(cmd, "killall "):
 		if m.ways == "refused" {
 			return "", errors.New("operation not permitted")
@@ -669,13 +679,16 @@ func TestOldWaysEndOnce(t *testing.T) {
 		block     string
 		dns, back string
 	}{
-		"nobody goes around":      {newMac(), nil, "pass ", "pass ", "pass "},
-		"it lets go of them":      {&mac{ways: "-HUP"}, []string{"-HUP"}, "pass ", "pass ", "pass "},
-		"it has to start again":   {&mac{ways: "-TERM"}, []string{"-HUP", "-TERM"}, "pass ", "pass ", "pass "},
-		"macOS does not allow it": {&mac{ways: "refused"}, []string{"-HUP"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
-		"it holds on to them":     {&mac{ways: "nothing"}, []string{"-HUP", "-TERM"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
-		"nobody can look":         {&mac{noList: true}, []string{"-TERM"}, "pass ", "pass ", "pass "},
-		"names do not come back":  {&mac{ways: "-TERM", nameless: true}, []string{"-HUP", "-TERM"}, "pass ", "fail DNS_UNAVAILABLE", "pass "},
+		"nobody goes around":          {newMac(), nil, "pass ", "pass ", "pass "},
+		"it lets go of them":          {&mac{ways: "-HUP"}, []string{"-HUP"}, "pass ", "pass ", "pass "},
+		"it has to start again":       {&mac{ways: "-TERM"}, []string{"-HUP", "-TERM"}, "pass ", "pass ", "pass "},
+		"macOS does not allow it":     {&mac{ways: "refused"}, []string{"-HUP"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"it holds on to them":         {&mac{ways: "nothing"}, []string{"-HUP", "-TERM"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"another program does soon":   {&mac{others: 2}, nil, "pass ", "pass ", "pass "},
+		"another program does not":    {&mac{others: 1 << 30}, nil, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"only the other one does not": {&mac{others: 1 << 30, ways: "-HUP"}, []string{"-HUP"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"nobody can look":             {&mac{noList: true}, []string{"-TERM"}, "pass ", "pass ", "pass "},
+		"names do not come back":      {&mac{ways: "-TERM", nameless: true}, []string{"-HUP", "-TERM"}, "pass ", "fail DNS_UNAVAILABLE", "pass "},
 	} {
 		m, base := c.m, newMac()
 		m.mainRules, m.routes, m.other, m.routeCh = base.mainRules, base.routes, base.other, base.routeCh
@@ -698,6 +711,23 @@ func TestOldWaysEndOnce(t *testing.T) {
 		if got := start(); !slices.Equal(got, c.signals) {
 			t.Errorf("%s: sent %v, not %v", name, got, c.signals)
 		}
+		// Whoever asks while nothing is connected hears the same.
+		said := map[string]string{}
+		for _, it := range a.Capabilities(context.Background()).Items {
+			if it.Supported && !it.Configured && it.ReasonCode != nil {
+				said[it.Name] = *it.ReasonCode
+			}
+		}
+		want := map[string]string{}
+		if strings.HasPrefix(c.block, "unknown") {
+			want["firewall-guard"] = "OLDER_CONNECTIONS_AROUND"
+		}
+		if strings.HasPrefix(c.dns, "fail") {
+			want["dns"] = "NAME_SERVICE_SILENT"
+		}
+		if !maps.Equal(said, want) {
+			t.Errorf("%s: before connecting it says %v", name, said)
+		}
 		v := connect(t, a, testPlan(), journal{})
 		if got := v.Block.Status + " " + v.Block.ReasonCode; got != c.block {
 			t.Errorf("%s: block is %s", name, got)
@@ -705,7 +735,7 @@ func TestOldWaysEndOnce(t *testing.T) {
 		if got := v.DNS.Status + " " + v.DNS.ReasonCode; got != c.dns {
 			t.Errorf("%s: names are %s", name, got)
 		}
-		m.ways, m.nameless = "", false // the person has started the computer again, or it came back by itself
+		m.ways, m.others, m.nameless = "", 0, false // the person has started the computer again, or it came back by itself
 		if v, err := a.Verify(context.Background(), testPlan()); err != nil || v.Block.Status != "pass" || v.DNS.Status+" "+v.DNS.ReasonCode != c.back {
 			t.Errorf("%s: it stays bad: %+v %+v %v", name, v.Block, v.DNS, err)
 		}

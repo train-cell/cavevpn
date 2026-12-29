@@ -52,6 +52,7 @@ const (
 	reasonNoAnswer       = "FAMILY_NOT_ANSWERED"
 	reasonFamilyBlocked  = "FAMILY_BLOCKED"
 	reasonOldWays        = "OLDER_CONNECTIONS_AROUND"
+	reasonNameless       = "NAME_SERVICE_SILENT"
 
 	// macOS starts its network without waiting for a service, so the time between
 	// the start of the computer and the start of the agent stays open.
@@ -131,7 +132,7 @@ type Adapter struct {
 	expiry   *time.Timer
 	card     int
 	wanted   bool
-	around   bool // connections of the name service still go around PF
+	around   bool // connections from before our anchor still go around PF
 	nameless bool // the name service has not answered since it was started again
 	checks   map[string]platform.Finding
 	instance string
@@ -200,10 +201,10 @@ func (a *Adapter) Capabilities(ctx context.Context) contracts.Capabilities {
 	}
 	return contracts.Capabilities{SchemaVersion: 1, Platform: "macos-" + arch(), Items: []contracts.CapabilitiesItemsItem{
 		a.capability("wireguard", tunnel, up, "tunnel"),
-		a.capability("firewall-guard", tunnel, guarded, "block"),
+		noting(a.capability("firewall-guard", tunnel, guarded, "block"), a.stillAround(ctx), reasonOldWays),
 		a.capability("hold-until-verified", hold, guarded, "block"),
 		a.capability("strict-killswitch", append(slices.Clone(tunnel), missingBoot), false, ""),
-		a.capability("dns", tunnel, up, "dns"),
+		noting(a.capability("dns", tunnel, up, "dns"), a.stillNameless(ctx), reasonNameless),
 		a.capability("local-filters", append(slices.Clone(tunnel), account...), a.dnsPresent(ctx), "dns"),
 		a.capability("ipv4-egress", tunnel, up, "egressV4"),
 		a.capability("ipv6-egress", tunnel, up, "egressV6"),
@@ -217,6 +218,15 @@ func arch() string {
 		return "x64"
 	}
 	return runtime.GOARCH
+}
+
+// noting adds what is wrong with a thing that is there, also while nothing is connected
+// and nobody checks it.
+func noting(it contracts.CapabilitiesItemsItem, wrong bool, reason string) contracts.CapabilitiesItemsItem {
+	if wrong && it.ReasonCode == nil {
+		it.ReasonCode, it.Verified = &reason, false
+	}
+	return it
 }
 
 func (a *Adapter) capability(name string, miss []string, configured bool, check string) contracts.CapabilitiesItemsItem {
