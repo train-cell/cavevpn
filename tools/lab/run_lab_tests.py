@@ -889,6 +889,32 @@ def exits_on_the_link(pc):
     return sorted(of.get(k, 0) for k in sh(pc.box, "wg show cavevpn0 peers").stdout.split())
 
 
+def tunnel_changed(pc, line):
+    """Another program puts an earlier exit on our link, or the key for it. The
+    handshake of that exit can be fresh, so only the keys tell."""
+    first, second = pc.plan(1), pc.plan(2)
+    pc.connect(first)
+    other = f"wg set cavevpn0 peer {first['PublicKey']} endpoint {first['Endpoint']} allowed-ips"
+    for name, change in {
+        "beside it": f"{other} 10.82.99.0/24",
+        "in its place": f"wg set cavevpn0 peer {second['PublicKey']} remove && {other} 0.0.0.0/0,::/0",
+        "the key": f"wg set cavevpn0 private-key /var/lib/cvlab/client{KEYS[1]}.key",
+        "the address": f"wg set cavevpn0 peer {second['PublicKey']} endpoint {first['Endpoint']}",
+        "what it may carry": f"wg set cavevpn0 peer {second['PublicKey']} allowed-ips 10.82.99.0/24",
+    }.items():
+        all_pass(pc.connect(second))
+        line.reset(E2)
+        sh(pc.box, change)
+        pc.traffic(1)
+        line.no_leak()  # the guard lets the tunnel go to the exit of the plan only
+        if name not in ("the address", "what it may carry"):
+            st = statuses(pc.drive("verify"))
+            check(st["Tunnel"] == ("fail", "TUNNEL_CHANGED"), f"{name}: {st}")
+        all_pass(pc.connect())
+        check(exits_on_the_link(pc) == [2] and pc.seen_as() == EXITS[2]["v4"], f"{name}: not repaired, the link has {exits_on_the_link(pc)}")
+    return "three changes of the keys noticed, all five repaired by the next attempt, 0 leaks"
+
+
 def network_manager_starts_again(pc, line):
     """NetworkManager ends after a change of the exit and starts again. What it
     keeps has to be the exit in use, or it brings the first one back."""
@@ -1558,7 +1584,7 @@ SCENARIOS = [leak_test_can_fail, connect_and_verify, same_plan_twice, exit_disap
              ipv6_only_network, exit_without_ipv6, change_network, foreign_firewall, lan_exception, local_filters_only, tunnel_lost_then_filters, packets_waiting_for_the_router,
              held_until_checked, held_on_a_running_tunnel, held_packets_queued_earlier, hold_survives_a_crash, held_local_resolver, hold_needs_the_account,
              exit_starts_a_connection, exit_reaches_through, containers, containers_wait, containers_come_and_go, containers_beside_real_networks,
-             switch_exit, network_manager_starts_again, distant_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
+             switch_exit, tunnel_changed, network_manager_starts_again, distant_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
              recover_without_a_journal, recover_after_a_restart, recover_beside_foreign_changes, observe_events, remove_everything]
 
 
