@@ -56,7 +56,7 @@ def tree(stage, options, arch):
     put(options.unbound, "usr/libexec/cavevpn/unbound", 0o755)
     env = {**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}
     for source, name in (("cmd/cavevpn-agent", "cavevpn-agent"), ("native/linux/cavevpn-guard", "cavevpn-guard")):
-        flags = f"-s -w -buildid= -X main.version={version()}"
+        flags = f"-s -w -buildid= -X main.version={options.version}"
         run("go", "build", "-trimpath", "-buildvcs=false", f"-ldflags={flags}", "-o", stage / "usr/libexec/cavevpn" / name, f"./{source}", cwd=ROOT, env=env)
         (stage / "usr/libexec/cavevpn" / name).chmod(0o755)
     # The same program under its second name shows and undoes the changes.
@@ -98,7 +98,7 @@ def deb(stage, options, arch):
     shutil.copytree(stage, control.parent, symlinks=True)
     control.mkdir()
     (control / "control").write_text(
-        f"Package: {NAME}\nVersion: {version()}\nArchitecture: {arch}\nSection: net\nPriority: optional\n"
+        f"Package: {NAME}\nVersion: {options.version}\nArchitecture: {arch}\nSection: net\nPriority: optional\n"
         f"Maintainer: Cave VPN contributors <noreply@cavevpn.invalid>\nInstalled-Size: {size}\nHomepage: {HOME}\n"
         f"Depends: {libraries}, systemd (>= 249), nftables (>= 1.0.2), ca-certificates\nConflicts: cavevpn-gateway\n"
         f"Description: {SUMMARY}\n{description}\n"
@@ -118,7 +118,7 @@ def deb(stage, options, arch):
         (control / name).chmod(0o755)
     for path in (control.parent, control, *control.iterdir()):
         os.utime(path, (options.epoch, options.epoch))
-    out = options.out / f"{NAME}_{version()}_{arch}.deb"
+    out = options.out / f"{NAME}_{options.version}_{arch}.deb"
     run("dpkg-deb", "--root-owner-group", "-Zxz", "--build", control.parent, out, stdout=subprocess.DEVNULL)
     return out
 
@@ -141,7 +141,7 @@ def rpm(stage, options, arch):
 %global _buildhost cavevpn
 %global _binary_payload w19.zstdio
 Name: {NAME}
-Version: {version()}
+Version: {options.version}
 Release: 1
 Summary: {SUMMARY}
 License: Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND ISC AND MIT AND MPL-2.0 AND OFL-1.1 AND Unicode-3.0 AND Unlicense AND Zlib
@@ -195,6 +195,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--unbound", type=Path, required=True)
+    parser.add_argument("--version", default=version(), help="for tests of an upgrade (default: the one in Cargo.toml)")
     parser.add_argument("--deb", action="store_true")
     parser.add_argument("--rpm", action="store_true")
     options = parser.parse_args()
