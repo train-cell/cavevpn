@@ -180,7 +180,8 @@ export function createAgent(bridge: Bridge): Agent {
         noteOperation(event.data);
         break;
       case "exits.changed":
-        void load("exits");
+        // Joining and leaving a gateway changes the exits, so this event speaks for both.
+        void load("exits", ...(["gateway"] as const).filter((name) => wanted.has(name)));
         break;
       case "profiles.changed":
         void load("profiles", "exits");

@@ -1,0 +1,100 @@
+import type { Lang } from "@cavevpn/ui";
+import type { Refusal } from "../api/client";
+import type { Pair } from "./text";
+
+/** What went wrong, and what the person can do about it. */
+type Entry = readonly [title: Pair, next: Pair | null];
+
+/** The server's exact reasons. A test compares this list with its source. */
+export const DETAILS: Record<string, Entry> = {
+  "sign-in": [["Η συνεδρία έληξε.", "The session has ended."], ["Συνδέσου ξανά.", "Sign in again."]],
+  password: [["Ο κωδικός δεν είναι σωστός.", "The password is not right."], null],
+  "password-again": [["Χρειάζεται ξανά ο κωδικός.", "The password is needed again."], null],
+  "password-short": [["Ο κωδικός θέλει τουλάχιστον 12 χαρακτήρες.", "The password needs at least 12 characters."], null],
+  "password-simple": [["Ο κωδικός μαντεύεται εύκολα.", "The password is easy to guess."], ["Βάλε περισσότερους διαφορετικούς χαρακτήρες.", "Use more different characters."]],
+  "too-many-attempts": [["Έγιναν πολλές προσπάθειες.", "There were too many attempts."], ["Περίμενε λίγο και δοκίμασε ξανά.", "Wait a little and try again."]],
+  "too-many-requests": [["Η πύλη δέχεται πολλά αιτήματα.", "The gateway is receiving too many requests."], ["Δοκίμασε σε λίγο.", "Try again in a moment."]],
+  "too-many-streams": [["Είναι ανοιχτά πολλά παράθυρα διαχείρισης.", "Too many admin windows are open."], ["Κλείσε κάποιο.", "Close one of them."]],
+  code: [["Ο κωδικός μίας χρήσης δεν ισχύει.", "The one-time code is not valid."], ["Ζήτησε νέο στην κονσόλα της πύλης.", "Ask for a new one on the gateway's console."]],
+  "code-differs": [["Ο κωδικός δεν ανήκει σε αυτό το κλειδί.", "The code does not belong to this key."], ["Σύγκρινε ξανά με την οθόνη της συσκευής.", "Compare again with the screen of the device."]],
+  "device-key": [["Αυτό δεν είναι σωστό δημόσιο κλειδί.", "This is not a correct public key."], ["Αντίγραψε ολόκληρο το κλειδί από τη συσκευή.", "Copy the whole key from the device."]],
+  "key-revoked": [["Αυτό το κλειδί έχει ανακληθεί και δεν επιστρέφει.", "This key was revoked and cannot come back."], ["Φτιάξε νέο κλειδί στη συσκευή.", "Make a new key on the device."]],
+  "key-used": [["Αυτό το κλειδί ανήκει ήδη σε άλλη συσκευή.", "This key already belongs to another device."], ["Κάθε συσκευή χρειάζεται δικό της.", "Every device needs its own."]],
+  "device-not-active": [["Η συσκευή δεν είναι ενεργή.", "The device is not active."], null],
+  "no-free-address": [["Δεν υπάρχουν άλλες ελεύθερες διευθύνσεις.", "There are no free addresses left."], ["Αφαίρεσε συσκευές που δεν χρησιμοποιείς.", "Remove devices you do not use."]],
+  name: [["Το όνομα δεν γίνεται δεκτό.", "This name is not accepted."], ["Έως 64 χαρακτήρες, χωρίς κενά στην αρχή ή στο τέλος.", "Up to 64 characters, without spaces at the start or the end."]],
+  reason: [["Γράψε μια σύντομη αιτιολογία.", "Give a short reason."], null],
+  minutes: [["Η διάρκεια δεν γίνεται δεκτή.", "This duration is not accepted."], null],
+  destination: [["Η διεύθυνση δεν είναι στο τοπικό δίκτυο.", "The address is not in the local network."], ["Γράψε μία διεύθυνση του σπιτιού, για παράδειγμα 192.168.1.20.", "Give one address of your home, for example 192.168.1.20."]],
+  service: [["Η υπηρεσία δεν γίνεται δεκτή.", "This service is not accepted."], ["Οι θύρες πάνε από 1 έως 65535.", "Ports go from 1 to 65535."]],
+  domain: [["Αυτό το όνομα δεν γίνεται δεκτό ή υπάρχει ήδη.", "This name is not accepted, or it is there already."], ["Γράψε ένα όνομα όπως example.com.", "Give a name such as example.com."]],
+  category: [["Η κατηγορία δεν υπάρχει.", "This category does not exist."], null],
+  "malware-has-no-exceptions": [["Για κακόβουλα ονόματα δεν υπάρχουν εξαιρέσεις.", "There are no exceptions for malicious names."], null],
+  url: [["Η διεύθυνση της υπηρεσίας δεν γίνεται δεκτή.", "This service address is not accepted."], ["Χρειάζεται https και όνομα.", "It needs https and a name."]],
+  exit: [["Η έξοδος δεν βρέθηκε.", "The exit was not found."], null],
+  "exit-in-use": [["Η έξοδος χρησιμοποιείται.", "The exit is in use."], null],
+  "exit-not-reached": [["Η έξοδος δεν απάντησε, οπότε τίποτα δεν άλλαξε.", "The exit did not answer, so nothing changed."], ["Έλεγξε ότι ο server της λειτουργεί.", "Check that its server is running."]],
+  "too-many-exits": [["Υπάρχουν ήδη πολλές έξοδοι.", "There are too many exits already."], null],
+  "resolver-not-proven": [["Ο πάροχος ονομάτων δεν απάντησε, οπότε τίποτα δεν άλλαξε.", "The name service did not answer, so nothing changed."], ["Διάλεξε άλλον ή δοκίμασε σε λίγο.", "Choose another one or try again later."]],
+  resolver: [["Ο πάροχος ονομάτων δεν βρέθηκε.", "The name service was not found."], null],
+  "filter-needs-list": [["Για αυτό το φίλτρο λείπει η λίστα.", "The list for this filter is missing."], ["Φέρε τη στην πύλη με: sudo cavectl filters import", "Bring it to the gateway with: sudo cavectl filters import"]],
+  "list-shrank": [["Η νέα λίστα είναι πολύ μικρότερη από την παλιά.", "The new list is much smaller than the old one."], null],
+  "too-many-profiles": [["Υπάρχουν ήδη όσες διαδρομές χωρούν.", "There are already as many paths as fit."], ["Διέγραψε μία που δεν χρησιμοποιείς.", "Delete one you do not use."]],
+  "profile-in-use": [["Κάποια ομάδα χρησιμοποιεί αυτή τη διαδρομή.", "A group uses this path."], ["Δώσε της πρώτα άλλη.", "Give the group another one first."]],
+  "profile-not-in-use": [["Καμία ομάδα δεν χρησιμοποιεί αυτή τη διαδρομή.", "No group uses this path."], ["Ελέγχεται μόλις τη χρησιμοποιήσει κάποια.", "It is checked as soon as one does."]],
+  "group-has-devices": [["Η ομάδα έχει συσκευές.", "The group has devices."], ["Μετακίνησέ τες πρώτα.", "Move them first."]],
+  "last-group": [["Πρέπει να μείνει τουλάχιστον μία ομάδα.", "At least one group has to stay."], null],
+  "local-access-needs-home-profile": [["Οι κανόνες τοπικής πρόσβασης ισχύουν μόνο σε διαδρομή μέσω σπιτιού.", "Local access works only on a path through the house."], ["Αφαίρεσε πρώτα τους κανόνες της ομάδας.", "Remove the rules of the group first."]],
+  "too-many-devices": [["Η πύλη έχει ήδη όσες συσκευές χωρά.", "The gateway already has as many devices as it can."], null],
+  "change-waiting": [["Μια άλλη αλλαγή περιμένει επιβεβαίωση.", "Another change is waiting for its confirmation."], ["Κράτησέ τη ή αναίρεσέ τη πρώτα.", "Keep it or undo it first."]],
+  "change-over": [["Η αλλαγή έχει ήδη τελειώσει.", "The change is over already."], null],
+  "change-settled": [["Η αλλαγή έχει ήδη τελειώσει.", "The change is over already."], null],
+  "change-used": [["Αυτή η αλλαγή έχει ήδη εφαρμοστεί.", "This change was applied already."], null],
+  "change-lost": [["Η πύλη δεν βρίσκει πια αυτή την αλλαγή.", "The gateway no longer finds this change."], ["Δες την τρέχουσα κατάσταση και ξεκίνα πάλι.", "Look at the present state and start again."]],
+  "rolled-back": [["Η αλλαγή δεν πέτυχε και η πύλη γύρισε πίσω.", "The change failed and the gateway went back."], null],
+  "preview-expired": [["Η προεπισκόπηση έληξε.", "The preview has expired."], ["Δες την ξανά.", "Look at it again."]],
+  "same-connection": [["Η επιβεβαίωση χρειάζεται νέα σύνδεση.", "The confirmation needs a new connection."], ["Δοκίμασε ξανά. Αν επιμένει, άνοιξε τη σελίδα σε νέο παράθυρο.", "Try again. If it stays, open the page in a new window."]],
+  "needs-confirmation": [["Αυτή η αλλαγή χρειάζεται επιβεβαίωση.", "This change needs a confirmation."], null],
+  "history-off": [["Το ιστορικό είναι κλειστό.", "History is off."], ["Άνοιξέ το στις ρυθμίσεις.", "Turn it on in the settings."]],
+  "setup-done": [["Η πύλη έχει ήδη ρυθμιστεί.", "The gateway is set up already."], ["Συνδέσου με τον κωδικό σου.", "Sign in with your password."]],
+  "setup-needed": [["Η πύλη δεν έχει ρυθμιστεί ακόμη.", "The gateway is not set up yet."], null],
+  backup: [["Αυτό δεν είναι αντίγραφο που διαβάζει η πύλη.", "The gateway cannot read this backup."], null],
+  "machine-not-ready": [["Κάτι λείπει από το σύστημα της πύλης.", "Something is missing on the gateway's system."], ["Εκτέλεσε στην πύλη: sudo cavectl doctor", "Run on the gateway: sudo cavectl doctor"]],
+  helper: [["Το κομμάτι της πύλης που ελέγχει το δίκτυο δεν απαντά.", "The part of the gateway that controls the network does not answer."], ["Οι κανόνες που ίσχυαν μένουν. Εκτέλεσε στην πύλη: sudo cavectl doctor", "The rules that were in force stay. Run on the gateway: sudo cavectl doctor"]],
+  device: [["Η συσκευή δεν βρέθηκε.", "The device was not found."], null],
+  enrollment: [["Η πρόσκληση δεν βρέθηκε.", "The invitation was not found."], null],
+  group: [["Η ομάδα δεν βρέθηκε.", "The group was not found."], null],
+  profile: [["Η διαδρομή δεν βρέθηκε.", "The path was not found."], null],
+  change: [["Η αλλαγή δεν βρέθηκε.", "The change was not found."], null],
+  rule: [["Ο κανόνας δεν βρέθηκε.", "The rule was not found."], null],
+  exception: [["Η εξαίρεση δεν βρέθηκε.", "The exception was not found."], null],
+};
+
+export const CODES: Record<string, Entry> = {
+  PANEL_UNREACHABLE: [["Η πύλη δεν απαντά.", "The gateway does not answer."], ["Έλεγξε ότι είναι ανοιχτή και ότι η σύνδεση SSH μένει ανοιχτή.", "Check that it is on and that the SSH connection is still open."]],
+  STALE_REVISION: [["Κάποιος άλλαξε τη ρύθμιση στο μεταξύ.", "Somebody changed the settings in the meantime."], ["Δες την αλλαγή ξανά με τα σημερινά δεδομένα.", "Look at the change again with the present data."]],
+  AGENT_UNREACHABLE: DETAILS["helper"]!,
+  TIMEOUT: [["Η πύλη άργησε να απαντήσει.", "The gateway took too long to answer."], ["Δες την τρέχουσα κατάσταση πριν δοκιμάσεις ξανά.", "Look at the present state before you try again."]],
+  STORAGE_FULL: [["Ο δίσκος της πύλης γέμισε και τίποτα δεν αποθηκεύτηκε.", "The gateway's disk is full and nothing was saved."], ["Ελευθέρωσε χώρο και δοκίμασε ξανά.", "Free some space and try again."]],
+  BUSY: DETAILS["too-many-requests"]!,
+  NO_SAFE_EXIT: DETAILS["exit-not-reached"]!,
+  DNS_UNAVAILABLE: DETAILS["resolver-not-proven"]!,
+  EXIT_MISMATCH: [["Οι ιστότοποι βλέπουν άλλη διεύθυνση από αυτή που δηλώθηκε.", "Websites see another address than the declared one."], null],
+  VERIFIER_UNREACHABLE: [["Η υπηρεσία ελέγχου δεν απάντησε.", "The service that checks the address did not answer."], null],
+  NOT_FOUND: [["Δεν βρέθηκε.", "Not found."], null],
+  PERMISSION_DENIED: [["Η πύλη δεν το επιτρέπει.", "The gateway does not allow this."], null],
+  INVALID_REQUEST: [["Η πύλη δεν δέχεται αυτά τα στοιχεία.", "The gateway does not accept these details."], null],
+  CONFLICT: [["Αυτό δεν γίνεται τώρα.", "This cannot be done now."], null],
+  PROFILE_UNSUPPORTED: [["Η πύλη δεν υποστηρίζει αυτή τη διαδρομή.", "The gateway does not support this path."], null],
+  SCHEMA_UNSUPPORTED: [["Τα κομμάτια της πύλης έχουν διαφορετική έκδοση.", "The parts of the gateway have different versions."], ["Εγκατέστησε ξανά το πακέτο της.", "Install its package again."]],
+  NOT_IMPLEMENTED: [["Τα κομμάτια της πύλης έχουν διαφορετική έκδοση.", "The parts of the gateway have different versions."], ["Εγκατέστησε ξανά το πακέτο της.", "Install its package again."]],
+  UPDATE_REJECTED: [["Η πύλη δεν δέχτηκε τη νέα λίστα και κράτησε την παλιά.", "The gateway did not accept the new list and kept the old one."], null],
+  RESTORE_CONFLICT: DETAILS["machine-not-ready"]!,
+  INTERNAL: [["Κάτι πήγε στραβά στην πύλη.", "Something went wrong on the gateway."], ["Εκτέλεσε στην πύλη: sudo cavectl doctor", "Run on the gateway: sudo cavectl doctor"]],
+};
+
+export function explain(error: Refusal, lang: Lang): { title: string; next: string } {
+  const [title, next] = DETAILS[error.detail] ?? CODES[error.code] ?? CODES["INTERNAL"]!;
+  const i = lang === "el" ? 0 : 1;
+  return { title: title[i], next: next?.[i] ?? "" };
+}

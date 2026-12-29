@@ -11,6 +11,8 @@ export interface Answer {
 
 /** The word that the demo gateway takes as its password. It opens nothing real. */
 const WORD = "demo";
+/** This computer, as the gateway knows it. */
+export const OWN_DEVICE = "dev-laptop";
 const FRESH_MS = 5 * 60_000;
 
 const device = (d: Pick<Api.Device, "id" | "name" | "groupId" | "status" | "code"> & Partial<Api.Device>): Api.Device => ({
@@ -41,7 +43,7 @@ export class DemoGateway {
   ) {
     const online = { connected: true, lastHandshake: at(-20), receivedBytes: 48_120_331, sentBytes: 9_004_120 };
     this.devices = [
-      device({ id: "dev-laptop", name: "Φορητός", groupId: "family", status: "active", code: ownCode, expiresAt: at(26e5), ...online }),
+      device({ id: OWN_DEVICE, name: "Φορητός", groupId: "family", status: "active", code: ownCode, expiresAt: at(26e5), ...online }),
       device({ id: "dev-phone", name: "Κινητό", groupId: "family", status: "invited", code: "", createdAt: at(-60), expiresAt: at(240) }),
       device({ id: "dev-tv", name: "Τηλεόραση", groupId: "guests", status: "pending", code: "11C0-90AA-5B1E-7F02-88D3-C4A9", createdAt: at(-200), expiresAt: at(180) }),
       device({ id: "dev-tablet", name: "Παλιό tablet", groupId: "guests", status: "revoked", code: "77E1-02CD-93BA-41F0-6D5E-8B27", createdAt: at(-9e6), endedAt: at(-86_400), connected: null }),

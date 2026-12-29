@@ -64,6 +64,9 @@ type Options struct {
 	Tunnel4    netip.Prefix
 	ResolverID string
 	Resolver   *netstate.Upstream // an own encrypted resolver
+	// Last is the setup that was removed while its keys and records stayed.
+	// The devices still know its addresses.
+	Last *netstate.Host
 }
 
 // Plan is what will happen.
@@ -122,6 +125,17 @@ func Make(f Facts, o Options, before *netstate.Host) (Plan, error) {
 		}
 		h.Dedicated = !o.Shared && h.Dedicated
 	}
+	if before != nil || o.Last != nil && o.Last.Role != o.Role {
+		o.Last = nil
+	}
+	if o.Last != nil {
+		if h.Name == "" {
+			h.Name = o.Last.Name
+		}
+		if h.ListenPort == 0 {
+			h.ListenPort = o.Last.ListenPort
+		}
+	}
 	if h.Name == "" {
 		h.Name = "Cave VPN"
 	}
@@ -134,7 +148,7 @@ func Make(f Facts, o Options, before *netstate.Host) (Plan, error) {
 	if err := p.ports(f, o, &h, before); err != nil {
 		return p, err
 	}
-	if err := tunnel(f, o, &h, before); err != nil {
+	if err := p.tunnel(f, o, &h, before); err != nil {
 		return p, err
 	}
 	switch {
@@ -336,9 +350,9 @@ func (p *Plan) ports(f Facts, o Options, h *netstate.Host, before *netstate.Host
 	return nil
 }
 
-func tunnel(f Facts, o Options, h *netstate.Host, before *netstate.Host) error {
-	taken := func(p netip.Prefix) *netip.Prefix {
-		if before != nil && (p == before.Tunnel4 || p == before.Tunnel6) {
+func (p *Plan) tunnel(f Facts, o Options, h *netstate.Host, before *netstate.Host) error {
+	taken := func(x netip.Prefix) *netip.Prefix {
+		if before != nil && (x == before.Tunnel4 || x == before.Tunnel6) {
 			return nil // it is ours
 		}
 		check := slices.Clone(f.Routes)
@@ -348,11 +362,18 @@ func tunnel(f Facts, o Options, h *netstate.Host, before *netstate.Host) error {
 			}
 		}
 		for _, r := range check {
-			if r.Overlaps(p) {
+			if r.Overlaps(x) {
 				return &r
 			}
 		}
 		return nil
+	}
+	if last := o.Last; last != nil && !o.Tunnel4.IsValid() {
+		if taken(last.Tunnel4) == nil && taken(last.Tunnel6) == nil {
+			h.Tunnel4, h.Tunnel6 = last.Tunnel4, last.Tunnel6
+			return nil
+		}
+		p.note("devices-join-again")
 	}
 	switch {
 	case o.Tunnel4.IsValid():

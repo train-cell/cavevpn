@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AgentError } from "@cavevpn/contracts";
 import { DEMO_START } from "../../src/demo/clock";
 import { DemoGateway } from "../../src/demo/gateway";
-import { approve, askGateway, giveAgain, LISTS, newKey, readAudit, readDevices, readGroups, readProfiles, refusal, revoke, sameCode, signIn, signOut, withdraw } from "../../src/state/gatewayAdmin";
+import { approve, askGateway, giveAgain, LISTS, newKey, readAudit, readDevices, readGroups, readProfiles, refusal, revoke, sameCode, sessionIsOver, signIn, signOut, withdraw } from "../../src/state/gatewayAdmin";
 import { TARGET, generate, readSchema, type Schema } from "../../tools/gateway-types";
 import { freezeTime, HandBridge } from "./helpers";
 
@@ -133,7 +133,11 @@ describe("asking the gateway", () => {
     const first = await askGateway(agent, "s", revoke("dev-laptop"), WISH);
     expect(first["status"]).toBe("revoked");
     expect(await askGateway(agent, "s", revoke("dev-laptop"), WISH)).toEqual(first);
-    expect(keys).toEqual([undefined, WISH, undefined, WISH, WISH]);
+    // Everything that is not a read has a key, or the service refuses to pass it on.
+    expect(keys.every((key) => /^[A-Za-z0-9_-]{8,64}$/.test(key ?? ""))).toBe(true);
+    expect(keys.map((key) => key === WISH)).toEqual([false, true, false, true, true]);
+    await askGateway(agent, "s", { method: "GET", path: LISTS.devices });
+    expect(keys.at(-1)).toBeUndefined();
     expect(await word(askGateway(agent, "s", withdraw("dev-tv"), WISH))).toBe("idempotency-key");
   });
 
@@ -142,6 +146,17 @@ describe("asking the gateway", () => {
     const phone = readDevices({ devices: [await askGateway(agent, "s", approve("dev-phone", KEY, CODE), newKey())] })[0]!;
     expect([phone.status, phone.code, Date.parse(phone.expiresAt!) - DEMO_START]).toEqual(["pending", CODE, 300_000]);
     expect(await word(askGateway(agent, "s", approve("dev-phone", KEY, CODE), newKey()))).toBe("enrollment-over");
+  });
+});
+
+describe("the end of a session", () => {
+  it("is noticed whether the gateway or the service ended it", () => {
+    expect(sessionIsOver({ safeParams: { reason: "ADMIN_SESSION_OVER" } })).toBe(true);
+    expect(sessionIsOver({ safeParams: { gateway: true, detail: "sign-in" } })).toBe(true);
+    // The same word from anybody else is not the gateway's.
+    expect(sessionIsOver({ safeParams: { detail: "sign-in" } })).toBe(false);
+    expect(sessionIsOver({ safeParams: { gateway: true, detail: "password-again" } })).toBe(false);
+    expect(sessionIsOver(null)).toBe(false);
   });
 });
 

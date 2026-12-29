@@ -157,7 +157,17 @@ func (s *Service) state(ctx context.Context) (state, error) {
 		if st.policy, err = t.ActivePolicy(); err != nil {
 			return err
 		}
-		st.devices, err = t.Devices()
+		if st.devices, err = t.Devices(); err != nil {
+			return err
+		}
+		if st.profileNames, err = t.ProfileNames(); err != nil {
+			return err
+		}
+		groups, err := t.Groups()
+		st.groupNames = map[string]string{}
+		for _, g := range groups {
+			st.groupNames[g.ID] = g.Name
+		}
 		return err
 	})
 	return st, translate(err)
@@ -174,7 +184,7 @@ func (s *Service) keep(ctx context.Context, by By, st state, kind string, next n
 	sum := sha256.Sum256(raw)
 	p := Preview{
 		ChangeID: gatewaystore.NewID("ch"), Kind: kind, DraftHash: hex.EncodeToString(sum[:]), BaseRevision: st.policy.Revision,
-		Lines: compare(st.policy, next), Warnings: []string{}, ExpiresAt: st.now.Add(PreviewLife),
+		Lines: append(people(st, next, n), compare(st.policy, next)...), Warnings: []string{}, ExpiresAt: st.now.Add(PreviewLife),
 	}
 	if a, b := upstreamOf(s.Host, st.policy), upstreamOf(s.Host, next); a != b {
 		p.Lines = append(p.Lines, Line{"resolver", text(a), text(b), riskNone})
@@ -192,7 +202,7 @@ func (s *Service) keep(ctx context.Context, by By, st state, kind string, next n
 		}
 	}
 	p.NeedsConfirmation = nethelper.NeedsConfirmation(st.policy, next, peers)
-	p.Warnings = append(warnings(st.policy, next, p), notes...)
+	p.Warnings = append(warnings(st, next, p), notes...)
 	preview, err := json.Marshal(p)
 	if err != nil {
 		return p, err
@@ -233,21 +243,17 @@ func touched(from, to netstate.Policy, p netstate.Peer) bool {
 }
 
 // warnings name consequences that the lines alone do not make clear.
-func warnings(from, to netstate.Policy, p Preview) []string {
+func warnings(st state, to netstate.Policy, p Preview) []string {
+	from := st.policy
 	out := []string{}
 	add := func(w string) {
 		if !slices.Contains(out, w) {
 			out = append(out, w)
 		}
 	}
-	for _, g := range to.Groups {
-		b := to.ProfileByID(g.ProfileID)
-		var a *netstate.Profile
-		if old := from.GroupByID(g.ID); old != nil {
-			a = from.ProfileByID(old.ProfileID)
-		}
-		if a != nil && a.SamePath(*b) {
-			continue
+	path := func(a, b *netstate.Profile) {
+		if b == nil || a != nil && a.SamePath(*b) {
+			return
 		}
 		if a != nil {
 			add("open-connections-end")
@@ -260,6 +266,20 @@ func warnings(from, to netstate.Policy, p Preview) []string {
 		}
 		if b.Mode == netstate.ModeDNSOnly {
 			add("no-internet-for-group")
+		}
+	}
+	profile := func(p netstate.Policy, group string) *netstate.Profile {
+		if g := p.GroupByID(group); g != nil {
+			return p.ProfileByID(g.ProfileID)
+		}
+		return nil
+	}
+	for _, g := range to.Groups {
+		path(profile(from, g.ID), profile(to, g.ID))
+	}
+	for _, d := range st.devices {
+		if live(d) && groupOf(from, d) != groupOf(to, d) {
+			path(profile(from, groupOf(from, d)), profile(to, groupOf(to, d)))
 		}
 	}
 	if len(to.Rules) > len(from.Rules) {

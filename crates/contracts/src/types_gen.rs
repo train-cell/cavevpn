@@ -1181,6 +1181,8 @@ pub struct ServiceStatus {
     pub secret_store: ServiceStatusSecretStore,
     #[serde(rename = "storage")]
     pub storage: ServiceStatusStorage,
+    #[serde(rename = "resolverProgram")]
+    pub resolver_program: Option<ServiceStatusResolverProgram>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1209,6 +1211,22 @@ pub enum ServiceStatusResolver {
     PortInUse,
     #[serde(rename = "missing")]
     Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServiceStatusResolverProgram {
+    #[serde(rename = "origin")]
+    pub origin: ServiceStatusResolverProgramOrigin,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ServiceStatusResolverProgramOrigin {
+    #[serde(rename = "bundled")]
+    Bundled,
+    #[serde(rename = "system")]
+    System,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
