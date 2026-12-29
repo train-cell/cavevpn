@@ -919,11 +919,15 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 	for range 2 {
 		rs := e.jn().Resources()
 		if len(rs) == 0 {
-			if len(e.leftovers(ctx)) == 0 {
+			left, err := e.leftovers(ctx)
+			if err == nil && len(left) == 0 {
 				return nil
 			}
-			if f := e.undo(ctx, e.co.op, nil, override); f != nil || len(e.leftovers(ctx)) == 0 {
+			if f := e.undo(ctx, e.co.op, nil, override); f != nil {
 				return f
+			}
+			if left, _ = e.leftovers(ctx); len(left) == 0 {
+				return nil
 			}
 			return &failure{reason: ReasonConflict} // the guard of somebody else
 		}

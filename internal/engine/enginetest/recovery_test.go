@@ -3,6 +3,7 @@ package enginetest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -270,6 +271,43 @@ func TestDisconnectWithAGuardSomebodyChanged(t *testing.T) {
 						t.Errorf("applications reach %q, and this is left: %+v", w.os.now(), w.os.c)
 					}
 					a.wantOp(a.connect("p1"), "ok", "")
+				})
+			})
+		}
+	}
+}
+
+// The system does not say what is there. Nobody is told that all is off while
+// something of ours may still stop traffic, and it is taken away all the same.
+func TestDisconnectWhenNobodyCanLook(t *testing.T) {
+	for name, before := range map[string]func(w *world){
+		"no record": func(w *world) {
+			w.stop()
+			if err := os.Remove(w.file(engine.JournalFile)); err != nil {
+				t.Fatal(err)
+			}
+			w.start()
+		},
+		"the guard was changed": func(w *world) { w.os.set(func(o *fakeOS) { o.c.Edited["guard"] = true }) },
+	} {
+		for _, mode := range []string{"manual", "strict"} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": mode})
+					a.connect("p1")
+					before(w)
+					a = w.app(ann)
+					time.Sleep(time.Second)
+					w.refuse(errors.New("no buffer space"), "Inspect")
+					if op := a.op(a.ask("connection.disconnect", set{})); op.Result != "error" || name == "the guard was changed" && val(op.ReasonCode) != "RESTORE_CONFLICT" {
+						t.Errorf("disconnecting ended with %s %s", op.Result, val(op.ReasonCode))
+					}
+					if s := a.snap(); s.State != "ERROR" || w.os.has("guard") || w.os.now() != "open" {
+						t.Errorf("it says %s, applications reach %q, and this is left: %+v", say(s), w.os.now(), w.os.c)
+					}
+					w.refuse(nil)
+					a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+					a.until("OFF")
 				})
 			})
 		}
