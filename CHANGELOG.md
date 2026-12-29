@@ -34,6 +34,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
 - Rules per network, exceptions for devices next to you that end by themselves, and changes that are taken back when you do not confirm them within 60 seconds.
+- An explanation of the current state and a comparison of the exits that a profile accepts, written by fixed rules. If you run a language model on this computer yourself, it can add its own words beside them. This is off at first, the model gets no names or addresses, and its answer changes nothing.
 - Every reason and every missing requirement has a text in both languages that says what is wrong and what helps.
 - Disposable container lab for WireGuard, nftables and Unbound tests.
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.

@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/advice"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/dns"
@@ -70,12 +71,14 @@ type Options struct {
 	// Download gets a filter list. Address asks the service the person chose
 	// for the public address. Lookup finds an exit given by name. Probe asks a
 	// name server inside the tunnel something it has to look up. Handshake
-	// times one WireGuard handshake without a tunnel.
+	// times one WireGuard handshake without a tunnel. Complete asks a model on
+	// this computer, if the person set one.
 	Download  func(ctx context.Context, s filters.Source, etag string, now time.Time) (*filters.List, error)
 	Address   func(ctx context.Context, url string, v4 bool) (netip.Addr, error)
 	Lookup    func(ctx context.Context, host string) ([]netip.Addr, error)
 	Probe     func(ctx context.Context, server netip.Addr) error
 	Handshake func(ctx context.Context, s exits.Spec, at netip.AddrPort) (time.Duration, error)
+	Complete  func(ctx context.Context, url, model string, question []advice.Message) (string, error)
 }
 
 // Engine is the running agent without its socket.
@@ -107,6 +110,8 @@ type Engine struct {
 	erasing atomic.Bool // eraseCopies is about to begin
 	calls   calls
 	drafts  drafts
+	asking  atomic.Bool // one question for the local model at a time
+	model   consent     // ends that question when the setting changes
 
 	abilities abilities
 
