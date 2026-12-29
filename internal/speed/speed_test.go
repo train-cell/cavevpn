@@ -386,8 +386,11 @@ func TestServersThatFail(t *testing.T) {
 		"it hangs up":           {when: every, do: hangUp, err: ErrServer},
 		"it says nothing":       {when: every, do: func(http.ResponseWriter, *http.Request) { time.Sleep(time.Hour) }, err: ErrServer},
 		"it sends us away":      {when: every, do: func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "https://192.0.2.1/", 302) }, err: ErrServer},
-		"no download":           {when: get, do: status(404), why: ErrServer, up: true},
-		"an empty download":     {when: get, do: status(200), why: ErrServer, up: true},
+		"a header without an end": {when: every, do: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X", strings.Repeat("x", 1<<20))
+		}, err: ErrServer},
+		"no download":       {when: get, do: status(404), why: ErrServer, up: true},
+		"an empty download": {when: get, do: status(200), why: ErrServer, up: true},
 		"the download stands still": {when: get, do: func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(make([]byte, 1000))
 			w.(http.Flusher).Flush()

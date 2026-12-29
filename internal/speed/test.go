@@ -86,6 +86,7 @@ func (t *test) client(lines *lines) *http.Client {
 	tr := &http.Transport{ // without a proxy, like the traffic of other programs
 		Protocols: &only, MaxConnsPerHost: 1, DisableCompression: true,
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: t.Roots}, TLSHandshakeTimeout: pingLimit,
+		MaxResponseHeaderBytes: 64 << 10, // a server has no reason to send more, and the default is 10 MiB
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := dial(ctx, network, addr)
 			if err != nil {
