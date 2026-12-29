@@ -714,7 +714,8 @@ def interrupted_changes(w: World) -> None:
     pv = p.preview({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
     p.ask("POST", f"/v1/changes/{pv['changeId']}/apply")
     gw.run("systemctl kill -s KILL cavevpn-net-helper")
-    until(lambda: p.ask("GET", "/v1/changes/current")["change"]["stage"] == "rolled-back", "a crash ends the change", 40)
+    # Until the helper is back the honest answer is that it cannot be reached.
+    until(lambda: (p.raw("GET", "/v1/changes/current")["body"].get("change") or {}).get("stage") == "rolled-back", "a crash ends the change", 40)
     until(lambda: w.c1.sees() == EXIT4, "the confirmed path is back after a crash", 40)
     note("a crash of the helper ends the change and brings the confirmed version back")
 
