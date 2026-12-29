@@ -81,8 +81,12 @@ const (
 	ReasonExitGone    = "EXIT_REMOVED"
 	ReasonConflict    = "RESTORE_CONFLICT"
 	ReasonJournal     = "RECOVERY_RECORD_DAMAGED"
+	ReasonNoRecord    = "RECOVERY_RECORD_MISSING"
 	ReasonDatabase    = "DATABASE_DAMAGED"
 	ReasonInterrupted = "INTERRUPTED"
+	ReasonOffline     = "NO_NETWORK"
+	ReasonBypass      = "BYPASS_ROUTE"
+	ReasonPermission  = "PERMISSION_PENDING"
 )
 
 var checkReason = map[string]string{CheckTunnel: ReasonTunnel, CheckRoute: ReasonRoute, CheckBlock: ReasonBlock, CheckDNS: ReasonDNS, CheckV4: ReasonEgress, CheckV6: ReasonEgress}
@@ -106,7 +110,8 @@ const (
 // proof is one check with an end date.
 type proof struct {
 	status string
-	reason string
+	reason string // instead of the usual reason of the check, when it says more
+	detail string // what exactly was found, shown next to the check
 	wall   time.Time
 	at     time.Duration // running time, which also counts standby
 	ttl    time.Duration
@@ -127,7 +132,6 @@ type facts struct {
 	phase    phase
 	reason   string // why, for phases that need one
 	mode     string // of the active connection
-	strict   bool
 	required []string
 	proofs   map[string]proof
 
@@ -139,10 +143,10 @@ type facts struct {
 // derive names the state. It never looks at anything but its arguments, so the
 // same facts always look the same to a person.
 func derive(f facts, now time.Duration) (state, reason string) {
-	guarded := f.proofs[CheckBlock].now(now) == pass
-	// Blocking is only claimed when it was proven a moment ago.
+	// Blocking is only claimed when it was proven a moment ago. Local filters
+	// stop stray name lookups and nothing else, so they never claim it.
 	stopped := func(reason string) (string, string) {
-		if f.strict && guarded {
+		if f.mode != ModeFilters && f.proofs[CheckBlock].now(now) == pass {
 			return StateBlocked, reason
 		}
 		return StateError, reason
@@ -163,18 +167,25 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	case phaseFailed:
 		return StateError, f.reason
 	case phaseIdle:
-		return StateOff, ""
+		return StateOff, f.reason // why the last request did not work, if so
 	}
 
+	// The coordinator turns a wrong address into phaseBlocked once traffic is
+	// really held. Until then, and in manual mode, traffic still flows.
 	if f.exitIP == ipMismatch {
-		return stopped(ReasonMismatch)
+		return StateError, ReasonMismatch
 	}
 	waiting := false
 	for _, c := range checkOrder {
 		if !slices.Contains(f.required, c) {
 			continue
 		}
-		switch p := f.proofs[c]; p.now(now) {
+		p := f.proofs[c]
+		status := p.now(now)
+		if status == unsupported && (c == CheckV4 || c == CheckV6) {
+			status = pass // checked: this family is closed
+		}
+		switch status {
 		case pass:
 		case failed:
 			if p.reason != "" {
@@ -188,15 +199,27 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	if waiting {
 		return StateChecking, f.reason
 	}
+	// A check the profile does not depend on still has to be named when it
+	// found something.
+	optional := ""
+	for _, c := range checkOrder {
+		p := f.proofs[c]
+		if !slices.Contains(f.required, c) && (p.now(now) == failed || p.now(now) == unknown && p.fresh(now) && p.reason != "") {
+			optional = orElse(p.reason, checkReason[c])
+			break
+		}
+	}
 	confirmed := f.exitIP == ipVerified
 	if f.exitIPNeeded && !confirmed && !f.exitIPSkipped {
-		return stopped(ReasonVerifier)
+		return StateError, ReasonVerifier // same as above
 	}
 	switch {
 	case f.exitIPSkipped && !confirmed:
 		return StateDegraded, ReasonUnconfirmed
 	case f.exitIP == ipUnreachable || f.exitIP == ipStale:
 		return StateDegraded, ReasonVerifier
+	case optional != "":
+		return StateDegraded, optional
 	}
 	switch f.mode {
 	case ModeFilters:

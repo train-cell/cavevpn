@@ -21,7 +21,7 @@ func TestDeriveState(t *testing.T) {
 		m[c] = p
 		return m
 	}
-	strict := facts{phase: phaseActive, mode: ModeDirect, strict: true, required: all, proofs: good, exitIP: ipNotConfigured}
+	strict := facts{phase: phaseActive, mode: ModeDirect, required: all, proofs: good, exitIP: ipNotConfigured}
 	edit := func(f func(*facts)) facts { x := strict; f(&x); return x }
 
 	for _, tc := range []struct {
@@ -35,6 +35,7 @@ func TestDeriveState(t *testing.T) {
 		{"tunnel up, nothing proven", facts{phase: phaseChecking}, StateChecking, ""},
 		{"disconnecting", facts{phase: phaseDisconnecting}, StateDisconnecting, ""},
 		{"paused", facts{phase: phasePaused}, StatePaused, ""},
+		{"off again after a failure", facts{phase: phaseIdle, reason: "NO_HANDSHAKE"}, StateOff, "NO_HANDSHAKE"},
 
 		{"everything proven", strict, StateExit, ""},
 		{"through the home gateway", edit(func(f *facts) { f.mode = ModeHome }), StateHome, ""},
@@ -47,35 +48,47 @@ func TestDeriveState(t *testing.T) {
 		{"after a network change", edit(func(f *facts) { f.proofs = map[string]proof{}; f.reason = ReasonNetwork }), StateChecking, ReasonNetwork},
 
 		{"lost tunnel, blocked", edit(func(f *facts) { f.proofs = with(CheckTunnel, at(failed, 0)) }), StateBlocked, ReasonTunnel},
-		{"lost tunnel, manual", edit(func(f *facts) { f.strict = false; f.proofs = with(CheckTunnel, at(failed, 0)) }), StateError, ReasonTunnel},
 		{"block not proven", edit(func(f *facts) { f.proofs = with(CheckBlock, at(failed, 0)) }), StateError, ReasonBlock},
 		{"own reason of a check", edit(func(f *facts) {
 			f.proofs = with(CheckDNS, proof{status: failed, reason: "X", at: now, ttl: time.Minute})
 		}), StateBlocked, "X"},
 		{"names do not resolve", edit(func(f *facts) { f.proofs = with(CheckDNS, at(failed, 0)) }), StateBlocked, ReasonDNS},
 		{"a check the profile does not need", edit(func(f *facts) {
-			f.strict, f.required = false, []string{CheckTunnel, CheckRoute}
+			f.required = []string{CheckTunnel, CheckRoute}
 			f.proofs = with(CheckBlock, at(unsupported, 0))
 		}), StateExit, ""},
+		{"an optional check failed", edit(func(f *facts) {
+			f.required = []string{CheckTunnel, CheckRoute}
+			f.proofs = with(CheckBlock, at(failed, 0))
+		}), StateDegraded, ReasonBlock},
+		{"this network tries to pull traffic out", edit(func(f *facts) {
+			f.required = []string{CheckTunnel}
+			f.proofs = with(CheckRoute, proof{status: unknown, reason: ReasonBypass, at: now, ttl: time.Minute})
+		}), StateDegraded, ReasonBypass},
 		{"failure wins over a running check", edit(func(f *facts) {
 			f.proofs = with(CheckTunnel, at(pending, 0))
 			f.proofs[CheckDNS] = at(failed, 0)
 		}), StateBlocked, ReasonDNS},
 
-		{"blocked and proven", facts{phase: phaseBlocked, strict: true, reason: ReasonTunnel, proofs: good}, StateBlocked, ReasonTunnel},
-		{"blocked, proof too old", facts{phase: phaseBlocked, strict: true, reason: ReasonTunnel, proofs: map[string]proof{CheckBlock: at(pass, time.Hour)}}, StateError, ReasonTunnel},
-		{"never claims a block in manual mode", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: good}, StateError, ReasonTunnel},
+		{"family the exit does not carry", edit(func(f *facts) { f.proofs = with(CheckV6, at(unsupported, 0)) }), StateExit, ""},
+		{"nobody could check the block", edit(func(f *facts) { f.proofs = with(CheckBlock, at(unsupported, 0)) }), StateChecking, ""},
+		{"filters stopped working", facts{phase: phaseActive, mode: ModeFilters, required: []string{CheckDNS}, proofs: map[string]proof{CheckDNS: at(failed, 0), CheckBlock: at(pass, 0)}}, StateError, ReasonDNS},
+
+		{"blocked and proven", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: good}, StateBlocked, ReasonTunnel},
+		{"blocked, proof too old", facts{phase: phaseBlocked, reason: ReasonTunnel, proofs: map[string]proof{CheckBlock: at(pass, time.Hour)}}, StateError, ReasonTunnel},
+		{"blocked, but nobody can tell without a network", facts{phase: phaseBlocked, reason: ReasonOffline, proofs: map[string]proof{CheckBlock: at(unknown, 0)}}, StateError, ReasonOffline},
 		{"refused", facts{phase: phaseFailed, reason: "PERMISSION_DENIED"}, StateError, "PERMISSION_DENIED"},
 
 		{"address confirmed", edit(func(f *facts) { f.exitIP = ipVerified }), StateExit, ""},
 		{"address seen, never confirmed", edit(func(f *facts) { f.exitIP = ipObserved }), StateExit, ""},
 		{"service down never cuts traffic", edit(func(f *facts) { f.exitIP = ipUnreachable }), StateDegraded, ReasonVerifier},
 		{"address proof expired", edit(func(f *facts) { f.exitIP = ipStale }), StateDegraded, ReasonVerifier},
-		{"service down, profile asks for it", edit(func(f *facts) { f.exitIP = ipUnreachable; f.exitIPNeeded = true }), StateBlocked, ReasonVerifier},
+		{"service down, profile asks for it, held", facts{phase: phaseBlocked, reason: ReasonVerifier, proofs: good, exitIP: ipUnreachable, exitIPNeeded: true}, StateBlocked, ReasonVerifier},
+		{"service down, profile asks for it, not held yet", edit(func(f *facts) { f.exitIP = ipUnreachable; f.exitIPNeeded = true }), StateError, ReasonVerifier},
 		{"went on without it", edit(func(f *facts) { f.exitIP = ipUnreachable; f.exitIPNeeded = true; f.exitIPSkipped = true }), StateDegraded, ReasonUnconfirmed},
-		{"wrong address", edit(func(f *facts) { f.exitIP = ipMismatch }), StateBlocked, ReasonMismatch},
-		{"wrong address is never skipped", edit(func(f *facts) { f.exitIP = ipMismatch; f.exitIPNeeded = true; f.exitIPSkipped = true }), StateBlocked, ReasonMismatch},
-		{"wrong address, manual", edit(func(f *facts) { f.exitIP = ipMismatch; f.strict = false }), StateError, ReasonMismatch},
+		{"wrong address, held", facts{phase: phaseBlocked, reason: ReasonMismatch, proofs: good, exitIP: ipMismatch}, StateBlocked, ReasonMismatch},
+		{"wrong address, traffic flows", edit(func(f *facts) { f.exitIP = ipMismatch }), StateError, ReasonMismatch},
+		{"wrong address is never skipped", edit(func(f *facts) { f.exitIP = ipMismatch; f.exitIPNeeded = true; f.exitIPSkipped = true }), StateError, ReasonMismatch},
 	} {
 		if s, r := derive(tc.f, now); s != tc.state || r != tc.reason {
 			t.Errorf("%s: %s %q, want %s %q", tc.name, s, r, tc.state, tc.reason)
