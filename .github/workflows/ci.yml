@@ -52,7 +52,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Rust workspace tests & release build (without demo-sim)
+      - name: Rust workspace tests & release build
         run: |
           cargo test --workspace
           cargo build --release --workspace

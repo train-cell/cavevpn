@@ -11,23 +11,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "cavevpn-core"
-version = "0.1.0"
-dependencies = [
- "cavevpn-contracts",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cavevpn-desktop-shell"
 version = "0.1.0"
-dependencies = [
- "cavevpn-contracts",
- "cavevpn-core",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "itoa"
