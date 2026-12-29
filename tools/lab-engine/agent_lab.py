@@ -1219,6 +1219,10 @@ def away_from_a_wrong_exit_by_name(line):
             traffic(2)
             line.no_leak()
             check(seen_as() == "203.0.113.2", f"it says {says()}, seen as {seen_as()}")
+            # A wrong answer is never forgotten by itself. The next scenarios want to use this exit again.
+            sh("cveng-inet", "echo '' > /tmp/address")
+            ask("run", "connection.connect", {"profileId": "both", "exitId": x})
+            until("the right address of the first exit", lambda: says() == "EXIT_ACTIVE" and status() == "verified", 70)
         finally:
             ask("preferences.patch", {"exitIpVerifierUrl": None})
             disconnect()
