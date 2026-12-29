@@ -52,6 +52,8 @@ type coordinator struct {
 	pauseWall time.Time
 
 	nextCheck   time.Duration
+	nextProof   time.Duration // when to look at a guard again that was not seen working
+	proofs      int           // and how often that was done
 	nextFlow    time.Duration
 	silence     bool          // the next check is because nothing comes back
 	lateSince   time.Duration // since when no name is answered, 0 when they are
@@ -297,6 +299,7 @@ func (e *Engine) attempt(base context.Context, op string, t target) (failed *fai
 	}
 
 	e.stage(op, "COMMITTING")
+	e.countFrom(ctx)
 	if l.hold {
 		// From here on applications may use the tunnel. A newer request ends ctx,
 		// and then this call is not made any more. The call may also work although
@@ -654,6 +657,7 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 			c.back = c.cur
 		}
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked, 0, 0, false
+		c.nextProof, c.proofs = 0, 0
 		c.asked, c.owed, c.names, c.rule, c.made = asked, false, names{}, "", false
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
 		if !asked && t.strict() {
