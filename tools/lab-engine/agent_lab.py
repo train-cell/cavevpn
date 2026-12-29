@@ -1331,6 +1331,30 @@ def an_exit_that_never_answers(line):
     return f"given up after {took:.0f} s with BLOCKED NO_HANDSHAKE, never called lost, 0 leaks, and connected {back:.0f} s after the exit was there again"
 
 
+def a_tunnel_is_taken_away(line):
+    """Everything is closed because the exit is off. Then other programs delete the tunnel, or forget its DNS. When the exit is there again, it connects."""
+    said = []
+    for what, take in ("the tunnel deleted", "ip link del cavevpn0"), ("the rules and routes flushed", "ip rule flush; ip rule add pref 32766 lookup main; ip rule add pref 32767 lookup default"), ("systemd-resolved started again", "systemctl restart systemd-resolved"):
+        sh(EXITS[1], "ip link set wg0 down")
+        try:
+            ask("connection.connect", {"profileId": "strict"})
+            until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
+            line.reset(1)
+            until("the end of the attempts", lambda: ask("core.snapshot")["operation"]["result"] != "pending", 210)
+            sh(PC, take)
+            traffic(1)
+            check(ask("core.snapshot")["state"] == "BLOCKED", "it does not stay closed")
+        finally:
+            sh(EXITS[1], "ip link set wg0 up; ip -6 addr add fd81:0:201::1/64 dev wg0 nodad 2>/dev/null; true")
+        began = time.monotonic()
+        until("the connection", lambda: ask("core.snapshot")["state"] == "EXIT_ACTIVE", 130)  # two regular looks
+        said.append(f"{what}: connected after {time.monotonic() - began:.0f} s")
+        check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+        line.no_leak()
+        disconnect()
+    return ", ".join(said) + ", 0 leaks"
+
+
 def an_exit_dies_behind_filters(line):
     """Names are answered through the exit. When it dies, the silent tunnel is the reason, and DNS is only what follows from it."""
     connect("both")
@@ -1657,7 +1681,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
