@@ -22,6 +22,9 @@ const (
 	Files    = "Import files"
 	Lists    = "Filter lists"
 	Names    = "Why a name opens or not"
+	Gateway  = "Home gateway"
+	Updates  = "Updates"
+	Numbers  = "Numbers that are missing"
 	Notes    = "Notes and warnings"
 )
 

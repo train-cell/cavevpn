@@ -80,7 +80,7 @@ class Stage:
         self.count = 0
         self.desktop = None
         if LINUX:
-            flags = [] if tray else ["--no-tray"]
+            flags = ["--follow"] if tray else ["--no-tray"]
             self.desktop = Program(sys.executable, str(HERE / "desktop_services.py"), *flags)
             assert self.desktop.wait(lambda l: l.get("ready")), "the desktop stand-in started"
         self.agent = None
@@ -162,6 +162,10 @@ class Stage:
         self.desktop.order("tray")
         found = self.desktop.wait(lambda l: l if "tray" in l or "error" in l else None, 5, since)
         return found if found and "tray" in found else {"tray": ["", ""], "icon": None}
+
+    def tray_history(self, since=0.0):
+        """Everything the tray showed after a moment, without exception."""
+        return [(l["at"], l["followed"]) for l in self.desktop.lines if "followed" in l and l["at"] > since]
 
     def window(self):
         """The visible window with the app's title, on Linux."""

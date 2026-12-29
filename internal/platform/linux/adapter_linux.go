@@ -913,14 +913,13 @@ func (a *Adapter) inspect(ctx context.Context, r platform.Resource) (string, err
 		}
 		return gone, nil
 	case resSysctl:
-		// Without a record, only the saved old value shows that we changed it.
-		if r.Written == "" && !fileExists(filepath.Join(a.o.StateDir, sysctlFile)) {
-			return gone, nil
-		}
-		if readTrim(srcValidMark) == "1" {
+		// The earlier value is saved before the setting changes. While it is
+		// there, something is left to tidy up. Undoing only touches a setting
+		// that still has our value, so nobody else's change can be lost.
+		if fileExists(filepath.Join(a.o.StateDir, sysctlFile)) || r.Written != "" && readTrim(srcValidMark) == "1" {
 			return owned, nil
 		}
-		return changed, nil
+		return gone, nil
 	case resLink, resDNS, resDNSOwn:
 		name := tunnelLink
 		if r.ID == resDNSOwn {

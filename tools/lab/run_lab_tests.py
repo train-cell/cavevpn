@@ -318,7 +318,7 @@ def agent_killed(pc, line):
 
 
 def crash_at_every_step(pc, line):
-    """Power fails after each journal entry, then again during the cleanup."""
+    """The agent dies after each journal entry, then again during the cleanup."""
     pc.put(pc.plan())
     steps = pc.connect()["Steps"]
     pc.remove()
@@ -862,7 +862,7 @@ def remove_everything(pc, line):
 
 
 def forget_journal(pc):
-    sh(pc.box, "rm -f /var/lib/cvlab/journal.json")
+    sh(pc.box, "rm -f /var/lib/cvlab/journal")
 
 
 def leftovers(pc):
@@ -886,9 +886,7 @@ def recover_without_a_journal(pc, line):
     until("the open connection", lambda: pc.seen_as(4) not in (None, EXITS[1]["v4"]), 10)
     # A journal that lost only one entry is no reason to forget the rest.
     pc.connect(pc.plan())
-    sh(pc.box, "python3 - 2>/dev/null <<'P' || sed -i 's/\"nft-table-inet-cavevpn\"/\"unknown-thing\"/g' /var/lib/cvlab/journal.json\n"
-               "import json; f='/var/lib/cvlab/journal.json'; j=json.load(open(f)); j['Resources'].pop('nft-table-inet-cavevpn'); "
-               "j['Order'].remove('nft-table-inet-cavevpn'); json.dump(j, open(f,'w'))\nP")
+    sh(pc.box, "sed -i /nft-table-inet-cavevpn/d /var/lib/cvlab/journal")
     ids = [r["Resource"]["ID"] for r in pc.drive("inspect")["States"]]
     check("nft-table-inet-cavevpn" in ids, f"the guard is not reported: {ids}")
     pc.drive("remove")

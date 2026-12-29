@@ -25,5 +25,5 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 
 ### Removed
-- `cavevpn-linux-agent` and the old adapters, which only printed commands.
+- `cavevpn-linux-agent` and the old adapters, which ran `wg`, `ip`, `nft`, `pfctl` and a Windows helper as separate programs.
 - The Windows helper that reported a guard without adding a single filter.

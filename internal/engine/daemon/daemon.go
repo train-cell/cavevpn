@@ -26,7 +26,10 @@ type Config struct {
 	// Modules are the other parts of the agent. Some of them read from the
 	// engine, so they are made after it.
 	Modules func(*engine.Engine) []agentapi.Module
-	Ready   func() // the agent answers now
+	// Locked runs when no other agent can be there any more, to clean up after
+	// one that was killed.
+	Locked func()
+	Ready  func() // the agent answers now
 }
 
 // A recovery may be at work. It takes seconds, and the service manager would
@@ -36,7 +39,7 @@ const lockWait = 20 * time.Second
 // Run is the whole life of the agent. When ctx ends it stops and leaves the
 // system as it is, so a restart never opens a guard for a moment.
 func Run(ctx context.Context, c Config) error {
-	if err := prepare(c.Engine.Dir); err != nil {
+	if err := Prepare(c.Engine.Dir); err != nil {
 		return err
 	}
 	lock, err := rescue.Lock(filepath.Join(c.Engine.Dir, rescue.LockFile), lockWait)
@@ -44,6 +47,9 @@ func Run(ctx context.Context, c Config) error {
 		return err
 	}
 	defer lock.Close()
+	if c.Locked != nil {
+		c.Locked()
+	}
 	if c.Engine.Boot == "" {
 		if c.Engine.Boot, err = bootID(); err != nil {
 			return err
@@ -123,7 +129,7 @@ func Allow(dir, id string) error {
 	if !userID.MatchString(id) {
 		return ErrUser
 	}
-	if err := prepare(dir); err != nil {
+	if err := Prepare(dir); err != nil {
 		return err
 	}
 	have, err := Users(dir)

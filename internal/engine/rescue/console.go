@@ -104,7 +104,7 @@ func (c *Console) look(ctx context.Context) *scene {
 		s.agent = "silent"
 		s.client.Close()
 		s.client = nil
-		if err.Error() == "PERMISSION_DENIED" {
+		if err.Error() == "PERMISSION_DENIED" && !c.Admin {
 			s.agent, s.unlooked = "running", fs.ErrPermission
 			return s
 		}
