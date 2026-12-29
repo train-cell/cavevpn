@@ -214,6 +214,56 @@ func TestLogStaysSmall(t *testing.T) {
 	}
 }
 
+// Windows moves no file that somebody has open. The way around that is the same
+// code everywhere, so it is tried everywhere.
+func TestLogStaysSmallWhereOpenFilesDoNotMove(t *testing.T) {
+	defer func(was bool) { closeFirst = was }(closeFirst)
+	closeFirst = true
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{})
+	keep := res("nft-keep", "none", "v")
+	must(t, j.Recorder("op").Intend(keep), j.Recorder("op").Observed(keep), j.SetWrong("exit", "note"))
+	fill := func() (tidied bool) {
+		t.Helper()
+		for size := j.size; j.size <= compactAt && !tidied; size = j.size {
+			must(t, j.End("some note"))
+			tidied = j.size < size
+		}
+		return tidied
+	}
+	for range 2 {
+		if !fill() {
+			t.Fatalf("it grows to %d bytes", j.size)
+		}
+		must(t, j.SetDesired(Desired{Mode: "DIRECT", ProfileID: "p"}))
+		again := open(t, path, Options{})
+		if len(again.Owned()) != 1 || !wrong(again, "exit") || again.Desired().ProfileID != "p" {
+			t.Fatalf("read back %+v, wanted %+v", again.Owned(), again.Desired())
+		}
+		must(t, again.Close())
+	}
+
+	// The new file cannot take the place: the old one goes on.
+	must(t, os.Mkdir(path+".new", 0o700))
+	if fill() {
+		t.Fatal("it tidied up without a second file")
+	}
+	must(t, os.Remove(path+".new"), j.SetDesired(Desired{Mode: "OFF"}))
+	if again := open(t, path, Options{}); len(again.Owned()) != 1 || again.Desired().Mode != "OFF" {
+		t.Fatalf("read back %+v", again.Owned())
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "new")
+	must(t, err)
+	size := j.size
+	if err := j.exchange(f, path+"-not-there", 1); err == nil || j.size != size {
+		t.Fatalf("a failed exchange says %v, and the size is %d instead of %d", err, j.size, size)
+	}
+	must(t, j.SetDesired(Desired{Mode: "SPLIT"}))
+	if again := open(t, path, Options{}); len(again.Owned()) != 1 || again.Desired().Mode != "SPLIT" {
+		t.Fatalf("read back %+v after a failed exchange", again.Owned())
+	}
+}
+
 func BenchmarkTwelveResources(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		j := open(b, filepath.Join(b.TempDir(), "j.log"), Options{})

@@ -175,6 +175,8 @@ test("below 1000 pixels the list opens in a drawer and Escape closes it", async 
 
 test("a country without an exit leads to the two ways of adding one", async ({ cave }) => {
   await cave.open({ lang: "en" });
+  // With the page of the help already here, its topic and the title compete for the focus.
+  await cave.page.waitForFunction(() => performance.getEntriesByType("resource").some((r) => r.name.includes("/Recovery-")));
   await cave.page.getByLabel("Search", { exact: true }).fill("Portugal");
   await cave.page.locator('.places [data-row]').filter({ hasText: "Portugal" }).first().click();
   const card = cave.page.locator(".card-place");

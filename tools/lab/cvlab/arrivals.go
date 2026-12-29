@@ -11,7 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +21,9 @@ import (
 )
 
 // ownNames are the only questions the agent and its resolver ask during a test.
-// Every other packet that arrives through the tunnel belongs to an application.
-var ownNames = []string{"cavevpn-check.invalid", "child1.ok.test", "agent1.ok.test"}
+// They count up while nobody answers. Every other packet that arrives through the
+// tunnel belongs to an application.
+var ownNames = regexp.MustCompile(`^(cavevpn-check\.invalid|(child|agent)[0-9]+\.ok\.test)$`)
 
 // wakeUp is where the adapter sends one empty packet to start the handshake.
 var wakeUp = netip.MustParseAddr("192.0.2.1")
@@ -136,7 +137,7 @@ func describe(b []byte) (text string, own bool) {
 	}
 	if port == 53 && next == unix.IPPROTO_UDP && len(body) > 8 {
 		name := question(body[8:])
-		return "question for " + name, slices.Contains(ownNames, name)
+		return "question for " + name, ownNames.MatchString(name)
 	}
 	return fmt.Sprintf("%s > %s:%d proto %d", src, dst, port, next), false
 }

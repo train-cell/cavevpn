@@ -702,16 +702,26 @@ def enough(app, more=1.5):
     return json.loads(out) if out else None
 
 
+def first_answer(driver, ask):
+    """Asks for new names until one is answered or the hold is over. How long the
+    tunnel takes to stand depends on how busy the computer is."""
+    for n in range(1, 100):
+        said = ask(n)
+        if said.stdout.strip() or driver.poll() is not None:
+            return said
+        time.sleep(0.1)
+
+
 def held_until_checked(pc, line):
     """Applications try all the time and get nothing out until the second call."""
     pc.remove()
     pc.put(pc.plan())
     app = keep_trying(as_user(pc, PERSON, CV), stdout=subprocess.PIPE)
     p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
-    time.sleep(1.5)
-    line.reset(E1)
     server = f"{EXITS[1]['net']}.1"
-    child = subprocess.run(as_user(pc, RESOLVER, CV, "lookup", "-server", server, "child1.ok.test"), capture_output=True, text=True)
+    until("the hold", lambda: sh(pc.box, "nft list chain inet cavevpn leaving", ok=False).returncode == 0)
+    line.reset(E1)
+    child = first_answer(p, lambda n: subprocess.run(as_user(pc, RESOLVER, CV, "lookup", "-server", server, f"child{n}.ok.test"), capture_output=True, text=True))
     other = subprocess.run(as_user(pc, PERSON, CV, "lookup", "-server", server, "someapp.ok.test"), capture_output=True, text=True)
     web = subprocess.run(as_user(pc, PERSON, "curl", "-s", "-m", "1", f"http://{WEB4}/"), capture_output=True, text=True)
     res = json.loads(p.communicate(timeout=30)[0])
@@ -808,8 +818,7 @@ def held_local_resolver(pc, line):
         time.sleep(0.5)
         pc.put(pc.plan(DNS=["127.0.0.1"]))
         p = subprocess.Popen(["docker", "exec", pc.box, CV, "driver", "held", "-for", "3"], stdout=subprocess.PIPE, text=True)
-        time.sleep(1.5)
-        agent = sh(pc.box, f"{CV} lookup -server 127.0.0.1 agent1.ok.test", ok=False)
+        agent = first_answer(p, lambda n: sh(pc.box, f"{CV} lookup -server 127.0.0.1 agent{n}.ok.test", ok=False))
         direct = subprocess.run(as_user(pc, PERSON, CV, "lookup", "-server", "127.0.0.1", "direct.ok.test"), capture_output=True, text=True)
         system = subprocess.run(as_user(pc, PERSON, CV, "lookup", "waiting.ok.test"), capture_output=True, text=True)
         res = json.loads(p.communicate(timeout=30)[0])

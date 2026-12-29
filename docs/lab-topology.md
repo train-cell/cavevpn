@@ -81,7 +81,7 @@ On OrbStack, the networks of the lab show as routes on the host while the lab is
 
 ## Other labs
 
-This lab tests the adapter. Four others use the same idea and have their own commands:
+This lab tests the adapter. Five others use the same idea and have their own commands:
 
 | Lab | What it tests |
 |---|---|
@@ -89,11 +89,14 @@ This lab tests the adapter. Four others use the same idea and have their own com
 | `tools/lab-gateway/run.py` | The gateway and the exit server |
 | `scripts/desktop/linux/lab/lab.py` | The Linux packages of the desktop app: install, update, remove |
 | `tools/real-systems/macos.py` | The macOS package on a real macOS, see below |
+| `tools/real-systems/windows.py` | The Windows package on a real Windows, see below |
 
 ## Real systems
 
-A container cannot be a Mac. `.github/workflows/real-systems.yml` therefore uses hosted machines of GitHub, which are thrown away after each run. There the package is installed with the installer of macOS, and the service of launchd connects, loses its exit, is killed, and is removed. Routes, DNS, PF and network cards are compared before and after. The scripts refuse to run on any other computer, because they change its network.
+A container cannot be a Mac, and not a Windows computer with its own firewall. `.github/workflows/real-systems.yml` therefore uses hosted machines of GitHub, which are thrown away after each run. On macOS the package is installed with the installer of the system, and the service of launchd connects, loses its exit, is killed, and is removed. Routes, DNS, PF and network cards are compared before and after. The scripts refuse to run on any other computer, because they change its network.
 
 The exit is a small program with an IP stack of its own (`tools/real-systems/exit`). It sits behind a pair of virtual network cards, so for macOS it is a foreign computer at the other end of a cable. `tcpdump` counts leaks on both ways out, below the firewall. One phase removes the guard on purpose, and the counter has to see leaks then.
 
 What this does not show: Wi-Fi, a lid that closes, a login window for a captive network, the app window on the screen, other VPN programs on the same Mac, and an exit that is really far away.
+
+On Windows the package has no `wireguard.dll`, so the service cannot connect. The test checks that it says so and changes nothing. The guard needs no driver: the code of the product puts it into the filtering platform of Windows, and `pktmon` counts on the network card what still gets out, for an ordinary program, for the system and for connections from before. Then the process is ended by force, the network stays closed, and `cavevpn recover` has to open it. The tunnel itself, its routes and the sleep of a computer stay unproven on Windows until the driver is there. A run that is started by hand can fetch the driver with a pinned hash. That is off by default.

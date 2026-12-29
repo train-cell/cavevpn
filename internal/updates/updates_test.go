@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -113,7 +114,11 @@ func newLab(t testing.TB) *lab {
 		state: "OFF", consent: true, result: make(chan *agentapi.Error, 4)}
 	must(t, os.MkdirAll(filepath.Join(l.root, "versions", "1.0.0"), 0o755))
 	must(t, os.WriteFile(filepath.Join(l.root, "versions", "1.0.0", "program"), []byte("1.0.0"), 0o755))
-	must(t, point(filepath.Join(l.root, "current"), filepath.Join("versions", "1.0.0")))
+	err = point(filepath.Join(l.root, "current"), filepath.Join("versions", "1.0.0"))
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skip("this account may not make links, the service may: ", err)
+	}
+	must(t, err)
 	return l
 }
 
