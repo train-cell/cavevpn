@@ -605,7 +605,7 @@ func TestNextExitStartsWithoutOldFindings(t *testing.T) {
 		}
 		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
 		a.ask("connection.connect", set{"profileId": "p1", "exitId": x})
-		a.until("CONNECTING TUNNEL_LOST")
+		a.until("CONNECTING NO_HANDSHAKE")
 		if got := failures(); len(got) == 0 {
 			t.Error("nothing is known about the first exit, so this proves nothing")
 		}

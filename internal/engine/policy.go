@@ -252,7 +252,7 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	defer e.mu.Unlock()
 	var old contracts.Profile
 	if o := e.m.profiles[n.ProfileID]; o != nil {
-		if !mine(o.Owner, c.who) {
+		if !mine(o.Owner, c.who) { // the one of the administrator was refused above
 			return refuse("NOT_FOUND")
 		}
 		if o.Revision != n.Revision {
@@ -354,6 +354,8 @@ func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRe
 		return refuseWith("PROFILE_UNSUPPORTED", map[string]any{"field": "rule.action", "missing": []string{"block-rule"}})
 	case !ok:
 		return refuseWith("INVALID_REQUEST", map[string]any{"field": "rule.destination", "rule": "NOT_LOCAL"})
+	case e.lanClosed():
+		return tooLow("lanAccess")
 	case r.Network == "":
 		return because("CONFLICT", "NETWORK_NOT_KNOWN")
 	case in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > maxException):
@@ -493,7 +495,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		return nil, err
 	}
 	op := e.newOp("policy-apply")
-	ch.op, ch.audit = &op, "policy-applied"
+	ch.op, ch.audit, ch.erases = &op, "policy-applied", pv.RemoveRule != ""
 	state := policyActive
 	if touch {
 		state = policyPending
@@ -648,6 +650,8 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-c
 			}
 			e.publish(nil, "policy.settled", contracts.PolicySettledEvent{ChangeID: rev.ID, Outcome: policyReverted})
 		})
+		e.tidyPolicy()
+		e.erased()
 	})
 	return done
 }
@@ -662,8 +666,67 @@ func (e *Engine) lastPolicy() (rev storage.PolicyRevision, d stored, ok bool) {
 	e.mu.Lock()
 	rev = e.m.policy
 	e.mu.Unlock()
-	ok = len(rev.Doc) > 0 && json.Unmarshal(rev.Doc, &d) == nil
+	ok = len(rev.Doc) > 0 && json.Unmarshal(rev.Doc, &d) == nil && d.Kind != ""
 	return rev, d, ok
+}
+
+// tidyPolicy removes the content of old changes, and that of the last one when
+// it can never be taken back or names something that is deleted. A name must not
+// live on there after a person deleted what it belongs to. The caller holds
+// writeMu.
+func (e *Engine) tidyPolicy() {
+	rev, d, ok := e.lastPolicy()
+	keep := rev.ID
+	if ok && rev.State != policyPending && (rev.State == policyReverted || e.outdated(d)) {
+		keep = ""
+	}
+	if e.store(func(tx *storage.Tx) error { tx.KeepPolicy(keep); return nil }) != nil || keep != "" {
+		return
+	}
+	e.mu.Lock()
+	if e.m.policy.ID == rev.ID {
+		e.m.policy.Doc = nil
+	}
+	e.mu.Unlock()
+}
+
+// outdated reports whether a change, or its way back, names a profile, an exit
+// or a rule that is not there any more.
+func (e *Engine) outdated(d stored) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if d.Exit != "" && e.m.exits[d.Exit] == nil {
+		return true
+	}
+	for _, ed := range []edit{d.Change, d.Reverse} {
+		if p := ed.Profile; p != nil {
+			if e.m.profiles[p.ProfileID] == nil || p.PreferredExitID != nil && e.m.exits[*p.PreferredExitID] == nil ||
+				slices.ContainsFunc(p.AllowedExitIDs, func(id string) bool { return e.m.exits[id] == nil }) {
+				return true
+			}
+		}
+		if l := ed.AddRule; l != nil {
+			if _, there := e.m.leases[l.ID]; !there {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// awaited reports whether a change that waits for its confirmation names a
+// profile or an exit. Without them it could not be taken back.
+func (e *Engine) awaited(id string) bool {
+	rev, d, ok := e.lastPolicy()
+	if !ok || rev.State != policyPending {
+		return false
+	}
+	for _, ed := range []edit{d.Change, d.Reverse} {
+		if p := ed.Profile; p != nil && (p.ProfileID == id || val(p.PreferredExitID) == id || slices.Contains(p.AllowedExitIDs, id)) {
+			return true
+		}
+	}
+	return d.Exit == id
 }
 
 func (e *Engine) rollback(op, id string) func() {
@@ -731,7 +794,7 @@ func (e *Engine) policyConfirm(c *call) (*change, *agentapi.Error) {
 	if w == nil || w.id != req.ChangeID {
 		return nil, because("NOT_FOUND", "NOTHING_TO_CONFIRM")
 	}
-	return &change{bump: true, audit: "policy-confirmed", db: func(tx *storage.Tx) { tx.SetPolicyState(req.ChangeID, policyConfirmed) },
+	return &change{bump: true, erases: true, audit: "policy-confirmed", db: func(tx *storage.Tx) { tx.SetPolicyState(req.ChangeID, policyConfirmed) },
 		apply: func(m *model) { m.confirm, m.policy.State = nil, policyConfirmed },
 		extra: func(send publisher) {
 			send("policy.settled", contracts.PolicySettledEvent{ChangeID: req.ChangeID, Outcome: policyConfirmed})
@@ -784,6 +847,9 @@ func (e *Engine) rules() []contracts.ServiceStatusResponseRulesItem {
 		if r, ok := readRule(l); ok {
 			it := contracts.ServiceStatusResponseRulesItem{RuleID: l.ID, Source: "this-device", Destination: r.Destination.String(), Service: r.Service, Action: "allow", Reason: r.Reason,
 				NetworkID: opt(r.Network), InactiveReason: opt(r.inactive(e.m.network.ID))}
+			if e.lanClosed() {
+				it.InactiveReason = ptr(ReasonManaged)
+			}
 			if r.Service == "custom-port" {
 				it.Service = fmt.Sprintf("%s/%d", r.Protocol, r.Port)
 			}

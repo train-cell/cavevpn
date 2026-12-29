@@ -90,15 +90,47 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 A person may also run a model on this computer and set `localModelUrl` and `localModelName`. Both are empty at first, and nothing is asked then.
 
 - The address is `http://` with a loopback address, not a name, and an optional port. Everything else is refused.
-- With a model, `waiting` is `true` and `advice.answered` brings its text once, or a reason code. The model may take longer than an answer on this channel. While one question is open, another one gets `BUSY`.
+- With a model, `waiting` is `true`, and `advice.answered` brings its text or a reason code within a minute. This event comes once for every question.
+- Without one, `waiting` is `false` and `reasonCode` says why: `MODEL_OFF`, `NO_SAFE_EXIT` when there is nothing to compare, or `BUSY` while the model works on another question.
+- The agent sends the question to `/v1/chat/completions` without a proxy and follows no redirect. It holds codes, statuses, totals of the session and numbers in place of exits.
+- An answer is thrown away when it names another state, a number that is not in the facts, an address, a link or a command, or claims protection that nobody confirmed. This cannot find every mistake.
+- Nothing of a question or an answer is stored or logged.
 - `text` is plain text. Show it as text, next to `rules`, with the name in `model`. It changes nothing and proves nothing.
 - Both texts call the exits by number. `exitIds` says which exit has which number, so the app can show the names. The model never learns them.
 
 ## A profile of the administrator
 
-A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it. `profiles.save` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
+A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
 
-It is also a lower limit. While it exists, no profile with less protection can be saved, previewed or connected. The answer is `POLICY_MANAGED`, and `safeParams.field` names the first setting that is below the limit. Disconnecting stays possible.
+It is also a lower limit. No profile with less protection can be saved, previewed or connected. The answer is `POLICY_MANAGED`, and `safeParams.field` names the first setting that is below the limit:
+
+| Field | Below the limit |
+|---|---|
+| `routingMode` | Only local filters, when the limit is a VPN |
+| `dnsPolicy` | Anything but `local-filter`, when the limit is `local-filter` |
+| `failureMode` | `manual`, when the limit is `strict` |
+| `lanAccess` | On, when it is off in the limit. New rules for the local network are refused too, and older ones open nothing (`inactiveReason` is `POLICY_MANAGED`). |
+| `blockWithoutExitIp` | Off, when it is on in the limit or the limit is `combined`. `allowUnverifiedExitIp` is refused too. |
+
+What was stored before the limit came stays stored and cannot be used. If such a profile was connected, the agent does not connect it again after a restart. A strict guard stays in place then.
+
+The limit does not cover everything. Disconnecting stays possible, and so does choosing filter categories, exceptions for names and the DNS provider. An administrator of the computer can change all of this.
+
+The administrator writes a file and runs `sudo cavevpn-agent manage FILE`. It counts from the next start of the service. `sudo cavevpn-agent unmanage` takes it away.
+
+```json
+{
+  "displayName": "Office",
+  "routingMode": "DIRECT",
+  "dnsPolicy": "local-filter",
+  "failureMode": "strict",
+  "lanAccess": false,
+  "preset": "none",
+  "blockWithoutExitIp": true
+}
+```
+
+`routingMode` is `DIRECT` or `LOCAL_FILTER`. `lanAccess`, `preset` and `blockWithoutExitIp` may be left out. Anything else in the file is refused: exits, home gateways and networks have other IDs on every computer. If the stored file is damaged, the service does not start, because people could otherwise go below the limit without anybody noticing.
 
 ## Modules inside the agent
 
@@ -180,7 +212,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `DNS_PROVIDER_UNREACHABLE` | Ο πάροχος DNS δεν απαντά. Δοκίμασε ξανά ή διάλεξε άλλον. | The DNS provider does not answer. Try again, or choose another one. |
 | `DNSSEC_FAILED` | Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής. Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο. | A DNS answer did not pass its signature check. It was not used. Try again, or choose another provider. |
 | `DNS_NO_ANSWER` | Κανείς δεν απάντησε σε μια ερώτηση DNS. Δοκίμασε ξανά. | Nobody answered a DNS question. Try again. |
-| `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Ξεκινά ξανά μόνο του. | The local DNS stopped. It starts again by itself. |
+| `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Αν μείνει έτσι, συνδέσου ξανά. | The local DNS stopped. If it stays like this, connect again. |
 | `DNS_NOT_MANAGED` | Το σύστημα δεν ρωτά το DNS που ορίστηκε. Συνδέσου ξανά. | The system does not ask the DNS that was set. Connect again. |
 | `FILTER_NOT_WORKING` | Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα. Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά. | The filters did not block the test name. Try again. If it goes on, open diagnostics. |
 | `NO_HANDSHAKE` | Η έξοδος δεν απάντησε. Έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί. | The exit did not answer. Check that the server runs and knows your key. |
@@ -237,6 +269,8 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `UNKNOWN_COMMAND` | Η υπηρεσία δεν γνωρίζει αυτή την εντολή. | The service does not know this command. |
 | `GUARD_ACTIVE` | Όσο ισχύει η προστασία, οι άλλες έξοδοι δεν είναι προσβάσιμες. Αποσυνδέσου για να τις συγκρίνεις. | While protection is active, other exits cannot be reached. Disconnect to compare them. |
 | `TOO_SOON` | Η τελευταία μέτρηση έγινε πριν από λίγο. Περίμενε λίγο. | The last measurement was a moment ago. Wait a little. |
+| `MANAGED_PROFILE_INVALID` | Αυτό δεν είναι προφίλ διαχειριστή που μπορεί να ισχύσει. Δεν άλλαξε τίποτα. Διόρθωσε το πεδίο που αναφέρεται. | This is not a managed profile that can work. Nothing was changed. Correct the field that is named. |
+| `MANAGED_PROFILE_DAMAGED` | Το προφίλ του διαχειριστή δεν διαβάζεται, οπότε η υπηρεσία δεν ξεκινά. Ο διαχειριστής μπορεί να το βάλει ξανά με cavevpn-agent manage ή να το αφαιρέσει με cavevpn-agent unmanage. | The managed profile cannot be read, so the service does not start. The administrator can put it in place again with cavevpn-agent manage, or take it away with cavevpn-agent unmanage. |
 | `MODEL_OFF` | Δεν έχεις ορίσει μοντέλο σε αυτόν τον υπολογιστή. Οι κανόνες απαντούν και χωρίς αυτό. | You did not set a model on this computer. The rules answer without one. |
 | `MODEL_UNREACHABLE` | Το μοντέλο δεν απάντησε. Έλεγξε ότι λειτουργεί και ότι η διεύθυνση και το όνομα είναι σωστά. | The model did not answer. Check that it runs and that the address and the name are right. |
 | `MODEL_TOO_SLOW` | Το μοντέλο άργησε πάρα πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο. | The model took too long. Try again, or choose a smaller model. |

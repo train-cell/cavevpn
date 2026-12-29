@@ -89,7 +89,14 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 	for _, p := range st.Profiles {
 		m.profiles[p.ProfileID] = &p
 	}
+	spent := map[string]time.Duration{}
+	_ = json.Unmarshal(st.Settings[spentKey], &spent)
 	for _, l := range st.Leases {
+		if l.Boot != boot {
+			// The running time of that start says nothing any more. Go on from
+			// what was used up when it was last noted.
+			l.Boot, l.Mono, l.Spent = boot, mono, spent[l.ID]
+		}
 		m.leases[l.ID] = l // the coordinator removes those that ended
 	}
 	for _, r := range st.Personal {
@@ -108,15 +115,30 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 // leaseLeft is how long a lease still counts. It follows the clock and the
 // running time, whichever ends first: a clock that was set back must not make
 // an exception last longer. When neither can be trusted the lease is over.
-func leaseLeft(l storage.Lease, now time.Time, mono time.Duration, boot string) time.Duration {
+func leaseLeft(l storage.Lease, now time.Time, mono time.Duration) time.Duration {
 	if now.Before(l.CreatedAt.Add(-time.Minute)) {
 		return 0
 	}
-	left := l.ExpiresAt.Sub(now)
-	if l.Boot == boot {
-		left = min(left, l.ExpiresAt.Sub(l.CreatedAt)-(mono-l.Mono))
+	return max(min(l.ExpiresAt.Sub(now), l.ExpiresAt.Sub(l.CreatedAt)-l.Spent-(mono-l.Mono)), 0)
+}
+
+const (
+	spentKey  = "leases-spent"
+	spentEach = time.Minute
+)
+
+// spent is how much of every exception is used up, by the running time. After a
+// start of the computer that time begins at zero and the clock may be wrong, so
+// this has to be written down while it is known. Nothing is noted for what lasts
+// longer than an exception can.
+func (m *model) spent(mono time.Duration) map[string]time.Duration {
+	out := map[string]time.Duration{}
+	for id, l := range m.leases {
+		if l.ExpiresAt.Sub(l.CreatedAt) <= maxException*time.Minute && l.Kind != leaseKey {
+			out[id] = (l.Spent + mono - l.Mono).Round(time.Second)
+		}
 	}
-	return max(left, 0)
+	return out
 }
 
 const keptOps = 64

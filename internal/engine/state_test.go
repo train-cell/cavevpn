@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"maps"
 	"testing"
 	"time"
@@ -107,7 +108,7 @@ func TestDeriveState(t *testing.T) {
 func TestLeaseLeft(t *testing.T) {
 	made := time.Date(2027, 3, 28, 0, 30, 0, 0, time.UTC)
 	athens := time.FixedZone("summer time", 3*60*60)
-	l := storage.Lease{CreatedAt: made, ExpiresAt: made.Add(time.Hour), Boot: "this start", Mono: 5 * time.Hour}
+	l := storage.Lease{ID: "one", CreatedAt: made, ExpiresAt: made.Add(time.Hour), Boot: "this start", Mono: 5 * time.Hour}
 	for name, c := range map[string]struct {
 		clock, ran time.Duration // since the exception was made
 		boot       string
@@ -120,9 +121,15 @@ func TestLeaseLeft(t *testing.T) {
 		"the clock is set forward":              {2 * time.Hour, 10 * time.Minute, "this start", 0},
 		"after a restart":                       {40 * time.Minute, -5 * time.Hour, "next start", 20 * time.Minute},
 		"after a restart with an older clock":   {-24 * time.Hour, -5 * time.Hour, "next start", 0},
+		"a restart and a clock a little older":  {5 * time.Minute, -5 * time.Hour, "next start", 25 * time.Minute},
 	} {
 		for _, zone := range []*time.Location{time.UTC, athens} {
-			if got := leaseLeft(l, made.Add(c.clock).In(zone), l.Mono+c.ran, c.boot); got != c.want {
+			// When it was last noted, 35 of the 60 minutes were used up.
+			st := storage.AgentState{Leases: []storage.Lease{l}, Settings: map[string]json.RawMessage{spentKey: json.RawMessage(`{"one":2100000000000}`)}}
+			now, mono := made.Add(c.clock).In(zone), l.Mono+c.ran
+			var m model
+			m.load(st, mono, now, c.boot)
+			if got := leaseLeft(m.leases["one"], now, mono); got != c.want {
 				t.Errorf("%s: %v left instead of %v", name, got, c.want)
 			}
 		}
