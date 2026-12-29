@@ -54,6 +54,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Optional: a model that you already run on this computer may write its own explanation below that text. It is off at first, it gets only codes and numbers, its text is marked as its own, and nothing in it can be pressed. Cave VPN does not download a model.
 - Measuring, comparing and adding exits is possible in small windows too, from the list of places.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
+- `packages.json` says for every package which system and processor it is for, what it needs there, and that it is not signed.
 
 ### Changed
 - Approving, revoking and moving a device ask the kernel for its connections once for each way out instead of twice, and for all ways out at the same time.
