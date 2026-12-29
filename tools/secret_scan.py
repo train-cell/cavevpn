@@ -2,7 +2,7 @@
 """Repository and package archive secret/PII/fixture leak scanner (P13-01, E13-05).
 
 Scans tracked source files, docs, reports, and (with --packages DIR) every file
-inside generated .tar.gz / .deb archives for:
+inside generated .tar.gz, .deb and .pkg packages for:
   - Personal local paths (/Users/<name>, /home/<name>)
   - Raw WireGuard private keys (PrivateKey = <base64-44>)
   - PEM private key blocks
@@ -83,42 +83,51 @@ def scan_workspace():
     return findings
 
 
-def scan_tar(tar_path: Path):
-    findings = []
-    forbidden_member_fragments = [
-        "/tests/", "fixtures/", "sim.rs", ".wg.conf", "lab-ca.key", "CANARY_",
-    ]
-    with tarfile.open(tar_path, "r:*") as tf:
-        for m in tf.getmembers():
-            if not m.isfile():
-                continue
-            for frag in forbidden_member_fragments:
-                if frag in m.name:
-                    findings.append(f"{tar_path.name}:{m.name}: [package-fixture-leak] forbidden member '{frag}'")
-            # Scan small text files inside package for secrets or personal paths
-            if m.size <= 2 * 1024 * 1024 and (Path(m.name).suffix.lower() in TEXT_EXTS or Path(m.name).name in ("control", "README")):
-                f = tf.extractfile(m)
-                if f is None:
-                    continue
-                data = f.read()
-                if b"\x00" in data[:1024]:
-                    continue
-                findings.extend(scan_text(f"{tar_path.name}:{m.name}", data.decode("utf-8", errors="ignore"), in_package=True))
-    return findings
+FORBIDDEN_MEMBERS = ("/tests/", "fixtures/", "sim.rs", ".wg.conf", "lab-ca.key", "CANARY_")
+
+
+def tar_files(source):
+    with tarfile.open(source, "r:*") as tf:
+        for m in tf:
+            if m.isfile():
+                yield m.name, tf.extractfile(m).read()
+
+
+def package_files(p: Path):
+    """Name and content of every file that a package installs or runs."""
+    if p.name.endswith((".tar.gz", ".tgz")):
+        yield from tar_files(p)
+        return
+    with tempfile.TemporaryDirectory() as td:
+        if p.suffix == ".deb":
+            subprocess.run(["ar", "x", str(p.resolve())], cwd=td, check=True)
+            for sub in sorted(Path(td).glob("*.tar.*")):
+                yield from tar_files(sub)
+        elif p.suffix == ".pkg":
+            full = Path(td) / "full"
+            subprocess.run(["pkgutil", "--expand-full", str(p.resolve()), str(full)], check=True)
+            for f in sorted(full.rglob("*")):
+                if f.is_file() and not f.is_symlink():
+                    yield f.relative_to(full).as_posix(), f.read_bytes()
 
 
 def scan_packages(pkg_dir: Path):
-    findings = []
     if not pkg_dir.exists():
         return [f"package dir does not exist: {pkg_dir}"]
+    findings = []
+    home = str(Path.home()).encode()
     for p in sorted(pkg_dir.iterdir()):
-        if p.name.endswith(".tar.gz") or p.name.endswith(".tgz"):
-            findings.extend(scan_tar(p))
-        elif p.suffix == ".deb":
-            with tempfile.TemporaryDirectory() as td:
-                subprocess.run(["ar", "x", str(p.resolve())], cwd=td, check=True)
-                for sub in Path(td).glob("*.tar.*"):
-                    findings.extend(scan_tar(sub))
+        for name, data in package_files(p) if p.is_file() else ():
+            where = f"{p.name}:{name}"
+            for frag in FORBIDDEN_MEMBERS:
+                if frag in name:
+                    findings.append(f"{where}: [package-fixture-leak] forbidden member '{frag}'")
+            # Programs carry the paths of the computer that built them.
+            if home in data:
+                findings.append(f"{where}: [personal-path] the home folder of whoever built it")
+            text = Path(name).suffix.lower() in TEXT_EXTS or Path(name).name in ("control", "README", "postinst", "prerm", "postrm", "postinstall", "uninstall")
+            if text and len(data) <= 2 * 1024 * 1024 and b"\x00" not in data[:1024]:
+                findings.extend(scan_text(where, data.decode("utf-8", errors="ignore"), in_package=True))
     return findings
 
 
