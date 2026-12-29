@@ -429,11 +429,23 @@ export type Restored = {
 export type BackupCheck = {
   sameGateway: boolean;
   devices: number;
-  unknown: {
-    id: string;
-    name: string;
+  doubts: ({
     code: string;
-  }[];
+    file: DeviceFact;
+    now: DeviceFact | null;
+  })[];
+  renamed: ({
+    kind: "group" | "profile";
+    now: string;
+    file: string;
+  })[];
+};
+
+export type DeviceFact = {
+  id: string;
+  name: string;
+  group: string;
+  address: string;
 };
 
 export type SelfCode = {

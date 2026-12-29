@@ -108,7 +108,7 @@ build_macos_pkg() {
 # scripts/desktop/bundle.sh, and two programs of other projects are missing on
 # purpose: this script never downloads anything.
 build_windows_x64_bundle() {
-  local label="cavevpn-windows-x64-service-unsigned"
+  local label="cavevpn-windows_${VERSION}_x64-service-unsigned"
   local stage
   stage="$(mktemp -d)"
   trap 'rm -rf "$stage"' RETURN
@@ -183,13 +183,33 @@ esac
 )
 
 python3 - "$DIST" <<'PY'
-import hashlib, json, sys
+import hashlib, json, re, subprocess, sys
 from pathlib import Path
 d = Path(sys.argv[1])
+git = lambda *a: subprocess.run(["git", "-C", str(d.parent), *a], capture_output=True, text=True).stdout.strip()
+# A tree with changes is no commit that somebody else could build.
+commit = None if git("status", "--porcelain") else git("rev-parse", "HEAD") or None
+try:  # packages that were there before keep theirs
+    built = {p["sha256"]: p.get("commit") for p in json.loads((d / "packages.json").read_text(encoding="utf-8"))["packages"]}
+except (OSError, ValueError, KeyError):
+    built = {}
+# By the start of the name: the system and what the package needs from it.
+kinds = {
+    "cave-vpn": ("linux", "WebKitGTK 4.1, systemd 249, nftables 1.0.2"),
+    "cavevpn-gateway": ("linux", "systemd 249, nftables 1.0.2, Unbound 1.13"),
+    "cavevpn-windows": ("windows", "Windows service, no app"),
+    "cavevpn": ("macos", "WebKit of macOS, launchd"),
+}
 pkgs = []
 for f in sorted([f for kind in ("*.tar.gz", "*.deb", "*.rpm", "*.pkg") for f in d.glob(kind)]):
-    h = hashlib.sha256(f.read_bytes()).hexdigest()
-    pkgs.append({"file": f"dist/{f.name}", "bytes": f.stat().st_size, "sha256": h})
+    system, runtime = next(v for k, v in kinds.items() if re.match(k + r"[_-]", f.name))
+    machine = re.search(r"arm64|aarch64|amd64|x86_64|x64", f.name)[0]
+    digest = hashlib.sha256(f.read_bytes()).hexdigest()
+    pkgs.append({
+        "file": f"dist/{f.name}", "bytes": f.stat().st_size, "sha256": digest, "commit": built.get(digest, commit),
+        "os": system, "architecture": "arm64" if machine in ("arm64", "aarch64") else "x64", "runtime": runtime,
+        "signingState": "unsigned",  # nothing in this script signs
+    })
 (d / "packages.json").write_text(json.dumps({"schemaVersion": 1, "packages": pkgs}, indent=2) + "\n", encoding="utf-8")
 PY
 

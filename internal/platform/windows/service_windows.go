@@ -281,10 +281,39 @@ var (
 // computer get ClientRights, and callers over the network are refused.
 var pipeAccess = fmt.Sprintf("O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;%#x;;;IU)", ClientRights)
 
+// ErrNotTheService means that another program answers under the agent's name.
+var ErrNotTheService = errors.New("the pipe belongs to another program")
+
 // Dial connects to the agent. The agent can see who is calling, which
 // winio.DialPipe does not allow, but cannot act as that account.
+//
+// Any program can create a pipe with our name while the agent is not running.
+// It cannot make the system or the administrators its owner, so only such a
+// pipe is believed. The app does the same (crates/core/src/wire.rs).
 func Dial(ctx context.Context) (net.Conn, error) {
-	return winio.DialPipeAccessImpLevel(ctx, PipeName, ClientRights, winio.PipeImpLevelIdentification)
+	c, err := winio.DialPipeAccessImpLevel(ctx, PipeName, ClientRights, winio.PipeImpLevelIdentification)
+	if err != nil {
+		return nil, err
+	}
+	if !ownedBySystem(c) {
+		c.Close()
+		return nil, ErrNotTheService
+	}
+	return c, nil
+}
+
+func ownedBySystem(c net.Conn) bool {
+	f, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		return false
+	}
+	d, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := d.Owner()
+	return err == nil && owner != nil &&
+		(owner.IsWellKnown(windows.WinLocalSystemSid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid))
 }
 
 // ErrTooEarly means that nothing has been read from the connection yet. Windows

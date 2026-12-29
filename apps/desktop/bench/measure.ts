@@ -18,6 +18,20 @@ export interface Numbers {
   hidden: Quiet;
   /** A file that is loaded after every page has been open once is loaded for nothing. */
   memory: { samples: Memory[]; loads: string[] };
+  /** Changes between the Earth and a list or the flat map, while measurements keep arriving. */
+  refresh: Refresh[];
+}
+export interface Refresh {
+  /** Changes before it. */
+  when: number;
+  /** Measurements that had arrived by then. */
+  arrived: number;
+  /** Graphics contexts that were ever made, and those that still hold memory. */
+  made: number;
+  alive: number;
+  listeners: number;
+  nodes: number;
+  heapMB: number;
 }
 export interface Quiet {
   seconds: number;
@@ -84,6 +98,9 @@ interface Probe {
   globeMs: number | null;
   hidden: boolean;
   tasks: number[];
+  /** Weak, so that looking at them does not keep them. */
+  contexts: WeakRef<WebGLRenderingContext>[];
+  arrived: number;
   /** Time of the callbacks, added up for each frame. */
   work: Map<number, number>;
 }
@@ -95,7 +112,7 @@ declare global {
 
 /** Runs in the page before its own code. */
 function install(action: string): void {
-  const probe: Probe = { frames: 0, draws: 0, usefulMs: null, globeMs: null, hidden: false, tasks: [], work: new Map() };
+  const probe: Probe = { frames: 0, draws: 0, usefulMs: null, globeMs: null, hidden: false, tasks: [], contexts: [], arrived: 0, work: new Map() };
   window.caveProbe = probe;
   const frame = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (run) =>
@@ -105,6 +122,16 @@ function install(action: string): void {
       probe.frames++;
       probe.work.set(now, (probe.work.get(now) ?? 0) + performance.now() - from);
     });
+  const known = new WeakSet<object>();
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof getContext>) {
+    const context = getContext.apply(this, args);
+    if ((context instanceof WebGLRenderingContext || context instanceof WebGL2RenderingContext) && !known.has(context)) {
+      known.add(context);
+      probe.contexts.push(new WeakRef(context));
+    }
+    return context;
+  } as typeof getContext;
   let big = false;
   for (const kind of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
     for (const name of ["drawArrays", "drawElements"] as const) {
@@ -322,6 +349,52 @@ async function memory(browser: Browser, url: string, { minutes, changes = [50], 
   return { samples, loads };
 }
 
+const CHANGES = 50;
+
+/** Opens the Earth again and again while the connection reports its numbers ten times each second. */
+async function refresh(browser: Browser, url: string, spoil?: () => void): Promise<Refresh[]> {
+  const { page, tools, close } = await open(browser, `${url}&pace=100`, spoil);
+  await page.evaluate(() => {
+    const { caveDemo } = window as { caveDemo?: { agent: { onEvent: (heard: (event: { event: string }) => void) => void } } };
+    caveDemo?.agent.onEvent(({ event }) => void (event === "metrics.tick" && window.caveProbe.arrived++));
+  });
+  const buttons = page.locator("nav button");
+  const kind = page.locator(".map__tools button").last();
+  const earth = page.locator('[data-testid="map"][data-status="globe"]');
+  const change = async (n: number): Promise<void> => {
+    // Away to the page that lists the measurements, or to the flat map, and back.
+    const away = n % 2 ? buttons.nth(5) : kind;
+    const back = n % 2 ? buttons.first() : kind;
+    await away.click();
+    await earth.waitFor({ state: "detached" });
+    await page.waitForTimeout(120);
+    await back.click();
+    await earth.waitFor();
+    await page.waitForTimeout(120);
+  };
+  const out: Refresh[] = [];
+  const sample = async (when: number): Promise<void> => {
+    await tools.send("HeapProfiler.collectGarbage");
+    const [{ usedSize }, { nodes, jsEventListeners }] = [await tools.send("Runtime.getHeapUsage"), await tools.send("Memory.getDOMCounters")];
+    const seen = await page.evaluate(() => {
+      const { contexts, arrived } = window.caveProbe;
+      return { arrived, made: contexts.length, alive: contexts.filter((one) => one.deref()?.isContextLost() === false).length };
+    });
+    out.push({ when, ...seen, listeners: jsEventListeners, nodes, heapMB: usedSize / 1048576 });
+  };
+  await settle(page);
+  // The first visit loads code, and the charts fill up. That is no leak.
+  for (let n = 0; n < 6; n++) await change(n);
+  await page.waitForTimeout(12_000);
+  await sample(0);
+  for (let n = 1; n <= CHANGES; n++) {
+    await change(n);
+    if (n % 10 === 0) await sample(n);
+  }
+  await close();
+  return out;
+}
+
 export async function measure(browser: Browser, options: Options): Promise<Partial<Numbers> & { graphics: string }> {
   const { url, query, starts, quietSeconds, dragSeconds, only, spoil } = options;
   const wants = (part: keyof Numbers): boolean => !only || only.has(part);
@@ -372,6 +445,7 @@ export async function measure(browser: Browser, options: Options): Promise<Parti
     out.search = { ms: await times(plain), manyMs: await times(`${plain}&exits=1000`) };
   }
   if (wants("memory")) out.memory = await memory(browser, plain, options);
+  if (wants("refresh")) out.refresh = await refresh(browser, plain, spoil);
   return out;
 }
 
@@ -411,6 +485,15 @@ export function broken(n: Partial<Numbers>): string[] {
     most("page elements gained", last.nodes - first.nodes, 50);
     most("event listeners gained", last.listeners - first.listeners, 5);
   }
+  if (n.refresh) {
+    const [first, last] = [n.refresh[0]!, n.refresh.at(-1)!];
+    most("changes for which no measurement arrived", Math.max(0, last.when - (last.arrived - first.arrived)), 0);
+    most("graphics contexts alive at once", Math.max(...n.refresh.map((one) => one.alive)), 1);
+    most("graphics contexts gained with measurements", last.made - first.made, 0);
+    most("event listeners gained with measurements", last.listeners - first.listeners, 5);
+    most("page elements gained with measurements", last.nodes - first.nodes, 50);
+    most("script memory gained with measurements in MB", last.heapMB - first.heapMB, 3);
+  }
   return out;
 }
 
@@ -441,6 +524,15 @@ export function lines(n: Partial<Numbers>): [name: string, value: string][] {
     row("page process, own memory in MB", (one) => one.pageMB.toFixed(0));
     row("graphics process, own memory in MB", (one) => one.graphicsMB.toFixed(0));
     out.push(["files loaded again by changing the view", loads.length ? `${loads.length} (${[...new Set(loads)].join(", ")})` : "0"]);
+  }
+  if (n.refresh) {
+    const row = (name: string, value: (one: Refresh) => string | number): void => void out.push([name, n.refresh!.map(value).join(" / ")]);
+    row("with measurements, after so many changes between Earth and list", (one) => one.when);
+    row("measurements that arrived", (one) => one.arrived);
+    row("graphics contexts alive / ever made", (one) => `${one.alive} of ${one.made}`);
+    row("event listeners, with measurements", (one) => one.listeners);
+    row("page elements, with measurements", (one) => one.nodes);
+    row("script memory in MB, with measurements", (one) => one.heapMB.toFixed(1));
   }
   return out;
 }

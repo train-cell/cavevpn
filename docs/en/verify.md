@@ -52,6 +52,14 @@ python3 tools/lab-gateway/run.py --deb dist/cavevpn-gateway_*_arm64.deb
 
 It installs the package on clean systems, lets devices join and leave, upgrades and removes it.
 
+One test runs only when you name it, because it takes half an hour. Every path plays videos at the same time, beside a device without the VPN. Meanwhile the line fails for two seconds, a filter list changes and other exits are measured.
+
+```bash
+python3 tools/lab-gateway/run.py --deb dist/cavevpn-gateway_*_arm64.deb video
+```
+
+The report is in `reports/video.md`: stalls with their causes, speed, delay, processor time and memory. The numbers describe a lab on one computer and say nothing about your line.
+
 ## 5. What is inside a package
 
 ```bash

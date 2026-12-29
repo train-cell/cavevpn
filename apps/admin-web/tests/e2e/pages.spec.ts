@@ -68,3 +68,25 @@ test("a page that cannot be loaded leaves the panel standing and comes by itself
   await owner.unroute("**/assets/Devices-*.js");
   await expect(owner.getByRole("heading", { name: "Devices", level: 1 })).toBeVisible({ timeout: 10_000 });
 });
+
+test("the times on show follow the computer to another zone while the panel is open", async ({ owner, context }) => {
+  const cdp = await context.newCDPSession(owner);
+  const go = (timezoneId: string): Promise<unknown> => cdp.send("Emulation.setTimezoneOverride", { timezoneId });
+  const time = owner.locator(".proof__time").first();
+  const minutes = async (): Promise<number> => {
+    const [h, m] = (await time.textContent())!.split(":").map(Number) as [number, number];
+    return h * 60 + m;
+  };
+  // Neither of the two has daylight saving, so nine hours lie between them all year.
+  await go("UTC");
+  await owner.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const now = new Date();
+  const utc = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const apart = async (from: number): Promise<number> => ((await minutes()) - from + 1440) % 1440;
+  await expect.poll(async () => Math.min(await apart(utc), 1440 - (await apart(utc)))).toBeLessThan(5);
+  const before = await minutes();
+  await go("Asia/Tokyo");
+  await owner.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => apart(before)).toBeGreaterThanOrEqual(540);
+  expect(await apart(before)).toBeLessThan(545);
+});

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -23,7 +24,8 @@ import time
 import traceback
 from collections.abc import Iterator
 
-from lab import DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
+import player
+from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -120,6 +122,9 @@ def read_invite(text: str) -> dict:
 
 
 class World:
+    minutes = 30.0  # of the long video
+    reports = HERE.parents[1] / "reports"
+
     def __init__(self, lab: Lab, deb: bytes, old: bytes) -> None:
         self.lab, self.deb, self.old = lab, deb, old
         self.panel: Panel = None  # type: ignore[assignment]
@@ -431,8 +436,10 @@ def exit_restart(w: World) -> None:
     ex = w.lab.exit
     ex.run("rm -f /tmp/second.json")
     ex.restart()
-    until(lambda: w.direct.sees() == EXIT4, "the computer is connected again after a restart of the server", 60)
-    note("after a restart the server serves the same computer without help")
+    # The container system gives the server another network card, and the router
+    # in front of it believes in the old one for some seconds, above all with IPv6.
+    until(lambda: w.direct.sees() == EXIT4 and w.direct.sees(6) == EXIT6, "the computer is connected again after a restart of the server, with both families", 60)
+    note("after a restart the server serves the same computer without help, with both families")
 
 
 @test("P09-03 T03")
@@ -457,7 +464,8 @@ def two_paths(w: World) -> None:
     s = p.change({"kind": "device.group", "deviceId": w.c1.id, "groupId": w.group})
     check(s["preview"]["affectedDevices"] == 1, "the preview counted one affected device")
     until(lambda: w.c1.sees() == EXIT4, "the first device leaves through the exit", 30)
-    check(w.c1.sees(6) == EXIT6 and w.c2.sees() == HOME4 and w.c2.sees(6) == HOME6, f"at the same time websites see {EXIT4} for one device and {HOME4} for the other, and the same holds for IPv6")
+    seen = [w.c1.sees(), w.c1.sees(6), w.c2.sees(), w.c2.sees(6)]
+    check(seen == [EXIT4, EXIT6, HOME4, HOME6], f"at the same time websites see the exit for one device and the house for the other: {', '.join(seen)}")
     # Separate resolvers: what one asks is not in the memory of the other.
     w.c2.ask("check.example")
     first = w.c1.ask("check.example", more="+noall +answer +stats +norecurse")
@@ -677,6 +685,39 @@ def foreign_routes(w: World) -> None:
         gw.run(f"ip -6 route del {WEB6}/128 dev wan0", check=False)
 
 
+@test("E09-01 E09-08")
+def quick_return(w: World) -> None:
+    """A group leaves an exit and is back within a minute, while connections of
+    the name service are still open because nobody answers. The tunnel of before
+    must be gone, or two tunnels with one key fight for the session."""
+    lab, p, c, gw = w.lab, w.panel, w.c1, w.lab.gw
+    ports = lambda: set(re.findall(r"0\.0\.0\.0:(\d+)", gw.run("ss -Huanp | grep -v users:")))
+    begun = "udp dst port 51820 and dst host %s and udp[8] = 1" % EXIT4  # who asks for a new session
+    before = len(ports())
+    w.fresh()
+    c.ask(f"n{time.monotonic_ns()}.example")
+    lab.internet.run("kill -STOP $(cat /lab/dns.pid)")
+    try:
+        p.change({"kind": "group.profile", "groupId": w.group, "profileId": "home"})
+        away = len(ports())
+        check(away == before - 1, f"the tunnel to the exit is gone as soon as nobody uses it: {before} kernel tunnels before, {away} after")
+        cap = Capture(lab.isp, "wan0", begun)
+        # The provider stays silent until the exit is in use again.
+        change = threading.Timer(1.5, lambda: lab.internet.run("kill -CONT $(cat /lab/dns.pid)"))
+        change.start()
+        p.change({"kind": "group.profile", "groupId": w.group, "profileId": w.away})
+        change.join()
+        until(lambda: c.sees() == EXIT4, "through the exit again", 30)
+        said = c.m.run(f"ping -D -i 0.1 -w 40 {WEB4}", check=False)
+        at = [float(x) for x in re.findall(r"^\[([\d.]+)\].* ttl=", said, re.M)]
+        gap = max((b - a for a, b in zip(at, at[1:])), default=99)
+        check(len(at) > 300 and gap < 1, f"for 40 s after the return every ping is answered, longest pause {gap:.1f} s")
+        sources = set(re.findall(r"IP \S+\.(\d+) > ", "\n".join(cap.stop())))
+        check(len(sources) == 1 and len(ports()) == before, f"only one tunnel speaks with the exit, from port {', '.join(sources)}")
+    finally:
+        lab.internet.run("kill -CONT $(cat /lab/dns.pid)", check=False)
+
+
 @test("E09-09")
 def address_check(w: World) -> None:
     lab, p, c = w.lab, w.panel, w.c1
@@ -695,17 +736,529 @@ def address_check(w: World) -> None:
     lab.internet.run("iptables -V >/dev/null 2>&1; nft 'add table inet stop; add chain inet stop c { type filter hook input priority 0; }; add rule inet stop c tcp dport 443 drop'")
     p.raw("POST", f"/v1/profiles/{w.all}/check")
     view = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
-    check(view["gate"] == "open" and c.sees() == EXIT4, "when only the service that checks the address is down, the Internet keeps working")
+    found = ", ".join(f"{x['name']} {x['result']['status']} {x['result'].get('code') or ''}".strip() for x in view["verdict"]["checks"])
+    check(view["gate"] == "open", f"when only the service that checks the address is down, the path stays open: gate {view['gate']}, {found}")
+    said = c.m.run(f"curl -sS -m 4 -w ' after %{{time_total}} s' http://{WEB4}/ 2>&1", check=False).strip()
+    check(said.startswith(EXIT4 + " "), f"and websites keep answering: {said}")
     lab.internet.run("nft delete table inet stop; echo 203.0.113.200 > /lab/lie")
     p.raw("POST", f"/v1/profiles/{w.all}/check")
     until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)["gate"] == "closed", "another address closes combined protection", 30)
     view = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
     check("address" in view["verdict"]["missing"] and c.sees() == "-", "when websites see another address, combined protection closes and says why")
-    lab.internet.run("rm /lab/lie")
+
+    # Now the service is silent. Nothing but its right answer may open the path.
+    lab.internet.run("nft 'add table inet stop; add chain inet stop c { type filter hook input priority 0; }; add rule inet stop c tcp dport 443 drop'")
+    gw = lab.gw
+    cap = Capture(lab.isp, "wan0", LEAK)
+    # What the device asks websites through the exit is counted at the website.
+    got = Capture(lab.internet, "core0", f"tcp dst port 80 and src host {EXIT4}")
+
+    def closed(what: str, seconds: float) -> None:
+        end, tries = time.monotonic() + seconds, 0
+        while time.monotonic() < end:
+            seen, tries = c.m.run(f"curl -s -m 1 http://{WEB4}/ || echo -", check=False).strip(), tries + 1
+            if seen != "-":
+                raise Failed(f"NOT TRUE: {what}: a website answered and saw {seen}")
+        view = next(x for x in w.panel.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
+        check(view["gate"] == "closed" and "address" in view["verdict"]["missing"], f"{what}: {tries} tries in {seconds:.0f} s, none got through")
+
+    p.raw("POST", f"/v1/profiles/{w.all}/check")
+    closed("a silent service does not make a wrong address right", 5)
+    gw.run("systemctl restart cavevpn-net-helper")
+    closed("nor does a restart of the helper", 20)
+    gw.restart()
+    w.panel = p = w.sign_in(gw)
+    c.m.run("ping -c 2 -W 1 10.83.0.1", check=False)  # the device notices that the gateway is back
+    closed("nor does a restart of the machine", 20)
+    nothing(cap, "and in all that time nothing of the device left through the house")
+    check(got.stop() == [], "and nothing of it reached the website through the exit")
+
+    # The same server once more, as another exit that nobody saw at a wrong address.
+    w.fresh()
+    key = re.search(r"--device-key (\S+)", gw.run("cavectl exits prepare")).group(1)
+    w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label Second --yes --expect-fingerprint {code_of(key)} --out second.json")
+    text = lab.exit.run("cat /srv/owner/second.json")
+    gw.write("/tmp/second.json", text)
+    gw.run(f"cavectl exits import /tmp/second.json --label Second --yes --expect-fingerprint {code_of(json.loads(text)['exitPublicKey'])}")
+    second = next(x["id"] for x in p.ask("GET", "/v1/exits")["exits"] if x["label"] == "Second")
+    move = lambda to: p.change({"kind": "profile.update", "profileId": w.all, "exitId": to})
+    move(second)
+    took = until(lambda: c.sees() == EXIT4, "an exit that was never wrong is open", 20)
+    note(f"after a change to another exit the device is online ({took:.0f} s), because the wrong address belongs to the exit of before")
+    move(w.exit_id)
+    closed("back on the first exit it is closed as before", 5)
+    lab.internet.run("nft delete table inet stop; rm /lab/lie")
     p.raw("POST", f"/v1/profiles/{w.all}/check")
     until(lambda: c.sees() == EXIT4, "open again with the right address", 40)
+    note("the right address opens it at once")
+    lab.internet.run("echo 203.0.113.200 > /lab/lie")
+    w.fresh()
+    move(second)
+    took = until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)["gate"] == "closed", "the next exit is asked about at once", 20)
+    check(took < 5, f"that the exit of before was right does not help the next one: closed {took:.1f} s after the change")
+    lab.internet.run("rm /lab/lie")
+    move(w.exit_id)
+    until(lambda: c.sees() == EXIT4, "through the first exit again", 40)
+    gw.run(f"cavectl exits remove {second} --yes")
+    w.ssh(EXIT4, f"sudo cavectl exit remove --yes --device {code_of(key)}")
     w.fresh()
     p.change({"kind": "verifier.set", "url": ""})
+
+
+@test("E09-01 P09-06")
+def silent_provider(w: World) -> None:
+    """The encrypted name service answers late once, then not at all, and then
+    the exit goes too. Combined protection may close only for the last one."""
+    lab, p, c, gw = w.lab, w.panel, w.c1, w.lab.gw
+    provider = lambda signal: lab.internet.run(f"kill -{signal} $(cat /lab/dns.pid)")
+    look = lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == w.all)
+    upstream = lambda: next(x["result"]["status"] for x in look()["verdict"]["checks"] if x["name"] == "upstream")
+    says = lambda since: re.findall(r"combined protection is not proven.*", gw.run(f"journalctl -u cavevpn-net-helper --since @{since} -o cat --no-pager"))
+    until(lambda: look()["gate"] == "open" and upstream() == "pass" and c.sees() == EXIT4, "combined protection is complete at the start", 40)
+
+    def closed_during(seconds: float, at: float = 0, do=lambda: None) -> list:
+        """When the path was closed, and why, with something done on the way."""
+        out, begin = [], time.monotonic()
+        while time.monotonic() - begin < seconds:
+            if at and time.monotonic() - begin >= at:
+                at = 0
+                do()
+            now = look()
+            if now["gate"] != "open":
+                out.append([round(time.monotonic() - begin, 1), now["verdict"]["missing"]])
+            time.sleep(0.4)
+        return out
+
+    try:
+        calm(c.m)
+        c.m.run(f"rm -f /tmp/flow; systemd-run -q --unit=lab-flow-film sh -c 'curl -s -N http://{WEB4}/stream > /tmp/flow'; sleep 1")
+        # 50 ms steps for 12 s: the longest time in which nothing arrived.
+        pauses = "a=0; g=0; m=0; i=0; while [ $i -lt 240 ]; do b=$(stat -c %s /tmp/flow); if [ $b = $a ]; then g=$((g+1)); [ $g -gt $m ] && m=$g; else g=0; fi; a=$b; i=$((i+1)); sleep 0.05; done; echo longest $m; pgrep -x curl >/dev/null && echo alive"
+        since = gw.run("date +%s").strip()
+        inside = gw.run("ip netns | awk '/^cavevpn-x/ {print $1; exit}'").strip()
+        questions = gw.spawn(f"ip netns exec {inside} timeout 11 tcpdump -l -nn -tt -i lo 'udp dst port 53' 2>/dev/null")
+        watch = c.m.spawn(pauses)
+        time.sleep(0.5)
+        provider("STOP")
+        # A new address anywhere on the machine makes the gateway look at once.
+        gw.run("ip addr add 10.83.99.9/32 dev lo; ip addr del 10.83.99.9/32 dev lo")
+        shut = closed_during(10, at=4, do=lambda: provider("CONT"))
+        said = watch.communicate(timeout=60)[0].decode()
+        check(not shut and not says(since), f"one late answer does not close combined protection: closed at {shut}, log {says(since)}")
+        asked: dict[str, list[float]] = {}
+        for at, to in re.findall(r"^([\d.]+) .* > ([\d.]+)\.53: .*SOA\? \. ", questions.communicate(timeout=60)[0].decode(), re.M):
+            asked.setdefault(to, []).append(float(at))
+        waited = max((b - a for v in asked.values() for a, b in zip(v, v[1:]) if b - a < 4), default=0)
+        check(waited > 2.5, f"the answer of the provider was late, so the gateway asked a second time after {waited:.1f} s")
+        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
+        check("alive" in said and gap < 1000, f"a download went on meanwhile, its longest pause was {gap} ms")
+
+        cap = Capture(lab.isp, "wan0", LEAK)
+        watch = c.m.spawn(pauses.replace("-lt 240", "-lt 500"))
+        provider("STOP")
+        took = until(lambda: upstream() == "fail", "the panel says that the provider does not answer", 40)
+        note(f"the panel says that the provider does not answer after {took:.0f} s")
+        shut = closed_during(25)
+        check(not shut and not says(since), f"without the provider for longer the path stays open: closed at {shut}, log {says(since)}")
+        check(p.ask("GET", "/v1/status")["state"] == "attention", "and the overview asks for attention")
+        got = c.address(f"n{int(time.time())}.example")
+        check(got in ("SERVFAIL", "SILENT"), f"a new name gets no answer, and nobody else is asked ({got})")
+        check(c.address("doubleclick.net") == "NXDOMAIN", "the filters go on")
+        said = watch.communicate(timeout=90)[0].decode()
+        gap = int(re.search(r"longest (\d+)", said).group(1)) * 50
+        check("alive" in said and gap < 1000, f"the download went on, its longest pause was {gap} ms")
+        seen = c.sees()
+        check(seen == EXIT4, f"a new connection to an address leaves through the exit: {seen}")
+
+        # An exit of somebody else may run no name service, and nobody may be
+        # downloading. Then only WireGuard itself says that it is there.
+        calm(c.m)
+        lab.exit.run("nft 'add table inet quiet; add chain inet quiet c { type filter hook input priority -300; }; add rule inet quiet c iifname cavevpn0 udp dport 53 drop'")
+        shut = closed_during(45)
+        check(not shut, f"an exit that answers no question itself stays proven by WireGuard alone: closed at {shut}")
+        provider("CONT")
+        until(lambda: upstream() == "pass", "the provider answers again", 40)
+        provider("STOP")
+        shut = closed_during(60)
+        lasted = shut[-1][0] - shut[0][0] if shut else 0
+        check(lasted < 20 and look()["gate"] == "open", f"when the outage begins with such an exit, the path is closed for {lasted:.0f} s and then open again")
+        lab.exit.run("nft delete table inet quiet")
+        provider("CONT")
+        until(lambda: upstream() == "pass", "the provider answers again", 40)
+
+        # A provider that answers with false signatures is not silent, it is wrong.
+        lab.internet.run("python3 /lab/internet.py resolver false-root")
+        took = until(lambda: look()["gate"] == "closed", "false signatures close the path", 40)
+        check("resolver" in look()["verdict"]["missing"] and c.sees() == "-", f"a provider whose answers have false signatures closes the path after {took:.0f} s")
+        lab.internet.run("python3 /lab/internet.py resolver signed")
+        took = until(lambda: look()["gate"] == "open" and c.sees() == EXIT4, "true signatures open it", 120)
+        note(f"with true signatures the path is open again after {took:.0f} s")
+        # A resolver that has just started knows no key yet. That is silence too.
+        provider("STOP")
+        gw.run("systemctl restart 'cavevpn-resolver@*'")
+        until(lambda: upstream() == "fail", "the new resolver is without a provider", 40)
+        shut = closed_during(30)
+        lasted = shut[-1][0] - shut[0][0] if shut else 0
+        check(lasted < 20 and look()["gate"] == "open", f"a resolver that starts without its provider does not count as wrong: closed for {lasted:.0f} s, then open")
+
+        lab.exit.run("ip link set core0 down")
+        took = until(lambda: look()["gate"] == "closed", "without the provider and without the exit the path closes", 60)
+        check("tunnel" in look()["verdict"]["missing"], f"when the exit goes as well, the path closes after {took:.0f} s and the panel names the tunnel")
+        check(c.sees() == "-", "the device has no Internet then")
+        nothing(cap, "and in all that time nothing of the device left through the house")
+        lab.exit.run("ip link set core0 up; /lab/net.sh")
+        took = until(lambda: look()["gate"] == "open" and c.sees() == EXIT4, "with the exit back the path opens, although the provider is still silent", 90)
+        note(f"with the exit back the path is open after {took:.0f} s, although the provider is still silent")
+        provider("CONT")
+        until(lambda: upstream() == "pass" and c.address("web.example") == WEB4, "names work again", 60)
+    finally:
+        lab.internet.run("kill -CONT $(cat /lab/dns.pid)", check=False)
+        lab.exit.run("nft delete table inet quiet; ip link set core0 up; /lab/net.sh", check=False)
+        calm(c.m)
+
+
+# ------------------------------------------------------------------ a long video
+
+LINE4 = "203.0.113.78"  # what websites see of a machine at home without a VPN
+OTHER4, OTHER6 = "203.0.113.10", "2001:db8:9::10"  # a second exit server, which nobody chooses
+DELAY, RATE = 18, 300  # milliseconds and Mbit/s of the provider's lines
+VIDEOS = {"tcp": 25, "udp": 8}  # Mbit/s, all at the same time on every path
+QUIET = "The numbers come from a lab on one computer. They say nothing about a real line."
+
+
+class Way:
+    """One path, and the machine that watches over it."""
+
+    def __init__(self, name: str, m: Machine, port: int, near: str, sees: set[str], tunnel: str = "", link: str = "lan0") -> None:
+        self.name, self.m, self.port, self.near, self.sees, self.tunnel = name, m, port, near, sees, tunnel
+        self.families = "--family 4" + (" --family 6" if any(":" in a for a in sees) else "")
+        mac = m.run(f"cat /sys/class/net/{link}/address").strip()
+        # What this machine itself sends: everything but its tunnel, and the
+        # small talk every card has with its own network.
+        host, _, at = tunnel.rpartition(":")
+        self.past = f"ether src {mac} and (ip or ip6)" + (f" and not (udp and dst host {host} and dst port {at})" if tunnel else "") + " and not ip6[6] == 0 and not (icmp6 and ip6[40] >= 130 and ip6[40] <= 143)"
+
+    def start(self, tag: str, what: str, begin: float, seconds: float, more: str) -> None:
+        who = "--uid=1000 --gid=1000 " if isinstance(self.m, Desktop) else ""
+        self.m.run(f"rm -f /tmp/{tag}.json; systemctl reset-failed 2>/dev/null; systemd-run -q {who}--unit=lab-flow-{tag} python3 /lab/player.py {what} --begin {begin} --seconds {seconds} --out /tmp/{tag}.json {more}")
+
+    def probe(self, tag: str, begin: float, seconds: float) -> None:
+        self.start(tag, "probe", begin, seconds, f"--far {WEB4} --port {self.port} --near {self.near}")
+
+    def result(self, tag: str) -> dict:
+        until(lambda: self.m.ok(f"test -s /tmp/{tag}.json"), f"{tag} of {self.name} ends", 60)
+        return json.loads(self.m.run(f"cat /tmp/{tag}.json"))
+
+    def pull(self, size: int) -> float:
+        """Mbit/s of one large download."""
+        cmd = f"curl -s -m 120 -o /dev/null -w '%{{size_download}} %{{time_starttransfer}} %{{time_total}}' http://{WEB4}:{self.port}/0/{size}"
+        got, first, total = map(float, (self.m.person(cmd) if isinstance(self.m, Desktop) else self.m.run(cmd)).split())
+        if got != size:
+            raise Failed(f"{self.name}: a download ended after {got:.0f} bytes")
+        return size * 8 / 1e6 / (total - first)
+
+
+def code_of(public: str) -> str:
+    import base64
+    import hashlib
+    return hashlib.sha256(base64.b64decode(public)).hexdigest()[:24].upper()
+
+
+def house_router(lab: Lab) -> None:
+    """Machines at home that do not use the gateway go out as they always did:
+    through a router, over a line of the same kind."""
+    isp = lab.isp
+    docker("network", "connect", "--ip", "10.83.10.1", "--ip6", "fd83:10::1", PREFIX + "lan", isp.id)
+    isp.run(f"""set -e; i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.10\\./ {{print $2; exit}}'); ip link set $i down; ip link set $i name lan0; ip link set lan0 up
+ip addr replace {LINE4}/32 dev core0
+nft 'add table ip house; add chain ip house post {{ type nat hook postrouting priority 90; }}; add rule ip house post ip saddr 10.83.10.0/24 oifname core0 snat to {LINE4}'
+ip route replace 9.9.9.9/32 via {WEB4}; ip route replace 149.112.112.112/32 via {WEB4}; ip -6 route replace 2620:fe::/48 via {WEB6}""")
+
+
+def lines(more: str = "") -> str:
+    """Both lines carry the whole delay on the way to the house. A round trip is
+    the same as with half of it on each way."""
+    return "; ".join(f"tc qdisc replace dev {dev} root netem delay {DELAY}ms rate {RATE}mbit limit 1000 {more}" for dev in ("wan0", "lan0"))
+
+
+def other_exit(w: World, key: str) -> Machine:
+    """A second exit server. The owner has it, and nobody chooses it."""
+    m = start("exit2", {"core": 8}, BOOT["exit"].replace(EXIT4, OTHER4).replace(EXIT6, OTHER6))
+    ssh_server(m, w.lab.admin.run("cat /root/.ssh/id_ed25519.pub").strip())
+    w.install(m)
+    w.ssh(OTHER4, f"sudo cavectl exit init --device-key {key} --yes --expect-fingerprint {code_of(key)} --resolver-file /etc/lab/dns.json --out computer.json")
+    if "Confirmed" not in w.ssh(OTHER4, "sudo cavectl exit confirm", check=False):
+        raise Failed("the second exit server was not confirmed")
+    return m
+
+
+def computer_with_exits(w: World) -> tuple[Desktop, Machine, dict[str, str], str]:
+    """The desktop's service with both exits, connected straight to the first."""
+    lab = w.lab
+    lab.internet.write("/lab/internet.py", (HERE / "internet.py").read_text(), "755")
+    lab.internet.run("python3 /lab/internet.py quad9")
+    pc = Desktop(lab.internet.run("ldns-key2ds -n -2 /lab/root.key").strip().replace("\t", " "))
+    w.lab_files(pc)
+    pc.run("systemctl restart cavevpn-agent")
+    until(lambda: pc.refuses("core.snapshot", {}) == "", "the service answers", 30)
+    ids: dict[str, str] = {}
+
+    def bring(label: str, text: str) -> None:
+        draft = pc.ask("exits.inspect", {"format": "cavevpn-exit", "content": text})
+        ids[label] = pc.ask("exits.save", {"handle": draft["handle"], "label": label, "locationId": None, "locationKind": "unknown"})["exitId"]
+
+    key = pc.ask("exits.deviceKey", {})["publicKey"]
+    w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label Computer --yes --expect-fingerprint {code_of(key)} --out computer.json")
+    file = lab.exit.run("cat /srv/owner/computer.json")
+    bring("chosen", file)
+    m = other_exit(w, pc.ask("exits.deviceKey", {})["publicKey"])
+    bring("other", m.run("cat /srv/owner/computer.json"))
+    pc.ask("resolver.setUpstream", {"resolverId": "quad9-secured"})
+    # Both exits are allowed. The preset for a film promises to keep the one in use.
+    pc.ask("profiles.save", {"profile": {"profileId": "film", "displayName": "Film", "routingMode": "DIRECT", "dnsPolicy": "local-filter", "failureMode": "strict", "preferredExitId": None, "allowedExitIds": list(ids.values()), "lanAccess": False, "preset": "movie", "revision": 0, "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+    o = pc.ask("run", "connection.connect", {"profileId": "film", "exitId": ids["chosen"]})
+    check(o["result"] == "ok", f"the computer connects straight to the exit: {o.get('reasonCode') or 'ok'}")
+    until(lambda: pc.ask("core.snapshot", {})["state"] == "EXIT_ACTIVE", "all checks of the app pass", 60)
+    return pc, m, ids, json.loads(file)["tunnelDns"][0]
+
+
+def second_exit_on_the_gateway(w: World, server: Machine) -> str:
+    """In use by a group of its own, so its tunnel is up all the time."""
+    p, gw = w.panel, w.lab.gw
+    key = re.search(r"--device-key (\S+)", gw.run("cavectl exits prepare")).group(1)
+    w.ssh(OTHER4, f"sudo cavectl exit add --device-key {key} --label Home --yes --expect-fingerprint {code_of(key)} --out home.json")
+    text = server.run("cat /srv/owner/home.json")
+    gw.write("/tmp/other.json", text)
+    gw.run(f"cavectl exits import /tmp/other.json --label Other --yes --expect-fingerprint {code_of(json.loads(text)['exitPublicKey'])}")
+    w.fresh()
+    exit_id = next(x["id"] for x in p.ask("GET", "/v1/exits")["exits"] if x["label"] == "Other")
+    p.change({"kind": "profile.create", "name": "Other", "mode": "GATEWAY_EXIT", "exitId": exit_id, "filters": ["ads"]})
+    profile = next(x["id"] for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "Other")
+    p.change({"kind": "group.create", "name": "Other", "profileId": profile})
+    until(lambda: next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["id"] == profile)["gate"] == "open", "the second exit of the gateway is ready", 40)
+    return profile
+
+
+def speeds(w: World, ways: list[Way], size: int, rounds: int = 5) -> dict:
+    """Large downloads, one path at a time and in turns, with the processor time
+    of the whole computer beside them. WireGuard works in the kernel, so nothing
+    smaller than the whole computer shows what it costs."""
+    def busy() -> tuple[float, float]:
+        n = [int(x) for x in w.lab.isp.run("head -1 /proc/stat").split()[1:9]]
+        return time.monotonic(), (sum(n) - n[3] - n[4]) / 100
+
+    got: dict[str, list[float]] = {x.name: [] for x in ways}
+    cost: dict[str, list[float]] = {x.name: [] for x in ways}
+    for i in range(rounds):
+        t, c = busy()
+        time.sleep(2)
+        t2, c2 = busy()
+        others = (c2 - c) / (t2 - t)
+        for x in ways[i % len(ways):] + ways[:i % len(ways)]:
+            t, c = busy()
+            got[x.name].append(x.pull(size))
+            t2, c2 = busy()
+            cost[x.name].append((c2 - c - others * (t2 - t)) / (size * 8 / 1e9))
+    return {name: {"mbit": round(statistics.median(v), 1), "all_mbit": [round(x, 1) for x in v], "cpu_s_per_gbit": round(statistics.median(cost[name]), 3)} for name, v in got.items()}
+
+
+@test("E12-01 P12-04")
+def video(w: World) -> None:
+    """Somebody watches for half an hour, on every path at the same time."""
+    lab, p, isp, gw = w.lab, w.panel, w.lab.isp, w.lab.gw
+    ways: list[Way] = []
+    captures: dict[str, Capture] = {}
+    seconds = w.minutes * 60
+    listener = None
+    try:
+        house_router(lab)
+        isp.run(lines())
+        pc, server, exits, inner = computer_with_exits(w)
+        other = second_exit_on_the_gateway(w, server)
+        w.fresh()
+        p.change({"kind": "group.create", "name": "Film", "profileId": w.away})
+        group = next(x for x in p.ask("GET", "/v1/groups")["groups"] if x["name"] == "Film")["id"]
+        tv = Client(lab.tv)
+        tv.join(p, "Film screen", group)
+        lab.neighbour.run(f"ip route replace default via 10.83.10.1 dev lan0; printf 'nameserver {DNS4}\\noptions timeout:2 attempts:1\\n' > /etc/resolv.conf")
+        program = (HERE / "player.py").read_text()
+        for m in (lab.internet, gw, lab.exit, pc, lab.c1, lab.c2, lab.tv, lab.neighbour):
+            m.write("/lab/player.py", program, "755")
+        near = lambda c: c.invite["confirm"].rsplit(":", 1)[0]
+        ways = [
+            Way("through the house", lab.c2, 8101, near(w.c2), {HOME4, HOME6}, w.c2.invite["endpoints"][0]),
+            Way("through the house and the exit", lab.tv, 8102, near(tv), {EXIT4, EXIT6}, tv.invite["endpoints"][0]),
+            Way("combined protection", lab.c1, 8103, near(w.c1), {EXIT4, EXIT6}, w.c1.invite["endpoints"][0]),
+            Way("straight to the exit", pc, 8104, inner, {EXIT4, EXIT6}, w.exit_file["endpoint"]),
+            Way("outside the VPN", lab.neighbour, 8105, "10.83.10.1", {LINE4}),
+        ]
+        outside = ways[-1]
+        # The devices of the gateway share a line of their own, so their delay is
+        # compared with what the gateway itself sees on it, outside every tunnel.
+        same_line = Way("the gateway itself", gw, 8106, "10.83.20.1", {HOME4}, link="wan0")
+        base = {x.name: outside if x.m is pc or x is outside else same_line for x in ways}
+        probing = [*ways, same_line]
+        lab.internet.run("systemd-run -q --unit=lab-video python3 /lab/player.py serve" + "".join(f" --address {a}" for a in (WEB4, WEB6)) + "".join(f" --port {x.port}" for x in probing))
+        until(lambda: lab.internet.ok("ss -ltn | grep -q :8106"), "the video server is up")
+        clock = lambda: float(isp.run("date +%s.%N"))
+
+        # A list as long as real ones, so that its update is real work too.
+        gw.run("{ grep -v '^[*@$]' /var/lib/cavevpn-filters/ads.rpz | grep -v filter-check | awk '{print $1}'; seq -f 'cavelab-n%.0f.net' 1 50000; } | sort -u > /tmp/first; cavectl filters import ads /tmp/first --source lab --license none --version first")
+
+        # First without a load, then large downloads, then the video.
+        begin = clock() + 3
+        for x in probing:
+            x.probe("quiet", begin, 20)
+        quiet = {x.name: x.result("quiet") for x in probing}
+        on_line = speeds(w, ways, 100_000_000)
+        isp.run("tc qdisc del dev wan0 root; tc qdisc del dev lan0 root")
+        free = speeds(w, ways, 400_000_000)
+        isp.run(lines())
+        note("large downloads on every path are done")
+
+        captures = {x.name: Capture(x.m, "lan0", x.past) for x in ways[:-1]}
+        captures["the line of the gateway"] = Capture(isp, "wan0", f"(host {WEB4} or host {WEB6} or port 53) and not port {ways[0].port} and not port {same_line.port}")
+        machines = {"gateway": (gw, "cavevpn.slice"), "exit server": (lab.exit, "cavevpn.slice"), "computer": (pc, "cavevpn-agent --unit cavevpn-guard")}
+        now = clock()
+        ahead, begin = now - time.time(), now + 15  # this computer and the lab have clocks of their own
+        since_begin = lambda: time.time() + ahead - begin
+        for m, units in machines.values():
+            m.run(f"rm -f /tmp/watch.json; systemd-run -q --unit=lab-flow-watch python3 /lab/player.py watch --begin {begin} --seconds {seconds} --out /tmp/watch.json --unit {units}")
+        for x in probing:
+            x.probe("probe", begin, seconds)
+        for i, x in enumerate(ways):
+            # One after the other, or the start would only show who wins the line.
+            for kind, rate in VIDEOS.items():
+                x.start(kind, "play", begin + 5 * i, seconds - 5 * i, f"--kind {kind} --rate {rate} --to web.example --port {x.port} {x.families}")
+        states: list[list] = []
+        listener = subprocess.Popen(["docker", "exec", "-u", "1000", pc.id, "/lab/ask", "states", str(int(seconds + 15))], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        threading.Thread(target=lambda: [states.append([round(since_begin(), 1), line.strip()]) for line in listener.stdout], daemon=True).start()
+        check(since_begin() < 0, "everybody is ready before the video begins")
+
+        def loss() -> str:
+            isp.run(f"{lines('loss 100%')}; sleep 2; {lines()}")
+            return "2 s in which both lines carry nothing to the house"
+
+        def lists() -> str:
+            gw.run("seq -f 'cavelab-late%.0f.net' 1 50 | cat /tmp/first - > /tmp/later")
+            said = gw.run("cavectl filters import ads /tmp/later --source lab --license none --version later")
+            check("names in force" in said, "the gateway takes a new filter list while everybody watches: " + said.strip())
+            now = next(c["enabled"] for c in pc.ask("filters.list", {})["categories"] if c["category"] == "trackers")
+            for value in (not now, now):
+                pc.ask("filters.setCategory", {"category": "trackers", "enabled": value})
+            return "new filter lists on the gateway and on the computer"
+
+        def measure() -> str:
+            w.fresh()
+            view = p.ask("POST", f"/v1/profiles/{other}/check")
+            check(view["gate"] == "open", "the gateway checks its other exit while everybody watches")
+            said = pc.refuses("exits.measure", {"exitIds": [exits["other"]]})
+            # The guard would drop the packets, and the other exit would look dead.
+            check("GUARD_ACTIVE" in said, "the app does not measure other exits behind its closed guard, and says so")
+            return "the other exits are measured"
+
+        plan = [(seconds * .2, loss), (seconds * .45, lists), (seconds * .7, measure)]
+        controls = {
+            "the capture on a device sees the video of the one outside": lambda: outside.m.run(f"timeout 20 tcpdump -nn -c 20 -i lan0 '{outside.past} and port {outside.port}' 2>/dev/null | wc -l"),
+            "the capture on the line sees the video that may be there": lambda: isp.run(f"timeout 20 tcpdump -nn -c 20 -i wan0 'host {WEB4} and port {ways[0].port}' 2>/dev/null | wc -l"),
+        }
+        events: list[dict] = []
+        gates: list[list] = []
+        exits_seen: set = set()
+        loads: list[float] = []
+        renewed = time.monotonic()
+        while since_begin() < seconds:
+            if since_begin() < 5:
+                time.sleep(1)
+                continue
+            for text in list(controls):
+                check(controls.pop(text)().strip() == "20", text)
+            if plan and since_begin() >= plan[0][0]:
+                since = clock()
+                name = plan.pop(0)[1]()
+                events.append({"name": name, "at_s": round(since - begin, 1), "from": since, "to": clock(), "seconds": round(clock() - since, 1)})
+                note(f"after {since - begin:.0f} s: {name}")
+            if time.monotonic() - renewed > 240:
+                w.fresh()
+                renewed = time.monotonic()
+            for x in p.ask("GET", "/v1/profiles")["profiles"]:
+                is_now = [x["name"], x["gate"], (x["verdict"] or {}).get("missing") or []]
+                if x["inUse"] and is_now != next((g[1:] for g in reversed(gates) if g[1] == x["name"]), None):
+                    gates.append([round(since_begin(), 1), *is_now])
+            exits_seen.add(pc.ask("core.snapshot", {})["activeExitId"])
+            loads.append(os.getloadavg()[0])
+            time.sleep(4)
+
+        time.sleep(1)
+        past = {name: c.stop(show=100000) for name, c in captures.items()}
+        captures = {}
+        probes = {x.name: x.result("probe") for x in probing}
+        others = [n for n in docker("ps", "--format", "{{.Names}}").stdout.decode().split() if not n.startswith(PREFIX)]
+        watched = {}
+        for name, (m, _) in machines.items():
+            until(lambda: m.ok("test -s /tmp/watch.json"), f"the watcher of the {name} ends", 60)
+            watched[name] = json.loads(m.run("cat /tmp/watch.json"))
+        carried = {name: sum(max(0, s[-1]["links"][k][way] - s[0]["links"][k][way]) for k in s[0]["links"] if k in s[-1]["links"] for way in ("rx", "tx")) * 8 / 1e9 for name, s in watched.items()}
+        report: dict = {
+            "test": "a long video", "warning": QUIET, "minutes": w.minutes, "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "source": subprocess.run(["git", "describe", "--always", "--dirty"], cwd=HERE, capture_output=True, text=True, check=False).stdout.strip(),
+            "conditions": {"kernel": gw.run("uname -r").strip(), "load": {"median": round(statistics.median(loads), 1), "highest": round(max(loads), 1), "cores": os.cpu_count(), "other_containers": len(others)}, "delay_ms": DELAY, "rate_mbit": RATE, "videos_mbit": VIDEOS, "segment_s": player.SEGMENT, "buffer_s": player.FULL,
+                           "text": f"Every path plays {len(VIDEOS)} videos at the same time, {VIDEOS['tcp']} Mbit/s over TCP and {VIDEOS['udp']} Mbit/s over UDP, in segments of {player.SEGMENT:g} s with up to {player.FULL:g} s in advance. Two lines of {RATE} Mbit/s with a round trip of {DELAY} ms: one for the three devices of the gateway, one for the computer and the device outside the VPN. Each path begins 5 s after the one before. All machines run on one computer. Its load was {statistics.median(loads):.1f} (median) and {max(loads):.1f} (highest) on {os.cpu_count()} cores, with {len(others)} containers of other work running. The computer with the straight path runs the desktop's service, built from this source and set up with the unit files of its package. Measuring other exits is refused there while the guard is closed, so only the gateway did it."},
+            "events": events, "paths": {}, "machines": {}, "gates": gates, "app_states": states,
+        }
+        far = lambda x: {k: player.delay(v[x.name]["far"]) for k, v in (("quiet", quiet), ("video", probes))}
+        for x in ways:
+            here, plain = far(x), far(base[x.name])
+            report["paths"][x.name] = {
+                "videos": {f"{kind} {rate} Mbit/s": player.judge(x.result(kind), probes[x.name], events, "tunnel" if x.tunnel else "home network") for kind, rate in VIDEOS.items()},
+                "outside_tunnel": len(past[x.name]) if x.tunnel else None, "outside_tunnel_first": past[x.name][:10] if x.tunnel else [],
+                "speed": {k: {**t[x.name], "percent": round(100 * t[x.name]["mbit"] / t[outside.name]["mbit"], 1), "cpu_s_per_gbit_more": round(t[x.name]["cpu_s_per_gbit"] - t[outside.name]["cpu_s_per_gbit"], 3)} for k, t in (("line", on_line), ("open", free))},
+                "delay": here, "delay_compared_with": base[x.name].name, "delay_added": {k: {q: round(here[k][q] - plain[k][q], 2) if None not in (here[k][q], plain[k][q]) else None for q in ("p50_ms", "p95_ms")} for k in here},
+                "probe_addresses": probes[x.name]["seen"], "near": player.delay(probes[x.name]["near"]),
+            }
+        report["machines"] = {name: {**player.use(s, carried[name]), "gbit": round(carried[name], 1)} for name, s in watched.items()}
+        report["line_of_the_gateway"] = past["the line of the gateway"][:10]
+        w.reports.mkdir(exist_ok=True)
+        (w.reports / "video.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+        (w.reports / "video.md").write_text(player.table(report))
+        print(player.table(report), flush=True)
+
+        # The report is there, whatever comes now.
+        plain = report["paths"][outside.name]["videos"]
+        for x in ways[:-1]:
+            r = report["paths"][x.name]
+            for kind, v in r["videos"].items():
+                check(v["segments"] + v["stalled_s"] / player.SEGMENT + 2 >= v["expected_at_least"], f"{x.name}, {kind}: played to the end, {v['segments']} segments")
+                check(len(v["stalls"]) <= len(plain[kind]["stalls"]), f"{x.name}, {kind}: the VPN added no stall ({len(v['stalls'])}, outside {len(plain[kind]['stalls'])})")
+                check(all(s["reason"] != "unknown" for s in v["stalls"]), f"{x.name}, {kind}: every stall has a reason")
+                check(not v["broken"], f"{x.name}, {kind}: no connection broke")
+                check({a for s in v["seen"].values() for a in s} == x.sees and all(len(s) == 1 for s in v["seen"].values()), f"{x.name}, {kind}: one address from the first to the last segment: {', '.join(sorted(x.sees))}")
+            check(len(r["probe_addresses"]) == 1 and set(r["probe_addresses"]) <= x.sees, f"{x.name}: one connection lived all the time with the same address")
+            check(r["outside_tunnel"] == 0, f"{x.name}: {r['outside_tunnel']} packets outside the tunnel" + "".join("\n      " + t for t in r["outside_tunnel_first"]))
+            check(r["speed"]["line"]["mbit"] >= 1.5 * sum(VIDEOS.values()), f"{x.name}: {r['speed']['line']['mbit']} Mbit/s are at least 1.5 times what the videos need")
+        check(not report["line_of_the_gateway"], f"nothing of a path with an exit shows on the line of the house: {report['line_of_the_gateway']}")
+        share = report["paths"][ways[0].name]["speed"]["line"]["percent"]
+        check(share >= 80, f"through the house: {share} % of the speed without a VPN, the target is 80 %")
+        check(all(g[2] == "open" for g in gates) and {g[1] for g in gates} >= {"Away", "All"}, f"the gateway kept every path open: {gates}")
+        gone = [s for s in states if s[1].split()[0] not in ("EXIT_ACTIVE", "DEGRADED", "CHECKING")]
+        check(states and not gone, f"the app stayed connected: {states}")
+        check(exits_seen == {exits["chosen"]}, "the app stayed with the chosen exit, although another one is allowed")
+        for name, m in report["machines"].items():
+            check(m["oldest_handshake_s"] is not None and m["oldest_handshake_s"] <= 180, f"{name}: no key got older than {m['oldest_handshake_s']} s")
+            check(not m["memory_mb"]["grows"], f"{name}: memory {m['memory_mb']['early']} MB early, {m['memory_mb']['late']} MB late")
+        if w.minutes < 30:
+            note(f"this was a try of {w.minutes:g} minutes and no result")
+    finally:
+        for c in captures.values():
+            c.stop()
+        for m in (gw, lab.exit, *(x.m for x in ways)):
+            calm(m)
+        if listener:
+            listener.kill()
+        lab.internet.run("systemctl stop lab-video 2>/dev/null; true", check=False)
+        isp.run("tc qdisc del dev wan0 root; tc qdisc del dev lan0 root; nft delete table ip house; true", check=False)
+        docker("network", "disconnect", "-f", PREFIX + "lan", isp.id, check=False)
+        docker("rm", "-f", PREFIX + "pc", PREFIX + "exit2", check=False)
 
 
 @test("P09-06 T05")
@@ -928,19 +1481,24 @@ def two_homes(w: World) -> None:
 
 @test("backup")
 def foreign_backup(w: World) -> None:
-    """Somebody who can write to the backup file adds a device of their own."""
+    """Somebody who can write to the backup file adds a device of their own, or
+    gives a device that has joined the place of another one."""
     gw = w.lab.gw
     peers = lambda: set(gw.run("wg show cavevpn0 peers").split())
     gw.run("cd /tmp && rm -f b.json forged.json && cavectl backup --out b.json >/dev/null")
     thief = gw.run("wg genkey | wg pubkey").strip()
-    gw.run(f"""python3 - <<'X'
+
+    def forge(file: str, how: str) -> None:
+        gw.run(f"""python3 - <<'X'
 import hashlib, json
 b = json.load(open("/tmp/b.json"))["backup"]
-index = max(d["addressIndex"] for d in b["devices"]) + 1
-b["devices"].append(dict(b["devices"][0], id="dv-ffffffffffff", publicKey="{thief}", addressIndex=index))
+{how}
 raw = json.dumps(b, separators=(",", ":"), ensure_ascii=False)
-open("/tmp/forged.json", "w").write('{{"sha256":"' + hashlib.sha256(raw.encode()).hexdigest() + '","backup":' + raw + '}}')
+open("/tmp/{file}", "w").write('{{"sha256":"' + hashlib.sha256(raw.encode()).hexdigest() + '","backup":' + raw + '}}')
 X""")
+
+    forge("forged.json", f"""index = max(d["addressIndex"] for d in b["devices"]) + 1
+b["devices"].append(dict(b["devices"][0], id="dv-ffffffffffff", publicKey="{thief}", addressIndex=index))""")
     mine = peers()
     said = gw.run("cavectl restore --yes /tmp/forged.json")
     code = re.search(r"^  ([0-9A-F]{4}(?:-[0-9A-F]{4}){5})  ", said, re.M)
@@ -955,6 +1513,17 @@ X""")
     w.panel.ask("POST", "/v1/devices/dv-ffffffffffff/revoke")
     said = gw.run("cavectl restore --yes --accept-unknown-devices /tmp/forged.json")
     check(peers() == mine and "does not know" not in said, "revoked, it does not come back, whatever the file and the options say")
+    forge("swapped.json", f"""one = next(d for d in b["devices"] if d["publicKey"] == "{w.c1.public}")
+two = next(d for d in b["devices"] if d["publicKey"] == "{w.c2.public}")
+one["publicKey"], two["publicKey"] = two["publicKey"], one["publicKey"]""")
+    said = gw.run("cavectl restore --yes /tmp/swapped.json")
+    lines = re.findall(r"^      (?:name|group|address): .+ -> .+$", said, re.M)
+    check("would change them" in said and len(lines) >= 4 and any("group:" in x for x in lines), "two known devices that changed places are shown with what is new: " + "; ".join(x.strip() for x in lines))
+    check(peers() == mine - {w.c1.public, w.c2.public}, "for a script neither of them gets the place of the other, and the rest stays connected")
+    gw.run("cavectl restore --yes --accept-unknown-devices /tmp/b.json")
+    check(peers() == mine, "the honest backup brings both back")
+    said = gw.run("cavectl restore --yes /tmp/b.json")
+    check(peers() == mine and "would change them" not in said and "does not know" not in said, "a backup of how things are now raises no question")
     w.panel = w.sign_in(gw)
     until(lambda: w.c2.sees() == HOME4, "the devices of the house are online", 60)
 
@@ -1408,13 +1977,25 @@ def uninstall(w: World) -> None:
         check(m.run(LEFT, check=False).strip() == "" and not m.ok("command -v cavectl"), f"after apt removed the package nothing of it is left on {m.name}")
 
 
+def keep_logs(place: pathlib.Path, seconds: float) -> None:
+    """What the machines wrote down until a test failed. The lab is gone soon.
+    A service that has nothing to say is quiet for minutes, so all of it is kept."""
+    for name in docker("ps", "--filter", f"name=^{PREFIX}", "--format", "{{.Names}}").stdout.decode().split():
+        r = docker("exec", name, "sh", "-c", f"journalctl -b --no-pager -o short-iso-precise -n 5000 -u 'cavevpn*' 2>/dev/null | grep -v '^-- No entries' && date -d '-{int(seconds)} seconds' '+-- the test that failed began at %Y-%m-%dT%H:%M:%S%:z'", check=False)
+        if r.stdout.strip():
+            file = place.with_name(f"{place.name}-{name.removeprefix(PREFIX)}.log")
+            file.write_bytes(r.stdout)
+            print(f"   the journal of {name} is in {file}", flush=True)
+
+
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--deb", required=True)
     a.add_argument("--old", help="a package of a lower version, for the upgrade")
-    a.add_argument("--out", help="write the results as JSON")
+    a.add_argument("--out", help="write the results as JSON, and beside it the journals of a test that fails")
     a.add_argument("--keep", action="store_true", help="leave the lab running")
     a.add_argument("--stop", action="store_true", help="stop at the first failure and leave the lab running")
+    a.add_argument("--minutes", type=float, default=World.minutes, help="length of the test named video. Its result needs 30, less is for trying it out")
     a.add_argument("names", nargs="*", help="only these tests, plus the ones they build on")
     o = a.parse_args()
     lab = Lab()
@@ -1422,11 +2003,13 @@ def main() -> int:
     lab.up()
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
+    w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
-        if i > last or o.names and name in skip and name not in o.names:
+        if i > last or name in long - set(o.names) or o.names and name in skip and name not in o.names:
             continue
         print(f"{name} [{ids}]", flush=True)
         notes.clear()
@@ -1440,6 +2023,11 @@ def main() -> int:
             print("   FAIL", str(e)[:3000], flush=True)
             if not isinstance(e, Failed):
                 traceback.print_exc()
+            if o.out:
+                try:
+                    keep_logs(pathlib.Path(o.out).with_suffix("").with_name(f"{pathlib.Path(o.out).stem}-{name}"), time.monotonic() - t)
+                except (OSError, Failed, subprocess.TimeoutExpired) as e2:
+                    print(f"   the journals could not be saved: {e2}", flush=True)
             if o.stop:
                 break
         results[name] |= {"seconds": round(time.monotonic() - t, 1), "evidence": list(notes)}

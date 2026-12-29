@@ -1,20 +1,20 @@
-import type { ReactElement } from "react";
-import { ChevronsUpDown, Clock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
+import { useRef, type ReactElement } from "react";
+import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
-import type { Operation } from "@cavevpn/contracts";
-import { Alert, Button, Menu, errorText, lackText, reasonText, type Lang } from "@cavevpn/ui";
+import type { Exit, Operation } from "@cavevpn/contracts";
+import { Alert, Button, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
-import { clock, useTicker } from "../lib/clock";
+import { clock, endOf, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
 import { confirmHint, mismatchText } from "../places/exitText";
-import { lastProof, neverAnswered } from "../state/connection";
+import { lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
 import { missingText, stageName } from "../state/status";
-import { AccessNeeded } from "../views/parts";
+import { AccessNeeded, useLimit } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
 
 const T = texts({
@@ -22,9 +22,11 @@ const T = texts({
   profile: ["Προφίλ", "Profile"],
   noProfile: ["Κανένα προφίλ", "No profile"],
   manage: ["Διαχείριση προφίλ", "Manage profiles"],
+  managed: ["του διαχειριστή", "of the administrator"],
   recommended: ["Προτεινόμενη έξοδος", "Recommended exit"],
   preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
   chosen: ["Επιλεγμένη έξοδος", "Selected exit"],
+  last: ["Τελευταία έξοδος", "Last exit"],
   active: ["Ενεργή", "Active"],
   selected: ["Επιλεγμένη", "Selected"],
   exit: ["Έξοδος", "Exit"],
@@ -32,6 +34,14 @@ const T = texts({
   noExitText: ["Πρόσθεσε έναν server ή ένα αρχείο WireGuard.", "Add a server or a WireGuard file."],
   pick: ["Διάλεξε έξοδο", "Choose an exit"],
   pickText: ["Από τη λίστα ή από τον χάρτη.", "From the list or from the map."],
+  place: ["Επιλεγμένη τοποθεσία", "Selected place"],
+  noneHere: ["Δεν έχεις έξοδο εδώ. Διάλεξε μία.", "You have no exit here. Choose one."],
+  noneFits: ["Καμία έξοδος δεν ταιριάζει εδώ", "No exit fits here"],
+  pickHere: ["{n} {n|έξοδος|έξοδοι}. Διάλεξε μία.", "{n} {n|exit|exits}. Choose one."],
+  gone: ["Η έξοδος που είχες επιλέξει δεν υπάρχει πια", "The exit you selected no longer exists"],
+  goneText: ["Καμία άλλη δεν πήρε τη θέση της. Διάλεξε εσύ την επόμενη.", "No other exit took its place. Choose the next one yourself."],
+  unfit: ["Εδώ καμία έξοδος δεν καλύπτει το προφίλ «{profile}»", "No exit here meets the profile “{profile}”"],
+  unfitText: ["Δεν άλλαξα ούτε τη χώρα ούτε το προφίλ. Αυτό το αποφασίζεις εσύ.", "Neither the country nor the profile was changed. That is for you to decide."],
   filtersOnly: ["Τοπικά φίλτρα", "Local filters"],
   filtersText: ["Η δημόσια IP σου δεν αλλάζει.", "Your public IP does not change."],
   localFilters: ["Τοπικά φίλτρα", "Local filters"],
@@ -47,10 +57,13 @@ const T = texts({
   recovering: ["Έλεγχος μετά την επανεκκίνηση", "Checking after the restart"],
   recoveringStrict: ["Η αυστηρή προστασία κρατά το Internet κλειστό. Ελέγχω ότι ο αποκλεισμός ισχύει ακόμη, το πολύ για 10 δευτερόλεπτα. Μπορείς να αποσυνδεθείς και τώρα.", "Strict protection keeps the Internet closed. I am checking that the block still holds, for 10 seconds at most. You can also disconnect now."],
   recoveringOpen: ["Ελέγχω τι έμεινε από την προηγούμενη σύνδεση. Μέχρι τότε δεν ξέρω αν υπάρχει προστασία.", "I am checking what is left of the last connection. Until then I do not know whether you are protected."],
+  explain: ["Εξήγησέ το", "Explain this"],
+  to: ["Προς: {exit}", "To: {exit}"],
   slow: ["Αργεί περισσότερο από το συνηθισμένο", "This takes longer than usual"],
   slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
   blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
   blockedText: ["Τίποτα δεν βγαίνει στο Internet μέχρι να επιστρέψει η προστασία ή να αποσυνδεθείς εσύ.", "Nothing leaves for the Internet until protection is back or you disconnect."],
+  blockedWaits: ["Τίποτα δεν βγαίνει στο Internet. Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος.", "Nothing leaves for the Internet. It goes on by itself when the exit answers."],
   lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
   noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
   unverified: ["Δεν έχει δηλωθεί ποια δημόσια IP περιμένεις", "The public IP to expect is not set"],
@@ -67,6 +80,9 @@ const T = texts({
 /** Reasons that mean "the server did not answer". */
 const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST", "TUNNEL_SILENT"]);
 
+/** With these a block ends without anybody: the service keeps looking for the exit behind it. "Lost" says so in its own text. */
+const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
+
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
 
@@ -78,22 +94,25 @@ export function ConnectionPanel(): ReactElement {
   const lang = useLang();
   const panel = usePanel();
   const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+  const operation = useAgent(newestOperation)?.operationId;
   const now = useProofClock();
   const pending = usePending(CONNECTION);
   const cancelling = usePending("cancel");
   const linking = usePending("link");
+  const root = useRef<HTMLElement>(null);
+  useKeptFocus(root, ".panel__main");
   const busy = panel.main.action === "cancel" ? cancelling : panel.main.action === "retry-link" ? linking : pending;
 
-  // One more action fits beside the main one. Two names of exits, a running step or the long word for "continue" leave no room for it.
-  const below = panel.others.length > 1 || (["change", "paused", "moving"].includes(panel.kind) && panel.others.length > 0);
+  // One more action fits beside the main one. Two names of exits, a running step, the long word for "continue" or the advice for the first exit leave no room for it.
+  const below = panel.others.length > 1 || (["change", "paused", "moving", "empty"].includes(panel.kind) && panel.others.length > 0);
   const other = (action: ActionId): ReactElement => (
-    <Button key={action} variant="quiet" className="panel__other" disabled={pending} onClick={() => void perform(app, action, panel)}>
+    <Button key={action} variant="quiet" className="panel__other" waiting={pending} onClick={() => void perform(app, action, panel)}>
       {action === "enable-filters" ? t("localFilters") : actionLabel(action, lang)}
     </Button>
   );
 
   return (
-    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-testid="panel">
+    <section ref={root} className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
       <Notice panel={panel} />
       <div className="panel__top">
         <ProfileButton panel={panel} />
@@ -104,7 +123,7 @@ export function ConnectionPanel(): ReactElement {
             className="panel__main"
             data-testid="main-action"
             variant={["disconnect", "disable-filters", "cancel", "wait"].includes(panel.main.action) ? "secondary" : "primary"}
-            disabled={!panel.main.enabled}
+            waiting={!panel.main.enabled}
             pending={busy ? t(waitText(panel.main.action)) : null}
             onClick={() => void perform(app, panel.main.action, panel)}
           >
@@ -148,7 +167,8 @@ function ProfileButton({ panel }: { panel: Panel }): ReactElement {
         ...profiles.map((profile) => ({
           id: profile.profileId,
           label: profile.displayName,
-          hint: routeText(profile.routingMode, lang),
+          hint: profile.managed ? `${routeText(profile.routingMode, lang)} · ${t("managed")}` : routeText(profile.routingMode, lang),
+          ...(profile.managed ? { icon: <Lock size={16} aria-hidden="true" /> } : {}),
           current: profile.profileId === panel.profile?.profileId,
           onSelect: () => app.ui.set({ profileId: profile.profileId }),
         })),
@@ -179,6 +199,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const picked = useUi((s) => s.exitId);
+  const last = useAgent((s) => s.last?.exitId ?? null);
   const box = (label: string, name: string, sub: string | null): ReactElement => (
     <div className="panel__place">
       <span className="panel__label">{label}</span>
@@ -188,7 +209,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
       <span className="panel__sub">{sub ?? "\u00a0"}</span>
     </div>
   );
-  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} />;
+  if (panel.operation && (panel.kind === "moving" || panel.kind === "permission")) return <Progress operation={panel.operation} target={panel.target} />;
   if (panel.kind === "change") {
     return (
       <dl className="panel__change" data-testid="change">
@@ -210,25 +231,29 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
   if (panel.kind === "filters") return box(t("exit"), t("filtersOnly"), t("filtersText"));
   if (panel.kind === "empty") return box(t("exit"), t("noExit"), t("noExitText"));
   if (panel.chosen) {
-    const label = picked ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.rank === 1 ? "recommended" : "exit";
+    const label = picked || panel.place ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.exitId === last ? "last" : panel.chosen.rank === 1 ? "recommended" : "exit";
     return box(t(label), panel.chosen.label, placeOf(panel.chosen.locationId, lang));
   }
-  return box(t("exit"), panel.kind === "choose" ? t("pick") : "…", panel.kind === "choose" ? t("pickText") : null);
+  if (panel.kind !== "choose") return box(t("exit"), "…", null);
+  if (!panel.place) return box(t("exit"), t("pick"), t("pickText"));
+  const { id, exits, missing } = panel.place;
+  return box(t("place"), placeOf(id, lang) ?? "…", exits === 0 ? t("noneHere") : missing.length ? t("noneFits") : t("pickHere", { n: exits }));
 }
 
 /** The real step and the real time. There is no percentage, because nobody can compute one. */
-function Progress({ operation }: { operation: Operation }): ReactElement {
+function Progress({ operation, target }: { operation: Operation; target: Exit | null }): ReactElement {
+  const t = useText(T);
   const lang = useLang();
   useTicker(true);
   return (
-    <div className="panel__place" role="status">
+    <div className="panel__place" role="status" aria-atomic="false">
       <span className="panel__label cv-num" aria-hidden="true">
         <Clock size={12} aria-hidden="true" /> {formatDuration(clock().now() - Date.parse(operation.startedAt))}
       </span>
       <span className="panel__name" data-testid="stage">
         <span>{stageName(operation.stage, lang)}</span>
       </span>
-      <span className="panel__sub">{"\u00a0"}</span>
+      <span className="panel__sub">{target ? t("to", { exit: target.label }) : "\u00a0"}</span>
     </div>
   );
 }
@@ -241,22 +266,26 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
   const snapshot = useAgent((s) => s.snapshot);
   const denied = useAgent((s) => s.link === "denied");
   const { operation } = panel;
+  const limit = useLimit(failure);
   // Only when the exit itself is silent. A refused permission has another reason.
   const silent = (code: string | null | undefined): string | null => (code && NO_ANSWER.has(code) && panel.chosen && neverAnswered(panel.chosen) ? confirmHint(lang) : null);
   const moving = panel.kind === "moving" || panel.kind === "permission";
   useTicker(moving || panel.kind === "paused");
   if (denied) return <AccessNeeded />;
   if (failure) {
-    const text = errorText(failure, lang);
+    const text = limit?.text ?? errorText(failure, lang);
     return (
       <Alert
         tone="bad"
         live="alert"
         title={text.title}
         actions={
-          <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
-            {t("close")}
-          </Button>
+          <>
+            {limit ? <OpenProfile panel={panel} /> : null}
+            <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.actions.forget(CONNECTION)}>
+              {t("close")}
+            </Button>
+          </>
         }
       >
         {silent(failure.reasonCode) ?? text.next}
@@ -289,7 +318,9 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     const proof = lastProof(snapshot);
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
-        {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)}
+        <p>
+          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
+        </p>
       </Alert>
     );
   }
@@ -301,33 +332,42 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     if (reason || names) {
       return (
         <Alert tone={panel.kind === "unsure" ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
-          {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null}
+          <p>
+            {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null} <Explain />
+          </p>
         </Alert>
       );
     }
   }
   if (panel.kind === "paused" && snapshot?.pausedUntil) {
     return (
-      <Alert tone="wait" title={<span className="cv-num">{t("paused", { left: formatDuration(Date.parse(snapshot.pausedUntil) - clock().now()) })}</span>}>
+      <Alert tone="wait" title={<span className="cv-num">{t("paused", { left: formatDuration(endOf(snapshot.pausedUntil) - clock().now()) })}</span>}>
         {t("pausedText")}
       </Alert>
     );
   }
-  if (panel.lacks.length && !panel.main.enabled) {
+  if (panel.gone) {
+    return (
+      <Alert
+        tone="wait"
+        live="alert"
+        title={t("gone")}
+        actions={
+          <Button variant="quiet" icon={<X size={16} aria-hidden="true" />} onClick={() => app.ui.set({ exitId: null, placeId: null })}>
+            {t("close")}
+          </Button>
+        }
+      >
+        {t("goneText")}
+      </Alert>
+    );
+  }
+  if (panel.lacks.length && (!panel.main.enabled || panel.kind === "choose")) {
     return (
       <Alert
         tone="wait"
         title={t("noStrict")}
-        actions={
-          <Button
-            onClick={() => {
-              app.ui.set({ profileId: panel.profile?.profileId ?? null });
-              go(app, "profiles");
-            }}
-          >
-            {t("openProfile")}
-          </Button>
-        }
+        actions={<OpenProfile panel={panel} />}
       >
         {lackText(panel.lacks, lang)}
       </Alert>
@@ -337,6 +377,13 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="wait" title={t("cannot")}>
         {panel.mismatches.map((code) => mismatchText(code, lang)).join(" ")}
+      </Alert>
+    );
+  }
+  if (panel.place?.missing.length && !panel.chosen && (panel.kind === "choose" || panel.kind === "change")) {
+    return (
+      <Alert tone="wait" live="status" title={t("unfit", { profile: panel.profile?.displayName ?? "" })}>
+        {panel.place.missing.map((code) => mismatchText(code, lang)).join(" ")} {t("unfitText")}
       </Alert>
     );
   }
@@ -358,6 +405,32 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     );
   }
   return null;
+}
+
+function OpenProfile({ panel }: { panel: Panel }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  return (
+    <Button
+      onClick={() => {
+        app.ui.set({ profileId: panel.profile?.profileId ?? null });
+        go(app, "profiles");
+      }}
+    >
+      {t("openProfile")}
+    </Button>
+  );
+}
+
+/** Opens the details with the explanation. It stands in the last line of the text, because one more line would cover the tools of the map in the smallest window. */
+function Explain(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  return (
+    <button type="button" className="text-button" onClick={() => app.ui.set({ details: true, explain: true })}>
+      {t("explain")}
+    </button>
+  );
 }
 
 function PauseMenu(): ReactElement {

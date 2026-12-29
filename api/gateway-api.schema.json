@@ -726,20 +726,45 @@
     "BackupCheck": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sameGateway", "devices", "unknown"],
+      "required": ["sameGateway", "devices", "doubts", "renamed"],
       "properties": {
         "sameGateway": {"type": "boolean"},
         "devices": {"type": "integer", "minimum": 0},
-        "unknown": {
-          "description": "Devices whose key this gateway does not have now. They come back as expired unless the owner names them.",
+        "doubts": {
+          "description": "Devices whose key this gateway does not have now, or has with another entry, name, group or address. They come back as expired unless the owner names them.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "name", "code"],
-            "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "code": {"type": "string"}}
+            "required": ["code", "file", "now"],
+            "properties": {
+              "code": {"type": "string"},
+              "file": {"$ref": "#/$defs/DeviceFact"},
+              "now": {"description": "Null when no device has the key now.", "anyOf": [{"$ref": "#/$defs/DeviceFact"}, {"type": "null"}]}
+            }
+          }
+        },
+        "renamed": {
+          "description": "Groups and profiles that exist now and would get another name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "now", "file"],
+            "properties": {"kind": {"enum": ["group", "profile"]}, "now": {"type": "string"}, "file": {"type": "string"}}
           }
         }
+      }
+    },
+    "DeviceFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "group", "address"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "group": {"description": "The name the group has now, when it exists now.", "type": "string"},
+        "address": {"type": "string"}
       }
     },
     "SelfCode": {"type": "object", "additionalProperties": false, "required": ["code"], "properties": {"code": {"type": "string"}}},

@@ -16,7 +16,8 @@
   min-height: 0;
   display: grid;
   grid-template: 64px minmax(0, 1fr) / var(--rail) var(--list) minmax(0, 1fr);
-  overflow: hidden;
+  /* Not "hidden": focus and search inside the page may scroll that, and the head would be gone. */
+  overflow: clip;
 }
 
 .skip {
@@ -535,6 +536,16 @@
   outline-offset: -4px;
 }
 
+/* Close up, the map would stop above the panel like a cut sheet. The whole Earth never reaches this far down. */
+.map::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 5cqh;
+  background: linear-gradient(to bottom, transparent, var(--cv-canvas));
+  pointer-events: none;
+}
+
 .map__canvas {
   position: absolute;
   inset: 0;
@@ -576,10 +587,18 @@
 }
 
 /* Everything that belongs to the map stands at the top, where the panel never covers it. */
+/* Close up there is land behind these words. Their ground has the colour of the scene, so around the whole Earth nobody sees it. */
+.map__readout,
+.legend {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cv-canvas) 86%, transparent);
+}
+
 .map__readout {
   position: absolute;
-  right: 88px;
-  top: 12px;
+  right: 80px;
+  top: 8px;
   font: var(--cv-type-small);
   color: var(--cv-text-2);
   white-space: pre;
@@ -600,8 +619,8 @@
 
 .legend {
   position: absolute;
-  left: 24px;
-  top: 12px;
+  left: 16px;
+  top: 8px;
   display: grid;
   gap: 4px;
   font: var(--cv-type-small);
@@ -743,18 +762,16 @@
   font: var(--cv-type-exit);
 }
 
-.panel__name > span {
+/* Two lines before anything is cut: a name or an advice that ends in dots helps nobody. */
+.panel__name > span,
+.panel__sub,
+.panel__change dd,
+.facts dd > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-}
-
-.panel__sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .panel__name > svg {
@@ -785,9 +802,6 @@
 }
 
 .panel__change dd {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font: 600 0.9375rem/1.5rem var(--cv-font);
 }
 
@@ -831,15 +845,14 @@
 
 .facts dd {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font: var(--cv-type-label);
 }
 
-.facts dd > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.facts dd > svg {
+  flex: none;
+  margin-top: 2px;
 }
 
 .panel__others {
@@ -901,6 +914,54 @@
   }
 }
 
+/* Explanations ------------------------------------------------------------------ */
+
+.text-button {
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--cv-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-button:hover {
+  text-decoration-thickness: 2px;
+}
+
+.advice {
+  display: grid;
+  gap: 12px;
+}
+
+.advice__rules {
+  display: grid;
+  gap: 6px;
+}
+
+/* The lines of a model are its own, and a long word of it must not push the page. */
+.advice__text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.advice__name {
+  font-weight: 600;
+}
+
+.advice__model {
+  display: grid;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--cv-line);
+}
+
+.advice__from {
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+
 /* Details ---------------------------------------------------------------------- */
 
 /* With room, the scene moves aside, so the main action is never under the drawer. */
@@ -957,6 +1018,11 @@
 
 .ip code {
   font: 600 0.9375rem/1.5rem var(--cv-mono);
+  overflow-wrap: anywhere;
+}
+
+.pairs code {
+  font: 500 0.8125rem/1.25rem var(--cv-mono);
   overflow-wrap: anywhere;
 }
 
@@ -1140,7 +1206,7 @@
   .panel__sub,
   .panel__change dd,
   .facts dd > span {
-    white-space: normal;
+    -webkit-line-clamp: none;
   }
 }
 

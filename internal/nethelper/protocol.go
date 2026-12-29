@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/netstate"
@@ -266,6 +267,20 @@ func (h Health) Local() bool {
 		}
 	}
 	return true
+}
+
+// missing names what is not proven, with the reason, for the log.
+func (h Health) missing() []string {
+	var out []string
+	for _, x := range []struct {
+		name string
+		Finding
+	}{{"resolver", h.Resolver}, {"filters", h.Filters}, {"upstream", h.Upstream}, {"tunnel", h.Tunnel}, {"route", h.Route}, {"address", h.Address}} {
+		if x.Status != "pass" && x.Status != "unsupported" && (x.name != "address" || x.Status == "fail") {
+			out = append(out, strings.TrimSuffix(x.name+"="+x.Status+"/"+x.Code, "/"))
+		}
+	}
+	return out
 }
 
 // PeerStatus is what the kernel knows about a device.

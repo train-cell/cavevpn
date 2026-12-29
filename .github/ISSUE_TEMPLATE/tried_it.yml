@@ -1,0 +1,45 @@
+name: I tried it on my computer
+description: Tell us what worked and what did not. Good news helps as much as bad news.
+title: "Tried on: "
+labels: [platform report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. No feature is called verified on a system before somebody ran it there.
+        Do not include private keys, IP addresses, domains you visit or WireGuard files.
+        You can write in English or Greek.
+  - type: input
+    id: system
+    attributes:
+      label: Operating system, version and processor
+      placeholder: Windows 11 24H2, Intel Core i5
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Cave VPN version
+      description: Settings, then Help. For a source build, the commit.
+    validations:
+      required: true
+  - type: checkboxes
+    id: steps
+    attributes:
+      label: What worked?
+      description: Leave a box empty when it failed or when you did not try it, and say below which of the two.
+      options:
+        - label: Installing
+        - label: The window opens and says what is on
+        - label: Connecting, and the window names the exit
+        - label: The public address changed
+        - label: Filters
+        - label: Closing the lid or suspending, then going on
+        - label: Restarting the computer
+        - label: Disconnecting, and the Internet works as before
+        - label: Removing Cave VPN, and nothing of it stays
+  - type: textarea
+    id: notes
+    attributes:
+      label: What went wrong, or what surprised you?
+      description: "`cavevpn doctor` prints what is in place. Read it before you paste it."

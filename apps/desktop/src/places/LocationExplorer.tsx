@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Search, Server, Star, X } from "lucide-react";
+import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
 import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, errorText, type Lang } from "@cavevpn/ui";
@@ -61,6 +61,7 @@ const T = texts({
   staleText: ["Βλέπεις όσα ήξερα {age}.", "You see what was known {age}."],
   again: ["Δοκιμή ξανά", "Try again"],
   found: ["{n} {n|αποτέλεσμα|αποτελέσματα}", "{n} {n|result|results}"],
+  compare: ["Σύγκριση εξόδων", "Compare exits"],
   measure: ["Μέτρηση εξόδων", "Measure exits"],
   measuring: ["Μέτρηση…", "Measuring…"],
 });
@@ -193,6 +194,13 @@ export function LocationExplorer(): ReactElement {
     [exits.data, lang, tab, opened, homeLocationId, recents, cities],
   );
   const sections = useMemo(() => build(wanted), [build, wanted]);
+  // Down right after a letter means the list that belongs to it, and not the one before.
+  const enterSoon = useRef(false);
+  useEffect(() => {
+    if (!enterSoon.current || wanted !== query) return;
+    enterSoon.current = false;
+    list.current?.enter();
+  }, [wanted, query]);
 
   const preview = (found: readonly Section[]): boolean => {
     const first = found[0]?.rows[0];
@@ -250,7 +258,10 @@ export function LocationExplorer(): ReactElement {
             autoComplete="off"
             spellCheck={false}
             value={query}
-            onChange={(event) => setQuery(app, event.target.value)}
+            onChange={(event) => {
+              enterSoon.current = false;
+              setQuery(app, event.target.value);
+            }}
             onCompositionStart={() => {
               composing.current = true;
             }}
@@ -261,7 +272,8 @@ export function LocationExplorer(): ReactElement {
               // While an input method builds a letter, its keys belong to it.
               if (composing.current || event.nativeEvent.isComposing) return;
               if (event.key === "ArrowDown") {
-                if (list.current?.enter()) event.preventDefault();
+                if (wanted !== query) enterSoon.current = true;
+                if (enterSoon.current || list.current?.enter()) event.preventDefault();
               } else if (event.key === "Enter") {
                 event.preventDefault();
                 // The list may still be one key behind. Enter answers what the field says now.
@@ -381,6 +393,15 @@ function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query
       {t("noResultsText")}
     </EmptyState>
   );
+}
+
+/** Opens the exits compared in words. */
+export function CompareButton(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const ready = useReady();
+  const some = useAgent((s) => (s.exits.data?.length ?? 0) > 0);
+  return <IconButton label={t("compare")} icon={<Scale size={20} aria-hidden="true" />} disabled={!ready || !some} onClick={() => openDialog(app, { kind: "exit-compare" })} />;
 }
 
 /** Asks the service to time every exit. Nothing is measured without this press. */

@@ -4,6 +4,7 @@ import { hasReason } from "@cavevpn/ui";
 import { DemoAgent } from "../../src/demo/agent";
 import { readOptions } from "../../src/demo/start";
 import { DemoClock } from "../../src/demo/clock";
+import { say } from "../../src/lib/text";
 import { ruleText, serviceText, targetText } from "../../src/state/lanRules";
 import { pathText } from "../../src/views/parts";
 
@@ -42,5 +43,19 @@ describe("the words of the service", () => {
     expect(shown.filter((r) => r.builtin).map((r) => r.reason)).toEqual(all(rules, /Reason: "([A-Z_]+)"/g));
     const { providers } = await agent.call("filters.list", {});
     for (const provider of providers) expect(provider.sees).toEqual(all(go("settings.go"), /Sees: \[\]string\{([^}]+)\}/g)[0]!.split(", ").map((s) => s.replaceAll('"', "")));
+  });
+});
+
+describe("a text that is missing", () => {
+  const table = { both: ["Ένα", "One"], greek: ["{n} {n|κανόνας|κανόνες}", ""], english: ["", "Only <b>English</b> {n}"], none: ["", ""] } as never;
+  const word = (lang: "el" | "en", key: string, params?: { n: number }) => say<string>(table, lang)(key, params);
+
+  it("is taken from the other language, with the grammar of that language", () => {
+    expect([word("el", "both"), word("en", "both")]).toEqual(["Ένα", "One"]);
+    expect(word("el", "english", { n: 1234 })).toBe("Only <b>English</b> 1,234");
+    expect(word("en", "greek", { n: 1 })).toBe("1 κανόνας");
+  });
+  it("is a plain sentence when no language has it, and never the key", () => {
+    for (const key of ["none", "never-written", "constructor", "__proto__"]) expect([word("el", key), word("en", key)], key).toEqual(["Το κείμενο λείπει", "Text missing"]);
   });
 });

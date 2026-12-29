@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    window::Color, AppHandle, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    window::Color, AppHandle, LogicalSize, Manager, PhysicalPosition, Theme, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 pub const MAIN: &str = "main";
@@ -23,6 +23,7 @@ static REPLACING: AtomicBool = AtomicBool::new(false);
 
 const DARK: Color = Color(0x07, 0x14, 0x24, 0xff);
 const LIGHT: Color = Color(0xf3, 0xf7, 0xfa, 0xff);
+const BLACK: Color = Color(0x00, 0x00, 0x00, 0xff);
 
 /// Brings the window to the front, creating it when there is none.
 pub fn show(app: &AppHandle, route: Option<&'static str>) {
@@ -32,6 +33,7 @@ pub fn show(app: &AppHandle, route: Option<&'static str>) {
         let window = match app.get_webview_window(MAIN) {
             Some(window) => {
                 let _ = window.unminimize();
+                bring_back(&app, &window);
                 let _ = window.show();
                 if let Some(route) = route {
                     // The name comes from a fixed list, never from outside.
@@ -90,6 +92,7 @@ fn create(
         .devtools(cfg!(debug_assertions))
         .focused(front)
         .background_color(background)
+        .theme(frame(hub.theme()))
         // Without this the system would tell the page the path of a dropped
         // file. The navigation rule below stops the page from opening it.
         .disable_drag_drop_handler()
@@ -98,7 +101,10 @@ fn create(
         .general_autofill_enabled(false);
     #[cfg(target_os = "macos")]
     {
-        builder = builder.allow_link_preview(false);
+        // The title bar shows the color of the window, so both are one piece.
+        builder = builder
+            .allow_link_preview(false)
+            .title_bar_style(tauri::TitleBarStyle::Transparent);
     }
     let place = placement::restore(hub.saved().window, &screens(app), main_screen(app));
     if let Some(p) = place {
@@ -117,9 +123,7 @@ fn create(
             let _ = window.maximize();
         }
     }
-    if hub.theme().is_none_or(|t| t == PreferencesTheme::System) {
-        let _ = window.set_background_color(Some(self::background(None, window.theme().ok())));
-    }
+    paint(app, &window);
     let _ = window.show();
     hub.milestone("window-visible");
     let handle = app.clone();
@@ -127,10 +131,36 @@ fn create(
     Ok(window)
 }
 
+/// Gives title bar and background the look that the person chose for the page.
+pub fn dress(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(window) = app.get_webview_window(MAIN) {
+            let _ = window.set_theme(frame(app.state::<App>().hub.theme()));
+            paint(&app, &window);
+        }
+    });
+}
+
+fn paint(app: &AppHandle, window: &WebviewWindow) {
+    let color = background(app.state::<App>().hub.theme(), window.theme().ok());
+    let _ = window.set_background_color(Some(color));
+}
+
+/// What the system draws around the page. `None` follows the computer.
+fn frame(chosen: Option<PreferencesTheme>) -> Option<Theme> {
+    match chosen {
+        None | Some(PreferencesTheme::System) => None,
+        Some(PreferencesTheme::Light) => Some(Theme::Light),
+        Some(PreferencesTheme::Dark | PreferencesTheme::HighContrast) => Some(Theme::Dark),
+    }
+}
+
 /// The color behind the page, so that opening never flashes white.
 fn background(chosen: Option<PreferencesTheme>, system: Option<Theme>) -> Color {
     match (chosen, system) {
         (Some(PreferencesTheme::Light), _) => LIGHT,
+        (Some(PreferencesTheme::HighContrast), _) => BLACK,
         (None | Some(PreferencesTheme::System), Some(Theme::Light)) => LIGHT,
         _ => DARK,
     }
@@ -163,6 +193,36 @@ fn screens(app: &AppHandle) -> Vec<Screen> {
         .collect()
 }
 
+/// The screen of a hidden window may have been unplugged meanwhile. Not every
+/// system moves a window that nobody sees.
+fn bring_back(app: &AppHandle, window: &WebviewWindow) {
+    let Some(now) = place_of(window) else { return };
+    let Some(p) = placement::back_in_sight(now, &screens(app), main_screen(app)) else {
+        return;
+    };
+    if p.maximized {
+        let _ = window.unmaximize();
+    }
+    let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
+    let _ = window.set_size(LogicalSize::new(p.width, p.height));
+    if p.maximized {
+        let _ = window.maximize();
+    }
+}
+
+fn place_of(window: &WebviewWindow) -> Option<Place> {
+    let at = window.outer_position().ok()?;
+    let size = window.inner_size().ok()?;
+    let scale = window.scale_factor().ok()?;
+    Some(Place {
+        x: at.x,
+        y: at.y,
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+        maximized: window.is_maximized().unwrap_or(false),
+    })
+}
+
 fn main_screen(app: &AppHandle) -> usize {
     let main = app.primary_monitor().ok().flatten();
     let all = app.available_monitors().unwrap_or_default();
@@ -187,6 +247,11 @@ fn on_event(app: &AppHandle, event: &WindowEvent) {
                 hub.outbox.signal("window://blur");
             }
             look(app);
+        }
+        WindowEvent::ThemeChanged(_) => {
+            if let Some(window) = app.get_webview_window(MAIN) {
+                paint(app, &window);
+            }
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             remember_place(app);
@@ -234,18 +299,8 @@ fn remember_place(app: &AppHandle) {
         }
         return;
     }
-    if let (Ok(at), Ok(size), Ok(scale)) = (
-        window.outer_position(),
-        window.inner_size(),
-        window.scale_factor(),
-    ) {
-        hub.saved().window = Some(Place {
-            x: at.x,
-            y: at.y,
-            width: f64::from(size.width) / scale,
-            height: f64::from(size.height) / scale,
-            maximized: false,
-        });
+    if let Some(place) = place_of(&window) {
+        hub.saved().window = Some(place);
     }
 }
 
@@ -387,8 +442,15 @@ mod tests {
         assert_eq!(background(None, Some(Theme::Light)), LIGHT);
         assert_eq!(
             background(Some(PreferencesTheme::HighContrast), Some(Theme::Light)),
-            DARK
+            BLACK
         );
         assert_eq!(background(None, None), DARK);
+        assert_eq!(frame(None), None);
+        assert_eq!(frame(Some(PreferencesTheme::System)), None);
+        assert_eq!(frame(Some(PreferencesTheme::Light)), Some(Theme::Light));
+        assert_eq!(
+            frame(Some(PreferencesTheme::HighContrast)),
+            Some(Theme::Dark)
+        );
     }
 }

@@ -97,7 +97,7 @@ func (v View) Resolver(pr Profile, f ResolverFiles) (string, error) {
 		{"outgoing-range", "512"}, {"num-queries-per-thread", "256"}, {"edns-buffer-size", "1232"},
 		{"hide-identity", "yes"}, {"hide-version", "yes"}, {"harden-glue", "yes"}, {"harden-dnssec-stripped", "yes"},
 		{"harden-below-nxdomain", "yes"}, {"qname-minimisation", "yes"}, {"aggressive-nsec", "yes"}, {"deny-any", "yes"},
-		{"module-config", `"respip validator iterator"`}, {"val-permissive-mode", "no"},
+		{"module-config", `"respip validator iterator"`}, {"val-permissive-mode", "no"}, {"ede", "yes"},
 		{"extended-statistics", "yes"}, {"statistics-cumulative", "yes"},
 		{"tls-cert-bundle", quote(f.CABundle)},
 	} {

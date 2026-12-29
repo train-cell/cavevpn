@@ -44,15 +44,27 @@ export class CameraController {
   zoom = 1;
   projection: Projection = "globe";
   frame: Frame = { width: 1, height: 1, diameter: 1 };
-  /** Turned off by the person or by the system. The camera then jumps. */
-  still = false;
 
+  private calm = false;
   private move: Move | null = null;
   private spin: { lon: number; lat: number; last: number } | null = null;
   private rotation: readonly number[] = [];
   private rotationFor: LonLat | null = null;
 
   constructor(private readonly changed: () => void) {}
+
+  /** Movement is turned off by the person or by the system. The camera then jumps. */
+  get still(): boolean {
+    return this.calm;
+  }
+  /** Somebody who turns movement off means the flight that is under way too. It ends at once where it was going. */
+  set still(calm: boolean) {
+    this.calm = calm;
+    if (!calm || !this.moving) return;
+    const [to, zoom] = this.move ? [this.move.to, this.move.zoomTo] : [this.centre, this.zoom];
+    this.stop();
+    this.set(to, zoom);
+  }
 
   get moving(): boolean {
     return this.move !== null || this.spin !== null;
@@ -125,6 +137,15 @@ export class CameraController {
       ms: MOTION.cameraMin + (MOTION.cameraMax - MOTION.cameraMin) * share,
     };
     this.changed();
+  }
+
+  /** The first picture turns the last bit of the way to its place, once. */
+  arrive(now: number): void {
+    if (this.still || this.moving) return;
+    const [to, zoom] = [this.centre, this.zoom];
+    this.set([to[0] - 40, to[1] * 0.6], zoom);
+    this.moveTo(to, zoom, now);
+    if (this.move) this.move.ms = MOTION.cameraMax;
   }
 
   /** Moves the animation on. False when nothing is left to do. */
@@ -237,6 +258,19 @@ export class CameraController {
       y: height / 2 - r * (m[3]! * v[0] + m[4]! * v[1] + m[5]! * v[2]),
       facing: m[6]! * v[0] + m[7]! * v[1] + m[8]! * v[2],
     };
+  }
+
+  /**
+   * The same for a point above the ground, `lift` in radii of the Earth. It can
+   * be seen beyond the edge, until the Earth itself is in the way.
+   */
+  projectAbove(point: LonLat, lift: number): { x: number; y: number; seen: boolean } {
+    const at = this.project(point);
+    if (this.projection === "flat") return { x: at.x, y: at.y, seen: true };
+    const { width, height } = this.frame;
+    const x = (at.x - width / 2) * (1 + lift);
+    const y = (at.y - height / 2) * (1 + lift);
+    return { x: width / 2 + x, y: height / 2 + y, seen: at.facing >= 0 || Math.hypot(x, y) >= this.radius };
   }
 
   /** The place under a pixel, or null beside the Earth. */

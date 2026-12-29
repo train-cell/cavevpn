@@ -1,5 +1,5 @@
-import { clusterPoints, greatCircle, splitAtAntimeridian, type Cluster, type ClusterPoint, type LonLat } from "@cavevpn/atlas";
-import type { MapPalette, Palette } from "@cavevpn/ui";
+import { RAD, angularDistance, clusterPoints, greatCircle, splitAtAntimeridian, type Cluster, type ClusterPoint, type LonLat } from "@cavevpn/atlas";
+import { MOTION, type MapPalette, type Palette } from "@cavevpn/ui";
 import type { CameraController } from "./CameraController";
 
 export type PinState = "active" | "selected" | "plain" | "unavailable";
@@ -34,6 +34,26 @@ const PRIORITY: Record<PinState, number> = { active: 0, selected: 1, plain: 2, u
 const GROUP_PIXELS = 30;
 /** Half of a 44 pixel target. */
 const REACH = 22;
+/** How high a route rises over the globe, for each radian of its way and at most. */
+const RISE = 0.16;
+const HIGHEST = 0.32;
+/** A new route draws itself once from its start. Nothing on the map moves for ever. */
+const DRAW: Record<Route["kind"], number> = { preview: MOTION.drawer, active: MOTION.cameraMax };
+/** The ring that opens once around an exit when its connection is confirmed. */
+const RING = 600;
+
+interface Path {
+  key: string;
+  kind: Route["kind"];
+  /** Points with their height over the ground, in pieces for the flat map. */
+  parts: { point: LonLat; lift: number }[][];
+  length: number;
+  to: LonLat;
+  /** When it began to draw itself. */
+  since: number;
+  /** The preview that it takes the place of stays until it has arrived. */
+  over: boolean;
+}
 
 interface Drawn {
   x: number;
@@ -48,7 +68,9 @@ export class MarkerLayer {
   private points: ClusterPoint[] = [];
   private clusters: Cluster[] = [];
   private clusteredFor = 0;
-  private paths: { kind: Route["kind"]; parts: LonLat[][] }[] = [];
+  private paths: Path[] = [];
+  /** What was there when the map opened did not just happen. */
+  private opened = false;
   private drawn: Drawn[] = [];
   private hover: string | null = null;
   private readonly context: CanvasRenderingContext2D;
@@ -69,19 +91,28 @@ export class MarkerLayer {
     this.map = map;
   }
 
-  setScene(scene: MarkerScene): void {
+  setScene(scene: MarkerScene, now: number): void {
     if (scene.pins !== this.scene.pins) {
       this.byId = new Map(scene.pins.map((pin) => [pin.id, pin]));
       this.points = scene.pins.map((pin) => ({ id: pin.id, point: pin.point, priority: PRIORITY[pin.state] }));
       this.clusteredFor = 0;
     }
     if (scene.routes !== this.scene.routes) {
-      this.paths = scene.routes.flatMap(({ from, to, kind }) => {
+      const before = new Map(this.paths.map((path) => [path.key, path]));
+      this.paths = scene.routes.flatMap(({ from, to, kind }): Path[] => {
+        const key = `${kind} ${from.join()} ${to.join()}`;
+        const known = before.get(key);
+        if (known) return [known];
         const line = greatCircle(from, to);
         // One place has no way to itself, and no line is drawn for it.
-        return line.length > 1 ? [{ kind, parts: splitAtAntimeridian(line) }] : [];
+        if (line.length < 2) return [];
+        const way = angularDistance(from, to);
+        const top = Math.min(HIGHEST, way * RAD * RISE);
+        const parts = splitAtAntimeridian(line).map((part) => part.map((point) => ({ point, lift: top * Math.sin(Math.PI * Math.min(1, angularDistance(from, point) / way)) })));
+        return [{ key, kind, parts, length: parts.reduce((sum, part) => sum + part.length, 0), to, since: this.opened ? now : -Infinity, over: kind === "active" && before.has(key.replace("active", "preview")) }];
       });
     }
+    this.opened ||= scene.pins.length > 0;
     this.scene = scene;
   }
 
@@ -91,7 +122,8 @@ export class MarkerLayer {
     return true;
   }
 
-  render(camera: CameraController, ratio: number): void {
+  /** True while a new route is still on its way. */
+  render(camera: CameraController, ratio: number, now: number): boolean {
     const { width, height } = camera.frame;
     const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -102,8 +134,16 @@ export class MarkerLayer {
     c.setTransform(ratio, 0, 0, ratio, 0, 0);
     c.clearRect(0, 0, width, height);
     this.group(camera);
-    for (const path of this.paths) this.drawRoute(c, camera, path);
+    let more = false;
+    for (const path of this.paths) {
+      const age = camera.still ? Infinity : now - path.since;
+      if (path.over && age < DRAW.active) this.drawRoute(c, camera, { ...path, kind: "preview" }, 1);
+      this.drawRoute(c, camera, path, Math.min(1, Math.max(0, age / DRAW[path.kind])));
+      if (path.kind === "active") this.drawRing(c, camera, path.to, (age - DRAW.active) / RING);
+      more ||= age < DRAW[path.kind] + (path.kind === "active" ? RING : 0);
+    }
     this.drawPins(c, camera, width, height);
+    return more;
   }
 
   /** Groups only change with the zoom, in steps, so they stay calm while the globe turns. */
@@ -114,22 +154,36 @@ export class MarkerLayer {
     this.clusters = clusterPoints(this.points, GROUP_PIXELS / step);
   }
 
-  private drawRoute(c: CanvasRenderingContext2D, camera: CameraController, route: { kind: Route["kind"]; parts: LonLat[][] }): void {
-    c.beginPath();
-    for (const part of route.parts) {
-      let open = false;
-      for (const point of part) {
-        const at = camera.project(point);
-        if (at.facing < 0) {
-          open = false;
-          continue;
+  private drawRoute(c: CanvasRenderingContext2D, camera: CameraController, route: Path, done: number): void {
+    // Quick at first and calm at the end, like the camera.
+    const reach = Math.ceil(route.length * (1 - (1 - done) ** 3));
+    const trace = (raised: boolean): void => {
+      let left = reach;
+      c.beginPath();
+      for (const part of route.parts) {
+        let open = false;
+        for (const { point, lift } of part) {
+          if (left-- <= 0) return;
+          const at = camera.projectAbove(point, raised ? lift : 0);
+          if (at.seen) {
+            if (open) c.lineTo(at.x, at.y);
+            else c.moveTo(at.x, at.y);
+          }
+          open = at.seen;
         }
-        if (open) c.lineTo(at.x, at.y);
-        else c.moveTo(at.x, at.y);
-        open = true;
       }
-    }
+    };
     c.lineCap = "round";
+    c.lineJoin = "round";
+    if (camera.projection === "globe") {
+      // The shadow on the ground shows how high the line is.
+      trace(false);
+      c.strokeStyle = this.map.labelHalo;
+      c.lineWidth = 3;
+      c.globalAlpha = 0.35;
+      c.stroke();
+    }
+    trace(true);
     c.setLineDash(route.kind === "preview" ? [2, 7] : []);
     c.strokeStyle = this.map.labelHalo;
     c.lineWidth = 5;
@@ -140,6 +194,19 @@ export class MarkerLayer {
     c.lineWidth = 2.5;
     c.stroke();
     c.setLineDash([]);
+  }
+
+  private drawRing(c: CanvasRenderingContext2D, camera: CameraController, point: LonLat, done: number): void {
+    if (done <= 0 || done >= 1) return;
+    const at = camera.project(point);
+    if (at.facing < 0.04) return;
+    c.beginPath();
+    c.arc(at.x, at.y, 8 + 26 * (1 - (1 - done) ** 3), 0, 7);
+    c.strokeStyle = this.palette.ok;
+    c.lineWidth = 2.5;
+    c.globalAlpha = 1 - done;
+    c.stroke();
+    c.globalAlpha = 1;
   }
 
   private drawPins(c: CanvasRenderingContext2D, camera: CameraController, width: number, height: number): void {
@@ -186,7 +253,9 @@ export class MarkerLayer {
         c.arc(x, y, 3, 0, 7);
         c.fillStyle = map.labelHalo;
         c.fill();
-      } else if (pin.state === "selected") {
+      }
+      // The ring says it without a colour, also around a group that holds the chosen one.
+      if (pin.state === "selected") {
         c.beginPath();
         c.arc(x, y, radius + 4, 0, 7);
         c.strokeStyle = palette.accent;

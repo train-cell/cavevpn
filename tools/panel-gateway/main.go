@@ -156,6 +156,14 @@ func run(panel string, port int, lists bool) error {
 					}
 					return r
 				})
+			case "provider-silent":
+				k.Health(func(p netstate.Profile) nethelper.Health {
+					r := nettest.Good(p)
+					if c.On {
+						r.Upstream = nethelper.Finding{Status: "fail", Code: "DNS_UNAVAILABLE", At: time.Now().UTC()}
+					}
+					return r
+				})
 			case "refuse": // a step of the kernel fails
 				k.Fail(c.ID, c.On)
 			case "join": // the device's side of an invitation

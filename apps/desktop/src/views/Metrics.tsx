@@ -91,7 +91,7 @@ const T = texts({
   cleared: ["Το ιστορικό διαγράφηκε.", "The history was deleted."],
   diagnostics: ["Αρχείο διαγνωστικών", "Diagnostics file"],
   diagnosticsText: ["Αυτά ακριβώς θα γραφτούν στο αρχείο. Δεν στέλνεται πουθενά.", "This is exactly what the file will hold. It is not sent anywhere."],
-  open: ["Προεπισκόπηση", "Preview"],
+  open: ["Προεπισκόπηση διαγνωστικών", "Preview diagnostics"],
   diagnosticsField: ["Πεδίο", "Field"],
   diagnosticsValue: ["Τιμή", "Value"],
   excluded: ["Δεν περιλαμβάνονται: {list}.", "Not included: {list}."],

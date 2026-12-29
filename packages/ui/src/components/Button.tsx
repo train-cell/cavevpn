@@ -10,20 +10,24 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
   /** Text shown while the action runs. The button keeps its width and its focus. */
   pending?: string | false | null;
+  /** Looks and reads as disabled for the moment and does nothing, but keeps the focus. A disabled button would drop it. */
+  waiting?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }
 
-export function Button({ variant = "secondary", size = "m", icon, pending, className, children, onClick, disabled, type = "button", ...rest }: ButtonProps): ReactElement {
+export function Button({ variant = "secondary", size = "m", icon, pending, waiting, className, children, onClick, disabled, type = "button", ...rest }: ButtonProps): ReactElement {
   const busy = Boolean(pending);
+  const idle = busy || waiting;
   return (
     <button
       {...rest}
       type={type}
       disabled={disabled}
-      aria-disabled={busy || undefined}
+      aria-disabled={idle || undefined}
       aria-busy={busy || undefined}
+      data-waiting={(waiting && !busy) || undefined}
       className={cx("cv-button", `cv-button--${variant}`, size === "l" && "cv-button--l", className)}
-      onClick={busy ? (event) => event.preventDefault() : onClick}
+      onClick={idle ? (event) => event.preventDefault() : onClick}
     >
       <span className="cv-button__face" data-hidden={busy || undefined} aria-hidden={busy || undefined}>
         {icon}

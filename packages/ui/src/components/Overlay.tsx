@@ -78,12 +78,14 @@ interface DrawerProps {
   closeLabel: string;
   onClose: () => void;
   children: ReactNode;
+  /** Buttons beside the title. */
+  actions?: ReactNode;
   side?: "right" | "left";
   className?: string;
 }
 
 /** A side panel. The page behind it stays usable, and closing it returns the focus. */
-export function Drawer({ open, title, closeLabel, onClose, children, side = "right", className }: DrawerProps): ReactElement | null {
+export function Drawer({ open, title, closeLabel, onClose, children, actions, side = "right", className }: DrawerProps): ReactElement | null {
   const heading = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -113,6 +115,7 @@ export function Drawer({ open, title, closeLabel, onClose, children, side = "rig
         <h2 id={id} ref={heading} tabIndex={-1}>
           {title}
         </h2>
+        {actions ? <span className="cv-drawer__actions">{actions}</span> : null}
         <IconButton label={closeLabel} icon={<X size={20} aria-hidden="true" />} side="left" onClick={onClose} />
       </div>
       <div className="cv-drawer__body">{children}</div>
