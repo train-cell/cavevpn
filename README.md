@@ -84,7 +84,7 @@ It is not an anonymity network, not a tool against censorship, and it does not g
 | System | State |
 |---|---|
 | Linux on ARM | Real tunnels, firewall, DNS and packages are tested in a lab of containers |
-| Linux on Intel and AMD | Packages are built, a connection has not been tested |
+| Linux on Intel and AMD | The same network lab passes on a hosted computer. The installed package has not connected there yet |
 | macOS on Apple silicon | Early. The tunnel has run on a hosted virtual Mac with macOS 26. When the exit died, two packets left beside it, and that is not fixed yet |
 | Windows | Early. The setup and the guard have run on a hosted Windows Server 2025. A tunnel has never run there, and Windows 11 has not been tried |
 

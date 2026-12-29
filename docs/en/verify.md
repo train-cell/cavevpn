@@ -72,7 +72,7 @@ The list of dependencies with their licences is in `reports/sbom.cdx.json`, the 
 
 ## What these checks do not show
 
-- They ran on ARM computers. The 64-bit Intel and AMD builds are the same source and were not run.
+- Most of them ran on ARM computers. For Intel and AMD the network lab runs on a hosted computer. The installed package has not connected there yet.
 - macOS: the service and its tunnel have run on a hosted virtual Mac with macOS 26. When the exit died there, two packets of an application left beside the tunnel. This is open. A Mac on a desk, sleep and Wi-Fi are not tried.
 - Windows: the setup and the guard have run on a hosted machine with Windows Server 2025. The tunnel has never run there. The limits are in [ADR 0004](../adr/0004-windows-wfp.md).
 - Nobody outside the project has audited the code.

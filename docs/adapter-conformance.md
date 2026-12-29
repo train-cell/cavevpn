@@ -9,7 +9,7 @@ An operating system counts as verified only when the same code has run there. A 
 | System | Code | State | What is missing |
 |---|---|---|---|
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Verified in the lab** with Ubuntu 24.04 and Fedora 44 | A real computer with Wi-Fi, sleep and a battery |
-| Linux x86_64 | the same | Built, not tested | A computer with x86_64 |
+| Linux x86_64 | the same | **Verified in the lab** on a hosted computer, the same scenarios | A real computer, as above |
 | macOS | `internal/platform/darwin` | Has run on a hosted virtual Mac with macOS 26, with open faults | A Mac for tests |
 | Windows | `internal/platform/windows`, `native/windows` | The guard has run on a hosted Windows Server 2025, the tunnel never | Windows 11 x64 and the signed `wireguard.dll` |
 
