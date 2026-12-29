@@ -123,6 +123,67 @@ func TestFiltersDecideLikeThePolicy(t *testing.T) {
 	}
 }
 
+// For single packets the sender is unknown. They pass exactly when the policy lets
+// at least one sender do this, and what it lets nobody do is stopped whatever
+// connection it belongs to.
+func TestSinglePacketsFollowThePolicy(t *testing.T) {
+	local := []netip.Addr{addr("127.0.0.1")}
+	r := rand.New(rand.NewPCG(11, 12))
+	remotes := []string{"198.51.100.1", "2001:db8::1", "203.0.113.7", "9.9.9.9", "10.9.0.1", "192.168.1.20", "192.168.1.1",
+		"127.0.0.1", "ff02::1:ff00:1", "ff02::16", "ff02::1:2", "fe80::1", "255.255.255.255", "::1"}
+	for name, edit := range map[string]func(*platform.Plan){
+		"tunnel":                   func(*platform.Plan) {},
+		"hold":                     func(p *platform.Plan) { p.Hold = true },
+		"hold with local resolver": func(p *platform.Plan) { p.Hold, p.DNS.Servers = true, local },
+		"filters only":             func(p *platform.Plan) { p.Tunnel, p.DNS.Servers = nil, local },
+		"strict without tunnel":    func(p *platform.Plan) { p.Tunnel, p.Strict, p.DNS.Servers = nil, true, local },
+	} {
+		p := testPlan()
+		edit(&p)
+		g := policy.BuildGuard(p, now)
+		fs := renderPackets(g, tunnelLUID, runWeight, now)
+		passed, stopped := 0, 0
+		for range 40_000 {
+			pk := policy.Packet{Link: policy.Link(r.IntN(3)), Protocol: []string{"udp", "tcp", "icmpv6"}[r.IntN(3)], Remote: addr(remotes[r.IntN(len(remotes))])}
+			if pk.Protocol == "icmpv6" {
+				if pk.Remote.Is4() {
+					continue
+				}
+				pk.ICMPType = []uint8{128, 131, 133, 135, 136, 137, 143}[r.IntN(7)]
+			} else {
+				pk.RemotePort = []uint16{0, 53, 67, 443, 547, 631, 853, 51820}[r.IntN(8)]
+				pk.LocalPort = []uint16{68, 546, 40000}[r.IntN(3)]
+			}
+			l := packetV4
+			if pk.Remote.Is6() {
+				l = packetV6
+			}
+			if r.IntN(5) == 0 {
+				pk.Local = map[layer]netip.Addr{packetV4: addr("10.9.0.2"), packetV6: addr("fd09::2")}[l]
+			}
+			want := false
+			for _, pk.From = range []policy.Account{policy.AccountOther, policy.AccountAgent, policy.AccountDNS} {
+				for _, pk.HopLimit = range []uint8{1, 64, 255} {
+					pk.Transport = pk.From == policy.AccountAgent
+					ok, _ := g.Decide(pk, now)
+					want = want || ok
+				}
+			}
+			if got := decide(fs, l, pk); got != want {
+				t.Fatalf("%s: %+v: the filters say %v, the policy says %v", name, pk, got, want)
+			}
+			if want {
+				passed++
+			} else {
+				stopped++
+			}
+		}
+		if passed < 1000 || stopped < 1000 {
+			t.Errorf("%s: %d packets passed and %d were stopped, so the comparison proves little", name, passed, stopped)
+		}
+	}
+}
+
 func TestAnswersAndVirtualMachines(t *testing.T) {
 	g := policy.BuildGuard(testPlan(), now)
 	fs := renderFilters(g, tunnelLUID, runWeight, now)

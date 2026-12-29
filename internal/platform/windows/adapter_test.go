@@ -331,6 +331,40 @@ func TestTheGuardIsBelievedOnlyWithProof(t *testing.T) {
 	})
 }
 
+// A connection from before the guard is not asked for again in time. Its packets
+// have to be stopped one by one, and those that may leave must not be.
+func TestOlderConnectionsAreCutOff(t *testing.T) {
+	m := &pc{}
+	a := newAdapter(t.TempDir(), m)
+	connect(t, a, strictPlan(), journal{})
+	for what, c := range map[string]struct {
+		pk   policy.Packet
+		pass bool
+	}{
+		"an open page":              {policy.Packet{Link: policy.LinkOutside, Protocol: "tcp", Remote: addr("198.51.100.1"), RemotePort: 443, LocalPort: 50035}, false},
+		"with a tunnel address":     {policy.Packet{Link: policy.LinkOutside, Protocol: "udp", Remote: addr("203.0.113.7"), RemotePort: 51820, Local: addr("10.9.0.2")}, false},
+		"the exit":                  {policy.Packet{Link: policy.LinkOutside, Protocol: "udp", Remote: addr("203.0.113.7"), RemotePort: 51820}, true},
+		"inside the tunnel":         {policy.Packet{Link: policy.LinkTunnel, Protocol: "tcp", Remote: addr("198.51.100.1"), RemotePort: 443}, true},
+		"on this computer":          {policy.Packet{Link: policy.LinkLoopback, Protocol: "tcp", Remote: addr("127.0.0.1"), RemotePort: 8000}, true},
+		"an address for the card":   {policy.Packet{Link: policy.LinkOutside, Protocol: "udp", Remote: addr("192.168.1.1"), RemotePort: 67, LocalPort: 68}, true},
+		"a network that is allowed": {policy.Packet{Link: policy.LinkOutside, Protocol: "udp", Remote: addr("192.168.1.9"), RemotePort: 443}, true},
+		"a neighbour is asked":      {policy.Packet{Link: policy.LinkOutside, Protocol: "icmpv6", ICMPType: 135, Remote: addr("2001:db8::7")}, true},
+	} {
+		l := packetV4
+		if c.pk.Remote.Is6() {
+			l = packetV6
+		}
+		if got := decide(m.run, l, c.pk); got != c.pass {
+			t.Errorf("%s: %v", what, got)
+		}
+	}
+	for _, f := range m.boot {
+		if f.layer.packet() {
+			t.Errorf("nothing is older than the start of Windows: %+v", f)
+		}
+	}
+}
+
 // A plan without anything takes the guard away. The tunnel has to go first, or
 // the exit could reach this computer in between.
 func TestNoTunnelWithoutAGuard(t *testing.T) {

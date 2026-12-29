@@ -52,11 +52,18 @@ const (
 	// Packets of virtual machines and containers, which pass through.
 	forwardV4
 	forwardV6
+	// Every single packet that leaves, also one of a connection from before the
+	// guard. Windows does not know the sender here.
+	packetV4
+	packetV6
 )
 
-func (l layer) v6() bool      { return l == connectV6 || l == acceptV6 || l == forwardV6 }
+func (l layer) v6() bool {
+	return l == connectV6 || l == acceptV6 || l == forwardV6 || l == packetV6
+}
 func (l layer) accept() bool  { return l == acceptV4 || l == acceptV6 }
-func (l layer) forward() bool { return l >= forwardV4 }
+func (l layer) forward() bool { return l == forwardV4 || l == forwardV6 }
+func (l layer) packet() bool  { return l == packetV4 || l == packetV6 }
 
 // identity is who sends. Windows knows the program and the account.
 type identity int
@@ -150,6 +157,51 @@ func renderFilters(g policy.Guard, link uint64, base uint64, now time.Time) []fi
 	return out
 }
 
+// renderPackets repeats the guard for single packets. The filters above decide
+// about connections, and about one from before the guard only when Windows asks
+// again. On a real Windows such a connection still sent data after the guard was
+// complete.
+//
+// Nobody knows the sender here, so what one sender may do is open to all of them.
+// That gives nothing away: a new connection has to pass both. The filters for the
+// next start do not need this, because nothing is open before Windows starts.
+func renderPackets(g policy.Guard, link uint64, base uint64, now time.Time) []filter {
+	var out []filter
+	add := func(f filter) { f.who = anyone; out = append(out, f) }
+	both := []layer{packetV4, packetV6}
+	for _, r := range g.Rules {
+		if r.Link == policy.LinkLoopback {
+			for _, l := range both {
+				renderRule(add, r, l, link)
+			}
+		}
+	}
+	for _, a := range g.Protect {
+		l := packetV4
+		if a.Is6() {
+			l = packetV6
+		}
+		add(filter{name: policy.CounterGuard, layer: l, notOnLink: link, local: a, icmpType: -1})
+	}
+	for _, r := range g.Rules {
+		if r.Link == policy.LinkInside || r.Link == policy.LinkLoopback || !r.Until.IsZero() && !now.Before(r.Until) || r.Link == policy.LinkTunnel && link == 0 {
+			continue
+		}
+		for _, l := range both {
+			renderRule(add, r, l, link)
+		}
+	}
+	if g.Block {
+		for _, l := range both {
+			add(filter{name: policy.CounterGuard, layer: l, icmpType: -1})
+		}
+	}
+	for i := range out {
+		out[i].weight = base + uint64(len(out)-i)
+	}
+	return out
+}
+
 // held is true while the tunnel is not open to everyone.
 func held(g policy.Guard) bool {
 	for _, r := range g.Rules {
@@ -177,8 +229,13 @@ func renderRule(add func(filter), r policy.Rule, l layer, link uint64) {
 	case policy.LinkOutside:
 		base.notOnLink = link
 	}
+	if l.packet() && !r.Accept && (r.Transport || len(r.From) > 0) {
+		return // it would stop the others too
+	}
 	who := []identity{anyone}
-	if r.Transport {
+	if l.packet() {
+		// Whoever it is, see renderPackets.
+	} else if r.Transport {
 		// The driver opens its socket in the name of the process that set the
 		// tunnel up.
 		who = []identity{agent}
@@ -196,9 +253,10 @@ func renderRule(add func(filter), r policy.Rule, l layer, link uint64) {
 	remotes := r.Remote
 	if len(remotes) == 0 {
 		remotes = []netip.Prefix{{}}
-		if len(r.ICMPTypes) > 0 {
+		if len(r.ICMPTypes) > 0 && !l.packet() {
 			// The platform cannot compare the hop limit. These destinations never
-			// leave the local link, which gives the same result.
+			// leave the local link, which gives the same result. For single packets
+			// that is too narrow: a neighbour is also asked at its global address.
 			remotes = []netip.Prefix{netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff02::/16")}
 		}
 	}
