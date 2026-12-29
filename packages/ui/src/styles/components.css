@@ -333,9 +333,9 @@
   outline-offset: 3px;
 }
 
-/* A choice that does not exist here. Words beside it say why. */
-.cv-segmented__item:has(input:disabled) > span,
-.cv-cards__item:has(input:disabled) {
+/* A choice that cannot be made here. Words beside it say why. The one that holds stays easy to read. */
+.cv-segmented__item:has(input:disabled:not(:checked)) > span,
+.cv-cards__item:has(input:disabled:not(:checked)) {
   opacity: 0.5;
   cursor: not-allowed;
 }

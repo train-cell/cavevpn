@@ -717,3 +717,64 @@ test.describe("updates", () => {
     await expect(section.getByRole("button")).toHaveCount(0);
   });
 });
+
+test.describe("a profile of the administrator", () => {
+  test("can be read, used and copied, and is locked with its reason", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en", managed: true }, "profiles");
+    const list = cave.page.getByRole("navigation", { name: "Profile list" });
+    await expect(list.getByRole("button", { name: /Γραφείο/ })).toContainText("Of the administrator");
+    await list.getByRole("button", { name: /Γραφείο/ }).click();
+    const page = cave.page.getByRole("main");
+    await expect(page).toContainText("Set by the administrator of this computer");
+    await expect(page).toContainText("It cannot be changed or deleted here.");
+    await expect(page.getByRole("img", { name: "Locked by the administrator" })).toHaveCount(5);
+    const form = page.locator("form.stack");
+    for (const field of await form.locator("input, select, textarea").all()) await expect(field).toBeDisabled();
+    for (const name of ["Check", "Discard changes", "Delete profile"]) await expect(button(cave, name)).toHaveCount(0);
+
+    await button(cave, "Copy").click();
+    await cave.page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
+    await expect(list.getByRole("button", { name: /Γραφείο, copy/ })).toHaveAttribute("aria-current", "true");
+    await expect(cave.page.getByLabel("Name", { exact: true })).toBeEnabled();
+    expect(await cave.commands()).toEqual(["profiles.clone"]);
+  });
+
+  test("is a limit for the others: a draft that protects less is refused at its field", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en", managed: true }, "profiles");
+    await expect(cave.page.getByRole("main")).toContainText("The administrator has set the minimum with the profile “Γραφείο”.");
+    await cave.page.getByLabel("Name", { exact: true }).fill("Travel");
+    await button(cave, "Check").click();
+    const failure = cave.page.getByRole("group", { name: "If protection is lost" }).locator("..");
+    await expect(failure).toContainText("The administrator asks for: Block");
+    await expect(cave.page.getByRole("alert").last()).toContainText("The setting in the way is “If protection is lost” of this profile. In the administrator's profile “Γραφείο” it is “Block”.");
+    // The person changes it. Nothing does that by itself.
+    await expect(cave.page.getByRole("radio", { name: "Block", exact: true })).not.toBeChecked();
+    await cave.page.getByRole("radio", { name: "Block", exact: true }).check({ force: true });
+    await expect(failure).not.toContainText("The administrator asks for");
+    await cave.page.getByRole("switch", { name: "Access to the local network" }).check({ force: true });
+    await button(cave, "Check").click();
+    await expect(cave.page.getByText("The administrator asks for: Off")).toBeVisible();
+    await cave.page.getByRole("switch", { name: "Access to the local network" }).uncheck({ force: true });
+    await button(cave, "Check").click();
+    await expect(cave.page.getByRole("dialog")).toContainText("Travel");
+    expect(await cave.commands()).toEqual(["policy.preview", "policy.preview", "policy.preview"]);
+  });
+
+  test("refuses to connect with less, says why, and chooses nothing else", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en", managed: true });
+    await cave.main.click();
+    const alert = cave.panel.getByRole("alert");
+    await expect(alert).toContainText("The administrator asks for more protection");
+    await expect(alert).toContainText("“If protection is lost”");
+    await expect(cave.panel).toContainText("Εξωτερική έξοδος");
+    await cave.advance(10_000);
+    await expect(cave.status).toContainText("VPN is off");
+    expect(await cave.commands()).toEqual(["connection.connect"]);
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Γραφείο.*of the administrator/ }).click();
+    await cave.panel.getByRole("button", { name: "Dismiss" }).click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.status).toContainText("External exit active");
+  });
+});
