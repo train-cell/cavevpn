@@ -139,9 +139,20 @@ func (e *Engine) recheck(reason string, address bool) findings {
 			bad = f.judge()
 		}
 	}
+	late := false
 	if unanswered(bad) && l.mode() != ModeFilters && !interrupted(ctx) {
-		if bad = e.withoutNames(ctx, l, f, bad, silence, began, before, counted); bad == nil && !interrupted(ctx) {
+		if silence {
+			began -= silenceLimit // that long the counters had stood still already
+		}
+		switch quiet := e.quiet(ctx, began, before, counted); {
+		case interrupted(ctx):
+		case quiet >= deadLimit:
+			bad = e.noHandshake(f)
+		case quiet >= silenceLimit:
+			e.waitForTunnel()
 			return f
+		default:
+			late, bad = true, f.withoutNames(bad)
 		}
 	}
 	switch {
@@ -160,9 +171,17 @@ func (e *Engine) recheck(reason string, address bool) findings {
 			return f
 		}
 	}
-	c.lateSince, c.quietSince = 0, 0
 	e.update(func(m *model) { e.adopt(m, l, f) })
 	e.planChecks()
+	switch {
+	case !late:
+		c.lateSince, c.quietSince = 0, 0
+	case c.lateSince == 0:
+		c.lateSince = began
+		fallthrough
+	case e.mono()-c.lateSince < lateFast:
+		c.nextCheck = e.mono() + lateGap
+	}
 	return f
 }
 
