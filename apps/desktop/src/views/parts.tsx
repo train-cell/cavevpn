@@ -30,6 +30,7 @@ const T = texts({
   "reduces-protection": ["Μειώνει την προστασία", "Lowers protection"],
   "interrupts-traffic": ["Διακόπτει για λίγο την κίνηση", "Interrupts traffic for a moment"],
   devices: ["Επηρεάζει {n} {n|συσκευή|συσκευές}.", "It affects {n} {n|device|devices}."],
+  others: ["όχι τα ίδια με πριν", "not the same as before"],
   devicesUnknown: ["Δεν είναι γνωστό πόσες συσκευές επηρεάζονται.", "It is not known how many devices are affected."],
   confirms: ["Μετά την εφαρμογή θα σου ζητηθεί επιβεβαίωση. Αν χάσεις την πρόσβαση ή κλείσει η εφαρμογή, η υπηρεσία επιστρέφει μόνη της στις προηγούμενες ρυθμίσεις.", "After you apply, you will be asked to confirm. If you lose access or the app closes, the service goes back to the earlier settings by itself."],
   same: ["Δεν υπάρχει διαφορά από ό,τι ισχύει τώρα.", "There is no difference from what is on now."],
@@ -251,6 +252,7 @@ export function Diff({ preview }: { preview: ChangePreview }): ReactElement {
                   <ArrowRight size={12} aria-hidden="true" /> {t("after")}
                 </small>
                 {valueText(line.path, line.after, lang)}
+                {line.before === line.after ? ` (${t("others")})` : null}
               </p>
             </div>
           </li>

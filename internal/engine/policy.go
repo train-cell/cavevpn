@@ -297,7 +297,12 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	line("blockWithoutExitIp", onOff(needs(old)), onOff(needs(n.Profile)), weaker(needs(old)))
 	line("autoConnect.onLogin", onOff(was.OnLogin), onOff(will.OnLogin), "none")
 	line("autoConnect.onUntrustedWifi", onOff(was.OnUntrustedWifi), onOff(will.OnUntrustedWifi), weaker(was.OnUntrustedWifi))
-	line("autoConnect.trustedNetworkIds", strconv.Itoa(len(was.TrustedNetworkIDs)), strconv.Itoa(len(will.TrustedNetworkIDs)), weaker(len(will.TrustedNetworkIDs) > len(was.TrustedNetworkIDs)))
+	// Networks are only counted, because many have no name. One can take the place
+	// of another then, and the number stays the same.
+	if trusts, distrusts := gained(was.TrustedNetworkIDs, will.TrustedNetworkIDs), gained(will.TrustedNetworkIDs, was.TrustedNetworkIDs); trusts || distrusts {
+		before, after := strconv.Itoa(len(was.TrustedNetworkIDs)), strconv.Itoa(len(will.TrustedNetworkIDs))
+		pv.Lines = append(pv.Lines, contracts.ChangePreviewLinesItem{Path: "autoConnect.trustedNetworkIds", Before: &before, After: &after, Risk: weaker(trusts)})
+	}
 	line("autoConnect.onlyOnAcPower", onOff(was.OnlyOnAcPower), onOff(will.OnlyOnAcPower), weaker(will.OnlyOnAcPower))
 	for _, w := range []struct {
 		on   bool
@@ -316,11 +321,16 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	return nil
 }
 
+// gained reports whether the new list has something that the old one has not.
+func gained(old, n []string) bool {
+	return slices.ContainsFunc(n, func(id string) bool { return !slices.Contains(old, id) })
+}
+
 // onlyCloses reports whether a profile changes in nothing that matters except
 // that the local network is less open.
 func onlyCloses(old, n contracts.Profile) bool {
 	trusted := old.AutoConnect.TrustedNetworkIDs
-	if n.LanAccess && (!old.LanAccess || slices.ContainsFunc(n.AutoConnect.TrustedNetworkIDs, func(id string) bool { return !slices.Contains(trusted, id) })) {
+	if n.LanAccess && (!old.LanAccess || gained(trusted, n.AutoConnect.TrustedNetworkIDs)) {
 		return false
 	}
 	n.LanAccess, n.AutoConnect.TrustedNetworkIDs = old.LanAccess, trusted

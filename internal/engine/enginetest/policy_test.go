@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -196,6 +197,44 @@ func TestPreviewsAreExact(t *testing.T) {
 		b := w.app(bob)
 		pv = a.ask("policy.preview", set{"kind": "profile", "profile": p})
 		b.refused("policy.apply", set{"changeId": pv["changeId"], "draftHash": pv["draftHash"]}, "NOT_FOUND")
+	})
+}
+
+// The trusted networks can change while their number stays the same. The person has
+// to see that, and has to be able to apply it.
+func TestAPreviewKnowsTheNetworksAndNotOnlyTheirNumber(t *testing.T) {
+	auto := func(trusted ...string) set {
+		return set{"onLogin": false, "onUntrustedWifi": true, "trustedNetworkIds": append([]string{}, trusted...), "onlyOnAcPower": false}
+	}
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"autoConnect": auto("net-home", "net-work")})
+		look := func(trusted ...string) map[string]any {
+			return a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "autoConnect": auto(trusted...)})})
+		}
+		line := func(before, after, risk string) []any {
+			return []any{map[string]any{"path": "autoConnect.trustedNetworkIds", "before": before, "after": after, "risk": risk}}
+		}
+		for name, c := range map[string]struct {
+			trusted []string
+			want    []any
+		}{
+			"the same ones in another order": {[]string{"net-work", "net-home"}, []any{}},
+			"one fewer":                      {[]string{"net-home"}, line("2", "1", "none")},
+			"one in place of another":        {[]string{"net-home", "net-cafe"}, line("2", "2", "reduces-protection")},
+			"fewer, and a new one":           {[]string{"net-cafe"}, line("2", "1", "reduces-protection")},
+		} {
+			if got := look(c.trusted...)["lines"]; !reflect.DeepEqual(got, any(c.want)) {
+				t.Errorf("%s: %v instead of %v", name, got, c.want)
+			}
+		}
+		pv := look("net-home", "net-cafe")
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		for _, p := range a.ask("profiles.list", set{})["items"].([]any) {
+			p := p.(map[string]any)
+			if got := p["autoConnect"].(map[string]any)["trustedNetworkIds"]; p["profileId"] == "p1" && !reflect.DeepEqual(got, []any{"net-home", "net-cafe"}) {
+				t.Errorf("stored %v", got)
+			}
+		}
 	})
 }
 

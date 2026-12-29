@@ -257,6 +257,27 @@ test.describe("changes with a preview", () => {
     expect(preview!.payload).toMatchObject({ kind: "profile", profile: { autoConnect: { onLogin: false, onUntrustedWifi: true, trustedNetworkIds: ["net-1"] } } });
   });
 
+  test("one trusted network in place of another is a change that can be applied", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    await cave.page.getByRole("region", { name: "Automatic connection" }).first().getByRole("switch", { name: /Wi-Fi/ }).check({ force: true });
+    const networks = cave.page.getByRole("group", { name: "Networks I trust" }).getByRole("checkbox");
+    const review = cave.page.getByRole("dialog");
+    await networks.nth(0).check({ force: true });
+    await button(cave, "Check").click();
+    await review.getByRole("button", { name: "Apply" }).click();
+    await expect(review).toHaveCount(0);
+    await networks.nth(0).uncheck({ force: true });
+    await networks.nth(1).check({ force: true });
+    await button(cave, "Check").click();
+    // The number is the same, so the line has to say that the networks are not.
+    await expect(review.locator(".diff__line")).toHaveCount(1);
+    await expect(review.locator(".diff__line")).toContainText("Networks you trust");
+    await expect(review.locator(".diff__line")).toContainText("1 (not the same as before)");
+    await expect(review.locator(".diff__line")).toContainText("Lowers protection");
+    await review.getByRole("button", { name: "Apply" }).click();
+    await expect(review).toHaveCount(0);
+  });
+
   test("combined protection locks its safety fields and says so", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     await cave.page.getByRole("radio", { name: "Combined protection" }).check({ force: true });

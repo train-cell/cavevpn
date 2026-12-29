@@ -792,9 +792,13 @@ export class DemoAgent implements Bridge {
           ["autoConnect.trustedNetworkIds", String(p.autoConnect.trustedNetworkIds.length)],
           ["autoConnect.onlyOnAcPower", onOff(p.autoConnect.onlyOnAcPower)],
         ];
+        // The networks are only counted, and one can take the place of another.
+        const gained = (from: typeof profile, to: typeof profile): boolean => to.autoConnect.trustedNetworkIds.some((id) => !from.autoConnect.trustedNetworkIds.includes(id));
+        const trusts = gained(old, profile);
+        const networks = "autoConnect.trustedNetworkIds";
         const before = new Map(say(old));
         for (const [path, after] of say(profile)) {
-          if (before.get(path) !== after) lines.push({ path, before: before.get(path)!, after, risk: (path === "lanAccess" && profile.lanAccess) || (path === "failureMode" && profile.failureMode === "manual") ? "reduces-protection" : "none" });
+          if (path === networks ? trusts || gained(profile, old) : before.get(path) !== after) lines.push({ path, before: before.get(path)!, after, risk: (path === "lanAccess" && profile.lanAccess) || (path === "failureMode" && profile.failureMode === "manual") || (path === networks && trusts) ? "reduces-protection" : "none" });
         }
         if (this.snapshot.state === "PAUSED") warnings.push("AFTER_THE_PAUSE");
         this.changes.set(changeId, () => (this.profiles = this.profiles.map((p) => (p.profileId === profile.profileId ? { ...profile, revision: profile.revision + 1 } : p))));

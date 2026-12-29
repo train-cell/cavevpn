@@ -220,6 +220,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 - A hidden window whose screen was unplugged opens on a screen that is still there. Linux did this by itself; on Windows and macOS it has not been tried on a real computer.
 - With the contrast themes of Windows, small icons such as the one of the search follow the colour of the text beside them. Two of them were hard to see.
+- Trusting one network in place of another shows in the review of a profile and can be applied. Only their number was compared, so there seemed to be no change, and no word that a new network is trusted.
 
 ### Security
 - With several people on one computer, only the person who made a change can keep it or take it back, or the administrator. Before, somebody else could lower a protection that you had just raised. Others are told only that a change waits and until when.
