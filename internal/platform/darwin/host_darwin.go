@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
+	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -128,40 +128,11 @@ func (system) probe(card int, v6 bool) error {
 	return err
 }
 
-// ask sends one question for the root zone and waits for the matching answer.
+// ask reports whether a server answers a question for the root zone.
 func (system) ask(ctx context.Context, server netip.Addr) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	q := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(time.Now().UnixNano()), RecursionDesired: true},
-		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET}}}
-	msg, err := q.Pack()
-	if err != nil {
-		return false
-	}
-	for ctx.Err() == nil {
-		var d net.Dialer
-		c, err := d.DialContext(ctx, "udp", netip.AddrPortFrom(server, 53).String())
-		if err == nil {
-			_ = c.SetDeadline(time.Now().Add(500 * time.Millisecond))
-			buf := make([]byte, 4096)
-			if _, err = c.Write(msg); err == nil {
-				var n int
-				if n, err = c.Read(buf); err == nil {
-					var h dnsmessage.Parser
-					if head, e := h.Start(buf[:n]); e == nil && head.ID == q.ID && head.Response {
-						_ = c.Close()
-						return true
-					}
-				}
-			}
-			_ = c.Close()
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(50 * time.Millisecond): // a refusal comes back at once
-		}
-	}
-	return false
+	return dns.Answers(ctx, netip.AddrPortFrom(server, 53))
 }
 
 // routeChanges wakes on every message of the kernel about changed links,

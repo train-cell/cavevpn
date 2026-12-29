@@ -14,11 +14,11 @@ import (
 	"time"
 	"unsafe"
 
-	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
+	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -321,46 +321,11 @@ func (s *system) probe(card uint32, v6 bool) error {
 	return err
 }
 
-// ask sends one question for the root zone and waits for the matching answer.
+// ask reports whether a server answers a question for the root zone.
 func (s *system) ask(ctx context.Context, server netip.Addr) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	q := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(time.Now().UnixNano()), RecursionDesired: true},
-		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET}}}
-	msg, err := q.Pack()
-	if err != nil {
-		return false
-	}
-	try := func() bool {
-		var d net.Dialer
-		c, err := d.DialContext(ctx, "udp", netip.AddrPortFrom(server, 53).String())
-		if err != nil {
-			return false
-		}
-		defer c.Close()
-		_ = c.SetDeadline(time.Now().Add(500 * time.Millisecond))
-		buf := make([]byte, 4096)
-		if _, err := c.Write(msg); err != nil {
-			return false
-		}
-		n, err := c.Read(buf)
-		if err != nil {
-			return false
-		}
-		var p dnsmessage.Parser
-		h, err := p.Start(buf[:n])
-		return err == nil && h.ID == q.ID && h.Response
-	}
-	for ctx.Err() == nil {
-		if try() {
-			return true
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(50 * time.Millisecond): // a refusal comes back at once
-		}
-	}
-	return false
+	return dns.Answers(ctx, netip.AddrPortFrom(server, 53))
 }
 
 func (s *system) network(u uplink) (kind, name, router string, secured *bool) {
