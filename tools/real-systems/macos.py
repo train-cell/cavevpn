@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402 - needs the path above
-from common import EXIT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, until  # noqa: E402
+from common import EXIT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, port, until  # noqa: E402
 
 LABEL = "io.github.train-cell.cavevpn.agent"
 PACKAGE = "io.github.train-cell.cavevpn"
@@ -68,10 +68,12 @@ def clean_cards(text):
     for line in text.splitlines():
         if re.match(r"\S+: flags=", line):
             card = line.split(":")[0]
+            if card.startswith("pktap"):  # tcpdump makes it, and it goes when tcpdump ends
+                continue
             flags = re.search(r"<(.*?)>", line)
             names = [x for x in (flags[1].split(",") if flags else []) if x != "PROMISC"]
             out.append(f"{card} {','.join(names)} {line.split('>')[-1].strip()}")
-        elif line.strip() and not re.match(r"\s*(media|status|member|maxage|root|Configuration|id |ipfilter|Address cache|nd6 options)", line):
+        elif line.strip() and not card.startswith("pktap") and not re.match(r"\s*(media|status|member|maxage|root|Configuration|id |ipfilter|Address cache|nd6 options)", line):
             out.append(f"{card} {' '.join(line.split())}")
     return sorted(out)
 
@@ -290,6 +292,9 @@ class Mac:
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
             check(any("listening" in p.stderr.readline() for _ in range(3)), f"tcpdump does not listen on {card}")
             self.taps[card] = (p, file, bytes.fromhex(mac[1].replace(":", "")))
+        # macOS knows which program a packet belongs to, and its tcpdump can say so. Nothing is counted with this one.
+        self.names = subprocess.Popen(["tcpdump", "-i", f"pktap,{self.card},{NEAR}", "-n", "-tt", "-q", "-l", "-s", "128", "-k", "INPD"], stdin=subprocess.DEVNULL,
+                                      stdout=open(self.work / "programs.txt", "w", encoding="utf-8"), stderr=subprocess.STDOUT, start_new_session=True)
 
     def sent(self, start, end=None):
         """What left on each card in that time."""
@@ -298,10 +303,41 @@ class Mac:
         end = end or time.time()
         return {card: common.tally(common.read_pcap(file.read_bytes()), mac, start, end) for card, (_, file, mac) in self.taps.items()}
 
+    def seen(self, start, end=None):
+        """The same packet by packet, but only what may be a leak, with the time since start."""
+        time.sleep(0.3)
+        end = end or time.time()
+        return [f"{card}: {x}" for card, (_, file, mac) in self.taps.items() for x in common.lines(common.read_pcap(file.read_bytes()), mac, start, end, start)]
+
+    def owners(self, ports):
+        """What tcpdump says about the programs that sent from these ports, and the lines themselves."""
+        text = (self.work / "programs.txt").read_text(encoding="utf-8", errors="replace") if (self.work / "programs.txt").exists() else ""
+        found = [x for x in text.splitlines() if (m := re.search(r"\.(\d+) > ", x)) and int(m[1]) in ports]
+        return sorted({m[1] for x in found if (m := re.search(r"proc ([^,)]+)", x))}), found
+
+    def explain(self, start, end):
+        """Everything about packets that should not have left: each with its time, who sent it, and the flows that go around PF."""
+        packets = self.seen(start, end)
+        who, raw = self.owners({port(x) for x in packets} - {0})
+        with open(self.report.folder / "leaks.txt", "a", encoding="utf-8") as f:
+            f.write("\n".join([f"### {time.strftime('%H:%M:%S')}, looked at {start:.3f} to {end:.3f}", *packets[:400], "### with the names of the programs", *raw[-200:], self.stacks(), ""]))
+        return who
+
+    def stacks(self):
+        """Programs with a network stack of their own, whose packets do not pass PF, and whether macOS gives out new ways of that kind."""
+        out = []
+        for cmd in (["skywalkctl", "flow", "-n"], ["sysctl", "net.link.generic.system", "net.link.fake"], ["ifconfig", "-v", self.card], ["ifconfig", "-v", NEAR], ["pfctl", "-vv", "-s", "states"]):
+            with contextlib.suppress(Failed):
+                r = self.sh(*cmd, ok=False)
+                out.append(f"### {' '.join(cmd)} [{r.returncode}]\n{r.stdout[-60000:]}{r.stderr[-2000:]}")
+        return "\n".join(out)
+
     def no_leak(self, start, end=None, transport=True):
-        s = self.sent(start, end)
+        s, end = self.sent(start, end), end or time.time()
         leaks = {c: t for c, t in s.items() if t["leaks"]}
-        check(not leaks, f"packets left beside the tunnel: {json.dumps(leaks)}")
+        if leaks:
+            who = self.explain(start, end)
+            raise Failed(f"packets left beside the tunnel: {json.dumps(leaks)}" + (f", sent by {', '.join(who)}" if who else ""))
         n = s[NEAR]["kinds"].get("transport", 0)
         check(n > 0 or not transport, f"no encrypted packets were seen, so the count proves nothing: {json.dumps(s)}")
         return n
@@ -398,8 +434,10 @@ class Mac:
         """Everything that explains a failure, while it is still there."""
         with contextlib.suppress(Exception):
             self.picture(keep=f"failed-{name}")
+        with contextlib.suppress(Exception):
+            self.report.keep(f"failed-{name}-stacks.txt", self.stacks())
         for title, cmd in (("service", ["launchctl", "print", f"system/{LABEL}"]), ("rules", ["pfctl", "-a", ANCHOR, "-v", "-s", "rules"]),
-                           ("states", ["pfctl", "-s", "states"]), ("doctor", [CAVEVPN, "doctor", "--lang", "en"]),
+                           ("doctor", [CAVEVPN, "doctor", "--lang", "en"]),
                            ("status", [CAVEVPN, "status", "--json"]), ("way to the exit", ["route", "-n", "get", EXIT]),
                            ("way of IPv4", ["route", "-n", "get", "-inet", "default"]), ("way of IPv6", ["route", "-n", "get", "-inet6", "default"]),
                            ("programs", ["ps", "-axo", "pid,user,etime,command"])):
@@ -780,6 +818,10 @@ def end(m):
     m.stop_exit()
     for p, _, _ in m.taps.values():
         p.terminate()
+    with contextlib.suppress(Exception):
+        m.names.terminate()
+        tunnel = f"{EXIT}.{common.PORT}"
+        m.report.keep("programs.txt", "\n".join([x for x in (m.work / "programs.txt").read_text(encoding="utf-8", errors="replace").splitlines() if tunnel not in x][-20000:]))
     with contextlib.suppress(Exception):
         r = subprocess.run(["log", "show", "--style", "compact", "--last", "25m", "--predicate",
                             'process == "cavevpn-agent" OR process == "pfctl" OR eventMessage CONTAINS[c] "cavevpn"'],

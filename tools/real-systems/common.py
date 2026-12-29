@@ -14,6 +14,7 @@ import contextlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -91,10 +92,12 @@ def read_pcap(data):
     check(struct.unpack(order + "I", data[20:24])[0] & 0xFFFF == 1, "the capture is not from an Ethernet card")
     at = 24
     while at + 16 <= len(data):
-        sec, part, size, _ = struct.unpack(order + "IIII", data[at:at + 16])
+        sec, part, size, whole = struct.unpack(order + "IIII", data[at:at + 16])
         if at + 16 + size > len(data):
             return
-        yield sec + part / unit, data[at + 16:at + 16 + size]
+        f = Frame(data[at + 16:at + 16 + size])
+        f.size = whole
+        yield sec + part / unit, f
         at += 16 + size
 
 
@@ -217,6 +220,12 @@ def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
                 text += f", TLS {TLS[data[0]]}"
         out.append(text)
     return out
+
+
+def port(line):
+    """The port on this side, in a line about a TCP or UDP packet."""
+    x = re.search(r":(\d+) > ", line)
+    return int(x[1]) if x else 0
 
 
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):

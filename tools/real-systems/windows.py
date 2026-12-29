@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402 - needs the path above
-from common import PORT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, until  # noqa: E402
+from common import PORT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, port, until  # noqa: E402
 
 SERVICE = "CaveVPNAgent"
 PROGRAMS = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Cave VPN"
@@ -623,12 +623,6 @@ def sending(m, at):
         with contextlib.suppress(Exception):
             p.wait(8)
         p.kill()
-
-
-def port(line):
-    """The port on this side, in a line about a packet."""
-    x = re.search(r":(\d+) > ", line)
-    return int(x[1]) if x else 0
 
 
 def card(line):

@@ -249,6 +249,10 @@ class WhatWasSent(unittest.TestCase):
             data = capture(packets, order, magic)
             self.assertEqual([round(at, 3) for at, _ in common.read_pcap(data)], [100.25, 101.5, 102.75, 103.0])
             self.assertEqual(len(list(common.read_pcap(data[:-5]))), 3, "half a packet at the end")
+            self.assertEqual([f.size for _, f in common.read_pcap(data)], [len(f) for _, f in packets])
+        cut = bytearray(capture([(100, leak)]))
+        cut[36:40] = struct.pack("<I", 1514)  # tcpdump keeps the beginning and notes how long it was
+        self.assertIn("1514 bytes on the wire", common.lines(common.read_pcap(bytes(cut)), MAC, 0, 200, 100)[0])
         t = common.tally(common.read_pcap(data), MAC, 101, 102.9)
         self.assertEqual(t, {"kinds": {"tcp4": 1, "transport": 1}, "leaks": 1, "samples": ["1x tcp 172.31.77.2:5000 > 198.51.100.10:80"]})
         self.assertEqual(common.tally(common.read_pcap(data), MAC, 101, 102)["leaks"], 0)
@@ -308,6 +312,7 @@ class Pictures(unittest.TestCase):
     def test_cards(self):
         clean = macos.clean_cards(CARDS)
         self.assertEqual(clean, macos.clean_cards(CARDS.replace("PROMISC,", "").replace("active", "inactive")))
+        self.assertEqual(clean, macos.clean_cards(CARDS + "pktap0: flags=1<UP> mtu 0\n\tinet6 fe80::1 prefixlen 64\n"), "the card of tcpdump itself")
         d = common.difference({"c": clean}, {"c": macos.clean_cards(CARDS.replace("mtu 1500", "mtu 1420"))})
         self.assertEqual(len(d), 2, d)
         d = common.difference({"c": clean}, {"c": macos.clean_cards(CARDS + "utun4300: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.77.201.2 --> 10.77.201.2 netmask 0xffffffff\n")})
@@ -332,6 +337,19 @@ class Pictures(unittest.TestCase):
                 "resolver #3\n  nameserver[0] : 192.168.64.1\n\nDNS configuration (for scoped queries)\n\nresolver #1\n  nameserver[0] : 9.9.9.9\n")
         self.assertEqual(macos.first_server(text), "10.77.201.1")
         self.assertEqual(macos.first_server("DNS configuration\n\nDNS configuration (for scoped queries)\n\nresolver #1\n  nameserver[0] : 9.9.9.9\n"), "none")
+
+    def test_who_sent_it(self):
+        """tcpdump of macOS puts the program in front. What it says about others does not matter."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "programs.txt").write_text(
+                "tcpdump: listening on pktap, link-type PKTAP\n"
+                "1798575345.1 (en0, proc cloudd:352, out) IP 192.168.64.10.49179 > 17.0.0.1.443: UDP, length 31\n"
+                "1798575345.2 (en0, proc curl:9, out) IP 192.168.64.10.50000 > 17.0.0.1.443: tcp 0\n"
+                "1798575345.3 (en0, in) IP 17.0.0.1.443 > 192.168.64.10.49179: UDP, length 31\n")
+            m = types.SimpleNamespace(work=Path(d))
+            who, raw = macos.Mac.owners(m, {49179})
+            self.assertEqual((who, len(raw)), (["cloudd:352"], 1))
+            self.assertEqual(macos.Mac.owners(types.SimpleNamespace(work=Path(d) / "nothing"), {1}), ([], []))
 
     def test_the_same_twice_counts(self):
         self.assertEqual(common.difference({"x": ["a"]}, {"x": ["a", "a"]}), ["x: new: a"])
@@ -456,6 +474,9 @@ class PretendedMac(macos.Mac):
         kinds = dict.fromkeys(("tcp4", "udp4", "tcp6", "udp6", "dns", "icmp"), 1) if open_ else {}
         return {c: {"kinds": {**kinds, **({"transport": 5} if c == macos.NEAR and self.on else {})}, "leaks": len(kinds)} for c in ("en0", macos.NEAR)}
 
+    def seen(self, start, end=None):
+        return [f"en0: +0.1 s udp 192.168.64.10:49179 > 17.0.0.1:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])]
+
     def tunnel(self):
         return self.on and self.live and self.exit_process and not self.card_down
 
@@ -539,7 +560,7 @@ class PretendedMac(macos.Mac):
             return 0, json.dumps({**free, **tied, "dns": {"tried": 3, "answered": 0}})
         elif tool == "ask":
             return self.service(cmd[1:])
-        elif tool not in ("netstat", "sysctl", "sw_vers"):
+        elif tool not in ("netstat", "sysctl", "sw_vers", "skywalkctl"):
             raise AssertionError(f"the scenario calls {line}, and nobody thought of it")
         return 0, "ProductName: macOS ProductVersion: 15.7" if tool == "sw_vers" else ""
 
