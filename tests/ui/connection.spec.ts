@@ -70,6 +70,31 @@ test("blocked traffic offers a retry and recovery, and never opens the network b
   expect(await cave.commands()).toEqual([]);
 });
 
+test("a block says that it ends by itself only when it does", async ({ cave }) => {
+  const promise = { en: "It goes on by itself when the exit answers.", el: "Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος." };
+  const block = (reasonCode: string) => cave.page.evaluate((code) => window.caveDemo!.agent.push({ state: "BLOCKED", activeExitId: null, requestedExitId: "exit-fra", reasonCode: code }), reasonCode);
+  await cave.page.setViewportSize({ width: 880, height: 632 });
+  for (const lang of ["en", "el"] as const) {
+    await cave.open({ scene: "EXIT_ACTIVE", lang });
+    for (const code of ["NO_HANDSHAKE", "TIMEOUT"]) {
+      await block(code);
+      await expect(cave.panel.getByRole("alert"), code).toContainText(promise[lang]);
+      // Its text leaves the tools of the map free, also in the smallest window.
+      for (const tool of await cave.page.locator(".map__tools button").all()) await tool.click({ trial: true });
+    }
+    await block("NO_SAFE_EXIT");
+    await expect(cave.panel).not.toContainText(promise[lang]);
+    // The exit answers again. Nobody pressed anything.
+    await cave.show("EXIT_ACTIVE");
+    await expect(cave.panel.getByRole("alert")).toHaveCount(0);
+    expect(await cave.commands()).toEqual([]);
+    // Off is off. There nothing happens by itself, also after an attempt without an answer.
+    await cave.show("silent");
+    await expect(cave.panel).toContainText("sudo cavectl exit confirm");
+    await expect(cave.panel).not.toContainText(promise[lang]);
+  }
+});
+
 test("a server that never answered names the missing confirmation first", async ({ cave }) => {
   await cave.open({ scene: "silent", lang: "en" });
   await expect(cave.panel).toContainText("sudo cavectl exit confirm");

@@ -62,6 +62,7 @@ const T = texts({
   slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
   blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
   blockedText: ["Τίποτα δεν βγαίνει στο Internet μέχρι να επιστρέψει η προστασία ή να αποσυνδεθείς εσύ.", "Nothing leaves for the Internet until protection is back or you disconnect."],
+  blockedWaits: ["Τίποτα δεν βγαίνει στο Internet. Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος.", "Nothing leaves for the Internet. It goes on by itself when the exit answers."],
   lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
   noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
   unverified: ["Δεν έχει δηλωθεί ποια δημόσια IP περιμένεις", "The public IP to expect is not set"],
@@ -77,6 +78,9 @@ const T = texts({
 
 /** Reasons that mean "the server did not answer". */
 const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST", "TUNNEL_SILENT"]);
+
+/** With these a block ends without anybody: the service keeps looking for the exit behind it. "Lost" says so in its own text. */
+const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
@@ -311,7 +315,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
         <p>
-          {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
+          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
         </p>
       </Alert>
     );
