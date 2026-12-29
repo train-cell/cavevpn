@@ -1,5 +1,7 @@
 # Feature matrix
 
+Ελληνικά: [docs/el/feature-matrix.md](el/feature-matrix.md)
+
 What Cave VPN offers next to the 31 services and 10 self-hosted tools that were studied on 2026-12-28. The trade names only say where an example came from. Nothing here is a claim about those products today.
 
 This page is written by `python3 tools/feature_matrix.py` from `features.json`. A feature is *verified* on a kind of computer only when a named test of this repository proved it there. Everything else says so.
