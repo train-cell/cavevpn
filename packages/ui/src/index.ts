@@ -8,6 +8,7 @@ export * from "./components/Table";
 export * from "./components/Tooltip";
 export * from "./contrast";
 export * from "./cx";
+export * from "./focus";
 export * from "./i18n/state";
 export * from "./i18n/translate";
 export * from "./layout";

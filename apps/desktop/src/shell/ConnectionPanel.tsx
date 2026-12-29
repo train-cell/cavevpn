@@ -1,8 +1,8 @@
-import type { ReactElement } from "react";
+import { useRef, type ReactElement } from "react";
 import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
 import type { Exit, Operation } from "@cavevpn/contracts";
-import { Alert, Button, Menu, errorText, lackText, reasonText, type Lang } from "@cavevpn/ui";
+import { Alert, Button, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { clock, endOf, useTicker } from "../lib/clock";
@@ -99,18 +99,20 @@ export function ConnectionPanel(): ReactElement {
   const pending = usePending(CONNECTION);
   const cancelling = usePending("cancel");
   const linking = usePending("link");
+  const root = useRef<HTMLElement>(null);
+  useKeptFocus(root, ".panel__main");
   const busy = panel.main.action === "cancel" ? cancelling : panel.main.action === "retry-link" ? linking : pending;
 
   // One more action fits beside the main one. Two names of exits, a running step, the long word for "continue" or the advice for the first exit leave no room for it.
   const below = panel.others.length > 1 || (["change", "paused", "moving", "empty"].includes(panel.kind) && panel.others.length > 0);
   const other = (action: ActionId): ReactElement => (
-    <Button key={action} variant="quiet" className="panel__other" disabled={pending} onClick={() => void perform(app, action, panel)}>
+    <Button key={action} variant="quiet" className="panel__other" waiting={pending} onClick={() => void perform(app, action, panel)}>
       {action === "enable-filters" ? t("localFilters") : actionLabel(action, lang)}
     </Button>
   );
 
   return (
-    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
+    <section ref={root} className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
       <Notice panel={panel} />
       <div className="panel__top">
         <ProfileButton panel={panel} />
@@ -121,7 +123,7 @@ export function ConnectionPanel(): ReactElement {
             className="panel__main"
             data-testid="main-action"
             variant={["disconnect", "disable-filters", "cancel", "wait"].includes(panel.main.action) ? "secondary" : "primary"}
-            disabled={!panel.main.enabled}
+            waiting={!panel.main.enabled}
             pending={busy ? t(waitText(panel.main.action)) : null}
             onClick={() => void perform(app, panel.main.action, panel)}
           >
