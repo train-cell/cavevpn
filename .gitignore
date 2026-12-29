@@ -47,9 +47,8 @@ crash-dumps/
 *.log
 /tmp/
 
-# Generated verification output and local agent worktrees
+# Generated verification output
 /reports/
-/.claude/
 
 # Binaries the lab builds for its containers
 /tools/lab/bin/

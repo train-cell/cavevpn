@@ -122,6 +122,7 @@ func TestRejectsRawWireGuardKeyInSecretRef(t *testing.T) {
 	}
 	defer d.Close()
 
+	// The example key in the manual of WireGuard, wg(8). It protects nothing.
 	rawWGKey := "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 	if err := d.SaveExit("e1", "Exit 1", "DE-FRA", "wireguard", rawWGKey, true); !errors.Is(err, ErrSecretLeaked) {
 		t.Fatalf("expected ErrSecretLeaked, got %v", err)
