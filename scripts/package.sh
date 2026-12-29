@@ -132,36 +132,19 @@ build_macos_local_bundle() {
   trap 'rm -rf "$stage"' RETURN
 
   local pkgroot="$stage/$label"
-  mkdir -p "$pkgroot/bin" "$pkgroot/ui" "$pkgroot/filters/bundled"
+  mkdir -p "$pkgroot/bin" "$pkgroot/filters/bundled"
 
-  echo "Compiling native macOS/arm64 release binaries..."
-  (
-    cd "$ROOT"
-    cargo build --release -p cavevpn-desktop-shell --quiet
-    cp "$ROOT/target/release/cavevpn-desktop-shell" "$pkgroot/bin/cavevpn-desktop-shell"
-    go build -trimpath -ldflags="-s -w" -o "$pkgroot/bin/cavectl" ./cmd/cavectl
-  )
-  cp -R "$ROOT/apps/desktop/dist/." "$pkgroot/ui/"
+  echo "Building the macOS app and cavectl..."
+  "$ROOT/scripts/desktop/bundle.sh" "$pkgroot" app
+  (cd "$ROOT" && go build -trimpath -ldflags="-s -w" -o "$pkgroot/bin/cavectl" ./cmd/cavectl)
   cp "$ROOT/data/filters/bundled/"*.txt "$ROOT/data/filters/bundled/manifest.json" "$pkgroot/filters/bundled/"
   cp "$ROOT/THIRD_PARTY_NOTICES.md" "$pkgroot/"
-  cat > "$pkgroot/uninstall-macos.sh" <<'MACUN'
-#!/usr/bin/env bash
-set -euo pipefail
-DATA_DIR="${1:-$HOME/Library/Application Support/CaveVPN}"
-if [ -f "$DATA_DIR/active.lock" ] && [ "${CAVEVPN_CONFIRM_ACTIVE:-0}" != "1" ]; then
-  echo "ACTIVE_CONNECTION_WARNING: Re-run with CAVEVPN_CONFIRM_ACTIVE=1 to confirm." >&2
-  exit 3
-fi
-rm -rf "$DATA_DIR"
-echo "macOS local bundle cleanup complete (idempotent; host DNS/PF/VPN untouched)."
-MACUN
-  chmod 755 "$pkgroot/uninstall-macos.sh"
 
   write_manifest "$pkgroot" "$label" "macos" "arm64" \
-    "darwin-arm64-rust-shell+go-cavectl+offline-ui" \
-    "unsigned (D-02 Apple Developer ID & D-05 pending — local testing ONLY, NOT for public Mac distribution)" \
+    "darwin-arm64-tauri-app+go-cavectl" \
+    "ad hoc (no Apple Developer ID yet: local testing only, not for distribution)" \
     "implemented_unverified" \
-    "Local unsigned bundle; Apple Developer ID / Notarization / Network Extension require D-02."
+    "The app without the background service, which has its own installer. Remove it by deleting the app and ~/Library/Application Support/io.github.train-cell.cave-vpn."
 
   tar -czf "$DIST/${label}.tar.gz" -C "$stage" "$label"
 }
@@ -233,4 +216,6 @@ cp "$DIST/packages.json" "$ROOT/reports/packages.json"
 
 # Mandatory E13-05 cleanliness gate on ALL built packages
 python3 "$ROOT/tools/secret_scan.py" --packages "$DIST"
+# Build tools under licences that we do not pass on must not be in there
+python3 "$ROOT/tools/shipped_check.py" "$DIST" "$ROOT/apps/admin-web/dist"
 echo "ALL PACKAGES BUILT, HASHED, AND SECRET-SCANNED CLEANLY -> dist/"
