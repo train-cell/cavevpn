@@ -15,7 +15,7 @@ There is no release yet, so there is no version that receives fixes separately.
 3. **Few programs with rights.** The window has none. On the gateway the server has none either, and a small helper accepts a fixed list of commands from it alone. No text from a person becomes part of a command line.
 4. **Administration stays at home.** The panel of the gateway answers on the gateway only. The app reaches it through a pinned key or the person's own SSH, and refuses a changed identity.
 5. **Files from others are data.** A WireGuard file that wants to run commands is refused as a whole.
-6. **Keys stay where they were made.** They are stored encrypted, and appear in no log, export, message or argument of a program.
+6. **Keys stay where they were made.** They appear in no log, export, message or argument of a program. On the desktop they are stored encrypted. On a gateway or an exit server they are files that only root can read, and they are not encrypted: whoever gets a copy of its disk, such as a snapshot of a rented server, has them.
 7. **Nothing is sent to us.** There is no address it could go to. Measurements stay on the computer, and the history is off until somebody turns it on.
 
 The [architecture record](docs/adr/0001-architecture.md) has the threat model. The limits of each system are in [adapter-conformance.md](docs/adapter-conformance.md), and [how to check it yourself](docs/en/verify.md) shows the tests behind these rules.

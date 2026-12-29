@@ -31,7 +31,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac, where two packets left beside the tunnel when the exit died.
 - Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. The guard has run on a hosted Windows Server 2025, the tunnel on no real Windows yet.
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
-- Keys are stored encrypted with a key of the operating system. A locked store is reported, and keys are never written in the clear.
+- The app keeps its keys encrypted, with a key of the operating system. A locked store is reported, and keys are never written in the clear instead. A gateway and an exit server keep theirs in files that only root can read.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
 - A background service that owns the connection. It writes down every change before making it, so after a crash at any step it knows what to undo or go on with. It says "protected" only after it checked the tunnel, the routes, DNS and the guard, and goes back to "checking" when a check gets old.
 - `cavevpn status` says in the terminal what the window and the tray show at that moment.

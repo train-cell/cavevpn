@@ -71,5 +71,6 @@ It checks the programs, the tunnel, the firewall and the names, and says what to
 ## What an exit does not do
 
 - It does not make you anonymous. The company that rents you the server sees the connections that leave it and knows who pays.
+- It does not hide its own key from that company. The key is a file that only root can read, but a copy of the disk or a snapshot holds it.
 - Some websites refuse addresses of data centres. Cave VPN tells you and does not change country by itself.
 - Traffic between the exit and a website is as safe as the website's own encryption.
