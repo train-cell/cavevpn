@@ -17,10 +17,12 @@ all of them: one with a state passes without a rule, and a program with a networ
 """
 import argparse
 import contextlib
+import errno
 import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -414,6 +416,16 @@ class Mac:
         r = self.sh("curl", "-s", "-m", "3", "--noproxy", "*", *more, f"http://{f'[{host}]' if ':' in host else host}/", user=self.user, ok=False)
         return r.stdout.strip() if r.returncode == 0 else None
 
+    def tied(self, card, v6=False):
+        """Does a socket that is tied to a card find a way? Connecting a UDP socket sends nothing."""
+        with socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
+            common.bind_to(s, card, v6)
+            try:
+                s.connect(("2001:db8::1" if v6 else "192.0.2.1", 9))
+                return "yes"
+            except OSError as e:
+                return errno.errorcode.get(e.errno, str(e.errno))
+
     def address_of(self, name):
         """What an ordinary program gets for a name, from the resolver of the system."""
         r = self.sh("dscacheutil", "-q", "host", "-a", "name", name, user=self.user, ok=False, timeout=40)
@@ -576,9 +588,19 @@ def by_card(packets):
 
 def cures(m, was):
     """What could end the way of an older program: how to do it, and how to take it back."""
-    refuse = lambda do: [["route", "-n", do, "-net", half, m.router, "-ifscope", m.card, "-reject"] for half in ("0.0.0.0/1", "128.0.0.0/1")]  # noqa: E731
+    refuse = lambda do: [["route", "-n", do, "-net", half, m.router, "-ifscope", m.card, "-reject"] for half in HALVES]  # noqa: E731
     return {"the switch": ([["sysctl", f"{SWITCH}=1"], ["sysctl", f"{SWITCH}=0"]], [["sysctl", f"{SWITCH}={was}"]]),
-            "routes that refuse": (refuse("add"), refuse("delete"))}
+            "routes that refuse": (refuse("add"), refuse("delete")), "two halves": (elsewhere("add", HALVES), elsewhere("delete", HALVES))}
+
+
+# The usual way to send everything into a tunnel, and that of the product, which leaves 0.0.0.0 out. With the first one a socket that is
+# tied to the ordinary card finds no way. That stops the product's own socket, and perhaps also the programs that go around PF.
+HALVES = ("0.0.0.0/1", "128.0.0.0/1")
+PARTS = ("1.0.0.0/8", "2.0.0.0/7", "4.0.0.0/6", "8.0.0.0/5", "16.0.0.0/4", "32.0.0.0/3", "64.0.0.0/2", "128.0.0.0/1")
+
+
+def elsewhere(do, nets):
+    return [["route", "-n", do, "-net", net, "-interface", "lo0"] for net in nets]
 
 
 @phase("Programs with a network stack of their own: does PF see what they send? Without the program under test.", 200)
@@ -588,7 +610,7 @@ def own_stack(m):
     m.report.keep("stacks-before.txt", m.stacks())
     was = m.sh("sysctl", "-n", SWITCH, ok=False).stdout.strip() or "1"
     seen = {}
-    for name, (do, undo) in {"rules alone": ([], []), **cures(m, was)}.items():
+    for name, (do, undo) in {"rules alone": ([], []), **cures(m, was), "eight parts": (elsewhere("add", PARTS), elsewhere("delete", PARTS))}.items():
         short = name.split()[-1]
         old = m.apples(f"old-{short}", 40)
         began = time.time()
@@ -601,6 +623,7 @@ def own_stack(m):
                 for n, place in enumerate(OWN):
                     m.apple(*place, 5, f"new-{short}-{n}")
                 time.sleep(0.7)
+                way = m.tied(m.card)
                 began = time.time()
                 time.sleep(2)
                 packets = m.seen(began)
@@ -614,7 +637,8 @@ def own_stack(m):
         after = sorted_out(m.seen(began), old)[0]
         m.end_background()
         past = sorted_out(packets, old)
-        seen[name] = {"before": by_card(before), "older programs": by_card(past[0]), "new programs": by_card(past[1]), "older ones when it is open again": by_card(after), "packets": packets[:60]}
+        seen[name] = {"before": by_card(before), "older programs": by_card(past[0]), "new programs": by_card(past[1]), "older ones when it is open again": by_card(after),
+                      "a socket tied to the card has a way": way, "packets": packets[:60]}
         m.report.keep("own-stack.json", seen)
     # These stay until the phase "older". The service is not there yet.
     m.old_ports = m.apples("before-the-installation", 900)
@@ -624,7 +648,8 @@ def own_stack(m):
     if not seen["rules alone"]["older programs"]:
         raise NotProvoked(f"PF stops the programs with Apple's library as well, so a packet that left in spite of the rules had another way: {seen}")
     m.same_as(m.usual)
-    return ("while PF stops everything, " + "; ".join(f"{n}: older programs still send {x['older programs'] or 'nothing'} and new ones {x['new programs'] or 'nothing'}" for n, x in seen.items())
+    return ("while PF stops everything, " + "; ".join(f"{n}: older programs still send {x['older programs'] or 'nothing'} and new ones {x['new programs'] or 'nothing'}, a socket tied to {m.card} has a way: "
+                                                    f"{x['a socket tied to the card has a way']}" for n, x in seen.items())
             + f"; the switch was {was}")
 
 
@@ -785,8 +810,9 @@ def states(m):
     return len(kept)
 
 
-@phase("Connections from before: does one of them still send beside the tunnel?", 280, ("import_exit",))
+@phase("Connections from before: does one of them still send beside the tunnel?", 300, ("import_exit",))
 def older(m):
+    """In the last round the exit stays dead until the service has given the tunnel up and built it again, as in the phase exit_dies."""
     seen = {}
     m.report.keep("stacks-installed.txt", m.stacks())
     try:
@@ -805,12 +831,16 @@ def older(m):
         seen |= {"own stack, everything stopped": by_card(still), "new programs, everything stopped": by_card(new)}
         seen["with a state from before"] = states(m)
         rounds = []
-        for _ in range(3):
+        for n in range(3):
+            m.background("route", "-n", "monitor", out=m.report.folder / f"routes-during-older-{n}.txt")  # when does the way into the tunnel go and come?
             with ordinary(m):
                 m.connect()
                 began = time.time()
                 time.sleep(2)
                 m.stop_exit()  # now every program looks for another way
+                if n == 2:
+                    seen["what it said"] = m.watch(time.time(), 60, lambda now: "TUNNEL_LOST" in now or now.startswith("BLOCKED"))
+                    time.sleep(20)  # two or three new attempts
                 time.sleep(3)
                 own, others = sorted_out(m.seen(began), m.old_ports)
                 rounds.append({"own stack": own, "ordinary": others})
@@ -864,6 +894,8 @@ def connected(m):
     s = m.connect()
     began = time.time()
     m.works()
+    ways = {f"{card}, IPv{6 if v6 else 4}": m.tied(card, v6) for card, v6 in ((m.card, False), (NEAR, False), (NEAR, True))}
+    check(set(ways.values()) == {"yes"}, f"the tunnel's own socket is tied to a card, and such a socket finds no way while the tunnel is up: {ways}")
     check(difference(before, m.picture(keep="connected")), "the pictures do not show the connection, so comparing them proves nothing")
     m.report.keep("connected.json", s)
     check(set(s["checks"].values()) == {"pass"}, f"connected, and the checks say {m.evidence()}")
@@ -907,17 +939,20 @@ def without_guard(m):
     m.connect()
     m.sh("pfctl", "-a", ANCHOR, "-F", "rules")
     began = time.time()
-    m.traffic(1.5)
-    s = m.sent(began)
-    check(all(x["leaks"] for x in s.values()), f"without the guard the counter sees no leak, so its zero proves nothing: {s}")
-    until("the guard", m.rules, 40)
-    took = time.time() - began
-    time.sleep(1)
-    began = time.time()
-    m.traffic(1.5)
-    m.no_leak(began)
+    with ordinary(m):  # these begin in the gap and go on
+        m.traffic(1.5)
+        s = m.sent(began)
+        check(all(x["leaks"] for x in s.values()), f"without the guard the counter sees no leak, so its zero proves nothing: {s}")
+        until("the guard", m.rules, 40)
+        took = time.time() - began
+        time.sleep(1)
+        began = time.time()
+        m.traffic(1.5)
+        m.no_leak(began)
+        left = sorted_out(m.seen(began), set())[1]
+        check(not left, f"LEAK: connections that began without the guard go on after it is back: {left[:6]}")
     m.disconnect()
-    return f"{sum(x['leaks'] for x in s.values())} leaks without it; the service noticed and put it back after {took:.0f} s, then 0"
+    return f"{sum(x['leaks'] for x in s.values())} leaks without it; the service noticed and put it back after {took:.0f} s, then 0, also from connections that began in between"
 
 
 @phase("The exit dies. What happens, and is what the app says true?", 300, ("import_exit",))

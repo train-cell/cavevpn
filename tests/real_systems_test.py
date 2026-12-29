@@ -429,7 +429,10 @@ class PretendedMac(macos.Mac):
         self.anchor, self.switch, self.refused, self.asked, self.by_hand, self.states, self.next_port = False, "1", False, "", "", False, 50000
         self.installed = self.loaded = self.on = self.guard = self.card_down = False
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
-        self.broken = args.broken
+        self.broken, self.halves = args.broken, False
+
+    def tied(self, card, v6=False):
+        return "ENETUNREACH" if self.halves or self.on and self.broken == "the usual two halves" else "yes"
 
     def start(self):
         self.pids += 1
@@ -475,9 +478,9 @@ class PretendedMac(macos.Mac):
 
     def programs(self):
         """What the older and the new programs have on the cards at this moment."""
-        shut = self.guard or self.on or self.by_hand or self.asked == macos.STOP
+        shut = self.guard or self.by_hand or self.asked == macos.STOP
         for p in self.beside + self.lasting:
-            around = p["own"] and not self.refused and self.switch == "1"
+            around = p["own"] and not self.refused and self.switch == "1" and not (self.halves and p["card"] == "en0")
             if not shut or around or not p["own"] and (self.states and self.by_hand or self.on and self.broken == "the guard forgets the states"):
                 yield f"{p['card']}: +0.1000 s {p['way']} 10.0.0.1:{p['port']} > {p['to']}, 60 bytes on the wire"
 
@@ -591,6 +594,7 @@ class PretendedMac(macos.Mac):
             return 0, "lo0 en0"
         elif tool == "route":
             self.refused = "add" in cmd if "-reject" in cmd else self.refused
+            self.halves = "add" in cmd if "0.0.0.0/1" in cmd and "-reject" not in cmd else self.halves
             return 0, "interface: en0"
         elif tool == "scutil":
             return 0, "resolver #1\n  nameserver[0] : 192.168.64.1\n"
@@ -679,15 +683,20 @@ class Rehearsal(unittest.TestCase):
     def test_older_connections(self):
         """What the two phases find, and what they say when they could not find anything."""
         code, seen = self.play()
-        self.assertIn("rules alone: older programs still send {'en0': 1, 'feth77': 2} and new ones {'en0': 1, 'feth77': 2}; the switch: older programs still send nothing and new ones nothing; "
-                      "routes that refuse: older programs still send nothing", seen["own_stack"]["text"])
-        self.assertIn('"own stack, open": {"en0": 1, "feth77": 2}, "own stack, everything stopped": {}, "new programs, everything stopped": {}, "with a state from before": 4}; three times connected',
+        for text in ("rules alone: older programs still send {'en0': 1, 'feth77': 2} and new ones {'en0': 1, 'feth77': 2}, a socket tied to en0 has a way: yes; ",
+                     "the switch: older programs still send nothing and new ones nothing, ", "routes that refuse: older programs still send nothing",
+                     "two halves: older programs still send {'feth77': 2} and new ones {'feth77': 2}, a socket tied to en0 has a way: ENETUNREACH; ",
+                     "eight parts: older programs still send {'en0': 1, 'feth77': 2} and new ones {'en0': 1, 'feth77': 2}, a socket tied to en0 has a way: yes"):
+            self.assertIn(text, seen["own_stack"]["text"])
+        self.assertIn('"own stack, open": {"en0": 1, "feth77": 2}, "own stack, everything stopped": {}, "new programs, everything stopped": {}, "with a state from before": 4, "what it said": [["EXIT_ACTIVE", 0.0], ["CHECKING TUNNEL_SILENT",',
                       seen["older"]["text"])
         for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
                                     ("the anchor is not enough", "older", "LEAK, programs that started after the service"), ("an older way stays", "older", "LEAK, programs that are older than the service"),
                                     ("an older way stays", "older", '"connected, with routes that refuse": {}'), ("a state lets nothing through", "older", "NOT PROVOKED: a state from before"),
-                                    ("states stay", "older", "although no state is left"), ("the guard forgets the states", "older", "LEAK, ordinary programs")):
-            with self.subTest(broken, text=text), mock.patch.object(macos, "until", lambda what, f, *_: f() or (_ for _ in ()).throw(common.Failed(f"timed out waiting for {what}"))):
+                                    ("states stay", "older", "although no state is left"), ("the guard forgets the states", "older", "LEAK, ordinary programs"),
+                                    ("the guard forgets the states", "without_guard", "LEAK: connections that began without the guard"),
+                                    ("the usual two halves", "connected", "such a socket finds no way while the tunnel is up")):
+            with self.subTest(broken, text=text), mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(5))), None) or (_ for _ in ()).throw(common.Failed(f"timed out waiting for {what}"))):
                 code, seen = self.play(broken)
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
