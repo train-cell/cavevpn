@@ -2,8 +2,9 @@ import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilit
 import { apiError } from "../bridge/errors";
 import { asksStrict, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, mismatches, needsIp } from "../state/connection";
-import { gapOf, viaGateway } from "../state/route";
+import { gapOf, takesExit, viaGateway } from "../state/route";
 import { rulesOf } from "./advice";
+import { contradiction, exitProblem } from "./rules";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
@@ -95,6 +96,8 @@ export class DemoAgent implements Bridge {
   readonly gateway: DemoGateway;
   private approved = false;
   private ending: string | null = null;
+  /** The change that goes back by itself when nobody confirms it. */
+  private waiting: string | null = null;
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -334,6 +337,17 @@ export class DemoAgent implements Bridge {
     if (field) throw new AgentError({ ...apiError("POLICY_MANAGED", false), safeParams: { field } });
   }
 
+  /** Everything that the service looks at before it stores or reviews a profile. */
+  private checkProfile(profile: Profile): void {
+    const refuse = (field: string, rule: string): AgentError => refusal("PROFILE_UNSUPPORTED", { field, rule, missing: [rule] });
+    const wrong = contradiction(profile);
+    if (wrong) throw refuse(...wrong);
+    this.checkLimit(profile);
+    const problem = exitProblem(profile, this.exits);
+    if (problem === "not-allowed") throw refuse("preferredExitId", "PREFERRED_NOT_ALLOWED");
+    if (problem) throw refusal("NOT_FOUND", { field: "allowedExitIds" });
+  }
+
   /** The exit for a profile. One that was named is never replaced, and only one route takes any. */
   private pick(profile: Profile, asked: string | null): Exit | null {
     if (profile.routingMode !== "DIRECT") {
@@ -493,6 +507,7 @@ export class DemoAgent implements Bridge {
       return { items: this.exits.slice(from, next), nextCursor: next < this.exits.length ? String(next) : null };
     },
     "favorites.set": ({ exitId, favorite }) => {
+      if (!this.exits.some((e) => e.exitId === exitId)) throw refusal("NOT_FOUND");
       this.exits = this.exits.map((e) => (e.exitId === exitId ? { ...e, favorite } : e));
       return { revision: 20 };
     },
@@ -505,6 +520,7 @@ export class DemoAgent implements Bridge {
     "advice.ask": (request) => {
       const profile = request.profileId ? this.profiles.find((p) => p.profileId === request.profileId) : null;
       if (profile === undefined) throw new AgentError(apiError("NOT_FOUND", false));
+      if (request.topic === "exits" && profile && !takesExit(profile)) throw refusal("INVALID_REQUEST", { reason: "ROUTE_HAS_NO_EXIT" });
       if (this.thinking) throw new AgentError(apiError("BUSY"));
       const { rules, exitIds } = rulesOf(request, this.snapshot, this.exits, profile, this.clock.now());
       const adviceId = `advice-${++this.count}`;
@@ -517,7 +533,7 @@ export class DemoAgent implements Bridge {
     "profiles.save": ({ profile }) => {
       const old = this.profiles.find((p) => p.profileId === profile.profileId);
       if (old?.managed) throw refusal("POLICY_MANAGED");
-      this.checkLimit(profile);
+      this.checkProfile(profile);
       if (old && old.revision !== profile.revision) throw refusal("STALE_REVISION", { revision: old.revision });
       const saved = { ...profile, revision: profile.revision + 1 };
       this.profiles = old ? this.profiles.map((p) => (p === old ? saved : p)) : [...this.profiles, saved];
@@ -525,18 +541,34 @@ export class DemoAgent implements Bridge {
       return saved;
     },
     "profiles.clone": ({ profileId, displayName }) => {
-      const copy = { ...this.profiles.find((p) => p.profileId === profileId)!, profileId: `prof-${++this.count}`, displayName, revision: 1, managed: false };
+      const old = this.profiles.find((p) => p.profileId === profileId);
+      if (!old) throw refusal("NOT_FOUND");
+      // Two profiles that start by themselves would compete with each other.
+      const autoConnect = { ...old.autoConnect, onLogin: false, onUntrustedWifi: false };
+      const copy = { ...old, profileId: `prof-${++this.count}`, displayName, revision: 1, managed: false, autoConnect };
+      this.checkLimit(copy);
       this.profiles = [...this.profiles, copy];
       return copy;
     },
     "profiles.remove": ({ profileId }) => {
-      this.profiles = this.profiles.filter((p) => p.profileId !== profileId);
+      const old = this.profiles.find((p) => p.profileId === profileId);
+      if (!old) throw refusal("NOT_FOUND");
+      if (old.managed) throw refusal("POLICY_MANAGED");
+      if ([this.snapshot.activeProfileId, this.snapshot.requestedProfileId].includes(profileId)) throw refusal("CONFLICT", { reason: "PROFILE_IN_USE" });
+      this.profiles = this.profiles.filter((p) => p !== old);
       return { revision: 20 };
     },
     "filters.list": () => this.filters,
     "filters.setCategory": ({ category, enabled }) => {
+      if (enabled && !["bundled", "downloaded"].includes(this.filters.categories.find((c) => c.category === category)?.listState ?? "")) throw refusal("CONFLICT", { reason: "LIST_NEEDED" }, "filters.update");
       this.filters = { ...this.filters, categories: this.filters.categories.map((c) => (c.category === category ? { ...c, enabled } : c)) };
       return this.filters.categories.find((c) => c.category === category)!;
+    },
+    "resolver.setUpstream": ({ resolverId }) => {
+      if (!this.filters.providers.some((p) => p.resolverId === resolverId)) throw refusal("NOT_FOUND");
+      this.filters = { ...this.filters, resolverId };
+      this.emit("filters.changed", {});
+      return { revision: 20 };
     },
     "filters.update": ({ category }) => {
       this.filters = { ...this.filters, categories: this.filters.categories.map((c) => (c.category === category ? { ...c, listState: "downloaded", version: "2026.12.29", ruleCount: 130_412, lastGoodFetch: at(0), source: "StevenBlack hosts", license: "MIT", reasonCode: null } : c)) };
@@ -556,6 +588,7 @@ export class DemoAgent implements Bridge {
     },
     "personalRules.list": () => ({ items: this.personal }),
     "personalRules.add": ({ domain, includeSubdomains }) => {
+      if (this.personal.some((rule) => rule.domain === domain)) throw refusal("CONFLICT", { reason: "ALREADY_THERE" });
       const item = { id: `pr-${++this.count}`, domain, includeSubdomains, createdAt: new Date(this.clock.now()).toISOString() };
       this.personal = [...this.personal, item];
       return item;
@@ -613,17 +646,21 @@ export class DemoAgent implements Bridge {
       return saved;
     },
     "exits.confirmIp": ({ exitId }) => {
+      if (!this.exits.some((e) => e.exitId === exitId)) throw refusal("NOT_FOUND");
+      if (this.snapshot.activeExitId !== exitId) throw refusal("CONFLICT", { reason: "NO_ADDRESS_SEEN" }, "health.run");
       this.exits = this.exits.map((e) => (e.exitId === exitId ? { ...e, exitIpStatus: "verified" } : e));
       this.push({ exitIp: { status: "verified", checkedAt: at(0) } });
       return this.exits.find((e) => e.exitId === exitId)!;
     },
     "exits.measure": () => {
+      if (!this.exits.some((e) => e.enabled)) throw refusal("CONFLICT", { reason: "NOTHING_TO_MEASURE" });
       this.exits = this.exits.map((e, i) => (e.enabled ? { ...e, rttMs: 20 + ((i * 37) % 180), health: "up", lastCheckedAt: at(0) } : e));
       this.emit("exits.changed", {});
       return this.done("exit-measure");
     },
     "exits.remove": ({ exitId, dryRun }) => {
       if (!this.exits.some((e) => e.exitId === exitId)) throw new AgentError(apiError("NOT_FOUND", false));
+      if (!dryRun && [this.snapshot.activeExitId, this.snapshot.requestedExitId].includes(exitId)) throw refusal("CONFLICT", { reason: "EXIT_IN_USE" });
       const affectedProfileIds = this.profiles.filter((p) => p.preferredExitId === exitId || p.allowedExitIds.includes(exitId)).map((p) => p.profileId);
       if (!dryRun) {
         this.exits = this.exits.filter((e) => e.exitId !== exitId);
@@ -632,21 +669,29 @@ export class DemoAgent implements Bridge {
       return { removed: !dryRun, affectedProfileIds };
     },
     "connection.connect": ({ profileId, exitId }) => this.connect(profileId, exitId ?? null, "connect"),
-    "connection.switch": ({ exitId, profileId }) => this.connect(profileId ?? this.snapshot.activeProfileId ?? "prof-exit", exitId, "switch"),
+    "connection.switch": ({ exitId, profileId }) => {
+      const running = this.snapshot.activeProfileId ?? this.snapshot.requestedProfileId;
+      if (!running) throw refusal("CONFLICT", { reason: "NOT_CONNECTED" });
+      return this.connect(profileId ?? running, exitId, "switch");
+    },
     "connection.cancel": ({ operationId }) => this.cancel(operationId),
     "connection.disconnect": () => this.rest(this.operation("disconnect", "DISCONNECTING")),
     "connection.pause": ({ minutes }) => {
+      if (!this.snapshot.activeProfileId) throw refusal("CONFLICT", { reason: "NOT_CONNECTED" });
       this.stop();
       this.push({ state: "PAUSED", operation: null, pausedUntil: new Date(this.clock.now() + minutes * 60_000).toISOString() });
       return this.done("pause");
     },
-    "connection.resume": () => this.connect(this.snapshot.activeProfileId ?? "prof-exit", this.snapshot.activeExitId, "connect"),
+    "connection.resume": () => {
+      if (this.snapshot.state !== "PAUSED") throw refusal("CONFLICT", { reason: "NOT_PAUSED" });
+      return this.connect(this.snapshot.activeProfileId!, this.snapshot.activeExitId, "connect");
+    },
     "policy.preview": ({ kind, profile, rule, removeRuleId, resolverId }) => {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];
       const warnings: string[] = [];
       if (profile) {
-        this.checkLimit(profile);
+        this.checkProfile(profile);
         const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
         const label = (id: string | null): string => this.exits.find((e) => e.exitId === id)?.label ?? "";
         const say = (p: typeof profile): [string, string][] => [
@@ -687,7 +732,11 @@ export class DemoAgent implements Bridge {
       return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
     },
     "policy.apply": ({ changeId }) => {
-      this.changes.get(changeId)?.();
+      const change = this.changes.get(changeId);
+      if (!change) throw refusal("NOT_FOUND", { reason: "PREVIEW_EXPIRED" });
+      this.changes.delete(changeId);
+      change();
+      this.waiting = changeId;
       this.watchEnds();
       this.emit("policy.pending", { changeId, expiresAt: new Date(this.clock.now() + 60_000).toISOString(), remainingSeconds: 60 });
       this.emit("profiles.changed", {});
@@ -695,6 +744,8 @@ export class DemoAgent implements Bridge {
       return this.done("policy-apply");
     },
     "policy.confirm": ({ changeId }) => {
+      if ((this.waiting ?? this.snapshot.pendingConfirmation?.changeId) !== changeId) throw refusal("NOT_FOUND", { reason: "NOTHING_TO_CONFIRM" });
+      this.waiting = null;
       this.emit("policy.settled", { changeId, outcome: "confirmed" });
       return { revision: 20 };
     },
