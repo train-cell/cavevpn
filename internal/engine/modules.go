@@ -163,6 +163,7 @@ func (h host) Preferences() contracts.Preferences {
 
 func (h host) Now() time.Time      { return h.e.now() }
 func (h host) Mono() time.Duration { return h.e.mono() }
+func (h host) Recheck()            { h.e.pathInQuestion() }
 func (h host) Watched() bool       { return h.e.hub.Watched() }
 
 // DataDir is a directory of the module's own, so two modules cannot collide.

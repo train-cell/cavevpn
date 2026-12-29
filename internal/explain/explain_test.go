@@ -44,14 +44,22 @@ func TestLang(t *testing.T) {
 	}
 }
 
-// Codes that are not reasons: states, stages, modes and marks of files.
-var other = regexp.MustCompile(`^(OFF|LOCAL_FILTERS?|PAUSED|RECOVERING|DISCONNECTING|CONNECTING|CHECKING|HOME_ACTIVE|EXIT_ACTIVE|DEGRADED|BLOCKED|ERROR|DIRECT|HOME_GATEWAY|GATEWAY_EXIT|PREFLIGHT|PREPARING|GUARDED|TUNNELING|VERIFYING|COMMITTING|CANCELLED|CVE1|MIT|DNS|X)$`)
+// Codes that are not reasons: states, stages, modes, lines of the history that
+// the app words itself, and names from file formats and other programs.
+var other = regexp.MustCompile(`^(OFF|LOCAL_FILTERS?|PAUSED|RECOVERING|DISCONNECTING|CONNECTING|CHECKING|HOME_ACTIVE|EXIT_ACTIVE|DEGRADED|BLOCKED|ERROR|` +
+	`DIRECT|HOME_GATEWAY|GATEWAY_EXIT|EXIT_SERVER|DNS_ONLY|PREFLIGHT|PREPARING|GUARDED|TUNNELING|VERIFYING|COMMITTING|` +
+	`CONNECTED|RECONNECTED|CONNECT_FAILED|PROTECTION_LIMITED|PROTECTION_RESTORED|PROTECTION_UNCONFIRMED|TRAFFIC_BLOCKED|SETTINGS_ROLLED_BACK|` +
+	`CVE1|CVS1|MIT|DNS|GET|ID|USB|VACUUM|BFE|SY|LS|NONE|OPEN|CREDENTIALS_DIRECTORY|NOTIFY_SOCKET|LANG|LC_ALL|LC_MESSAGES)$`)
 
-// Every code the engine and its parts can send has a text.
+// Every code that a part of the agent can send has a text.
 func TestNoCodeWithoutText(t *testing.T) {
 	code, n := regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)"`), 0
-	for _, dir := range []string{"engine", "filters", "exits", "wgconf", "resolver"} {
+	for _, dir := range []string{"engine", "engine/rescue", "engine/daemon", "filters", "exits", "wgconf", "resolver", "verify", "secrets", "invite", "netstate",
+		"gatewayclient", "telemetry", "updates", "platform", "platform/linux", "platform/darwin", "platform/windows", "../cmd/cavevpn-agent"} {
 		files, _ := filepath.Glob("../" + dir + "/*.go")
+		if len(files) == 0 {
+			t.Errorf("no program text in %s", dir)
+		}
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {
 				continue
@@ -64,13 +72,13 @@ func TestNoCodeWithoutText(t *testing.T) {
 				if len(m[1]) > 1 && !other.MatchString(m[1]) {
 					n++
 					if !Has(m[1]) {
-						t.Errorf("%s in %s has no text", m[1], filepath.Base(f))
+						t.Errorf("%s in %s has no text", m[1], f)
 					}
 				}
 			}
 		}
 	}
-	if n < 150 {
+	if n < 250 {
 		t.Errorf("only %d codes found", n)
 	}
 }
