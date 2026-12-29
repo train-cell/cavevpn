@@ -61,6 +61,7 @@ type link struct {
 	expect   addresses           // what the public address should be, if somebody said so
 	byName   bool                // the exit is known by name, not by address
 	around   []platform.LANAllow // the exceptions that the routes know
+	down     bool                // it was lost already when another target took over
 }
 
 // sameWay reports whether a target is reached like this link, so everything about

@@ -3,6 +3,7 @@ package enginetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/resolver"
 )
 
 var noWay = &agentapi.Error{Code: "NETWORK_UNAVAILABLE", Params: map[string]any{"reason": "NO_ROUTE_TO_EXIT"}}
@@ -235,25 +237,40 @@ func TestRuleGoesAboveFiltersAlone(t *testing.T) {
 			})
 		}
 	}
-	t.Run("something is missing", func(t *testing.T) {
-		in(t, func(w *world) {
-			a := w.filtering()
-			gone := a.addExit("Gone", elsewhere)
-			a.addProfile("rule", set{"failureMode": "strict", "allowedExitIds": []string{gone}, "preferredExitId": gone, "autoConnect": alone(false, true)})
+	for name, missing := range map[string]func(w *world, on bool){
+		"the keys are locked": func(w *world, on bool) {
 			w.secrets.mu.Lock()
-			w.secrets.state = "locked"
-			w.secrets.mu.Unlock()
-			w.os.move(cafe)
-			time.Sleep(3 * time.Minute)
-			if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" {
-				t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
-			}
-			w.secrets.mu.Lock()
-			w.secrets.state = "ready"
-			w.secrets.mu.Unlock()
-			a.within(3*time.Minute, "EXIT_ACTIVE")
+			defer w.secrets.mu.Unlock()
+			w.secrets.state = map[bool]string{true: "locked", false: "ready"}[on]
+		},
+		"the system lacks something": func(w *world, on bool) {
+			w.os.set(func(o *fakeOS) {
+				o.caps["wireguard"] = contracts.CapabilitiesItemsItem{Name: "wireguard", Supported: !on, Requirements: []string{"kernel-wireguard"}}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a := w.filtering()
+				a.addProfile("rule", set{"failureMode": "strict", "autoConnect": alone(false, true)})
+				time.Sleep(10 * time.Minute)
+				missing(w, true)
+				w.os.move(cafe)
+				time.Sleep(3 * time.Minute)
+				// The filters are over. Nothing that happens to their names opens anything.
+				for _, silent := range []error{nil, resolver.ErrUnreachable, nil} {
+					w.dns.set(func(d *fakeDNS) { d.checkErr = silent })
+					time.Sleep(10 * time.Minute)
+					if s := a.snap(); s.State != "BLOCKED" || w.os.now() != "closed" {
+						t.Errorf("it says %s, and applications reach %q", say(s), w.os.now())
+					}
+				}
+				missing(w, false)
+				w.os.move(cafe)
+				a.within(3*time.Minute, "EXIT_ACTIVE")
+			})
 		})
-	})
+	}
 	t.Run("a rule for filters alone", func(t *testing.T) {
 		in(t, func(w *world) {
 			a := w.filtering()
@@ -265,6 +282,89 @@ func TestRuleGoesAboveFiltersAlone(t *testing.T) {
 				t.Errorf("it says %s, and %d operations began", s, len(a.events("operation.progress"))-n)
 			}
 		})
+	})
+}
+
+// On the new network names are not answered for a while. The filters are lost by
+// that and made again, and this keeps nobody from being protected.
+func TestRuleWhileNamesAreSilent(t *testing.T) {
+	for _, mode := range []string{"strict", "manual"} {
+		for _, mute := range []time.Duration{2 * time.Second, 15 * time.Second, time.Hour} {
+			for name, wrong := range map[string]func(w *world, on bool){
+				"the exit answers": nil,
+				"the exit is dead": func(w *world, on bool) { w.os.set(func(o *fakeOS) { o.dead[athens] = on }) },
+				"keys are locked": func(w *world, on bool) {
+					w.secrets.mu.Lock()
+					defer w.secrets.mu.Unlock()
+					w.secrets.state = map[bool]string{true: "locked", false: "ready"}[on]
+				},
+			} {
+				t.Run(fmt.Sprintf("%s, silent for %v, %s", mode, mute, name), func(t *testing.T) {
+					in(t, func(w *world) {
+						a := w.filtering()
+						a.addProfile("rule", set{"failureMode": mode, "autoConnect": alone(false, true)})
+						time.Sleep(time.Minute)
+						if wrong != nil {
+							wrong(w, true)
+						}
+						w.dns.set(func(d *fakeDNS) { d.checkErr = resolver.ErrUnreachable })
+						time.AfterFunc(mute, func() { w.dns.set(func(d *fakeDNS) { d.checkErr = nil }) })
+						w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+						time.Sleep(10 * time.Second)
+						if s := a.snap(); mode == "strict" && w.os.now() == "open" {
+							t.Errorf("after ten seconds it says %s, and applications reach %q", say(s), w.os.now())
+						} else if mode == "manual" && mute > 10*time.Second && s.State == "LOCAL_FILTERS" {
+							t.Error("it says that names are filtered, and nobody answers them")
+						}
+						time.Sleep(10*time.Minute + mute)
+						s := a.snap()
+						switch {
+						case wrong == nil && s.State != "EXIT_ACTIVE", wrong != nil && mode == "strict" && s.State != "BLOCKED":
+							t.Errorf("it says %s", say(s))
+						case wrong != nil && mode == "manual" && (s.State != "LOCAL_FILTERS" || !w.dns.blocks("doubleclick.net")):
+							t.Errorf("the filters did not come back, it says %s", say(s))
+						}
+						if wrong != nil && mode == "strict" {
+							wrong(w, false)
+							a.within(3*time.Minute, "EXIT_ACTIVE")
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// The filters are paused, and the network is one that a rule is about. A person
+// asked for that pause, so it is not ended.
+func TestRuleWaitsForThePauseOfFilters(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		a.addProfile("rule", set{"failureMode": "strict", "autoConnect": alone(false, true)})
+		a.wantOp(a.op(a.ask("connection.pause", set{"minutes": 5})), "ok", "")
+		w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+		time.Sleep(time.Minute)
+		if s := say(a.snap()); s != "PAUSED" {
+			t.Errorf("it says %s", s)
+		}
+	})
+}
+
+// A rule that is not strict waits for the sign-in page of the network. The
+// filters stay as they are until then.
+func TestFiltersStayWhenTheRuleCannotBegin(t *testing.T) {
+	in(t, func(w *world) {
+		yes, no := true, false
+		a := w.filtering()
+		a.addProfile("rule", set{"autoConnect": alone(false, true)})
+		time.Sleep(time.Second)
+		w.os.move(platform.NetworkInfo{ID: "net-hotel", Kind: "wifi", CaptivePortal: &yes})
+		time.Sleep(time.Minute)
+		if s := say(a.snap()); s != "LOCAL_FILTERS" || !w.dns.blocks("doubleclick.net") {
+			t.Errorf("it says %s", s)
+		}
+		w.os.move(platform.NetworkInfo{ID: "net-hotel", Kind: "wifi", CaptivePortal: &no})
+		a.within(time.Minute, "EXIT_ACTIVE")
 	})
 }
 

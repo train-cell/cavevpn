@@ -98,13 +98,14 @@ func untrusted(n platform.NetworkInfo, nameless bool) func(*storage.Profile) boo
 
 // startRule connects the first profile that matches, unless a connection is up
 // or on its way, or the person just disconnected. Filters without a VPN stop no
-// traffic, so a rule that asks for protection goes above them.
+// traffic, so a rule that asks for protection goes above them, also while they
+// are lost and made again: on another network that is what happens first.
 func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	c := &e.co
 	e.mu.Lock()
 	filters := c.want != nil && c.want.mode() == ModeFilters && c.pauseEnd == 0
 	idle := (filters || c.want == nil && (e.m.f.phase == phaseIdle || e.m.f.phase == phaseFailed || c.rule != "")) &&
-		c.op == "" && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && e.jn() != nil
+		(c.op == "" || filters && c.was && !c.asked) && e.jobs.next == nil && !e.m.frozen && !e.jobs.quiet && e.jn() != nil
 	n := e.m.network
 	var found []*storage.Profile
 	for _, p := range e.m.profiles {

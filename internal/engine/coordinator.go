@@ -658,11 +658,13 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		// While traffic is stopped after a loss, another attempt that fails must
 		// not end with an open connection.
 		blocked := c.was && c.cur == nil && (c.guard != nil || e.holding())
-		if c.cur != nil {
+		switch {
+		case !asked && t.strict():
+			c.back = nil // filters without a VPN, and those would leave everything open
+		case c.cur != nil:
 			c.back = c.cur
-			if !asked && t.strict() {
-				c.back = nil // filters without a VPN, and those would leave everything open
-			}
+		case !asked && c.want != nil:
+			c.back = &link{target: *c.want, down: true} // filters that were just made again
 		}
 		// Connecting during a pause ends it, and a pause ends closed. Filters never
 		// stopped any traffic, so after them this is a first connection.
@@ -710,7 +712,7 @@ func (e *Engine) try() {
 	}
 	if c.back != nil {
 		told := func() { e.settled("error", f.exact()) }
-		if f.untouched {
+		if f.untouched && !c.back.down {
 			// Nothing was changed, so what was up still is.
 			c.cur, c.want, c.back = c.back, &c.back.target, nil
 			c.was = true
