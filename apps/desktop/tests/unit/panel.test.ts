@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import type { Exit, Snapshot } from "@cavevpn/contracts";
+import { STATE_LABELS } from "@cavevpn/ui";
+import { DEMO_START } from "../../src/demo/clock";
+import { SCENES, at, demoExits, demoProfiles } from "../../src/demo/data";
+import { factsOf } from "../../src/state/facts";
+import { panelOf, type Panel } from "../../src/state/panel";
+import { statusOf } from "../../src/state/status";
+import { carryingExit, neverAnswered } from "../../src/state/connection";
+import { loaded, stateWith } from "./helpers";
+
+const profile = (id: string) => demoProfiles().find((p) => p.profileId === id)!;
+const panel = (snapshot: Snapshot | null, more: { profileId?: string; exitId?: string | null; exits?: Exit[]; link?: "connecting" | "unreachable" } = {}): Panel =>
+  panelOf({
+    agent: stateWith(snapshot, { ...(more.exits ? { exits: loaded(more.exits) } : {}), ...(more.link ? { link: more.link } : {}) }),
+    profile: profile(more.profileId ?? "prof-exit"),
+    exitId: more.exitId ?? null,
+    now: DEMO_START,
+  });
+
+describe("the connection panel", () => {
+  it("offers to add an exit, and the filters apart from it, when there is no exit", () => {
+    const p = panel(SCENES.OFF(), { exits: [] });
+    expect([p.kind, p.main.action, p.others]).toEqual(["empty", "add-exit", ["enable-filters"]]);
+  });
+  it("names the filters and never says connect for them", () => {
+    expect(panel(SCENES.OFF(), { profileId: "prof-local" }).main.action).toBe("enable-filters");
+    expect(panel(SCENES.LOCAL_FILTERS(), { profileId: "prof-local" }).main.action).toBe("disable-filters");
+  });
+  it("connects to the exit of the profile with one press", () => {
+    const p = panel(SCENES.OFF());
+    expect([p.main.action, p.main.enabled, p.chosen?.exitId]).toEqual(["connect", true, "exit-fra"]);
+  });
+  it("does not guess an exit when several fit and none is preferred or ranked", () => {
+    const exits = demoExits().map((e) => ({ ...e, rank: null }));
+    const p = panelOf({ agent: stateWith(SCENES.OFF(), { exits: loaded(exits) }), profile: { ...profile("prof-exit"), preferredExitId: null }, exitId: null, now: DEMO_START });
+    expect([p.kind, p.main.action, p.chosen]).toEqual(["choose", "choose-exit", null]);
+  });
+  it("says that the system asks for permission, and lets the person cancel", () => {
+    const p = panel(SCENES.permission());
+    expect([p.kind, p.main.action, p.main.enabled]).toEqual(["permission", "cancel", true]);
+  });
+  it("shows a running change as moving, without an active exit", () => {
+    for (const scene of ["CONNECTING", "CHECKING"] as const) {
+      const p = panel(SCENES[scene]());
+      expect([p.kind, p.main.action, p.active]).toEqual(["moving", "cancel", null]);
+    }
+  });
+  it("does not offer to cancel a disconnect", () => {
+    expect(panel(SCENES.DISCONNECTING()).main).toEqual({ action: "wait", enabled: false });
+  });
+  it("keeps the active exit and the selected one apart", () => {
+    const p = panel(SCENES.EXIT_ACTIVE(), { exitId: "exit-sto" });
+    expect([p.kind, p.active?.exitId, p.chosen?.exitId, p.main.action, p.others]).toEqual(["change", "exit-fra", "exit-sto", "switch", ["clear-selection"]]);
+    expect(p.canPause).toBe(false);
+  });
+  it("stops a change to an exit that does not fit and says why", () => {
+    const p = panel(SCENES.EXIT_ACTIVE(), { exitId: "exit-nyc-2" });
+    expect([p.main.enabled, p.mismatches]).toEqual([false, ["no-dns"]]);
+  });
+  it("offers a retry and recovery while blocked, never a silent way out", () => {
+    const p = panel(SCENES.BLOCKED());
+    expect([p.kind, p.main.action, p.others, p.active]).toEqual(["blocked", "retry", ["recovery", "disconnect"], null]);
+  });
+  it("keeps a confirmed block and an unknown state apart", () => {
+    expect(panel(SCENES.ERROR()).kind).toBe("unsure");
+  });
+  it("offers a pause only for a profile that allows traffic without the VPN", () => {
+    expect(panel(SCENES.EXIT_ACTIVE()).canPause).toBe(true);
+    for (const id of ["prof-movie", "prof-combined"]) expect(panel({ ...SCENES.EXIT_ACTIVE(), activeProfileId: id }, { profileId: id }).canPause).toBe(false);
+  });
+  it("has no active exit while paused", () => {
+    expect(panel(SCENES.PAUSED()).active).toBeNull();
+    expect(carryingExit({ link: "ready", snapshot: SCENES.PAUSED() })).toBeNull();
+  });
+  it("offers nothing that changes the network without the agent", () => {
+    expect(panel(SCENES.EXIT_ACTIVE(), { link: "connecting" }).main).toEqual({ action: "wait", enabled: false });
+    expect(panel(null, { link: "unreachable" }).main.action).toBe("retry-link");
+  });
+  it("tells an own server that never answered from one that is only down now", () => {
+    const exits = demoExits();
+    expect(neverAnswered(exits.find((e) => e.exitId === "exit-new")!)).toBe(true);
+    expect(neverAnswered({ ...exits[0]!, health: "down" })).toBe(false);
+    expect(neverAnswered(exits.find((e) => e.exitId === "exit-tyo")!)).toBe(false);
+  });
+});
+
+describe("the status line", () => {
+  const GREEN = ["HOME_ACTIVE", "EXIT_ACTIVE"];
+  it("uses the exact words of each state and the protected look for two of them only", () => {
+    for (const state of Object.keys(STATE_LABELS.el) as Snapshot["state"][]) {
+      for (const lang of ["el", "en"] as const) {
+        const status = statusOf({ link: "ready", snapshot: SCENES[state]() }, DEMO_START, lang);
+        expect(status.title.replace(/\d\d:\d\d/, "{time}")).toBe(STATE_LABELS[lang][state]);
+        expect(status.tone === "ok").toBe(GREEN.includes(state));
+      }
+    }
+  });
+  it("shows nothing as protected for a state that is only the last known one", () => {
+    const old = SCENES.EXIT_ACTIVE();
+    const cases = [
+      { link: "ready", snapshot: SCENES["last-known"]() },
+      { link: "connecting", snapshot: SCENES["last-known"]() },
+      { link: "unreachable", snapshot: old },
+      { link: "incompatible", snapshot: old },
+    ] as const;
+    for (const state of cases) {
+      for (const lang of ["el", "en"] as const) {
+        const status = statusOf(state, DEMO_START, lang);
+        expect(status.confirmed).toBe(false);
+        expect(status.tone).toBe("unknown");
+        expect(status.title).not.toBe(STATE_LABELS[lang].EXIT_ACTIVE);
+        expect(factsOf(state, demoExits()[0]!, DEMO_START, lang).map((f) => f.tone)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+      }
+      expect(carryingExit(state)).toBeNull();
+    }
+  });
+  it("stops being green when a proof runs out and no event comes", () => {
+    const state = { link: "ready", snapshot: SCENES.EXIT_ACTIVE() } as const;
+    const later = Date.parse(at(200));
+    expect(statusOf(state, DEMO_START, "en").tone).toBe("ok");
+    expect(statusOf(state, later, "en").tone).toBe("warn");
+    expect(factsOf(state, demoExits()[0]!, later, "en").filter((f) => f.tone === "ok")).toEqual([]);
+  });
+  it("names exactly what is missing in a limited protection", () => {
+    expect(statusOf({ link: "ready", snapshot: SCENES.DEGRADED() }, DEMO_START, "en").detail).toBe("Not confirmed: public IP.");
+  });
+});
