@@ -39,6 +39,14 @@ const text = {
   ],
   unreachable: ["Η πύλη δεν απαντά", "The gateway does not answer"],
   unreachableWhy: ["Οι συσκευές σου συνεχίζουν με τους κανόνες που ισχύουν ήδη. Έλεγξε ότι η πύλη είναι ανοιχτή και ότι η σύνδεση SSH δεν έκλεισε.", "Your devices go on with the rules that are already in force. Check that the gateway is on and that the SSH connection did not close."],
+  other: ["Η πύλη έχει άλλη έκδοση", "The gateway has another version"],
+  otherWhy: [
+    "Αυτός ο πίνακας δεν ξέρει να διαβάζει τις απαντήσεις της, οπότε σταμάτησε. Καμία αλλαγή δεν στέλνεται ξανά από μόνη της. Οι συσκευές σου συνεχίζουν με τους κανόνες που ισχύουν στην πύλη.",
+    "This panel cannot read its answers, so it stopped. No change is sent again by itself. Your devices go on with the rules that are in force on the gateway.",
+  ],
+  otherPage: ["Φόρτωσε ξανά τη σελίδα, για να έρθει ο πίνακας της νέας έκδοσης. Αν έκανες κάποια αλλαγή, δες μετά αν ισχύει.", "Load the page again to get the panel of the new version. If you were changing something, check afterwards whether it holds."],
+  otherApp: ["Βάλε στην εφαρμογή και στην πύλη την ίδια έκδοση. Αν έκανες κάποια αλλαγή, δες μετά αν ισχύει.", "Install the same version of the app and of the gateway. If you were changing something, check afterwards whether it holds."],
+  reload: ["Φόρτωσε ξανά τη σελίδα", "Load the page again"],
   console: ["Στην κονσόλα της πύλης:", "On the gateway's console:"],
   retry: ["Δοκίμασε ξανά", "Try again"],
 } as const;
@@ -199,6 +207,33 @@ function Unreachable(): ReactElement {
   );
 }
 
+/** The gateway was updated while this panel was open, or the app is older or newer. */
+function OtherVersion(): ReactElement {
+  const { live } = useTools();
+  const say = useText(text);
+  const page = live.transport.kind === "browser";
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="stack" role="alert">
+      <h1>{say("other")}</h1>
+      <p>{say("otherWhy")}</p>
+      <p>{say(page ? "otherPage" : "otherApp")}</p>
+      <Button
+        variant="primary"
+        size="l"
+        pending={busy && say("busy")}
+        onClick={() => {
+          if (page) return location.reload();
+          setBusy(true);
+          void live.open().finally(() => setBusy(false));
+        }}
+      >
+        {say(page ? "reload" : "retry")}
+      </Button>
+    </div>
+  );
+}
+
 /** Everything before the panel: first setup, signing in, and the way back in. */
 export function Gate({ state }: { state: LiveState }): ReactElement {
   const say = useText(text);
@@ -214,8 +249,8 @@ export function Gate({ state }: { state: LiveState }): ReactElement {
           <Mark size={28} />
           Cave VPN{identity && identity.label !== "home" ? ` · ${identity.label}` : ""}
         </p>
-        {phase === "unreachable" ? <Unreachable /> : phase === "setup" ? <WithCode first onBack={() => undefined} /> : phase === "signed-out" ? forgot ? <WithCode first={false} onBack={() => setForgot(false)} /> : <SignIn farewell={state.farewell} onForgot={() => setForgot(true)} /> : null}
-        {identity && phase !== "opening" && phase !== "unreachable" ? (
+        {phase === "other-version" ? <OtherVersion /> : phase === "unreachable" ? <Unreachable /> : phase === "setup" ? <WithCode first onBack={() => undefined} /> : phase === "signed-out" ? forgot ? <WithCode first={false} onBack={() => setForgot(false)} /> : <SignIn farewell={state.farewell} onForgot={() => setForgot(true)} /> : null}
+        {identity && phase !== "opening" && phase !== "unreachable" && phase !== "other-version" ? (
           <div className="gate__code">
             <p>{say("fingerprint")}</p>
             <Fingerprint value={identity.code} label={say("fingerprint")} />
