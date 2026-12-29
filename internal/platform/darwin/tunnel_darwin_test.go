@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"bytes"
+	"encoding/hex"
 	"net"
 	"net/netip"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 // Two tunnels talk to each other inside this process, over ordinary sockets on
@@ -59,7 +61,7 @@ func TestTunnelCarriesPackets(t *testing.T) {
 	}
 	send("first")
 	s, err := a.stats()
-	if err != nil || s.handshake.IsZero() || s.tx == 0 || s.endpoint != toB.Endpoint {
+	if err != nil || s.handshake.IsZero() || s.tx == 0 || s.endpoint != toB.Endpoint || !local.SameTunnel(toB, s.own, s.peers...) {
 		t.Fatalf("%+v %v", s, err)
 	}
 	if err := a.configure(toB, lo.Index); err != nil {
@@ -77,6 +79,53 @@ func TestTunnelCarriesPackets(t *testing.T) {
 	}
 	if again, _ := a.stats(); !again.handshake.Equal(s.handshake) {
 		t.Error("a running session was dropped")
+	}
+	// Another key of our own ends the session, so its handshake proves nothing.
+	keyC, _ := wgtypes.GeneratePrivateKey()
+	toB.PrivateKey = keyC[:]
+	if err := a.configure(toB, lo.Index); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := a.stats(); !after.handshake.IsZero() {
+		t.Error("the handshake of the old key still counts")
+	}
+}
+
+// An exit that somebody put beside ours is seen, and the same settings remove it.
+func TestASecondExitIsRemoved(t *testing.T) {
+	lo, err := net.InterfaceByName("lo0")
+	if err != nil {
+		t.Skip(err)
+	}
+	own, _ := wgtypes.GeneratePrivateKey()
+	exit, _ := wgtypes.GeneratePrivateKey()
+	pub := exit.PublicKey()
+	u := newUserspace(tuntest.NewChannelTUN().TUN(), 1)
+	defer u.close()
+	plan := &platform.Tunnel{PrivateKey: own[:], PublicKey: pub[:], Endpoint: netip.MustParseAddrPort("127.0.0.1:9")}
+	same := func() bool {
+		t.Helper()
+		if err := u.configure(plan, lo.Index); err != nil {
+			t.Fatal(err)
+		}
+		s, err := u.stats()
+		return err == nil && local.SameTunnel(plan, s.own, s.peers...)
+	}
+	if !same() {
+		t.Fatal("the tunnel is not as planned")
+	}
+	for range 20 { // the library lists them in any order
+		other, _ := wgtypes.GeneratePrivateKey()
+		earlier := other.PublicKey()
+		if err := u.dev.IpcSet("public_key=" + hex.EncodeToString(earlier[:]) + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		if s, _ := u.stats(); local.SameTunnel(plan, s.own, s.peers...) {
+			t.Fatal("two exits passed as one")
+		}
+		if !same() {
+			t.Fatal("the other exit is still there")
+		}
 	}
 }
 

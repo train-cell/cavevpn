@@ -72,6 +72,8 @@ type uplink struct {
 }
 
 type wireStats struct {
+	own       []byte   // public key of this computer, nil when the driver does not tell it
+	peers     [][]byte // public keys of the exits, of which there is one
 	endpoint  netip.AddrPort
 	rx, tx    uint64
 	handshake time.Time

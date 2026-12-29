@@ -2,6 +2,8 @@
 package local
 
 import (
+	"bytes"
+	"crypto/ecdh"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,6 +23,23 @@ const TempPrefix = "tmp-"
 // ErrForeign means that a folder belongs to somebody else, who could exchange
 // the files in it.
 var ErrForeign = errors.New("the folder belongs to somebody else")
+
+// SameTunnel says whether a running link has the keys of the plan: its own, and
+// those of exactly one peer. Another program that manages networks can bring an
+// earlier exit back, beside the one of the plan or in its place, and with a fresh
+// handshake that would pass every other check. own is nil where the system does
+// not tell it. The address of the exit is not compared, because WireGuard follows
+// an exit that answers from another one.
+func SameTunnel(t *platform.Tunnel, own []byte, peers ...[]byte) bool {
+	if len(peers) != 1 || !bytes.Equal(peers[0], t.PublicKey) {
+		return false
+	}
+	if own == nil {
+		return true
+	}
+	key, err := ecdh.X25519().NewPrivateKey(t.PrivateKey)
+	return err == nil && bytes.Equal(own, key.PublicKey().Bytes())
+}
 
 // IntendAll records every change that is planned before the first of them starts.
 // A journal that can do so writes them as one entry and waits for the disk once.
