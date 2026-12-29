@@ -69,6 +69,7 @@ func (s *Server) table() []route {
 		{"POST /v1/backups", recent, plain, s.backup},
 
 		{"POST /v1/console/code", root, plain, s.issue},
+		{"POST /v1/console/restore/check", root, plain, s.checkBackup},
 		{"POST /v1/console/restore", root, plain, s.restore},
 	}
 }
@@ -530,16 +531,53 @@ func (s *Server) backup(c *call) (any, error) {
 	return nil, nil
 }
 
+func (s *Server) readBackup(c *call) (b gatewaystore.Backup, sameGateway bool, err error) {
+	b, err = gatewaystore.DecodeBackup(c.body)
+	switch {
+	case errors.Is(err, gatewaystore.ErrNewer):
+		err = refuse("SCHEMA_UNSUPPORTED", "backup")
+	case err != nil:
+		err = refuse("INVALID_REQUEST", "backup")
+	}
+	return b, b.GatewayKey == s.Devices.Who().GatewayKey, err
+}
+
+// UnknownDevice is a device of a backup that this gateway does not know.
+type UnknownDevice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Code string `json:"code"`
+}
+
+// checkBackup says what a backup would bring and changes nothing.
+func (s *Server) checkBackup(c *call) (any, error) {
+	b, same, err := s.readBackup(c)
+	if err != nil {
+		return nil, err
+	}
+	unknown := []UnknownDevice{}
+	if same { // on another gateway every device has to be confirmed again anyway
+		if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
+			list, err := t.Unknown(b)
+			for _, d := range list {
+				unknown = append(unknown, UnknownDevice{d.ID, d.Name, netstate.KeyCode(d.PublicKey)})
+			}
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"sameGateway": same, "devices": len(b.Devices), "unknown": unknown}, nil
+}
+
 // restore puts devices and names back at once and returns the preview of the
 // policy, which then goes through a change like any other. A device whose
-// group the policy in force does not know has no way out until then.
+// group the policy in force does not know has no way out until then. A device
+// this gateway does not know gets in only when the owner named it.
 func (s *Server) restore(c *call) (any, error) {
-	b, err := gatewaystore.DecodeBackup(c.body)
-	if errors.Is(err, gatewaystore.ErrNewer) {
-		return nil, refuse("SCHEMA_UNSUPPORTED", "backup")
-	}
+	b, same, err := s.readBackup(c)
 	if err != nil {
-		return nil, refuse("INVALID_REQUEST", "backup")
+		return nil, err
 	}
 	cur, err := s.Changes.Current(c.Context())
 	if err != nil {
@@ -548,13 +586,13 @@ func (s *Server) restore(c *call) (any, error) {
 	if cur != nil && cur.Stage == gatewaystore.Waiting {
 		return nil, refuse("BUSY", "change-waiting")
 	}
-	same := b.GatewayKey == s.Devices.Who().GatewayKey
 	p, err := s.Changes.Replace(c.Context(), s.by(c), b.Policy)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) error {
-		if err := t.Import(b, same); err != nil {
+	expired := 0
+	if err := s.Store.Do(c.Context(), func(t *gatewaystore.Tx) (err error) {
+		if expired, err = t.Import(b, same, c.URL.Query()["device"]); err != nil {
 			return err
 		}
 		return t.Audit(gatewaystore.Event{Type: "backup.restored", Role: c.role, Result: "ok"})
@@ -569,5 +607,5 @@ func (s *Server) restore(c *call) (any, error) {
 	}
 	s.Events.Publish(TopicIdentity)
 	s.Events.Publish(TopicSettings) // wakes the screens it has signed out, too
-	return map[string]any{"preview": p, "sameGateway": same, "devices": len(b.Devices)}, nil
+	return map[string]any{"preview": p, "sameGateway": same, "devices": len(b.Devices), "expired": expired}, nil
 }

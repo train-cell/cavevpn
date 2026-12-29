@@ -525,19 +525,39 @@ func forget(devices, keep []netip.Addr) error {
 	for _, a := range devices {
 		match.of[a] = true
 	}
+	// The kernel goes through its whole table for each question, however few
+	// connections there are, and that table grows with the memory of the machine.
+	// So one question covers both families, and only what it finds costs another.
 	drop := func() error {
-		for _, fam := range []netlink.InetFamily{unix.AF_INET, unix.AF_INET6} {
-			if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, fam, match); err != nil {
+		list, err := netlink.ConntrackTableList(netlink.ConntrackTable, unix.AF_UNSPEC)
+		if err != nil && !errors.Is(err, netlink.ErrDumpInterrupted) {
+			return err
+		}
+		found := map[netlink.InetFamily]bool{}
+		if err != nil { // incomplete, so nothing can be ruled out
+			found[unix.AF_INET], found[unix.AF_INET6] = true, true
+		}
+		for _, f := range list {
+			if match.MatchConntrackFlow(f) {
+				found[netlink.InetFamily(f.FamilyType)] = true
+			}
+		}
+		for family := range found {
+			if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, family, match); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	err := drop()
-	for _, slot := range namespaces() {
-		err = errors.Join(err, inNamespace(slot, drop))
+	slots := namespaces()
+	errs := make([]error, len(slots)+1)
+	var wg sync.WaitGroup
+	for i, slot := range slots {
+		wg.Go(func() { errs[i] = inNamespace(slot, drop) })
 	}
-	return err
+	errs[len(slots)] = drop()
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // Namespaces

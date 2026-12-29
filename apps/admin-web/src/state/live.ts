@@ -1,4 +1,4 @@
-import { Client, Refusal, UNREACHABLE, type Transport } from "../api/client";
+import { Client, Refusal, signedOut, UNREACHABLE, type Transport } from "../api/client";
 import type { Capabilities, Devices, Exits, Filters, Identity, Policy, Resolvers, Session, Settings, Status } from "../api/types";
 import { createStore, type Store } from "./store";
 
@@ -162,7 +162,7 @@ export class Live {
           this.put(thing, { data: await this.client.read<never>(PATHS[thing]), error: null, at: Date.now() });
         } catch (error) {
           if (!(error instanceof Refusal)) throw error;
-          if (error.status === 401 || error.detail === "sign-in") return this.leave("ended");
+          if (signedOut(error)) return this.leave("ended");
           this.put(thing, { ...this.store.get()[thing], error });
         }
       } while (this.stale.has(thing) && !this.closed);
@@ -178,7 +178,7 @@ export class Live {
 
   /** Any call that shows the session is over ends it here too. */
   over(error: unknown): boolean {
-    if (error instanceof Refusal && (error.status === 401 || error.detail === "sign-in")) {
+    if (signedOut(error)) {
       this.leave("ended");
       return true;
     }

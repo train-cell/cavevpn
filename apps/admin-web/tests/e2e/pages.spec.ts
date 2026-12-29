@@ -54,3 +54,17 @@ for (const [theme, width, lang] of [
     }
   });
 }
+
+test("a page that cannot be loaded leaves the panel standing and comes by itself", async ({ owner }) => {
+  await owner.route("**/assets/Devices-*.js", (route) => route.abort());
+  await owner.getByRole("link", { name: "Devices" }).click();
+  await expect(owner.getByRole("alert")).toContainText("The gateway does not answer.");
+  await expect(owner.getByRole("button", { name: "Load the panel again" })).toBeVisible();
+  await noBarriers(owner);
+  await owner.getByRole("link", { name: "Overview" }).click();
+  await expect(owner.getByRole("heading", { level: 1 })).toBeVisible();
+  await owner.getByRole("link", { name: "Devices" }).click();
+  await expect(owner.getByRole("alert")).toBeVisible();
+  await owner.unroute("**/assets/Devices-*.js");
+  await expect(owner.getByRole("heading", { name: "Devices", level: 1 })).toBeVisible({ timeout: 10_000 });
+});
