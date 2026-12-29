@@ -108,6 +108,18 @@ A change that touches the running connection counts for 60 seconds. `policy.conf
 - A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
 - A change that only takes access to the local network back never waits.
 
+## When names or the tunnel stay silent
+
+A name that is not answered does not say why. The counters of the tunnel do, so the agent looks at both before it cuts a connection:
+
+| What it finds | State | The connection |
+|---|---|---|
+| Names are late or the DNS provider does not answer, and the tunnel still brings something | `DEGRADED` with `DNS_NO_ANSWER` or `DNS_PROVIDER_UNREACHABLE` | stays as it is |
+| Nothing at all comes back | `CHECKING` with `TUNNEL_SILENT`, after 20 seconds `TUNNEL_LOST` | is made again, or blocked |
+| Answers are wrong: false signatures, another server in place of the provider, a filter that does not filter | `DNS_UNAVAILABLE` | is made again, or blocked |
+
+A living exit answers a handshake within that time, also when it is slow. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
+
 ## A profile of the administrator
 
 A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
@@ -223,7 +235,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `DNS_PROVIDER_UNTRUSTED` | Ο πάροχος DNS δεν απέδειξε ποιος είναι. Μπορεί κάποιος να παρεμβαίνει. Δοκίμασε από άλλο δίκτυο. | The DNS provider did not prove who it is. Somebody may be interfering. Try from another network. |
 | `DNS_PROVIDER_UNREACHABLE` | Ο πάροχος DNS δεν απαντά. Δοκίμασε ξανά ή διάλεξε άλλον. | The DNS provider does not answer. Try again, or choose another one. |
 | `DNSSEC_FAILED` | Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής. Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο. | A DNS answer did not pass its signature check. It was not used. Try again, or choose another provider. |
-| `DNS_NO_ANSWER` | Κανείς δεν απάντησε σε μια ερώτηση DNS. Δοκίμασε ξανά. | Nobody answered a DNS question. Try again. |
+| `DNS_NO_ANSWER` | Δεν ήρθε έγκαιρα απάντηση σε μια ερώτηση DNS. Δοκίμασε ξανά. | No answer to a DNS question came in time. Try again. |
 | `DNS_NOT_RUNNING` | Το τοπικό DNS σταμάτησε. Αν μείνει έτσι, συνδέσου ξανά. | The local DNS stopped. If it stays like this, connect again. |
 | `DNS_NOT_MANAGED` | Το σύστημα δεν ρωτά το DNS που ορίστηκε. Συνδέσου ξανά. | The system does not ask the DNS that was set. Connect again. |
 | `FILTER_NOT_WORKING` | Τα φίλτρα δεν μπλόκαραν το δοκιμαστικό όνομα. Δοκίμασε ξανά. Αν συνεχιστεί, άνοιξε τα διαγνωστικά. | The filters did not block the test name. Try again. If it goes on, open diagnostics. |

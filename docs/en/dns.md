@@ -54,6 +54,7 @@ Without local filters, names work in both kinds of network while the VPN is on.
 | The DNS port is in use | Another DNS program holds the address. Stop one of the two. |
 | Unbound is missing, or does not work | Local filters need the program Unbound. Install Cave VPN again. |
 | Protected DNS could not be confirmed | The provider does not answer from this network. Some networks block encrypted DNS. Try another provider or another network. |
+| No answer to a DNS question came in time, or the DNS provider does not answer, while the VPN is on | Pages may not open, because names are answered late or not at all. The VPN itself works and stays on. It goes back to normal by itself when names are answered again. If that takes long, choose another provider. |
 
 `sudo cavevpn doctor` shows which Unbound is used, its version and whether it runs. On Windows, run `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` in a terminal with administrator rights.
 

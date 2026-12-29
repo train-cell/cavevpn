@@ -85,6 +85,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- A working connection is not cut any more because names are answered late or the DNS provider is silent. The app says that names are late, and the VPN stays on. Only wrong answers or a silent tunnel end it.
+- When an exit dies, the app says that the tunnel brings no answer. After 15 seconds it used to blame DNS.
 - Local filters: when a fast line suddenly gets slow, names keep working. They could stop for 10 seconds and more. A DNS provider that is only slow is no longer accused of false signatures.
 - With local filters the measurements showed a latency of a few milliseconds on any line. That was the time this computer needed. Now there is no number where none was measured.
 - When the background service breaks, its log names the place and no longer the values it worked with. The first bytes of a key could be among them.
