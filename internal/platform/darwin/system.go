@@ -1,10 +1,12 @@
 package darwin
 
 import (
+	"cmp"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,7 +137,11 @@ type resolver struct {
 	servers []netip.Addr
 	domain  string // empty for every name
 	scoped  bool
+	order   int // the lowest is asked first
 }
+
+// lastOrder is what macOS gives the servers of the network itself.
+const lastOrder = 200000
 
 // parseResolvers reads "scutil --dns".
 func parseResolvers(out string) []resolver {
@@ -148,7 +154,7 @@ func parseResolvers(out string) []resolver {
 			continue
 		}
 		if strings.HasPrefix(l, "resolver #") {
-			list = append(list, resolver{scoped: scoped})
+			list = append(list, resolver{scoped: scoped, order: lastOrder})
 			continue
 		}
 		k, v, ok := strings.Cut(l, ":")
@@ -163,14 +169,22 @@ func parseResolvers(out string) []resolver {
 			}
 		case k == "domain":
 			r.domain = v
+		case k == "order":
+			if n, err := strconv.Atoi(v); err == nil {
+				r.order = n
+			}
 		}
 	}
 	return list
 }
 
-// decidesAllNames checks that the resolver macOS asks first is ours. Resolvers
-// for one domain, such as "local", do not matter here.
+// decidesAllNames checks that the resolver macOS asks first is ours. Its place in
+// the list says little: what counts is the order it carries. When two have the
+// same one, the first in the list counts. Resolvers for one domain, such as
+// "local", do not matter here.
 func decidesAllNames(list []resolver, want []netip.Addr) bool {
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, func(a, b resolver) int { return cmp.Compare(a.order, b.order) })
 	for _, r := range list {
 		if r.scoped || r.domain != "" || len(r.servers) == 0 {
 			continue

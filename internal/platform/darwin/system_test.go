@@ -49,8 +49,66 @@ func TestResolvers(t *testing.T) {
 	if decidesAllNames(parseResolvers(router), want) {
 		t.Error("the router still gets questions")
 	}
+	// The one of the network is listed first, and ours is asked first.
+	below := "DNS configuration\n\nresolver #1\n  nameserver[0] : 192.168.1.1\n  order    : 200000\n\nresolver #2\n  nameserver[0] : 10.9.0.1\n  order    : 1\n" + tail
+	if !decidesAllNames(parseResolvers(below), want) {
+		t.Error("the place in the list decided, not the order")
+	}
+	if decidesAllNames(parseResolvers(strings.Replace(below, "order    : 1\n", "order    : 200000\n", 1)), want) {
+		t.Error("two with the same order, and the first one is not ours")
+	}
 	if decidesAllNames(parseResolvers("DNS configuration\n"+tail), want) || decidesAllNames(nil, want) {
 		t.Error("no resolver at all is no success")
+	}
+}
+
+// What macOS 26.7.3 showed while the tunnel was in use, without the resolvers for
+// one domain after "local".
+const realResolvers = `DNS configuration
+
+resolver #1
+  nameserver[0] : 10.77.201.1
+  nameserver[1] : fd77:0:201::1
+  flags    : Supplemental, Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 101600
+
+resolver #2
+  nameserver[0] : 192.168.64.1
+  if_index : 7 (en0)
+  flags    : Request A records
+  reach    : 0x00020002 (Reachable,Directly Reachable Address)
+  order    : 200000
+
+resolver #3
+  domain   : local
+  options  : mdns
+  timeout  : 5
+  flags    : Request A records
+  reach    : 0x00000000 (Not Reachable)
+  order    : 300000
+
+DNS configuration (for scoped queries)
+
+resolver #1
+  nameserver[0] : 192.168.64.1
+  if_index : 7 (en0)
+  flags    : Scoped, Request A records
+  reach    : 0x00020002 (Reachable,Directly Reachable Address)
+`
+
+func TestResolversOfARealMac(t *testing.T) {
+	ours, router := []netip.Addr{addr("10.77.201.1"), addr("fd77:0:201::1")}, []netip.Addr{addr("192.168.64.1")}
+	list := parseResolvers(realResolvers)
+	if len(list) != 4 || list[0].order != 101600 || list[1].order != lastOrder || !list[3].scoped {
+		t.Fatalf("%+v", list)
+	}
+	if !decidesAllNames(list, ours) || decidesAllNames(list, router) {
+		t.Error("ours has the lower order and is asked first")
+	}
+	// Somebody else's entry that is asked before ours.
+	if decidesAllNames(parseResolvers(strings.Replace(realResolvers, "order    : 200000", "order    : 1", 1)), ours) {
+		t.Error("another one is asked first")
 	}
 }
 
