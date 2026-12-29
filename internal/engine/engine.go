@@ -115,6 +115,7 @@ type Engine struct {
 
 	jobs jobs
 	co   coordinator
+	flow flow
 }
 
 // Open reads what is stored. It changes nothing on the system.

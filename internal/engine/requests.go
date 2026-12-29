@@ -579,6 +579,7 @@ func (c counters) ReadCounters(ctx context.Context) (agentapi.Counters, error) {
 	if err != nil {
 		return r, err
 	}
+	c.e.flow.saw(r, c.e.mono())
 	if t, ok := c.e.o.Resolver.Totals(ctx); ok {
 		blocked := uint64(0)
 		for _, n := range maps.All(t.Blocked) {
