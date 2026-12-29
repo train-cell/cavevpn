@@ -105,7 +105,7 @@ func TestNoCodeWithoutText(t *testing.T) {
 // Everything that can be missing has a text too, or a person reads the name of a
 // thing and nothing else.
 func TestNothingMissingWithoutText(t *testing.T) {
-	line := regexp.MustCompile(`\bmissing\(|"missing":|[mM]issing\w* += |\b(?:miss|noV6|noDNS|tunnel) = |need (?::= \[\]string|= append)|^\s+(?:NotAllowed|Disabled|Expired|NoDNS|NoExpectedIP) += `)
+	line := regexp.MustCompile(`\bmissing\(|"missing":|[mM]issing\w* += |\b(?:miss|noV6|noDNS|tunnel) = |need (?::= \[\]string|= append)|^\s+(?:NoExit|NotAllowed|Disabled|Expired|NoDNS|NoExpectedIP) += `)
 	name := regexp.MustCompile(`"([a-z_][a-z0-9_.-]*[a-z0-9])"`)
 	// Words from the same lines that name something else.
 	skip := regexp.MustCompile(`^(missing|field|rule|rule\.source|rule\.action)$`)
