@@ -2,6 +2,15 @@
 
 A self-hosted WireGuard VPN with local DNS filtering, a desktop app and an offline globe. You bring the exits: your home gateway, your own server, or a WireGuard profile from a provider you trust.
 
+![The main window with the globe, the places and the checks of the connection, in the demo](docs/images/window.png)
+
+<details>
+<summary>Another page, in light colours</summary>
+
+![The page for DNS filters, in the demo](docs/images/filters.png)
+
+</details>
+
 **Start here:** [English](docs/en/quickstart.md) · [Ελληνικά](docs/el/quickstart.md)
 
 | Guide | |
