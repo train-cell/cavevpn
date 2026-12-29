@@ -1207,6 +1207,36 @@ def killed_in_between(m):
     return f"{'; '.join(rows)}; 0 packets beside the tunnel; {n} lines are the same afterwards"
 
 
+@phase("The service breaks off three times while it connects again. Does it stay closed then, and wait for a person?", 170, ("import_exit",))
+def broken_off(m):
+    """Otherwise a fault that ends the service would repeat for ever. In this profile the person decides, and nobody has said that the network may be open."""
+    before = m.picture()
+    m.connect()
+    old = m.pid()
+    for n in range(3):
+        rules, last = m.rules(), m.noted()[1]
+        if n:
+            until("the next start", lambda: m.sh("launchctl", "bootstrap", "system", PLIST, ok=False).returncode == 0, 20, 0.5)
+        else:
+            began = time.time()
+            m.kill_service()
+        m.caught(0 if n else old, rules, last)
+    until("the next start", lambda: m.sh("launchctl", "bootstrap", "system", PLIST, ok=False).returncode == 0, 20, 0.5)
+    up = time.time()
+    until("its channel", m.answers, 30)
+    said = m.watch(up, 30, lambda now: now.startswith(("BLOCKED", "EXIT_ACTIVE", "OFF", "ERROR")))
+    m.traffic(2)
+    time.sleep(5)
+    now = m.state()
+    m.no_leak(began, transport=False)
+    check(said[-1][0] == now == "BLOCKED INTERRUPTED", f"after three starts that broke off it says {said}, and a little later {now}")
+    m.connect()  # the person has decided
+    m.works()
+    m.disconnect()
+    n = m.same_as(before)
+    return f"it says {now} and stays closed, 0 packets beside the tunnel; connecting by hand works; {n} lines are the same afterwards"
+
+
 @phase("The service ends as in a crash. Does its log say so, and nothing else?", 90, ("import_exit",))
 def crash(m):
     """What Go prints about a crash shows the first bytes of every argument, and an argument can be a key."""

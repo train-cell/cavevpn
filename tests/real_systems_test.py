@@ -476,7 +476,7 @@ class PretendedMac(macos.Mac):
         self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
-        self.half = False  # the last one ended before it could note its guard
+        self.half, self.breaks = False, 0  # the last one ended before it could note its guard, and how many of them in a row
         self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
 
     def tied(self, card, v6=False):
@@ -520,6 +520,7 @@ class PretendedMac(macos.Mac):
     def caught(self, old, rules, last, pass_over=0, seconds=20):
         """It is dead, its new rules are in PF, and nobody starts it again. How a real one is caught is for a real Mac."""
         self.live, self.loaded, self.half, self.guard = 0, False, True, self.broken != "the guard goes with the service"
+        self.breaks += 1
         return [*rules, "another rule"]
 
     def logged(self):
@@ -734,13 +735,15 @@ class PretendedMac(macos.Mac):
             if wish.get("profileId") == "strict":
                 return 1, json.dumps({"reasonCode": "PROFILE_UNSUPPORTED", "params": {"missing": ["guard-before-network"]}})
             self.on = self.guard = what == "connection.connect"
-            self.half = self.half and self.on
+            self.half, self.breaks = False, 0
             self.needs(self.on)
             return 0, json.dumps({"result": "ok", "reasonCode": None})
         state, reason = ("EXIT_ACTIVE", None) if self.on else ("OFF", None)
         around = self.on and (self.patient and self.broken in PATIENT or self.broken == "it never takes that back") and self.broken != "it says that all is well"
         if around:
             state, reason = "DEGRADED", "BLOCK_NOT_CONFIRMED"
+        if self.breaks >= 3 and self.half and self.broken != "it tries for ever":
+            state, reason = "BLOCKED", "INTERRUPTED"
         if self.half and self.broken == "the next start gives up":
             state, reason = "BLOCKED", "RESTORE_CONFLICT"
         if self.on and not self.tunnel() and self.broken != "the state":
@@ -854,6 +857,7 @@ class Rehearsal(unittest.TestCase):
                                     ("its own guard is a stranger", "killed_in_between", "killed while closing, its own guard is somebody else's: It is not running."),
                                     ("the next start gives up", "killed_in_between", "killed while closing, the next start says [('BLOCKED RESTORE_CONFLICT', "),
                                     ("the guard goes with the service", "killed_in_between", "packets left beside the tunnel"),
+                                    ("it tries for ever", "broken_off", "after three starts that broke off it says [('EXIT_ACTIVE', "),
                                     ("the log is empty", "crash", "the log does not say why the service ended"),
                                     ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
                                     ("it believes an old number", "reference", "with a number from before a restart (1234567890123456789) the service has [] in PF"),
