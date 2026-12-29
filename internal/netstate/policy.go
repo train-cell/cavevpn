@@ -1,7 +1,9 @@
 package netstate
 
 import (
+	"encoding/binary"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +79,9 @@ type Policy struct {
 	Exceptions    []Exception       `json:"exceptions"`
 	Blocked       []string          `json:"blocked"` // the owner's own blocked names
 	Upstream      *Upstream         `json:"upstream,omitempty"`
+	// Verifier is a web address the owner chose to ask which address websites
+	// see. Empty means that nobody outside is asked.
+	Verifier string `json:"verifier,omitempty"`
 }
 
 // PeerState says what a device may do.
@@ -327,6 +332,11 @@ func (p *Policy) Validate(h Host, exits map[string]Exit) error {
 			return invalid("blocked name")
 		}
 	}
+	if p.Verifier != "" {
+		if err := ValidVerifier(p.Verifier); err != nil {
+			return err
+		}
+	}
 	if p.Upstream != nil {
 		// File paths come from root only. A policy from the daemon may not name one.
 		if p.Upstream.CAFile != "" || p.Upstream.TrustAnchorFile != "" {
@@ -371,6 +381,19 @@ func (pr Profile) validate(h Host, exits map[string]Exit) error {
 	return nil
 }
 
+// ValidVerifier accepts a plain https address without user, query or fragment.
+// It is asked from inside an exit, so a private address makes no sense.
+func ValidVerifier(text string) error {
+	u, err := url.Parse(text)
+	if err != nil || len(text) > 300 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return invalid("address service")
+	}
+	if a, err := netip.ParseAddr(u.Hostname()); err == nil && (a.IsPrivate() || !a.IsGlobalUnicast()) {
+		return invalid("address service")
+	}
+	return nil
+}
+
 // ValidatePeers checks devices against the host and against each other.
 func ValidatePeers(h Host, peers []Peer) error {
 	ids, keys := map[string]bool{}, map[string]bool{}
@@ -397,14 +420,27 @@ func ValidatePeers(h Host, peers []Peer) error {
 	return nil
 }
 
+// DeviceIndex finds the place of an IPv4 or IPv6 tunnel address.
+func (h Host) DeviceIndex(a netip.Addr) (int, bool) {
+	var n uint32
+	switch {
+	case a.Is4() && h.Tunnel4.Contains(a):
+		b, base := a.As4(), h.Tunnel4.Masked().Addr().As4()
+		n = binary.BigEndian.Uint32(b[:]) - binary.BigEndian.Uint32(base[:])
+	case a.Is6() && h.Tunnel6.Contains(a):
+		b := a.As16()
+		n = binary.BigEndian.Uint32(b[12:])
+	default:
+		return 0, false
+	}
+	i := int(n) - firstDevice
+	v4, v6, ok := h.Device(i)
+	return i, ok && (v4.Addr() == a || v6.Addr() == a)
+}
+
 // deviceAddress accepts only a matching pair from the device part of the range.
 func (h Host) deviceAddress(v4, v6 netip.Addr) bool {
-	if !h.Tunnel4.Contains(v4) {
-		return false
-	}
-	b, base := v4.As4(), h.Tunnel4.Addr().As4()
-	n := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) -
-		(uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8 | uint32(base[3]))
-	a4, a6, ok := h.Device(int(n) - firstDevice)
-	return ok && a4.Addr() == v4 && a6.Addr() == v6
+	i, ok := h.DeviceIndex(v4)
+	j, ok6 := h.DeviceIndex(v6)
+	return ok && ok6 && i == j && v4.Is4() && v6.Is6()
 }
