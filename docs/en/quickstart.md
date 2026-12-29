@@ -54,7 +54,7 @@ Websites now see the address of that server. A country you gave the exit is your
 
 ### I want an exit of my own
 
-You need a Linux server somewhere else. The app shows every command, and it takes about ten minutes: [exit server](exit.md).
+You need a Linux server in the country whose address you want, for example a rented one, and a package for it that you build first. The app shows every command: [exit server](exit.md).
 
 ### I want filters and an exit for every device at home
 

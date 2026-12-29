@@ -1,6 +1,10 @@
 # Set up your own exit server
 
-Websites see the address of the exit, not the one of your home. The exit is a Linux server that you rent or that stands somewhere else. This takes about ten minutes.
+[Ελληνικά](../el/exit.md)
+
+Websites see the address of the exit, not the one of your home. The exit is a Linux server that you rent or that stands somewhere else. Rent it in the country whose address you want. Once you have the package, this takes about ten minutes.
+
+It works in our lab. Nobody has tried it yet on a server that was really rented, so keep the console of your provider open.
 
 ## What you need
 
@@ -8,15 +12,27 @@ Websites see the address of the exit, not the one of your home. The exit is a Li
 - The console of the provider's website, in case SSH stops working.
 - If the provider has a firewall of its own, open UDP 51820 there.
 
-## 1. Get the command from the app
+## 1. Build the package
 
-In Cave VPN choose to add your own server. The app makes a key pair, keeps the private key on your computer and shows the commands with the public key in them, plus a **fingerprint**.
+There is no download yet. On your own computer, in the folder of the project:
+
+```bash
+pnpm install --frozen-lockfile
+scripts/package.sh linux-x64
+scp dist/cavevpn-gateway_*_amd64.deb dist/SHA256SUMS.txt you@server:
+```
+
+This is for a server with an Intel or AMD processor, as most rented ones are. For ARM write `linux-arm64` and `_arm64.deb`. The build needs Go, Rust, Node.js with pnpm and Python, and no Docker.
+
+## 2. Get the command from the app
+
+In Cave VPN press **Add exit** and choose **My own server**. The app makes a key pair, keeps the private key on your computer and shows the commands with the public key in them, plus a **fingerprint**.
 
 For a home gateway instead of a computer, `sudo cavectl exits prepare` on the gateway shows the same.
 
-## 2. Install and look
+## 3. Install and look
 
-On the server:
+On the server, in the folder where the two files are:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS.txt
@@ -24,9 +40,9 @@ sudo apt install ./cavevpn-gateway_*.deb
 sudo cavectl exit init --device-key <publicKey> --dry-run
 ```
 
-The dry run lists what opens, what stays reachable and what closes, and changes nothing. If the server runs a website too, add `--keep tcp/443`.
+The dry run lists what opens, what stays reachable and what closes, and changes nothing. If the server runs a website too, add `--keep tcp/443`. If it says that the server only knows a private address, add `--endpoint` with the public one from the page of your provider. Whatever you add here belongs into the next command too.
 
-## 3. Set it up
+## 4. Set it up
 
 ```bash
 sudo cavectl exit init --device-key <publicKey>
@@ -40,7 +56,7 @@ sudo cavectl exit confirm
 
 You have five minutes. Without it the server goes back to what it was, so a wrong setting cannot lock you out.
 
-## 4. Bring the file home
+## 5. Bring the file home
 
 The setup wrote `cavevpn-exit.json`. It holds no private key. Copy it to your computer and open it in the app:
 
@@ -67,6 +83,19 @@ sudo cavectl doctor
 ```
 
 It checks the programs, the tunnel, the firewall and the names, and says what to do. If the app never gets an answer, the provider's own firewall is the usual reason.
+
+## Update and remove
+
+Install the newer package over the old one, as in step 3.
+
+Before you remove the exit, disconnect the computers that use it. One whose profile is set to **Block** has no Internet afterwards until somebody presses **Disconnect** there. Then, on the server:
+
+```bash
+sudo cavectl uninstall
+sudo apt purge cavevpn-gateway
+```
+
+The keys and the list of computers are gone then. Remove the exit in the apps too.
 
 ## What an exit does not do
 
