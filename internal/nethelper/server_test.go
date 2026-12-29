@@ -137,6 +137,36 @@ func TestEventsArriveWithoutAsking(t *testing.T) {
 	}
 }
 
+// The daemon watches again on the same connection when it could not use what it
+// learned the first time. It must not wait on a channel that nobody fills.
+func TestTheNewestWatchHears(t *testing.T) {
+	r := fresh(t)
+	c := serve(t, r.Engine, 901, nil)
+	old, err := c.Watch(bg)
+	r.must(err)
+	events, err := c.Watch(bg)
+	r.must(err)
+	r.publish(Event{Kind: "rules"})
+	for _, x := range []struct {
+		from <-chan Event
+		want bool
+	}{{old, false}, {events, true}} {
+		select {
+		case ev, open := <-x.from:
+			if open != x.want || open && ev.Kind != "rules" {
+				t.Fatalf("%+v, open %v", ev, open)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("nothing arrived, and the channel is still open")
+		}
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("%+v came twice", ev)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestHelloHidesFilesOfTheConsole(t *testing.T) {
 	h := host()
 	h.Upstream.CAFile = "/etc/cavevpn/ca.pem"

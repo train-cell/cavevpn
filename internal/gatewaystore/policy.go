@@ -13,7 +13,9 @@ import (
 func (t *Tx) ActivePolicy() (netstate.Policy, error) {
 	var p netstate.Policy
 	var raw string
-	if err := t.one("SELECT policy FROM policy_revisions WHERE state = 'active'", nil, &raw); err != nil {
+	if err := t.one("SELECT policy FROM policy_revisions WHERE state = 'active'", nil, &raw); errors.Is(err, ErrNotFound) {
+		return p, ErrNoPolicy
+	} else if err != nil {
 		return p, err
 	}
 	return p, json.Unmarshal([]byte(raw), &p)
