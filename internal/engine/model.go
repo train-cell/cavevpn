@@ -32,7 +32,8 @@ type confirmation struct {
 type model struct {
 	revision   int64
 	generation uint64
-	prefs      contracts.Preferences
+	prefs      contracts.Preferences // what everybody shares, without a local model
+	ownModels  map[string]localModel // by account
 	exits      map[string]*exit
 	profiles   map[string]*storage.Profile
 	leases     map[string]storage.Lease
@@ -84,6 +85,8 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 	if raw, ok := st.Settings["preferences"]; ok {
 		_ = json.Unmarshal(raw, &m.prefs)
 	}
+	m.prefs.LocalModelURL, m.prefs.LocalModelName = nil, nil
+	_ = json.Unmarshal(st.Settings["local-models"], &m.ownModels)
 	for _, x := range st.Exits {
 		m.exits[x.ExitID] = &exit{Exit: x, health: unknown, ip: ipNotConfigured}
 	}
@@ -273,11 +276,27 @@ func (e *Engine) update(f func(m *model)) {
 	e.refresh()
 }
 
+// personal makes the data of an event for one account, or nil when the event is
+// not for that account.
+type personal func(uid string) any
+
 // publish sends an event. The caller holds mu, which keeps events in order.
 // from is the module that sent it, which does not need to hear it again.
 func (e *Engine) publish(from *feed, name string, data any) {
 	ev, ok := e.reg.Events[name]
 	if !ok {
+		return
+	}
+	if own, ok := data.(personal); ok {
+		e.hub.Publish(ipc.Event{Name: name, Revision: e.m.revision, Generation: int64(e.m.generation), Terminal: ev.Terminal, For: func(uid string) []byte {
+			d := own(uid)
+			if d == nil {
+				return nil
+			}
+			b, _ := json.Marshal(d)
+			return b
+		}})
+		e.tell(from, name, nil) // that it happened; a module is nobody's account
 		return
 	}
 	if data == nil {

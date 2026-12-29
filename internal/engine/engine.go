@@ -112,8 +112,7 @@ type Engine struct {
 	erasing atomic.Bool // eraseCopies is about to begin
 	calls   calls
 	drafts  drafts
-	asking  atomic.Bool // one question for the local model at a time
-	model   consent     // ends that question when the setting changes
+	models  modelUses
 
 	abilities abilities
 

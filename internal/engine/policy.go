@@ -418,7 +418,7 @@ func (e *Engine) enact(ed edit) (ch *change, back edit, err *agentapi.Error) {
 		n.ResolverID = opt(*ed.Resolver)
 		db = append(db, func(tx *storage.Tx) { tx.PutSetting("preferences", n) })
 		apply = append(apply, func(m *model) { m.prefs.ResolverID = n.ResolverID })
-		ch.extra = func(send publisher) { send("preferences.changed", n) }
+		ch.extra = func(send publisher) { send("preferences.changed", e.everybodysPreferences()) }
 	}
 	if len(ed.Filters) > 0 {
 		back.Filters = map[string]bool{}
