@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,5 +253,91 @@ func TestRenewKeepsTheDamagedFile(t *testing.T) {
 	must(t, err, j.SetDesired(Desired{Mode: "OFF", Boot: "b"}), j.Close())
 	if old, _ := filepath.Glob(path + ".damaged-*"); len(old) != 1 {
 		t.Error("the damaged file is gone")
+	}
+}
+
+// What was wrong stays wrong over a crash at any step, and only the right answer
+// to the same question ends it.
+func TestWrongAnswersSurviveACrashAtEveryStep(t *testing.T) {
+	steps := []struct {
+		do   func(j *Journal) error
+		want []string
+	}{
+		{func(j *Journal) error { return j.SetWrong("a") }, []string{"a"}},
+		{func(j *Journal) error { return j.SetWrong("b") }, []string{"a", "b"}},
+		{func(j *Journal) error { return j.SetWrong("a") }, []string{"a", "b"}},
+		{func(j *Journal) error { return j.SetDesired(Desired{Mode: "OFF"}) }, []string{"a", "b"}},
+		{func(j *Journal) error { j.SetRight("c"); return nil }, []string{"a", "b"}},
+		{func(j *Journal) error { j.SetRight("a"); return nil }, []string{"b"}},
+		{func(j *Journal) error { return j.SetWrong("a") }, []string{"a", "b"}},
+		{func(j *Journal) error { j.SetRight("b"); j.SetRight("a"); return nil }, nil},
+	}
+	for crash := 1; crash <= len(steps); crash++ {
+		path := filepath.Join(t.TempDir(), "j.log")
+		j := open(t, path, Options{})
+		for _, s := range steps[:crash] {
+			must(t, s.do(j))
+		}
+		for start := range 3 { // the first one is the process that is still alive
+			for _, q := range []string{"a", "b", "c"} {
+				if want := slices.Contains(steps[crash-1].want, q); j.Wrong(q) != want {
+					t.Errorf("crash after step %d, start %d: %q is wrong: %v", crash, start, q, !want)
+				}
+			}
+			j = open(t, path, Options{})
+		}
+	}
+}
+
+func TestWrongAnswersOutliveTidyingUp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{})
+	must(t, j.SetWrong("exit"), j.SetWrong("over"))
+	j.SetRight("over")
+	tidied := false
+	for size := j.size; !tidied; size = j.size {
+		must(t, j.End("some note")) // which nobody waits for
+		tidied = j.size < size
+		if j.size > compactAt {
+			break
+		}
+	}
+	if !tidied {
+		t.Fatal("it was never tidied up, so this proves nothing")
+	}
+	if j = open(t, path, Options{}); !j.Wrong("exit") || j.Wrong("over") {
+		t.Errorf("exit %v, over %v", j.Wrong("exit"), j.Wrong("over"))
+	}
+}
+
+// Nobody can fill the record with wrong answers. The newest ones count.
+func TestWrongAnswersAreLimited(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{})
+	for i := range maxWrong + 10 {
+		must(t, j.write(line{T: lineWrong, Asked: []string{fmt.Sprint(i)}}, false)) // as SetWrong, without the wait for the disk
+	}
+	for range 2 {
+		if len(j.wrong) != maxWrong || j.Wrong("9") || !j.Wrong("10") || !j.Wrong(fmt.Sprint(maxWrong+9)) {
+			t.Fatalf("%d are kept, from %s to %s", len(j.wrong), j.wrong[0], j.wrong[len(j.wrong)-1])
+		}
+		j = open(t, path, Options{})
+	}
+}
+
+// Without room on the disk the answer counts for as long as the agent runs, and
+// it says that it could not be kept.
+func TestWrongAnswerWithoutRoom(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j.log")
+	j := open(t, path, Options{MaxBytes: 60})
+	if err := j.SetWrong(strings.Repeat("a", 64)); !errors.Is(err, ErrFull) {
+		t.Fatalf("got %v", err)
+	}
+	if !j.Wrong(strings.Repeat("a", 64)) {
+		t.Error("it is forgotten at once")
+	}
+	j.SetRight(strings.Repeat("a", 64))
+	if j.Wrong(strings.Repeat("a", 64)) {
+		t.Error("the right answer changes nothing")
 	}
 }
