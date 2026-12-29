@@ -186,7 +186,9 @@ export class MarkerLayer {
         c.arc(x, y, 3, 0, 7);
         c.fillStyle = map.labelHalo;
         c.fill();
-      } else if (pin.state === "selected") {
+      }
+      // The ring says it without a colour, also around a group that holds the chosen one.
+      if (pin.state === "selected") {
         c.beginPath();
         c.arc(x, y, radius + 4, 0, 7);
         c.strokeStyle = palette.accent;

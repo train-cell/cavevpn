@@ -19,6 +19,28 @@ test("the same press works with the keyboard alone", async ({ cave }) => {
   expect(await cave.commands()).toEqual(["connection.connect"]);
 });
 
+test("a connection that opens says where it goes, in the panel and on the map, and looks dashed until it is there", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  const legend = cave.page.getByLabel("Legend");
+  await expect(legend).toHaveCount(0);
+  await cave.main.click();
+  await expect(cave.page.getByTestId("stage")).toBeVisible();
+  await expect(cave.panel).toContainText("To: Φρανκφούρτη 1");
+  await expect(legend).toContainText("Preview");
+  await expect(legend).not.toContainText("Active route");
+  await expect(cave.page.locator('[data-tone="ok"][data-testid="fact-exit"]')).toHaveCount(0);
+  await cave.advance(20_000);
+  await expect(cave.status).toContainText("External exit active");
+  await expect(cave.panel).not.toContainText("To:");
+  await expect(legend).toContainText("Active route");
+  await expect(legend).not.toContainText("Preview");
+  // A disconnect goes nowhere.
+  await cave.main.click();
+  await expect(cave.page.getByTestId("stage")).toBeVisible();
+  await expect(cave.panel).not.toContainText("To:");
+  await expect(legend).toHaveCount(0);
+});
+
 test("a pause has a length, says what it opens, and never reads as protected", async ({ cave }) => {
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
   await cave.panel.getByRole("button", { name: "Pause" }).click();

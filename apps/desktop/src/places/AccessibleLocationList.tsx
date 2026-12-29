@@ -73,6 +73,13 @@ export function AccessibleLocationList<R extends ListRow>({ sections, title, cou
   }, [sections, version, rowHeight, headHeight]);
   const layoutRef = useRef(layout);
 
+  /** True while a row has the focus. React tells of no blur when it removes the row. */
+  const held = useRef(false);
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+  // With the last row the list goes too, for example with the last favorite.
+  useEffect(() => () => void (held.current && leave.current()), []);
+
   // Rows above may appear, go or change their height. What the person reads stays in place.
   const anchor = useRef<{ key: string; delta: number } | null>(null);
   useLayoutEffect(() => {
@@ -157,6 +164,15 @@ export function AccessibleLocationList<R extends ListRow>({ sections, title, cou
     },
     [reveal, onScroll],
   );
+  // Another window can remove the row that has the focus. Its neighbour takes it, or the keyboard would start again at the top of the page.
+  const known = useRef(layout);
+  useLayoutEffect(() => {
+    const before = known.current;
+    known.current = layout;
+    if (!held.current || active === null || layout.at.has(active)) return;
+    const next = layout.flat[Math.min(before.at.get(active) ?? 0, layout.flat.length - 1)];
+    if (next) focusKey(next.key);
+  }, [layout, active, focusKey]);
   useLayoutEffect(() => {
     const key = wantsFocus.current;
     if (key === null) return;
@@ -222,7 +238,7 @@ export function AccessibleLocationList<R extends ListRow>({ sections, title, cou
   const to = view.top + view.height + (OVERSCAN + 3) * rowHeight;
 
   return (
-    <div ref={scroller} className="places__scroll" role="group" aria-label={label} onScroll={onScroll} onKeyDown={onKeyDown}>
+    <div ref={scroller} className="places__scroll" role="group" aria-label={label} onScroll={onScroll} onKeyDown={onKeyDown} onFocus={() => void (held.current = true)} onBlur={() => void (held.current = false)}>
       {layout.parts.map(({ section, top, offsets, height }) => {
         const first = top + headHeight;
         const visible: number[] = [];
