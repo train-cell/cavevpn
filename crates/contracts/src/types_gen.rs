@@ -639,6 +639,34 @@ pub struct MetricLabels {
     pub family: Option<MetricLabelsFamily>,
     #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<MetricLabelsOutcome>,
+    #[serde(rename = "check", default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<MetricLabelsCheck>,
+    #[serde(rename = "cause", default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<MetricLabelsCause>,
+    #[serde(rename = "process", default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<MetricLabelsProcess>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricLabelsCause {
+    #[serde(rename = "dns")]
+    Dns,
+    #[serde(rename = "exit")]
+    Exit,
+    #[serde(rename = "other")]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricLabelsCheck {
+    #[serde(rename = "tunnel")]
+    Tunnel,
+    #[serde(rename = "dns")]
+    Dns,
+    #[serde(rename = "egress")]
+    Egress,
+    #[serde(rename = "block")]
+    Block,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -673,6 +701,12 @@ pub enum MetricLabelsOutcome {
     Error,
     #[serde(rename = "timeout")]
     Timeout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MetricLabelsProcess {
+    #[serde(rename = "agent")]
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

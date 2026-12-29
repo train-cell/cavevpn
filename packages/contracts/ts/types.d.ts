@@ -229,6 +229,9 @@ export interface Metric {
     leg?: "local" | "exit";
     family?: "v4" | "v6";
     outcome?: "ok" | "error" | "timeout";
+    check?: "tunnel" | "dns" | "egress" | "block";
+    cause?: "dns" | "exit" | "other";
+    process?: "agent";
   };
 }
 
