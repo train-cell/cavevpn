@@ -96,6 +96,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- When somebody sets the clock of the computer back, the window no longer shows more time for an exception, a rule or a pause than the service gives it. The service always ended them in time.
 - Times in the app and in the gateway panel follow the computer to another time zone while the window is open. They kept the zone of the start.
 - In the hour that comes twice when the clock goes back, a time says which of the two it is, for example "03:30 (UTC+3)". The history had two rows with the same time.
 - macOS and Linux: the map is sharp again as soon as the window goes to a screen with another density. It stayed blurred, or drew more than needed, until something on it changed.

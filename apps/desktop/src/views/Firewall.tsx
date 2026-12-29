@@ -3,7 +3,7 @@ import { LifeBuoy, Lock, Plus, Trash2 } from "lucide-react";
 import type { ApiError, RequestOf } from "@cavevpn/contracts";
 import { Badge, Button, Modal, SelectField, Table, TextField, reasonText, type Lang } from "@cavevpn/ui";
 import { go, reload, useAgent, useApp, useLang, useReady, useText } from "../app";
-import { clock, useEnds } from "../lib/clock";
+import { clock, endOf, useEnds } from "../lib/clock";
 import { formatClock, formatMoment } from "../lib/format";
 import { isRecord, keep, kept } from "../lib/keep";
 import { isLocalTarget } from "../lib/localTarget";
@@ -178,7 +178,7 @@ function Rules({ rules, onRemove, onAgain, fixed }: { rules: readonly Rule[]; on
   const lang = useLang();
   useEnds(rules.map((rule) => rule.expiresAt));
   const now = clock().now();
-  const over = (rule: Rule): boolean => rule.expiresAt !== null && Date.parse(rule.expiresAt) <= now;
+  const over = (rule: Rule): boolean => rule.expiresAt !== null && endOf(rule.expiresAt) <= now;
   const idle = (rule: Rule): boolean => Boolean(rule.inactiveReason) || over(rule);
   if (rules.length === 0) return <p className="cv-muted">{t("noRules")}</p>;
   return (
@@ -193,7 +193,7 @@ function Rules({ rules, onRemove, onAgain, fixed }: { rules: readonly Rule[]; on
         { key: "destination", title: t("destination"), cell: (r) => targetText(r.destination, lang) },
         { key: "service", title: t("service"), cell: (r) => serviceText(r.service, lang) },
         { key: "action", title: t("action"), cell: (r) => <Badge tone={r.action === "allow" && !idle(r) ? "info" : "neutral"}>{t(idle(r) ? "inactive" : r.action === "allow" ? "allow" : "deny")}</Badge> },
-        { key: "duration", title: t("duration"), cell: (r) => (r.expiresAt === null ? t("always") : over(r) ? t("expired") : t("until", { when: formatMoment(r.expiresAt, now, lang) })) },
+        { key: "duration", title: t("duration"), cell: (r) => (r.expiresAt === null ? t("always") : over(r) ? t("expired") : t("until", { when: formatMoment(endOf(r.expiresAt), now, lang) })) },
         { key: "reason", title: t("reason"), cell: (r) => (r.builtin ? reasonText(r.reason, lang).title : r.reason) },
         fixed
           ? { key: "lock", title: t("change"), cell: () => <Lock size={16} role="img" aria-label={reasonText("POLICY_MANAGED", lang).title} /> }

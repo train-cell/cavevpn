@@ -3,7 +3,7 @@ import { Download, RefreshCw, Search, Undo2 } from "lucide-react";
 import type { DnsExplanation, FilterCategory } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, Modal, SelectField, Switch, Table, TextField, errorText, reasonText, useToast } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
-import { clock, useEnds, useTicker } from "../lib/clock";
+import { clock, endOf, useEnds, useTicker } from "../lib/clock";
 import { readDomain } from "../lib/domain";
 import { formatDateTime, formatDuration, formatMoment, formatNumber } from "../lib/format";
 import { texts } from "../lib/text";
@@ -488,8 +488,8 @@ function Exceptions(): ReactElement {
                   key: "ends",
                   title: t("duration"),
                   cell: (e) => {
-                    const left = Date.parse(e.expiresAt) - now;
-                    return left > 0 ? t("ends", { when: formatMoment(e.expiresAt, now, lang), left: formatDuration(left) }) : t("ended");
+                    const end = endOf(e.expiresAt, e.createdAt);
+                    return end > now ? t("ends", { when: formatMoment(end, now, lang), left: formatDuration(end - now) }) : t("ended");
                   },
                 },
                 { key: "undo", title: t("action"), cell: (e) => <UndoButton label={`${t("undo")}: ${e.domain}`} disabled={!ready} name={`exception:${e.id}`} run={() => app.actions.call(`exception:${e.id}`, "exceptions.remove", { id: e.id }).then((r) => r.ok && app.agent.patch("exceptions", (all) => all.filter((x) => x.id !== e.id)))} /> },
