@@ -1,4 +1,4 @@
-import { Cave, expect, test, travel } from "../../apps/desktop/e2e/harness";
+import { Cave, PAGES, expect, test, travel } from "../../apps/desktop/e2e/harness";
 
 const button = (cave: Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
 
@@ -932,4 +932,23 @@ test.describe("casting to a TV", () => {
       expect(await cave.commands()).toEqual([]);
     }
   });
+});
+
+test("with English names no Greek is left in the English window", async ({ cave }) => {
+  const greek = async (where: string): Promise<void> => {
+    const text = await cave.page.locator("body").innerText();
+    // The language that a person can choose is written in itself.
+    expect((text.match(/.*[\u0370-\u03ff\u1f00-\u1fff].*/g) ?? []).filter((line) => line.trim() !== "Ελληνικά"), where).toEqual([]);
+  };
+  for (const view of ["", ...PAGES]) {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en", names: "en", gateway: "active", history: true, moved: true, managed: true }, view);
+    await expect(cave.page.locator("main")).toBeVisible();
+    await expect(cave.page.locator("main .cv-skeleton")).toHaveCount(0);
+    if (!view) await expect(cave.panel).toContainText("Frankfurt 1");
+    await greek(view || "map");
+  }
+  await cave.open({ lang: "en", names: "en" });
+  await cave.main.click();
+  await expect(cave.panel).toContainText("To: Frankfurt 1");
+  await greek("connecting");
 });

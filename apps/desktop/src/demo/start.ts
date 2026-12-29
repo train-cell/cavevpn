@@ -41,6 +41,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     history: query.has("history"),
     stored: query.has("stored"),
     home: query.get("home") === "none" ? null : "city-gr-athens",
+    names: query.get("names") === "en" ? "en" : "el",
     recovery: query.has("recovery"),
     file: (query.get("file") as DemoOptions["file"] | null) ?? "good",
     updates: (query.get("updates") as DemoOptions["updates"] | null) ?? "off",
