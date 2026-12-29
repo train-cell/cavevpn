@@ -3,6 +3,7 @@
 say at the same moment. Runs as the person at the screen.
 
     window.py press NAME    press the button with this name
+    window.py find WORDS    whether something says these words
     window.py look          one look at all places, as a line of JSON
     window.py watch         a look after the other, until somebody stops it
 """
@@ -83,6 +84,11 @@ def press(name):
     return False
 
 
+def find(words):
+    here = app()
+    return any(words in w for node in (tree(here) if here else ()) for w in node.words())
+
+
 def tray():
     """The icon that is there now. An app that died takes its own along."""
     try:
@@ -125,6 +131,8 @@ def main():
     order = sys.argv[1]
     if order == "press":
         sys.exit(not press(sys.argv[2]))
+    if order == "find":
+        sys.exit(not find(sys.argv[2]))
     print(json.dumps(look()), flush=True)
     while order == "watch":
         time.sleep(0.05)
