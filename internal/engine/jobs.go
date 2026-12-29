@@ -15,6 +15,7 @@ import (
 var (
 	errSuperseded = errors.New("something newer was asked for")
 	errMoved      = errors.New("the network changed")
+	errRules      = errors.New("an exception was taken back")
 	errLimit      = errors.New("it took too long")
 )
 
@@ -91,6 +92,19 @@ func endOp(o *contracts.Operation, result, reason string, now time.Time) {
 func (e *Engine) later(f func()) {
 	e.mu.Lock()
 	e.jobs.todo = append(e.jobs.todo, f)
+	e.mu.Unlock()
+	e.jobs.poke()
+}
+
+// atOnce is later for what must not wait until an attempt or a check has ended.
+// That work starts over afterwards.
+func (e *Engine) atOnce(f func()) {
+	e.mu.Lock()
+	e.jobs.todo = append(e.jobs.todo, f)
+	if e.jobs.stop != nil && e.jobs.roams {
+		e.m.generation++
+		e.jobs.stop(errRules)
+	}
 	e.mu.Unlock()
 	e.jobs.poke()
 }

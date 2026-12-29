@@ -376,7 +376,7 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 				reason = ReasonNetwork
 				e.abilities.forget()
 			} else {
-				e.lanChanged()
+				_ = e.lanChanged()
 			}
 		case platform.EventResume:
 			reason, asleep = orElse(reason, "WOKE_UP"), false
@@ -394,6 +394,10 @@ func (e *Engine) react(evs []platform.Event, moved bool) {
 		e.update(func(m *model) {
 			m.f.set(CheckBlock, proof{status: failed, reason: ReasonTampered, detail: ReasonTampered, wall: e.now(), at: e.mono(), ttl: localTTL})
 		})
+	}
+	if moved && c.cur == nil {
+		// What was allowed on the last network is closed before anything else.
+		_ = e.lanChanged()
 	}
 	switch {
 	case asleep:
@@ -490,7 +494,7 @@ func (e *Engine) endLeases() {
 		_ = e.o.Resolver.SetRules(e.ctx, e.activeLists(), e.exceptions())
 	}
 	if rules {
-		e.lanChanged()
+		_ = e.lanChanged()
 	}
 	for _, l := range gone {
 		if k, ok := readKey(l); ok {
@@ -499,11 +503,29 @@ func (e *Engine) endLeases() {
 	}
 }
 
-// lanChanged puts new exceptions for the local network in place.
-func (e *Engine) lanChanged() {
-	l := e.co.cur
+// lanChanged makes the guard follow the exceptions for the local network, with
+// a connection or without one.
+func (e *Engine) lanChanged() *failure {
+	c := &e.co
+	l := c.cur
 	if l == nil {
-		return
+		if c.guard == nil || c.last == nil {
+			return nil
+		}
+		lan := e.lan(c.last.target)
+		if slices.EqualFunc(lan, c.guard.LAN, sameAllow) {
+			return nil
+		}
+		if c.theirs {
+			return &failure{reason: ReasonConflict}
+		}
+		plan := *c.guard
+		plan.LAN = lan
+		f := e.fasten(plan)
+		if f != nil {
+			c.nextCheck = e.mono() + 1 // finds the difference and tries again
+		}
+		return f
 	}
 	ctx, done := e.begin(false)
 	f := e.renewGuard(ctx, l, false)
@@ -511,4 +533,5 @@ func (e *Engine) lanChanged() {
 	if f != nil && !f.interrupted {
 		e.lost(f)
 	}
+	return f
 }
