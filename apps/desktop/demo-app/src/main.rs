@@ -45,11 +45,8 @@ fn page(locale: Option<&str>) -> String {
 
 /// The page may only ever show itself.
 fn own_page(scheme: &str, host: Option<&str>) -> bool {
-    match (scheme, host) {
-        ("tauri", Some("localhost")) => true,
-        ("http" | "https", Some("tauri.localhost")) => cfg!(windows),
-        _ => false,
-    }
+    let windows = matches!((scheme, host), ("http" | "https", Some("tauri.localhost")));
+    (scheme, host) == ("tauri", Some("localhost")) || (cfg!(windows) && windows)
 }
 
 #[cfg(test)]
