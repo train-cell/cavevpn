@@ -472,7 +472,11 @@ def public_addresses_as_lan(pc, line):
 
 
 def ipv6_only_network(pc, line):
-    """A network without IPv4."""
+    """A network without IPv4, first plain and then with NAT64.
+
+    With NAT64 the provider offers every IPv4 address at 64:ff9b::<address> and
+    translates. Here its router only changes that destination to the IPv6 address
+    of the exit. From the computer both look the same, so no translator runs."""
     pc.remove()
     sh("cvplt-isp", "/opt/images/dhcp.sh v6only")
     try:
@@ -491,15 +495,35 @@ def ipv6_only_network(pc, line):
         check(pc.seen_as(6) == EXITS[1]["v6"], "no IPv6 through the tunnel")
         pc.traffic(1.5)
         line.no_leak(transport=True)
+
+        pc.remove()
+        there = "64:ff9b::cb00:7101"  # 203.0.113.1
+        sh("cvplt-isp", f"""nft add table ip6 lab_nat64
+            nft 'add chain ip6 lab_nat64 to_exit {{ type nat hook prerouting priority dstnat; }}'
+            nft add rule ip6 lab_nat64 to_exit ip6 daddr {there} udp dport 51820 dnat to 2001:db8:e1::1""")
+        r = pc.connect(pc.plan(), ok=False)
+        check(r.get("Code") == "PROFILE_UNSUPPORTED" and "ipv4-route-to-exit" in r["Params"]["missing"], f"with NAT64: {r}")
+        e64 = f"[{there}]:51820"
+        all_pass(pc.connect(pc.plan(Endpoint=e64)))
+        line.reset(e64)
+        check(sh(pc.box, "wg show cavevpn0 endpoints").stdout.split()[-1] == e64, "the tunnel uses another address")
+        check(pc.seen_as(4) == EXITS[1]["v4"], "no IPv4 through the tunnel with NAT64")
+        check(pc.seen_as(6) == EXITS[1]["v6"], "no IPv6 through the tunnel with NAT64")
+        pc.traffic(1.5)
+        # A program can reach the IPv4 Internet through the translator by itself.
+        web = "64:ff9b::c633:640a"
+        sh(pc.box, f"{CV} reach {web} '[{web}]:80' '[{web}]:443'")
+        r = line.no_leak(transport=True)
     finally:
         pc.remove()
+        sh("cvplt-isp", "nft delete table ip6 lab_nat64", ok=False)
         sh("cvplt-isp", "/opt/images/dhcp.sh normal")
         if pc.kind == "ubuntu":
             sh(pc.box, "networkctl reconfigure eth0")
         else:
             sh(pc.box, "nmcli device modify eth0 ipv4.method auto")
         pc.wait_online()
-    return "IPv4 exit refused as unsupported, IPv6 exit carries both families, 0 leaks"
+    return f"IPv4 exit refused as unsupported, IPv6 exit carries both families, also through NAT64; 0 leaks in {r['Frames']} frames"
 
 
 def exit_without_ipv6(pc, line):
