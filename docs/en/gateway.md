@@ -4,7 +4,7 @@ A computer at home that stays on becomes the way home for your devices. They can
 
 ## What you need
 
-- A computer or a virtual machine with Ubuntu 24.04 or Debian 13, 64 bit, Intel, AMD or ARM.
+- A computer or a virtual machine with Ubuntu 24.04 or Debian 13, 64 bit, Intel, AMD or ARM. The package needs Unbound 1.16 or newer, which both have. Ubuntu 22.04 does not.
 - Not the computer you work on. The gateway cannot be installed next to the Cave VPN desktop app, so use a virtual machine there.
 - A way to its screen or console, in case SSH stops working.
 - To reach it from outside: one UDP port that your router forwards to it.
