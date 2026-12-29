@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -252,6 +253,11 @@ func (e *Engine) openProven(ctx context.Context) error {
 		h := e.health[p.ID]
 		if p.Combined && (!h.Local() || h.Address.Code == "EXIT_MISMATCH") {
 			closed[p.Slot] = true
+		}
+		if closed[p.Slot] && !e.closed[p.Slot] {
+			e.log.Warn("combined protection is not proven, so its path is closed", "profile", p.ID, "missing", strings.Join(h.missing(), " "))
+		} else if e.closed[p.Slot] && !closed[p.Slot] {
+			e.log.Info("the path is open again", "profile", p.ID)
 		}
 	}
 	same := reflect.DeepEqual(closed, e.closed)

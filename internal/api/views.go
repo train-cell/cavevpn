@@ -276,7 +276,7 @@ func (s *Server) status(c *call) (any, error) {
 	}
 	out.ObservedAt, out.TunnelUp, out.RulesIntact, out.Unknown, out.Settled, out.Devices.Connected = &st.At, &st.TunnelUp, st.RulesIntact, &st.Unknown, &settled, &connected
 	complete := !slices.ContainsFunc(out.Profiles, func(v ProfileView) bool {
-		return v.InUse && (v.Gate != "open" || v.Verdict == nil || !v.Verdict.Complete)
+		return v.InUse && (v.Gate != "open" || v.Verdict == nil || !v.Verdict.Complete || v.Verdict.Silent())
 	})
 	switch {
 	case change != nil && change.Stage == gatewaystore.Waiting:

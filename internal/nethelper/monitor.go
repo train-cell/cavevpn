@@ -209,11 +209,12 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 	if e.mend(ctx, gen, list) {
 		return time.Second
 	}
-	changed := false
+	changed, silent := false, false
 	for _, h := range list {
 		if ctx.Err() != nil {
 			return next
 		}
+		silent = silent || h.Upstream.Status == "fail" && h.Tunnel.Status == "pass"
 		if !h.Local() {
 			next = checkBroken
 		} else if next == checkUsed || h.Address.Status != "pass" {
@@ -229,6 +230,10 @@ func (e *Engine) checkAll(ctx context.Context) time.Duration {
 		changed = !sameHealth(e.health[h.ProfileID], h) || changed
 		e.health[h.ProfileID] = h
 		e.mu.Unlock()
+	}
+	if silent {
+		// Nobody is cut off for it, so it has to be seen soon when the exit goes too.
+		next = checkBroken
 	}
 	if !changed {
 		return next
@@ -286,7 +291,7 @@ func (e *Engine) probeAll(ctx context.Context, v netstate.View) []Health {
 }
 
 func (e *Engine) probe(ctx context.Context, v netstate.View, p netstate.Profile) Health {
-	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	short, cancel := context.WithTimeout(ctx, 8*time.Second) // two questions to a silent provider, and a rest
 	defer cancel()
 	h := e.sys.Probe(short, v, p)
 	e.mu.RLock()
