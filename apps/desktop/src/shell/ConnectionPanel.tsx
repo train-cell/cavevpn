@@ -32,9 +32,10 @@ const T = texts({
   noExitText: ["Πρόσθεσε έναν server ή ένα αρχείο WireGuard.", "Add a server or a WireGuard file."],
   pick: ["Διάλεξε έξοδο", "Choose an exit"],
   pickText: ["Από τη λίστα ή από τον χάρτη.", "From the list or from the map."],
-  noneHere: ["Καμία έξοδος: {place}", "No exit: {place}"],
-  noneFits: ["Καμία έξοδος που να ταιριάζει: {place}", "No exit that fits: {place}"],
-  pickHere: ["{n} {n|έξοδος|έξοδοι}: {place}", "{n} {n|exit|exits}: {place}"],
+  place: ["Επιλεγμένη τοποθεσία", "Selected place"],
+  noneHere: ["Δεν έχεις έξοδο εδώ. Διάλεξε μία.", "You have no exit here. Choose one."],
+  noneFits: ["Καμία έξοδος δεν ταιριάζει εδώ", "No exit fits here"],
+  pickHere: ["{n} {n|έξοδος|έξοδοι}. Διάλεξε μία.", "{n} {n|exit|exits}. Choose one."],
   gone: ["Η έξοδος που είχες επιλέξει δεν υπάρχει πια", "The exit you selected no longer exists"],
   goneText: ["Καμία άλλη δεν πήρε τη θέση της. Διάλεξε εσύ την επόμενη.", "No other exit took its place. Choose the next one yourself."],
   unfit: ["Εδώ καμία έξοδος δεν καλύπτει το προφίλ «{profile}»", "No exit here meets the profile “{profile}”"],
@@ -54,6 +55,7 @@ const T = texts({
   recovering: ["Έλεγχος μετά την επανεκκίνηση", "Checking after the restart"],
   recoveringStrict: ["Η αυστηρή προστασία κρατά το Internet κλειστό. Ελέγχω ότι ο αποκλεισμός ισχύει ακόμη, το πολύ για 10 δευτερόλεπτα. Μπορείς να αποσυνδεθείς και τώρα.", "Strict protection keeps the Internet closed. I am checking that the block still holds, for 10 seconds at most. You can also disconnect now."],
   recoveringOpen: ["Ελέγχω τι έμεινε από την προηγούμενη σύνδεση. Μέχρι τότε δεν ξέρω αν υπάρχει προστασία.", "I am checking what is left of the last connection. Until then I do not know whether you are protected."],
+  explain: ["Εξήγησέ το", "Explain this"],
   slow: ["Αργεί περισσότερο από το συνηθισμένο", "This takes longer than usual"],
   slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
   blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
@@ -222,10 +224,8 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
   }
   if (panel.kind !== "choose") return box(t("exit"), "…", null);
   if (!panel.place) return box(t("exit"), t("pick"), t("pickText"));
-  const place = geoIndex.place(panel.place.id);
-  const names = { place: place ? placeName(place, lang) : "…", n: panel.place.exits };
-  if (panel.place.exits === 0) return box(t("chosen"), t("noneHere", names), t("pickText"));
-  return panel.place.missing.length ? box(t("chosen"), t("noneFits", names), t("pickText")) : box(t("chosen"), t("pick"), t("pickHere", names));
+  const { id, exits, missing } = panel.place;
+  return box(t("place"), placeOf(id, lang) ?? "…", exits === 0 ? t("noneHere") : missing.length ? t("noneFits") : t("pickHere", { n: exits }));
 }
 
 /** The real step and the real time. There is no percentage, because nobody can compute one. */
@@ -301,7 +301,9 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     const proof = lastProof(snapshot);
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
-        {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)}
+        <p>
+          {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
+        </p>
       </Alert>
     );
   }
@@ -313,7 +315,9 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     if (reason || names) {
       return (
         <Alert tone={panel.kind === "unsure" ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
-          {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null}
+          <p>
+            {silent(snapshot.reasonCode) ?? reason?.next} {reason ? names : null} <Explain />
+          </p>
         </Alert>
       );
     }
@@ -393,6 +397,17 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     );
   }
   return null;
+}
+
+/** Opens the details with the explanation. It stands in the last line of the text, because one more line would cover the tools of the map in the smallest window. */
+function Explain(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  return (
+    <button type="button" className="text-button" onClick={() => app.ui.set({ details: true, explain: true })}>
+      {t("explain")}
+    </button>
+  );
 }
 
 function PauseMenu(): ReactElement {

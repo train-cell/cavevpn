@@ -693,6 +693,11 @@
   padding: 8px 12px 8px 20px;
 }
 
+.cv-drawer__actions {
+  display: flex;
+  margin-left: auto;
+}
+
 .cv-drawer__body {
   flex: 1;
   min-height: 0;

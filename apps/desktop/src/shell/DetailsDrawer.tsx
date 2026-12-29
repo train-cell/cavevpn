@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { Eye, EyeOff, RefreshCw } from "lucide-react";
+import { Eye, EyeOff, MessageCircleQuestion, RefreshCw } from "lucide-react";
 import type { Snapshot } from "@cavevpn/contracts";
 import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
 import { useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
@@ -9,11 +9,15 @@ import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from 
 import { texts } from "../lib/text";
 import { ACTIVE_STATES } from "../state/connection";
 import type { CheckName, StatusTone } from "../state/status";
+import { AdviceText, useAdvice } from "./Advice";
 import { StatusIcon, useStatus } from "./StatusStrip";
 
 const T = texts({
   title: ["Λεπτομέρειες σύνδεσης", "Connection details"],
   close: ["Κλείσιμο λεπτομερειών", "Close details"],
+  explain: ["Εξήγησέ το", "Explain this"],
+  explaining: ["Ετοιμάζω…", "Preparing…"],
+  meaning: ["Τι σημαίνει", "What it means"],
   proof: ["Στοιχεία ελέγχου", "Proof"],
   tunnel: ["Αυθεντικοποίηση σήραγγας", "Tunnel authentication"],
   route: ["Πραγματική διαδρομή", "Real route"],
@@ -125,6 +129,7 @@ function Details(): ReactElement {
   };
   return (
     <div className="stack">
+      <Meaning snapshot={snapshot} />
       <section className="stack stack--tight" aria-labelledby="proof-title">
         <h3 id="proof-title">{t("proof")}</h3>
         <ul className="proofs">{ORDER.map(line)}</ul>
@@ -144,6 +149,38 @@ function Details(): ReactElement {
         <p className="cv-muted">{snapshot.filtersActive.length ? snapshot.filtersActive.map((f) => t(f)).join(", ") : t("noFilters")}</p>
       </section>
     </div>
+  );
+}
+
+/** What the state means, in the words of the rules and, when the person has set one, of their own model. */
+function Meaning({ snapshot }: { snapshot: Snapshot }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const failure = useFailure("advice:state");
+  const wanted = useUi((s) => s.explain);
+  const findings = snapshot.evidence.map((e) => [e.check, e.status, e.reasonCode].join(" "));
+  const advice = useAdvice("state", [snapshot.state, snapshot.reasonCode, ...findings].join("|"));
+  const { ask, drop } = advice;
+  useEffect(() => {
+    if (!wanted) return;
+    app.ui.set({ explain: false });
+    void ask();
+  }, [app, wanted, ask]);
+  useEffect(() => drop, [drop]);
+  return (
+    <section className="stack stack--tight" aria-labelledby="meaning-title">
+      <div className="row row--between">
+        <h3 id="meaning-title">{t("meaning")}</h3>
+        <Button variant="quiet" icon={<MessageCircleQuestion size={16} aria-hidden="true" />} aria-expanded={advice.text !== null} pending={advice.asking ? t("explaining") : null} onClick={() => (advice.text ? drop() : void ask())}>
+          {t("explain")}
+        </Button>
+      </div>
+      <div role="status" data-testid="advice">
+        {advice.text ? <AdviceText key={advice.text.adviceId} advice={advice.text} /> : null}
+      </div>
+      {failure ? <Alert tone="bad" live="alert" title={errorText(failure, lang).title}>{errorText(failure, lang).next}</Alert> : null}
+    </section>
   );
 }
 

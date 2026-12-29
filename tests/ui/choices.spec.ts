@@ -105,7 +105,7 @@ test.describe("a country together with a strict profile", () => {
     await pickCountry(cave, "United States");
 
     await expect(cave.panel).toHaveAttribute("data-kind", "choose");
-    await expect(cave.panel).toContainText("No exit that fits: United States");
+    await expect(cave.panel).toContainText("Selected placeUnited StatesNo exit fits here");
     const notice = cave.panel.getByRole("status");
     await expect(notice).toContainText("No exit here meets the profile “Ταινία”");
     await expect(notice).toContainText("The exit has no DNS inside the tunnel, which the profile asks for.");
@@ -127,7 +127,7 @@ test.describe("a country together with a strict profile", () => {
     await expect(cave.panel).toContainText("The exit is turned off.");
     await expect(cave.main).toBeDisabled();
     await pickCountry(cave, "Portugal");
-    await expect(cave.panel).toContainText("No exit: Portugal");
+    await expect(cave.panel).toContainText("PortugalYou have no exit here.");
     await expect(cave.main).toHaveText("Choose exit");
     expect(await cave.commands()).toEqual([]);
   });
