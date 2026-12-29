@@ -33,7 +33,7 @@ sudo installer -pkg dist/cavevpn_*_macos-arm64_unsigned.pkg -target /
 
 **Cave VPN** is then in your applications. In a terminal, `cavevpn status` says what the service does.
 
-Restart the Mac once after the installation. A program that was open before can have a connection that goes around the VPN. In our runs most programs ended theirs within a second, and one kept its connection for half a minute. While one is left, `cavevpn doctor` says so.
+Restart the Mac once after the installation. A program that was open before can have a connection that goes around the VPN. In our runs most programs ended theirs within a few seconds, and the last ones after about half a minute. While one is left, `cavevpn doctor` says so and asks for the restart.
 
 The service also does two things to macOS itself, and both begin before you connect:
 

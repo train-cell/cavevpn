@@ -138,7 +138,7 @@ A name that is not answered does not say why. The counters of the tunnel do, so 
 | Nothing at all comes back | after 10 seconds `CHECKING` with `TUNNEL_SILENT`, after 20 seconds and a check `TUNNEL_LOST` | is made again, or blocked |
 | Answers are wrong: false signatures, another server in place of the provider, a filter that does not filter | `DNS_UNAVAILABLE` | is made again, or blocked |
 
-The seconds count from the last answer. The agent reads the counters every 3 seconds, so `TUNNEL_SILENT` shows after 10 to 16 seconds, and up to 3 more on a busy computer. Then the tunnel is checked twice. On a hosted Mac `TUNNEL_LOST` came 27 to 31 seconds after the exit had died.
+The seconds count from the last answer. The agent reads the counters every 3 seconds, so `TUNNEL_SILENT` shows after 10 to 16 seconds, and up to 3 more on a busy computer. Then the tunnel is checked twice. On a hosted Mac `TUNNEL_LOST` came 27 to 32 seconds after the exit had died.
 
 A living exit answers a handshake within that time, also when it is slow. While the connection is tried again, the silence stays the reason until something comes back. In all three cases nothing leaves beside the tunnel, and no name goes to another provider.
 
