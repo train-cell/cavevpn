@@ -181,7 +181,7 @@ def the_tray_follows_the_agent_without_waiting_for_the_page():
         assert s.until(lambda: s.tray().get("tray") == ["VPN is off", "Open", "Quit"]), s.tray()
         icons = {s.tray()["icon"]}
         for state, words, action in [
-            ("CHECKING", "Checking exit and DNS", None),
+            ("CHECKING", "Checking the exit and DNS", None),
             ("EXIT_ACTIVE", "External exit active", "Disconnect"),
             ("BLOCKED", "Internet is cut for protection", "Open"),
             ("DEGRADED", "Limited protection", "Disconnect"),
@@ -211,6 +211,10 @@ def without_the_agent_nothing_ever_claims_protection():
                 s.up()
                 assert s.until(lambda: s.tray()["tray"][0] == "External exit active"), s.tray()
                 active = s.tray()
+                # The page tells the agent what it saw, and tells the next one
+                # what this one did not answer. That must not be the old state.
+                assert s.until(lambda: s.all_said("state")), "the page heard nothing"
+                assert s.page("count")
                 begin = time.time()
                 s.agent.process.send_signal(blow)
                 assert s.until(lambda: s.tray()["tray"][0] == "I cannot confirm the current protection"), s.tray()
@@ -222,8 +226,9 @@ def without_the_agent_nothing_ever_claims_protection():
                 assert not claims, claims
                 notes.append(f"{blow.name} seen after {took * 1000:.0f} ms")
                 if blow == signal.SIGSTOP:
-                    s.agent.process.send_signal(signal.SIGCONT)
-                    s.agent.stop()
+                    # Without waking it: awake, it would truly say active.
+                    s.agent.process.kill()
+                    s.agent.process.wait()
                 # What the page saw meanwhile comes out once an agent answers.
                 s.state = "OFF"
                 s.start_agent()
