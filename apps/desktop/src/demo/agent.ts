@@ -1,7 +1,7 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import type { DemoClock } from "./clock";
-import { DemoGateway } from "./gateway";
+import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
@@ -21,6 +21,7 @@ export interface DemoOptions {
   file: "good" | "problems" | "duplicate" | "cancel";
   /** What the build can do about new versions. */
   updates: UpdateMode;
+  platform: Capabilities["platform"];
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
 
@@ -59,6 +60,7 @@ export class DemoAgent implements Bridge {
   private stored: boolean;
   private script: (() => void)[] = [];
   readonly gateway: DemoGateway;
+  private approved = false;
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -76,7 +78,7 @@ export class DemoAgent implements Bridge {
     this.binding =
       options.gateway === "none"
         ? null
-        : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "family" };
+        : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "Οικογένεια" };
     clock.every(5000, () => this.tick());
   }
 
@@ -302,7 +304,7 @@ export class DemoAgent implements Bridge {
       if (this.link !== "ready") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
       return this.snapshot;
     },
-    "capabilities.get": demoCapabilities,
+    "capabilities.get": () => ({ ...demoCapabilities(), platform: this.options.platform }),
     "profiles.list": () => ({ items: this.profiles, nextCursor: null }),
     "exits.list": ({ cursor }) => {
       // Pages, as the agent sends them, so that paging is always exercised.
@@ -366,8 +368,13 @@ export class DemoAgent implements Bridge {
       return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? "ads" : null, matchedRule: blocked ? name : null, listSource: blocked ? "Cave VPN baseline" : null, listVersion: blocked ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
     },
     "gateway.inspect": ({ invite }) => ({ binding: this.binding, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
-    "gateway.enroll": ({ label }) => (this.binding = { gatewayId: "gw-1", label: "Σπίτι", status: "pending", gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(300), group: label ? "family" : null }),
-    "gateway.confirm": () => (this.binding = { ...this.binding!, status: "active", expiresAt: at(30 * 86_400) }),
+    "gateway.enroll": ({ label }) => (this.binding = { gatewayId: "gw-1", label, status: "pending", gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(300), group: "Οικογένεια" }),
+    "gateway.confirm": () => {
+      if (this.approved) return (this.binding = { ...this.binding!, status: "active", expiresAt: at(30 * 86_400) });
+      // A gateway says nothing to a key that it does not know. By the next try the owner has approved it.
+      this.approved = true;
+      throw new AgentError({ ...apiError("TIMEOUT"), safeParams: { reason: "GATEWAY_SILENT" }, retryable: true });
+    },
     "gateway.leave": () => {
       this.binding = null;
       return { revision: 20 };
@@ -375,7 +382,12 @@ export class DemoAgent implements Bridge {
     "gatewayAdmin.open": () => ({ sessionId: "adm-1", expiresAt: at(1800) }),
     "gatewayAdmin.close": () => ({}),
     "gatewayAdmin.request": (request) => {
+      if (request.method !== "GET" && !request.idempotencyKey) throw new AgentError({ ...apiError("INVALID_REQUEST"), safeParams: { reason: "WISH_KEY_MISSING" } });
       const { status, body } = this.gateway.answer(request);
+      if (status === 200 && request.path === `/v1/devices/${OWN_DEVICE}/revoke`) {
+        this.binding = { ...this.binding!, status: "revoked" };
+        this.emit("exits.changed", {});
+      }
       // As the agent does: the window never gets to see the request token.
       return { status, body: Object.fromEntries(Object.entries(body).filter(([name]) => name !== "csrfToken")) };
     },
