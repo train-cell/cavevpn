@@ -17,6 +17,14 @@
   width: 100%;
   max-width: 1312px;
   margin-inline: auto;
+  animation: page-in 180ms var(--cv-ease);
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0.35;
+    transform: translateY(6px);
+  }
 }
 
 .stack {
@@ -483,17 +491,60 @@ td > .row--tight {
 }
 
 :is(.help, .more) summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 14px 4px;
+  list-style: none;
   cursor: pointer;
   font: 500 0.9375rem/1.375rem var(--cv-font);
+}
+
+:is(.help, .more) summary::-webkit-details-marker {
+  display: none;
+}
+
+/* An arrow that turns down when its text is open. */
+:is(.help, .more) summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px;
+  border: solid var(--cv-text-2);
+  border-width: 0 1.75px 1.75px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--cv-time-select) var(--cv-ease);
+}
+
+:is(.help details, .more)[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
 }
 
 :is(.help details, .more) > div {
   display: grid;
   gap: 10px;
   max-width: 68ch;
-  padding: 0 4px 18px 20px;
+  padding: 0 4px 18px 29px;
   color: var(--cv-text-2);
+  animation: page-in 180ms var(--cv-ease);
+}
+
+.help-search {
+  position: relative;
+}
+
+.help-search .cv-input {
+  padding-left: 40px;
+}
+
+.help-search > svg {
+  position: absolute;
+  z-index: 1;
+  left: 13px;
+  top: 36px;
+  color: var(--cv-text-2);
+  pointer-events: none;
 }
 
 .keys {

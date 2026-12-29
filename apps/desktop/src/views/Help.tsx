@@ -1,5 +1,5 @@
 import { useDeferredValue, useState, type ReactElement, type ReactNode } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Search } from "lucide-react";
 import type { HelpTopic } from "@cavevpn/contracts";
 import { Button, EmptyState, TextField } from "@cavevpn/ui";
 import { normalizeName } from "@cavevpn/atlas";
@@ -124,7 +124,10 @@ export default function Help(): ReactElement {
   ];
   return (
     <>
-      <TextField label={t("search")} hint={t("searchHint")} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="help-search">
+        <Search size={18} aria-hidden="true" />
+        <TextField label={t("search")} hint={t("searchHint")} inputMode="search" value={text} onChange={(e) => setText(e.target.value)} />
+      </div>
       <Group title={t("topics")}>
         {found.length ? (
           <div className="help">
