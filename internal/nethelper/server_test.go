@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,9 @@ import (
 
 func serve(t *testing.T, e *Engine, uid int, err error) *Client {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper runs only on Linux and answers on a Unix socket")
+	}
 	dir, derr := os.MkdirTemp("", "h") // a socket path has to be short
 	if derr != nil {
 		t.Fatal(derr)
