@@ -58,6 +58,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Measuring, comparing and adding exits is possible in small windows too, from the list of places.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
 - `packages.json` says for every package which system and processor it is for, what it needs there, and that it is not signed.
+- `tools/release_check.py` refuses to call packages a release while a proof is missing, and names it. `RELEASING.md` describes the steps.
 
 ### Changed
 - The gateway gives the memory of a password check back at once. Before, it kept up to 130 MiB for minutes.
