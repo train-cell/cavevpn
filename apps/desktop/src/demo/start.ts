@@ -32,6 +32,8 @@ export function readOptions(query: URLSearchParams): DemoOptions {
   return {
     scene: scene in SCENES ? (scene as SceneName) : "OFF",
     link: scene === "last-known" ? "connecting" : ((query.get("link") as LinkState | null) ?? "ready"),
+    // An invented command. The real one comes from the computer.
+    command: query.has("nocommand") ? null : "sudo cavevpn-demo allow this-account",
     fail,
     exits: count === null ? null : manyExits(Number(count), geoIndex.countries("en")),
     gateway: (query.get("gateway") as DemoOptions["gateway"] | null) ?? "none",

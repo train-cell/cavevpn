@@ -138,6 +138,7 @@ export default function Metrics(): ReactElement {
   const [span, setSpan] = useState<Window>("session");
   const [summary, setSummary] = useState<MetricSummary | null>(null);
   const failure = useFailure("metrics");
+  const denied = useAgent((s) => s.link === "denied");
   const history = useAgent((s) => s.service.data?.preferences.historyEnabled ?? null);
   const load = useCallback(async () => {
     const result = await app.actions.call("metrics", "metrics.summary", { window: span });
@@ -159,7 +160,7 @@ export default function Metrics(): ReactElement {
         <Segmented<Window> label={t("window")} name="window" value={span} onChange={setSpan} choices={(["session", "24h", "7d"] as const).map((value) => ({ value, label: t(value) }))} />
         {shown?.lastSampleAt ? <p className="cv-muted cv-num">{t("last", { age: formatAge(shown.lastSampleAt, now, lang) })}</p> : null}
       </div>
-      {!ready ? <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
+      {denied ? null : !ready ? <Problem error={NO_SERVICE} onRetry={() => void app.actions.run("link", () => app.agent.resync())} /> : failure ? <Problem error={failure} onRetry={() => void load()} /> : null}
       {shown ? <Shown summary={shown} /> : ready && !failure ? <Skeleton label={t("loading")} /> : null}
       <Storage enabled={history} />
     </>

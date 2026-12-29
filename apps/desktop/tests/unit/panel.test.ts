@@ -138,3 +138,4 @@ describe("the status line", () => {
     expect(statusOf({ link: "ready", snapshot: SCENES.DEGRADED() }, DEMO_START, "en").detail).toBe("Not confirmed: public IP.");
   });
 });
+      { link: "denied", snapshot: old },

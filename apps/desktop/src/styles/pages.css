@@ -667,6 +667,11 @@ kbd {
   background: var(--cv-canvas);
 }
 
+.access .cv-alert__text {
+  display: grid;
+  gap: 8px;
+}
+
 .command code {
   padding: 6px 0;
   font: 500 0.8125rem/1.25rem var(--cv-mono);
