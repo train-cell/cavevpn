@@ -37,6 +37,7 @@ enum Trouble {
     Limited,
     Blocked,
     Unconfirmed,
+    Ended,
     Unreachable,
 }
 
@@ -48,6 +49,8 @@ pub struct Facts {
     pub link_down_long: bool,
     pub state: Option<S>,
     pub desired: Option<SnapshotDesired>,
+    /// The service gives a reason. For "off" it means that nobody turned it off.
+    pub reason: bool,
     /// The window is in front, so the person already sees it.
     pub watching: bool,
     pub enabled: bool,
@@ -57,6 +60,8 @@ pub struct Facts {
 #[derive(Debug, Default)]
 pub struct Notices {
     trouble: Option<Trouble>,
+    /// A connection was wanted the last time the service answered.
+    wanted: bool,
     shown: bool,
     confirm: bool,
 }
@@ -71,6 +76,10 @@ impl Notices {
 
     fn protection(&mut self, f: Facts, steps: &mut Vec<Step>) {
         let wanted = f.desired.is_some_and(|d| d != SnapshotDesired::Off);
+        let before = self.wanted;
+        if f.link == LinkState::Ready {
+            self.wanted = wanted;
+        }
         let now = match (f.link, f.state) {
             (LinkState::Ready, Some(S::Degraded)) => Some(Trouble::Limited),
             (LinkState::Ready, Some(S::Blocked)) => Some(Trouble::Blocked),
@@ -80,6 +89,12 @@ impl Notices {
                 if self.trouble.is_some() && wanted =>
             {
                 return;
+            }
+            // Somebody who turns it off gets no reason for it.
+            (LinkState::Ready, Some(S::Off))
+                if f.reason && (before || self.trouble == Some(Trouble::Ended)) =>
+            {
+                Some(Trouble::Ended)
             }
             (LinkState::Ready, _) => None,
             (LinkState::Unreachable, _) if wanted && f.link_down_long => Some(Trouble::Unreachable),
@@ -151,13 +166,8 @@ fn texts(t: Trouble, lang: Lang) -> (&'static str, &'static str) {
                 "Η προστατευμένη σύνδεση χάθηκε και η κίνηση μένει μπλοκαρισμένη. Άνοιξε το Cave VPN για νέα δοκιμή.",
             ),
         ),
-        Trouble::Unconfirmed => (
-            lang.state(S::Error),
-            lang.say(
-                "Traffic may be leaving without protection. Open Cave VPN to see what is missing.",
-                "Η κίνηση μπορεί να περνά χωρίς προστασία. Άνοιξε το Cave VPN για να δεις τι λείπει.",
-            ),
-        ),
+        Trouble::Unconfirmed => (lang.state(S::Error), without(lang)),
+        Trouble::Ended => (lang.state(S::Off), without(lang)),
         Trouble::Unreachable => (
             lang.unreachable(),
             lang.say(
@@ -166,6 +176,13 @@ fn texts(t: Trouble, lang: Lang) -> (&'static str, &'static str) {
             ),
         ),
     }
+}
+
+fn without(lang: Lang) -> &'static str {
+    lang.say(
+        "Traffic may be leaving without protection. Open Cave VPN to see what is missing.",
+        "Η κίνηση μπορεί να περνά χωρίς προστασία. Άνοιξε το Cave VPN για να δεις τι λείπει.",
+    )
 }
 
 #[cfg(test)]
@@ -179,6 +196,7 @@ mod tests {
             link_down_long: false,
             state: Some(state),
             desired: Some(SnapshotDesired::Direct),
+            reason: false,
             watching: false,
             enabled: true,
             change_waiting: false,
@@ -228,6 +246,42 @@ mod tests {
             ..facts(S::Off)
         };
         assert_eq!(titles(n.update(off)), ["protection: -"]);
+    }
+
+    #[test]
+    fn a_vpn_that_ends_by_itself_is_no_quiet_end() {
+        let ended = Facts {
+            desired: Some(SnapshotDesired::Off),
+            reason: true,
+            ..facts(S::Off)
+        };
+        for before in [S::ExitActive, S::Connecting, S::Blocked] {
+            let mut n = Notices::default();
+            n.update(facts(before));
+            let steps = n.update(ended);
+            assert!(
+                matches!(&steps[..], [Step::Show { slot: Slot::Protection, title: "VPN is off", body }]
+                    if body.starts_with("Traffic may be leaving without protection."))
+            );
+            assert!(n.update(ended).is_empty());
+            // It stays while somebody tries again, and ends with the connection.
+            assert!(n.update(facts(S::Connecting)).is_empty());
+            assert_eq!(
+                titles(n.update(facts(S::ExitActive))),
+                ["protection: Protection is back"]
+            );
+        }
+        // Whoever sees it in the window needs no more, and neither does somebody
+        // who wanted nothing, for example after a restart of the computer.
+        let mut n = Notices::default();
+        n.update(facts(S::ExitActive));
+        let seen = Facts {
+            watching: true,
+            ..ended
+        };
+        assert!(n.update(seen).is_empty());
+        assert!(n.update(ended).is_empty());
+        assert!(Notices::default().update(ended).is_empty());
     }
 
     #[test]
@@ -301,6 +355,7 @@ mod tests {
                 Trouble::Limited,
                 Trouble::Blocked,
                 Trouble::Unconfirmed,
+                Trouble::Ended,
                 Trouble::Unreachable,
             ] {
                 let (title, body) = texts(t, lang);
