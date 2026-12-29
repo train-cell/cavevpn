@@ -10,6 +10,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -72,8 +73,9 @@ type Server struct {
 	Events  *Bus
 	Host    netstate.Host
 	Version string
-	Filters string // folder with the lists in force, for "why is this blocked"
-	Panel   fs.FS  // the admin panel, nil when it is not installed
+	Filters string        // folder with the lists in force, for "why is this blocked"
+	Panel   fs.FS         // the admin panel, nil when it is not installed
+	Key     crypto.Signer // of the admin channel, for answers inside the tunnel
 	Log     *slog.Logger
 
 	running chan struct{}
