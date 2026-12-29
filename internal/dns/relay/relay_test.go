@@ -158,14 +158,22 @@ func (u *upstream) answer(q []byte) []byte {
 
 func startUpstream(t testing.TB) *upstream {
 	t.Helper()
-	c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := &upstream{addr: c.LocalAddr().(*net.UDPAddr).AddrPort()}
-	ln, err := net.Listen("tcp", u.addr.String())
-	if err != nil {
-		t.Fatal(err)
+	u := &upstream{}
+	var c *net.UDPConn
+	var ln net.Listener
+	// A port that is free for UDP can be taken for TCP.
+	for try := 1; ln == nil; try++ {
+		var err error
+		if c, err = net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}); err != nil {
+			t.Fatal(err)
+		}
+		u.addr = c.LocalAddr().(*net.UDPAddr).AddrPort()
+		if ln, err = net.Listen("tcp", u.addr.String()); err != nil {
+			c.Close()
+			if try == 20 {
+				t.Fatal(err)
+			}
+		}
 	}
 	t.Cleanup(func() { c.Close(); ln.Close() })
 	go func() {
@@ -203,6 +211,9 @@ func startUpstream(t testing.TB) *upstream {
 func startRelay(t testing.TB) (*Process, *Sockets) {
 	t.Helper()
 	s, err := Bind(0, netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback())
+	for try := 1; err == ErrPortInUse && try < 20; try++ {
+		s, err = Bind(0, netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback())
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
