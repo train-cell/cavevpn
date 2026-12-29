@@ -96,6 +96,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
 
 ### Security
+- With several people on one computer, only the person who made a change can keep it or take it back, or the administrator. Before, somebody else could lower a protection that you had just raised. Others are told only that a change waits and until when.
+- The place you call home, and the language model on this computer with its answers, belong to your account. Other people on the same computer do not see them.
 - The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.
 - Restoring a backup names the devices the gateway does not know and lets them in only when you say so. Before, somebody who could change the file could add a device of their own. For scripts there is `--accept-unknown-devices`.
 - Password guesses that reach a gateway at the same moment count one by one. Before, all of them were tried before the first wait.

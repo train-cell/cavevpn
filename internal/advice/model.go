@@ -32,11 +32,16 @@ func ValidURL(s string) bool {
 	return err == nil && a.IsLoopback() && !a.Is4In6() && a.Zone() == ""
 }
 
-var name = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
+var name = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$`)
+
+// host is what follows the sign of a mail address.
+var host = regexp.MustCompile(`@.*\.`)
 
 // ValidName accepts the names that programs give to their models. The name is
 // shown next to a text, so it must not look like a link or a person.
-func ValidName(s string) bool { return name.MatchString(s) && !strings.Contains(s, "://") }
+func ValidName(s string) bool {
+	return name.MatchString(s) && !strings.Contains(s, "://") && !host.MatchString(s)
+}
 
 // ErrUnreachable means that no program gave an answer in the form it should
 // have.

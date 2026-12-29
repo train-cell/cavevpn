@@ -372,7 +372,11 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	case <-c.ctx.Done():
 		return nil, &agentapi.Error{Code: "TIMEOUT", Retryable: true}
 	}
-	out := contracts.HealthRunResponse{Snapshot: e.current().snap}
+	v := e.current()
+	out := contracts.HealthRunResponse{Snapshot: v.snap}
+	if !mine(v.maker, c.who) {
+		out.Snapshot = unasked(out.Snapshot)
+	}
 	out.Snapshot.StreamID, out.Snapshot.Sequence = "health", 0
 	if reveal {
 		if a.v4.IsValid() {

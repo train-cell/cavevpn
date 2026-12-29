@@ -36,6 +36,7 @@ type stored struct {
 	Change  edit   `json:"change"`
 	Reverse edit   `json:"reverse"`
 	Exit    string `json:"exit,omitempty"`
+	By      string `json:"by"` // the account that made it
 }
 
 const (
@@ -466,7 +467,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 	case pv.BaseRevision != e.revision():
 		return nil, refuseWith("STALE_REVISION", map[string]any{"revision": e.revision()})
 	case waiting && !pv.closes:
-		return nil, because("CONFLICT", "WAITS_FOR_CONFIRMATION")
+		return nil, e.waits(c.who)
 	}
 	t, busy, on := e.active()
 	if busy && !pv.closes {
@@ -500,7 +501,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 	if touch {
 		state = policyPending
 	}
-	doc, _ := json.Marshal(stored{Kind: pv.Kind, Change: pv.edit, Reverse: back, Exit: t.exit})
+	doc, _ := json.Marshal(stored{Kind: pv.Kind, Change: pv.edit, Reverse: back, Exit: t.exit, By: c.who.UID})
 	rev := storage.PolicyRevision{ID: pv.ChangeID, Parent: parent, State: state, Doc: doc, CreatedAt: e.now()}
 	if waiting {
 		// The change that waits stays the last one, so that it can still be taken
@@ -611,11 +612,41 @@ func (e *Engine) waitsFor(profile string) (bool, string) {
 // watch starts the minute in which a person has to say that it works. It runs
 // in the agent, so closing the window does not stop it.
 func (e *Engine) watch(id string) {
-	c := &confirmation{id: id, deadline: e.mono() + confirmTime, wall: e.now().Add(confirmTime)}
+	_, d, _ := e.lastPolicy()
+	c := &confirmation{id: id, by: d.By, deadline: e.mono() + confirmTime, wall: e.now().Add(confirmTime)}
 	e.update(func(m *model) {
 		m.confirm = c
-		e.publish(nil, "policy.pending", contracts.PolicyPendingEvent{ChangeID: id, ExpiresAt: stamp(c.wall), RemainingSeconds: int64(confirmTime / time.Second)})
+		e.publish(nil, "policy.pending", only{func(who agentapi.Caller) bool { return who.UID == c.by },
+			contracts.PolicyPendingEvent{ChangeID: id, ExpiresAt: stamp(c.wall), RemainingSeconds: int64(confirmTime / time.Second)}})
 	})
+}
+
+// settled tells those who could answer a change how it ended.
+func settled(by, id, outcome string) only {
+	return only{func(who agentapi.Caller) bool { return mine(by, who) }, contracts.PolicySettledEvent{ChangeID: id, Outcome: outcome}}
+}
+
+// madeBy is the account that made a stored change.
+func madeBy(rev storage.PolicyRevision) string {
+	var d stored
+	_ = json.Unmarshal(rev.Doc, &d)
+	return d.By
+}
+
+// waits refuses a second change while one still waits for its answer. Somebody
+// who cannot give that answer learns until when, and nothing about the change.
+func (e *Engine) waits(who agentapi.Caller) *agentapi.Error {
+	_, d, _ := e.lastPolicy()
+	err := because("CONFLICT", "WAITS_FOR_CONFIRMATION")
+	if !mine(d.By, who) {
+		err.Params["reason"] = "OTHER_CHANGE_WAITS"
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.m.confirm != nil {
+		err.Params["expiresAt"] = stamp(e.m.confirm.wall)
+	}
+	return err
 }
 
 // revertPolicy takes the stored part of a change back. A way back that leads
@@ -652,7 +683,7 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-c
 			if ch.extra != nil {
 				ch.extra(func(name string, data any) { e.publish(nil, name, data) })
 			}
-			e.publish(nil, "policy.settled", contracts.PolicySettledEvent{ChangeID: rev.ID, Outcome: policyReverted})
+			e.publish(nil, "policy.settled", settled(madeBy(rev), rev.ID, policyReverted))
 		})
 		e.tidyPolicy()
 		e.erased()
@@ -682,7 +713,7 @@ func (e *Engine) keepPolicy(rev storage.PolicyRevision) (stored <-chan struct{})
 				m.policy.State = policyConfirmed
 			}
 			if rev.State == policyPending {
-				e.publish(nil, "policy.settled", contracts.PolicySettledEvent{ChangeID: rev.ID, Outcome: policyConfirmed})
+				e.publish(nil, "policy.settled", settled(madeBy(rev), rev.ID, policyConfirmed))
 			}
 		})
 		e.tidyPolicy()
@@ -837,13 +868,13 @@ func (e *Engine) policyConfirm(c *call) (*change, *agentapi.Error) {
 	e.mu.Lock()
 	w := e.m.confirm
 	e.mu.Unlock()
-	if w == nil || w.id != req.ChangeID {
+	if w == nil || w.id != req.ChangeID || !mine(w.by, c.who) {
 		return nil, because("NOT_FOUND", "NOTHING_TO_CONFIRM")
 	}
 	return &change{bump: true, erases: true, audit: "policy-confirmed", db: func(tx *storage.Tx) { tx.SetPolicyState(req.ChangeID, policyConfirmed) },
 		apply: func(m *model) { m.confirm, m.policy.State = nil, policyConfirmed },
 		extra: func(send publisher) {
-			send("policy.settled", contracts.PolicySettledEvent{ChangeID: req.ChangeID, Outcome: policyConfirmed})
+			send("policy.settled", settled(w.by, req.ChangeID, policyConfirmed))
 		}}, nil
 }
 
@@ -860,6 +891,8 @@ func (e *Engine) policyRollback(c *call) (*change, *agentapi.Error) {
 		low = e.belowOnTheWayBack(d.Reverse)
 	}
 	switch {
+	case ok && !mine(d.By, c.who):
+		return nil, refuse("NOT_FOUND")
 	case rev.ID == req.ChangeID && low != "":
 		return nil, tooLow(low)
 	case !ok || rev.ID != req.ChangeID || rev.State == policyReverted:
