@@ -37,7 +37,7 @@ English: [docs/README.md](../README.md)
 | [ADR-0004: Windows](adr/0004-windows-wfp.md) | Η φραγή με το Windows Filtering Platform |
 | [ADR-0005: Resolver](adr/0005-desktop-resolver.md) | Γιατί υπάρχει ένα μικρό relay μπροστά από το Unbound, με μετρήσεις |
 | [ADR-0006: Λίστες φίλτρων](adr/0006-filter-lists.md) | Από πού έρχονται οι λίστες και οι άδειές τους |
-| [Τι κάνει κάθε adapter](../adapter-conformance.md) | Τι κάνει κάθε adapter και τι έχει αποδειχθεί |
+| [Τι κάνει κάθε adapter](adapter-conformance.md) | Τι κάνει κάθε adapter και τι έχει αποδειχθεί |
 | [Τοπικό κανάλι](../ipc.md), στα αγγλικά | Το πρωτόκολλο ανάμεσα στην εφαρμογή και στην υπηρεσία, με όλους τους κωδικούς αιτίας |
 | [Τι χτίζεται](build-matrix.md) | Τι χτίζεται για ποιο σύστημα και με ποια εργαλεία |
 | [Εργαστήριο δικτύου](lab-topology.md) | Πώς μετριούνται οι διαρροές μέσα σε containers |
