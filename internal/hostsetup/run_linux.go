@@ -25,6 +25,7 @@ const (
 	guardUnit   = "cavevpn-setup-guard.service"
 	undoUnit    = "cavevpn-setup-undo"
 	program     = "/usr/bin/cavectl"
+	lockFile    = "/run/cavevpn-setup.lock" // only root can write to that folder
 )
 
 func units(r netstate.Role) []string {
@@ -46,7 +47,7 @@ func systemctl(ctx context.Context, args ...string) error {
 // Apply puts a plan in force and arms the way back first. Units are started
 // but not enabled, so a restart of the machine also goes back.
 func Apply(ctx context.Context, p Plan, f Facts, before *netstate.Host, within time.Duration) error {
-	release, err := alone(ctx, program)
+	release, err := alone(ctx, lockFile)
 	if err != nil {
 		return err
 	}
@@ -146,7 +147,7 @@ func disarm() {
 
 // Confirm keeps the setup and lets it start with the machine.
 func Confirm(ctx context.Context) error {
-	release, err := alone(ctx, program)
+	release, err := alone(ctx, lockFile)
 	if err != nil {
 		return err
 	}
@@ -177,7 +178,7 @@ func Confirm(ctx context.Context) error {
 
 // Undo goes back to the setup before, or to none.
 func Undo(ctx context.Context) error {
-	release, err := alone(ctx, program)
+	release, err := alone(ctx, lockFile)
 	if err != nil {
 		return err
 	}
@@ -259,7 +260,7 @@ func off(ctx context.Context) error {
 // Settled waits until a setup, a way back or a removal that runs right now has
 // ended. A plan has to be made from what is there afterwards.
 func Settled(ctx context.Context) error {
-	release, err := alone(ctx, program)
+	release, err := alone(ctx, lockFile)
 	if err != nil {
 		return err
 	}
@@ -270,26 +271,50 @@ func Settled(ctx context.Context) error {
 // alone waits until no other setup, confirmation, way back or removal runs, and
 // keeps them out until the returned function is called. The way back starts by
 // itself, so it can meet somebody who confirms or removes in the same moment.
-// The lock is on a file that is there anyway, so it leaves nothing behind.
+//
+// Whoever can open a file can hold its lock, so this one is for root alone.
+// Otherwise any user of the machine could keep the way back waiting. It is gone
+// after use, and nothing stays behind.
 func alone(ctx context.Context, file string) (release func(), err error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { _ = f.Close() }, nil
+		f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return nil, err
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			return nil, errors.Join(err, f.Close())
+		if mine, err := hold(f, file); mine {
+			return func() { _, _ = os.Remove(file), f.Close() }, nil
+		} else if _ = f.Close(); err != nil {
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, errors.Join(ctx.Err(), f.Close())
+			return nil, ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// hold takes the lock of an open file, if nobody has it. The file also has to be
+// the one at its path still. Whoever had the lock before may have removed it
+// after it was opened here, and the next one made a new file with the same name.
+// Then both would hold a lock.
+func hold(f *os.File, path string) (bool, error) {
+	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EINTR) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	mine, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	there, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && os.SameFile(mine, there), err
 }
 
 // Folders lists everything the project keeps on the machine.
@@ -300,7 +325,7 @@ func Folders() []string {
 
 // Uninstall removes the project's setup. Without keep, also keys and records.
 func Uninstall(ctx context.Context, keep bool) error {
-	release, err := alone(ctx, program)
+	release, err := alone(ctx, lockFile)
 	if err != nil {
 		return err
 	}
