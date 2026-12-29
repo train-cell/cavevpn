@@ -94,8 +94,10 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 - `speed.changed` carries `running` with the phase, the per cent and what was measured so far. `mbps` is `null` until there is something. The last one has `running: null` and the `result`, or no result when the test failed or was stopped. The operation says why.
 - The way must be the same from the first to the last byte. Otherwise the operation ends with `SPEED_WAY_CHANGED` and there is no result. With a tunnel its counters must also have grown by at least what was measured. If they did not, the server is not behind the tunnel, like one in the own network, and trying again would not help. That is `SPEED_BESIDE_VPN`, and most of the time it is noticed within the first seconds.
 - A result can miss single numbers. They are `null`, and `reasonCode` says why the first of them is missing.
-- `speed.cancel` stops the test of the own account. Choosing another server does that too.
+- `speed.cancel` stops the test of the own account, also one that is just beginning. Choosing another server does that too.
+- Closing the window does not stop a test. It takes less than half a minute, and the result is there when the window opens again. `cavevpn speed` is different: whoever presses Ctrl+C has nothing left that would show the result, so the program stops the test first.
 - `speed.results` gives the running test and the last result of each way, newest first. An account sees only its own.
+- Two results are of the same way when `way`, `mode`, `exitId` and `profileId` are all equal. Then the newer one takes the place of the older. `mode` belongs to that: through the home gateway and through an exit behind it are different ways, and neither names an exit in `exitId`.
 - `operation.progress` of a speed test and of `exits.measure` goes only to the account that asked, and nobody else can read or cancel these operations. All others belong to the computer, and everybody hears of them. Another account can only tell from `BUSY` that a test runs.
 - To compare with and without the VPN, a window uses `connection.pause` and `connection.resume` around a test. The pause ends by itself when nobody is there any more. If the connection cannot come back then, traffic stops.
 
