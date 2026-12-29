@@ -15,7 +15,19 @@ import (
 // Folder holds what is needed to go back.
 const Folder = "/var/lib/cavevpn-setup"
 
-const pendingFile = Folder + "/pending.json"
+const (
+	pendingFile = Folder + "/pending.json"
+	lastFile    = Folder + "/last.json"
+)
+
+// Last returns the setup that was removed without its records, or nil.
+func Last() *netstate.Host {
+	h, err := gatewayhost.LoadHost(lastFile)
+	if err != nil {
+		return nil // the worst is that devices join again
+	}
+	return &h
+}
 
 // Pending is a setup that nobody confirmed yet.
 type Pending struct {
