@@ -31,7 +31,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{mpsc, oneshot},
-    time::{sleep_until, timeout, Instant},
+    time::{sleep_until, timeout, timeout_at, Instant},
 };
 use zeroize::Zeroizing;
 
@@ -42,6 +42,8 @@ pub enum LinkState {
     Ready,
     Unreachable,
     Incompatible,
+    /// The agent is there, but this user is not on its list.
+    Denied,
 }
 
 /// The agent's answer, or a reason code. Never text from the system.
@@ -102,6 +104,9 @@ pub struct Timing {
     pub answer: Duration,
     pub first_retry: Duration,
     pub last_retry: Duration,
+    /// While the window explains how to get access. It opens by itself once
+    /// somebody has done that.
+    pub denied_retry: Duration,
     /// How long silence lasts before the app checks that the agent is alive.
     pub check_shown: Duration,
     pub check_hidden: Duration,
@@ -113,6 +118,7 @@ impl Default for Timing {
             answer: Duration::from_secs(2),
             first_retry: Duration::from_millis(250),
             last_retry: Duration::from_secs(15),
+            denied_retry: Duration::from_secs(3),
             check_shown: Duration::from_secs(30),
             check_hidden: Duration::from_secs(120),
         }
@@ -174,7 +180,6 @@ impl Client {
             run: random_hex(),
             counter: 0,
             revision: 0,
-            denied: false,
             visible,
             told_visible: true,
             tracker: Tracker::default(),
@@ -335,6 +340,7 @@ enum End {
         was_ready: bool,
     },
     Incompatible,
+    Denied,
 }
 
 #[derive(Deserialize)]
@@ -393,7 +399,6 @@ struct Task<S> {
     run: String,
     counter: u64,
     revision: u64,
-    denied: bool,
     visible: bool,
     told_visible: bool,
     tracker: Tracker,
@@ -438,6 +443,15 @@ impl<S: Sink> Task<S> {
                     self.set_link(LinkState::Incompatible);
                     self.fail_all();
                     self.timing.last_retry
+                }
+                End::Denied => {
+                    self.set_link(LinkState::Denied);
+                    self.fail_all();
+                    if self.visible {
+                        self.timing.denied_retry
+                    } else {
+                        self.timing.last_retry
+                    }
                 }
             };
             match self.rest(pause).await {
@@ -490,10 +504,11 @@ impl<S: Sink> Task<S> {
     }
 
     fn set_link(&mut self, state: LinkState) {
-        // After the first failure the app keeps saying "unreachable" while it
+        // After the first failure the app keeps saying what is wrong while it
         // retries. Blinking between two words would help nobody.
         if self.link == Some(state)
-            || (self.link == Some(LinkState::Unreachable) && state == LinkState::Connecting)
+            || (matches!(self.link, Some(LinkState::Unreachable | LinkState::Denied))
+                && state == LinkState::Connecting)
         {
             return;
         }
@@ -502,12 +517,10 @@ impl<S: Sink> Task<S> {
     }
 
     fn offline_error(&self) -> ApiError {
-        if self.link == Some(LinkState::Incompatible) {
-            ApiError::new(Code::SchemaUnsupported).next("update")
-        } else if self.denied {
-            ApiError::new(Code::PermissionDenied)
-        } else {
-            unreachable()
+        match self.link {
+            Some(LinkState::Incompatible) => ApiError::new(Code::SchemaUnsupported).next("update"),
+            Some(LinkState::Denied) => ApiError::new(Code::PermissionDenied),
+            _ => unreachable(),
         }
     }
 
@@ -537,7 +550,6 @@ impl<S: Sink> Task<S> {
             heard: Instant::now(),
             ready: false,
         };
-        self.denied = false;
         self.start_sync(&mut s);
         self.resend(&mut s);
         loop {
@@ -559,7 +571,7 @@ impl<S: Sink> Task<S> {
                 }
                 wrote = write_some(&mut writer, &mut s.out), if !idle => {
                     if wrote.is_err() {
-                        return End::Lost { was_ready: s.ready };
+                        return self.last_words(&mut reader, &mut buffer, &mut s).await;
                     }
                 }
                 request = self.inbox.recv() => match request {
@@ -841,6 +853,23 @@ impl<S: Sink> Task<S> {
 
     // --- what the agent says ------------------------------------------------
 
+    /// An agent that hangs up says why first. Whether the reason or the closed
+    /// channel is noticed first is chance, so it is read in both cases.
+    async fn last_words(
+        &mut self,
+        reader: &mut (impl AsyncReadExt + Unpin),
+        buffer: &mut Vec<u8>,
+        s: &mut Session,
+    ) -> End {
+        let until = Instant::now() + self.timing.answer;
+        while let Ok(Ok(1..)) = timeout_at(until, reader.read_buf(buffer)).await {
+            if let Some(end) = self.take_lines(buffer, s) {
+                return end;
+            }
+        }
+        End::Lost { was_ready: s.ready }
+    }
+
     fn take_lines(&mut self, buffer: &mut Vec<u8>, s: &mut Session) -> Option<End> {
         let mut start = 0;
         while let Some(length) = buffer[start..].iter().position(|b| *b == b'\n') {
@@ -873,6 +902,9 @@ impl<S: Sink> Task<S> {
             return Some(End::Incompatible);
         }
         if let Some(id) = frame.request_id.as_deref() {
+            if id == NO_REQUEST {
+                return Some(refused(&frame));
+            }
             return self.answer(id, &frame, s);
         }
         self.event(text, &frame, s);
@@ -940,11 +972,7 @@ impl<S: Sink> Task<S> {
     ) -> Option<End> {
         let raw = match result {
             Ok(raw) => raw,
-            Err(e) if e.reason_code == Code::SchemaUnsupported => return Some(End::Incompatible),
-            Err(e) => {
-                self.denied = e.reason_code == Code::PermissionDenied;
-                return Some(End::Lost { was_ready: false });
-            }
+            Err(e) => return Some(ends_with(&e)),
         };
         let Ok(snapshot) = serde_json::from_str::<Snapshot>(raw.get()) else {
             return Some(End::Incompatible);
@@ -1021,6 +1049,24 @@ fn operation_over(name: &str, data: &RawValue, snapshot: Option<&Snapshot>) -> b
         "operation.progress" => serde_json::from_str::<cavevpn_contracts::Operation>(data.get())
             .is_ok_and(|o| o.result != OperationResult::Pending),
         _ => false,
+    }
+}
+
+/// The requestId of an answer to somebody who was not asked for a question.
+const NO_REQUEST: &str = "-";
+
+/// The agent turns somebody away before it reads anything, for example a user
+/// it does not know.
+fn refused(frame: &Frame) -> End {
+    let error = frame.error.and_then(|e| serde_json::from_str(e.get()).ok());
+    error.map_or(End::Lost { was_ready: false }, |e| ends_with(&e))
+}
+
+fn ends_with(e: &ApiError) -> End {
+    match e.reason_code {
+        Code::SchemaUnsupported => End::Incompatible,
+        Code::PermissionDenied => End::Denied,
+        _ => End::Lost { was_ready: false },
     }
 }
 
