@@ -12,8 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/tailscale/wf"
 	"golang.org/x/net/dns/dnsmessage"
@@ -47,14 +49,38 @@ func onlyOnAHostedMachine(t *testing.T) {
 func tell(t *testing.T, state, text string) {
 	t.Helper()
 	t.Log(state, text)
+	note(t, map[string]any{"state": state, "text": text})
+}
+
+func note(t *testing.T, what map[string]any) {
+	t.Helper()
+	what["at"] = float64(time.Now().UnixMicro()) / 1e6
 	f, err := os.OpenFile(os.Getenv("CAVEVPN_REAL_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := json.NewEncoder(f).Encode(map[string]any{"at": float64(time.Now().UnixMicro()) / 1e6, "state": state, "text": text}); err != nil {
+	if err := json.NewEncoder(f).Encode(what); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// onItsWay is how long a packet may still be on its way when the guard closes.
+// windows.py counts from then on, so nothing that matters happens earlier.
+const onItsWay = 500 * time.Millisecond
+
+// shut says that the network is closed from now on, and keeps the list of the
+// filters. Windows names them by number when it tells what it dropped.
+func shut(t *testing.T, text string) (enough func()) {
+	t.Helper()
+	tell(t, "closed", text)
+	began := time.Now()
+	time.Sleep(onItsWay)
+	file := filepath.Join(filepath.Dir(os.Getenv("CAVEVPN_REAL_LOG")), fmt.Sprintf("filters-%d.xml", began.UnixMilli()))
+	if b, err := exec.Command("netsh", "wfp", "show", "state", "file="+file).CombinedOutput(); err != nil {
+		t.Logf("no list of the filters: %v %s", err, b)
+	}
+	return func() { time.Sleep(time.Until(began.Add(onItsWay + 1500*time.Millisecond))) }
 }
 
 // realHost is this computer, apart from the driver, which is not there. Its
@@ -80,17 +106,23 @@ func (w *namedWire) close() error                                      { return 
 const (
 	nobody = "198.51.100.10:80" // reserved for documentation
 	exitAt = "203.0.113.1:51820"
+
+	localService = `NT AUTHORITY\LOCAL SERVICE`
 )
 
-// try sends one packet, or opens a connection, and says what Windows answered.
-func try(network, to string) string {
+// try sends one datagram, or opens a connection, and says what Windows answered.
+func try(network, to, content string) string {
 	c, err := net.DialTimeout(network, to, 5*time.Second)
 	if err == nil {
 		defer c.Close()
 		if strings.HasPrefix(network, "udp") {
-			_, err = c.Write([]byte("?"))
+			_, err = c.Write([]byte(content))
 		}
 	}
+	return answer(err)
+}
+
+func answer(err error) string {
 	switch {
 	case err == nil:
 		return "sent"
@@ -102,18 +134,25 @@ func try(network, to string) string {
 	return err.Error()
 }
 
+// tryEach takes what is to be tried, with the content of a datagram behind a
+// comma.
+func tryEach(what []string) map[string]string {
+	said := map[string]string{}
+	for _, w := range what {
+		way, content, _ := strings.Cut(w, ",")
+		network, to, _ := strings.Cut(way, "=")
+		said[w] = try(network, to, content)
+	}
+	return said
+}
+
 // TestRealSend is the same program under another account. tryAs starts it.
 func TestRealSend(t *testing.T) {
 	if flag.NArg() < 2 {
 		t.Skip("only a part of the other tests")
 	}
 	out := flag.Arg(0)
-	said := map[string]string{}
-	for _, a := range flag.Args()[1:] {
-		network, to, _ := strings.Cut(a, "=")
-		said[a] = try(network, to)
-	}
-	b, _ := json.Marshal(said)
+	b, _ := json.Marshal(tryEach(flag.Args()[1:]))
 	if err := errors.Join(os.WriteFile(out+".new", b, 0o644), os.Rename(out+".new", out)); err != nil {
 		t.Fatal(err)
 	}
@@ -121,13 +160,13 @@ func TestRealSend(t *testing.T) {
 
 // tryAs lets this program send as one of the accounts of Windows itself, which
 // only the task planner can do without a password.
-func tryAs(t *testing.T, account string, what ...string) map[string]string {
+func tryAs(t *testing.T, account string, what []string) map[string]string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(os.Getenv("PUBLIC"), "cavevpn-test-"+strings.ReplaceAll(account, " ", "")+".json")
+	out := filepath.Join(os.Getenv("PUBLIC"), "cavevpn-test-"+strings.NewReplacer(" ", "", `\`, "-").Replace(account)+".json")
 	_ = os.Remove(out)
 	const task = "CaveVPNTest"
 	line := strings.Join(append([]string{self, "-test.run=^TestRealSend$", out}, what...), " ")
@@ -142,31 +181,146 @@ func tryAs(t *testing.T, account string, what ...string) map[string]string {
 			_ = os.Remove(out)
 			said := map[string]string{}
 			if err := json.Unmarshal(b, &said); err != nil {
-				t.Fatal(err)
+				t.Error(err)
 			}
 			return said
 		}
 	}
-	t.Fatalf("the program did not run as %s", account)
+	b, _ := exec.Command("schtasks", "/query", "/tn", task, "/v", "/fo", "list").CombinedOutput()
+	t.Errorf("the program did not run as %s\n%s", account, b)
 	return nil
 }
 
-func expect(t *testing.T, who string, got map[string]string, want map[string]string) {
+var numbered int
+
+// packet is the content of a datagram that no other one has.
+func packet() string { numbered++; return fmt.Sprintf("cavevpn-packet-%03d.", numbered) }
+
+// expect tries every way as an account, or as this program when there is none.
+//
+// A connection is judged by what Windows answers. A datagram is not: "sent" only
+// means that Windows took it. So each one carries a number, and windows.py looks
+// for that number on the network card.
+func expect(t *testing.T, who, account string, want map[string]string) {
 	t.Helper()
-	for what, w := range want {
-		if got[what] != w {
-			t.Errorf("%s, %s: %s, want %s", who, what, got[what], w)
+	var what []string
+	for way := range want {
+		if strings.HasPrefix(way, "udp") {
+			way += "," + packet()
+		}
+		what = append(what, way)
+	}
+	var said map[string]string
+	if account == "" {
+		said = tryEach(what)
+	} else if said = tryAs(t, account, what); said == nil {
+		return
+	}
+	for _, w := range what {
+		way, content, datagram := strings.Cut(w, ",")
+		if datagram {
+			note(t, map[string]any{"state": "datagram", "text": who + ", " + way, "id": content, "want": want[way], "said": said[w]})
+		}
+		if said[w] != want[way] && !(datagram && said[w] == "sent") {
+			t.Errorf("%s, %s: %s, want %s", who, way, said[w], want[way])
 		}
 	}
 }
 
-func tryAll(what ...string) map[string]string {
-	said := map[string]string{}
-	for _, w := range what {
-		network, to, _ := strings.Cut(w, "=")
-		said[w] = try(network, to)
+// sendEveryWay sends datagrams in every way there is and writes down what Windows
+// says to each. The service needs a way that tells the truth, because it has to
+// check its own guard. Each way has a port of its own.
+func sendEveryWay(t *testing.T, card uint32, when, want string) {
+	t.Helper()
+	with := func(c syscall.RawConn, level, option, value int) error {
+		var set error
+		err := c.Control(func(fd uintptr) { set = windows.SetsockoptInt(windows.Handle(fd), level, option, value) })
+		return errors.Join(err, set)
 	}
-	return said
+	unbuffered := func(_, _ string, c syscall.RawConn) error { return with(c, windows.SOL_SOCKET, windows.SO_SNDBUF, 0) }
+	tied := func(_, _ string, c syscall.RawConn) error {
+		b := [4]byte{byte(card >> 24), byte(card >> 16), byte(card >> 8), byte(card)}
+		return with(c, windows.IPPROTO_IP, unicastIF, int(*(*int32)(unsafe.Pointer(&b[0]))))
+	}
+	both := func(n, a string, c syscall.RawConn) error { return errors.Join(tied(n, a, c), unbuffered(n, a, c)) }
+	type control func(string, string, syscall.RawConn) error
+	connected := func(c control, more int) func(netip.AddrPort, []string) []error {
+		return func(to netip.AddrPort, content []string) (errs []error) {
+			s, err := (&net.Dialer{Control: c}).Dial("udp4", to.String())
+			if err != nil {
+				return []error{err}
+			}
+			defer s.Close()
+			for _, x := range content {
+				_, err := s.Write(append([]byte(x), make([]byte, more)...))
+				errs = append(errs, err)
+				time.Sleep(100 * time.Millisecond)
+			}
+			return errs
+		}
+	}
+	loose := func(c control) func(netip.AddrPort, []string) []error {
+		return func(to netip.AddrPort, content []string) (errs []error) {
+			s, err := (&net.ListenConfig{Control: c}).ListenPacket(context.Background(), "udp4", ":0")
+			if err != nil {
+				return []error{err}
+			}
+			defer s.Close()
+			for _, x := range content {
+				_, err := s.WriteTo([]byte(x), net.UDPAddrFromAddrPort(to))
+				errs = append(errs, err)
+				time.Sleep(100 * time.Millisecond)
+			}
+			return errs
+		}
+	}
+	waiting := func(buffer bool) func(netip.AddrPort, []string) []error { // a socket that returns when it is done
+		return func(to netip.AddrPort, content []string) (errs []error) {
+			s, err := windows.Socket(windows.AF_INET, windows.SOCK_DGRAM, windows.IPPROTO_UDP)
+			if err != nil {
+				return []error{err}
+			}
+			defer windows.Closesocket(s)
+			if !buffer {
+				if err := windows.SetsockoptInt(s, windows.SOL_SOCKET, windows.SO_SNDBUF, 0); err != nil {
+					return []error{err}
+				}
+			}
+			for _, x := range content {
+				errs = append(errs, windows.Sendto(s, []byte(x), 0, &windows.SockaddrInet4{Port: int(to.Port()), Addr: to.Addr().As4()}))
+				time.Sleep(100 * time.Millisecond)
+			}
+			return errs
+		}
+	}
+	for n, way := range []struct {
+		name string
+		send func(netip.AddrPort, []string) []error
+	}{
+		{"connected", connected(nil, 0)},
+		{"connected, without a buffer", connected(unbuffered, 0)},
+		{"connected, 3000 bytes", connected(nil, 3000)},
+		{"connected, tied to the card", connected(tied, 0)},
+		{"connected, tied to the card, without a buffer", connected(both, 0)},
+		{"not connected", loose(nil)},
+		{"not connected, without a buffer", loose(unbuffered)},
+		{"a waiting socket", waiting(true)},
+		{"a waiting socket without a buffer", waiting(false)},
+	} {
+		to := netip.AddrPortFrom(netip.MustParseAddr("198.51.100.10"), uint16(21001+n))
+		content := []string{packet(), packet(), packet()}
+		errs := way.send(to, content)
+		for i, x := range content[:len(errs)] {
+			note(t, map[string]any{"state": "datagram", "text": fmt.Sprintf("%s, udp %s, number %d to %s", when, way.name, i+1, to), "id": x, "want": want, "said": answer(errs[i])})
+		}
+	}
+	began := time.Now()
+	s, err := (&net.Dialer{Control: tied, Timeout: time.Second}).Dial("tcp4", "198.51.100.10:21100")
+	if err == nil {
+		s.Close()
+	}
+	t.Logf("%s, tcp tied to the card: %s after %v", when, answer(err), time.Since(began).Round(time.Millisecond))
+	t.Logf("%s, the question of the service itself: %s", when, answer((&system{}).probe(card, false)))
 }
 
 // atBoot counts our filters for the time before the filtering service runs. It
@@ -218,9 +372,12 @@ func TestRealGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const everyone = ""
 	tell(t, "open", "before")
-	expect(t, "without a guard", tryAll(web, plain, transport), map[string]string{web: "sent", plain: "sent", transport: "sent"})
-	expect(t, "the system without a guard", tryAs(t, "SYSTEM", web, plain, transport), map[string]string{web: "sent", plain: "sent", transport: "sent"})
+	sendEveryWay(t, card.index, "open", "sent")
+	expect(t, "without a guard", everyone, map[string]string{web: "sent", plain: "sent", transport: "sent"})
+	expect(t, "the system without a guard", "SYSTEM", map[string]string{web: "sent", plain: "sent", transport: "sent"})
+	expect(t, "Local Service without a guard", localService, map[string]string{web: "sent", plain: "sent"})
 	old, err := net.DialTimeout("tcp4", netip.AddrPortFrom(ips[0].Unmap(), 80).String(), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +389,7 @@ func TestRealGuard(t *testing.T) {
 	if err := a.Guard(ctx, strict, nil); err != nil {
 		t.Fatalf("the filtering platform refused the guard: %v", errors.Unwrap(err))
 	}
-	tell(t, "closed", "strict, no tunnel")
+	enough := shut(t, "strict, no tunnel")
 	st, err := h.filters()
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +399,9 @@ func TestRealGuard(t *testing.T) {
 	if st.boot == 0 || err == nil && early == 0 {
 		t.Error("nothing would close the network while Windows starts")
 	}
-	expect(t, "strict", tryAll(web, plain, transport), map[string]string{web: "blocked", plain: "blocked", transport: "blocked"})
-	expect(t, "the system in strict", tryAs(t, "SYSTEM", web, plain), map[string]string{web: "blocked", plain: "blocked"})
+	expect(t, "strict", everyone, map[string]string{web: "blocked", plain: "blocked", transport: "blocked"})
+	expect(t, "the system in strict", "SYSTEM", map[string]string{web: "blocked", plain: "blocked"})
+	sendEveryWay(t, card.index, "strict", "blocked")
 	if v, err := a.Verify(ctx, strict); err != nil || v.Block.Status != "pass" {
 		t.Errorf("the adapter does not see its own guard: %+v %v", v.Block, err)
 	}
@@ -262,10 +420,11 @@ func TestRealGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer l.Close()
-		if got := try("tcp4", l.Addr().String()); got != "sent" {
+		if got := try("tcp4", l.Addr().String(), ""); got != "sent" {
 			t.Error(got)
 		}
 	})
+	enough()
 
 	// With an exit, before there is a tunnel: only the service itself may talk
 	// to it. The account decides, since this is the same program.
@@ -274,15 +433,16 @@ func TestRealGuard(t *testing.T) {
 	if err := a.Guard(ctx, p, nil); err != nil {
 		t.Fatal(errors.Unwrap(err))
 	}
-	tell(t, "closed", "an exit, no tunnel")
-	expect(t, "an ordinary program", tryAll(web, plain, transport), map[string]string{web: "blocked", plain: "blocked", transport: "blocked"})
-	expect(t, "the service", tryAs(t, "SYSTEM", web, plain, transport), map[string]string{web: "blocked", plain: "blocked", transport: "sent"})
+	enough = shut(t, "an exit, no tunnel")
+	expect(t, "an ordinary program", everyone, map[string]string{web: "blocked", plain: "blocked", transport: "blocked"})
+	expect(t, "the service", "SYSTEM", map[string]string{web: "blocked", plain: "blocked", transport: "sent"})
 	if st, _ := h.filters(); st.boot != 0 {
 		t.Error("the filters for the next start stayed after strict mode")
 	}
 	if n, err := atBoot(); err == nil && n != 0 {
 		t.Errorf("%d filters would still close the network while Windows starts", n)
 	}
+	enough()
 
 	// The ordinary card in the place of the tunnel: the same traffic is allowed,
 	// because it uses that link. During a hold only the service may.
@@ -291,21 +451,21 @@ func TestRealGuard(t *testing.T) {
 	if err := a.Guard(ctx, p, nil); err != nil {
 		t.Fatal(errors.Unwrap(err))
 	}
-	expect(t, "through the tunnel", tryAll(web, plain), map[string]string{web: "sent", plain: "sent"})
-	expect(t, "names around the resolver", tryAll("udp4=198.51.100.53:53"), map[string]string{"udp4=198.51.100.53:53": "blocked"})
+	expect(t, "through the tunnel", everyone, map[string]string{web: "sent", plain: "sent"})
+	expect(t, "names around the resolver", everyone, map[string]string{"udp4=198.51.100.53:53": "blocked"})
 	p.Hold = true
 	if err := a.Guard(ctx, p, nil); err != nil {
 		t.Fatal(errors.Unwrap(err))
 	}
-	expect(t, "held", tryAll(web, plain), map[string]string{web: "blocked", plain: "blocked"})
-	expect(t, "the service while others are held", tryAs(t, "SYSTEM", web), map[string]string{web: "sent"})
-	expect(t, "the resolver while others are held", tryAs(t, `NT AUTHORITY\LOCAL SERVICE`, web), map[string]string{web: "sent"})
+	expect(t, "held", everyone, map[string]string{web: "blocked", plain: "blocked"})
+	expect(t, "the service while others are held", "SYSTEM", map[string]string{web: "sent", plain: "sent"})
+	expect(t, "the resolver while others are held", localService, map[string]string{web: "sent", plain: "sent"})
 	p.Hold = false
 	a.setRunning(nil)
 	if err := a.Guard(ctx, p, nil); err != nil {
 		t.Fatal(errors.Unwrap(err))
 	}
-	tell(t, "closed", "no tunnel again")
+	enough = shut(t, "no tunnel again")
 
 	t.Run("somebody deletes a filter", func(t *testing.T) {
 		st, err := h.filters()
@@ -330,8 +490,9 @@ func TestRealGuard(t *testing.T) {
 		if !a.repairGuard(false) {
 			t.Error("not repaired")
 		}
-		expect(t, "repaired", tryAll(web), map[string]string{web: "blocked"})
+		expect(t, "repaired", everyone, map[string]string{web: "blocked", plain: "blocked"})
 	})
+	enough()
 	t.Run("somebody uses our place", func(t *testing.T) {
 		w, err := session()
 		if err != nil {
@@ -346,7 +507,7 @@ func TestRealGuard(t *testing.T) {
 		if err := a.RemoveOwned(ctx); code(err) != "RESTORE_CONFLICT" {
 			t.Errorf("it says %v", err)
 		}
-		expect(t, "ours are gone", tryAll(web), map[string]string{web: "sent"})
+		expect(t, "ours are gone", everyone, map[string]string{web: "sent", plain: "sent"})
 		if err := w.DeleteRule(theirs); err != nil {
 			t.Error(err)
 		}
@@ -359,7 +520,7 @@ func TestRealGuard(t *testing.T) {
 	if err != nil || len(st.ids)+st.boot+st.foreign+early != 0 {
 		t.Errorf("left behind: %+v, %d before the filtering service, %v", st, early, err)
 	}
-	expect(t, "afterwards", tryAll(web, plain), map[string]string{web: "sent", plain: "sent"})
+	expect(t, "afterwards", everyone, map[string]string{web: "sent", plain: "sent"})
 }
 
 // The rule for names is a key in the registry. Whether Windows follows it can
