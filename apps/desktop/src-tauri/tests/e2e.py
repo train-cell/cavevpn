@@ -362,13 +362,14 @@ def a_window_whose_screen_is_gone_opens_in_sight():
 
     def place(s):
         out = subprocess.run(["xwininfo", "-id", *s.window()], capture_output=True, text=True).stdout
-        find = lambda name: int(re.search(rf"{name}:\s+(-?\d+)", out).group(1))  # noqa: E731
-        return tuple(map(find, ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")))
+        found = [re.search(rf"{name}:\s+(-?\d+)", out) for name in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")]
+        return tuple(int(f[1]) for f in found) if all(found) else None
 
     def in_sight(s):
-        if not s.window():
+        at = place(s)
+        if at is None:  # it can go and come back while it is asked for
             return False
-        x, y, width, height = place(s)
+        x, y, width, height = at
         return x >= 0 and y >= 0 and x + width <= 1440 and y + height <= 900
 
     with home_folder() as home:
