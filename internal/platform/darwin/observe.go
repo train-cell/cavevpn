@@ -54,6 +54,7 @@ type observer struct {
 // Observe streams system changes until ctx ends. There is no suspend event:
 // macOS tells it only to programs that join its power management.
 func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
+	_ = a.reserve(ctx) // without it the anchor comes with the first guard
 	key, err := local.NetworkKey(filepath.Join(a.dir, keyFile))
 	if err != nil {
 		return nil, fail(err)

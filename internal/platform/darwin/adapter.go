@@ -427,6 +427,26 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, rec platform.Re
 	return rec.Observed(res)
 }
 
+// reserve puts our anchor into PF before anything has to be closed.
+//
+// A program that uses Apple's network library can have a network stack of its own.
+// What that sends goes straight to the card, and PF never sees it. macOS gives no
+// program such a way any more as soon as PF has an anchor that is not Apple's, and
+// an empty one is enough. But a connection that has one keeps it, so our anchor has
+// to be there early. It stops nothing and does not switch PF on.
+func (a *Adapter) reserve(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Not with listing, which says nothing about an error: the guard of the last run
+	// may be in there, and it must stay.
+	out, err := a.sys.run(ctx, "", pfctl, "-a", anchor, "-s", "rules")
+	if err != nil || strings.TrimSpace(out) != "" {
+		return err
+	}
+	_, err = a.sys.run(ctx, "", pfctl, "-a", anchor, "-f", "-")
+	return err
+}
+
 const (
 	digestFile = "guard"
 	tokenFile  = "pf-reference"

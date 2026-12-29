@@ -487,6 +487,40 @@ func TestSwitchAndHold(t *testing.T) {
 	}
 }
 
+// Our anchor is there as soon as the service runs. It closes nothing, it does not
+// switch PF on, and it is no guard.
+func TestAnchorBeforeAnythingIsClosed(t *testing.T) {
+	load := "pfctl -a " + anchor + " -f -"
+	observe := func(m *mac) *Adapter {
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if _, err := a.Observe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	m := newMac()
+	a := observe(m)
+	if !slices.Contains(m.log, load) || m.anchor != "" || m.tokens != 0 {
+		t.Errorf("rules %q, %d references, %v", m.anchor, m.tokens, m.log)
+	}
+	if states, err := a.Inspect(context.Background(), nil); err != nil || len(states) != 0 {
+		t.Errorf("an empty anchor counts as something of ours: %+v %v", states, err)
+	}
+
+	// The service comes back after a crash. The guard of the last run stays, also
+	// when PF does not say what is in there.
+	for _, failOn := range []string{"", "-s rules"} {
+		m = newMac()
+		m.anchor, m.failOn = "block drop out quick all\n", failOn
+		observe(m)
+		if m.anchor == "" || slices.Contains(m.log, load) {
+			t.Errorf("the guard of the last run was replaced: %v", m.log)
+		}
+	}
+}
+
 func TestObserve(t *testing.T) {
 	m := newMac()
 	a := newAdapter(Options{StateDir: t.TempDir()}, m)
