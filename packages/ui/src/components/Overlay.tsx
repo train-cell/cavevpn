@@ -3,6 +3,20 @@ import { X } from "lucide-react";
 import { cx } from "../cx";
 import { IconButton } from "./Button";
 
+/**
+ * WebKit does not focus a button that is pressed with the mouse, so the focused
+ * element alone cannot tell which control opened a layer.
+ */
+let pressed: HTMLElement | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (event) => (pressed = event.target instanceof Element ? event.target.closest<HTMLElement>("button, a[href]") : null), true);
+  document.addEventListener("keydown", () => (pressed = null), true);
+}
+const opener = (): HTMLElement | null => {
+  const focused = document.activeElement;
+  return focused instanceof HTMLElement && focused !== document.body ? focused : pressed;
+};
+
 interface ModalProps {
   open: boolean;
   title: string;
@@ -25,12 +39,12 @@ export function Modal({ open, title, closeLabel, onClose, children, footer, lock
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog || !open) return undefined;
-    const before = document.activeElement;
+    const before = opener();
     dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-first-focus]")?.focus();
     return () => {
       if (dialog.open) dialog.close();
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
+      if (before?.isConnected) before.focus();
     };
   }, [open]);
   if (!open) return null;
@@ -75,12 +89,12 @@ export function Drawer({ open, title, closeLabel, onClose, children, side = "rig
   const id = useId();
   useEffect(() => {
     if (!open) return undefined;
-    const before = document.activeElement;
+    const before = opener();
     const panel = root.current;
     heading.current?.focus({ preventScroll: true });
     return () => {
       const inside = panel?.contains(document.activeElement) || document.activeElement === document.body;
-      if (inside && before instanceof HTMLElement && before.isConnected) before.focus();
+      if (inside && before?.isConnected) before.focus();
     };
   }, [open]);
   const onKey = useCallback(
