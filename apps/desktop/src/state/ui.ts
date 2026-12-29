@@ -1,0 +1,90 @@
+import type { Preferences } from "@cavevpn/contracts";
+import type { Lang, ThemeName } from "@cavevpn/ui";
+import { isRecord, isString, keep, kept } from "../lib/keep";
+import { createStore, type Store } from "../lib/store";
+
+export const VIEWS = ["map", "profiles", "filters", "firewall", "devices", "metrics", "settings", "help", "recovery", "welcome"] as const;
+export type View = (typeof VIEWS)[number];
+export type PlaceTab = "all" | "available" | "favorites";
+
+export type Dialog =
+  | { kind: "exit-add"; source?: "wireguard" | "server" | "gateway"; locationId?: string | null }
+  | { kind: "exit-edit"; exitId: string }
+  | { kind: "exit-remove"; exitId: string };
+
+/** Everything the person chose on the screen. Nothing here says what the network does. */
+export interface UiState {
+  view: View;
+  /** A place on the map or in the list. Choosing one never touches the network. */
+  placeId: string | null;
+  /** Set only when the person picks an exit. */
+  exitId: string | null;
+  profileId: string | null;
+  tab: PlaceTab;
+  query: string;
+  details: boolean;
+  /** The list as a surface that slides in, on narrow windows. */
+  places: boolean;
+  dialog: Dialog | null;
+  /** Asks the camera to turn. The number makes a repeated wish a new one. */
+  focus: { id: string; seq: number } | null;
+  mapMode: "globe" | "flat";
+  /** Last known preferences, so the window looks right before the agent answers. */
+  look: Look;
+  recents: readonly string[];
+}
+
+export interface Look {
+  language: Preferences["language"];
+  theme: Preferences["theme"];
+  reducedMotion: Preferences["reducedMotion"];
+}
+
+const LANGUAGES: readonly string[] = ["el", "en", "system"];
+const THEMES: readonly string[] = ["dark", "light", "system", "high-contrast"];
+const MOTIONS: readonly string[] = ["system", "on", "off"];
+const isLook = (v: unknown): v is Look => isRecord(v) && LANGUAGES.includes(v["language"] as string) && THEMES.includes(v["theme"] as string) && MOTIONS.includes(v["reducedMotion"] as string);
+const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 8 && v.every(isString);
+
+export function viewFromHash(hash: string): View {
+  const name = hash.replace(/^#\/?/, "");
+  return (VIEWS as readonly string[]).includes(name) ? (name as View) : "map";
+}
+
+export function createUi(): Store<UiState> {
+  const store = createStore<UiState>({
+    view: viewFromHash(window.location.hash),
+    placeId: null,
+    exitId: null,
+    profileId: null,
+    tab: "all",
+    query: "",
+    details: false,
+    places: false,
+    dialog: null,
+    focus: null,
+    mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
+    look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
+    recents: kept("recents", isIdList) ?? [],
+  });
+  let before = store.get();
+  store.subscribe(() => {
+    const now = store.get();
+    if (now.look !== before.look) keep("look", now.look);
+    if (now.mapMode !== before.mapMode) keep("map", now.mapMode);
+    if (now.recents !== before.recents) keep("recents", now.recents);
+    before = now;
+  });
+  return store;
+}
+
+export function languageOf(look: Look): Lang {
+  if (look.language !== "system") return look.language;
+  return navigator.languages.some((l) => l.toLowerCase().startsWith("el")) ? "el" : "en";
+}
+
+export function themeOf(look: Look, system: { light: boolean; contrast: boolean }): ThemeName {
+  if (look.theme !== "system") return look.theme;
+  if (system.contrast) return "high-contrast";
+  return system.light ? "light" : "dark";
+}
