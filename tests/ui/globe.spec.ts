@@ -135,6 +135,67 @@ test("reduced motion jumps to the place without a flight", async ({ cave }) => {
   expect(await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.moving)).toBe(false);
 });
 
+for (const from of ["the app", "the system"] as const) {
+  test(`a new theme and reduced motion from ${from} arrive while the camera is on its way`, async ({ cave }) => {
+    const system = from === "the system";
+    const flight = (): Promise<{ moving: boolean; lat: number; frames: number }> =>
+      cave.page.evaluate(() => {
+        const { camera, frames } = [...window.caveDemo!.maps][0]!;
+        return { moving: camera.moving, lat: camera.centre[1], frames };
+      });
+    await cave.page.clock.install();
+    if (system) await cave.page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+    await cave.open({ scene: "OFF", lang: "en", ...(system ? { motion: null } : { theme: "dark" }) });
+    /** Another window of this person changed the settings. */
+    const settings = (look: { theme?: "light" | "system"; reducedMotion?: "on" | "system" }): Promise<void> =>
+      cave.page.evaluate(async (changes) => {
+        const { agent } = window.caveDemo!;
+        agent.emit("preferences.changed", { ...(await agent.call("service.status", {})).preferences, ...changes });
+      }, look);
+    if (system) await settings({ theme: "system", reducedMotion: "system" });
+    await expect(async () => {
+      await cave.page.clock.runFor(500);
+      await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe", { timeout: 500 });
+      const { moving, lat } = await flight();
+      expect(moving).toBe(false);
+      expect(lat).toBeCloseTo(FRANKFURT[1], 0);
+    }).toPass();
+
+    // From here on the page has only the time that this test gives it.
+    await cave.page.clock.pauseAt(await cave.page.evaluate(() => Date.now() + 5000));
+    const row = cave.row("Στοκχόλμη").first();
+    const [start, end] = [FRANKFURT[1], 59.33];
+    await row.click();
+    await expect.poll(async () => (await flight()).moving).toBe(true);
+    await cave.page.clock.runFor(120);
+    const during = await flight();
+    expect(during).toMatchObject({ moving: true });
+    expect(during.lat).toBeGreaterThan(start);
+    expect(during.lat).toBeLessThan(end - 0.5);
+
+    // Another theme repaints the map and leaves the flight and the choice alone.
+    await (system ? cave.page.emulateMedia({ colorScheme: "light" }) : settings({ theme: "light" }));
+    await expect(cave.page.locator("html")).toHaveAttribute("data-theme", "light");
+    expect((await flight()).moving).toBe(true);
+    // Reduced motion ends it at once, at the place that was chosen.
+    await (system ? cave.page.emulateMedia({ reducedMotion: "reduce" }) : settings({ theme: "light", reducedMotion: "on" }));
+    await expect(cave.page.locator("html")).toHaveAttribute("data-motion", "off");
+    await expect.poll(async () => (await flight()).moving).toBe(false);
+    expect((await flight()).lat).toBeCloseTo(end, 1);
+    await cave.page.clock.runFor(100);
+    const { frames } = await flight();
+    await cave.page.clock.runFor(2000);
+    expect((await flight()).frames).toBe(frames);
+
+    // The choice is still there, and words and shape say so without a colour.
+    await expect(row).toHaveAttribute("aria-current", "true");
+    await expect(cave.panel).toContainText("Selected exitΣτοκχόλμη");
+    await expect(cave.status).toContainText("VPN is off");
+    await expect(cave.status.locator("svg").first()).toBeVisible();
+    expect(await cave.commands()).toEqual([]);
+  });
+}
+
 test("the system setting for reduced motion counts too", async ({ cave }) => {
   await cave.page.emulateMedia({ reducedMotion: "reduce" });
   await cave.open({ scene: "OFF", motion: null });

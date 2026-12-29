@@ -44,15 +44,27 @@ export class CameraController {
   zoom = 1;
   projection: Projection = "globe";
   frame: Frame = { width: 1, height: 1, diameter: 1 };
-  /** Turned off by the person or by the system. The camera then jumps. */
-  still = false;
 
+  private calm = false;
   private move: Move | null = null;
   private spin: { lon: number; lat: number; last: number } | null = null;
   private rotation: readonly number[] = [];
   private rotationFor: LonLat | null = null;
 
   constructor(private readonly changed: () => void) {}
+
+  /** Movement is turned off by the person or by the system. The camera then jumps. */
+  get still(): boolean {
+    return this.calm;
+  }
+  /** Somebody who turns movement off means the flight that is under way too. It ends at once where it was going. */
+  set still(calm: boolean) {
+    this.calm = calm;
+    if (!calm || !this.moving) return;
+    const [to, zoom] = this.move ? [this.move.to, this.move.zoomTo] : [this.centre, this.zoom];
+    this.stop();
+    this.set(to, zoom);
+  }
 
   get moving(): boolean {
     return this.move !== null || this.spin !== null;
