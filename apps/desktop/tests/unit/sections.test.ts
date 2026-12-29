@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_START } from "../../src/demo/clock";
-import { demoExits, manyExits } from "../../src/demo/data";
+import { demoBinding, demoExits, manyExits } from "../../src/demo/data";
 import { buildSections, rowTarget, type SectionInput } from "../../src/places/sections";
 import { fullIndex } from "./helpers";
 
@@ -8,7 +8,7 @@ const index = fullIndex();
 const list = (more: Partial<SectionInput> = {}) => {
   const exits = more.exits ?? demoExits();
   index.setExits(exits);
-  return buildSections({ exits, index, lang: "el", tab: "all", query: "", opened: new Map(), homeLocationId: "city-gr-athens", recents: [], now: DEMO_START, ...more });
+  return buildSections({ exits, index, lang: "el", tab: "all", query: "", opened: new Map(), homeLocationId: "city-gr-athens", gateway: null, recents: [], now: DEMO_START, ...more });
 };
 const targets = (sections: ReturnType<typeof list>, id: string): string[] => sections.find((s) => s.id === id)?.rows.map(rowTarget) ?? [];
 
@@ -49,12 +49,26 @@ describe("the list of places", () => {
   it("puts exits without a place in a group of their own", () => {
     expect(targets(list({ exits: [{ ...demoExits()[1]!, locationId: null }] }), "unplaced")).toEqual(["exit-ams"]);
   });
-  it("shows the gateway at home once, under home, also when it is all there is", () => {
-    const gateway = demoExits().filter((e) => e.kind === "home-gateway");
-    for (const exits of [gateway, demoExits()]) {
-      const rows = list({ exits }).flatMap((s) => s.rows.map((row) => [s.id, rowTarget(row)]));
-      expect(rows.filter(([, id]) => id === gateway[0]!.exitId)).toEqual([["home", gateway[0]!.exitId]]);
-    }
+  describe("the gateway at home", () => {
+    const gateway = demoBinding("active");
+    const where = (more: Partial<SectionInput>): string[] => list(more).flatMap((s) => s.rows.filter((row) => row.kind === "gateway").map(() => s.id));
+    it("stands once, under home, also when it is all there is", () => {
+      for (const exits of [[], demoExits()]) expect(where({ exits, gateway })).toEqual(["home"]);
+      expect(where({ gateway: null })).toEqual([]);
+    });
+    it("is not among what is available before the gateway has approved this computer", () => {
+      expect(where({ tab: "available", gateway })).toEqual(["home"]);
+      for (const status of ["pending", "revoked", "expired"] as const) {
+        expect(where({ gateway: demoBinding(status) })).toEqual(["home"]);
+        expect(where({ tab: "available", gateway: demoBinding(status) })).toEqual([]);
+      }
+      expect(where({ tab: "favorites", gateway })).toEqual([]);
+    });
+    it("is found by its name and by what it is, in both languages", () => {
+      for (const query of ["σπίτι", "ΣΠΙΤΙ", "πύλη", "gateway"]) expect(where({ query, gateway }), query).toEqual(["results"]);
+      for (const query of ["ιαπωνία", "!"]) expect(where({ query, gateway }), query).toEqual([]);
+      expect(list({ query: "gateway", gateway })[0]).toMatchObject({ count: 1 });
+    });
   });
   it("gives an empty list, not an invented exit, when nothing fits", () => {
     expect(list({ tab: "favorites", exits: demoExits().map((e) => ({ ...e, favorite: false })) })).toEqual([]);

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { demoExits, demoProfiles } from "../../src/demo/data";
+import { demoBinding, demoExits, demoProfiles } from "../../src/demo/data";
 import { EXIT_SERVER, RECOVERY, systemOf } from "../../src/lib/commands";
 import { readDomain } from "../../src/lib/domain";
 import { formatAge, formatBytes, formatDuration, formatRate } from "../../src/lib/format";
 import { isLocalTarget } from "../../src/lib/localTarget";
-import { COMBINED_LOCKS, profileIssues, sameProfile, withPreset } from "../../src/state/profileRules";
+import { COMBINED_LOCKS, dnsOf, profileIssues, sameProfile, withPreset, withRoute } from "../../src/state/profileRules";
 import { themeOf, viewFromHash } from "../../src/state/ui";
 
 const exits = demoExits();
@@ -32,11 +32,52 @@ describe("profiles", () => {
   it("puts each problem on its own field", () => {
     expect(profileIssues(direct, exits, null, [])).toEqual({});
     expect(profileIssues({ ...direct, displayName: " " }, exits, null, [])).toEqual({ displayName: "name" });
-    expect(profileIssues({ ...direct, routingMode: "HOME_GATEWAY" }, exits, null, [])).toEqual({ routingMode: "gateway", preferredExitId: "exit-gateway" });
     expect(profileIssues({ ...direct, routingMode: "LOCAL_FILTER" }, exits, null, [])).toEqual({ dnsPolicy: "dns-tunnel-local" });
     expect(profileIssues({ ...direct, preferredExitId: "exit-nyc-2" }, exits, null, [])).toEqual({ dnsPolicy: "dns-tunnel" });
     expect(profileIssues({ ...direct, preferredExitId: "gone" }, exits, null, [])).toEqual({ preferredExitId: "exit" });
-    expect(profileIssues({ ...direct, preferredExitId: "exit-home" }, exits, null, [])).toEqual({ preferredExitId: "exit-external" });
+    expect(profileIssues({ ...direct, dnsPolicy: "gateway" }, exits, null, [])).toEqual({ dnsPolicy: "dns-gateway" });
+    expect(profileIssues({ ...direct, preset: "combined" }, exits, null, [])).toEqual({ dnsPolicy: "dns-combined" });
+    expect(profileIssues({ ...direct, routingMode: "LOCAL_FILTER", dnsPolicy: "local-filter", preset: "movie" }, exits, null, [])).toEqual({ routingMode: "movie" });
+    const home = { ...direct, routingMode: "HOME_GATEWAY" as const };
+    expect(profileIssues(home, exits, null, [])).toEqual({ dnsPolicy: "dns-route" });
+    expect(profileIssues({ ...home, dnsPolicy: "gateway" }, exits, null, [])).toEqual({});
+    expect(profileIssues({ ...home, dnsPolicy: "gateway", preset: "combined" }, exits, null, [])).toEqual({ routingMode: "combined" });
+    for (const [gap, issue] of [["none", "gateway"], ["unread", "gateway"], ["pending", "gateway-pending"], ["ended", "gateway-ended"], ["other", "gateway-other"]] as const) {
+      expect(profileIssues({ ...home, dnsPolicy: "gateway" }, exits, gap, [])).toEqual({ routingMode: issue });
+    }
+  });
+  describe("another route", () => {
+    const binding = demoBinding("active");
+    const own = { ...direct, preferredExitId: "exit-fra", allowedExitIds: ["exit-fra", "exit-ams"], blockWithoutExitIp: true };
+    it("names the gateway that was joined, and nothing that only an exit of this computer has", () => {
+      for (const mode of ["HOME_GATEWAY", "GATEWAY_EXIT"] as const) {
+        const through = withRoute(own, mode, binding, own);
+        expect(through).toMatchObject({ routingMode: mode, gatewayId: "gw-1", dnsPolicy: "gateway", preferredExitId: null, allowedExitIds: [] });
+        // Behind the gateway there is an address to compare only when there is an exit.
+        expect(through.blockWithoutExitIp).toBe(mode === "GATEWAY_EXIT");
+        expect(withRoute(own, mode, null, own).gatewayId).toBeNull();
+      }
+    });
+    it("lets go of the gateway, and finds everything as it was saved", () => {
+      const through = withRoute(own, "HOME_GATEWAY", binding, own);
+      expect(sameProfile(withRoute(through, "DIRECT", binding, own), own)).toBe(true);
+      const saved = demoProfiles().find((p) => p.profileId === "prof-home")!;
+      expect(withRoute(saved, "DIRECT", binding, saved)).toMatchObject({ gatewayId: null, dnsPolicy: "tunnel" });
+      expect(withRoute(saved, "LOCAL_FILTER", binding, saved)).toMatchObject({ gatewayId: null, dnsPolicy: "local-filter" });
+      expect(sameProfile(withRoute(withRoute(saved, "DIRECT", null, saved), "HOME_GATEWAY", null, saved), saved)).toBe(true);
+    });
+    it("never leaves a pair of settings that the service refuses", () => {
+      for (const mode of ["DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT", "LOCAL_FILTER"] as const) {
+        for (const preset of ["none", "movie", "combined"] as const) {
+          const drafts = [withPreset(withRoute(own, mode, binding, own), preset), withRoute(withPreset(own, preset), mode, binding, own)];
+          for (const draft of drafts) {
+            expect(dnsOf(draft), `${mode} ${preset}`).toContain(draft.dnsPolicy);
+            const { dnsPolicy, preferredExitId } = profileIssues(draft, exits, null, []);
+            expect([dnsPolicy, preferredExitId], `${mode} ${preset}`).toEqual([undefined, undefined]);
+          }
+        }
+      }
+    });
   });
   it("locks the safety fields of combined protection and leaves them alone for a movie", () => {
     expect(withPreset({ ...direct, failureMode: "manual", lanAccess: true }, "combined")).toMatchObject(COMBINED_LOCKS);

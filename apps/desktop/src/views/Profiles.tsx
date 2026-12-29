@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Copy, Lock, Plus, Trash2 } from "lucide-react";
 import type { Exit, Profile } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Skeleton, Switch, TextField, lackText, useToast } from "@cavevpn/ui";
-import { chosenProfile, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { chosenProfile, go, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
 import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import { usesTunnel } from "../state/connection";
 import { strictLacks } from "../state/abilities";
-import { FIRST_PROFILES, newProfile } from "../state/firstProfiles";
-import { profileIssues, sameProfile, withPreset, type Issue } from "../state/profileRules";
+import { FIRST_PROFILES, newProfile, randomProfileId } from "../state/firstProfiles";
+import { dnsOf, profileIssues, sameProfile, showsExitIp, withPreset, withRoute, type Issue } from "../state/profileRules";
+import { gapOf, takesExit, viaGateway } from "../state/route";
 import { FailureOf, Group, Loaded, Problem, ReviewDialog, useLimit, usePolicyChange } from "./parts";
 
 const T = texts({
@@ -39,7 +40,12 @@ const T = texts({
   LOCAL_FILTER: ["Η κίνηση βγαίνει κανονικά από το δίκτυό σου. Φιλτράρονται μόνο τα ερωτήματα DNS.", "Traffic leaves your network as usual. Only DNS queries are filtered."],
   DIRECT: ["Όλη η κίνηση πηγαίνει κρυπτογραφημένη στην έξοδό σου. Οι ιστοσελίδες βλέπουν τη δική της IP.", "All traffic goes encrypted to your exit. Websites see its IP."],
   HOME_GATEWAY: ["Η κίνηση πηγαίνει στην πύλη του σπιτιού σου, μόνο όσο είσαι στο δίκτυο του σπιτιού. Οι ιστοσελίδες βλέπουν την IP του σπιτιού.", "Traffic goes to the gateway in your home, only while you are on the home network. Websites see the home IP."],
-  GATEWAY_EXIT: ["Πρώτα στην πύλη του σπιτιού, μόνο όσο είσαι στο δίκτυό του, και μετά στην εξωτερική έξοδο.", "First to the home gateway, only while you are on the home network, then to the external exit."],
+  GATEWAY_EXIT: ["Πρώτα στην πύλη του σπιτιού, μόνο όσο είσαι στο δίκτυό του, και μετά στην έξοδο που ορίζει εκείνη.", "First to the home gateway, only while you are on the home network, then to the exit that the gateway sets."],
+  gatewayDecides: ["Από πού βγαίνει κάθε συσκευή το ορίζει ο διαχειριστής της πύλης. Αν ορίζει άλλον δρόμο από αυτόν, η σύνδεση δεν ανοίγει και το μαθαίνεις.", "The administrator of the gateway sets where each device leaves. If that is another path than this one, the connection does not open and you are told."],
+  throughGateway: ["Μέσα από την πύλη «{name}».", "Through the gateway “{name}”."],
+  earlierGateway: ["Προηγούμενη πύλη", "Earlier gateway"],
+  devices: ["Άνοιγμα συσκευών", "Open Devices"],
+  useGateway: ["Χρήση της πύλης «{name}»", "Use the gateway “{name}”"],
   exits: ["Έξοδοι", "Exits"],
   preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
   preferredHint: ["Αυτή χρησιμοποιείται με ένα πάτημα στη Σύνδεση.", "One press of Connect uses this one."],
@@ -99,17 +105,20 @@ const T = texts({
   close: ["Κλείσιμο", "Close"],
   "issue.name": ["Γράψε ένα όνομα.", "Write a name."],
   "issue.gateway": ["Χρειάζεται ενεργή πύλη. Πρόσθεσέ την από τις Συσκευές.", "It needs an active gateway. Add one in Devices."],
+  "issue.gateway-pending": ["Η πύλη δεν έχει εγκρίνει ακόμη αυτόν τον υπολογιστή. Ολοκλήρωσέ το στις Συσκευές.", "The gateway has not approved this computer yet. Finish that in Devices."],
+  "issue.gateway-ended": ["Η πύλη δεν δέχεται πια αυτόν τον υπολογιστή. Χρειάζεται νέα πρόσκληση, στις Συσκευές.", "The gateway no longer accepts this computer. It needs a new invitation, in Devices."],
+  "issue.gateway-other": ["Το προφίλ περνά από άλλη πύλη, όχι από αυτή που έχεις τώρα.", "The profile goes through another gateway, not the one you have now."],
+  "issue.movie": ["Ο τύπος Ταινία χρειάζεται VPN. Διάλεξε Κανονικό ή άλλη διαδρομή.", "The type Movie needs a VPN. Choose Standard or another route."],
   "issue.combined": ["Η Συνδυασμένη προστασία χρειάζεται εξωτερική έξοδο.", "Combined protection needs an external exit."],
   "issue.strict": ["Αυτό το προφίλ ζητά αυστηρή προστασία. Διάλεξε εσύ τι θα γίνεται, δεν αλλάζει από μόνο του.", "This profile asks for strict protection. Choose what should happen yourself, it does not change on its own."],
   "issue.strict-tunnel": ["Η αυστηρή προστασία χρειάζεται VPN.", "Strict protection needs a VPN."],
   "issue.dns-gateway": ["Η πύλη απαντά μόνο όταν η διαδρομή περνά από αυτήν.", "The gateway answers only when the route goes through it."],
-  "issue.dns-no-gateway": ["Δεν υπάρχει πύλη.", "There is no gateway."],
+  "issue.dns-route": ["Σε αυτή τη διαδρομή απαντά μόνο η πύλη.", "On this route only the gateway answers."],
+  "issue.dns-combined": ["Η Συνδυασμένη προστασία χρειάζεται τα τοπικά φίλτρα.", "Combined protection needs the local filters."],
   "issue.dns-tunnel": ["Η προτιμώμενη έξοδος δεν δίνει DNS.", "The preferred exit offers no DNS."],
   "issue.dns-tunnel-local": ["Τα τοπικά φίλτρα δεν έχουν σήραγγα.", "Local filters have no tunnel."],
   "issue.exit": ["Αυτή η έξοδος δεν υπάρχει πια. Διάλεξε άλλη.", "This exit no longer exists. Choose another."],
   "issue.exit-allowed": ["Δεν είναι στις επιτρεπόμενες.", "It is not one of the allowed exits."],
-  "issue.exit-gateway": ["Αυτή η διαδρομή θέλει την πύλη του σπιτιού.", "This route needs the home gateway."],
-  "issue.exit-external": ["Αυτή η διαδρομή θέλει εξωτερική έξοδο.", "This route needs an external exit."],
 });
 
 const DRAFT = "draft.profile";
@@ -188,7 +197,8 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   const lang = useLang();
   const ready = useReady();
   const exits = useAgent((s) => s.exits.data) ?? [];
-  const gateway = useAgent((s) => s.gateway.data?.binding ?? null);
+  const gateway = useAgent((s) => s.gateway);
+  const binding = gateway.data?.binding ?? null;
   // A draft has no secrets, so it may outlive the window.
   const [own, setDraft] = useState<Profile>(() => {
     const old = kept(DRAFT, isDraft);
@@ -196,7 +206,8 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   });
   // The administrator may have taken over a profile with a draft. What is in force is shown then.
   const readOnly = saved.managed === true;
-  const draft = readOnly ? saved : own;
+  // The gateway may be joined, or read, only after its route was chosen.
+  const draft = readOnly ? saved : viaGateway(own) && !own.gatewayId && binding ? { ...own, gatewayId: binding.gatewayId } : own;
   const dirty = !sameProfile(draft, saved);
   const [removing, setRemoving] = useState(false);
   useEffect(() => reload(app, "gateway", "networks", "capabilities"), [app]);
@@ -227,7 +238,9 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   // Strict protection is offered only after the service has said that it exists here.
   const lacks = useAgent((s) => strictLacks(s.capabilities.data));
   const canStrict = lacks?.length === 0;
-  const issues = profileIssues(draft, exits, gateway, lacks);
+  const gap = gapOf(draft, gateway);
+  const issues = profileIssues(draft, exits, gap, lacks);
+  const otherGateway = viaGateway(draft) && draft.gatewayId !== (saved.gatewayId ?? null) ? [{ path: "gatewayId", before: saved.gatewayId ? t("earlierGateway") : null, after: binding?.label ?? null, risk: "none" as const }] : [];
   const wanted = limit ? (limit.value === null ? t("wantedMore") : t("wanted", { value: limit.value })) : null;
   const issue = (name: keyof typeof issues): string | null => (issues[name] ? t(`issue.${issues[name] as Issue}`) : limit?.field === name ? wanted : null);
   /** For the fields that have no place of their own for a problem. */
@@ -279,12 +292,27 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
             label={t("route")}
             name="route"
             value={draft.routingMode}
-            onChange={(routingMode) => set({ routingMode })}
+            onChange={(routingMode) => set(withRoute(draft, routingMode, binding, saved))}
             choices={(["LOCAL_FILTER", "DIRECT", "HOME_GATEWAY", "GATEWAY_EXIT"] as const).map((value) => ({ value, label: routeText(value, lang), detail: t(value) }))}
           />
-          {issue("routingMode") ? <Alert tone="bad" title={issue("routingMode")} /> : null}
+          {issue("routingMode") ? (
+            <Alert
+              tone="bad"
+              title={issue("routingMode")}
+              actions={
+                gap === "other" && binding ? <Button onClick={() => set({ gatewayId: binding.gatewayId })}>{t("useGateway", { name: binding.label })}</Button>
+                : gap && gap !== "unread" ? <Button onClick={() => go(app, "devices")}>{t("devices")}</Button>
+                : undefined
+              }
+            />
+          ) : null}
+          {viaGateway(draft) ? (
+            <p className="cv-muted">
+              {gap === null && binding ? t("throughGateway", { name: binding.label }) : null} {t("gatewayDecides")}
+            </p>
+          ) : null}
         </Group>
-        {tunnel ? (
+        {takesExit(draft) ? (
           <Group title={t("exits")} actions={lock}>
             <div className="box">
               {exits.length === 0 ? (
@@ -311,7 +339,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
           <div className="box">
             <SelectField label={t("dns")} value={draft.dnsPolicy} error={issue("dnsPolicy")} onChange={(e) => set({ dnsPolicy: e.target.value as Profile["dnsPolicy"] })}>
               {(["local-filter", "tunnel", "gateway"] as const).map((value) => (
-                <option key={value} value={value}>
+                <option key={value} value={value} disabled={value !== draft.dnsPolicy && !dnsOf(draft).includes(value)}>
                   {t(`dns.${value}`)}
                 </option>
               ))}
@@ -332,7 +360,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
             </div>
             <Switch label={t("lan")} hint={locked ? t("locked") : t("lanHint")} disabled={locked} checked={draft.lanAccess} onChange={(lanAccess) => set({ lanAccess })} />
             {refused("lanAccess")}
-            {tunnel && draft.routingMode !== "HOME_GATEWAY" ? <Switch label={t("ip")} hint={locked ? t("locked") : t("ipHint")} disabled={locked} checked={draft.blockWithoutExitIp === true} onChange={(blockWithoutExitIp) => set({ blockWithoutExitIp })} /> : null}
+            {showsExitIp(draft) ? <Switch label={t("ip")} hint={locked ? t("locked") : t("ipHint")} disabled={locked} checked={draft.blockWithoutExitIp === true} onChange={(blockWithoutExitIp) => set({ blockWithoutExitIp })} /> : null}
             {refused("blockWithoutExitIp")}
           </div>
         </Group>
@@ -365,7 +393,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
           </div>
         )}
       </Group>
-      <ReviewDialog change={change} onApplied={() => keep(DRAFT, null)} />
+      <ReviewDialog change={change} also={otherGateway} onApplied={() => keep(DRAFT, null)} />
       {removing ? <RemoveDialog profile={saved} onClose={() => setRemoving(false)} onRemoved={onRemoved} /> : null}
     </form>
   );
@@ -409,9 +437,6 @@ function Networks({ value, onChange }: { value: readonly string[]; onChange: (id
   );
 }
 
-/** A name that no other profile has, on this computer or for another account of it. */
-const randomId = (): string => `profile-${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-
 /** With a source it makes a copy, without one a profile that begins from the safe values. */
 function NewDialog({ source, onClose, onCreated }: { source: Profile | null; onClose: () => void; onCreated: (id: string) => void }): ReactElement {
   const app = useApp();
@@ -424,7 +449,7 @@ function NewDialog({ source, onClose, onCreated }: { source: Profile | null; onC
     const displayName = name.trim();
     const result = source
       ? await app.actions.call(work, "profiles.clone", { profileId: source.profileId, displayName })
-      : await app.actions.call(work, "profiles.save", { profile: newProfile(randomId(), displayName) });
+      : await app.actions.call(work, "profiles.save", { profile: newProfile(randomProfileId(), displayName) });
     if (!result.ok) return;
     app.agent.patch("profiles", (all) => (all.some((p) => p.profileId === result.value.profileId) ? all : [...all, result.value]));
     toast(t(source ? "created" : "added"));

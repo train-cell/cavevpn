@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Check } from "lucide-react";
+import type { Profile } from "@cavevpn/contracts";
 import { Alert, Badge, Button, CaveBackdrop, ChoiceCards, Mark, errorText, lackText } from "@cavevpn/ui";
 import { chosenProfile, go, openDialog, perform, setQuery, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, CONNECTION } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
@@ -7,6 +8,7 @@ import { texts } from "../lib/text";
 import { useStatus, StatusIcon } from "../shell/StatusStrip";
 import { abilityName, canFilter } from "../state/abilities";
 import { usesTunnel } from "../state/connection";
+import { takesExit } from "../state/route";
 import { Answers, NobodyAnswers } from "./Filters";
 import { AccessNeeded, Loaded } from "./parts";
 import { Look } from "./Settings";
@@ -42,6 +44,7 @@ const T = texts({
   testFilters: ["Θα ενεργοποιηθούν τα τοπικά φίλτρα και θα ελεγχθεί ότι απαντούν.", "The local filters will turn on, and a check will show that they answer."],
   testProvider: ["Διάλεξε πρώτα ποιος απαντά στα ερωτήματα DNS που δεν μπλοκάρονται.", "First choose who answers the DNS queries that are not blocked."],
   testExit: ["Πρόσθεσε πρώτα την έξοδό σου. Μετά η σύνδεση γίνεται με ένα πάτημα από τον χάρτη.", "Add your exit first. After that, one press on the map connects you."],
+  testGateway: ["Η πύλη «{name}» είναι έτοιμη. Η σύνδεση θα ανοίξει τη σήραγγα ως εκεί και θα ελέγξει DNS, IPv6 και διαρροές.", "The gateway “{name}” is ready. Connecting opens the tunnel to it and checks DNS, IPv6 and leaks."],
   testReady: ["Η έξοδος «{name}» είναι έτοιμη. Η σύνδεση θα ανοίξει τη σήραγγα και θα ελέγξει DNS, IPv6 και διαρροές.", "The exit “{name}” is ready. Connecting opens the tunnel and checks DNS, IPv6 and leaks."],
   run: ["Ενεργοποίηση φίλτρων", "Turn filters on"],
   connect: ["Σύνδεση", "Connect"],
@@ -198,15 +201,18 @@ function TestStep({ way }: { way: Way }): ReactElement {
   const provider = useAgent((s) => s.filters.data?.resolverId ?? null);
   useEffect(() => {
     // The wizard choice decides which profile the button uses.
-    const wanted = profiles?.find((p) => usesTunnel(p) === (way !== "filters"));
+    const fits = way === "filters" ? (p: Profile) => !usesTunnel(p) : way === "own" ? usesTunnel : takesExit;
     const current = chosenProfile(app);
-    if (wanted && (!current || usesTunnel(current) !== (way !== "filters"))) app.ui.set({ profileId: wanted.profileId });
+    if (current && fits(current)) return;
+    const wanted = profiles?.find(fits);
+    if (wanted) app.ui.set({ profileId: wanted.profileId });
   }, [app, profiles, way]);
-  const canConnect = way !== "filters" && panel.chosen !== null && panel.kind === "ready";
+  const name = panel.chosen?.label ?? panel.gateway?.label ?? null;
+  const canConnect = way !== "filters" && name !== null && panel.kind === "ready";
   const resting = state === "OFF" || state === undefined;
   return (
     <>
-      <p>{way === "filters" ? t(provider ? "testFilters" : "testProvider") : canConnect && panel.chosen ? t("testReady", { name: panel.chosen.label }) : t("testExit")}</p>
+      <p>{way === "filters" ? t(provider ? "testFilters" : "testProvider") : canConnect && name !== null ? t(panel.chosen ? "testReady" : "testGateway", { name }) : t("testExit")}</p>
       {way === "filters" ? (
         <>
           <NobodyAnswers />

@@ -313,7 +313,7 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
           {t(seen ? "hide" : "reveal")}
         </Button>
       </div>
-      {seen && values.length > 0 && panel.active && panel.active.kind !== "home-gateway" && status !== "verified" ? (
+      {seen && values.length > 0 && panel.active && status !== "verified" ? (
         <>
           <p className="cv-field__hint">{t("confirmText")}</p>
           <Button pending={confirming ? t("checking") : null} onClick={() => void app.actions.call("confirm-ip", "exits.confirmIp", { exitId: panel.active!.exitId }).then((r) => (r.ok ? app.agent.load("exits") : undefined))}>

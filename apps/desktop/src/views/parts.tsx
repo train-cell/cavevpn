@@ -178,7 +178,7 @@ const P = texts({
 });
 
 /** Names that a person gave. A profile called "movie" keeps its name. */
-const NAMES = ["displayName", "preferredExitId", "allowedExitIds", "resolver"];
+const NAMES = ["displayName", "preferredExitId", "allowedExitIds", "resolver", "gatewayId"];
 /** Turns a value of a preview into words. */
 function valueText(path: string, value: string | null, lang: Lang): string {
   const t = say(P, lang);
@@ -315,14 +315,18 @@ export function usePolicyChange(name: string, applyWith?: () => Promise<boolean>
   return { preview, checking, applying, failure: second ?? first, check, apply, drop };
 }
 
-/** The dialog between "check" and "apply". */
-export function ReviewDialog({ change, onApplied }: { change: PolicyChange; onApplied?: () => void }): ReactElement | null {
+/**
+ * The dialog between "check" and "apply". `also` are changes that the service
+ * accepts and does not list, because only this window has the words for them.
+ */
+export function ReviewDialog({ change, also = [], onApplied }: { change: PolicyChange; also?: ChangePreview["lines"]; onApplied?: () => void }): ReactElement | null {
   const t = useText(T);
   const lang = useLang();
   const toast = useToast();
   const { preview } = change;
   useTicker(preview !== null, 5000);
   if (!preview) return null;
+  const lines = [...preview.lines, ...also];
   const expired = Date.parse(preview.expiresAt) <= clock().now();
   return (
     <Modal
@@ -335,7 +339,7 @@ export function ReviewDialog({ change, onApplied }: { change: PolicyChange; onAp
           <Button onClick={change.drop}>{t("cancel")}</Button>
           <Button
             variant="primary"
-            disabled={expired || preview.lines.length === 0}
+            disabled={expired || lines.length === 0}
             pending={change.applying ? t("applying") : null}
             onClick={() =>
               void change.apply().then((ok) => {
@@ -351,7 +355,7 @@ export function ReviewDialog({ change, onApplied }: { change: PolicyChange; onAp
       }
     >
       <div className="stack stack--tight">
-        <Diff preview={preview} />
+        <Diff preview={{ ...preview, lines }} />
         <p className="cv-muted cv-num">{expired ? t("expired") : t("until", { time: formatTime(preview.expiresAt, lang) })}</p>
         {change.failure ? <Problem error={change.failure} /> : null}
       </div>
