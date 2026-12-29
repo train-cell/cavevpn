@@ -31,6 +31,10 @@ sudo cavectl setup --dry-run
 
 It lists what opens, what stays reachable and what closes. Services you want to keep reachable go in with `--keep`, for example `--keep tcp/443`. If the machine has other jobs, use `--shared`, and the rest of its firewall stays as it is.
 
+The gateway asks Quad9 for names, over an encrypted connection. Quad9 sees the names and the address they come from, which is your home or the exit. If you prefer another provider, add `--resolver mullvad-dns` or `--resolver cloudflare-1111`, or change it later in the panel, in **Filters**, under **Name service**.
+
+What you add here has to be in the command of step 3 too.
+
 ## 3. Set it up
 
 ```bash

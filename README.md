@@ -72,7 +72,7 @@ To install the real one, read the quick start in [English](docs/en/quickstart.md
 | Account and subscription | Usually | None. A rented server or a provider may cost money. |
 | Countries | Many, ready to use | Only where you have an exit |
 | Who shares your address | Many customers | Often nobody, so it hides you less in a crowd |
-| Who sees where you go | The service | Whoever runs your exit |
+| Who sees where you go | The service | Whoever runs your exit. Your DNS provider sees the names you look up |
 | What the app does | Often closed source | All of it is in this repository, with its tests |
 | Checked by outsiders | Some services are | Not yet |
 | Phones | Yes | Only inside your home, as devices of a home gateway, with the WireGuard app |
