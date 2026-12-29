@@ -344,9 +344,9 @@ func (e *Engine) peek() {
 	defer done()
 	e.mend(ctx, l)
 	plan := *c.guard
-	if c.refused || plan.Tunnel == nil && l.mode() != ModeFilters {
-		// Not even our own questions get out. What can be told without them is
-		// whether an attempt would get as far as its own guard.
+	if l.mode() != ModeFilters && (c.refused || !c.made || plan.Tunnel == nil) {
+		// There is no tunnel, or not even our own questions get out. What can be
+		// told without them is whether an attempt would get as far as that.
 		_ = e.proveBlock(ctx, l, plan)
 		e.mend(ctx, l)
 		e.planChecks()
