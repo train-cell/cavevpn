@@ -1,0 +1,257 @@
+"""Machines and networks of the gateway lab.
+
+Everything runs in disposable containers whose networks have no way to the
+real Internet. The product is installed from its own package with its own
+commands. The lab only plays the other parts: the home, its Internet provider
+and the Internet.
+
+    client ── lan ── gateway ── wan ── isp ── core ── internet
+                        │                      └───── exit server
+                        └── mgmt ── admin (separate way to manage the gateway)
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import shlex
+import subprocess
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+IMAGE = "cvgw-lab:dev"
+PREFIX = "cvgw-"
+NETS = {"lan": 10, "wan": 20, "core": 30, "mgmt": 40}
+
+HOME4, HOME6 = "203.0.113.77", "2001:db8:77::2"  # what websites see of the house
+EXIT4, EXIT6 = "203.0.113.9", "2001:db8:9::9"
+WEB4, WEB6, DNS4, DNS6 = "198.51.100.10", "2001:db8:100::10", "198.51.100.53", "2001:db8:100::53"
+
+# Boot scripts stand for the network settings of each machine. They run at
+# every start, so a restarted machine gets its addresses back.
+BOOT = {
+    "isp": f"""
+ip addr add 192.0.2.1/30 dev wan0; ip -6 addr add 2001:db8:77::1/64 dev wan0 nodad
+ip addr add 203.0.113.1/24 dev core0; ip addr add 198.51.100.1/24 dev core0
+ip -6 addr add 2001:db8:9::1/64 dev core0 nodad; ip -6 addr add 2001:db8:100::1/64 dev core0 nodad
+ip addr add {HOME4}/32 dev core0
+sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
+nft -f - <<X
+table ip isp {{ chain post {{ type nat hook postrouting priority 100; ip saddr {{ 192.0.2.2, 10.83.20.0/24 }} oifname core0 snat to {HOME4}; }}; }}
+X
+""",
+    "gw": """
+ip addr add 192.0.2.2/30 dev wan0; ip -6 addr add 2001:db8:77::2/64 dev wan0 nodad
+ip route replace default via 192.0.2.1 dev wan0; ip -6 route replace default via 2001:db8:77::1 dev wan0
+""",
+    "internet": f"""
+ip addr add {WEB4}/24 dev core0; ip addr add {DNS4}/24 dev core0
+ip -6 addr add {WEB6}/64 dev core0 nodad; ip -6 addr add {DNS6}/64 dev core0 nodad
+ip route replace default via 198.51.100.1; ip -6 route replace default via 2001:db8:100::1
+""",
+    "exit": f"""
+ip addr add {EXIT4}/24 dev core0; ip -6 addr add {EXIT6}/64 dev core0 nodad
+ip route replace default via 203.0.113.1 src {EXIT4}; ip -6 route replace default via 2001:db8:9::1 src {EXIT6}
+""",
+    "admin": """
+ip addr add 203.0.113.50/24 dev core0; ip route replace 198.51.100.0/24 via 203.0.113.1; ip -6 addr add 2001:db8:9::50/64 dev core0 nodad
+""",
+}
+MACHINES = {
+    "isp": {"wan": 1, "core": 1}, "internet": {"core": 10}, "exit": {"core": 9}, "gw": {"lan": 2, "wan": 2, "mgmt": 2},
+    "c1": {"lan": 11}, "c2": {"lan": 12}, "tv": {"lan": 13}, "neighbour": {"lan": 50}, "admin": {"mgmt": 50, "core": 50},
+}
+
+
+class Failed(Exception):
+    pass
+
+
+def docker(*args: str, check: bool = True, input: bytes | None = None, timeout: int = 180) -> subprocess.CompletedProcess:
+    r = subprocess.run(["docker", *args], capture_output=True, input=input, timeout=timeout)
+    if check and r.returncode:
+        raise Failed(f"docker {' '.join(args)[:300]}: {(r.stderr or r.stdout).decode(errors='replace')[-1500:]}")
+    return r
+
+
+class Machine:
+    def __init__(self, name: str) -> None:
+        self.name, self.id = name, PREFIX + name
+
+    def run(self, cmd: str, check: bool = True, timeout: int = 180, input: str | None = None) -> str:
+        args = ["exec", *(["-i"] if input is not None else []), self.id, "sh", "-c", cmd]
+        r = docker(*args, check=False, timeout=timeout, input=input.encode() if input is not None else None)
+        out = (r.stdout + r.stderr).decode(errors="replace")
+        if check and r.returncode:
+            raise Failed(f"{self.name}: {cmd[:200]} -> {r.returncode}\n{out[-1500:]}")
+        return out
+
+    def ok(self, cmd: str, timeout: int = 60) -> bool:
+        return docker("exec", self.id, "sh", "-c", cmd, check=False, timeout=timeout).returncode == 0
+
+    def write(self, path: str, text: str | bytes, mode: str = "644") -> None:
+        raw = text.encode() if isinstance(text, str) else text
+        docker("exec", "-i", self.id, "sh", "-c", f"mkdir -p $(dirname {path}) && cat > {path} && chmod {mode} {path}", input=raw)
+
+    def spawn(self, cmd: str) -> subprocess.Popen:
+        return subprocess.Popen(["docker", "exec", "-i", self.id, "sh", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def wait_boot(self) -> None:
+        for _ in range(150):
+            if self.ok("systemctl is-active -q multi-user.target"):
+                return
+            time.sleep(0.2)
+        raise Failed(f"{self.name} does not start: {self.run('systemctl list-jobs; systemctl --failed', check=False)}")
+
+    def restart(self) -> None:
+        docker("restart", "-t", "20", self.id)
+        self.wait_boot()
+
+    def power_loss(self) -> None:
+        docker("kill", "-s", "KILL", self.id)
+
+    def power_on(self) -> None:
+        docker("start", self.id)
+        self.wait_boot()
+
+
+def start(name: str, places: dict[str, int], boot: str) -> Machine:
+    """One machine with systemd, an SSH server that is off, and its network."""
+    m = Machine(name)
+    first, *rest = places.items()
+
+    def where(net: str, host: int) -> list[str]:
+        n = NETS[net]
+        return ["--ip", f"10.83.{n}.{host}", "--ip6", f"fd83:{n}::{host:x}"]
+
+    docker("create", "--name", m.id, "--hostname", name, "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp",
+           "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.default.disable_ipv6=0", "--network", PREFIX + first[0], *where(*first), IMAGE)
+    for net, host in rest:
+        docker("network", "connect", *where(net, host), PREFIX + net, m.id)
+    names = "\n".join(f"""i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.{NETS[net]}\\./ {{print $2; exit}}'); [ "$i" = {net}0 ] || {{ ip link set $i down; ip link set $i name {net}0; ip link set {net}0 up; }}
+ip -6 addr replace fd83:{NETS[net]}::{host:x}/64 dev {net}0 nodad""" for net, host in places.items())
+    # The bridge of the container system is no router of this story.
+    script = f"#!/bin/sh\nsleep 0.2\n{names}\nip route del default 2>/dev/null; ip -6 route del default 2>/dev/null\n{boot}\nexit 0\n"
+    unit = "[Unit]\nDescription=network of the lab\nBefore=network-online.target sshd.service ssh.service\nWants=network-online.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/lab/net.sh\n[Install]\nWantedBy=multi-user.target network-online.target\n"
+    copy(m, {"/lab/net.sh": (script, 0o755), "/etc/systemd/system/lab-net.service": (unit, 0o644)})
+    docker("start", m.id)
+    for _ in range(100):
+        if m.ok("systemctl list-units >/dev/null 2>&1"):
+            break
+        time.sleep(0.2)
+    m.run("systemctl enable -q --now lab-net.service && systemctl is-active lab-net.service")
+    return m
+
+
+def copy(m: Machine, files: dict[str, tuple[str | bytes, int]]) -> None:
+    """Puts files into a machine that may be off."""
+    import io
+    import tarfile
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for path, (data, mode) in files.items():
+            b = data.encode() if isinstance(data, str) else data
+            i = tarfile.TarInfo(path.lstrip("/"))
+            i.size, i.mode = len(b), mode
+            tar.addfile(i, io.BytesIO(b))
+    docker("cp", "-", f"{m.id}:/", input=raw.getvalue())
+
+
+def ssh_server(m: Machine, key: str, port: int = 22) -> None:
+    m.run(f"""ssh-keygen -A >/dev/null; id owner 2>/dev/null >&2 || useradd -m -d /srv/owner -s /bin/bash owner
+echo 'owner ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/owner; chmod 440 /etc/sudoers.d/owner
+mkdir -p /srv/owner/.ssh /run/sshd; printf '%s\\n' {shlex.quote(key)} > /srv/owner/.ssh/authorized_keys; chown -R owner /srv/owner/.ssh; chmod 700 /srv/owner/.ssh; chmod 600 /srv/owner/.ssh/authorized_keys
+printf 'Port {port}\\nPasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/lab.conf
+systemctl enable -q ssh.service; systemctl restart ssh.service""")
+
+
+class Lab:
+    def __init__(self) -> None:
+        for n in MACHINES:
+            setattr(self, n, Machine(n))
+
+    def up(self) -> None:
+        self.down()
+        if not docker("image", "inspect", IMAGE, check=False).returncode == 0:
+            docker("build", "-t", IMAGE, str(HERE), timeout=900)
+        for net, n in NETS.items():
+            docker("network", "create", "--internal", "--ipv6", "--subnet", f"10.83.{n}.0/24", "--gateway", f"10.83.{n}.254", "--subnet", f"fd83:{n}::/64", "--gateway", f"fd83:{n}::fe", PREFIX + net)
+        for name, places in MACHINES.items():
+            start(name, places, BOOT.get(name, ""))
+        self.internet.write("/lab/internet.py", (HERE / "internet.py").read_text(), "755")
+        self.internet.run("systemd-run -q --unit=lab-internet python3 /lab/internet.py")
+        for _ in range(100):
+            if self.internet.ok("test -e /lab/ready"):
+                break
+            time.sleep(0.2)
+        else:
+            raise Failed(self.internet.run("journalctl -u lab-internet --no-pager | tail -20"))
+        self.admin.run("mkdir -p /root/.ssh && ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519")
+        key = self.admin.run("cat /root/.ssh/id_ed25519.pub").strip()
+        for m in (self.gw, self.exit):
+            ssh_server(m, key)
+        self.neighbour.run("systemd-run -q --unit=printer sh -c 'while :; do echo printer | nc -l -N -p 9100; done'; systemd-run -q --unit=other sh -c 'while :; do echo other | nc -l -N -p 8080; done'")
+
+    def down(self) -> None:
+        ids = docker("ps", "-aq", "--filter", f"name=^{PREFIX}").stdout.decode().split()
+        if ids:
+            docker("rm", "-f", *ids)
+        for net in NETS:
+            docker("network", "rm", PREFIX + net, check=False)
+
+
+class Capture:
+    """Packets at the provider's router: nothing leaves the house unseen."""
+
+    def __init__(self, m: Machine, link: str, expression: str) -> None:
+        self.m, self.file = m, f"/lab/cap-{time.monotonic_ns()}.pcap"
+        self.p = m.spawn(f"exec tcpdump -i {link} -nn -U -w {self.file} {shlex.quote(expression)} 2>&1")
+        assert self.p.stdout
+        line = b""
+        while b"listening on" not in line:
+            line = self.p.stdout.readline()
+            if not line:
+                raise Failed("tcpdump did not start")
+
+    def stop(self, show: int = 20) -> list[str]:
+        time.sleep(0.3)
+        self.m.run(f"pkill -INT -f {self.file}", check=False)
+        self.p.wait(timeout=20)
+        return [x for x in self.m.run(f"tcpdump -nn -r {self.file} 2>/dev/null | head -{show}", check=False).splitlines() if x]
+
+
+class Panel:
+    """The admin panel's requests, made on the gateway itself."""
+
+    def __init__(self, m: Machine) -> None:
+        self.m = m
+        m.write("/lab/bridge.py", (HERE / "bridge.py").read_text())
+        self.p = subprocess.Popen(["docker", "exec", "-i", m.id, "python3", "-u", "/lab/bridge.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def raw(self, method: str, path: str, body: object = None, **more: object) -> dict:
+        assert self.p.stdin and self.p.stdout
+        self.p.stdin.write(json.dumps({"method": method, "path": path, "body": body, **more}).encode() + b"\n")
+        self.p.stdin.flush()
+        line = self.p.stdout.readline()
+        if not line:
+            raise Failed("the browser on the gateway ended")
+        return json.loads(line)
+
+    def ask(self, method: str, path: str, body: object = None, want: int | None = None, **more: object) -> dict:
+        r = self.raw(method, path, body, **more)
+        if want is None and not 200 <= r["status"] < 300 or want is not None and r["status"] != want:
+            raise Failed(f"{method} {path}: {r['status']} {json.dumps(r['body'])[:600]}")
+        return r["body"]
+
+    def preview(self, request: dict) -> dict:
+        rev = self.ask("GET", "/v1/policy")["revision"]
+        return self.ask("POST", "/v1/changes/preview", request, head={"If-Match": str(rev)})
+
+    def change(self, request: dict) -> dict:
+        p = self.preview(request)
+        s = self.ask("POST", f"/v1/changes/{p['changeId']}/apply")
+        if s["stage"] == "waiting":
+            s = self.ask("POST", f"/v1/changes/{p['changeId']}/confirm")
+        if s["stage"] != "confirmed":
+            raise Failed(json.dumps(s))
+        return s
