@@ -85,6 +85,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Local filters: when a fast line suddenly gets slow, names keep working. They could stop for 10 seconds and more. A DNS provider that is only slow is no longer accused of false signatures.
 - With local filters the measurements showed a latency of a few milliseconds on any line. That was the time this computer needed. Now there is no number where none was measured.
 - When the background service breaks, its log names the place and no longer the values it worked with. The first bytes of a key could be among them.
 - When an exit never answers, the app says so. It used to say that the connection was lost and comes back by itself, although there had never been one.
