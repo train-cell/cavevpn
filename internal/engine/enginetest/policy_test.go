@@ -102,7 +102,7 @@ func TestRulesThatAreRefused(t *testing.T) {
 
 // The same rules lead to the same guard, whatever order they were made in.
 func TestSameRulesSameGuard(t *testing.T) {
-	rules := []set{rule("192.168.1.0/24", "ssh", nil), rule("192.168.1.0/28", "ssh", nil), rule("192.168.1.0/24", "printer", nil), rule("192.168.1.20", "ssh", nil), rule("10.0.0.0/8", "ssh", nil)}
+	rules := []set{rule("192.168.1.0/24", "ssh", nil), rule("192.168.1.0/28", "ssh", nil), rule("192.168.1.0/24", "printer", nil), rule("192.168.1.20", "ssh", nil), rule("172.16.0.0/12", "ssh", nil)}
 	guard := func(w *world) string {
 		w.os.mu.Lock()
 		defer w.os.mu.Unlock()
@@ -637,6 +637,39 @@ func atHome(change set) set {
 		out[k] = v
 	}
 	return out
+}
+
+// The exit uses addresses from a private range, as most of them do. The local
+// network is reachable all the same, apart from that range: there the name server
+// of the exit has to answer and not a device in the house.
+func TestLocalNetworkBesideTheTunnel(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(atHome(set{"failureMode": mode}))
+			look := func(when string, open bool) {
+				t.Helper()
+				time.Sleep(10 * time.Second)
+				if a.within(time.Minute, "EXIT_ACTIVE"); slices.Contains(w.lan(), "192.168.0.0/16") != open || slices.Contains(w.lan(), "10.0.0.0/8") {
+					t.Errorf("%s, %s: the guard lets out %v", mode, when, w.lan())
+				}
+			}
+			a.wantOp(a.connect("p1"), "ok", "")
+			look("connected at home", true)
+			w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+			look("away", false)
+			w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+			look("home again", true)
+			w.restart()
+			a = w.app(ann)
+			look("the service started again", true)
+			// Whoever has a home in that range names the device.
+			pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("10.0.1.5", "any-lan", nil)})
+			a.wantOp(a.op(a.apply(pv)), "ok", "")
+			if look("with a rule", true); !slices.Contains(w.lan(), "10.0.1.5/32") {
+				t.Errorf("%s: the device is not among %v", mode, w.lan())
+			}
+		})
+	}
 }
 
 // What was open at home is closed on another network, also when nothing can be

@@ -18,6 +18,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/policy"
 )
 
 // guard is the pretend firewall.
@@ -293,6 +294,9 @@ func (o *fakeOS) Prepare(ctx context.Context, p platform.Plan, _ platform.Record
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.plans["Prepare"] = p
+	if err := policy.CheckPlan(p, time.Now()); err != nil { // like every real adapter
+		return err
+	}
 	if p.Strict && o.cannotPromise() {
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"cavevpn-guard.service"}}}
 	}
@@ -308,6 +312,9 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 		step = "Hold"
 	}
 	if err := o.step(ctx, step); err != nil {
+		return err
+	}
+	if err := policy.CheckPlan(p, time.Now()); err != nil {
 		return err
 	}
 	o.mu.Lock()

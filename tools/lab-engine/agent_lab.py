@@ -789,16 +789,28 @@ def rule_stays_home(line):
         line.reset(1)
         traffic()
         line.no_leak()
+        # A profile can open the whole network at home. The exit has an address in 10.0.0.0/8 itself.
+        here = next(n["networkId"] for n in ask("networks.list")["items"] if n["current"])
+        add_profile("neighbours", lanAccess=True, autoConnect={"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [here], "onlyOnAcPower": False})
+        connect("neighbours")
+        until("the whole network at home", reaches_nas, 15)
+        check("192.168.0.0/16" in guard_rules() and "10.0.0.0/8" not in guard_rules(), f"the guard is {guard_rules()[-600:]}")
+        line.reset(1)
+        traffic()
+        line.no_leak()
+        disconnect()
     finally:
         for r in own_rules():
             forget_nas(r["ruleId"])
+        with contextlib.suppress(Refused):
+            ask("profiles.remove", {"profileId": "neighbours"})
         sh(ISP, f"kill $(cat /tmp/nas); killall nc; . /etc/lab/links; ip route del {AT_HOME}/32; for l in $LAN $LAN2; do ip addr del {NAS}/32 dev $l; done", ok=False)
         listen.wait(10)
         sh(EXITS[1], f"ip route del unreachable {NAS}", ok=False)
         sh(PC, "cd /etc/systemd/network; rm -rf 11-eth1.network *.network.d; networkctl reload; ip link set eth1 down; networkctl up eth0", ok=False)
         until("the usual network", lambda: "dev eth0" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
     disconnect()
-    return f"a rule from home opens nothing on another network, works again {took:.1f} s after coming home, and closes when it is taken back"
+    return f"a rule from home opens nothing on another network, works again {took:.1f} s after coming home, and closes when it is taken back; a profile opens the whole network at home beside the tunnel"
 
 
 def wifi_without_a_name(line):

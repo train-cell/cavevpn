@@ -560,7 +560,7 @@ func (e *Engine) mayRenew() bool {
 // computer is on now. After sleep and on another network the system may have
 // changed underneath, so again sets the guard even when it should be the same.
 func (e *Engine) renewGuard(ctx context.Context, l *link, again bool) *failure {
-	lan := e.lan(l.target)
+	lan := e.lan(l.target, l.plan)
 	if !again && slices.EqualFunc(lan, l.plan.LAN, sameAllow) {
 		return nil
 	}
@@ -787,7 +787,7 @@ func (e *Engine) lanChanged() *failure {
 		if c.guard == nil || c.last == nil {
 			return nil
 		}
-		lan := e.lan(c.last.target)
+		lan := e.lan(c.last.target, *c.guard)
 		if slices.EqualFunc(lan, c.guard.LAN, sameAllow) {
 			return nil
 		}

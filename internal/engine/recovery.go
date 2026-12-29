@@ -229,7 +229,7 @@ func (e *Engine) close(t target, was *link) {
 		// it lets everybody into the tunnel and nowhere else, and there is none.
 	}
 	n := *l
-	n.target, n.plan.Strict, n.plan.LAN = t, false, e.lan(t)
+	n.target, n.plan.Strict, n.plan.LAN = t, false, e.lan(t, n.plan)
 	c.last = &n
 	plan := n.plan
 	plan.Hold = n.canHold
@@ -247,7 +247,7 @@ func (e *Engine) close(t target, was *link) {
 // everything for now, and the attempt says what is missing.
 func (e *Engine) closeAll(t target) *failure {
 	set := func(strict bool) *failure {
-		e.co.last = &link{target: t, plan: platform.Plan{Strict: strict, Hold: !strict, LAN: e.lan(t)}}
+		e.co.last = &link{target: t, plan: platform.Plan{Strict: strict, Hold: !strict, LAN: e.lan(t, platform.Plan{})}}
 		return e.fasten(e.co.last.plan)
 	}
 	f := set(t.strict())

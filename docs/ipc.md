@@ -128,6 +128,7 @@ A change that touches the running connection counts for 60 seconds. `policy.conf
 - `policy.pending` goes only to the account that made the change. `pendingConfirmation` in the snapshot and `policy.settled` also reach the administrator. For everybody else `pendingConfirmation` is `null`.
 - A second change has to wait and is refused with `CONFLICT`. The reason is `WAITS_FOR_CONFIRMATION` for whoever can answer the first one, and `OTHER_CHANGE_WAITS` for everybody else. `safeParams.expiresAt` says until when. Nothing tells what the change is.
 - A change that only takes access to the local network back never waits.
+- `lanAccess` leaves out the private range that contains an address or a DNS server of the tunnel, because no system takes both. The adapters do not say which part of the range the network at home uses, so all of it stays closed. A rule for one device in it works. A rule for a whole range that contains such an address does not, and connecting ends with `CONFLICT` as long as it is there.
 
 ## When names or the tunnel stay silent
 

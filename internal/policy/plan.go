@@ -102,7 +102,7 @@ func CheckPlan(p platform.Plan, now time.Time) *agentapi.Error {
 		if l.Port == 53 || l.Port == 853 {
 			return refuse("INVALID_REQUEST", "lan.port")
 		}
-		if p.Tunnel != nil && lanHitsTunnel(l.Prefix, p) {
+		if HitsTunnel(l.Prefix, p) {
 			return refuse("CONFLICT", "lan.prefix")
 		}
 	}
@@ -179,7 +179,12 @@ func checkDNS(p platform.Plan) *agentapi.Error {
 	return nil
 }
 
-func lanHitsTunnel(lan netip.Prefix, p platform.Plan) bool {
+// HitsTunnel reports whether a local network contains an address or a name server
+// of the tunnel. What is meant for those has to go through it.
+func HitsTunnel(lan netip.Prefix, p platform.Plan) bool {
+	if p.Tunnel == nil {
+		return false
+	}
 	for _, a := range p.Tunnel.Addresses {
 		if lan.Contains(a.Addr()) {
 			return true
