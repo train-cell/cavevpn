@@ -49,9 +49,9 @@ func (e *Engine) recover() {
 	states, err := e.inspect(ictx)
 	cancel()
 	done()
-	foreign, gone, theirs, tunnel := false, true, false, false
+	foreign, gone, theirs, linked := false, true, false, false
 	for _, s := range states {
-		tunnel = tunnel || s.Resource.Kind == "interface" && s.State != "missing"
+		linked = linked || s.Resource.Kind == "interface" && s.State != "missing"
 		guard := s.Resource.Kind == "firewall"
 		foreign = foreign || s.State == "changed-by-other"
 		theirs = theirs || guard && s.State == "changed-by-other"
@@ -61,7 +61,7 @@ func (e *Engine) recover() {
 	if !want.Strict {
 		// A manual connection that may still run is not interrupted. After a pause
 		// there is none, and nothing gets out until it is back.
-		gone = err == nil && (gone || !tunnel)
+		gone = err == nil && (gone || !linked)
 	}
 	t, lost := e.targetOf(want)
 	known := lost == ""
