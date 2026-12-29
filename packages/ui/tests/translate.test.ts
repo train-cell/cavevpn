@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { STATE_LABELS, hasReason, reasonText } from "../src/i18n/state";
+import { EXPLAINED } from "../src/i18n/explain.gen";
+import { OWN_REASONS } from "../src/i18n/reasons";
+import { STATE_LABELS, errorText, hasReason, reasonText } from "../src/i18n/state";
 import { fill, translator } from "../src/i18n/translate";
 
 describe("texts", () => {
@@ -24,5 +26,21 @@ describe("texts", () => {
     for (const code of schema.properties.reasonCode.enum as string[]) expect(hasReason(code), code).toBe(true);
     expect(reasonText("SOMETHING_NEW", "en").next).toContain("SOMETHING_NEW");
     expect(reasonText("SOMETHING_NEW", "el").title).not.toContain("SOMETHING_NEW");
+  });
+  it("say what the service says, word for word", async () => {
+    const [fs, { TARGET, readTable, reasonsSource, titleAndNext }] = [await import("node:fs"), await import("../scripts/reasons")];
+    expect(fs.readFileSync(TARGET, "utf8")).toBe(reasonsSource(readTable()));
+    expect(titleAndNext("It broke. The old one stays.", "Try later.")).toEqual(["It broke", "The old one stays. Try later."]);
+    expect(() => reasonsSource('\t{"NEW_CODE", Details, somethingElse},\n')).toThrow("read 0 of 1 rows");
+  });
+  it("have a version of our own only for the fixed titles", () => {
+    expect(Object.keys(OWN_REASONS)).toEqual(["PERMISSION_DENIED", "POLICY_MANAGED", "AGENT_UNREACHABLE", "PROFILE_UNSUPPORTED", "STALE_REVISION", "NO_SAFE_EXIT", "DNS_UNAVAILABLE", "EXIT_MISMATCH", "VERIFIER_UNREACHABLE", "UPDATE_REJECTED", "RESTORE_CONFLICT", "STORAGE_FULL"]);
+    for (const code of Object.keys(OWN_REASONS)) expect(Object.hasOwn(EXPLAINED, code), code).toBe(true);
+  });
+  it("name the exact reason of an error, and never explain an unknown one with the words of its class", () => {
+    expect(errorText({ reasonCode: "INTERNAL", safeParams: { reason: "SECRET_NOT_SAVED" } }, "en").title).toBe("The key was not saved");
+    expect(errorText({ reasonCode: "EXIT_MISMATCH", safeParams: { reason: "NOT_KNOWN_YET" } }, "en").next).toContain("NOT_KNOWN_YET");
+    expect(errorText({ reasonCode: "INVALID_REQUEST", safeParams: { reason: "some text of a system", field: "label" } }, "en")).toEqual(reasonText("INVALID_REQUEST", "en"));
+    expect(errorText({ reasonCode: "BUSY" }, "el")).toEqual(reasonText("BUSY", "el"));
   });
 });

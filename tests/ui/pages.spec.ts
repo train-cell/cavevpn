@@ -1,6 +1,6 @@
-import { expect, test } from "../../apps/desktop/e2e/harness";
+import { expect, test, type Cave } from "../../apps/desktop/e2e/harness";
 
-const button = (cave: import("../../apps/desktop/e2e/harness").Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
+const button = (cave: Cave, name: string | RegExp) => cave.page.getByRole("button", { name, exact: typeof name === "string" });
 
 test.describe("filters", () => {
   test("a category without a list cannot be switched on, and the list comes only after consent", async ({ cave }) => {
@@ -118,28 +118,142 @@ test.describe("the gateway administrator", () => {
     expect(left).not.toContain('value="demo"');
   });
 
-  test("approves a device only after its fingerprint was compared", async ({ cave }) => {
-    await cave.open({ lang: "en", gateway: "active" }, "devices");
-    await cave.page.getByLabel("Administrator password").fill("demo");
-    await button(cave, "Administrator sign-in").click();
-    await cave.page.getByRole("button", { name: /Approve/ }).first().click();
+  const signIn = async (cave: Cave, language: "el" | "en" = "en"): Promise<void> => {
+    await cave.open({ lang: language, gateway: "active" }, "devices");
+    await cave.page.getByLabel(language === "en" ? "Administrator password" : "Κωδικός διαχειριστή").fill("demo");
+    await cave.page.keyboard.press("Enter");
+    await expect(cave.page.getByRole("rowheader", { name: /Κινητό/ })).toBeVisible();
+  };
+  type Sent = { method: string; path: string; body?: Record<string, unknown>; idempotencyKey?: string };
+  const asked = async (cave: Cave, part: string): Promise<Sent[]> => (await cave.sent()).filter((s) => s.command === "gatewayAdmin.request").map((s) => s.payload as Sent).filter((r) => r.path.includes(part));
+  const refuseNext = (cave: Cave, reasonCode: "CONFLICT" | "BUSY", detail: string): Promise<void> =>
+    cave.page.evaluate(([code, word]) => void (window.caveDemo!.agent.gateway.refuseNext = { status: 409, reasonCode: code, detail: word }), [reasonCode, detail] as const);
+  const row = (cave: Cave, name: string) => cave.page.getByRole("row").filter({ has: cave.page.getByRole("rowheader", { name: new RegExp(name) }) });
+
+  test("approves an invited device with the two things that its own screen shows", async ({ cave }) => {
+    await signIn(cave);
+    await expect(row(cave, "Κινητό")).toContainText("Open invitation");
+    await row(cave, "Κινητό").getByRole("button", { name: /Approve/ }).click();
     const dialog = cave.page.getByRole("dialog");
-    await expect(dialog).toContainText(/11C0\s*90AA\s*5B1E\s*7F02\s*88D3\s*C4A9/);
     const approve = dialog.getByRole("button", { name: "Approve" });
     await expect(approve).toBeDisabled();
-    await dialog.getByRole("checkbox", { name: "It is the same" }).check({ force: true });
+    await dialog.getByRole("checkbox").check({ force: true });
+    await approve.click();
+    // Nothing leaves this window before both are complete.
+    await expect(dialog).toContainText("A public key has 44 characters");
+    await expect(dialog).toContainText("Write all 24 characters");
+    expect(await asked(cave, "enrollments")).toEqual([]);
+    const key = `${"A".repeat(43)}=`;
+    await dialog.getByLabel("Public key of the device").fill(key);
+    await dialog.getByLabel("Fingerprint that the device shows").fill("0000-0000-0000-0000-0000-0000");
+    await approve.click();
+    await expect(dialog.getByRole("alert")).toContainText("The fingerprint does not belong to this key");
+    await dialog.getByLabel("Fingerprint that the device shows").fill("1a2b-3c4d-5e6f-7081-92a3-b4c5");
     await approve.click();
     await expect(dialog).toBeHidden();
-    const requests = (await cave.sent()).filter((s) => s.command === "gatewayAdmin.request").map((s) => s.payload as { method: string; path: string });
-    expect(requests.some((r) => r.method === "POST" && r.path.includes("d2"))).toBe(true);
+    expect((await asked(cave, "enrollments")).at(-1)).toMatchObject({ method: "POST", path: "/v1/enrollments/dev-phone/confirm", body: { publicKey: key, fingerprint: "1A2B-3C4D-5E6F-7081-92A3-B4C5" } });
+    await expect(row(cave, "Κινητό")).toContainText("Approved. It still has to confirm.");
   });
 
-  test("a pending gateway cannot be managed and shows both fingerprints", async ({ cave }) => {
+  test("a device that was approved shows the time it has left and nothing to approve", async ({ cave }) => {
+    await signIn(cave);
+    const tv = row(cave, "Τηλεόραση");
+    await expect(tv).toContainText("Approved. It still has to confirm.");
+    await expect(tv).toContainText("3:00 left");
+    await expect(tv.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+    await cave.advance(185_000);
+    await expect(tv).toContainText("The time is over");
+  });
+
+  test("a refusal says which one it was, and not only that there was one", async ({ cave }) => {
+    await signIn(cave);
+    await row(cave, "Κινητό").getByRole("button", { name: /Withdraw/ }).click();
+    const dialog = cave.page.getByRole("dialog");
+    for (const [detail, sentence] of [["change-waiting", "Another change on the gateway waits"], ["same-connection", "over a new connection"], ["key-used", "Another device already has this key"]] as const) {
+      await refuseNext(cave, "CONFLICT", detail);
+      await dialog.getByRole("button", { name: "Withdraw" }).click();
+      await expect(dialog.getByRole("alert")).toContainText(sentence);
+    }
+    // The same wish keeps its key, whatever was in the way.
+    const keys = (await asked(cave, "enrollments")).map((r) => r.idempotencyKey);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  test("revoking after five minutes asks for the password in place and repeats the same wish", async ({ cave }) => {
+    await signIn(cave);
+    await cave.advance(5 * 60_000 + 1000);
+    await row(cave, "Φορητός").getByRole("button", { name: /Revoke/ }).click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toContainText("This is the computer you are using");
+    await dialog.getByRole("checkbox").check({ force: true });
+    await dialog.getByRole("button", { name: "Revoke" }).click();
+    const password = dialog.getByLabel("Administrator password");
+    await expect(password).toBeFocused();
+    await expect(dialog).toContainText("Nothing has changed yet");
+    await password.fill("wrong-one");
+    await password.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("The password was not accepted");
+    await expect(password).toHaveValue("");
+    await password.fill("demo");
+    await password.press("Enter");
+    await expect(dialog).toBeHidden();
+    // This computer ended its own access, so there is nothing left to administer from here.
+    await expect(cave.page.locator("main")).toContainText("Access was revoked");
+    await expect(cave.page.getByRole("region", { name: "Gateway administration" })).toHaveCount(0);
+    expect(await cave.commands()).toContain("gatewayAdmin.close");
+    const sent = await asked(cave, "revoke");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.idempotencyKey).toBeTruthy();
+    expect(sent[1]!.idempotencyKey).toBe(sent[0]!.idempotencyKey);
+    expect(await cave.page.evaluate(() => document.documentElement.outerHTML)).not.toContain('value="demo"');
+  });
+
+  test("signing in over SSH is explained, and on Windows only the way by hand is offered", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "active" }, "devices");
+    await expect(cave.page.getByLabel("Access over SSH (optional)")).toBeVisible();
+    await cave.page.getByText("With your own SSH connection").click();
+    await expect(cave.page.getByText("ssh -L 7443:localhost:7443 <user>@<gateway>")).toBeVisible();
+    await expect(cave.page.getByText("The SSH field stays empty.")).toBeVisible();
+    await cave.open({ lang: "en", gateway: "active", platform: "windows-x64" }, "devices");
+    await expect(cave.page.getByText("With your own SSH connection")).toBeVisible();
+    await expect(cave.page.getByLabel("Access over SSH (optional)")).toHaveCount(0);
+  });
+});
+
+test.describe("joining a gateway", () => {
+  test("the name is the one for the gateway, and it starts with what the gateway calls itself", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "devices");
+    await button(cave, "Add gateway").click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.getByLabel("Or paste the text").fill("cavevpn-invite:example");
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByLabel("What to call the gateway here")).toHaveValue("Σπίτι");
+    await expect(dialog.getByRole("button", { name: "Register" })).toBeDisabled();
+    await dialog.getByRole("checkbox").check({ force: true });
+    await dialog.getByLabel("What to call the gateway here").fill("Home");
+    await dialog.getByRole("button", { name: "Register" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await cave.sent()).find((s) => s.command === "gateway.enroll")!.payload).toEqual({ invite: "cavevpn-invite:example", label: "Home" });
+    await expect(cave.page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  });
+
+  test("a gateway that waits shows both steps, and its silence is a step and not an error", async ({ cave }) => {
     await cave.open({ lang: "en", gateway: "pending" }, "devices");
-    await expect(cave.page.locator("main")).toContainText("Waiting for approval on the gateway");
+    const main = cave.page.locator("main");
+    await expect(main).toContainText("Registration is not complete");
+    await expect(cave.page.getByText("DEMO0000000000000000000000000000000000000000=")).toBeVisible();
     await expect(cave.page.getByRole("group", { name: "Gateway fingerprint" })).toBeVisible();
     await expect(cave.page.getByRole("group", { name: "Fingerprint of this computer" })).toBeVisible();
     await expect(cave.page.getByLabel("Administrator password")).toHaveCount(0);
+    await button(cave, "The fingerprints match").click();
+    await expect(main.getByRole("status").filter({ hasText: "The gateway has not approved this computer yet" })).toBeVisible();
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    // It waits. Nothing on the page says that the computer has joined.
+    await expect(main).toContainText("Registration is not complete");
+    await button(cave, "Try again").click();
+    await expect(main).toContainText("Linked gateway");
+    await expect(cave.page.getByLabel("Administrator password")).toBeVisible();
   });
 });
 

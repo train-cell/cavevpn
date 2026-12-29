@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { LifeBuoy, Lock, Plus, Trash2 } from "lucide-react";
-import type { RequestOf } from "@cavevpn/contracts";
+import type { ApiError, RequestOf } from "@cavevpn/contracts";
 import { Badge, Button, Modal, Segmented, SelectField, Table, TextField, reasonText } from "@cavevpn/ui";
 import { go, useAgent, useApp, useLang, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
@@ -95,7 +95,7 @@ export default function Firewall(): ReactElement {
                 </Button>
               }
             >
-              {change.failure && !change.preview && !adding ? <Problem code={change.failure.reasonCode} /> : null}
+              {change.failure && !change.preview && !adding ? <Problem error={change.failure} /> : null}
               <Rules rules={service.rules.filter((rule) => !rule.builtin)} onRemove={ready ? (ruleId) => void change.check({ kind: "firewall-rule", removeRuleId: ruleId }) : null} />
             </Group>
             <Group title={t("basic")} text={t("basicText")}>
@@ -104,7 +104,7 @@ export default function Firewall(): ReactElement {
           </>
         )}
       </Loaded>
-      {adding && !change.preview ? <NewRule busy={change.checking} code={change.failure?.reasonCode ?? null} onCheck={(rule) => void change.check({ kind: "firewall-rule", rule })} onClose={() => (setAdding(false), change.drop())} /> : null}
+      {adding && !change.preview ? <NewRule busy={change.checking} failure={change.failure} onCheck={(rule) => void change.check({ kind: "firewall-rule", rule })} onClose={() => (setAdding(false), change.drop())} /> : null}
       <ReviewDialog
         change={change}
         onApplied={() => {
@@ -186,7 +186,7 @@ function Rules({ rules, onRemove, fixed }: { rules: readonly Rule[]; onRemove: (
         { key: "duration", title: t("duration"), cell: (r) => (r.expiresAt === null ? t("always") : Date.parse(r.expiresAt) > now ? t("until", { when: formatMoment(r.expiresAt, now, lang) }) : t("expired")) },
         { key: "reason", title: t("reason"), cell: (r) => (Object.hasOwn(REASONS, r.reason) ? REASONS[r.reason as keyof typeof REASONS][lang === "el" ? 0 : 1] : r.reason) },
         fixed
-          ? { key: "lock", title: t("change"), cell: () => <Lock size={16} role="img" aria-label={reasonText("POLICY_MANAGED", lang).next} /> }
+          ? { key: "lock", title: t("change"), cell: () => <Lock size={16} role="img" aria-label={reasonText("POLICY_MANAGED", lang).title} /> }
           : {
               key: "remove",
               title: t("change"),
@@ -215,7 +215,7 @@ const DRAFT = "draft.rule";
 const isDraft = (v: unknown): v is RuleDraft => isRecord(v) && typeof v["destination"] === "string" && typeof v["reason"] === "string" && typeof v["service"] === "string";
 const SERVICES = ["any-lan", "printer", "cast", "ssh", "custom-port"] as const;
 
-function NewRule({ busy, code, onCheck, onClose }: { busy: boolean; code: string | null; onCheck: (rule: RuleDraft) => void; onClose: () => void }): ReactElement {
+function NewRule({ busy, failure, onCheck, onClose }: { busy: boolean; failure: ApiError | null; onCheck: (rule: RuleDraft) => void; onClose: () => void }): ReactElement {
   const t = useText(T);
   const [draft, setDraft] = useState<RuleDraft>(() => kept(DRAFT, isDraft) ?? { source: "this-device", destination: "", service: "printer", action: "allow", minutes: 60, reason: "", port: null, protocol: "tcp" });
   const [tried, setTried] = useState(false);
@@ -286,7 +286,7 @@ function NewRule({ busy, code, onCheck, onClose }: { busy: boolean; code: string
           ))}
         </SelectField>
         <TextField label={t("reason")} hint={t("reasonHint")} maxLength={120} value={draft.reason} error={tried ? errors.reason : null} onChange={(e) => set({ reason: e.target.value })} />
-        {code ? <Problem code={code} /> : null}
+        {failure ? <Problem error={failure} /> : null}
       </form>
     </Modal>
   );

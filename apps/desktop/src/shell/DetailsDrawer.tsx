@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Eye, EyeOff, RefreshCw } from "lucide-react";
 import type { Snapshot } from "@cavevpn/contracts";
-import { Alert, Button, Drawer, reasonText } from "@cavevpn/ui";
+import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
 import { useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
+import { PROTECTS } from "../state/facts";
 import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from "../lib/format";
 import { texts } from "../lib/text";
 import { ACTIVE_STATES } from "../state/connection";
@@ -113,7 +114,7 @@ function Details(): ReactElement {
     const value = proof?.status ?? (name in snapshot.checks ? snapshot.checks[name as keyof Snapshot["checks"]] : "unknown");
     const old = value === "pass" && proof?.expiresAt ? Date.parse(proof.expiresAt) < now : false;
     const note = proof?.checkedAt ? `${formatClock(proof.checkedAt, lang)} · ${formatAge(proof.checkedAt, now, lang)}` : value === "unsupported" ? null : t("never");
-    return <Line key={name} label={t(name as keyof typeof T)} tone={old ? "warn" : TONE[value]} value={old ? t("expired") : proof?.reasonCode ? reasonText(proof.reasonCode, lang).title : t(value)} note={note} />;
+    return <Line key={name} label={t(name as keyof typeof T)} tone={old ? "warn" : value === "pass" && !PROTECTS.has(snapshot.state) ? "neutral" : TONE[value]} value={old ? t("expired") : proof?.reasonCode ? reasonText(proof.reasonCode, lang).title : t(value)} note={note} />;
   };
   return (
     <div className="stack">
@@ -127,7 +128,7 @@ function Details(): ReactElement {
         >
           {t("recheck")}
         </Button>
-        {failure ? <Alert tone="bad" live="alert" title={reasonText(failure.reasonCode, lang).title}>{reasonText(failure.reasonCode, lang).next}</Alert> : null}
+        {failure ? <Alert tone="bad" live="alert" title={errorText(failure, lang).title}>{errorText(failure, lang).next}</Alert> : null}
       </section>
       <PublicIp snapshot={snapshot} />
       {ACTIVE_STATES.includes(snapshot.state) ? <Session /> : null}
@@ -188,7 +189,7 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
     <section className="stack stack--tight" aria-labelledby="ip-title">
       <h3 id="ip-title">{t("exitIp")}</h3>
       <ul className="proofs">
-        <Line label={t(`ip.${status}`)} tone={IP_TONE[status]} value={seen ? "" : t("hidden")} note={checkedAt ? formatClock(checkedAt, lang) : null} />
+        <Line label={t(`ip.${status}`)} tone={status === "verified" && !PROTECTS.has(snapshot.state) ? "neutral" : IP_TONE[status]} value={seen ? "" : t("hidden")} note={checkedAt ? formatClock(checkedAt, lang) : null} />
       </ul>
       {seen ? (
         <div className="ip" data-testid="ip" role="status">
@@ -209,7 +210,7 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
           </Button>
         </>
       ) : null}
-      {[failure, confirmFailure].map((error, i) => (error ? <Alert key={i} tone="bad" live="alert" title={reasonText(error.reasonCode, lang).title}>{reasonText(error.reasonCode, lang).next}</Alert> : null))}
+      {[failure, confirmFailure].map((error, i) => (error ? <Alert key={i} tone="bad" live="alert" title={errorText(error, lang).title}>{errorText(error, lang).next}</Alert> : null))}
     </section>
   );
 }

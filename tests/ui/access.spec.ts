@@ -25,6 +25,27 @@ for (const [theme, lang] of [["dark", "el"], ["light", "en"], ["high-contrast", 
   });
 }
 
+test("axe finds nothing in the administration of the gateway", async ({ cave }) => {
+  await cave.open({ lang: "el", theme: "dark", gateway: "active" }, "devices");
+  await cave.page.getByLabel("Κωδικός διαχειριστή").fill("demo");
+  await cave.page.keyboard.press("Enter");
+  await expect(cave.page.getByRole("rowheader", { name: /Κινητό/ })).toBeVisible();
+  await scan(cave, "lists");
+  await cave.page.getByRole("button", { name: /^Έγκριση/ }).click();
+  const dialog = cave.page.getByRole("dialog");
+  await dialog.getByRole("checkbox").check({ force: true });
+  await dialog.getByRole("button", { name: "Έγκριση" }).click();
+  await expect(dialog.getByLabel("Δημόσιο κλειδί της συσκευής")).toHaveAttribute("aria-invalid", "true");
+  await scan(cave, "approval with two mistakes");
+  await cave.page.keyboard.press("Escape");
+  await cave.advance(5 * 60_000 + 1000);
+  await cave.page.getByRole("button", { name: /^Ανάκληση: Φορητός/ }).click();
+  await dialog.getByRole("checkbox").check({ force: true });
+  await dialog.getByRole("button", { name: "Ανάκληση" }).click();
+  await expect(dialog.getByLabel("Κωδικός διαχειριστή")).toBeFocused();
+  await scan(cave, "password again");
+});
+
 test("axe finds nothing in the states, the drawer and the dialogs", async ({ cave }) => {
   test.setTimeout(120_000);
   for (const scene of ["BLOCKED", "ERROR", "DEGRADED", "PAUSED", "CONNECTING", "permission", "silent", "pending", "last-known"]) {

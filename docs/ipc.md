@@ -50,7 +50,7 @@ An error carries a `reasonCode`, optional `safeParams`, `retryable` and `nextAct
 
 - `safeParams.reason` narrows a code down, for example `CONFLICT` with the reason `EXIT_IN_USE`. Show the text of the reason when there is one.
 - An answer to a line that could not be read carries the `requestId` `-`, and the connection closes.
-- `TIMEOUT` with `retryable` means the agent did not get to the request in time. Nothing was accepted. Send it again with the same `idempotencyKey`.
+- `TIMEOUT` with `retryable` means there is no answer yet. The work may still go on. Send the same request again with the same `idempotencyKey`: it is not done twice, and the answer is there once it is finished.
 - `CONFLICT` with the reason `OUTCOME_UNKNOWN` means the agent stopped while it worked on that key, so it cannot say what happened. Read the state, and use a new key if the change is still wanted. The agent never repeats such a request by itself.
 
 ## When nobody answers
@@ -128,6 +128,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 |---|---|---|
 | `PERMISSION_PENDING` | Το σύστημα περιμένει την απάντησή σου. Απάντησε στο παράθυρο του συστήματος. | The system is waiting for your answer. Answer the window of the system. |
 | `TUNNEL_LOST` | Χάθηκε η σύνδεση με την έξοδο. Η επανασύνδεση γίνεται μόνη της. Αν δεν πετύχει, διάλεξε άλλη έξοδο. | The connection to the exit was lost. It reconnects by itself. If that fails, choose another exit. |
+| `TUNNEL_SILENT` | Η σήραγγα στέλνει, αλλά δεν έρχεται απάντηση. Γίνεται έλεγχος. | The tunnel sends, but no answer comes back. It is being checked. |
 | `ROUTE_LOST` | Η κίνηση δεν περνά πια από τη σήραγγα. Αποσύνδεσε άλλα VPN και συνδέσου ξανά. | Traffic does not go through the tunnel any more. Disconnect other VPNs and connect again. |
 | `BLOCK_NOT_CONFIRMED` | Δεν επιβεβαιώθηκε ότι η υπόλοιπη κίνηση είναι κλειστή. Συνδέσου ξανά. Αν μείνει, τρέξε την ανάκτηση. | It is not confirmed that other traffic is stopped. Connect again. If it stays like this, run recovery. |
 | `EGRESS_FAILED` | Η έξοδος απαντά, αλλά δεν φτάνει στο Internet. Διάλεξε άλλη έξοδο ή έλεγξε τον διακομιστή. | The exit answers, but it does not reach the Internet. Choose another exit, or check the server. |
@@ -145,6 +146,8 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `SECRET_STORE_LOCKED` | Η αποθήκη κλειδιών του συστήματος είναι κλειδωμένη. Ξεκλείδωσέ τη και δοκίμασε ξανά. | The key store of the system is locked. Unlock it and try again. |
 | `SECRET_MISSING` | Το κλειδί αυτής της εξόδου δεν βρέθηκε. Πρόσθεσε ξανά το αρχείο της εξόδου. | The key of this exit was not found. Add the file of the exit again. |
 | `SECRET_NOT_SAVED` | Το κλειδί δεν αποθηκεύτηκε. Δεν άλλαξε τίποτα. Δοκίμασε ξανά. | The key was not saved. Nothing changed. Try again. |
+| `SECRET_DAMAGED` | Το αποθηκευμένο κλειδί είναι κατεστραμμένο. Πρόσθεσε ξανά το αρχείο της εξόδου. | The stored key is damaged. Add the file of the exit again. |
+| `CANCELLED` | Ακυρώθηκε. | It was cancelled. |
 | `STORAGE_READ_ONLY` | Οι ρυθμίσεις δεν μπορούν να αποθηκευτούν. Έλεγξε τον δίσκο. | Settings cannot be saved. Check the disk. |
 
 ### Checks
@@ -299,5 +302,106 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `DISABLED` | Είναι απενεργοποιημένη. | It is switched off. |
 | `REQUESTED_NAMES` | Ο πάροχος DNS βλέπει τα ονόματα που ζητάς. | The DNS provider sees the names you ask for. |
 | `ADDRESS_THE_REQUEST_COMES_FROM` | Ο πάροχος DNS βλέπει τη διεύθυνση από την οποία έρχεται η ερώτηση. Με VPN είναι η διεύθυνση της εξόδου. | The DNS provider sees the address the question comes from. With the VPN that is the address of the exit. |
+
+### Home gateway
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `GATEWAY_PATH_CHECK` | Η πύλη ίσως άλλαξε τον δρόμο αυτού του υπολογιστή. Γίνεται έλεγχος. | The gateway may have moved this computer to another path. It is being checked. |
+| `GATEWAY_OTHER_ROUTE` | Η πύλη δίνει σε αυτόν τον υπολογιστή άλλον δρόμο από αυτόν που ζητά το προφίλ. Διάλεξε το προφίλ που ταιριάζει ή ρώτησε όποιον διαχειρίζεται την πύλη. | The gateway gives this computer another path than the profile asks for. Choose the profile that fits, or ask whoever runs the gateway. |
+| `GATEWAY_PENDING` | Ο διαχειριστής της πύλης δεν έχει εγκρίνει ακόμη αυτόν τον υπολογιστή. Ζήτησέ του να τον εγκρίνει. | The owner of the gateway has not approved this computer yet. Ask them to approve it. |
+| `GATEWAY_ENDED` | Η πύλη δεν δέχεται πια αυτόν τον υπολογιστή. Ζήτησε νέα πρόσκληση. | The gateway no longer accepts this computer. Ask for a new invitation. |
+| `GATEWAY_REFUSED` | Η πύλη δεν δέχτηκε αυτόν τον υπολογιστή. Ρώτησε όποιον τη διαχειρίζεται. | The gateway did not accept this computer. Ask whoever runs it. |
+| `GATEWAY_SILENT` | Η πύλη δεν απαντά. Μπορεί να είναι κλειστή ή να μην έχει εγκριθεί ακόμη αυτός ο υπολογιστής. Έλεγξε την πύλη και δοκίμασε ξανά. | The gateway does not answer. It may be off, or its owner did not approve this computer yet. Check the gateway and try again. |
+| `GATEWAY_BUSY` | Μια άλλη αλλαγή στην πύλη είναι σε εξέλιξη. Περίμενε λίγο και δοκίμασε ξανά. | Another change to the gateway is in progress. Wait a moment and try again. |
+| `GATEWAY_JOINED` | Αυτός ο υπολογιστής είναι ήδη σε μια πύλη. Αποχώρησε πρώτα από εκείνη. | This computer already belongs to a gateway. Leave that one first. |
+| `GATEWAY_IN_USE` | Η σύνδεση περνά τώρα από αυτή την πύλη. Αποσυνδέσου πριν αποχωρήσεις. | The connection goes through this gateway now. Disconnect before you leave it. |
+| `GATEWAY_CODE_DIFFERS` | Ο κωδικός δεν είναι ίδιος με αυτόν που δείχνει η πύλη. Μη συνεχίσεις. Σύγκρινε ξανά τους δύο κωδικούς. | The code is not the one the gateway shows. Do not go on. Compare both codes again. |
+| `GATEWAY_KEY_DIFFERS` | Στη διεύθυνση της πύλης απαντά άλλος υπολογιστής. Μη δώσεις κωδικό πρόσβασης. Ρώτησε όποιον διαχειρίζεται την πύλη. | Another computer answers at the address of the gateway. Do not enter a password. Ask whoever runs the gateway. |
+| `GATEWAY_UNREACHABLE` | Δεν υπάρχει δρόμος προς την πύλη. Έλεγξε ότι είναι ανοιχτή και ότι είσαι στο ίδιο δίκτυο. | The gateway cannot be reached. Check that it is on and that you are on the same network. |
+| `GATEWAY_NOT_RUNNING` | Ο υπολογιστής απαντά, αλλά η πύλη δεν λειτουργεί σε αυτόν. Ξεκίνησε την υπηρεσία της πύλης. | The computer answers, but the gateway does not run on it. Start the service of the gateway. |
+| `GATEWAY_GUARD_ACTIVE` | Η ενεργή προστασία κλείνει τον δρόμο προς την πύλη. Αποσυνδέσου πρώτα. Τότε ο υπολογιστής φτάνει την πύλη. | The active protection closes the way to the gateway. Disconnect first. Then this computer can reach the gateway. |
+| `INVITE_UNREADABLE` | Η πρόσκληση δεν διαβάζεται. Αντίγραψέ την ολόκληρη ή ζήτησε νέα. | The invitation cannot be read. Copy all of it, or ask for a new one. |
+| `INVITE_EXPIRED` | Η πρόσκληση έληξε. Ζήτησε νέα. | The invitation has expired. Ask for a new one. |
+| `SSH_TARGET` | Η διεύθυνση SSH δεν είναι σωστή. Γράψε χρήστη και υπολογιστή, για παράδειγμα admin@gateway. | The SSH address is not valid. Write a user and a computer, for example admin@gateway. |
+| `SSH_UNSUPPORTED` | Η σύνδεση με SSH δεν γίνεται σε αυτόν τον υπολογιστή. Συνδέσου στο δίκτυο της πύλης. | SSH cannot be used on this computer. Join the network of the gateway. |
+| `SSH_HOST_UNKNOWN` | Αυτός ο υπολογιστής δεν έχει συνδεθεί ποτέ εκεί με SSH. Συνδέσου μία φορά με ssh σε τερματικό και έλεγξε το αποτύπωμα. | This computer has never connected there with SSH. Connect once with ssh in a terminal and check the fingerprint. |
+| `SSH_HOST_CHANGED` | Ο διακομιστής SSH έχει άλλο κλειδί από πριν. Μπορεί να είναι επίθεση. Μη συνεχίσεις πριν μάθεις από τον διαχειριστή του γιατί άλλαξε. | The SSH server has another key than before. This may be an attack. Do not go on before its administrator tells you why it changed. |
+| `SSH_LOGIN_REFUSED` | Ο διακομιστής δεν δέχτηκε τη σύνδεση SSH. Έλεγξε τον χρήστη και το κλειδί SSH. | The server refused the SSH login. Check the user and the SSH key. |
+| `SSH_UNREACHABLE` | Ο διακομιστής SSH δεν απαντά. Έλεγξε τη διεύθυνση και το δίκτυο. | The SSH server does not answer. Check the address and the network. |
+| `ADMIN_CALL` | Αυτή η ενέργεια δεν επιτρέπεται στη διαχείριση της πύλης. | This action is not allowed in the administration of the gateway. |
+| `ADMIN_SESSIONS` | Είναι ανοιχτές πάρα πολλές συνδέσεις διαχείρισης. Κλείσε μία. | Too many administration sessions are open. Close one. |
+| `ADMIN_SESSION_OVER` | Η σύνδεση διαχείρισης τελείωσε. Συνδέσου ξανά στην πύλη. | The administration session is over. Sign in to the gateway again. |
+| `WISH_KEY_MISSING` | Το αίτημα δεν έχει αναγνωριστικό, οπότε δεν στάλθηκε. | The request has no identifier, so it was not sent. |
+
+### Updates
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `SIGNING_KEY_MISSING` | Αυτή η έκδοση δεν έχει κλειδί για ενημερώσεις, οπότε είναι κλειστές. | This build has no key for updates, so they are off. |
+| `CONSENT_REQUIRED` | Η αναζήτηση ενημερώσεων είναι κλειστή. Άνοιξέ την στις ρυθμίσεις. | Looking for updates is turned off. Turn it on in the settings. |
+| `NOT_MANAGED_HERE` | Αυτό το μέρος το ενημερώνει το σύστημα. Χρησιμοποίησε τον διαχειριστή πακέτων. | The system updates this part. Use its package manager. |
+| `SOURCE_UNREACHABLE` | Η πηγή των ενημερώσεων δεν απαντά. Δοκίμασε αργότερα. | The source of the updates does not answer. Try later. |
+| `SIGNATURE_INVALID` | Η ενημέρωση δεν είναι υπογεγραμμένη από το έργο. Δεν έγινε δεκτή. | The update is not signed by the project. It was refused. |
+| `MANIFEST_INVALID` | Η περιγραφή της ενημέρωσης δεν διαβάζεται. Δεν έγινε δεκτή. | The description of the update cannot be read. It was refused. |
+| `MANIFEST_EXPIRED` | Η περιγραφή της ενημέρωσης έχει λήξει. Δεν έγινε δεκτή. | The description of the update has expired. It was refused. |
+| `WRONG_TARGET` | Η ενημέρωση είναι για άλλο σύστημα. | The update is for another system. |
+| `VERSION_OLDER` | Η προσφερόμενη έκδοση είναι παλαιότερη. Δεν έγινε δεκτή. | The offered version is older. It was refused. |
+| `INCOMPATIBLE` | Η νέα έκδοση δεν ταιριάζει με τα υπόλοιπα μέρη. Ενημέρωσε πρώτα τα άλλα. | The new version does not fit the other parts. Update those first. |
+| `PACKAGE_DAMAGED` | Το πακέτο δεν ταιριάζει με το άθροισμα ελέγχου του. Δεν έγινε δεκτό. Δοκίμασε ξανά. | The package does not match its checksum. It was refused. Try again. |
+| `PACKAGE_UNSAFE` | Το πακέτο περιέχει κάτι που δεν επιτρέπεται. Δεν έγινε δεκτό. | The package holds something that is not allowed. It was refused. |
+| `SELF_CHECK_FAILED` | Η νέα έκδοση δεν ξεκίνησε σωστά στη δοκιμή. Μένει η τωρινή. | The new version did not start properly in its trial. The current one stays. |
+| `HEALTH_CHECK_FAILED` | Η νέα έκδοση δεν λειτούργησε. Γύρισε η προηγούμενη. | The new version did not work. The previous one is back. |
+| `ACTIVE_CONNECTION` | Η ενημέρωση θα διακόψει τη σύνδεση. Διάλεξε εσύ πότε θα γίνει. | The update would interrupt the connection. Choose the time yourself. |
+
+### Numbers that are missing
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `NO_SESSION` | Δεν υπάρχει σύνδεση για μέτρηση. | There is no connection to measure. |
+| `HISTORY_OFF` | Το ιστορικό είναι κλειστό, οπότε δεν αποθηκεύεται τίποτα. | History is off, so nothing is stored. |
+| `HISTORY_UNUSABLE` | Το αρχείο του ιστορικού δεν διαβάζεται. Καθάρισε το ιστορικό. | The history file cannot be used. Clear the history. |
+
+### What the computer lacks
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `administrator-rights` | Η υπηρεσία δεν έχει δικαιώματα διαχειριστή. Εγκατάστησε ξανά το Cave VPN. | The service has no administrator rights. Install Cave VPN again. |
+| `kernel-wireguard` | Ο πυρήνας του συστήματος δεν έχει WireGuard. Ενημέρωσε το σύστημα. | The kernel of the system has no WireGuard. Update the system. |
+| `kernel-nftables` | Ο πυρήνας του συστήματος δεν έχει nftables. Ενημέρωσε το σύστημα. | The kernel of the system has no nftables. Update the system. |
+| `kernel-ipv6` | Το IPv6 είναι κλειστό στο σύστημα. | IPv6 is turned off in the system. |
+| `cavevpn-guard.service` | Δεν είναι ενεργή η υπηρεσία που κλείνει το δίκτυο όσο ξεκινά ο υπολογιστής. Εγκατάστησε ξανά το Cave VPN ή διάλεξε προφίλ χωρίς αυστηρή προστασία. | The service that closes the network while the computer starts is not enabled. Install Cave VPN again, or choose a profile without strict protection. |
+| `guard-before-network` | Το macOS δεν μπορεί να κλείσει το δίκτυο πριν ανοίξει, οπότε εδώ δεν υπάρχει αυστηρή προστασία. Διάλεξε προφίλ χωρίς αυστηρή προστασία. | macOS cannot close the network before it opens, so there is no strict protection here. Choose a profile without strict protection. |
+| `cavevpn-dns-account` | Λείπει ο λογαριασμός συστήματος για το τοπικό DNS. Εγκατάστησε ξανά το Cave VPN. | The system account for local DNS is missing. Install Cave VPN again. |
+| `_cavevpndns-account` | Λείπει ο λογαριασμός συστήματος για το τοπικό DNS. Εγκατάστησε ξανά το Cave VPN. | The system account for local DNS is missing. Install Cave VPN again. |
+| `systemd-resolved` | Δεν λειτουργεί το systemd-resolved, που αλλάζει το DNS με ασφάλεια. Ενεργοποίησέ το. | systemd-resolved, which changes DNS safely, is not running. Turn it on. |
+| `resolv.conf-managed-by-systemd-resolved` | Άλλο πρόγραμμα γράφει το DNS στο /etc/resolv.conf. Άφησε το systemd-resolved να διαχειρίζεται το αρχείο. | Another program writes the DNS in /etc/resolv.conf. Let systemd-resolved manage the file. |
+| `networkmanager-managed-link` | Το NetworkManager δεν δέχτηκε τη σήραγγα και δεν υπάρχει άλλος τρόπος να οριστεί το DNS. Ενεργοποίησε το systemd-resolved. | NetworkManager did not accept the tunnel, and there is no other way to set the DNS. Turn on systemd-resolved. |
+| `packet-filter` | Το τείχος προστασίας του macOS δεν απαντά. Κάνε επανεκκίνηση του Mac. | The firewall of macOS does not answer. Restart the Mac. |
+| `pf-anchor-com.apple` | Οι κανόνες του macOS άλλαξαν και αγνοούν τους δικούς μας. Επανέφερε το αρχικό /etc/pf.conf. | The rules of macOS were changed and ignore ours. Restore the original /etc/pf.conf. |
+| `pf-on-loopback` | Οι κανόνες του macOS αγνοούν την κίνηση μέσα στον υπολογιστή, οπότε τα τοπικά φίλτρα δεν προστατεύονται. Αφαίρεσε το «set skip on lo0» από το /etc/pf.conf. | The rules of macOS ignore traffic inside the computer, so local filters are not protected. Remove "set skip on lo0" from /etc/pf.conf. |
+| `signed-wireguard-driver` | Λείπει ο υπογεγραμμένος οδηγός του WireGuard. Εγκατάστησε ξανά το Cave VPN. | The signed WireGuard driver is missing. Install Cave VPN again. |
+| `name-resolution-not-set-by-group-policy` | Ο οργανισμός σου ορίζει το DNS σε αυτόν τον υπολογιστή. Ρώτησε τον διαχειριστή. | Your organisation sets the DNS on this computer. Ask the administrator. |
+| `ipv4-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv4. Έλεγξε το δίκτυο. | This network does not reach the exit over IPv4. Check the network. |
+| `ipv6-route-to-exit` | Αυτό το δίκτυο δεν φτάνει στην έξοδο με IPv6. Έλεγξε το δίκτυο ή διάλεξε έξοδο με διεύθυνση IPv4. | This network does not reach the exit over IPv6. Check the network, or choose an exit with an IPv4 address. |
+| `wireguard` | Εδώ δεν μπορεί να ανοίξει σήραγγα WireGuard. | No WireGuard tunnel can be opened here. |
+| `dns` | Εδώ δεν μπορεί να αλλάξει το DNS. | The DNS cannot be changed here. |
+| `strict-killswitch` | Εδώ δεν υπάρχει αυστηρή προστασία. Διάλεξε προφίλ χωρίς αυτήν. | There is no strict protection here. Choose a profile without it. |
+| `hold-until-verified` | Εδώ δεν μπορεί να ελεγχθεί η έξοδος πριν τη χρησιμοποιήσουν οι εφαρμογές. Διάλεξε προφίλ που δεν το ζητά. | An exit cannot be checked here before applications use it. Choose a profile that does not ask for it. |
+| `local-filters` | Εδώ δεν λειτουργούν τα τοπικά φίλτρα. | Local filters do not work here. |
+
+### What an exit or a rule lacks
+
+| Code | Ελληνικά | English |
+|---|---|---|
+| `dns-provider` | Δεν έχεις διαλέξει πάροχο DNS για τα τοπικά φίλτρα. Διάλεξε έναν στα φίλτρα. | No DNS provider is chosen for local filters. Choose one under filters. |
+| `exit-ip-verifier` | Δεν έχει οριστεί υπηρεσία που επιβεβαιώνει τη δημόσια διεύθυνση. Όρισέ την στις ρυθμίσεις. | No service that confirms the public address is set. Set one in the settings. |
+| `gateway` | Κανόνες για άλλες συσκευές εφαρμόζει μόνο η οικιακή πύλη. Όρισέ τους στην πύλη. | Only the home gateway applies rules for other devices. Set them on the gateway. |
+| `block-rule` | Ό,τι δεν περνά από το VPN κόβεται ήδη, οπότε εδώ γίνονται μόνο εξαιρέσεις. | Everything outside the VPN is stopped already, so only exceptions can be made here. |
+| `not-allowed` | Το προφίλ δεν επιτρέπει αυτή την έξοδο. Διάλεξε άλλη ή άλλαξε το προφίλ. | The profile does not allow this exit. Choose another one, or change the profile. |
+| `disabled` | Η έξοδος είναι απενεργοποιημένη. Διάλεξε άλλη. | The exit is disabled. Choose another one. |
+| `expired` | Η έξοδος έχει λήξει. Ζήτησε καινούριο αρχείο από τον διαχειριστή της. | The exit has expired. Ask whoever runs it for a new file. |
+| `no-dns` | Η έξοδος δεν δίνει δικό της DNS. Διάλεξε άλλη ή προφίλ με τοπικά φίλτρα. | The exit brings no DNS of its own. Choose another one, or a profile with local filters. |
+| `no-expected-ip` | Για αυτή την έξοδο δεν έχει οριστεί ποια δημόσια διεύθυνση περιμένουμε. Επιβεβαίωσέ την μία φορά. | No public address is known that this exit should have. Confirm it once. |
 
 <!-- reason codes: end -->

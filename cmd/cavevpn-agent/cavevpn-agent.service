@@ -1,0 +1,48 @@
+[Unit]
+Description=Cave VPN
+Documentation=https://github.com/train-cell/cavevpn
+# The guard for the time before the tunnel comes first. The managers of cards
+# and names have to be there, because the agent hands its settings to them.
+Wants=cavevpn-guard.service
+After=cavevpn-guard.service dbus.service systemd-resolved.service NetworkManager.service systemd-networkd.service firewalld.service nftables.service
+RequiresMountsFor=/var/lib/cavevpn
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/libexec/cavevpn/cavevpn-agent
+# Stopping or restarting never opens a guard. The next start goes on from what
+# the last one wrote down.
+Restart=always
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=30
+TimeoutStartSec=60
+TimeoutStopSec=20
+RuntimeDirectory=cavevpn cavevpn-guard
+RuntimeDirectoryPreserve=yes
+LimitCORE=0
+
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @obsolete @debug
+
+[Install]
+WantedBy=multi-user.target

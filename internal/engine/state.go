@@ -87,6 +87,9 @@ const (
 	ReasonOffline     = "NO_NETWORK"
 	ReasonBypass      = "BYPASS_ROUTE"
 	ReasonPermission  = "PERMISSION_PENDING"
+	ReasonPath        = "GATEWAY_PATH_CHECK"
+	ReasonSilent      = "TUNNEL_SILENT"
+	ReasonTampered    = "GUARD_TAMPERED"
 )
 
 var checkReason = map[string]string{CheckTunnel: ReasonTunnel, CheckRoute: ReasonRoute, CheckBlock: ReasonBlock, CheckDNS: ReasonDNS, CheckV4: ReasonEgress, CheckV6: ReasonEgress}
@@ -138,6 +141,14 @@ type facts struct {
 	exitIP        string // status of the public address
 	exitIPNeeded  bool   // block when it cannot be confirmed
 	exitIPSkipped bool   // a person went on without it
+
+	// looking is until when nobody has to know yet whether the guard of the last
+	// run works. Right after a start there is often no network to try it with.
+	looking time.Duration
+
+	// asking is set while the gateway has not said yet whether the way it gives
+	// this computer is still the one the person chose.
+	asking bool
 }
 
 // derive names the state. It never looks at anything but its arguments, so the
@@ -148,6 +159,9 @@ func derive(f facts, now time.Duration) (state, reason string) {
 	stopped := func(reason string) (string, string) {
 		if f.mode != ModeFilters && f.proofs[CheckBlock].now(now) == pass {
 			return StateBlocked, reason
+		}
+		if now < f.looking && f.proofs[CheckBlock].now(now) == unknown {
+			return StateRecovering, reason
 		}
 		return StateError, reason
 	}
@@ -195,6 +209,9 @@ func derive(f facts, now time.Duration) (state, reason string) {
 		default:
 			waiting = true
 		}
+	}
+	if f.asking {
+		return StateChecking, ReasonPath
 	}
 	if waiting {
 		return StateChecking, f.reason

@@ -35,6 +35,27 @@ def steps(pc):
     return {k: spread(v) for k, v in json.loads(r.stdout).items()}
 
 
+def waiting_for_the_disk(pc):
+    """Milliseconds until the tunnel is verified, with the journal and the other
+    files on the disk and in memory. The difference is what a crash-safe record
+    costs. They take turns, so that a busy moment hits both."""
+    pc.put(pc.plan(1))
+    folders = "/var/lib/cvlab /var/lib/cavevpn"
+    seen = {"on_disk": [], "in_memory": []}
+    for i in range(4):
+        for way in sorted(seen, reverse=bool(i % 2)):
+            if way == "in_memory":
+                sh(pc.box, f"set -e; for d in {folders}; do cp -a $d /tmp/keep; mount -t tmpfs none $d; "
+                           "cp -a /tmp/keep/. $d/; rm -rf /tmp/keep; done")
+            try:
+                r = sh(pc.box, f"{CV} bench -n {CONNECTS // 3}", timeout=300)
+            finally:
+                if way == "in_memory":
+                    sh(pc.box, f"umount {folders}")
+            seen[way] += json.loads(r.stdout)["until_verified"]
+    return {k: spread(v) for k, v in seen.items()}
+
+
 def switch_gap(pc):
     """The longest pause between answered packets when the exit changes, with one
     packet every 2 ms, and how many got no answer."""
@@ -105,8 +126,11 @@ def idle(pc):
         time.sleep(3)
         find = "pgrep -nx cvlab"
         def look():
-            out = sh(pc.box, f"p=$({find}); cat /proc/$p/schedstat; grep VmRSS /proc/$p/status").stdout.split()
-            return int(out[0]), int(out[2]), int(out[4])
+            # Every thread has its own line. The file of the process itself only
+            # covers the first one.
+            out = sh(pc.box, f"p=$({find}); cat /proc/$p/task/*/schedstat; grep VmRSS /proc/$p/status").stdout.splitlines()
+            threads = [list(map(int, l.split())) for l in out[:-1]]
+            return sum(t[0] for t in threads), sum(t[2] for t in threads), int(out[-1].split()[1])
         a = look()
         time.sleep(IDLE)
         b = look()
@@ -123,7 +147,7 @@ def main(computers, path):
         pc.remove()
         got = out["computers"][kind] = {}
         out["kernel"] = sh(pc.box, "uname -r").stdout.strip()
-        for f in (steps, switch_gap, throughput, idle):
+        for f in (steps, waiting_for_the_disk, switch_gap, throughput, idle):
             try:
                 got[f.__name__] = f(pc)
             except (Failed, subprocess.SubprocessError, ValueError, KeyError) as e:

@@ -18,7 +18,7 @@
 | 09 | Private Internet Access | `F-KILLSWITCH-MODES` | Win/Mac/Linux | 0€ τοπικά | Διακριτό χειροκίνητο vs αυστηρό | T05, T06, T20 | M1/M4 | Εισερχόμενο port forwarding εκτός προεπιλογής |
 | 10 | CyberGhost (macOS) | `F-NET-RULES-PREVIEW` | Win/Mac/Linux | 0€ τοπικά | Προεπισκόπηση ασυμβατοτήτων πριν εφαρμογή | T18, E11-02 | M5 | Χωρίς σιωπηλή παράκαμψη captive portal |
 | 11 | TunnelBear | `F-SMART-RECOMMEND` | Win/Mac/Linux | 0€ τοπικά | Κατάταξη μόνο από εξουσιοδοτημένους κόμβους | T15, P09-05 | M4 | Χωρίς μετρήσεις εμφανίζει «Χωρίς μέτρηση», ποτέ 0 ms |
-| 12 | hide.me (Windows) | `F-ONBOARD-COMPAT` | Win/Mac/Linux | 0€ τοπικά | Χωρίς λογαριασμό/συνδρομή | P02-04, E02 | M3 | Windows runtime επαλήθευση εκκρεμεί (D-04) |
+| 12 | hide.me (Windows) | `F-ONBOARD-COMPAT` | Win/Mac/Linux | 0€ τοπικά | Χωρίς λογαριασμό/συνδρομή | P02-04, E02 | M3 | Δεν έχει δοκιμαστεί σε πραγματικά Windows |
 | 13 | Mozilla VPN | `F-SCOPE-AWARENESS` | Win/Mac/Linux | 0€ τοπικά | Δηλώνει όρια browser DoH χωρίς TLS MITM | E06-06 | M1/M3 | Per-site browser extension μένει στο `ROADMAP.md` |
 | 14 | Norton VPN | `F-SCOPED-LAN-LEASE` | Win/Mac/Linux + GW | 0€ τοπικά | Εξαιρέσεις LAN μόνο RFC1918 με λήξη | T08, E06-04 | M1/M4 | DNS filtering ≠ αφαίρεση στοιχείων σελίδας |
 | 15 | Bitdefender VPN | `F-EXCEPTION-IMPACT` | Win/Mac/Linux | 0€ τοπικά | Ορατή προειδοποίηση μείωσης κάλυψης | UI-09, E06-04 | M3 | Εξαίρεση ads δεν παρακάμπτει ποτέ malware |

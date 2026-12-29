@@ -63,6 +63,7 @@ type world struct {
 
 	pages   int
 	modules []agentapi.Module
+	tunnels agentapi.TunnelSource
 	eng     *engine.Engine
 	srv     *ipc.Server
 	line    *pipes
@@ -98,7 +99,7 @@ func (w *world) mono() time.Duration {
 func (w *world) options() engine.Options {
 	return engine.Options{
 		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: lists.Files, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
-		Users: []string{ann, bob}, Modules: w.modules,
+		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
 				return nil, &filters.Error{Reason: filters.ReasonUnreachable}
@@ -538,10 +539,15 @@ type fakeDNS struct {
 	startErr error
 	checkErr error
 	rulesErr error
+	portErr  error
+	reserved bool // the port is ours
+	program  resolver.Program
 	changed  chan struct{}
 }
 
-func newDNS() *fakeDNS { return &fakeDNS{changed: make(chan struct{}, 1)} }
+func newDNS() *fakeDNS {
+	return &fakeDNS{changed: make(chan struct{}, 1), program: resolver.Program{Bundled: true, Version: "1.26.3"}}
+}
 
 func (d *fakeDNS) set(f func(d *fakeDNS)) { d.mu.Lock(); f(d); d.mu.Unlock() }
 
@@ -581,12 +587,36 @@ func (d *fakeDNS) CheckFilter(context.Context) error { return nil }
 func (d *fakeDNS) Totals(context.Context) (relay.Totals, bool) {
 	return relay.Totals{Queries: 10, Blocked: map[string]uint64{"ads": 2, "malware": 1}}, true
 }
-func (d *fakeDNS) Addrs() []netip.AddrPort {
-	return []netip.AddrPort{netip.MustParseAddrPort("127.0.0.53:53")}
+func (d *fakeDNS) Reserve() ([]netip.AddrPort, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.portErr != nil {
+		return nil, d.portErr
+	}
+	d.reserved = true
+	return []netip.AddrPort{netip.MustParseAddrPort("127.0.0.53:53")}, nil
 }
-func (d *fakeDNS) Running() bool            { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
+func (d *fakeDNS) Running() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
+func (d *fakeDNS) Program(context.Context) (resolver.Program, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.program, d.program != resolver.Program{}
+}
 func (d *fakeDNS) Changed() <-chan struct{} { return d.changed }
-func (d *fakeDNS) Stop()                    { d.mu.Lock(); d.running = false; d.mu.Unlock() }
+func (d *fakeDNS) Stop()                    { d.mu.Lock(); d.running, d.reserved = false, false; d.mu.Unlock() }
+
+// dnsNow is a copy of what the resolver does at one moment.
+type dnsNow struct {
+	provider string
+	fresh    int
+	reserved bool
+}
+
+func (d *fakeDNS) now() dnsNow {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return dnsNow{d.provider, d.fresh, d.reserved}
+}
 
 func (d *fakeDNS) blocks(name string) bool {
 	d.mu.Lock()

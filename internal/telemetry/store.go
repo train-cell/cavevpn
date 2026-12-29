@@ -62,9 +62,12 @@ func (s *store) open() error {
 	if err := errors.Join(f.Chmod(0o600), f.Close()); err != nil {
 		return err
 	}
+	// While it writes, SQLite keeps the old pages in a journal next to the file,
+	// at worst all of them. Half for each keeps the promise at every moment.
+	most := s.limit / 2 / page
 	db, err := sql.Open("sqlite", s.path+fmt.Sprintf("?_pragma=page_size(%d)&_pragma=journal_mode(TRUNCATE)"+
 		"&_pragma=synchronous(NORMAL)&_pragma=secure_delete(ON)&_pragma=busy_timeout(1000)"+
-		"&_pragma=cache_size(-256)&_pragma=max_page_count(%d)", page, s.limit/page))
+		"&_pragma=cache_size(-256)&_pragma=max_page_count(%d)", page, most))
 	if err != nil {
 		return err
 	}
@@ -124,17 +127,15 @@ func eraseHistory(folder string) error {
 // too old, and removes what the clock says has not happened yet.
 func (s *store) write(ctx context.Context, rows []*row, now time.Time) error {
 	err := s.writeOnce(ctx, rows, now, keepMinute)
-	if err == nil {
-		return nil
+	// Most likely the quota. Older minutes make room, the hours stay. The pages
+	// of deleted rows are used again only by the next transaction.
+	for keep := keepMinute / 4; err != nil && ctx.Err() == nil && keep > 5*time.Minute; keep /= 4 {
+		if e := s.writeOnce(ctx, nil, now, keep); e != nil {
+			return e
+		}
+		err = s.writeOnce(ctx, rows, now, keep)
 	}
-	// Most likely the quota. Older minutes make room, the hours stay.
-	if err := s.writeOnce(ctx, nil, now, keepMinute/4); err != nil {
-		return err
-	}
-	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
-		return err
-	}
-	return s.writeOnce(ctx, rows, now, keepMinute/4)
+	return err
 }
 
 func (s *store) writeOnce(ctx context.Context, rows []*row, now time.Time, keep time.Duration) error {

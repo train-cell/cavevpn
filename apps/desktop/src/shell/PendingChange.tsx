@@ -1,5 +1,5 @@
 import { useEffect, type ReactElement } from "react";
-import { Button, Alert, reasonText, useToast } from "@cavevpn/ui";
+import { Button, Alert, errorText, useToast } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePending, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatDuration } from "../lib/format";
@@ -62,7 +62,7 @@ export function PendingChange(): ReactElement | null {
       <span className="cv-num" aria-live="off">
         {left > 0 ? t("text", { left: formatDuration(left) }) : t("over")}
       </span>
-      {error ? <strong>{reasonText(error.reasonCode, lang).title}</strong> : null}
+      {error ? <strong>{errorText(error, lang).title}</strong> : null}
     </Alert>
   );
 }
