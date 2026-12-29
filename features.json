@@ -141,7 +141,7 @@
       },
       "stage": "M4",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -151,7 +151,8 @@
       ],
       "proof": [
         "internal/gatewaystore/store_test.go::TestGroupWithDevicesStays",
-        "internal/telemetry/telemetry_test.go::TestE10_01WithoutConsentNothingIsStored"
+        "internal/telemetry/telemetry_test.go::TestE10_01WithoutConsentNothingIsStored",
+        "tools/lab-gateway/run.py::two_paths"
       ]
     },
     {
@@ -819,7 +820,7 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
@@ -831,7 +832,9 @@
       "proof": [
         "internal/enrollment/enrollment_test.go::TestJoiningNeedsBothSides",
         "internal/gatewayclient/module_test.go::TestJoiningNeedsBothSides",
-        "tests/ui/pages.spec.ts::approves an invited device with the two things that its own screen shows"
+        "tests/ui/pages.spec.ts::approves an invited device with the two things that its own screen shows",
+        "tools/lab-gateway/run.py::enrollment",
+        "tools/lab-gateway/run.py::desktop_joins"
       ]
     },
     {
@@ -1008,7 +1011,7 @@
       },
       "stage": "M0",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "verified",
         "windows-x64": "implemented_unverified"
@@ -1019,7 +1022,8 @@
       ],
       "proof": [
         "tests/ui/release.spec.ts::the release loads only its own files and runs no text as code",
-        "apps/desktop/tests/unit/source.test.ts::asks nothing from the Internet"
+        "apps/desktop/tests/unit/source.test.ts::asks nothing from the Internet",
+        "tools/lab-gateway/run.py::two_homes"
       ]
     },
     {
@@ -1045,7 +1049,7 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -1057,7 +1061,8 @@
       "proof": [
         "internal/netstate/netstate_test.go::TestMainRulesSeparateProfiles",
         "internal/netstate/netstate_test.go::TestAnswersCarryTheirProfileBeforeRouting",
-        "internal/resolver/lab_test.go::TestSwitchHasNoGapAndNoSharedCache"
+        "internal/resolver/lab_test.go::TestSwitchHasNoGapAndNoSharedCache",
+        "tools/lab-gateway/run.py::two_paths"
       ]
     },
     {
@@ -1157,7 +1162,7 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -1169,7 +1174,8 @@
       "proof": [
         "internal/enrollment/enrollment_test.go::TestRevocationHitsOneDeviceForEver",
         "internal/enrollment/enrollment_test.go::TestOldDatabaseCannotReviveADevice",
-        "internal/gatewaystore/store_test.go::TestBackupHasNoSecretsAndRevivesNobody"
+        "internal/gatewaystore/store_test.go::TestBackupHasNoSecretsAndRevivesNobody",
+        "tools/lab-gateway/run.py::revocation"
       ]
     }
   ],
@@ -1267,7 +1273,7 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -1278,7 +1284,10 @@
       ],
       "proof": [
         "internal/hostsetup/plan_test.go::TestSecondRunChangesNothing",
-        "internal/hostsetup/plan_test.go::TestNobodyIsLockedOut"
+        "internal/hostsetup/plan_test.go::TestNobodyIsLockedOut",
+        "tools/lab-gateway/run.py::install_twice",
+        "tools/lab-gateway/run.py::untouched_ubuntu",
+        "tools/lab-gateway/run.py::untouched_debian"
       ]
     },
     {
@@ -1304,7 +1313,7 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -1316,7 +1325,9 @@
       "proof": [
         "internal/enrollment/enrollment_test.go::TestExpiredInvitationLeavesNothing",
         "internal/enrollment/enrollment_test.go::TestSecondUseOfAKeyIsRefused",
-        "internal/gatewaydaemon/daemon_test.go::TestDeviceJoinsAndLeaves"
+        "internal/gatewaydaemon/daemon_test.go::TestDeviceJoinsAndLeaves",
+        "tools/lab-gateway/run.py::invitation_ends",
+        "tools/lab-gateway/run.py::revocation"
       ]
     },
     {
@@ -1443,7 +1454,7 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
+        "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
@@ -1455,7 +1466,9 @@
       "proof": [
         "internal/gatewaydaemon/daemon_test.go::TestEverythingNeedsASession",
         "internal/gatewaydaemon/daemon_test.go::TestSelfServiceShowsNothingElse",
-        "internal/gatewaydaemon/daemon_test.go::TestOtherWebsitesAndNamesAreRefused"
+        "internal/gatewaydaemon/daemon_test.go::TestOtherWebsitesAndNamesAreRefused",
+        "tools/lab-gateway/run.py::boundaries",
+        "tools/lab-gateway/run.py::local_access"
       ]
     },
     {

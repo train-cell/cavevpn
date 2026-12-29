@@ -68,9 +68,9 @@ Green appears only while the proof is fresh. If the service stops answering, gre
 ## Two ways to be protected
 
 - **By hand.** Blocks when the tunnel drops. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. After a restart of the computer it is off.
-- **Strict.** Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. **Combined protection** adds the filters and cannot be weakened.
+- **Strict.** Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. One gap remains: if the power fails in the moment after you press connect, before the block is on the disk, the next start is open until the service has connected again. **Combined protection** adds the filters and cannot be weakened.
 
-macOS cannot keep the strict promise while it starts, so the app does not offer it there.
+macOS cannot keep the strict promise while it starts, so the app does not offer it there. On Windows nobody has checked yet whether programs in WSL 2, Hyper-V or Windows Sandbox are stopped too, so do not count on it.
 
 A printer or another device at home stays reachable if you add a rule for it in **Firewall**. The rule names one service on one network and can end by itself.
 

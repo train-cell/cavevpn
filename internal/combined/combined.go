@@ -30,6 +30,13 @@ type Verdict struct {
 	Checks   []Check  `json:"checks"`
 }
 
+// Silent says that the encrypted name service does not answer. No promise is
+// broken by it: nothing is asked anywhere else. New names stop working, and
+// what is open goes on.
+func (v Verdict) Silent() bool {
+	return slices.ContainsFunc(v.Checks, func(c Check) bool { return c.Name == "upstream" && c.Result.Status == "fail" })
+}
+
 // Evaluate lists the promises of a profile in the order a person should read
 // them.
 func Evaluate(p netstate.Profile, h nethelper.Health) Verdict {
