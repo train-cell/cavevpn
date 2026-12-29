@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { List, Plus } from "lucide-react";
 import { Alert, Button, Drawer, IconButton, Skeleton, ToastProvider, computeLayout } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useReady, useText, useUi } from "../app";
@@ -150,8 +150,9 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
   const ready = useReady();
   const title = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
-  // A new page starts at its title, for the keyboard and for a screen reader.
-  useEffect(() => {
+  // A new page starts at its title, for the keyboard and for a screen reader. This
+  // comes before the effects of the page, which may know a better place to start.
+  useLayoutEffect(() => {
     if (first.current) first.current = false;
     else title.current?.focus({ preventScroll: true });
   }, [view]);
