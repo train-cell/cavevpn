@@ -5,14 +5,14 @@ const first = ".places [data-row]";
 test("finds places in Greek and English, with and without accents", async ({ cave }) => {
   await cave.open({ lang: "el" });
   for (const [query, answer] of [["Αθηνα", "Αθήνα"], ["athens", "Αθήνα"], ["ΙΑΠΩΝΙΑ", "Ιαπωνία"], ["japan", "Ιαπωνία"], ["Φρανκφ", "Φρανκφούρτη"], ["ηπα", "Ηνωμένες Πολιτείες"], ["Τουβαλού", "Τουβαλού"], ["åland", "Νήσοι Όλαντ"]] as const) {
-    await cave.search.fill(query);
+    await cave.find(query);
     await expect(cave.page.locator(first).first(), query).toContainText(answer);
   }
 });
 
 test("a place without an exit is found, and says so instead of inventing one", async ({ cave }) => {
   await cave.open({ lang: "en" });
-  await cave.search.fill("Portugal");
+  await cave.find("Portugal");
   await expect(cave.page.locator(first).first()).toContainText("No exit");
   await cave.page.getByRole("radio", { name: "Available" }).check({ force: true });
   await expect(cave.page.locator(".places")).toContainText("No exit is available for this search");
@@ -66,6 +66,21 @@ test("letters that are still being composed stay whole, and their Enter selects 
   await expect(cave.page.locator('[aria-current="true"][data-row]').first()).toBeVisible();
 });
 
+test("Enter waits for the city names when it comes before them", async ({ cave }) => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((done) => (release = done));
+  await cave.page.route("**/cities-*.txt", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await cave.open({ lang: "en" });
+  await cave.find("Porto");
+  await cave.page.keyboard.press("Enter");
+  await expect(cave.page.locator(".card-place")).toHaveCount(0);
+  release();
+  await expect(cave.page.locator(".card-place")).toContainText("Porto");
+});
+
 test("the star changes the favorite and nothing else", async ({ cave }) => {
   await cave.open({ lang: "en" });
   await cave.page.getByRole("button", { name: "Add Στοκχόλμη to favorites" }).first().click();
@@ -76,7 +91,7 @@ test("the star changes the favorite and nothing else", async ({ cave }) => {
 
 test("a thousand exits keep their order and only the visible ones are in the page", async ({ cave }) => {
   await cave.open({ exits: 1000, lang: "en" });
-  await cave.search.fill("server");
+  await cave.find("server");
   await expect(cave.page.locator(".places")).toContainText("300 of 1,000");
   const names = (): Promise<string[]> => cave.page.locator(`${first} .place__name`).allInnerTexts();
   const before = await names();
