@@ -109,11 +109,11 @@ var ErrDamaged = errors.New("the backup is damaged")
 func DecodeBackup(file []byte) (Backup, error) {
 	var e envelope
 	var b Backup
-	if strict(file, &e) != nil {
+	if Strict(file, &e) != nil {
 		return b, ErrDamaged
 	}
 	sum := sha256.Sum256(e.Backup)
-	if hex.EncodeToString(sum[:]) != e.SHA256 || strict(e.Backup, &b) != nil {
+	if hex.EncodeToString(sum[:]) != e.SHA256 || Strict(e.Backup, &b) != nil {
 		return b, ErrDamaged
 	}
 	if b.SchemaVersion != 1 || b.Kind != BackupKind {
@@ -122,7 +122,8 @@ func DecodeBackup(file []byte) (Backup, error) {
 	return b, nil
 }
 
-func strict(raw []byte, into any) error {
+// Strict decodes one JSON document and refuses unknown fields and trailing text.
+func Strict(raw []byte, into any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(into); err != nil {
