@@ -472,6 +472,7 @@ class PretendedMac(macos.Mac):
         self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
+        self.half = False  # the last one ended before it could note its guard
         self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
 
     def tied(self, card, v6=False):
@@ -508,6 +509,14 @@ class PretendedMac(macos.Mac):
         if how != signal.SIGKILL:
             self.log += {"the log shows an argument": "SIGABRT: abort\ngoroutine 1 [running]:\nmain.f(0xa1b2)\n", "the log is empty": "",
                          "the log shows more than the reason": "ended by a signal: abort trap\ngoroutine 1 [running]:\nmain.f(0xa1b2)\n"}.get(self.broken, "ended by a signal: abort trap\n")
+
+    def noted(self):
+        return "a digest", 1
+
+    def caught(self, old, rules, last, pass_over=0, seconds=20):
+        """It is dead, its new rules are in PF, and nobody starts it again. How a real one is caught is for a real Mac."""
+        self.live, self.loaded, self.half, self.guard = 0, False, True, self.broken != "the guard goes with the service"
+        return [*rules, "another rule"]
 
     def logged(self):
         return self.log
@@ -641,7 +650,8 @@ class PretendedMac(macos.Mac):
             if cmd[1] == "doctor":
                 if self.live and self.patient > 1 and self.broken == "a program takes its time":
                     return 1, "The service is running. Cave VPN does not stop any traffic. Restart the computer once."
-                return (0, "The service is running. Cave VPN does not stop any traffic.") if self.live else (1, "It is not running. Cave VPN stops traffic")
+                whose = "Another program changed these" if self.half and self.broken == "its own guard is a stranger" else "Cave VPN put this on the computer"
+                return (0, "The service is running. Cave VPN does not stop any traffic.") if self.live else (1, f"It is not running. Cave VPN stops traffic. {whose}")
             return 0, "Blocked"
         elif tool == "uninstall":
             self.installed = self.loaded = self.on = self.guard = False
@@ -718,9 +728,12 @@ class PretendedMac(macos.Mac):
             if wish.get("profileId") == "strict":
                 return 1, json.dumps({"reasonCode": "PROFILE_UNSUPPORTED", "params": {"missing": ["guard-before-network"]}})
             self.on = self.guard = what == "connection.connect"
+            self.half = self.half and self.on
             self.needs(self.on)
             return 0, json.dumps({"result": "ok", "reasonCode": None})
         state, reason = ("EXIT_ACTIVE", None) if self.on else ("OFF", None)
+        if self.half and self.broken == "the next start gives up":
+            state, reason = "BLOCKED", "RESTORE_CONFLICT"
         if self.on and not self.tunnel() and self.broken != "the state":
             self.dead += 1
             self.strays.append(time.time())
@@ -802,7 +815,7 @@ class Rehearsal(unittest.TestCase):
                       seen["older"]["text"])
         self.assertIn("5 deaths, 0 packets of anybody beside the tunnel", seen["exit_dies"]["text"])
         self.assertRegex(seen["at_rest"]["text"], r"^off: [45]\.\d+ wakeups and 0\.0 ms of CPU a second, .*; connected: ")
-        self.assertRegex(seen["every_packet"]["text"], r"^1\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
+        self.assertRegex(seen["every_packet"]["text"], r"^2\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
         for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
                                     ("the name service keeps its ways", "install", "these still go around PF after the installation: [['mDNSResponder', 61778"),
                                     ("nobody says it", "install", "these go around PF, and the service does not say it: [['parsecd'"),
@@ -817,6 +830,9 @@ class Rehearsal(unittest.TestCase):
                                     ("it never sleeps", "at_rest", "connected, the limit is "),
                                     ("the service prints everything", "crash", "the installed service prints everything about a crash: ['\\t\\tXPC_SERVICE_NAME => x']"),
                                     ("the log shows an argument", "crash", "the log does not say why the service ended"),
+                                    ("its own guard is a stranger", "killed_in_between", "killed while closing, its own guard is somebody else's: It is not running."),
+                                    ("the next start gives up", "killed_in_between", "killed while closing, the next start says [('BLOCKED RESTORE_CONFLICT', "),
+                                    ("the guard goes with the service", "killed_in_between", "packets left beside the tunnel"),
                                     ("the log is empty", "crash", "the log does not say why the service ended"),
                                     ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
                                     ("it believes an old number", "reference", "with a number from before a restart (1234567890123456789) the service has [] in PF"),
@@ -874,6 +890,7 @@ class PretendedPC(windows.Computer):
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
         self.router, self.card, self.card_name, self.macs, self.names = "10.0.0.1", "4", "Ethernet", [MAC], {MAC: "Ethernet", CABLE: "vEthernet (nat)"}
         self.arrived = self.setups = 0
+        self.half = False  # somebody died before he could note the guard
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
         self.refused = []  # when Windows refused something of the container
@@ -1037,15 +1054,19 @@ class PretendedPC(windows.Computer):
             return (0, f"{windows.PROGRAMS / 'cavevpn-agent.exe'} LocalSystem") if cmd[1] == "qc" else (1060, "")
         if tool == "taskkill":
             self.start()
+        elif tool == "real.exe" and "Dies" in cmd[1]:
+            self.guard = self.half = self.trouble != "it does not die"
+            return 9 if self.guard else 1, "it is still alive"
         elif tool == "real.exe":
             if "Guard" in cmd[1]:
                 self.real_guard()
             return 0, "12 filters now, 8 for the next start"
         elif tool == "cavevpn.exe":
             if cmd[1] == "recover":
-                self.guard = False
+                self.guard = self.half = False
             if cmd[1] == "doctor":
-                return (1, "It is not running. Cave VPN stops traffic") if self.guard else (0, "Cave VPN does not stop any traffic.")
+                whose = "Another program changed these" if self.half and self.trouble == "its own guard is a stranger" else "Cave VPN put this on the computer"
+                return (1, f"It is not running. Cave VPN stops traffic. {whose}") if self.guard else (0, "Cave VPN does not stop any traffic.")
         elif tool == "netsh":
             more = "".join(f"<item><header><timeStamp>{datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()[:-6]}Z</timeStamp><ipProtocol>17</ipProtocol><remoteAddrV4>198.51.100.10</remoteAddrV4>"
                            "<remotePort>21500</remotePort></header><classifyDrop><filterId>70123</filterId></classifyDrop></item>\n" for t in self.refused)
@@ -1082,10 +1103,12 @@ class PretendedPC(windows.Computer):
             self.on = args[1] == "connection.connect"
             return 0, json.dumps({"result": "ok"})
         can = [{"name": n, "supported": n != "wireguard" or self.driver, "requirements": [] if self.driver else [windows.DRIVER]} for n in ("wireguard", "firewall-guard", "strict-killswitch")]
-        state = "EXIT_ACTIVE" if self.on else "OFF"
+        state, why = "EXIT_ACTIVE" if self.on else "OFF", None
+        if self.half:
+            state, why = "BLOCKED", "RESTORE_CONFLICT" if self.trouble == "the next start gives up" else "RECOVERY_RECORD_MISSING"
         if args[0] == "core.snapshot" and self.looking:
             state, self.looking = "RECOVERING", self.looking - (self.trouble != "it never ends to look")
-        return 0, json.dumps({"state": state, "reasonCode": None, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
+        return 0, json.dumps({"state": state, "reasonCode": why, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
 
 
 class RehearsalOnWindows(unittest.TestCase):
@@ -1177,7 +1200,7 @@ class RehearsalOnWindows(unittest.TestCase):
 
     def test_a_leak_is_no_success(self):
         code, seen = self.play(leaky=True)
-        self.assertEqual((code, [n for n, p in seen.items() if p["result"] == "FAIL"]), (1, ["guard", "recover"]))
+        self.assertEqual((code, [n for n, p in seen.items() if p["result"] == "FAIL"]), (1, ["guard", "recover", "killed_in_between"]))
         self.assertIn("packets left", seen["guard"]["text"])
 
     def test_no_trouble_is_overlooked(self):
@@ -1193,6 +1216,9 @@ class RehearsalOnWindows(unittest.TestCase):
                                      ("the service prints everything", "install", "the installed service prints everything about a panic: ''"),
                                      ("the update prints everything", "install_again", "the installed service prints everything about a panic: ''"),
                                      ("Windows keeps the environment", "service_killed", "Windows does not pass the environment on to a service"),
+                                     ("it does not die", "killed_in_between", "it did not die: 1 it is still alive"),
+                                     ("its own guard is a stranger", "killed_in_between", "the first guard is somebody else's: It is not running."),
+                                     ("the next start gives up", "killed_in_between", "the first guard: the next start says BLOCKED RESTORE_CONFLICT"),
                                      ("it never ends to look", "install", "still says RECOVERING")):
             with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)), \
                     mock.patch.object(windows.Computer.start_docker, "__defaults__", (0.2, 0.01)):
