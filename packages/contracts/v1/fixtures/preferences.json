@@ -13,5 +13,6 @@
   "localModelUrl": null,
   "localModelName": null,
   "onboardingDone": false,
-  "notifications": true
+  "notifications": true,
+  "speedServer": null
 }

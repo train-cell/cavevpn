@@ -2,9 +2,13 @@ package local
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/train-cell/cavevpn/internal/platform"
 )
 
 func TestNetworkIDNeedsMoreThanTheName(t *testing.T) {
@@ -21,6 +25,40 @@ func TestNetworkIDNeedsMoreThanTheName(t *testing.T) {
 	}
 	if NetworkID(k, "wifi", "Home", "") != "" {
 		t.Error("an unknown router must not produce an ID")
+	}
+}
+
+func TestSameTunnel(t *testing.T) {
+	pair := func() (private, public []byte) {
+		k, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k.Bytes(), k.PublicKey().Bytes()
+	}
+	private, own := pair()
+	_, exit := pair()
+	_, other := pair()
+	plan := &platform.Tunnel{PrivateKey: private, PublicKey: exit}
+	for name, c := range map[string]struct {
+		own   []byte
+		peers [][]byte
+		want  bool
+	}{
+		"as planned":              {own, [][]byte{exit}, true},
+		"own key not told":        {nil, [][]byte{exit}, true},
+		"another exit":            {own, [][]byte{other}, false},
+		"another exit beside it":  {own, [][]byte{exit, other}, false},
+		"and in the other order":  {own, [][]byte{other, exit}, false},
+		"the same one twice":      {own, [][]byte{exit, exit}, false},
+		"no exit":                 {own, nil, false},
+		"the key for another one": {other, [][]byte{exit}, false},
+		"no key of its own":       {[]byte{}, [][]byte{exit}, false},
+		"another, key not told":   {nil, [][]byte{other}, false},
+	} {
+		if got := SameTunnel(plan, c.own, c.peers...); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 

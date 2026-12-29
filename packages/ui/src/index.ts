@@ -1,4 +1,5 @@
 export * from "./brand/Brand";
+export { contour } from "./brand/geometry";
 export * from "./compat";
 export * from "./components/Button";
 export * from "./components/Feedback";

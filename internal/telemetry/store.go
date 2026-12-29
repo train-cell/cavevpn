@@ -10,6 +10,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // the driver for the history file
+
+	"github.com/train-cell/cavevpn/internal/speed"
 )
 
 const (
@@ -94,6 +96,7 @@ func prepare(db *sql.DB) error {
 			sum REAL NOT NULL, covered REAL NOT NULL, samples INTEGER NOT NULL, hist BLOB,
 			PRIMARY KEY (width, start, series)
 		) STRICT, WITHOUT ROWID;
+		CREATE TABLE IF NOT EXISTS speed (at INTEGER NOT NULL, data BLOB NOT NULL) STRICT;
 		PRAGMA user_version = %d;`, schema))
 	return err
 }
@@ -152,6 +155,9 @@ func (s *store) writeOnce(ctx context.Context, rows []*row, now time.Time, keep 
 			limit.width, now.Add(-limit.keep).Unix(), now.Unix()); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM speed WHERE at < ? OR at > ?", now.Add(-keepHour).Unix(), now.Unix()); err != nil {
+		return err
 	}
 	for _, r := range rows {
 		for _, width := range []int64{60, 3600} {
@@ -220,6 +226,42 @@ func (s *store) read(ctx context.Context, width int64, since, now time.Time) ([]
 			rows = append(rows, newRow(start))
 		}
 		rows[len(rows)-1].cells[i] = c
+	}
+	return rows, found.Err()
+}
+
+// writeSpeed replaces the results of speed tests. There are only a few.
+func (s *store) writeSpeed(ctx context.Context, rows []speed.Kept) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // after a commit this does nothing
+	if _, err := tx.ExecContext(ctx, "DELETE FROM speed"); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO speed VALUES (?, ?)", r.At.Unix(), r.Data); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *store) readSpeed(ctx context.Context, now time.Time) (rows []speed.Kept, err error) {
+	found, err := s.db.QueryContext(ctx, "SELECT at, data FROM speed WHERE at >= ? AND at <= ? ORDER BY at", now.Add(-keepHour).Unix(), now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer found.Close()
+	for found.Next() {
+		var at int64
+		var k speed.Kept
+		if err := found.Scan(&at, &k.Data); err != nil {
+			return nil, err
+		}
+		k.At = time.Unix(at, 0)
+		rows = append(rows, k)
 	}
 	return rows, found.Err()
 }

@@ -1,0 +1,19 @@
+{
+  "resultId": "speed-example",
+  "at": "2026-12-29T10:00:00Z",
+  "way": "tunnel",
+  "mode": "DIRECT",
+  "exitId": "exit-example",
+  "profileId": "prof-example",
+  "serverKind": "librespeed",
+  "serverHost": "speed.example.net",
+  "networkId": "net-example",
+  "downMbps": 187.4,
+  "upMbps": 41.9,
+  "idleMs": 21.6,
+  "jitterMs": 1.3,
+  "downLoadedMs": 38.2,
+  "upLoadedMs": 44.7,
+  "bytesUsed": 286700000,
+  "reasonCode": null
+}

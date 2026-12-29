@@ -40,6 +40,7 @@ const (
 	reasonMissing        = "MISSING_REQUIREMENT"
 	reasonNotApplicable  = "NOT_APPLICABLE"
 	reasonLinkDown       = "TUNNEL_DOWN"
+	reasonLinkChanged    = "TUNNEL_CHANGED"
 	reasonNoHandshake    = "NO_HANDSHAKE"
 	reasonBypassRoute    = "BYPASS_ROUTE"
 	reasonRouteMissing   = "ROUTE_MISSING"

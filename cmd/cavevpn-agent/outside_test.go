@@ -44,9 +44,10 @@ var outside = map[string][]string{
 	"internal/resolver/service.go":              {"The DNS provider you chose"}, // Unbound is the program that asks
 	"internal/secrets/keychain.go":              {here},
 	"internal/secrets/keeper_linux.go":          {here},
+	"internal/speed/test.go":                    {"The server that measures your line"},
 	"internal/updates/fetch.go":                 {"The source of updates"},
 	"internal/updates/module.go":                {"The source of updates"},
-	"internal/verify/verify.go":                 {"The service that checks the exit's address"},
+	"internal/verify/verify.go":                 {"The service that checks the exit's address", "The DNS of the exit or home gateway"},
 	"cmd/cavevpn-agent/platform_darwin.go":      {here},
 	"cmd/cavevpn-agent/platform_linux.go":       {here},
 }
@@ -64,7 +65,7 @@ var reaching = map[string]*regexp.Regexp{
 	"os/exec":                         regexp.MustCompile(`^Command.*$`),
 	"os":                              regexp.MustCompile(`^StartProcess$`),
 	"golang.zx2c4.com/wireguard/conn": regexp.MustCompile(`^New.*Bind$`),
-	"github.com/train-cell/cavevpn/internal/dns": regexp.MustCompile(`^Exchange$`),
+	"github.com/train-cell/cavevpn/internal/dns": regexp.MustCompile(`^(Exchange|Addresses)$`),
 	"golang.org/x/sys/unix":                      regexp.MustCompile(`^(Connect|Sendto|Sendmsg.*)$`),
 	"golang.org/x/sys/windows":                   regexp.MustCompile(`^(Connect.*|WSASend.*|CreateProcess.*)$`),
 	"golang.org/x/crypto/ssh":                    regexp.MustCompile(`^(Dial|NewClient.*)$`),

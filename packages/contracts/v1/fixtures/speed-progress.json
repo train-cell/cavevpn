@@ -1,0 +1,8 @@
+{
+  "operationId": "op-test-0061",
+  "phase": "download",
+  "percent": 42,
+  "mbps": 187.4,
+  "latencyMs": 23.1,
+  "bytesUsed": 93700000
+}

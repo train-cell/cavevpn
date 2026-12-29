@@ -5,8 +5,9 @@ import { chosenProfile, go, openDialog, perform, setQuery, useAgent, useApp, use
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
 import { useStatus, StatusIcon } from "../shell/StatusStrip";
-import { abilityName } from "../state/abilities";
+import { abilityName, canFilter } from "../state/abilities";
 import { usesTunnel } from "../state/connection";
+import { Answers, NobodyAnswers } from "./Filters";
 import { AccessNeeded, Loaded } from "./parts";
 import { Look } from "./Settings";
 
@@ -26,6 +27,7 @@ const T = texts({
   chooseText: ["Μπορείς να προσθέσεις τα υπόλοιπα αργότερα.", "You can add the rest later."],
   filters: ["Τοπικά φίλτρα", "Local filters"],
   filtersText: ["Μπλοκάρει διαφημίσεις, ιχνηλάτες και επικίνδυνα domains σε αυτόν τον υπολογιστή. Η IP σου δεν αλλάζει. Δεν χρειάζεσαι τίποτα άλλο. Τα ερωτήματα DNS που δεν μπλοκάρονται πάνε κρυπτογραφημένα στον πάροχο που διαλέγεις.", "Blocks ads, trackers and dangerous domains on this computer. Your IP does not change. You need nothing else. DNS queries that are not blocked go encrypted to the provider you choose."],
+  filtersMissing: ["Δεν λειτουργούν σε αυτόν τον υπολογιστή. Η σελίδα Φίλτρα λέει τι λείπει.", "They do not work on this computer. The Filters page says what is missing."],
   wireguard: ["Έχω σύνδεση WireGuard", "I have a WireGuard connection"],
   wireguardText: ["Η IP σου αλλάζει σε αυτή του server. Χρειάζεσαι το αρχείο .conf. Όλη η κίνηση πηγαίνει κρυπτογραφημένη στον server που σου το έδωσε.", "Your IP changes to that of the server. You need the .conf file. All traffic goes encrypted to the server that gave it to you."],
   own: ["Έχω δική μου πύλη ή server εξόδου", "I have my own gateway or exit server"],
@@ -38,6 +40,7 @@ const T = texts({
   permissionText: ["Όταν ενεργοποιήσεις την προστασία, το λειτουργικό θα ζητήσει άδεια να αλλάξει το DNS, τις διαδρομές και το firewall αυτού του υπολογιστή. Αν αρνηθείς, δεν αλλάζει τίποτα και μπορείς να δοκιμάσεις ξανά όποτε θέλεις.", "When you turn protection on, the operating system will ask for permission to change the DNS, the routes and the firewall of this computer. If you refuse, nothing changes and you can try again whenever you like."],
   test: ["Δοκίμασέ το τώρα ή αργότερα", "Try it now or later"],
   testFilters: ["Θα ενεργοποιηθούν τα τοπικά φίλτρα και θα ελεγχθεί ότι απαντούν.", "The local filters will turn on, and a check will show that they answer."],
+  testProvider: ["Διάλεξε πρώτα ποιος απαντά στα ερωτήματα DNS που δεν μπλοκάρονται.", "First choose who answers the DNS queries that are not blocked."],
   testExit: ["Πρόσθεσε πρώτα την έξοδό σου. Μετά η σύνδεση γίνεται με ένα πάτημα από τον χάρτη.", "Add your exit first. After that, one press on the map connects you."],
   testReady: ["Η έξοδος «{name}» είναι έτοιμη. Η σύνδεση θα ανοίξει τη σήραγγα και θα ελέγξει DNS, IPv6 και διαρροές.", "The exit “{name}” is ready. Connecting opens the tunnel and checks DNS, IPv6 and leaks."],
   run: ["Ενεργοποίηση φίλτρων", "Turn filters on"],
@@ -56,17 +59,22 @@ const isDraft = (v: unknown): v is { step: 1 | 2 | 3 | 4; way: Way } => isRecord
 export default function Welcome(): ReactElement {
   const app = useApp();
   const t = useText(T);
-  const [{ step, way }, set] = useState(() => kept(DRAFT, isDraft) ?? { step: 1 as const, way: "filters" as Way });
+  const [{ step, way: picked }, set] = useState(() => kept(DRAFT, isDraft) ?? { step: 1 as const, way: "filters" as Way });
+  // What cannot run here is no place to begin.
+  const noFilters = useAgent((s) => canFilter(s) === false);
+  const way = noFilters && picked === "filters" ? "wireguard" : picked;
   const title = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
   useEffect(() => {
     keep(DRAFT, { step, way });
+    if (step > 1) app.ui.set({ welcomed: true });
     if (first.current) first.current = false;
     else title.current?.focus();
-  }, [step, way]);
+  }, [app, step, way]);
   const move = (to: number): void => set((s) => ({ ...s, step: Math.max(1, Math.min(4, to)) as 1 }));
   const finish = (): void => {
     keep(DRAFT, null);
+    app.ui.set({ welcomed: true });
     setQuery(app, "");
     go(app, "map");
     void app.actions.call("prefs:onboarding", "preferences.patch", { onboardingDone: true }).then((r) => {
@@ -114,7 +122,7 @@ export default function Welcome(): ReactElement {
                 value={way}
                 onChange={(next) => set((s) => ({ ...s, way: next }))}
                 choices={[
-                  { value: "filters", label: t("filters"), detail: t("filtersText") },
+                  { value: "filters", label: t("filters"), detail: t(noFilters ? "filtersMissing" : "filtersText"), disabled: noFilters },
                   { value: "wireguard", label: t("wireguard"), detail: t("wireguardText") },
                   { value: "own", label: t("own"), detail: t("ownText") },
                 ]}
@@ -186,6 +194,8 @@ function TestStep({ way }: { way: Way }): ReactElement {
   const panel = usePanel();
   const pending = usePending(CONNECTION);
   const failure = useFailure(CONNECTION);
+  // Unknown until the page of the filters has its answer. The service refuses without one.
+  const provider = useAgent((s) => s.filters.data?.resolverId ?? null);
   useEffect(() => {
     // The wizard choice decides which profile the button uses.
     const wanted = profiles?.find((p) => usesTunnel(p) === (way !== "filters"));
@@ -196,10 +206,16 @@ function TestStep({ way }: { way: Way }): ReactElement {
   const resting = state === "OFF" || state === undefined;
   return (
     <>
-      <p>{way === "filters" ? t("testFilters") : canConnect && panel.chosen ? t("testReady", { name: panel.chosen.label }) : t("testExit")}</p>
+      <p>{way === "filters" ? t(provider ? "testFilters" : "testProvider") : canConnect && panel.chosen ? t("testReady", { name: panel.chosen.label }) : t("testExit")}</p>
+      {way === "filters" ? (
+        <>
+          <NobodyAnswers />
+          <Loaded name="filters">{(filters) => <Answers filters={filters} />}</Loaded>
+        </>
+      ) : null}
       <div className="row">
         {way === "filters" ? (
-          <Button variant="primary" size="l" disabled={!ready || !resting} pending={pending ? t("sending") : null} onClick={() => void perform(app, "enable-filters")}>
+          <Button variant="primary" size="l" disabled={!ready || !resting || !provider} pending={pending ? t("sending") : null} onClick={() => void perform(app, "enable-filters")}>
             {t("run")}
           </Button>
         ) : canConnect ? (

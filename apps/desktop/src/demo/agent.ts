@@ -1,12 +1,14 @@
 import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
-import { asksStrict, strictLacks } from "../state/abilities";
+import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, mismatches } from "../state/connection";
 import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
-import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { DemoSpeed, SERVERS, type SpeedChoice, type SpeedEnd, type SpeedPast } from "./speed";
+import { wayNow, whyNotNow } from "../state/speed";
+import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -18,6 +20,8 @@ export interface DemoOptions {
   exits: Exit[] | null;
   gateway: "none" | "pending" | "active";
   onboarding: boolean;
+  /** Just installed: nothing is there that a person has to make first. */
+  fresh: boolean;
   history: boolean;
   /** History from before, while storing is off. */
   stored: boolean;
@@ -40,15 +44,27 @@ export interface DemoOptions {
   managed: boolean;
   /** What a model on this computer does with a question. */
   model: "off" | "answers" | "slow" | "unusable" | "unreachable";
+  /** The server for speed tests that was chosen earlier. */
+  speedServer: SpeedChoice;
+  /** What was measured earlier. */
+  speedPast: SpeedPast;
+  /** How a speed test ends. */
+  speedEnd: SpeedEnd;
+  /** Whether the exit answers when a pause ends, or only after `answerAgain`. */
+  pauseEnd: "back" | "away";
   look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
 }
+
+/** A refusal as the service words it: the code and what may be shown about it. */
+const refusal = (reasonCode: ApiError["reasonCode"], safeParams?: NonNullable<ApiError["safeParams"]>, nextAction: ApiError["nextAction"] = null): AgentError =>
+  new AgentError({ ...apiError(reasonCode, false), nextAction, ...(safeParams ? { safeParams } : {}) });
 
 const onOff = (on: boolean): string => (on ? "on" : "off");
 
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 /** What the service answers without asking which version of the settings the window has seen. */
-const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "diagnostics.preview", "recovery.inspect", "service.status"]);
+const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
 
 const PRINT = "630D-CD29-66C4-3366-9112-5448";
 const KEY_DEVICE = "DEMO0000000000000000000000000000000000000000=";
@@ -88,7 +104,9 @@ export class DemoAgent implements Bridge {
   private nextEnd: (() => void) | null = null;
   private thinking: (() => void) | null = null;
   readonly gateway: DemoGateway;
+  readonly speed: DemoSpeed;
   private approved = false;
+  private network = "net-2";
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
 
@@ -101,14 +119,34 @@ export class DemoAgent implements Bridge {
     this.snapshot = SCENES[options.scene]();
     this.exits = options.exits ?? demoExits();
     this.updates = demoUpdates(options.updates);
+    if (options.fresh) {
+      this.exits = options.exits ?? [];
+      [this.profiles, this.exceptions, this.personal] = [[], [], []];
+      this.filters = freshFilters();
+    }
     if (options.managed) this.profiles = [...this.profiles, managedProfile()];
-    this.rules = demoRules(options.moved);
-    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
+    this.rules = demoRules(options.moved).filter((rule) => rule.builtin || !options.fresh);
+    this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, speedServer: SERVERS[options.speedServer], historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null } : {}) };
     this.stored = options.history || options.stored;
     this.binding =
       options.gateway === "none"
         ? null
         : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "Οικογένεια" };
+    this.speed = new DemoSpeed(
+      {
+        clock,
+        way: () => wayNow({ link: this.link, snapshot: this.snapshot }),
+        network: () => this.network,
+        why: () => whyNotNow({ link: this.link, snapshot: this.snapshot }),
+        server: () => this.preferences.speedServer,
+        // It changes nothing, so the generation stays.
+        operation: () => ({ ...this.operation("speed-test"), generation: this.snapshot.generation }),
+        over: (operation, result) => this.over(operation, result),
+        emit: (event, data, more) => this.emit(event, data as never, more),
+      },
+      options.speedPast,
+      { how: options.speedEnd },
+    );
     clock.every(options.pace, () => this.tick());
     this.watchEnds();
   }
@@ -217,6 +255,16 @@ export class DemoAgent implements Bridge {
     if (unheard) return;
     if (change.exits) this.emit("exits.changed", {});
     if (change.profiles) this.emit("profiles.changed", {});
+  }
+  /** The computer goes to another network that it knows. */
+  moveTo(networkId: "net-1" | "net-2"): void {
+    this.network = networkId;
+    this.emit("networks.changed", {});
+  }
+  /** The exit that was away at the end of a pause is there again, and the service, which never stopped trying, connects. */
+  answerAgain(): void {
+    this.options.pauseEnd = "back";
+    if (this.snapshot.state === "BLOCKED") this.resume();
   }
   emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
     const { streamId, sequence, revision, generation } = this.snapshot;
@@ -327,10 +375,13 @@ export class DemoAgent implements Bridge {
     this.checkLimit(profile);
     const missing = profile.routingMode === "LOCAL_FILTER" ? [] : target ? mismatches(target, profile, this.clock.now()) : ["no-exit"];
     if (missing.length) throw new AgentError({ ...apiError("NO_SAFE_EXIT", false), safeParams: { missing } });
+    const local = profile.dnsPolicy === "local-filter";
+    if (local && this.filters.resolverId === null) throw refusal("PROFILE_UNSUPPORTED", { missing: ["dns-provider"] }, "resolver.setUpstream");
     const lacks = asksStrict(profile) ? (strictLacks(demoCapabilities(this.options.platform)) ?? []) : [];
     if (lacks.length) throw new AgentError({ ...apiError("PROFILE_UNSUPPORTED", false), safeParams: { missing: lacks } });
     const operation = this.operation(type);
-    const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
+    const viaGateway = profile.routingMode === "HOME_GATEWAY" || profile.routingMode === "GATEWAY_EXIT";
+    const requested = { requestedProfileId: profileId, requestedExitId: viaGateway ? null : (target?.exitId ?? null), desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
     const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
     const generation = operation.generation;
     this.before = ACTIVE_STATES.includes(this.snapshot.state) ? this.snapshot : null;
@@ -355,13 +406,34 @@ export class DemoAgent implements Bridge {
             streamId: this.snapshot.streamId,
             sequence: this.snapshot.sequence,
             activeProfileId: profileId,
-            activeExitId: target!.exitId,
+            activeExitId: viaGateway ? null : target!.exitId,
             exitIp: { status: target!.exitIpStatus === "verified" ? "verified" : target!.exitIpStatus === "observed" ? "observed" : "not-configured", checkedAt: at(from) },
             evidence: done.evidence.map((e) => (e.status === "pass" ? { ...e, checkedAt: at(from), expiresAt: at(from + 90) } : e)),
           });
         },
       ]);
     }
+    return { operationId: operation.operationId, operation };
+  }
+
+  private resume(): { operationId: string; operation: Operation } {
+    const { requestedProfileId, activeProfileId, requestedExitId, activeExitId } = this.snapshot;
+    this.snapshot = { ...this.snapshot, pausedUntil: null };
+    if (this.options.pauseEnd === "away") return this.closed(this.operation("resume"));
+    return this.connect(requestedProfileId ?? activeProfileId ?? "prof-exit", requestedExitId ?? activeExitId, "connect");
+  }
+
+  /** Nobody answers after a pause. Traffic stops, and the service goes on trying. */
+  private closed(operation: Operation): { operationId: string; operation: Operation } {
+    const { generation } = operation;
+    const { requestedProfileId, requestedExitId } = this.snapshot;
+    this.push({ state: "CONNECTING", operation, generation, reasonCode: null });
+    this.play([
+      () => {
+        const over: Operation = { ...this.over(operation), stage: "failed", result: "error", reasonCode: "TUNNEL_LOST" };
+        this.push({ ...SCENES.lost(), activeProfileId: null, requestedProfileId, requestedExitId, operation: over, generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence });
+      },
+    ]);
     return { operationId: operation.operationId, operation };
   }
 
@@ -446,6 +518,8 @@ export class DemoAgent implements Bridge {
       const refuse = (field: string): AgentError => new AgentError({ ...apiError("INVALID_REQUEST", false), safeParams: { field } });
       if (patch.localModelUrl && !/^http:\/\/(127(\.\d{1,3}){3}|\[::1\])(:[1-9]\d{0,4})?\/?$/.test(patch.localModelUrl)) throw refuse("localModelUrl");
       if (patch.localModelName && !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(patch.localModelName)) throw refuse("localModelName");
+      const { speedServer } = patch;
+      if (speedServer && (speedServer.kind === "cloudflare" ? speedServer.url !== SERVERS.cloudflare!.url : !/^https:\/\/[^/?#@\s]+\/[^?#\s]*$/.test(speedServer.url))) throw refuse("speedServer");
       return (this.preferences = { ...this.preferences, ...patch });
     },
     "advice.ask": (request) => {
@@ -459,12 +533,15 @@ export class DemoAgent implements Bridge {
       if (waiting) this.think(adviceId, model!, request);
       return { adviceId, rules, exitIds, waiting, reasonCode: waiting ? null : model ? "NO_SAFE_EXIT" : "MODEL_OFF" };
     },
-    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: false }, { networkId: "net-2", label: null, kind: "wifi", current: true }] }),
+    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: this.network === "net-1" }, { networkId: "net-2", label: null, kind: "wifi", current: this.network === "net-2" }] }),
     "profiles.save": ({ profile }) => {
-      if (this.profiles.find((p) => p.profileId === profile.profileId)?.managed) throw new AgentError(apiError("POLICY_MANAGED", false));
+      const old = this.profiles.find((p) => p.profileId === profile.profileId);
+      if (old?.managed) throw refusal("POLICY_MANAGED");
       this.checkLimit(profile);
+      if (old && old.revision !== profile.revision) throw refusal("STALE_REVISION", { revision: old.revision });
       const saved = { ...profile, revision: profile.revision + 1 };
-      this.profiles = this.profiles.map((p) => (p.profileId === saved.profileId ? saved : p));
+      this.profiles = old ? this.profiles.map((p) => (p === old ? saved : p)) : [...this.profiles, saved];
+      this.emit("profiles.changed", {});
       return saved;
     },
     "profiles.clone": ({ profileId, displayName }) => {
@@ -579,11 +656,23 @@ export class DemoAgent implements Bridge {
     "connection.cancel": ({ operationId }) => this.cancel(operationId),
     "connection.disconnect": () => this.rest(this.operation("disconnect", "DISCONNECTING")),
     "connection.pause": ({ minutes }) => {
+      const profile = this.profiles.find((p) => p.profileId === this.snapshot.activeProfileId);
+      if (profile && cannotPause(profile)) throw new AgentError({ ...apiError("CONFLICT", false), safeParams: { reason: "STRICT_CANNOT_PAUSE" } });
       this.stop();
-      this.push({ state: "PAUSED", operation: null, pausedUntil: new Date(this.clock.now() + minutes * 60_000).toISOString() });
+      const { activeProfileId, activeExitId } = this.snapshot;
+      const pausedUntil = new Date(this.clock.now() + minutes * 60_000).toISOString();
+      // Nothing carries the traffic now. What comes back afterwards is what was asked for.
+      this.push({ state: "PAUSED", operation: null, pausedUntil, activeProfileId: null, activeExitId: null, requestedProfileId: activeProfileId, requestedExitId: activeExitId });
+      // The service ends a pause by itself, whether a window is open or not.
+      this.clock.after(minutes * 60_000, () => {
+        if (this.snapshot.state === "PAUSED" && this.snapshot.pausedUntil === pausedUntil) this.resume();
+      });
       return this.done("pause");
     },
-    "connection.resume": () => this.connect(this.snapshot.activeProfileId ?? "prof-exit", this.snapshot.activeExitId, "connect"),
+    "connection.resume": () => {
+      if (this.snapshot.state !== "PAUSED") throw new AgentError({ ...apiError("CONFLICT", false), safeParams: { reason: "NOT_PAUSED" } });
+      return this.resume();
+    },
     "policy.preview": ({ kind, profile, rule, removeRuleId, resolverId }) => {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];
@@ -647,9 +736,18 @@ export class DemoAgent implements Bridge {
     },
     "health.run": ({ revealExitIp }) => ({ snapshot: this.snapshot, exitIpV4: revealExitIp ? "203.0.113.24" : null, exitIpV6: revealExitIp ? "2001:db8::24" : null }),
     "metrics.summary": ({ window }) => this.summary(window),
+    "speed.run": () => this.speed.run(),
+    "speed.cancel": () => {
+      this.speed.cancel();
+      return {};
+    },
+    "speed.results": () => this.speed.read(),
     // Deleting and storing are two separate things, as in the product.
     "history.clear": ({ scope }) => {
-      if (scope !== "audit") this.stored = false;
+      if (scope !== "audit") {
+        this.stored = false;
+        this.speed.clear();
+      }
       return { cleared: scope === "all" ? ["metrics", "audit"] : [scope] };
     },
     "diagnostics.preview": () => ({ previewId: "diag-1", expiresAt: at(900), fields: [{ name: "system", value: "lab" }, { name: "state", value: this.snapshot.state }], excluded: ["ip-addresses", "domains", "keys", "network-names", "file-paths", "server-names", "locations"], byteSize: 412 }),

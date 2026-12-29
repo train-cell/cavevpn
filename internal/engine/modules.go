@@ -181,7 +181,7 @@ func (h host) RunOperation(kind string, fn func(ctx context.Context, stage func(
 	}
 	e.mu.Lock()
 	e.m.putOp(op)
-	e.publish(h.f, "operation.progress", op)
+	e.tellOp(h.f, op)
 	e.mu.Unlock()
 	e.bg(func() {
 		err := func() (err *agentapi.Error) {
@@ -222,7 +222,7 @@ func (e *Engine) editOp(id string, f func(*contracts.Operation)) (contracts.Oper
 	f(&o)
 	if o != before {
 		e.m.putOp(o)
-		e.publish(nil, "operation.progress", o)
+		e.tellOp(nil, o)
 		e.refresh()
 	}
 	return o, true

@@ -87,6 +87,7 @@ const ACTIONS = texts<Operation["type"]>({
   "update-install": ["Εγκατάσταση ενημέρωσης", "Install an update"],
   "recovery-restore": ["Ανάκτηση δικτύου", "Restore the network"],
   "exit-measure": ["Μέτρηση εξόδων", "Measure exits"],
+  "speed-test": ["Τεστ ταχύτητας", "Speed test"],
 });
 
 const ORDER: readonly CheckName[] = ["tunnel", "route", "dns", "egressV4", "egressV6", "block"];

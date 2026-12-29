@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"cmp"
+	"crypto/ecdh"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
@@ -25,22 +26,30 @@ type wire interface {
 }
 
 type wireStats struct {
-	peer      string // public key in hex
+	own       []byte   // public key of this computer
+	peers     [][]byte // public keys of the exits, of which there is one
 	endpoint  netip.AddrPort
 	rx, tx    uint64
 	handshake time.Time
 }
 
 // parseStats takes only what is needed. The text also holds the private key, so
-// it is never kept or logged.
+// it is never kept or logged. Only the public half of it is.
 func parseStats(out string) wireStats {
 	var s wireStats
 	var sec, nsec int64
 	for l := range strings.SplitSeq(out, "\n") {
 		k, v, _ := strings.Cut(l, "=")
 		switch k {
+		case "private_key":
+			if b, err := hex.DecodeString(v); err == nil {
+				if k, err := ecdh.X25519().NewPrivateKey(b); err == nil {
+					s.own = k.PublicKey().Bytes()
+				}
+			}
 		case "public_key":
-			s.peer = v
+			b, _ := hex.DecodeString(v)
+			s.peers = append(s.peers, b)
 		case "endpoint":
 			s.endpoint, _ = netip.ParseAddrPort(v)
 		case "rx_bytes":

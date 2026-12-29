@@ -38,32 +38,61 @@ const (
 
 var errNoBus = errors.New("no system bus")
 
+// busLimit is how long the bus may take to greet. The library waits for ever.
+const busLimit = 5 * time.Second
+
+// connectBus gives up when ctx ends or after busLimit. The connection itself
+// does not end with ctx.
+func connectBus(ctx context.Context) (*dbus.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, busLimit)
+	defer cancel()
+	life, end := context.WithCancel(context.WithoutCancel(ctx))
+	inTime := context.AfterFunc(ctx, end)
+	c, err := dbus.ConnectSystemBus(dbus.WithContext(life))
+	if inTime() && err == nil {
+		return c, nil
+	}
+	end() // this closes it
+	return nil, errors.Join(errNoBus, err, ctx.Err())
+}
+
 // system returns the shared connection to the system bus and reconnects after
 // the bus was restarted.
-func (a *Adapter) system() (*dbus.Conn, error) {
-	a.busMu.Lock()
+func (a *Adapter) system(ctx context.Context) (*dbus.Conn, error) {
+	for !a.busMu.TryLock() { // somebody else may be waiting for the greeting, with more time
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(errNoBus, ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	defer a.busMu.Unlock()
 	if a.bus != nil && a.bus.Connected() {
 		return a.bus, nil
 	}
-	c, err := dbus.ConnectSystemBus()
+	c, err := connectBus(ctx)
 	if err != nil {
-		return nil, errors.Join(errNoBus, err)
+		return nil, err
 	}
 	a.bus = c
 	return c, nil
 }
 
 func hasOwner(ctx context.Context, c *dbus.Conn, name string) bool {
-	var ok bool
-	err := c.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&ok)
-	return err == nil && ok
+	ok, _ := findOwner(ctx, c, name)
+	return ok
+}
+
+// findOwner tells "nobody is there" from "nobody answered".
+func findOwner(ctx context.Context, c *dbus.Conn, name string) (ok bool, err error) {
+	err = c.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&ok)
+	return err == nil && ok, err
 }
 
 // nmProcess is the bus address of the running NetworkManager. A new process gets
 // a new one.
 func (a *Adapter) nmProcess(ctx context.Context) string {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return ""
 	}
@@ -102,7 +131,7 @@ func afOf(a netip.Addr) int32 {
 // setResolved makes our link the one that answers every name. "~." is a
 // routing domain that matches everything, so no other link is asked.
 func (a *Adapter) setResolved(ctx context.Context, link int, servers []netip.Addr) error {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return err
 	}
@@ -149,7 +178,7 @@ func (a *Adapter) setResolved(ctx context.Context, link int, servers []netip.Add
 }
 
 func (a *Adapter) revertResolved(ctx context.Context, link int) {
-	if c, err := a.system(); err == nil && hasOwner(ctx, c, resolvedName) {
+	if c, err := a.system(ctx); err == nil && hasOwner(ctx, c, resolvedName) {
 		o := c.Object(resolvedName, resolvedPath)
 		_ = o.CallWithContext(ctx, resolvedIface+".RevertLink", 0, int32(link)).Err
 		_ = o.CallWithContext(ctx, resolvedIface+".FlushCaches", 0).Err
@@ -159,7 +188,7 @@ func (a *Adapter) revertResolved(ctx context.Context, link int) {
 // resolvedState reads back what resolved uses for a link, and whether another
 // link would catch names before ours.
 func (a *Adapter) resolvedState(ctx context.Context, link int) (servers []netip.Addr, all bool, others []string, err error) {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -310,7 +339,7 @@ func nmAddresses(addrs []netip.Prefix, dns platform.DNS, v6 bool) map[string]dbu
 // nmActivate creates or updates our link through NetworkManager and waits until
 // it is up.
 func (a *Adapter) nmActivate(ctx context.Context, link string, s settings) error {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return err
 	}
@@ -320,6 +349,9 @@ func (a *Adapter) nmActivate(ctx context.Context, link string, s settings) error
 	// to one handshake.
 	if dev, active := a.nmActiveDevice(ctx, c, link, s); active {
 		err := c.Object(nmName, dev).CallWithContext(ctx, nmDev+".Reapply", 0, s, uint64(0), uint32(0)).Err
+		if err == nil {
+			err = a.nmKeep(ctx, c, s)
+		}
 		if err == nil {
 			return nil
 		}
@@ -385,6 +417,19 @@ func (a *Adapter) nmActivate(ctx context.Context, link string, s settings) error
 	}
 }
 
+// nmKeep puts the settings into the profile as well. Reapply changes only the
+// running link, and NetworkManager would bring the earlier exit back from the
+// profile when it is started again.
+func (a *Adapter) nmKeep(ctx context.Context, c *dbus.Conn, s settings) error {
+	var conn dbus.ObjectPath
+	if err := c.Object(nmName, nmPath+"/Settings").CallWithContext(ctx, nmName+".Settings.GetConnectionByUuid", 0,
+		s["connection"]["uuid"].Value()).Store(&conn); err != nil {
+		return err
+	}
+	const inMemory, noReapply = 0x2, 0x40
+	return c.Object(nmName, conn).CallWithContext(ctx, nmConn+".Update2", 0, s, uint32(inMemory|noReapply), map[string]dbus.Variant{}).Err
+}
+
 // nmActiveDevice finds our running link if it was made from the same profile.
 func (a *Adapter) nmActiveDevice(ctx context.Context, c *dbus.Conn, link string, s settings) (dbus.ObjectPath, bool) {
 	var dev dbus.ObjectPath
@@ -407,7 +452,7 @@ func (a *Adapter) nmRemove(ctx context.Context, link string) error {
 	if link == dnsLink {
 		id = nmDNS
 	}
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		if errors.Is(err, errNoBus) {
 			return nil
@@ -430,7 +475,7 @@ func (a *Adapter) nmRemove(ctx context.Context, link string) error {
 }
 
 func (a *Adapter) nmOwns(ctx context.Context, link string) bool {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil || !hasOwner(ctx, c, nmName) {
 		return false
 	}
@@ -444,7 +489,7 @@ func (a *Adapter) nmOwns(ctx context.Context, link string) bool {
 
 // nmDNSServers returns the servers NetworkManager uses now, best first.
 func (a *Adapter) nmDNSServers(ctx context.Context, link string) (ours []netip.Addr, others bool, err error) {
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -502,21 +547,25 @@ func (a *Adapter) findFacts(ctx context.Context) Facts {
 		}
 	}
 
-	c, err := a.system()
+	c, err := a.system(ctx)
 	if err != nil {
+		f.BusSilent = silent(err)
 		return f
 	}
-	f.Resolved = hasOwner(ctx, c, resolvedName)
-	if hasOwner(ctx, c, nmName) {
-		f.NM = true
+	var resolved, nm error
+	f.Resolved, resolved = findOwner(ctx, c, resolvedName)
+	if f.NM, nm = findOwner(ctx, c, nmName); f.NM {
 		f.NMVersion, _ = property[string](ctx, c.Object(nmName, nmPath), nmName, "Version")
 		f.NMWireGuard = atLeast(f.NMVersion, 1, 20)
 		f.NMDNSMode, _ = property[string](ctx, c.Object(nmName, nmPath+"/DnsManager"), nmDNSIf, "Mode")
 		f.NMResolvConf, _ = property[string](ctx, c.Object(nmName, nmPath+"/DnsManager"), nmDNSIf, "RcManager")
 	}
 	var state string
-	if c.Object(systemdName, systemdPath).CallWithContext(ctx, systemdName+".Manager.GetUnitFileState", 0, GuardUnit).Store(&state) == nil {
+	unit := c.Object(systemdName, systemdPath).CallWithContext(ctx, systemdName+".Manager.GetUnitFileState", 0, GuardUnit).Store(&state)
+	if unit == nil {
 		f.BootUnit = state == "enabled" || state == "static"
 	}
+	// A service that says no is an answer. Nothing within the time is none.
+	f.BusSilent = ctx.Err() != nil || slices.ContainsFunc([]error{resolved, nm, unit}, silent)
 	return f
 }

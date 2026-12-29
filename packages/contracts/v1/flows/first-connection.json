@@ -1,0 +1,84 @@
+{
+  "about": "Everything the window sends from the first start after an installation until it is connected and disconnected again, with one WireGuard file. The tests of the window compare it with what the window sends, and the tests of the engine play it on an empty database.",
+  "requests": [
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "vpn",
+          "displayName": "VPN",
+          "routingMode": "DIRECT",
+          "dnsPolicy": "tunnel",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null
+        }
+      }
+    },
+    {
+      "command": "profiles.save",
+      "payload": {
+        "profile": {
+          "profileId": "local-filters",
+          "displayName": "Local filters",
+          "routingMode": "LOCAL_FILTER",
+          "dnsPolicy": "local-filter",
+          "failureMode": "manual",
+          "preferredExitId": null,
+          "allowedExitIds": [],
+          "lanAccess": false,
+          "preset": "none",
+          "revision": 0,
+          "autoConnect": {
+            "onLogin": false,
+            "onUntrustedWifi": false,
+            "trustedNetworkIds": [],
+            "onlyOnAcPower": false
+          },
+          "blockWithoutExitIp": false,
+          "gatewayId": null
+        }
+      }
+    },
+    {
+      "command": "exits.save",
+      "payload": {
+        "handle": "$handle",
+        "label": "Zürich",
+        "locationId": null,
+        "locationKind": "unknown",
+        "costNote": null
+      }
+    },
+    {
+      "command": "connection.connect",
+      "payload": {
+        "profileId": "vpn",
+        "exitId": "$exit"
+      },
+      "until": "EXIT_ACTIVE"
+    },
+    {
+      "command": "preferences.patch",
+      "payload": {
+        "onboardingDone": true
+      }
+    },
+    {
+      "command": "connection.disconnect",
+      "payload": {},
+      "until": "OFF"
+    }
+  ]
+}

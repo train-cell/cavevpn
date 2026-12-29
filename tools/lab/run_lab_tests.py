@@ -886,6 +886,63 @@ def switch_exit(pc, line):
     return f"longest gap {max(gaps):.0f} ms, 0 leaks in {r['Frames']} frames, old exit closed afterwards"
 
 
+def exits_on_the_link(pc):
+    """The numbers of the exits that the kernel has for our link."""
+    of = {sh(f"cvplt-exit{n}", "cat /tmp/pub").stdout.strip(): n for n in EXITS}
+    return sorted(of.get(k, 0) for k in sh(pc.box, "wg show cavevpn0 peers").stdout.split())
+
+
+def tunnel_changed(pc, line):
+    """Another program puts an earlier exit on our link, or the key for it. The
+    handshake of that exit can be fresh, so only the keys tell."""
+    first, second = pc.plan(1), pc.plan(2)
+    pc.connect(first)
+    other = f"wg set cavevpn0 peer {first['PublicKey']} endpoint {first['Endpoint']} allowed-ips"
+    for name, change in {
+        "beside it": f"{other} 10.82.99.0/24",
+        "in its place": f"wg set cavevpn0 peer {second['PublicKey']} remove && {other} 0.0.0.0/0,::/0",
+        "the key": f"wg set cavevpn0 private-key /var/lib/cvlab/client{KEYS[1]}.key",
+        "the address": f"wg set cavevpn0 peer {second['PublicKey']} endpoint {first['Endpoint']}",
+        "what it may carry": f"wg set cavevpn0 peer {second['PublicKey']} allowed-ips 10.82.99.0/24",
+    }.items():
+        all_pass(pc.connect(second))
+        line.reset(E2)
+        sh(pc.box, change)
+        pc.traffic(1)
+        line.no_leak()  # the guard lets the tunnel go to the exit of the plan only
+        if name not in ("the address", "what it may carry"):
+            st = statuses(pc.drive("verify"))
+            check(st["Tunnel"] == ("fail", "TUNNEL_CHANGED"), f"{name}: {st}")
+        all_pass(pc.connect())
+        check(exits_on_the_link(pc) == [2] and pc.seen_as() == EXITS[2]["v4"], f"{name}: not repaired, the link has {exits_on_the_link(pc)}")
+    return "three changes of the keys noticed, all five repaired by the next attempt, 0 leaks"
+
+
+def network_manager_starts_again(pc, line):
+    """NetworkManager ends after a change of the exit and starts again. What it
+    keeps has to be the exit in use, or it brings the first one back."""
+    if sh(pc.box, "systemctl is-active NetworkManager", ok=False).returncode:
+        return "there is no NetworkManager here"
+    for strict in False, True:
+        for name, order in {
+            "restart": "systemctl restart NetworkManager",
+            "crash": "systemctl kill -s KILL NetworkManager; sleep 1; systemctl start NetworkManager",
+            "reapply": "nmcli device reapply cavevpn0",
+            "up": "nmcli connection up uuid $(nmcli -g GENERAL.CON-UUID device show cavevpn0)",
+        }.items():
+            pc.connect(pc.plan(1, Strict=strict))
+            all_pass(pc.connect(pc.plan(2, Strict=strict)))  # both have the same MTU, or the link is made anew
+            sh(pc.box, order)
+            until("NetworkManager", lambda: sh(pc.box, "nmcli -t -f RUNNING general", ok=False).stdout.strip() == "running")
+            time.sleep(5)  # it looks at every link first
+            when = f"{name}, {'strict' if strict else 'manual'}"
+            check(exits_on_the_link(pc) == [2], f"{when}: the link has {exits_on_the_link(pc)}")
+            all_pass(pc.drive("verify"))
+            check(pc.seen_as() == EXITS[2]["v4"], f"{when}: seen as {pc.seen_as()}")
+            pc.remove()
+    return "after a restart, a crash, a reapply and an activation by hand the link has the chosen exit and no other"
+
+
 def distant_exit(pc, line):
     """The exit is 40 ms away, as on a real line. Every connection and every
     change needs one handshake. A second one while the first is under way makes
@@ -1535,7 +1592,7 @@ SCENARIOS = [leak_test_can_fail, connect_and_verify, same_plan_twice, exit_disap
              ipv6_only_network, exit_without_ipv6, change_network, foreign_firewall, lan_exception, local_filters_only, tunnel_lost_then_filters, packets_waiting_for_the_router,
              held_until_checked, held_on_a_running_tunnel, held_packets_queued_earlier, hold_survives_a_crash, held_local_resolver, hold_needs_the_account,
              exit_starts_a_connection, exit_reaches_through, containers, containers_wait, containers_come_and_go, containers_beside_real_networks,
-             switch_exit, distant_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
+             switch_exit, tunnel_changed, network_manager_starts_again, distant_exit, smaller_mtu, smaller_path_behind_exit, strict_reverse_path, overlapping_network,
              recover_without_a_journal, recover_after_a_restart, recover_beside_foreign_changes, observe_events, remove_everything]
 
 

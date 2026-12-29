@@ -313,8 +313,12 @@ class Desktop:
         sh(self.box, f"kill -KILL {' '.join(self.runs())}")
         until("the app to be gone", lambda: not self.runs(), 5)
 
+    def finds(self, words):
+        """Something in the window says these words."""
+        return subprocess.run(["docker", "exec", *self.person, "python3", "/opt/images/window.py", "find", words], capture_output=True).returncode == 0
+
     def press(self, name):
-        """A button by the name that a screen reader says."""
+        """A button by the name that a screen reader says. Behind a dialog there is none."""
         def pressed():
             r = subprocess.run(["docker", "exec", *self.person, "python3", "/opt/images/window.py", "press", name], capture_output=True, text=True)
             trouble[:] = [r.stderr[-600:]]
@@ -833,6 +837,59 @@ def app_connects(pc, line):
     return f"0 of {r['Frames']} frames leaked once the app said it is connected. The tray: {' > '.join(dict.fromkeys(looks))}"
 
 
+def a_new_person(pc, line):
+    """From the installation to a connection, with nothing but the window. No
+    test prepares a profile or an exit here, because nobody does for a person."""
+    install(pc)
+    for things in ("profiles.list", "exits.list"):
+        check(lab.ask(things)["items"] == [], f"{things} is not empty after the installation")
+    # Through a pipe, because the file holds a key.
+    subprocess.run(["docker", "exec", "-i", "-u", "1000", pc.box, "sh", "-c", "umask 077; cat > /tmp/Zurich.conf"], input=lab.exit_file(1), text=True, check=True)
+    d = Desktop(pc)
+    d.press("Continue")
+    d.press("I have a WireGuard connection")
+    d.press("Continue")
+    d.press("Continue")
+    d.press("Add exit")
+    d.press("Choose file")
+    until("the dialog for the file", lambda: d.x("search --onlyvisible --name '^Add an exit from a file$'", ok=False).stdout.strip(), 20)
+    time.sleep(1)
+    d.x("key ctrl+l type --delay 15 /tmp/Zurich.conf")
+    time.sleep(0.5)
+    d.x("key Return")
+    until("the summary of the file", lambda: d.finds("This is what the file holds"), 20)
+    d.press("Continue")
+    d.press("Save")
+    until("the exit", lambda: lab.ask("exits.list")["items"], 20)
+    d.picture(f"{pc.name}-new-ready")
+    d.press("Connect")
+    d.says("External exit active", 40)
+    # The guide shows the state in a place of its own.
+    until("the guide to say it", lambda: d.finds("External exit active"), 20)
+    line.reset(1)
+    until("the exit", lambda: lab.seen_as() == "203.0.113.1", 20)
+    d.picture(f"{pc.name}-new-connected")
+    lab.traffic()
+    r = line.no_leak()
+    d.press("Open the map")
+    d.all_say("External exit active")
+    d.picture(f"{pc.name}-new-map")
+    d.press("Disconnect")
+    d.all_say("VPN is off")
+    open_network(pc)
+    made = [p["profileId"] for p in lab.ask("profiles.list")["items"]]
+    check(sorted(made) == ["local-filters", "vpn"], f"the window made {made}")
+    # A second start finds them and makes no others.
+    d.crash()
+    d.open()
+    d.press("Connect")
+    d.all_say("External exit active", 40)
+    d.press("Disconnect")
+    d.all_say("VPN is off")
+    check([p["profileId"] for p in lab.ask("profiles.list")["items"]] == made, "the second start changed the profiles")
+    return f"guide, file, Connect, seen as 203.0.113.1 with 0 of {r['Frames']} frames leaked, Disconnect. After a second start one press on Connect is enough"
+
+
 LOOK_AROUND = "Look around without turning anything on"
 UNSURE = "I cannot confirm the current protection"
 # The words of the window for the steps of an operation.
@@ -1013,7 +1070,7 @@ SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the
              upgrade_that_was_cut_off, the_version_before_again, what_does_not_fit, what_the_administrator_chose_stays,
              restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
              removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
-             own_resolver, unbound_of_ubuntu, somebody_without_access, another_server, app_connects, three_places_say_the_same, without_a_tray]
+             own_resolver, unbound_of_ubuntu, somebody_without_access, another_server, a_new_person, app_connects, three_places_say_the_same, without_a_tray]
 # With a kernel of its own. The rest says nothing new there, or needs a screen.
 ON_THE_COMPUTER = {honest_computer, first_installation, own_resolver, unbound_of_ubuntu, removed_while_connected, back_after_a_removal, nothing_stays_when_asked}
 
