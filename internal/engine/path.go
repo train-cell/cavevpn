@@ -77,33 +77,31 @@ func sameWay(a, b platform.Plan) bool {
 }
 
 // refusedPath ends a tunnel that still works but no longer leads where it
-// should. Somebody who asked for strict protection stays without a connection,
-// everybody else gets the ordinary network back, with the reason next to it.
+// should. Nobody chose to go on without one, so everything is closed, in every
+// profile, until the person decides or the gateway speaks up again.
 func (e *Engine) refusedPath(l *link, f *failure) {
 	c := &e.co
-	if !l.strict() && !l.needsIP() {
-		c.want, c.cur = nil, nil
-		e.replaceOp(e.startOp("disconnect").OperationID)
-		if e.release(f) {
-			e.settled("ok", "")
-		} else {
-			e.settled("error", e.reason())
-		}
-		return
-	}
 	ctx, done := e.begin(false)
 	defer done()
-	plan := l.plan
-	if l.strict() {
-		plan.Tunnel, plan.DNS = nil, platform.DNS{}
+	plan, bare := l.plan, l.plan
+	bare.Tunnel, bare.DNS = nil, platform.DNS{}
+	if l.canHold && !l.strict() {
+		plan.Hold = true // the tunnel stays, and only the agent may use it
 	} else {
-		plan.Hold = true
+		plan, plan.Strict = bare, true
 	}
-	// Until a person asks for something else, or the gateway speaks up again.
-	c.cur, c.was, c.refused, c.retryAt, c.tries = nil, true, true, 0, 0
+	c.cur, c.was, c.retryAt, c.tries, c.made = nil, true, 0, 0, false
+	// The gateway has decided, or it could not be asked, which can pass.
+	c.refused = !f.retry() && f.reason != "SECRET_STORE_LOCKED"
 	err := e.protect(ctx, c.op, plan)
-	if err == nil && plan.Tunnel == nil {
-		err = e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, plan, e.recorder(c.op)) })
+	if err != nil && !plan.Hold && !l.strict() {
+		// Not every system can do that. The guard of the connection lets everybody
+		// into the tunnel and nowhere else, and the tunnel goes.
+		plan = l.plan
+		err = e.protect(ctx, c.op, plan)
+	}
+	if err == nil && !plan.Hold {
+		err = e.system(ctx, func(ctx context.Context) error { return e.o.Adapter.Activate(ctx, bare, e.recorder(c.op)) })
 	}
 	_ = e.proveBlock(ctx, l, plan)
 	e.update(func(m *model) { m.f.phase, m.f.reason, m.f.asking = phaseBlocked, f.exact(), false })

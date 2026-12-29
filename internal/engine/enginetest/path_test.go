@@ -4,12 +4,14 @@ import (
 	"context"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
+	"github.com/train-cell/cavevpn/internal/contracts"
 )
 
 // home is a gateway module whose answer can change.
@@ -100,20 +102,73 @@ func TestGatewayMovesThisComputer(t *testing.T) {
 			a.until("HOME_ACTIVE")
 		})
 	})
-	t.Run("refused otherwise", func(t *testing.T) {
-		in(t, func(w *world) {
-			a, g := w.home(nil)
-			g.says(house, other)
-			g.host.(agentapi.Rechecker).Recheck()
-			a.until("OFF GATEWAY_OTHER_ROUTE")
-			if w.os.has("tunnel") || w.os.has("guard") || w.os.now() != "open" {
-				t.Errorf("something is left: %+v", w.os.c)
-			}
-			s := a.states()
-			if i := slices.Index(s, "CHECKING GATEWAY_PATH_CHECK"); i < 0 || slices.Contains(s[i:], "HOME_ACTIVE") {
-				t.Errorf("states %v", s)
-			}
-		})
+	// The tunnel still worked, and nobody disconnected. So a profile that is not
+	// strict stops as well, and the person decides what comes next.
+	t.Run("refused in manual mode", func(t *testing.T) {
+		for missing, want := range map[string]string{
+			"":                    "BLOCKED GATEWAY_OTHER_ROUTE",
+			"hold-until-verified": "BLOCKED GATEWAY_OTHER_ROUTE",
+			// The guard lets them into the tunnel and nowhere else, and there is none.
+			"hold-until-verified strict-killswitch": "DEGRADED GATEWAY_OTHER_ROUTE",
+		} {
+			in(t, func(w *world) {
+				for _, n := range strings.Fields(missing) {
+					w.os.caps[n] = contracts.CapabilitiesItemsItem{Name: n}
+				}
+				a, g := w.home(nil)
+				from := len(w.os.flows())
+				g.says(house, other)
+				g.host.(agentapi.Rechecker).Recheck()
+				time.Sleep(time.Second)
+				for range 2 {
+					s := say(a.snap())
+					if s != want || w.os.now() != "closed" {
+						t.Errorf("without %q: it says %s instead of %s, and applications reach %q", missing, s, want, w.os.now())
+					}
+					time.Sleep(20 * time.Minute)
+				}
+				if s := a.states(); slices.Contains(s[slices.Index(s, "CHECKING GATEWAY_PATH_CHECK"):], "HOME_ACTIVE") {
+					t.Errorf("states %v", s)
+				}
+				g.says(house, nil)
+				g.host.(agentapi.Rechecker).Recheck()
+				a.until("HOME_ACTIVE")
+				if f := w.os.flows()[from:]; slices.Contains(f, "open") {
+					t.Errorf("applications reached %q", f)
+				}
+				g.says(house, other)
+				g.host.(agentapi.Rechecker).Recheck()
+				a.until(want)
+				a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+				if a.until("OFF"); w.os.now() != "open" || w.os.has("guard") || w.os.has("tunnel") {
+					t.Errorf("something is left: %+v", w.os.c)
+				}
+			})
+		}
+	})
+	// Nothing is wrong with the way, only the question got no answer. It is asked
+	// again without anybody doing something.
+	t.Run("no answer for a while in manual mode", func(t *testing.T) {
+		for reason, e := range map[string]*agentapi.Error{
+			"TIMEOUT":             {Code: "TIMEOUT", Retryable: true},
+			"SECRET_STORE_LOCKED": {Code: "SECRET_STORE_LOCKED", Retryable: true},
+		} {
+			in(t, func(w *world) {
+				a, g := w.home(nil)
+				from := len(w.os.flows())
+				g.says(house, e)
+				g.host.(agentapi.Rechecker).Recheck()
+				time.Sleep(10 * time.Minute)
+				if s := say(a.snap()); s != "BLOCKED "+reason || w.os.now() != "closed" {
+					t.Errorf("it says %s, and applications reach %q", s, w.os.now())
+				}
+				g.says(house, nil)
+				a.within(3*time.Minute, "HOME_ACTIVE")
+				if f := w.os.flows()[from:]; slices.Contains(f, "open") {
+					t.Errorf("applications reached %q", f)
+				}
+			})
+		}
 	})
 	t.Run("another way", func(t *testing.T) {
 		in(t, func(w *world) {
