@@ -508,8 +508,12 @@ def cmd_package(args):
     if not script.exists():
         print("package script missing")
         return 1
-    target = args[0] if args else f"{platform.system().lower()}-{platform.machine().lower()}"
-    return run(["sh", str(script), target]).returncode
+    if args:
+        target = args[0]
+    else:
+        system = {"Darwin": "macos", "Linux": "linux-desktop", "Windows": "windows"}.get(platform.system(), "")
+        target = f"{system}-{'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'}"
+    return run(["bash", str(script), target]).returncode
 
 
 def cmd_verify(_args):
