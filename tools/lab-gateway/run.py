@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -780,6 +781,20 @@ def silent_provider(w: World) -> None:
         seen = c.sees()
         check(seen == EXIT4, f"a new connection to an address leaves through the exit: {seen}")
 
+        # An exit of somebody else may run no name service, and nobody may be
+        # downloading. Then only WireGuard itself says that it is there.
+        calm(c.m)
+        lab.exit.run("nft 'add table inet quiet; add chain inet quiet c { type filter hook input priority -300; }; add rule inet quiet c iifname cavevpn0 udp dport 53 drop'")
+        shut = closed_during(45)
+        check(not shut, f"an exit that answers no question itself stays proven by WireGuard alone: closed at {shut}")
+        provider("CONT")
+        until(lambda: upstream() == "pass", "the provider answers again", 40)
+        provider("STOP")
+        shut = closed_during(60)
+        lasted = shut[-1][0] - shut[0][0] if shut else 0
+        check(lasted < 20 and look()["gate"] == "open", f"when the outage begins with such an exit, the path is closed for {lasted:.0f} s and then open again")
+        lab.exit.run("nft delete table inet quiet")
+
         lab.exit.run("ip link set core0 down")
         took = until(lambda: look()["gate"] == "closed", "without the provider and without the exit the path closes", 60)
         check("tunnel" in look()["verdict"]["missing"], f"when the exit goes as well, the path closes after {took:.0f} s and the panel names the tunnel")
@@ -792,7 +807,7 @@ def silent_provider(w: World) -> None:
         until(lambda: upstream() == "pass" and c.address("web.example") == WEB4, "names work again", 60)
     finally:
         lab.internet.run("kill -CONT $(cat /lab/dns.pid)", check=False)
-        lab.exit.run("ip link set core0 up; /lab/net.sh", check=False)
+        lab.exit.run("nft delete table inet quiet; ip link set core0 up; /lab/net.sh", check=False)
         calm(c.m)
 
 
@@ -808,10 +823,10 @@ QUIET = "The numbers come from a lab on one computer. They say nothing about a r
 class Way:
     """One path, and the machine that watches over it."""
 
-    def __init__(self, name: str, m: Machine, port: int, near: str, sees: set[str], tunnel: str = "") -> None:
+    def __init__(self, name: str, m: Machine, port: int, near: str, sees: set[str], tunnel: str = "", link: str = "lan0") -> None:
         self.name, self.m, self.port, self.near, self.sees, self.tunnel = name, m, port, near, sees, tunnel
         self.families = "--family 4" + (" --family 6" if any(":" in a for a in sees) else "")
-        mac = m.run("cat /sys/class/net/lan0/address").strip()
+        mac = m.run(f"cat /sys/class/net/{link}/address").strip()
         # What this machine itself sends: everything but its tunnel, and the
         # small talk every card has with its own network.
         host, _, at = tunnel.rpartition(":")
@@ -896,7 +911,7 @@ def computer_with_exits(w: World) -> tuple[Desktop, Machine, dict[str, str], str
     # Both exits are allowed. The preset for a film promises to keep the one in use.
     pc.ask("profiles.save", {"profile": {"profileId": "film", "displayName": "Film", "routingMode": "DIRECT", "dnsPolicy": "local-filter", "failureMode": "strict", "preferredExitId": None, "allowedExitIds": list(ids.values()), "lanAccess": False, "preset": "movie", "revision": 0, "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
     o = pc.ask("run", "connection.connect", {"profileId": "film", "exitId": ids["chosen"]})
-    check(o["result"] == "ok", f"the computer connects straight to the exit: {o.get('reasonCode')}")
+    check(o["result"] == "ok", f"the computer connects straight to the exit: {o.get('reasonCode') or 'ok'}")
     until(lambda: pc.ask("core.snapshot", {})["state"] == "EXIT_ACTIVE", "all checks of the app pass", 60)
     return pc, m, ids, json.loads(file)["tunnelDns"][0]
 
@@ -972,15 +987,23 @@ def video(w: World) -> None:
             Way("outside the VPN", lab.neighbour, 8105, "10.83.10.1", {LINE4}),
         ]
         outside = ways[-1]
-        lab.internet.run("systemd-run -q --unit=lab-video python3 /lab/player.py serve" + "".join(f" --address {a}" for a in (WEB4, WEB6)) + "".join(f" --port {x.port}" for x in ways))
-        until(lambda: lab.internet.ok("ss -ltn | grep -q :8105"), "the video server is up")
+        # The devices of the gateway share a line of their own, so their delay is
+        # compared with what the gateway itself sees on it, outside every tunnel.
+        same_line = Way("the gateway itself", gw, 8106, "10.83.20.1", {HOME4}, link="wan0")
+        base = {x.name: outside if x.m is pc or x is outside else same_line for x in ways}
+        probing = [*ways, same_line]
+        lab.internet.run("systemd-run -q --unit=lab-video python3 /lab/player.py serve" + "".join(f" --address {a}" for a in (WEB4, WEB6)) + "".join(f" --port {x.port}" for x in probing))
+        until(lambda: lab.internet.ok("ss -ltn | grep -q :8106"), "the video server is up")
         clock = lambda: float(isp.run("date +%s.%N"))
+
+        # A list as long as real ones, so that its update is real work too.
+        gw.run("{ grep -v '^[*@$]' /var/lib/cavevpn-filters/ads.rpz | grep -v filter-check | awk '{print $1}'; seq -f 'cavelab-n%.0f.net' 1 50000; } | sort -u > /tmp/first; cavectl filters import ads /tmp/first --source lab --license none --version first")
 
         # First without a load, then large downloads, then the video.
         begin = clock() + 3
-        for x in ways:
+        for x in probing:
             x.probe("quiet", begin, 20)
-        quiet = {x.name: x.result("quiet") for x in ways}
+        quiet = {x.name: x.result("quiet") for x in probing}
         on_line = speeds(w, ways, 100_000_000)
         isp.run("tc qdisc del dev wan0 root; tc qdisc del dev lan0 root")
         free = speeds(w, ways, 400_000_000)
@@ -988,17 +1011,19 @@ def video(w: World) -> None:
         note("large downloads on every path are done")
 
         captures = {x.name: Capture(x.m, "lan0", x.past) for x in ways[:-1]}
-        captures["the line of the gateway"] = Capture(isp, "wan0", f"(host {WEB4} or host {WEB6} or port 53) and not port {ways[0].port}")
+        captures["the line of the gateway"] = Capture(isp, "wan0", f"(host {WEB4} or host {WEB6} or port 53) and not port {ways[0].port} and not port {same_line.port}")
         machines = {"gateway": (gw, "cavevpn.slice"), "exit server": (lab.exit, "cavevpn.slice"), "computer": (pc, "cavevpn-agent --unit cavevpn-guard")}
         now = clock()
         ahead, begin = now - time.time(), now + 15  # this computer and the lab have clocks of their own
         since_begin = lambda: time.time() + ahead - begin
         for m, units in machines.values():
             m.run(f"rm -f /tmp/watch.json; systemd-run -q --unit=lab-flow-watch python3 /lab/player.py watch --begin {begin} --seconds {seconds} --out /tmp/watch.json --unit {units}")
-        for x in ways:
+        for x in probing:
             x.probe("probe", begin, seconds)
+        for i, x in enumerate(ways):
+            # One after the other, or the start would only show who wins the line.
             for kind, rate in VIDEOS.items():
-                x.start(kind, "play", begin, seconds, f"--kind {kind} --rate {rate} --to web.example --port {x.port} {x.families}")
+                x.start(kind, "play", begin + 5 * i, seconds - 5 * i, f"--kind {kind} --rate {rate} --to web.example --port {x.port} {x.families}")
         states: list[list] = []
         listener = subprocess.Popen(["docker", "exec", "-u", "1000", pc.id, "/lab/ask", "states", str(int(seconds + 15))], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=lambda: [states.append([round(since_begin(), 1), line.strip()]) for line in listener.stdout], daemon=True).start()
@@ -1009,9 +1034,9 @@ def video(w: World) -> None:
             return "2 s in which both lines carry nothing to the house"
 
         def lists() -> str:
-            gw.run("printf 'cavelab-ads.net\\ncavelab-late.org\\ncavelab-later.org\\n' > /tmp/later")
+            gw.run("seq -f 'cavelab-late%.0f.net' 1 50 | cat /tmp/first - > /tmp/later")
             said = gw.run("cavectl filters import ads /tmp/later --source lab --license none --version later")
-            check(re.search(r"\b3 names in force", said), "the gateway takes a new filter list while everybody watches")
+            check("names in force" in said, "the gateway takes a new filter list while everybody watches: " + said.strip())
             now = next(c["enabled"] for c in pc.ask("filters.list", {})["categories"] if c["category"] == "trackers")
             for value in (not now, now):
                 pc.ask("filters.setCategory", {"category": "trackers", "enabled": value})
@@ -1034,6 +1059,7 @@ def video(w: World) -> None:
         events: list[dict] = []
         gates: list[list] = []
         exits_seen: set = set()
+        loads: list[float] = []
         renewed = time.monotonic()
         while since_begin() < seconds:
             if since_begin() < 5:
@@ -1054,12 +1080,14 @@ def video(w: World) -> None:
                 if x["inUse"] and is_now != next((g[1:] for g in reversed(gates) if g[1] == x["name"]), None):
                     gates.append([round(since_begin(), 1), *is_now])
             exits_seen.add(pc.ask("core.snapshot", {})["activeExitId"])
+            loads.append(os.getloadavg()[0])
             time.sleep(4)
 
         time.sleep(1)
-        past = {name: len(c.stop(show=100000)) for name, c in captures.items()}
+        past = {name: c.stop(show=100000) for name, c in captures.items()}
         captures = {}
-        probes = {x.name: x.result("probe") for x in ways}
+        probes = {x.name: x.result("probe") for x in probing}
+        others = [n for n in docker("ps", "--format", "{{.Names}}").stdout.decode().split() if not n.startswith(PREFIX)]
         watched = {}
         for name, (m, _) in machines.items():
             until(lambda: m.ok("test -s /tmp/watch.json"), f"the watcher of the {name} ends", 60)
@@ -1068,22 +1096,22 @@ def video(w: World) -> None:
         report: dict = {
             "test": "a long video", "warning": QUIET, "minutes": w.minutes, "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "source": subprocess.run(["git", "describe", "--always", "--dirty"], cwd=HERE, capture_output=True, text=True, check=False).stdout.strip(),
-            "conditions": {"kernel": gw.run("uname -r").strip(), "load": gw.run("cat /proc/loadavg").split()[:3], "delay_ms": DELAY, "rate_mbit": RATE, "videos_mbit": VIDEOS, "segment_s": player.SEGMENT, "buffer_s": player.FULL,
-                           "text": f"Every path plays {len(VIDEOS)} videos at the same time, {VIDEOS['tcp']} Mbit/s over TCP and {VIDEOS['udp']} Mbit/s over UDP, in segments of {player.SEGMENT:g} s with up to {player.FULL:g} s in advance. Two lines of {RATE} Mbit/s with a round trip of {DELAY} ms: one for the three devices of the gateway, one for the computer and the device outside the VPN. All machines run on one computer."},
+            "conditions": {"kernel": gw.run("uname -r").strip(), "load": {"median": round(statistics.median(loads), 1), "highest": round(max(loads), 1), "cores": os.cpu_count(), "other_containers": len(others)}, "delay_ms": DELAY, "rate_mbit": RATE, "videos_mbit": VIDEOS, "segment_s": player.SEGMENT, "buffer_s": player.FULL,
+                           "text": f"Every path plays {len(VIDEOS)} videos at the same time, {VIDEOS['tcp']} Mbit/s over TCP and {VIDEOS['udp']} Mbit/s over UDP, in segments of {player.SEGMENT:g} s with up to {player.FULL:g} s in advance. Two lines of {RATE} Mbit/s with a round trip of {DELAY} ms: one for the three devices of the gateway, one for the computer and the device outside the VPN. Each path begins 5 s after the one before. All machines run on one computer. Its load was {statistics.median(loads):.1f} (median) and {max(loads):.1f} (highest) on {os.cpu_count()} cores, with {len(others)} containers of other work running. The computer with the straight path runs the desktop's service, built from this source and set up with the unit files of its package. Measuring other exits is refused there while the guard is closed, so only the gateway did it."},
             "events": events, "paths": {}, "machines": {}, "gates": gates, "app_states": states,
         }
-        base = {k: player.delay(v[outside.name]["far"]) for k, v in (("quiet", quiet), ("video", probes))}
+        far = lambda x: {k: player.delay(v[x.name]["far"]) for k, v in (("quiet", quiet), ("video", probes))}
         for x in ways:
-            here = {k: player.delay(v[x.name]["far"]) for k, v in (("quiet", quiet), ("video", probes))}
+            here, plain = far(x), far(base[x.name])
             report["paths"][x.name] = {
                 "videos": {f"{kind} {rate} Mbit/s": player.judge(x.result(kind), probes[x.name], events, "tunnel" if x.tunnel else "home network") for kind, rate in VIDEOS.items()},
-                "outside_tunnel": past[x.name] if x.tunnel else None,
+                "outside_tunnel": len(past[x.name]) if x.tunnel else None, "outside_tunnel_first": past[x.name][:10] if x.tunnel else [],
                 "speed": {k: {**t[x.name], "percent": round(100 * t[x.name]["mbit"] / t[outside.name]["mbit"], 1), "cpu_s_per_gbit_more": round(t[x.name]["cpu_s_per_gbit"] - t[outside.name]["cpu_s_per_gbit"], 3)} for k, t in (("line", on_line), ("open", free))},
-                "delay": here, "delay_added": {k: {q: round(here[k][q] - base[k][q], 2) if None not in (here[k][q], base[k][q]) else None for q in ("p50_ms", "p95_ms")} for k in here},
+                "delay": here, "delay_compared_with": base[x.name].name, "delay_added": {k: {q: round(here[k][q] - plain[k][q], 2) if None not in (here[k][q], plain[k][q]) else None for q in ("p50_ms", "p95_ms")} for k in here},
                 "probe_addresses": probes[x.name]["seen"], "near": player.delay(probes[x.name]["near"]),
             }
         report["machines"] = {name: {**player.use(s, carried[name]), "gbit": round(carried[name], 1)} for name, s in watched.items()}
-        report["line_of_the_gateway"] = past["the line of the gateway"]
+        report["line_of_the_gateway"] = past["the line of the gateway"][:10]
         w.reports.mkdir(exist_ok=True)
         (w.reports / "video.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
         (w.reports / "video.md").write_text(player.table(report))
@@ -1100,9 +1128,9 @@ def video(w: World) -> None:
                 check(not v["broken"], f"{x.name}, {kind}: no connection broke")
                 check({a for s in v["seen"].values() for a in s} == x.sees and all(len(s) == 1 for s in v["seen"].values()), f"{x.name}, {kind}: one address from the first to the last segment: {', '.join(sorted(x.sees))}")
             check(len(r["probe_addresses"]) == 1 and set(r["probe_addresses"]) <= x.sees, f"{x.name}: one connection lived all the time with the same address")
-            check(r["outside_tunnel"] == 0, f"{x.name}: 0 packets outside the tunnel")
+            check(r["outside_tunnel"] == 0, f"{x.name}: {r['outside_tunnel']} packets outside the tunnel" + "".join("\n      " + t for t in r["outside_tunnel_first"]))
             check(r["speed"]["line"]["mbit"] >= 1.5 * sum(VIDEOS.values()), f"{x.name}: {r['speed']['line']['mbit']} Mbit/s are at least 1.5 times what the videos need")
-        check(report["line_of_the_gateway"] == 0, "nothing of a path with an exit shows on the line of the house")
+        check(not report["line_of_the_gateway"], f"nothing of a path with an exit shows on the line of the house: {report['line_of_the_gateway']}")
         share = report["paths"][ways[0].name]["speed"]["line"]["percent"]
         check(share >= 80, f"through the house: {share} % of the speed without a VPN, the target is 80 %")
         check(all(g[2] == "open" for g in gates) and {g[1] for g in gates} >= {"Away", "All"}, f"the gateway kept every path open: {gates}")
@@ -1117,9 +1145,7 @@ def video(w: World) -> None:
     finally:
         for c in captures.values():
             c.stop()
-        for x in ways:
-            calm(x.m)
-        for m in (gw, lab.exit):
+        for m in (gw, lab.exit, *(x.m for x in ways)):
             calm(m)
         if listener:
             listener.kill()
@@ -1349,19 +1375,24 @@ def two_homes(w: World) -> None:
 
 @test("backup")
 def foreign_backup(w: World) -> None:
-    """Somebody who can write to the backup file adds a device of their own."""
+    """Somebody who can write to the backup file adds a device of their own, or
+    gives a device that has joined the place of another one."""
     gw = w.lab.gw
     peers = lambda: set(gw.run("wg show cavevpn0 peers").split())
     gw.run("cd /tmp && rm -f b.json forged.json && cavectl backup --out b.json >/dev/null")
     thief = gw.run("wg genkey | wg pubkey").strip()
-    gw.run(f"""python3 - <<'X'
+
+    def forge(file: str, how: str) -> None:
+        gw.run(f"""python3 - <<'X'
 import hashlib, json
 b = json.load(open("/tmp/b.json"))["backup"]
-index = max(d["addressIndex"] for d in b["devices"]) + 1
-b["devices"].append(dict(b["devices"][0], id="dv-ffffffffffff", publicKey="{thief}", addressIndex=index))
+{how}
 raw = json.dumps(b, separators=(",", ":"), ensure_ascii=False)
-open("/tmp/forged.json", "w").write('{{"sha256":"' + hashlib.sha256(raw.encode()).hexdigest() + '","backup":' + raw + '}}')
+open("/tmp/{file}", "w").write('{{"sha256":"' + hashlib.sha256(raw.encode()).hexdigest() + '","backup":' + raw + '}}')
 X""")
+
+    forge("forged.json", f"""index = max(d["addressIndex"] for d in b["devices"]) + 1
+b["devices"].append(dict(b["devices"][0], id="dv-ffffffffffff", publicKey="{thief}", addressIndex=index))""")
     mine = peers()
     said = gw.run("cavectl restore --yes /tmp/forged.json")
     code = re.search(r"^  ([0-9A-F]{4}(?:-[0-9A-F]{4}){5})  ", said, re.M)
@@ -1376,6 +1407,17 @@ X""")
     w.panel.ask("POST", "/v1/devices/dv-ffffffffffff/revoke")
     said = gw.run("cavectl restore --yes --accept-unknown-devices /tmp/forged.json")
     check(peers() == mine and "does not know" not in said, "revoked, it does not come back, whatever the file and the options say")
+    forge("swapped.json", f"""one = next(d for d in b["devices"] if d["publicKey"] == "{w.c1.public}")
+two = next(d for d in b["devices"] if d["publicKey"] == "{w.c2.public}")
+one["publicKey"], two["publicKey"] = two["publicKey"], one["publicKey"]""")
+    said = gw.run("cavectl restore --yes /tmp/swapped.json")
+    lines = re.findall(r"^      (?:name|group|address): .+ -> .+$", said, re.M)
+    check("would change them" in said and len(lines) >= 4 and any("group:" in x for x in lines), "two known devices that changed places are shown with what is new: " + "; ".join(x.strip() for x in lines))
+    check(peers() == mine - {w.c1.public, w.c2.public}, "for a script neither of them gets the place of the other, and the rest stays connected")
+    gw.run("cavectl restore --yes --accept-unknown-devices /tmp/b.json")
+    check(peers() == mine, "the honest backup brings both back")
+    said = gw.run("cavectl restore --yes /tmp/b.json")
+    check(peers() == mine and "would change them" not in said and "does not know" not in said, "a backup of how things are now raises no question")
     w.panel = w.sign_in(gw)
     until(lambda: w.c2.sees() == HOME4, "the devices of the house are online", 60)
 
@@ -1830,9 +1872,10 @@ def uninstall(w: World) -> None:
 
 
 def keep_logs(place: pathlib.Path, seconds: float) -> None:
-    """What the machines wrote down while a test failed. The lab is gone soon."""
+    """What the machines wrote down until a test failed. The lab is gone soon.
+    A service that has nothing to say is quiet for minutes, so all of it is kept."""
     for name in docker("ps", "--filter", f"name=^{PREFIX}", "--format", "{{.Names}}").stdout.decode().split():
-        r = docker("exec", name, "sh", "-c", f"journalctl -b --no-pager -o short-iso-precise --since -{int(seconds) + 5}s -u 'cavevpn*' 2>/dev/null | grep -v '^-- No entries'", check=False)
+        r = docker("exec", name, "sh", "-c", f"journalctl -b --no-pager -o short-iso-precise -n 5000 -u 'cavevpn*' 2>/dev/null | grep -v '^-- No entries' && date -d '-{int(seconds)} seconds' '+-- the test that failed began at %Y-%m-%dT%H:%M:%S%:z'", check=False)
         if r.stdout.strip():
             file = place.with_name(f"{place.name}-{name.removeprefix(PREFIX)}.log")
             file.write_bytes(r.stdout)

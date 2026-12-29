@@ -320,11 +320,58 @@ func (c *cli) backup(ctx context.Context, args []string) error {
 
 var riskWords = map[string][2]string{"reduces-protection": {"less protection", "λιγότερη προστασία"}, "interrupts-traffic": {"connections end", "κλείνουν συνδέσεις"}}
 
+// doubts prints what a backup would change about devices, in words a person
+// can compare: "group: Guests -> Home".
+func (c *cli) doubts(f api.BackupFinding) {
+	title := false
+	for _, d := range f.Doubts {
+		if d.Now != nil {
+			continue
+		}
+		if !title {
+			c.say("This gateway does not know these devices of the backup now:", "Η πύλη δεν γνωρίζει τώρα αυτές τις συσκευές του αντιγράφου:")
+			title = true
+		}
+		fmt.Fprintf(c.out, "  %s  %s (%s)\n", d.Code, printable(d.File.Name), printable(d.File.Group))
+	}
+	title = false
+	for _, d := range f.Doubts {
+		if d.Now == nil {
+			continue
+		}
+		if !title {
+			c.say("The gateway has these devices now, and the backup would change them:", "Η πύλη έχει τώρα αυτές τις συσκευές και το αντίγραφο θα τις άλλαζε:")
+			title = true
+		}
+		fmt.Fprintf(c.out, "  %s  %s\n", d.Code, printable(d.Now.Name))
+		for _, x := range []struct{ what, now, file string }{
+			{c.tr("name", "όνομα"), d.Now.Name, d.File.Name},
+			{c.tr("group", "ομάδα"), d.Now.Group, d.File.Group},
+			{c.tr("address", "διεύθυνση"), d.Now.Address, d.File.Address},
+			{c.tr("entry", "εγγραφή"), d.Now.ID, d.File.ID},
+		} {
+			if x.now != x.file {
+				fmt.Fprintf(c.out, "      %s: %s -> %s\n", x.what, printable(x.now), printable(x.file))
+			}
+		}
+	}
+	if len(f.Renamed) > 0 {
+		c.say("These names would change:", "Αυτά τα ονόματα θα άλλαζαν:")
+		for _, r := range f.Renamed {
+			kind := c.tr("group", "ομάδα")
+			if r.Kind == "profile" {
+				kind = c.tr("path", "διαδρομή")
+			}
+			fmt.Fprintf(c.out, "  %s: %s -> %s\n", kind, printable(r.Now), printable(r.File))
+		}
+	}
+}
+
 func (c *cli) restore(ctx context.Context, args []string) error {
 	var yes, admit bool
 	words, err := c.gateway("restore", args, func(f *flag.FlagSet) {
-		f.BoolVar(&yes, "yes", false, "do not ask, for scripts. Devices this gateway does not know come back as expired")
-		f.BoolVar(&admit, "accept-unknown-devices", false, "let devices in that this gateway does not know now")
+		f.BoolVar(&yes, "yes", false, "do not ask, for scripts. Devices this gateway does not know, or knows differently, come back as expired")
+		f.BoolVar(&admit, "accept-unknown-devices", false, "let devices in that this gateway does not know now, or knows with another name, group or address")
 	}, 1)
 	if err != nil {
 		return err
@@ -345,34 +392,27 @@ func (c *cli) restore(ctx context.Context, args []string) error {
 	}
 	c.say("Backup of %s from %s with %d devices.", "Αντίγραφο της πύλης %s από %s με %d συσκευές.", printable(b.Label), b.CreatedAt.Local().Format("2006-01-02 15:04"), len(b.Devices))
 	c.say("Devices that joined after it lose their access for good. Everybody is signed out of the panel. Revoked devices stay revoked.", "Συσκευές που μπήκαν μετά χάνουν οριστικά την πρόσβαση. Όλοι αποσυνδέονται από τον πίνακα. Οι αποκλεισμένες συσκευές μένουν αποκλεισμένες.")
-	var found struct {
-		Unknown []api.UnknownDevice `json:"unknown"`
-	}
+	var found api.BackupFinding
 	if err := c.api(ctx, "POST", "/v1/console/restore/check", raw, &found); err != nil {
 		return err
 	}
-	if len(found.Unknown) > 0 {
-		c.say("This gateway does not know these devices of the backup now:", "Η πύλη δεν γνωρίζει τώρα αυτές τις συσκευές του αντιγράφου:")
-		for _, d := range found.Unknown {
-			fmt.Fprintf(c.out, "  %s  %s\n", d.Code, printable(d.Name))
-		}
-	}
+	c.doubts(found)
 	if !yes {
 		if err := c.ask("Restore it?", "Να γίνει επαναφορά;"); err != nil {
 			return err
 		}
 	}
 	path := "/v1/console/restore"
-	if len(found.Unknown) > 0 {
+	if len(found.Doubts) > 0 {
 		if !admit && !yes {
-			c.say("Whoever can write to the file can add a device of their own. Compare each code above with the one the device shows.", "Όποιος μπορεί να γράψει στο αρχείο μπορεί να βάλει και δική του συσκευή. Σύγκρινε κάθε κωδικό πιο πάνω με αυτόν που δείχνει η συσκευή.")
-			admit = c.ask("Are all of them yours, and should they get in? With no they come back as expired and you invite them again.", "Είναι όλες δικές σου και να μπουν; Με όχι επανέρχονται ως ληγμένες και τις καλείς ξανά.") == nil
+			c.say("Whoever can write to the file can add a device of their own, or give it the name and the group of another one. Compare each code above with the one the device shows.", "Όποιος μπορεί να γράψει στο αρχείο μπορεί να βάλει δική του συσκευή ή να της δώσει το όνομα και την ομάδα μιας άλλης. Σύγκρινε κάθε κωδικό πιο πάνω με αυτόν που δείχνει η συσκευή.")
+			admit = c.ask("Is all of this right, and should these devices get in as the backup says? With no they come back as expired and you invite them again.", "Είναι όλα σωστά και να μπουν αυτές οι συσκευές όπως λέει το αντίγραφο; Με όχι επανέρχονται ως ληγμένες και τις καλείς ξανά.") == nil
 		}
 		if admit {
 			// Only the ones that were shown. The gateway looks again.
 			ids := url.Values{}
-			for _, d := range found.Unknown {
-				ids.Add("device", d.ID)
+			for _, d := range found.Doubts {
+				ids.Add("device", d.File.ID)
 			}
 			path += "?" + ids.Encode()
 		}
