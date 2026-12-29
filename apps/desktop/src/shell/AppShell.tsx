@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, type ReactElement, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { List, Plus } from "lucide-react";
 import { Alert, Button, Drawer, IconButton, Skeleton, ToastProvider, computeLayout } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useReady, useText, useUi } from "../app";
@@ -16,14 +16,31 @@ import { Rail } from "./Rail";
 import { StatusStrip } from "./StatusStrip";
 import { useTray } from "./tray";
 
-const Profiles = lazy(() => import("../views/Profiles"));
-const Filters = lazy(() => import("../views/Filters"));
-const Firewall = lazy(() => import("../views/Firewall"));
-const Devices = lazy(() => import("../views/Devices"));
-const Metrics = lazy(() => import("../views/Metrics"));
-const SettingsView = lazy(() => import("../views/Settings"));
-const Help = lazy(() => import("../views/Help"));
-const Recovery = lazy(() => import("../views/Recovery"));
+/** A page of the rail. Once its code is here it opens in the same frame, without the grey lines. */
+function page(load: () => Promise<{ default: ComponentType }>): ComponentType & { fetch: () => Promise<unknown> } {
+  let ready: ComponentType | null = null;
+  const fetch = async (): Promise<{ default: ComponentType }> => {
+    const module = await load();
+    ready = module.default;
+    return module;
+  };
+  const Later = lazy(fetch);
+  // Chosen once for each visit, so a page never starts again while somebody uses it.
+  const Page = (): ReactElement => {
+    const [Shown] = useState<ComponentType>(() => ready ?? Later);
+    return <Shown />;
+  };
+  return Object.assign(Page, { fetch });
+}
+
+const Profiles = page(() => import("../views/Profiles"));
+const Filters = page(() => import("../views/Filters"));
+const Firewall = page(() => import("../views/Firewall"));
+const Devices = page(() => import("../views/Devices"));
+const Metrics = page(() => import("../views/Metrics"));
+const SettingsView = page(() => import("../views/Settings"));
+const Help = page(() => import("../views/Help"));
+const Recovery = page(() => import("../views/Recovery"));
 const Welcome = lazy(() => import("../views/Welcome"));
 const ExitDialogs = lazy(() => import("../views/ExitDialogs"));
 
@@ -72,6 +89,7 @@ export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
   useTray();
   useEffect(() => watchLaterInstall(app), [app]);
   useShortcuts();
+  useOtherPages();
 
   // The first run opens once, and only when the service says it is the first.
   const offered = useRef(false);
@@ -196,6 +214,24 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
       </main>
     </>
   );
+}
+
+/** When the first page stands, the others are fetched one by one from the app itself. */
+function useOtherPages(): void {
+  useEffect(() => {
+    let gone = false;
+    const timer = setTimeout(async () => {
+      for (const other of [Profiles, Filters, Firewall, Devices, Metrics, SettingsView, Help, Recovery]) {
+        if (gone) return;
+        // A page that cannot be fetched says so when somebody opens it.
+        await other.fetch().catch(() => undefined);
+      }
+    }, 1000);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, []);
 }
 
 function useShortcuts(): void {
