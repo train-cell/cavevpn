@@ -1,0 +1,853 @@
+#!/usr/bin/env python3
+"""Tries the real package of Cave VPN on a real macOS: a hosted machine of GitHub that is thrown away afterwards.
+
+    sudo python3 tools/real-systems/macos.py run --package X.pkg --tools FOLDER --out FOLDER --user NAME
+
+It installs the package, connects, breaks things and removes everything, and compares the system before and after.
+.github/workflows/real-systems.yml starts it.
+
+The other computer (tools/real-systems/exit) sits behind a fake network card of its own, feth77, so the exit is outside
+like one on the Internet. IPv6 has no other way out on these machines, so for IPv6 that card is the whole Internet. For
+IPv4 the way to GitHub stays the ordinary one. While the VPN is on, the guard stops that as well, which is the point. So
+every phase is short, and a process of its own opens the network again when one takes too long.
+
+Leaks are counted by tcpdump on both cards, below PF and outside the program under test. One phase takes the guard away
+on purpose and has to see them.
+"""
+import argparse
+import contextlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import traceback
+import urllib.request
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common  # noqa: E402 - needs the path above
+from common import EXIT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, until  # noqa: E402
+
+LABEL = "io.github.train-cell.cavevpn.agent"
+PACKAGE = "io.github.train-cell.cavevpn"
+STORE = "io.github.train-cell.cavevpn.store"
+HOME = "/Library/Application Support/Cave VPN"
+AGENT, CAVEVPN = f"{HOME}/bin/cavevpn-agent", "/usr/local/bin/cavevpn"
+PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
+SOCKET = "/var/run/cavevpn/agent.sock"
+ANCHOR, TUNNEL = "com.apple/000.cavevpn", "utun4300"
+SERVICE = "State:/Network/Service/0F7E2C1A-6B1D-4C52-9A38-CAFE00000001"
+NEAR, FAR = "feth77", "feth78"  # our end of the cable, and that of the other computer
+INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
+OUTSIDE4, OUTSIDE6 = "172.31.77.2", "fd77::2"
+
+
+# ------------------------------------------------- pictures of the system. The
+# parts that change by themselves are left out, so that two of them can be compared.
+
+
+def clean_routes(text):
+    """Destination, gateway, flags and card. Neighbours and the kernel's own notes about single hosts come and go."""
+    out = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 4 or f[0] in ("Destination", "Routing") or f[0].endswith(":"):
+            continue
+        if "L" in f[2] and "H" in f[2] or "W" in f[2]:
+            continue
+        out.append(" ".join([f[0], f[1], re.sub("[irR]", "", f[2]), f[3]]))
+    return sorted(out)
+
+
+def clean_cards(text):
+    out, card = [], ""
+    for line in text.splitlines():
+        if re.match(r"\S+: flags=", line):
+            card = line.split(":")[0]
+            flags = re.search(r"<(.*?)>", line)
+            names = [x for x in (flags[1].split(",") if flags else []) if x != "PROMISC"]
+            out.append(f"{card} {','.join(names)} {line.split('>')[-1].strip()}")
+        elif line.strip() and not re.match(r"\s*(media|status|member|maxage|root|Configuration|id |ipfilter|Address cache|nd6 options)", line):
+            out.append(f"{card} {' '.join(line.split())}")
+    return sorted(out)
+
+
+def clean_names(text):
+    """scutil --dns without the reachability, which it works out anew each time."""
+    return [" ".join(x.split()) for x in text.splitlines() if x.strip() and not x.strip().startswith("reach")]
+
+
+def first_server(text):
+    """The first server for all names that is not tied to a card, which is what the product looks at."""
+    for block in text.split("DNS configuration (for scoped queries)")[0].split("resolver #")[1:]:
+        server = re.search(r"nameserver\[0\] : (\S+)", block)
+        if server and not re.search(r"^\s*domain\s*:", block, re.M):
+            return server[1]
+    return "none"
+
+
+def clean_keys(text):
+    return sorted(re.sub(r"subKey \[\d+\] = ", "", " ".join(x.split())) for x in text.splitlines() if x.strip())
+
+
+def clean_pf_state(text):
+    m = re.search(r"Status: (\w+)", text)
+    return [m[1]] if m else ["unknown"]
+
+
+def clean_references(text):
+    """Who keeps PF switched on, without process number and time."""
+    return sorted(m[1] for m in re.finditer(r"^\s*\d+\s+(\S.*?)\s+\d{6,}\b", text, re.M))
+
+
+def lines(text):
+    return [x.strip() for x in text.splitlines() if x.strip()]
+
+
+KEYS = """open
+list State:/Network/.*
+list Setup:/Network/.*
+show State:/Network/Global/IPv4
+show State:/Network/Global/IPv6
+show State:/Network/Global/DNS
+show Setup:/Network/Global/IPv4
+close
+quit
+"""
+
+PICTURE = {
+    "routes IPv4": (["netstat", "-rn", "-f", "inet"], None, clean_routes),
+    "routes IPv6": (["netstat", "-rn", "-f", "inet6"], None, clean_routes),
+    "cards": (["ifconfig", "-a"], None, clean_cards),
+    "names": (["scutil", "--dns"], None, clean_names),
+    "network settings": (["scutil"], KEYS, clean_keys),
+    "PF rules": (["pfctl", "-s", "rules"], None, lines),
+    "PF translation": (["pfctl", "-s", "nat"], None, lines),
+    "PF anchors": (["pfctl", "-v", "-s", "Anchors"], None, lines),
+    "PF our anchor": (["pfctl", "-a", ANCHOR, "-s", "rules"], None, lines),
+    "PF state": (["pfctl", "-s", "info"], None, clean_pf_state),
+    "PF references": (["pfctl", "-s", "References"], None, clean_references),
+}
+
+
+class Refused(Failed):
+    def __init__(self, text):
+        super().__init__(text)
+        try:
+            self.error = json.loads(text)
+        except ValueError:
+            self.error = {}
+
+
+def open_the_network():
+    """Without the program under test: what the watchdog does when nothing else helps."""
+    out = []
+    for cmd, given in ((["launchctl", "bootout", f"system/{LABEL}"], None), (["pkill", "-9", "-f", "cavevpn-agent"], None),
+                       (["pfctl", "-a", ANCHOR, "-F", "rules"], None), (["pfctl", "-F", "states"], None),
+                       (["scutil"], f"open\nremove {SERVICE}/DNS\nremove {SERVICE}/IPv4\nclose\nquit\n")):
+        with contextlib.suppress(Exception):
+            r = subprocess.run(cmd, input=given, stdin=None if given else subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+            out.append(f"{' '.join(cmd)}: {r.returncode}")
+    if subprocess.run(["pfctl", "-a", ANCHOR, "-s", "rules"], capture_output=True, text=True).stdout.strip():
+        subprocess.run(["pfctl", "-d"], capture_output=True)
+        out.append("the rules stayed, so PF was switched off")
+    return "\n".join(out)
+
+
+class Mac:
+    def __init__(self, args):
+        self.args, self.user = args, args.user
+        self.report = Report(args.out)
+        self.work = Path(args.work)
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.work.chmod(0o755)
+        self.dog = Watchdog(Path(__file__).resolve(), self.report.folder)
+        self.exit_process = None
+        self.beside = []  # programs that run beside a phase
+        self.taps = {}
+        self.card, self.router = self.default_way()
+
+    # ----------------------------------------------------------------- tools
+
+    def sh(self, *cmd, user=None, ok=True, given=None, timeout=30, secret=False):
+        cmd = [str(x) for x in cmd]
+        if user:
+            keep = [f"{k}={os.environ[k]}" for k in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "PATH")]
+            cmd = ["sudo", "-n", "-u", user, "env", *keep, f"CAVEVPN_AGENT_SOCKET={SOCKET}", "LANG=en_US.UTF-8", *cmd]
+        try:
+            r = subprocess.run(cmd, input=given, stdin=None if given is not None else subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Failed(f"{cmd[0]} did not end within {timeout} s") from None
+        with open(self.report.folder / "commands.txt", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} [{r.returncode}] {'...' if secret else ' '.join(cmd)}\n")
+        if ok and r.returncode != 0:
+            raise Failed(f"{'the command' if secret else ' '.join(cmd)} ended with {r.returncode}: {(r.stdout + r.stderr)[-600:]}")
+        return r
+
+    def background(self, *cmd, user=None, out=None):
+        """Something that runs beside a phase. It ends with the phase."""
+        cmd = [str(x) for x in cmd]
+        if user:
+            keep = [f"{k}={os.environ[k]}" for k in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "PATH")]
+            cmd = ["sudo", "-n", "-u", user, "env", *keep, *cmd]
+        f = open(out, "w", encoding="utf-8") if out else subprocess.DEVNULL
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.beside.append(p)
+        return p
+
+    def end_background(self):
+        for p in self.beside:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(5)
+        self.beside = []
+
+    def default_way(self):
+        r = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout
+        card, router = re.search(r"interface: (\S+)", r), re.search(r"gateway: (\S+)", r)
+        check(card and router, f"this machine has no ordinary network: {r}")
+        return card[1], router[1]
+
+    def picture(self, keep=None):
+        out = {}
+        for part, (cmd, given, clean) in PICTURE.items():
+            r = subprocess.run(cmd, input=given, stdin=None if given else subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            out[part] = clean(r.stdout)
+            if keep:
+                with open(self.report.folder / f"{keep}.txt", "a", encoding="utf-8") as f:
+                    f.write(f"### {' '.join(cmd)} [{r.returncode}]\n{r.stdout}{r.stderr}\n")
+        return out
+
+    def same_as(self, before, seconds=10):
+        """The system settles within moments after a change, for example the reachability of a name server."""
+        last = []
+
+        def same():
+            last[:] = difference(before, self.picture())
+            return not last
+        try:
+            until("the old state", same, seconds, 0.5)
+        except Failed:
+            raise Failed(f"{len(last)} differences to the time before: " + "; ".join(last[:12])) from None
+        return sum(map(len, before.values()))
+
+    # ----------------------------------------------- the other computer and the line
+
+    def plug_in(self):
+        for card in (NEAR, FAR):
+            self.sh("ifconfig", card, "create", ok=False)
+        self.sh("ifconfig", NEAR, "peer", FAR)
+        self.sh("ifconfig", FAR, "up")
+        self.join_network()
+
+    def join_network(self):
+        """Addresses and routes, as a router would give them. The exit has a route of its own, because the ordinary one leads to GitHub."""
+        self.sh("ifconfig", NEAR, "inet", OUTSIDE4, "netmask", "255.255.255.0", "up")
+        self.sh("ifconfig", NEAR, "inet6", OUTSIDE6, "prefixlen", "64", "alias")
+        self.sh("route", "-n", "add", "-host", EXIT, "172.31.77.1", ok=False)
+        self.sh("route", "-n", "add", "-inet", "default", "172.31.77.1", "-ifscope", NEAR, ok=False)
+        self.sh("route", "-n", "add", "-inet6", "default", "fd77::1", ok=False)
+
+    def start_exit(self):
+        log = open(self.report.folder / "exit.txt", "a", encoding="utf-8")
+        self.exit_process = subprocess.Popen([f"{self.args.tools}/exit", "-card", FAR, "-dir", str(self.work / "keys")],
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, text=True, start_new_session=True)
+        check(self.exit_process.stdout.readline().strip() == "ready", "the other computer does not start, see exit.txt")
+
+    def stop_exit(self):
+        if self.exit_process:
+            self.exit_process.kill()
+            self.exit_process.wait(10)
+            self.exit_process = None
+
+    def at_the_exit(self):
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(common.CONTROL, timeout=5) as r:
+            return json.load(r)
+
+    def listen(self):
+        for card in (self.card, NEAR):
+            text = self.sh("ifconfig", card).stdout
+            mac = re.search(r"ether ([0-9a-f:]{17})", text)
+            check(mac, f"{card} has no hardware address")
+            file = self.work / f"{card}.pcap"
+            p = subprocess.Popen(["tcpdump", "-i", card, "-n", "-s", "200", "-U", "--immediate-mode", "-w", str(file)],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            check(any("listening" in p.stderr.readline() for _ in range(3)), f"tcpdump does not listen on {card}")
+            self.taps[card] = (p, file, bytes.fromhex(mac[1].replace(":", "")))
+
+    def sent(self, start, end=None):
+        """What left on each card in that time."""
+        time.sleep(0.3)
+        check(all(p.poll() is None for p, _, _ in self.taps.values()), "tcpdump has ended, so nothing was counted")
+        end = end or time.time()
+        return {card: common.tally(common.read_pcap(file.read_bytes()), mac, start, end) for card, (_, file, mac) in self.taps.items()}
+
+    def no_leak(self, start, end=None, transport=True):
+        s = self.sent(start, end)
+        leaks = {c: t for c, t in s.items() if t["leaks"]}
+        check(not leaks, f"packets left beside the tunnel: {json.dumps(leaks)}")
+        n = s[NEAR]["kinds"].get("transport", 0)
+        check(n > 0 or not transport, f"no encrypted packets were seen, so the count proves nothing: {json.dumps(s)}")
+        return n
+
+    def traffic(self, seconds=2.0):
+        r = self.sh(sys.executable, Path(common.__file__), "traffic", "--seconds", seconds, "--card", self.card, "--card", NEAR, "--router", self.router,
+                    user=self.user, timeout=seconds + 25)
+        out = json.loads(r.stdout)
+        check(all(v["tried"] > 0 for v in out.values()), f"the test programs did not try: {out}")
+        return out
+
+    def seen_as(self, host=WEB4, *more):
+        r = self.sh("curl", "-s", "-m", "3", "--noproxy", "*", *more, f"http://{f'[{host}]' if ':' in host else host}/", user=self.user, ok=False)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def address_of(self, name):
+        """What an ordinary program gets for a name, from the resolver of the system."""
+        r = self.sh("dscacheutil", "-q", "host", "-a", "name", name, user=self.user, ok=False, timeout=40)
+        return re.findall(r"^ip(?:v6)?_address: (\S+)", r.stdout, re.M)
+
+    def new_name(self):
+        return f"n{uuid.uuid4().hex[:8]}.where.test"  # nobody can know it already
+
+    # ----------------------------------------------------------------- the product
+
+    def ask(self, *args, timeout=130):
+        secret = args[0] == "exits.inspect"
+        r = self.sh(f"{self.args.tools}/ask", *(a if isinstance(a, str) else json.dumps(a) for a in args), user=self.user, ok=False, timeout=timeout, secret=secret)
+        if r.returncode != 0:
+            raise Refused(r.stderr.strip())
+        return json.loads(r.stdout)
+
+    def state(self):
+        s = self.ask("core.snapshot")
+        return " ".join(filter(None, (s["state"], s["reasonCode"])))
+
+    def pid(self):
+        r = self.sh("launchctl", "print", f"system/{LABEL}", ok=False)
+        m = re.search(r"^\tpid = (\d+)", r.stdout, re.M)
+        return int(m[1]) if m else 0
+
+    def kill_service(self):
+        os.kill(self.pid(), signal.SIGKILL)
+
+    @staticmethod
+    def exists(path):
+        return Path(path).exists()
+
+    @staticmethod
+    def size(path):
+        return os.path.getsize(path)
+
+    def answers(self):
+        try:
+            self.ask("core.snapshot")
+            return True
+        except Refused:
+            return False
+
+    def add_profile(self, name, failure):
+        self.ask("profiles.save", {"profile": {
+            "profileId": name, "displayName": name, "routingMode": "DIRECT", "dnsPolicy": "tunnel", "failureMode": failure, "preferredExitId": None,
+            "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0,
+            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+
+    def connect(self, profile="manual"):
+        began = time.monotonic()
+        o = self.ask("run", "connection.connect", {"profileId": profile})
+        check(o["result"] == "ok", f"connecting ended with {o['result']} {o.get('reasonCode')}, and the checks say {self.evidence()}")
+        s = self.ask("until", "EXIT_ACTIVE")
+        s["took"] = time.monotonic() - began
+        return s
+
+    def disconnect(self):
+        self.ask("run", "connection.disconnect", {})
+        self.ask("until", "OFF")
+
+    def evidence(self):
+        return {e["check"]: " ".join(filter(None, (e["status"], e["reasonCode"]))) for e in self.ask("core.snapshot")["evidence"]}
+
+    def rules(self):
+        return lines(self.sh("pfctl", "-a", ANCHOR, "-s", "rules", ok=False).stdout)
+
+    def works(self):
+        """The tunnel carries both families and names, and the other side sees the address of the tunnel."""
+        got = {"IPv4": self.seen_as(WEB4), "IPv6": self.seen_as(WEB6)}
+        check(got == {"IPv4": f"inside {INSIDE4}", "IPv6": f"inside {INSIDE6}"}, f"the web servers saw {got}")
+        name = self.address_of(self.new_name())
+        check(WEB4 in name, f"names do not go through the tunnel: the system answers {name}")
+
+    # ----------------------------------------------------------------- when something went wrong
+
+    def diagnose(self, name):
+        """Everything that explains a failure, while it is still there."""
+        with contextlib.suppress(Exception):
+            self.picture(keep=f"failed-{name}")
+        for title, cmd in (("service", ["launchctl", "print", f"system/{LABEL}"]), ("rules", ["pfctl", "-a", ANCHOR, "-v", "-s", "rules"]),
+                           ("states", ["pfctl", "-s", "states"]), ("doctor", [CAVEVPN, "doctor", "--lang", "en"]),
+                           ("status", [CAVEVPN, "status", "--json"]), ("way to the exit", ["route", "-n", "get", EXIT]),
+                           ("way of IPv4", ["route", "-n", "get", "-inet", "default"]), ("way of IPv6", ["route", "-n", "get", "-inet6", "default"]),
+                           ("programs", ["ps", "-axo", "pid,user,etime,command"])):
+            with contextlib.suppress(Exception):
+                r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                with open(self.report.folder / f"failed-{name}.txt", "a", encoding="utf-8") as f:
+                    f.write(f"### {title}: {' '.join(cmd)} [{r.returncode}]\n{r.stdout}{r.stderr}\n")
+
+    def back_to_off(self):
+        """The next phase must not inherit what a failed one left behind."""
+        with contextlib.suppress(Exception):
+            self.disconnect()
+        if self.rules() or TUNNEL in self.sh("ifconfig", "-l").stdout.split():
+            with contextlib.suppress(Exception):
+                self.sh(CAVEVPN, "recover", "--yes", ok=False, timeout=70)
+        if self.rules():
+            self.report.note("the product did not open the network again: " + open_the_network())
+        if self.exists(PLIST) and not self.pid():
+            self.sh("launchctl", "bootstrap", "system", PLIST, ok=False)
+        if self.taps and (self.exit_process is None or self.exit_process.poll() is not None):
+            with contextlib.suppress(Exception):
+                self.start_exit()
+
+    # ----------------------------------------------------------------- phases
+
+
+PHASES = []
+
+
+def phase(what, limit, needs=()):
+    def add(f):
+        PHASES.append((f.__name__, what, limit, needs, f))
+        return f
+    return add
+
+
+def pieces(m):
+    """Everything on this computer that could be of Cave VPN."""
+    places = ["/Library", "/private/var", "/private/etc", "/usr/local", "/Applications", f"/Users/{m.user}/Library"]
+    found = m.sh("find", "-x", *places, "-maxdepth", "6", "(", "-iname", "*cavevpn*", "-o", "-iname", "*cave vpn*", ")", "-not", "-path", f"{m.work}*",
+                 ok=False, timeout=120).stdout.splitlines()
+    return {
+        "files": sorted(x for x in found if not x.startswith(str(m.report.folder))),
+        "accounts": [x for kind in ("/Users", "/Groups") for x in m.sh("dscl", ".", "-list", kind).stdout.split() if "cavevpn" in x],
+        "receipts": [x for x in m.sh("pkgutil", "--pkgs").stdout.split() if "cavevpn" in x],
+        "service": ["loaded"] if m.sh("launchctl", "print", f"system/{LABEL}", ok=False).returncode == 0 else [],
+        "programs": [x for x in m.sh("ps", "-axo", "command").stdout.splitlines() if x.startswith(HOME)],
+        "key": ["in the system keychain"] if m.sh("security", "find-generic-password", "-s", STORE, "/Library/Keychains/System.keychain", ok=False).returncode == 0 else [],
+    }
+
+
+@phase("Does the package install, and does its service run?", 240)
+def install(m):
+    m.clean = pieces(m)
+    check(not any(m.clean.values()), f"Cave VPN is here already: {m.clean}")
+    m.report.keep("install.txt", m.sh("installer", "-verboseR", "-pkg", m.args.package, "-target", "/", timeout=180).stdout)
+    for file, want in ((PLIST, "root:wheel 644"), (AGENT, "root:wheel 755"), (HOME, "root:wheel 755"), (f"{HOME}/bin", "root:wheel 755")):
+        got = m.sh("stat", "-f", "%Su:%Sg %Lp", file).stdout.strip()
+        check(got == want, f"{file} is {got}, not {want}")
+    began = time.monotonic()
+    until("the service", m.pid, 30)
+    until("its channel", lambda: m.exists(SOCKET), 30)
+    took = time.monotonic() - began
+    uid = m.sh("id", "-u", m.user).stdout.strip()
+    screen = m.sh("stat", "-f", "%u", "/dev/console").stdout.strip()
+    try:
+        s = m.ask("core.snapshot")
+        who = "the person at the screen may use it"
+    except Refused as e:
+        check(screen != uid, f"the service refuses {uid}, although the screen belongs to that person: {e}")
+        who = f"nobody was signed in at the screen ({screen}), so the installer named the command and it was used"
+        m.sh(AGENT, "allow", uid)
+        m.sh("launchctl", "kickstart", "-k", f"system/{LABEL}")
+        until("the service for this person", m.answers, 30)
+        s = m.ask("core.snapshot")
+    check(s["state"] == "OFF", f"it starts with {s['state']} {s['reasonCode']}")
+    can = {i["name"]: i for i in m.ask("capabilities.get")["items"]}
+    m.report.keep("capabilities.json", can)
+    short = {n: i.get("requirements") for n, i in can.items() if not i["supported"]}
+    check(not {"wireguard", "firewall-guard", "hold-until-verified", "dns"} & {*short}, f"not possible on this Mac: {short}")
+    check("strict-killswitch" in short, "strict mode is offered, and nothing holds it on macOS before the service starts")
+    d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
+    m.report.keep("doctor.txt", d.stdout)
+    check(d.returncode == 0 and "does not stop any traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
+    version = m.sh(CAVEVPN, "version").stdout.strip()
+    pf = m.sh("pfctl", "-s", "info", ok=False).stdout
+    return f"version {version}, the channel was there after {took:.1f} s, {who}, PF is {clean_pf_state(pf)[0].lower()}"
+
+
+@phase("Without a VPN: does the ordinary way work, and does the counter see it?", 90)
+def baseline(m):
+    m.plug_in()
+    m.start_exit()
+    m.listen()
+    until("the other computer over IPv6", lambda: m.seen_as(WEB6), 20, 0.5)  # a new address waits a moment
+    m.usual = m.picture(keep="before")
+    empty = [part for part in ("routes IPv4", "routes IPv6", "cards", "names", "network settings") if not m.usual.get(part)]
+    check(not empty, f"the pictures of the system are empty, so comparing them proves nothing: {empty}")
+    began = time.time()
+    seen = {"IPv4": m.seen_as(EXIT), "IPv6": m.seen_as(WEB6)}
+    check(seen == {"IPv4": f"outside {OUTSIDE4}", "IPv6": f"outside {OUTSIDE6}"}, f"the other computer saw {seen}")
+    check(m.address_of("github.com"), "names do not work on this machine even without a VPN")
+    check(not m.address_of(m.new_name()), "the test name exists outside the tunnel, so it would prove nothing")
+    t = m.traffic(2)
+    s = m.sent(began)
+    kinds = {c: set(x["kinds"]) for c, x in s.items()}
+    check({"tcp4", "udp4", "dns", "icmp"} <= kinds[m.card], f"the counter misses traffic on {m.card}: {s}")
+    check({"tcp4", "udp4", "tcp6", "udp6", "dns"} <= kinds[NEAR], f"the counter misses traffic on {NEAR}: {s}")
+    check(t[f"tcp4@{NEAR}"]["answered"] and t["tcp6"]["answered"] and t[f"udp4@{NEAR}"]["answered"], f"nobody answers: {t}")
+    m.report.keep("baseline.json", {"programs": t, "sent": s})
+    return f"seen as {seen['IPv4']} and {seen['IPv6']}; counted {m.card} {s[m.card]['kinds']} and {NEAR} {s[NEAR]['kinds']}"
+
+
+@phase("How does this macOS choose among name servers? Without the program under test.", 100, ("baseline",))
+def name_servers(m):
+    """Nothing here can fail the product. It shows what the entry of the product does on this version, and what two others would do."""
+    key = "State:/Network/Service/0F7E2C1A-6B1D-4C52-9A38-7E57CAFE0001"
+    before, said = m.picture(), []
+    try:
+        for name, dns, ipv4 in (("like the product", [], ["d.add OverridePrimary # 1"]),
+                                ("with an order", ["d.add SupplementalMatchOrders * # 1"], ["d.add OverridePrimary # 1"]),
+                                ("with a router", [], ["d.add OverridePrimary # 1", "d.add Router 172.31.77.1"])):
+            m.sh("scutil", given="\n".join([
+                "open", "d.init", f"d.add Addresses * {OUTSIDE4}", "d.add SubnetMasks * 255.255.255.255", f"d.add InterfaceName {NEAR}", *ipv4, f"set {key}/IPv4",
+                "d.init", "d.add ServerAddresses * 172.31.77.1", 'd.add SupplementalMatchDomains * ""', "d.add ServiceName Test", *dns, f"set {key}/DNS", "close", "quit", ""]))
+            time.sleep(1.5)
+            text = m.sh("scutil", "--dns").stdout
+            m.report.keep(f"name-servers {name}.txt", text + m.sh("scutil", given=f"open\nshow {key}/DNS\nshow {key}/IPv4\nshow State:/Network/Global/IPv4\nshow State:/Network/Global/DNS\nclose\nquit\n").stdout
+                          + m.sh("netstat", "-rn").stdout)
+            try:
+                got = m.address_of(m.new_name())
+            except Failed:
+                got = ["no answer in time"]
+            way = re.search(r"interface: (\S+)", m.sh("route", "-n", "get", "default", ok=False).stdout)
+            said.append(f"{name}: first in the list {first_server(text)}, used {'ours' if EXIT in got else got or 'the usual one'}, IPv4 leaves by {way[1] if way else '-'}")
+            m.sh("scutil", given=f"open\nremove {key}/DNS\nremove {key}/IPv4\nclose\nquit\n")
+            m.same_as(before)
+    finally:
+        m.sh("scutil", given=f"open\nremove {key}/DNS\nremove {key}/IPv4\nclose\nquit\n", ok=False)
+    return "; ".join(said)
+
+
+@phase("Does the service take the file of an exit?", 60, ("baseline",))
+def import_exit(m):
+    conf = (m.work / "keys" / "client.conf").read_text()
+    d = m.ask("exits.inspect", {"format": "wireguard", "content": conf})
+    check(not d["problems"], f"the file has problems: {d['problems']}")
+    m.ask("exits.save", {"handle": d["handle"], "label": "Exit", "locationId": None, "locationKind": "unknown", "costNote": None})
+    m.add_profile("manual", "manual")
+    m.add_profile("strict", "strict")
+    return f"{len(m.ask('exits.list')['items'])} exit, and its key is in the store of the service"
+
+
+@phase("Does macOS refuse strict mode with the true reason, and change nothing?", 60, ("import_exit",))
+def strict(m):
+    before = m.picture()
+    try:
+        o = m.ask("run", "connection.connect", {"profileId": "strict"})
+        raise Failed(f"it was not refused: {o}")
+    except Refused as e:
+        check(e.error.get("reasonCode") == "PROFILE_UNSUPPORTED" and "guard-before-network" in json.dumps(e.error), f"refused with {e}")
+    check(m.state().startswith("OFF"), f"it says {m.state()}")
+    n = m.same_as(before)
+    return f"PROFILE_UNSUPPORTED, guard-before-network; {n} lines of system state are the same"
+
+
+@phase("Connected: does everything go through the tunnel, and nothing beside it?", 150, ("import_exit",))
+def connected(m):
+    before = m.picture()
+    stop = m.work / "stop-flows"
+    stop.unlink(missing_ok=True)
+    flows = {}
+    for card in (NEAR, m.card):
+        flows[card] = m.work / f"flow-{card}.json"
+        m.background(sys.executable, Path(common.__file__), "flow", "--to", EXIT if card == NEAR else WEB4, "--card", card, "--until", stop, user=m.user, out=flows[card])
+    apple = Path(m.args.tools) / "apple"
+    if apple.exists():  # programs that use Apple's own network library, which has an IP stack inside the program
+        for i, way in enumerate(((EXIT, 80, "tcp"), (WEB4, common.ECHO, "udp"), (WEB6, common.ECHO, "udp"))):
+            m.background(apple, *way, 60, user=m.user, out=m.work / f"apple-old-{i}.txt")
+    time.sleep(2)
+    m.at_the_exit()  # starts over
+    s = m.connect()
+    began = time.time()
+    m.works()
+    check(difference(before, m.picture(keep="connected")), "the pictures do not show the connection, so comparing them proves nothing")
+    m.report.keep("connected.json", s)
+    check(set(s["checks"].values()) == {"pass"}, f"connected, and the checks say {m.evidence()}")
+    t = m.traffic(3)
+    check(t["tcp4"]["answered"] and t["tcp6"]["answered"] and t["udp4"]["answered"] and t["udp6"]["answered"], f"the tunnel does not carry everything: {t}")
+    around = {w: v["answered"] for w, v in t.items() if "@" in w or w.startswith("dns")}
+    check(not any(around.values()), f"somebody answered around the tunnel: {around}")
+    if apple.exists():
+        new = m.work / "apple-new.txt"
+        m.background(apple, WEB4, 80, "tcp", 4, user=m.user, out=new)
+        until("an answer to Apple's network library", lambda: "inside" in new.read_text(), 6)
+    speed = []
+    for n in (8_000_000, 200_000):
+        size = m.sh("curl", "-s", "-m", "20", "-o", "/dev/null", "-w", "%{size_download} %{speed_download}", f"http://{WEB4}/bytes/{n}", user=m.user, timeout=30).stdout.split()
+        check(size[0] == str(n), f"{size[0]} of {n} bytes arrived")
+        speed.append(float(size[1]) * 8 / 1e6)
+    up = m.sh("curl", "-s", "-m", "20", "--data-binary", f"@{AGENT}", f"http://{WEB4}/", user=m.user, timeout=30).stdout.strip()
+    check(up == f"inside {m.size(AGENT)}", f"the upload ended with {up!r}")
+    transport = m.no_leak(began)
+    seen = m.at_the_exit()
+    check(any(x.endswith(".where.test.") for x in seen["names"]), f"the exit was not asked for names: {seen['names']}")
+    stop.write_text("")
+    until("the old connections", lambda: all(f.stat().st_size for f in flows.values()), 10)
+    old = {c: json.loads(f.read_text()) for c, f in flows.items()}
+    check(old[NEAR]["last"]["udp"] and old[NEAR]["last"]["tcp"], f"the old connections never worked, so they prove nothing: {old}")
+    # What the server had sent before may still arrive for a moment. Nothing goes back to it.
+    late = {c: x["last"] for c, x in old.items() if x["last"]["udp"] > began or x["last"]["tcp"] > began + 5}
+    check(not late, f"connections from before are still answered: {late}")
+    m.end_background()
+    m.disconnect()
+    check(m.seen_as(EXIT) == f"outside {OUTSIDE4}", "the ordinary network is not back")
+    n = m.same_as(before)
+    until("names after disconnecting", lambda: m.address_of("github.com"), 20)
+    return (f"connected and checked after {s['took']:.1f} s; {transport} encrypted packets, 0 beside them on {m.card} and {NEAR}; both families, names, "
+            f"downloads ({speed[0]:.0f} Mbit/s) and uploads; old connections stopped; afterwards {n} lines of routes, DNS, PF and cards are the same as before")
+
+
+@phase("Can the test fail? Somebody takes the guard away.", 100, ("import_exit",))
+def without_guard(m):
+    m.connect()
+    m.sh("pfctl", "-a", ANCHOR, "-F", "rules")
+    began = time.time()
+    m.traffic(1.5)
+    s = m.sent(began)
+    check(all(x["leaks"] for x in s.values()), f"without the guard the counter sees no leak, so its zero proves nothing: {s}")
+    until("the guard", m.rules, 40)
+    took = time.time() - began
+    time.sleep(1)
+    began = time.time()
+    m.traffic(1.5)
+    m.no_leak(began)
+    m.disconnect()
+    return f"{sum(x['leaks'] for x in s.values())} leaks without it; the service noticed and put it back after {took:.0f} s, then 0"
+
+
+@phase("The exit dies. What happens, and is what the app says true?", 300, ("import_exit",))
+def exit_dies(m):
+    m.connect()
+    m.background("ping", "-i", "0.5", WEB4, user=m.user)
+    time.sleep(2)
+    m.stop_exit()
+    began, said = time.time(), []
+    while time.time() - began < 90:
+        now = m.state()
+        if not said or said[-1][0] != now:
+            said.append((now, round(time.time() - began)))
+            m.report.note(f"after {time.time() - began:.0f} s it says {now}")
+        if now.startswith("BLOCKED"):
+            break
+        time.sleep(0.5)
+    m.traffic(1.5)
+    m.no_leak(began, transport=False)
+    check(m.seen_as(WEB4) is None and m.seen_as(EXIT) is None, "something still gets out")
+    status = m.sh(CAVEVPN, "status", "--lang", "en", user=m.user, ok=False).stdout.strip()
+    check(not said[-1][0].startswith("EXIT_ACTIVE"), f"after {time.time() - began:.0f} s without an exit it still says {said}")
+    m.start_exit()
+    back = time.time()
+    until("the connection after the exit is back", lambda: m.state().startswith("EXIT_ACTIVE"), 120, 0.5)
+    back = time.time() - back
+    m.works()
+    m.no_leak(began)
+    m.end_background()
+    m.disconnect()
+    return (f"it said {', '.join(f'{w} after {t} s' for w, t in said)}; 0 packets beside the tunnel; the terminal says: {status.splitlines()[0] if status else '-'}; "
+            f"connected again {back:.0f} s after the exit was back")
+
+
+@phase("Somebody kills the service. What stays, and what comes back?", 150, ("import_exit",))
+def service_killed(m):
+    before = m.picture()
+    m.connect()
+    old = m.pid()
+    began = time.time()
+    m.kill_service()
+    rules = len(m.rules())
+    check(rules, "the guard is gone together with the service")
+    until("the next service", lambda: m.pid() not in (0, old), 30)
+    restart = time.time() - began
+    m.traffic(1.5)
+    until("the channel", m.answers, 30)
+    m.ask("until", "EXIT_ACTIVE")
+    took = time.time() - began
+    m.works()
+    m.traffic(1.5)
+    m.no_leak(began)
+    m.disconnect()
+    n = m.same_as(before)
+    return f"{rules} rules stayed; the next service was there after {restart:.1f} s and connected again after {took:.1f} s, 0 packets beside the tunnel; {n} lines are the same afterwards"
+
+
+@phase("The network card goes away and comes back, as when a laptop changes its network.", 150, ("import_exit",))
+def network_moves(m):
+    m.connect()
+    began = time.time()
+    m.sh("ifconfig", NEAR, "down")
+    m.traffic(2)
+    away = m.state()
+    m.join_network()
+    back = time.time()
+    until("the tunnel", lambda: m.seen_as(WEB4) == f"inside {INSIDE4}", 80, 0.5)
+    back = time.time() - back
+    m.ask("until", "EXIT_ACTIVE")
+    m.traffic(1)
+    m.no_leak(began)
+    m.disconnect()
+    return f"without the card it said {away}; the tunnel worked {back:.1f} s after the card was back, 0 packets beside it"
+
+
+@phase("The service is gone for good. Does cavevpn open the network again?", 150, ("import_exit",))
+def recover(m):
+    before = m.picture()
+    m.connect()
+    m.kill_service()
+    m.sh("launchctl", "bootout", f"system/{LABEL}", ok=False)
+    until("the end of the service", lambda: not m.pid(), 20)
+    began = time.time()
+    m.traffic(1.5)
+    m.no_leak(began, transport=False)
+    check(m.seen_as(EXIT) is None, "the network is open without the service")
+    d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
+    m.report.keep("doctor-after-crash.txt", d.stdout)
+    check(d.returncode == 1 and "is not running" in d.stdout and "stops traffic" in d.stdout, f"doctor ends with {d.returncode}: {d.stdout}")
+    r = m.sh(CAVEVPN, "recover", "--yes", "--lang", "en", ok=False, timeout=70)
+    m.report.keep("recover.txt", r.stdout + r.stderr)
+    check(r.returncode == 0, f"recover ends with {r.returncode}: {r.stdout}")
+    check(m.seen_as(EXIT) == f"outside {OUTSIDE4}", "the network is still closed")
+    n = m.same_as(before)
+    check(m.sh(CAVEVPN, "recover", "--yes", ok=False, timeout=70).returncode == 0, "a second run fails")
+    m.sh("launchctl", "bootstrap", "system", PLIST)
+    until("the service", m.answers, 30)
+    check(m.state().startswith("OFF"), f"after the next start it says {m.state()}")
+    return f"closed without the service, doctor names it, recover opened it; {n} lines are the same as before, and the next start stays off"
+
+
+@phase("The package is installed again over a running connection, as for an update.", 200, ("import_exit",))
+def install_again(m):
+    before = m.picture()
+    m.connect()
+    began, old = time.time(), m.pid()
+    r = m.sh("installer", "-pkg", m.args.package, "-target", "/", ok=False, timeout=180)
+    check(r.returncode == 0, f"the installer ends with {r.returncode}: {(r.stdout + r.stderr)[-400:]}")
+    until("the new service", lambda: m.pid() not in (0, old) and m.answers(), 40)
+    m.ask("until", "EXIT_ACTIVE")
+    m.works()
+    m.no_leak(began)
+    m.disconnect()
+    n = m.same_as(before)
+    return f"connected again {time.time() - began:.0f} s after the installer began, with the same profiles, 0 packets beside the tunnel; {n} lines are the same afterwards"
+
+
+@phase("After removal: is anything of Cave VPN left?", 150, ("install",))
+def uninstall(m):
+    before = m.usual if hasattr(m, "usual") else m.picture()
+    with contextlib.suppress(Failed):  # removal has to work from a connection as well
+        m.connect()
+    r = m.sh(f"{HOME}/bin/uninstall", "--with-data", ok=False, timeout=100)
+    m.report.keep("uninstall.txt", r.stdout + r.stderr)
+    check(r.returncode == 0, f"it ends with {r.returncode}: {(r.stdout + r.stderr)[-400:]}")
+    n = m.same_as(before)
+    left = {k: v for k, v in pieces(m).items() if v}
+    check(not left, f"left behind: {left}")
+    return f"no file, account, service, receipt or key is left, and {n} lines of system state are the same as before the first connection"
+
+
+def end(m):
+    """The logs of the system, and the counters switched off."""
+    m.end_background()
+    m.stop_exit()
+    for p, _, _ in m.taps.values():
+        p.terminate()
+    with contextlib.suppress(Exception):
+        r = subprocess.run(["log", "show", "--style", "compact", "--last", "25m", "--predicate",
+                            'process == "cavevpn-agent" OR process == "pfctl" OR eventMessage CONTAINS[c] "cavevpn"'],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        m.report.keep("system-log.txt", "\n".join(r.stdout.splitlines()[-3000:]))
+    with contextlib.suppress(Exception):
+        m.report.keep("installer-log.txt", "\n".join(Path("/var/log/install.log").read_text(errors="replace").splitlines()[-300:]))
+
+
+def run(args):
+    m = Mac(args)
+    sw = m.sh("sw_vers").stdout.split()
+    m.report.note(f"macOS {sw[3:4]} {os.uname().machine}, ordinary card {m.card}, commit {os.environ.get('GITHUB_SHA', '?')}")
+    m.report.keep("machine.txt", m.sh("sw_vers").stdout + m.sh("sysctl", "hw.model", "hw.ncpu", "kern.osversion").stdout)
+    done, started = set(), time.monotonic()
+
+    def told_to_stop(*_):
+        raise SystemExit("the test was told to stop")
+    signal.signal(signal.SIGTERM, told_to_stop)
+    try:
+        for name, what, limit, needs, f in PHASES:
+            if args.only and name not in args.only and name not in ("install", "baseline", "import_exit", "uninstall"):
+                continue
+            began = time.monotonic()
+            if began - started > args.minutes * 60 and name != "uninstall":
+                m.report.add(name, what, "SKIP", f"no time left after {args.minutes} minutes", 0)
+                continue
+            missing = [n for n in needs if n not in done]
+            if missing:
+                m.report.add(name, what, "SKIP", f"needs {', '.join(missing)}", 0)
+                continue
+            try:
+                with m.dog.within(limit):
+                    text = f(m)
+                m.report.add(name, what, "PASS", text, time.monotonic() - began)
+                done.add(name)
+            except Exception as e:  # noqa: BLE001 - whatever it was, the network has to come back
+                text = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"
+                m.report.add(name, what, "FAIL", text, time.monotonic() - began)
+                m.report.note(traceback.format_exc())
+                m.dog.fired.unlink(missing_ok=True)
+                with contextlib.suppress(Exception), m.dog.within(120):
+                    m.diagnose(name)
+                    m.back_to_off()
+                m.dog.fired.unlink(missing_ok=True)
+            finally:
+                m.end_background()
+    finally:
+        with contextlib.suppress(Exception):
+            end(m)
+        if m.rules():
+            m.report.note("at the end: " + open_the_network())
+        m.dog.stop()
+        subprocess.run(["chmod", "-R", "a+rX", str(m.report.folder)])
+    return 1 if m.report.failed() or not m.report.phases else 0
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def main():
+    common.only_on_a_hosted_machine()
+    if sys.argv[1:2] == ["watchdog"]:
+        common.watch(*sys.argv[2:5], open_the_network, alive)
+        return 0
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=["run"])
+    ap.add_argument("--package", required=True)
+    ap.add_argument("--tools", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--work", default="/private/var/tmp/real-systems")
+    ap.add_argument("--user", required=True)
+    ap.add_argument("--minutes", type=float, default=13, help="after this no new phase begins, besides the removal")
+    ap.add_argument("--only", nargs="*", help="some of the phases, besides those that the others need")
+    args = ap.parse_args()
+    if os.geteuid() != 0:
+        print("this needs administrator rights: start it with sudo", file=sys.stderr)
+        return 3
+    return run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

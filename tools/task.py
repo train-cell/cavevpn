@@ -217,6 +217,7 @@ def cmd_test(_args):
         ("workflows", [sys.executable, "tools/ci_check.py"]),
         ("workflow rules", [sys.executable, "tests/ci_check_test.py"]),
         ("release rules", [sys.executable, "tests/release_check_test.py"]),
+        ("tests of real systems", [sys.executable, "tests/real_systems_test.py"]),
         ("this tool", [sys.executable, "tests/task_test.py"]),
     ]
     steps += [(name, cmd) for name, cmd, _ in (OWN.CHECKS if OWN else [])]

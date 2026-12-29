@@ -63,9 +63,12 @@ const serviceID = "0F7E2C1A-6B1D-4C52-9A38-CAFE00000001"
 
 const storeBase = "State:/Network/Service/" + serviceID
 
-// dnsScript is read by scutil from standard input. With a tunnel the entry is a
-// complete service, so macOS takes it as the primary one. The empty match domain
-// means every name.
+// dnsScript is read by scutil from standard input. The empty match domain means
+// every name, and that alone puts our servers in place. With a tunnel the entry
+// also has addresses, so that macOS knows which card it belongs to. It names no
+// router, and macOS then never takes it as the primary network, whatever
+// OverridePrimary says. That is wanted: the default route stays at the card that
+// leads to the exit.
 func dnsScript(servers []netip.Addr, addresses []netip.Prefix) string {
 	var b strings.Builder
 	b.WriteString("open\n")

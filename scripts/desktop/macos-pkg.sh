@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Puts the installer for macOS together: the app, its background service and the
+# scripts that run during the installation. Nothing is installed or started here.
+# Without an Apple certificate macOS warns before it opens the result.
+# Usage: scripts/desktop/macos-pkg.sh OUTPUT.pkg VERSION [--without-window]
+#
+# scripts/package.sh calls this for the real package. Without the window it takes
+# seconds, which is for the tests of the service on a real macOS and never for
+# anybody else.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="${1:?output file}"
+VERSION="${2:?version}"
+id=io.github.train-cell.cavevpn
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+root="$stage/root"
+home="$root/Library/Application Support/Cave VPN"
+mkdir -p "$home/bin" "$home/doc" "$root/Library/LaunchDaemons" "$stage/scripts"
+
+if [ "${3:-}" != "--without-window" ]; then
+  mkdir -p "$root/Applications"
+  "$ROOT/scripts/desktop/bundle.sh" "$root/Applications" app
+fi
+(cd "$ROOT" && GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$home/bin/cavevpn-agent" ./cmd/cavevpn-agent)
+install -m 755 "$ROOT/native/macos/uninstall" "$home/bin/uninstall"
+install -m 644 "$ROOT/native/macos/$id.agent.plist" "$root/Library/LaunchDaemons/"
+install -m 755 "$ROOT/native/macos/postinstall" "$stage/scripts/postinstall"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$home/doc/"
+# Unbound for macOS is not built yet, so filters without a VPN do not work there.
+if [ -n "${CAVEVPN_MACOS_UNBOUND:-}" ]; then
+  install -m 755 "$CAVEVPN_MACOS_UNBOUND" "$home/bin/unbound"
+else
+  echo "note: this package has no unbound (set CAVEVPN_MACOS_UNBOUND), local filters will say so" >&2
+fi
+
+parts=()
+if [ -d "$root/Applications" ]; then
+  # Otherwise the installer would follow a copy of the app that was moved.
+  pkgbuild --quiet --analyze --root "$root" "$stage/parts.plist"
+  plutil -replace 0.BundleIsRelocatable -bool NO "$stage/parts.plist"
+  parts=(--component-plist "$stage/parts.plist")
+fi
+pkgbuild --quiet --root "$root" ${parts[@]+"${parts[@]}"} --scripts "$stage/scripts" \
+  --ownership recommended --identifier "$id" --version "$VERSION" --install-location / "$OUT"
