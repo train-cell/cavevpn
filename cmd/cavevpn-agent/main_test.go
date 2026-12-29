@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,12 +43,15 @@ func TestBothNames(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the program")
 	}
-	dir := t.TempDir()
-	agent := filepath.Join(dir, "cavevpn-agent")
+	dir, program := t.TempDir(), ""
+	if runtime.GOOS == "windows" {
+		program = ".exe"
+	}
+	agent := filepath.Join(dir, "cavevpn-agent"+program)
 	if b, err := exec.Command("go", "build", "-o", agent, ".").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, b)
 	}
-	short := filepath.Join(dir, "cavevpn")
+	short := filepath.Join(dir, "cavevpn"+program)
 	if err := os.Symlink(agent, short); err != nil {
 		t.Skip("no links here")
 	}
@@ -72,7 +76,7 @@ func TestBothNames(t *testing.T) {
 			t.Errorf("%s %v ends with %d\n%s", filepath.Base(c.program), c.args, code, b)
 		}
 	}
-	if os.Geteuid() != 0 {
+	if !admin() { // with these rights it would really start
 		b, _ := exec.Command(agent).CombinedOutput()
 		if !strings.Contains(string(b), "PERMISSION_DENIED") {
 			t.Errorf("the service without rights says %s", b)

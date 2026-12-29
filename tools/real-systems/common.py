@@ -98,6 +98,36 @@ def read_pcap(data):
         at += 16 + size
 
 
+def read_pcapng(data):
+    """The same for what pktmon of Windows writes. A card may name the unit of its clock."""
+    at, order, units = 0, "<", []
+    while at + 12 <= len(data):
+        kind = data[at:at + 4]
+        if kind == b"\x0a\x0d\x0d\x0a":
+            order, units = ("<" if data[at + 8:at + 12] == b"\x4d\x3c\x2b\x1a" else ">"), []
+        size = struct.unpack(order + "I", data[at + 4:at + 8])[0]
+        if size < 12 or at + size > len(data):
+            return
+        body = data[at + 8:at + size - 4]
+        kind = struct.unpack(order + "I", kind)[0]
+        if kind == 1:
+            unit, o = 1e6, 8
+            while o + 4 <= len(body):
+                name, n = struct.unpack(order + "HH", body[o:o + 4])
+                if name == 9 and n >= 1:
+                    unit = float(2 ** (body[o + 4] & 127) if body[o + 4] & 128 else 10 ** body[o + 4])
+                if name == 0:
+                    break
+                o += 4 + (n + 3) // 4 * 4
+            units.append((struct.unpack(order + "H", body[:2])[0], unit))
+        elif kind == 6:
+            card, high, low, have = struct.unpack(order + "IIII", body[:16])
+            check(card < len(units), "a packet of an unknown card")
+            if units[card][0] == 1:
+                yield ((high << 32) + low) / units[card][1], body[20:20 + have]
+        at += size
+
+
 HOUSEWORK6 = {131, 132, 133, 135, 136, 143}  # neighbor discovery and multicast membership, as in internal/policy
 
 
@@ -105,7 +135,7 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
     """What a frame is that this computer sent: (kind, description). Nothing for one that arrived.
 
     "transport" is an encrypted packet to the exit, "housework" what a network needs to exist, "other" no IP at all. Every other
-    kind is a leak while the VPN is on.
+    kind is a leak while the VPN is on. "goodbye" is one that shows an address and nothing else.
     """
     if len(frame) < 14 or frame[6:12] != mac:
         return None
@@ -137,6 +167,11 @@ def classify(frame, mac, exit_at=(EXIT, PORT)):
         return "transport", text
     if ports[1] in (53, 853):
         return "dns", text
+    if proto == 6 and len(rest) >= 20:
+        # Without data and without the wish for a new connection: the system says goodbye for an old one.
+        size = (struct.unpack(">H", p[4:6])[0] if v6 else struct.unpack(">H", p[2:4])[0] - (p[0] & 15) * 4) - (rest[12] >> 4) * 4
+        if size <= 0 and not rest[13] & 2:
+            return "goodbye" + ("6" if v6 else "4"), text + " without data"
     return (name if proto in (1, 2, 58) else name + ("6" if v6 else "4")), text
 
 
@@ -256,7 +291,7 @@ def bind_to(s, card, v6):
     """Ties a socket to a card, as a program does that wants to go around the VPN."""
     if not card:
         return
-    index = socket.if_nametoindex(card)
+    index = int(card) if str(card).isdigit() else socket.if_nametoindex(card)
     if sys.platform == "darwin":
         s.setsockopt(41 if v6 else 0, 125 if v6 else 25, index)  # IPV6_BOUND_IF, IP_BOUND_IF
     elif sys.platform == "win32":

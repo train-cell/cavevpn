@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestPeerCredAllowlistIdempotencyAndRevision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has a named pipe instead, and this socket does not say who asks there")
+	}
 	dir, err := os.MkdirTemp("/tmp", "cvpn-ipc-*")
 	if err != nil {
 		t.Fatal(err)

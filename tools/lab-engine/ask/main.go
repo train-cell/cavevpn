@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -40,11 +39,7 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: ask COMMAND [JSON] | run COMMAND JSON | until STATE | states SECONDS | advice JSON")
 	}
-	path := os.Getenv("CAVEVPN_AGENT_SOCKET")
-	if path == "" {
-		path = "/run/cavevpn/agent.sock"
-	}
-	nc, err := net.Dial("unix", path)
+	nc, err := dial()
 	if err != nil {
 		return err
 	}
