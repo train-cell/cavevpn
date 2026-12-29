@@ -472,6 +472,88 @@ def guard_lost_while_away(line):
     return "the guard is there before the first attempt and comes back when the firewall is emptied again, 0 leaks"
 
 
+NAS, AT_HOME = "192.168.1.10", "192.168.1.77"  # a device and this computer, in a range that many home networks have
+
+
+def reaches_nas():
+    return sh(PC, f"timeout 2 bash -c 'exec 3<>/dev/tcp/{NAS}/8445'", ok=False, user="1000").returncode == 0
+
+
+def allow_nas():
+    before = {r["ruleId"] for r in own_rules()}
+    p = ask("policy.preview", {"kind": "firewall-rule", "rule": {"source": "this-device", "destination": NAS, "service": "any-lan",
+                                                                 "action": "allow", "minutes": None, "reason": "Files at home"}})
+    o = ask("run", "policy.apply", {"changeId": p["changeId"], "draftHash": p["draftHash"]})
+    check(o["result"] == "ok", f"the rule ended with {o}")
+    ask("policy.confirm", {"changeId": p["changeId"]})
+    return next(r["ruleId"] for r in own_rules() if r["ruleId"] not in before)
+
+
+def forget_nas(rule):
+    p = ask("policy.preview", {"kind": "firewall-rule", "removeRuleId": rule})
+    o = ask("run", "policy.apply", {"changeId": p["changeId"], "draftHash": p["draftHash"]})
+    check(o["result"] == "ok", f"taking the rule back ended with {o}")
+
+
+def own_rules():
+    return [r for r in ask("service.status")["rules"] if not r["builtin"]]
+
+
+def plug_in(card):
+    """Unplug one network and plug in the other. Each has a router of its own, and a device with the same address."""
+    other, lan = {"eth0": ("eth1", "$LAN"), "eth1": ("eth0", "$LAN2")}[card]
+    sh(ISP, f". /etc/lab/links; ip route replace {AT_HOME}/32 dev {lan} src {NAS}")
+    sh(PC, f"networkctl reload; networkctl down {other}; networkctl up {card}")
+    until("an address on the network", lambda: f"dev {card}" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
+
+
+def rule_stays_home(line):
+    """An address is allowed at home. On another network it belongs to somebody else."""
+    listen = subprocess.Popen(["docker", "exec", ISP, "sh", "-c", f". /etc/lab/links; for l in $LAN $LAN2; do ip addr add {NAS}/32 dev $l; done; "
+                               "echo $$ > /tmp/nas; while :; do nc -l -p 8445 </dev/null >/dev/null; done"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # A real exit carries no private addresses either.
+    sh(EXITS[1], f"ip route add unreachable {NAS}")
+    sh(PC, f"""cd /etc/systemd/network; sed s/eth0/eth1/ 10-eth0.network > 11-eth1.network
+               for f in 10-eth0 11-eth1; do mkdir -p $f.network.d; printf '[Network]\nAddress={AT_HOME}/24\n' > $f.network.d/home.conf; done""")
+    try:
+        plug_in("eth0")
+        until("the device at home", reaches_nas, 10)
+        connect()
+        check(not reaches_nas(), "reachable without a rule")
+        home = allow_nas()
+        check(reaches_nas(), "the rule opens nothing at home")
+        plug_in("eth1")
+        until("the other network", lambda: any(n["current"] and n["networkId"] != own_rules()[0]["networkId"] for n in ask("networks.list")["items"]), 20)
+        check(own_rules()[0].get("inactiveReason") == "RULE_OTHER_NETWORK", f"it says {own_rules()}")
+        ask("until", "EXIT_ACTIVE")
+        check(not reaches_nas(), "the rule from home is open on another network")
+        here = allow_nas()
+        check(reaches_nas(), "nothing answers there, so this proves nothing")
+        forget_nas(here)
+        check(not reaches_nas(), "still open after the rule was taken back")
+        plug_in("eth0")
+        until("home", lambda: own_rules()[0].get("inactiveReason") is None, 20)
+        ask("until", "EXIT_ACTIVE")
+        began = time.monotonic()
+        until("the way to the device at home", reaches_nas, 15)
+        took = time.monotonic() - began
+        forget_nas(home)
+        check(not reaches_nas(), "still open at home after the rule was taken back")
+        line.reset(1)
+        traffic()
+        line.no_leak()
+    finally:
+        for r in own_rules():
+            forget_nas(r["ruleId"])
+        sh(ISP, f"kill $(cat /tmp/nas); killall nc; . /etc/lab/links; ip route del {AT_HOME}/32; for l in $LAN $LAN2; do ip addr del {NAS}/32 dev $l; done", ok=False)
+        listen.wait(10)
+        sh(EXITS[1], f"ip route del unreachable {NAS}", ok=False)
+        sh(PC, "cd /etc/systemd/network; rm -rf 11-eth1.network *.network.d; networkctl reload; ip link set eth1 down; networkctl up eth0", ok=False)
+        until("the usual network", lambda: "dev eth0" in sh(PC, "ip -4 route show default", ok=False).stdout, 40)
+    disconnect()
+    return f"a rule from home opens nothing on another network, works again {took:.1f} s after coming home, and closes when it is taken back"
+
+
 def provider_gone(line):
     """The DNS provider does not answer. The reason is named, and nobody else is asked."""
     sh("cveng-inet", "pkill -STOP unbound")
@@ -594,7 +676,7 @@ def console_tool(line):
     return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, guard_lost_while_away, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, provider_gone, port_taken, dns_neighbour, measures, console_tool]
 
 
 def prepare():

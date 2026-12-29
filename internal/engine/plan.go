@@ -143,7 +143,7 @@ func (e *Engine) lan(t target) []platform.LANAllow {
 		}
 	}
 	for _, l := range e.m.leases {
-		if r, ok := readRule(l); ok {
+		if r, ok := readRule(l); ok && r.inactive(e.m.network.ID) == "" {
 			out = append(out, r.allow(l.ExpiresAt)...)
 		}
 	}
