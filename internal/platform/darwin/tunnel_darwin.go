@@ -128,6 +128,12 @@ func (u *userspace) stats() (wireStats, error) {
 
 func (u *userspace) close() error { u.dev.Close(); return nil }
 
+// cardUp belongs to the tunnel's way out: whether that card is there and switched on.
+func (system) cardUp(index int) bool {
+	i, err := net.InterfaceByIndex(index)
+	return err == nil && i.Flags&net.FlagUp != 0
+}
+
 // cardBind is a UDP transport on one network card.
 type cardBind struct {
 	mu     sync.Mutex

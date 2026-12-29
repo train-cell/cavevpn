@@ -43,6 +43,7 @@ type mac struct {
 	failOn    string
 	hidden    atomic.Bool  // the router has not told its hardware address
 	lookups   atomic.Int64 // how often it was looked up
+	cardGone  atomic.Bool
 }
 
 func newMac() *mac {
@@ -165,6 +166,7 @@ func (m *mac) linkExists(n string) bool {
 	return n == tunnelLink && (m.link != nil || m.foreign)
 }
 func (m *mac) card(n string) (uplink, error)   { return uplink{index: 4, mtu: 1500, name: n}, nil }
+func (m *mac) cardUp(int) bool                 { return !m.cardGone.Load() }
 func (m *mac) nets() []policy.LocalNet         { return nil }
 func (m *mac) account(n string) (uint32, bool) { return dnsUID, n == DNSAccount && !m.noAccount }
 func (m *mac) admin() bool                     { return true }
@@ -590,6 +592,37 @@ func TestAnchorBeforeAnythingIsClosed(t *testing.T) {
 		if m.anchor == "" || slices.Contains(m.log, load) {
 			t.Errorf("the guard of the last run was replaced: %v", m.log)
 		}
+	}
+}
+
+// Without its card the tunnel sends nothing, so nothing is missing an answer.
+func TestTheCardOfTheTunnelIsGone(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), journal{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ev, err := a.Observe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ev // where we are
+	m.cardGone.Store(true)
+	for range 2 { // it is news only once
+		m.routeCh <- struct{}{}
+	}
+	select {
+	case e := <-ev:
+		if e.Kind != platform.EventTunnelLost {
+			t.Errorf("%+v", e)
+		}
+	case <-time.After(settle):
+		t.Error("the tunnel still counts as alive")
+	}
+	select {
+	case e := <-ev:
+		t.Errorf("a second event: %+v", e)
+	case <-time.After(3 * settle):
 	}
 }
 

@@ -92,6 +92,7 @@ type host interface {
 	openTunnel(mtu int) (wire, error)
 	linkExists(name string) bool
 	card(name string) (uplink, error)
+	cardUp(index int) bool
 	nets() []policy.LocalNet
 	account(name string) (uint32, bool)
 	admin() bool
