@@ -208,12 +208,28 @@ func startUpstream(t testing.TB) *upstream {
 	return u
 }
 
+// The system knows which ports are free for UDP and not whether TCP may have
+// them too. With many of them taken, some choices are wrong.
+func TestAnyFreePortIsFreeForBoth(t *testing.T) {
+	for range 200 {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+	}
+	for i := range 1000 {
+		s, err := Bind(0, netip.MustParseAddr("127.0.0.1"))
+		if err != nil {
+			t.Fatalf("try %d: %v", i, err)
+		}
+		s.Close()
+	}
+}
+
 func startRelay(t testing.TB) (*Process, *Sockets) {
 	t.Helper()
 	s, err := Bind(0, netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback())
-	for try := 1; err == ErrPortInUse && try < 20; try++ {
-		s, err = Bind(0, netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback())
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
