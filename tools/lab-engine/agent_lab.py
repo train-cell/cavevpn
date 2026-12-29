@@ -14,6 +14,7 @@ under test is built with the key of that root in place of the published ones, an
 the computer trusts the authority that signed the provider's certificate. Nothing
 else about the program differs.
 """
+import base64
 import contextlib
 import json
 import os
@@ -77,7 +78,7 @@ www.site.lab. 3600 IN A 198.51.100.10
 doubleclick.net. 3600 IN A 198.51.100.10
 cdn.site.lab. 3600 IN CNAME ad.doubleclick.net.
 ad.doubleclick.net. 3600 IN A 198.51.100.10
-"""
+""" + "".join(f"new{n}.site.lab. 3600 IN A 198.51.100.10\n" for n in range(1, 30))  # names that no cache knows yet
 
 
 def provider():
@@ -105,10 +106,17 @@ auth-zone:
   for-upstream: yes
   fallback-enabled: no
 """)
+    # Two that must not be believed: a certificate for another name, and answers
+    # signed with a key that nobody vouches for.
+    good = (d / "unbound.conf").read_text()
+    (d / "imposter.conf").write_text(good.replace("key.pem", "key2.pem").replace("cert.pem", "cert2.pem"))
+    (d / "forger.conf").write_text(good.replace("root.signed", "root.forged"))
+    cert = ("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key{0}.pem -out cert{0}.pem -days 30 "
+            "-subj '/CN=lab authority{0}' -addext 'subjectAltName=DNS:{1}' 2>/dev/null; ")
     subprocess.run(["docker", "run", "--rm", "--network", "none", "--name", "cveng-keys", "-v", f"{d}:/w", "-w", "/w", "cveng-go:dev", "sh", "-ec",
                     "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.signed root $k; mv $k.ds anchor; "
-                    "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 "
-                    "-subj '/CN=lab authority' -addext 'subjectAltName=DNS:dns.quad9.net' 2>/dev/null; chmod 644 *.pem"], check=True)
+                    "k=$(ldns-keygen -k -a ECDSAP256SHA256 .); ldns-signzone -f root.forged root $k; "
+                    + cert.format("", "dns.quad9.net") + cert.format("2", "dns.somebody.test") + "chmod 644 *.pem"], check=True)
     return (d / "anchor").read_text().strip()
 
 
@@ -127,8 +135,17 @@ def build():
         to.parent.mkdir(parents=True, exist_ok=True)
         to.write_text(ours(src.read_text()).replace("../../native/linux", str(ROOT / "native/linux")))
         to.chmod(src.stat().st_mode)
+    # Docker lets every container pass packets on. A personal computer does not,
+    # and before its first program runs it would answer for the address that
+    # Docker gave it, long before any guard could be there.
+    compose = WORK / "docker-compose.yml"
+    text, n = re.subn(rf"( +)container_name: {PC}\n", rf'\g<0>\1sysctls: {{net.ipv4.ip_forward: "0"}}\n', compose.read_text())
+    check(n == 1, "the computer is somewhere else in the compose file now")
+    compose.write_text(text)
     (WORK / "src").mkdir()
     (WORK / "bin").mkdir()
+    # The program that signs names is in the image of the Go tests.
+    subprocess.run(["docker", "build", "-q", "-t", "cveng-go:dev", str(ROOT / "tools/lab-engine")], check=True, stdout=subprocess.DEVNULL)
     overlay = {}
     for src in (lab / "cvlab").glob("*.go"):
         overlay[str(src)] = str(WORK / "src" / src.name)
@@ -159,8 +176,8 @@ def start_provider():
         sh(e, routes)
     sh("cveng-inet", "rm -rf /tmp/dns && cp -r /opt/images/dns /tmp/dns; " + "; ".join(f"ip addr replace {a}/32 dev lo" for a in PROVIDER))
     subprocess.run(["docker", "exec", "-d", "cveng-inet", "unbound", "-c", "/tmp/dns/unbound.conf"], check=True)
-    # The image has no list of authorities, so this one is the whole list.
-    sh(PC, "mkdir -p /etc/ssl/certs /usr/lib/ssl && cp /opt/images/dns/cert.pem /etc/ssl/certs/ca-certificates.crt && cp /opt/images/dns/cert.pem /usr/lib/ssl/cert.pem")
+    # The image has no list of authorities, so these two are the whole list.
+    sh(PC, "mkdir -p /etc/ssl/certs /usr/lib/ssl && cat /opt/images/dns/cert.pem /opt/images/dns/cert2.pem | tee /etc/ssl/certs/ca-certificates.crt > /usr/lib/ssl/cert.pem")
 
 
 def install():
@@ -401,6 +418,27 @@ def filters_with_tunnel(line):
     return f"0 leaks in {r['Frames']} frames"
 
 
+def two_profiles_two_answers(line):
+    """One profile blocks a name, the other one does not. Each gives its own answer at once, also right after a change."""
+    ask("personalRules.add", {"domain": "ok.test", "includeSubdomains": True})
+    ask("filters.setCategory", {"category": "personal", "enabled": True})
+    try:
+        got = []
+        connect("both")
+        for profile in ("strict", "both", "strict", "both"):
+            got.append(address_of("same.ok.test") != "")
+            ask("run", "connection.connect", {"profileId": profile})
+        ask("until", "EXIT_ACTIVE")
+        got.append(address_of("same.ok.test") != "")
+        check(got == [False, True, False, True, False], f"answers {got}")
+    finally:
+        for r in ask("personalRules.list")["items"]:
+            if r["domain"] == "ok.test":
+                ask("personalRules.remove", {"id": r["id"]})
+    disconnect()
+    return "blocked, answered, blocked, answered, blocked: no answer came from the other profile"
+
+
 def resolver_dies(line):
     """Somebody kills the resolver, then the relay. Names come back by themselves."""
     connect("both")
@@ -420,24 +458,75 @@ def resolver_dies(line):
     return ", ".join(out) + ", 0 leaks"
 
 
+def change_is_undone(line):
+    """Nobody confirms a change. The agent takes it back by its own clock, also after its death, and touches nothing of others."""
+    others = "nft list table inet somebody; ip rule show pref 40777; ip route show table 777; resolvectl dns eth0; cat /etc/hosts"
+    strict = lambda: next(p["failureMode"] for p in ask("profiles.list")["items"] if p["profileId"] == "trial") == "strict"  # noqa: E731
+    boot = lambda: sh(PC, "ls /var/lib/cavevpn/guard 2>/dev/null | grep -v key", ok=False).stdout.strip() != ""  # noqa: E731
+
+    def change():
+        p = next(p for p in ask("profiles.list")["items"] if p["profileId"] == "trial")
+        v = ask("policy.preview", {"kind": "profile", "profile": {**p, "failureMode": "strict"}})
+        check(v["needsConfirmation"], "nobody would be asked")
+        o = ask("run", "policy.apply", {"changeId": v["changeId"], "draftHash": v["draftHash"]})
+        check(strict() and boot(), f"the change is not there: {o}")
+
+    if "trial" not in {p["profileId"] for p in ask("profiles.list")["items"]}:
+        add_profile("trial", failureMode="manual")
+    sh(PC, "nft 'table inet somebody { chain c { type filter hook output priority 50; tcp dport 4444 counter drop; }; }'; "
+           "ip route add 192.0.2.0/24 dev eth0 table 777; ip rule add pref 40777 to 192.0.2.0/24 lookup 777")
+    try:
+        before = sh(PC, others, ok=False).stdout
+        connect("trial")
+        line.reset(1)
+        change()
+        began = time.monotonic()  # this clock is not the agent's
+        until("the way back", lambda: not strict() and not boot(), 80)
+        took = time.monotonic() - began
+        check(50 < took < 70, f"taken back after {took:.0f} s")
+        ask("until", "EXIT_ACTIVE")
+        change()
+        old = pid()
+        sh(PC, f"kill -9 {old}")
+        until("the next agent", lambda: pid() not in (0, old), 20)
+        until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 20)
+        ask("until", "EXIT_ACTIVE")
+        until("the way back after the death", lambda: not strict() and not boot(), 10)
+        traffic()
+        line.no_leak()
+        check(sh(PC, others, ok=False).stdout == before, "something of another program was changed")
+        disconnect()
+        check(ours_left() == "", f"left behind: {ours_left()}")
+        check(sh(PC, others, ok=False).stdout == before, "something of another program was changed at the end")
+    finally:
+        sh(PC, "nft delete table inet somebody; ip rule del pref 40777; ip route flush table 777", ok=False)
+    return f"taken back after {took:.0f} s and after the death of the agent, 0 leaks, the rules of others are the same"
+
+
 def agent_dies(line):
-    """The agent is killed while it filters names behind the exit."""
+    """The agent is killed twice while it filters names behind the exit."""
     connect("both")
     line.reset(1)
-    old = pid()
-    sh(PC, f"kill -9 {old}")
-    began = time.monotonic()
-    until("the next agent", lambda: pid() not in (0, old), 20)
+    things = "ip -o link | awk '{print $2}' | sort; ip rule; ip -6 rule; nft list tables; nft list table inet cavevpn | grep -c comment; ip route show table 17238; resolvectl dns cavevpn0"
+    before = sh(PC, things).stdout
+    for wait in (0.4, 0):  # the second one dies while it recovers
+        old = pid()
+        sh(PC, f"kill -9 {old}")
+        began = time.monotonic()
+        until("the next agent", lambda: pid() not in (0, old), 20)
+        time.sleep(wait)
     until("the socket", lambda: sh(PC, "/opt/cvlab/ask core.snapshot", ok=False, user="1000").returncode == 0, 20)
     ask("until", "EXIT_ACTIVE")
     took = time.monotonic() - began
+    after = sh(PC, things).stdout
+    check(after == before, f"not the same as before: {before} and {after}")
     names_are_filtered()
     traffic()
     line.no_leak()
     n = sh(PC, "pgrep -c -u cavevpn-dns").stdout.strip()
     check(n == "2", f"{n} programs of the resolver run")
     disconnect()
-    return f"protected again after {took:.2f} s, 0 leaks"
+    return f"killed twice in a row, protected again after {took:.2f} s, nothing there twice, 0 leaks"
 
 
 def guard_lost_while_away(line):
@@ -599,6 +688,125 @@ def provider_gone(line):
 
 
 @contextlib.contextmanager
+def provider_runs(conf):
+    """Somebody else answers at the addresses of the provider."""
+    def run(c):
+        sh("cveng-inet", "pkill -9 unbound; while pgrep unbound >/dev/null; do sleep 0.01; done", ok=False)
+        subprocess.run(["docker", "exec", "-d", "cveng-inet", "unbound", "-c", f"/tmp/dns/{c}.conf"], check=True)
+        until("the server", lambda: sh("cveng-inet", "nc -z 9.9.9.9 853", ok=False).returncode == 0, 10)
+    run(conf)
+    try:
+        yield
+    finally:
+        run("unbound")
+
+
+def dns_says():
+    """The state, and the exact finding about names."""
+    s = ask("core.snapshot")
+    return s["state"], next((e["reasonCode"] for e in s["evidence"] if e["check"] == "dns"), None)
+
+
+def plain_questions(seconds):
+    """Starts to collect packets to port 53 on the provider's side of the line. The answers to older questions of open programs may still arrive."""
+    return subprocess.Popen(["docker", "exec", ISP, "sh", "-c", f"timeout {seconds} tcpdump -i any -nn -l 'dst port 53' 2>/dev/null"], stdout=subprocess.PIPE, text=True)
+
+
+def provider_lies(line):
+    """False DNS providers, alone and behind the exit: each is named, none is believed, and no name is asked in the open instead."""
+    fresh = (f"new{n}.site.lab" for n in range(1, 30))
+    took = []
+    for conf, why in (("imposter", "DNS_PROVIDER_UNTRUSTED"), ("forger", "DNSSEC_FAILED")):
+        for profile, state in (("filters", "LOCAL_FILTERS"), ("both", "EXIT_ACTIVE")):
+            with provider_runs(conf):
+                began = time.monotonic()
+                ask("connection.connect", {"profileId": profile})
+                until("the reason at the start", lambda: ask("core.snapshot")["reasonCode"] == why or dns_says()[1] == why, 25)
+                took.append(time.monotonic() - began)
+                check(ask("core.snapshot")["state"] not in (state, "CHECKING"), f"{conf} counts as {state}")
+            disconnect()
+            # Now it changes while names are looked up through it.
+            ask("run", "connection.connect", {"profileId": profile})
+            ask("until", state)
+            until("a name", lambda: address_of(next(fresh)) == "198.51.100.10", 5)
+            with provider_runs(conf):
+                line.reset(1)
+                open_names = plain_questions(12)
+                got = [address_of(next(fresh)) for _ in range(2)]
+                check(got == ["", ""], f"{conf} was believed with {profile}: {got}")
+                h = subprocess.Popen(["docker", "exec", "-u", "1000", PC, "/opt/cvlab/ask", "health.run", '{"checks":["dns"],"revealExitIp":false}'],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                until("the reason while connected", lambda: dns_says()[0] != state and dns_says()[1] == why, 30)
+                h.wait()
+                seen = open_names.communicate()[0].strip()
+                check(seen == "", f"names in the open: {seen}")
+                if profile == "both":
+                    line.no_leak()
+            # By itself it looks once a minute by now. A person presses "check".
+            ask("health.run", {"checks": ["dns"], "revealExitIp": False})
+            ask("until", state)
+            until("names after the true provider is back", lambda: address_of(next(fresh)) == "198.51.100.10", 5)
+            disconnect()
+    return f"named {len(took)} times at the start (after {max(took):.1f} s at most) and {len(took)} times while connected, 0 names in the open"
+
+
+OWN_DNS = """python3 - <<'X'
+import socket, ssl, struct
+ctx = ssl.create_default_context()
+ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+s = ctx.wrap_socket(socket.create_connection(("198.51.100.10", 443), 5))
+q = struct.pack(">HHHHHH", 7, 256, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p for p in b"doubleclick.net".split(b".")) + b"\\0" + struct.pack(">HH", 1, 1)
+s.sendall(struct.pack(">H", len(q)) + q)
+print(socket.inet_ntoa(s.recv(4096)[-4:]))
+X"""
+
+
+def program_with_its_own_dns(line):
+    """A program asks a server of its own, encrypted, as some browsers do. It gets past the filters but not around the tunnel, and both are told apart."""
+    sh("cveng-inet", "sed '/149.112/d; s/9.9.9.9@853/198.51.100.10@443/; s/^server:/server:\\n  do-udp: no\\n  tls-port: 443/' /tmp/dns/unbound.conf > /tmp/dns/own.conf")
+    subprocess.run(["docker", "exec", "-d", "cveng-inet", "unbound", "-c", "/tmp/dns/own.conf"], check=True)
+    try:
+        s = connect("both")
+        line.reset(1)
+        names_are_filtered()
+        got = sh(PC, OWN_DNS, user="1000").stdout.strip()
+        check(got == "198.51.100.10", f"its own server answered {got!r}")
+        line.no_leak()
+        check(s["state"] == "EXIT_ACTIVE" and set(s["checks"].values()) == {"pass"} and "ads" in s["filtersActive"], f"it says {s}")
+        # The usual ports of DNS are closed to it, so this needs a server that hides.
+        r = sh(PC, OWN_DNS.replace('("198.51.100.10", 443)', '("9.9.9.9", 853)'), ok=False, user="1000")
+        check(r.returncode != 0, "a program reaches a DNS provider beside the filters")
+        disconnect()
+    finally:
+        sh("cveng-inet", "pkill -f own.conf", ok=False)
+    return "a hidden server answers a blocked name through the tunnel with 0 leaks, port 853 is closed to it, tunnel and filters are told separately"
+
+
+def nothing_is_told(line):
+    """Keys and addresses are in no file, no log, no argument and no environment."""
+    connect("both")
+    keys = sh(PC, "wg show cavevpn0 private-key").stdout.split() if sh(PC, "which wg", ok=False).returncode == 0 else []
+    check(keys, "there is no way to read the key here, so this proves nothing")
+    raw = base64.b64decode(keys[0])
+    secret = [keys[0].encode(), raw, raw.hex().encode()]
+    places = {
+        "the log": "journalctl --no-pager -o export",
+        "the files": "tar cf - /var/lib/cavevpn /run/cavevpn 2>/dev/null",
+        "arguments and environment": "cat /proc/[0-9]*/cmdline /proc/[0-9]*/environ 2>/dev/null",
+    }
+    seen = 0
+    for name, command in places.items():
+        b = subprocess.run(["docker", "exec", PC, "bash", "-c", command], capture_output=True, timeout=60).stdout
+        check(len(b) > 1000, f"{name}: only {len(b)} bytes, so this proves nothing")
+        seen += len(b)
+        check(not any(k in b for k in secret), f"the key is in {name}")
+        if name != "the files":
+            check(b"203.0.113.1" not in b, f"the address of the exit is in {name}")
+    disconnect()
+    return f"{seen >> 10} KiB of log, files, arguments and environments hold no key, and the log and the arguments no address of an exit"
+
+
+@contextlib.contextmanager
 def other_dns(at):
     """Another DNS program of this computer. Its answers are easy to recognise."""
     conf = f"""server:
@@ -701,7 +909,71 @@ def console_tool(line):
     return "stopped service stays sealed, recover opens it, twice without harm, stays off after the start"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, port_taken, dns_neighbour, measures, console_tool]
+def the_numbers_are_true(line):
+    """What the session shows against what the kernel counted and what was really asked."""
+    def kernel():
+        return [int(n) for n in sh(PC, "wg show cavevpn0 transfer").stdout.split()[1:3]]
+
+    def shown():
+        s = ask("metrics.summary", {"window": "session"})
+        return lambda name, **labels: next(sum(p["value"] or 0 for p in i["points"]) if i["available"] else None for i in s["series"]
+                                            if i["name"] == name and all(i["labels"].get(k) == v for k, v in labels.items()))
+
+    connect("both")
+    time.sleep(31)  # while no window is open, the first reading comes after 30 seconds, and nothing before it counts
+    first = kernel()
+    asked = 25
+    # Straight to the resolver: a program may ask twice for the same name.
+    sh(PC, f"for i in $(seq {asked}); do dig +tries=1 +short @127.0.77.1 doubleclick.net; done", user="1000")
+    traffic(2)
+    time.sleep(32)
+    shown()  # whoever looks gets a new reading
+    time.sleep(1)
+    value, counted = shown(), [now - then for now, then in zip(kernel(), first)]
+    seen = {way: value("vpn_transfer_bytes_total", direction=way, leg="exit") for way in ("rx", "tx")}
+    for (way, got), real in zip(seen.items(), counted):
+        check(got and abs(got - real) < real / 10, f"{way}: {got} shown, the kernel counted {real}")
+        check(value("vpn_transfer_bytes_total", direction=way, leg="local") is None, "traffic to a gateway, and there is none")
+    blocked = value("vpn_dns_blocked_total")
+    check(round(blocked, 1) == asked, f"{blocked} blocked names shown, {asked} asked")
+    disconnect()
+    return f"received {seen['rx']} shown and {counted[0]} counted, sent {seen['tx']} and {counted[1]}, {asked} of {asked} blocked names, nothing for a gateway that is not there"
+
+
+def the_service_calls_nobody(line):
+    """The programs of the service send nothing past the tunnel by themselves, off and connected."""
+    count = lambda: [int(n) for n in re.findall(r"counter packets (\d+)", sh(PC, "nft list table inet cvcount").stdout)]
+    connect("strict")
+    disconnect()
+    # Behind the guard, because the service sends it a packet now and then to see
+    # whether it is dropped. The tunnel itself is the one thing that may leave.
+    sh(PC, """nft -f - <<'X'
+table inet cvcount {
+  chain out {
+    type filter hook postrouting priority 1100; policy accept;
+    oifname "eth0" ip daddr 203.0.113.1 udp dport 51820 accept
+    oifname "eth0" meta skuid { 0, "cavevpn-dns" } counter
+    oifname "eth0" meta skuid 1000 counter
+  }
+}
+X""")
+    try:
+        time.sleep(40)
+        ours, others = count()
+        check(others > 0, "nothing was counted, so this proves nothing")
+        check(ours == 0, f"{ours} packets while it is off")
+        connect("strict")
+        at = count()[0]
+        time.sleep(65)  # two regular checks
+        more = count()[0] - at
+        check(more == 0, f"{more} packets past the tunnel while it is connected")
+    finally:
+        sh(PC, "nft delete table inet cvcount", ok=False)
+    disconnect()
+    return f"0 packets in 40 s off and in 65 s connected, while ordinary programs sent {others}"
+
+
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_service_calls_nobody]
 
 
 def prepare():
