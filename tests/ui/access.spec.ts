@@ -49,22 +49,28 @@ async function tabStops(cave: Cave, limit = 160): Promise<{ name: string; ring: 
   await cave.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (let i = 0; i < limit; i++) {
     await cave.page.keyboard.press(key);
-    const stop = await cave.page.evaluate(() => {
+    const stop = await cave.page.evaluate(async () => {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return null;
       if (el.dataset["visited"]) return "again" as const;
       el.dataset["visited"] = "1";
       // A hidden radio or switch shows its ring on the part that a person sees.
-      const shown = [el, el.nextElementSibling, el.parentElement, el.closest("label")].filter((e): e is HTMLElement => e instanceof HTMLElement);
-      const ring = shown.some((e) => {
-        const style = getComputedStyle(e);
-        return (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2) || style.boxShadow !== "none";
-      });
-      const box = (el.getBoundingClientRect().width > 2 ? el : (el.closest("label") ?? el.parentElement!)).getBoundingClientRect();
-      const [x, y] = [box.left + box.width / 2, box.top + Math.min(box.height / 2, 20)];
-      const top = document.elementFromPoint(x, y);
-      const seen = box.width > 0 && x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight && top !== null && (el.contains(top) || top.contains(el) || (el.closest("label")?.contains(top) ?? false) || (el.parentElement?.contains(top) ?? false));
-      return { name: el.getAttribute("aria-label") ?? el.innerText?.slice(0, 40) ?? el.tagName, ring, seen };
+      const label = el.closest("label");
+      const shown = [el, el.nextElementSibling, el.parentElement, label].filter((e): e is HTMLElement => e instanceof Element);
+      const ring = (): boolean =>
+        shown.some((e) => {
+          const style = getComputedStyle(e);
+          return (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2) || style.boxShadow !== "none";
+        });
+      const seen = (): boolean => {
+        const box = (el.getBoundingClientRect().width > 2 ? el : (label ?? el.parentElement!)).getBoundingClientRect();
+        const [x, y] = [box.left + box.width / 2, box.top + Math.min(box.height / 2, 20)];
+        const top = document.elementFromPoint(x, y);
+        return box.width > 0 && top !== null && [el, label, el.parentElement].some((e) => e?.contains(top));
+      };
+      // Scrolling to the control takes a few pictures on a busy computer.
+      for (let i = 0; i < 40 && !(ring() && seen()); i++) await new Promise((done) => requestAnimationFrame(done));
+      return { name: el.getAttribute("aria-label") ?? (el.innerText || el.outerHTML).slice(0, 80), ring: ring(), seen: seen() };
     });
     if (stop === "again") break;
     if (stop) stops.push(stop);
@@ -186,5 +192,6 @@ test("forced colours keep every state and choice readable without our palette", 
   await cave.picture(cave.page, "forced-colors-settings");
   await cave.open({ scene: "BLOCKED", lang: "en" });
   await cave.mapReady();
-  await cave.picture(cave.page, "forced-colors-blocked", { mask: [cave.page.locator("canvas")] });
+  await cave.withoutGlobe();
+  await cave.picture(cave.page, "forced-colors-blocked");
 });
