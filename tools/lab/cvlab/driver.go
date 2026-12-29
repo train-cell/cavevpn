@@ -191,6 +191,7 @@ func driver(args []string) error {
 	crashAt := fs.Int("crash-at", 0, "kill this process after the n-th journal write")
 	noGuard := fs.Bool("without-guard", false, "skip the guard, to prove that the leak test can fail")
 	override := fs.Bool("override", false, "also undo what somebody else changed")
+	after := fs.String("after", "", "the plan of the connection before: begin with its guard, as the service that made it has it")
 	hold := fs.Bool("hold", false, "stay alive after the action and watch the system, like the agent does")
 	seconds := fs.Int("for", 5, "how long to observe")
 	if len(args) == 0 {
@@ -224,6 +225,15 @@ func driver(args []string) error {
 		p, err := readPlan(*planPath)
 		if err != nil {
 			return err
+		}
+		if *after != "" {
+			before, err := readPlan(*after)
+			if err != nil {
+				return err
+			}
+			if err := a.Guard(ctx, before, j); err != nil {
+				return err
+			}
 		}
 		start := time.Now()
 		if err := log.Begin(op); err != nil {
