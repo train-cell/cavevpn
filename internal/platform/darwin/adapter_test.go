@@ -1288,3 +1288,95 @@ func TestConnectAgainAtOnce(t *testing.T) {
 		t.Errorf("connected again: %+v", v.Tunnel)
 	}
 }
+
+// offMac is a Mac on which another program turned PF off, or loaded main rules
+// that do not ask the anchors of Apple. macOS says nothing about either.
+type offMac struct {
+	*mac
+	off bool
+}
+
+func (m *offMac) run(ctx context.Context, stdin, tool string, args ...string) (string, error) {
+	cmd := strings.Join(args, " ")
+	switch {
+	case tool == pfctl && cmd == "-s info" && m.off:
+		return "Status: Disabled\n", nil
+	case strings.Contains(cmd, "pfctl -E"):
+		m.off = false
+	}
+	return m.mac.run(ctx, stdin, tool, args...)
+}
+
+func (m *offMac) probe(i int, v6 bool) error {
+	if m.off || mainEvaluates(m.mainRules) != nil {
+		return nil // the packet leaves
+	}
+	return m.mac.probe(i, v6)
+}
+
+func TestGuardThatIsNotAsked(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil   func(m *offMac)
+		repairs bool
+	}{
+		"PF was turned off":       {func(m *offMac) { m.off = true }, true},
+		"other main rules loaded": {func(m *offMac) { m.mainRules = "pass all\n" }, false}, // they belong to somebody else
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &offMac{mac: newMac()}
+			a := newAdapter(Options{StateDir: t.TempDir()}, m)
+			p := testPlan()
+			p.Tunnel.Addresses = []netip.Prefix{netip.MustParsePrefix("10.9.0.2/32")}
+			if v := connect(t, a, p, journal{}); v.Block.Status != "pass" || v.EgressV6.Status != "unsupported" {
+				t.Fatalf("block %+v, IPv6 %+v", v.Block, v.EgressV6)
+			}
+			if a.repairGuard(context.Background(), false) {
+				t.Error("it repairs what works")
+			}
+			c.spoil(m)
+			// This exit does not carry IPv6. Only PF keeps it from leaving.
+			if v, _ := a.Verify(context.Background(), p); v.Block.Status != "fail" || v.EgressV6.Status != "fail" || v.EgressV6.ReasonCode != v.Block.ReasonCode {
+				t.Errorf("block %+v, IPv6 %+v", v.Block, v.EgressV6)
+			}
+			if got := a.repairGuard(context.Background(), false); got != c.repairs {
+				t.Errorf("repaired %v", got)
+			}
+			if v, _ := a.Verify(context.Background(), p); (v.Block.Status == "pass") != c.repairs {
+				t.Errorf("after the look block is %+v", v.Block)
+			}
+		})
+	}
+}
+
+// An older connection of another program goes around PF in both families alike,
+// and the check of the guard says so. The family that the exit does not carry is
+// still closed for everything new. Without the guard it is not, and that has to
+// be said.
+func TestAnOlderConnectionDoesNotOpenTheOtherFamily(t *testing.T) {
+	p := testPlan()
+	p.Tunnel.Addresses, p.Tunnel.AllowedIPs = p.Tunnel.Addresses[:1], p.Tunnel.AllowedIPs[:1]
+	m := newMac()
+	m.others = 1 << 30 // another program keeps a connection past PF
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	a.patience = patience{settle: time.Millisecond, closing: 20 * time.Millisecond, names: 20 * time.Millisecond, pause: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := a.Observe(ctx); err != nil { // the start of the service looks for them
+		t.Fatal(err)
+	}
+	cancel()
+	v := connect(t, a, p, journal{})
+	if got := v.Block.Status + " " + v.Block.ReasonCode; got != "unknown "+reasonOldWays {
+		t.Errorf("guard: %s", got)
+	}
+	if got := v.EgressV6.Status + " " + v.EgressV6.ReasonCode; got != "unsupported "+reasonFamilyBlocked {
+		t.Errorf("IPv6, which the exit does not carry: %s", got)
+	}
+	m.anchor = "" // somebody took the guard away
+	v, err := a.Verify(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Block.Status != "fail" || v.EgressV6.Status != "fail" {
+		t.Errorf("without the guard: %+v, IPv6 %+v", v.Block, v.EgressV6)
+	}
+}

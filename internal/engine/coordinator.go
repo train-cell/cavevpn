@@ -19,7 +19,12 @@ import (
 const (
 	attemptLimit = 30 * time.Second
 	tunnelLimit  = 15 * time.Second
-	secondLook   = time.Second            // before one failed check counts
+	secondLook   = time.Second      // before one failed check counts
+	unprovenGap  = 3 * time.Second  // to the next look at a guard that was not seen at work, and longer every time
+	quickLooks   = 4                // until it is looked at like everything else
+	renewTries   = 3                // times that a guard is set again at once
+	renewGap     = 30 * time.Second // after them, doubled every time
+	renewRest    = 10 * time.Minute
 	countLimit   = 250 * time.Millisecond // to read the counters of the tunnel
 	guardLimit   = 3 * time.Second        // to look at the guard; a Mac starts ten programs for that
 )
@@ -41,6 +46,11 @@ type coordinator struct {
 	// theirs says that somebody else changed the guard. Then a person decides
 	// about it, and until then nobody touches it.
 	theirs bool
+	// renewals counts how often the guard of a connection that goes on without
+	// it was set again, and unproven the looks in a row that did not see it work.
+	renewals  int
+	renewedAt time.Duration
+	unproven  int
 
 	op      string // running operation
 	then    *hooks // what depends on how it ends
@@ -552,7 +562,10 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	e.mu.Unlock()
 	c.cur, c.last, c.back, c.was, c.tries, c.retryAt, c.lateSince, c.quietSince = l, l, nil, true, 0, 0, 0, 0
 	c.want = &l.target
-	c.addressFail, c.owed, c.asked = 0, false, false
+	c.addressFail, c.owed, c.asked, c.unproven = 0, false, false, 0
+	if !l.strict() && l.mode() != ModeFilters && f.proofs[CheckBlock].status != pass {
+		c.unproven = 1
+	}
 	e.askNext(l, f.ip)
 	e.settle()
 	if !l.local() {
@@ -656,8 +669,13 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		// While traffic is stopped after a loss, another attempt that fails must
 		// not end with an open connection.
 		blocked := c.was && c.cur == nil && (c.guard != nil || e.holding())
-		if c.cur != nil {
+		switch {
+		case !asked && t.strict():
+			c.back = nil // filters without a VPN, and those would leave everything open
+		case c.cur != nil:
 			c.back = c.cur
+		case !asked && c.want != nil:
+			c.back = &link{target: *c.want, down: true} // filters that were just made again
 		}
 		// Connecting during a pause ends it, and a pause ends closed. Filters never
 		// stopped any traffic, so after them this is a first connection.
@@ -665,6 +683,7 @@ func (e *Engine) bring(op string, t target, asked bool) func() {
 		c.want, c.cur, c.was, c.tries, c.pauseEnd, c.refused = &t, nil, blocked || over, 0, 0, false
 		c.nextProof, c.proofs = 0, 0
 		c.asked, c.owed, c.names, c.rule, c.made = asked, false, names{}, "", false
+		c.renewals, c.unproven = 0, 0
 		e.update(func(m *model) { m.f.proofs = m.f.withoutFailures() }) // they are about another target
 		if over {
 			e.close(t, c.paused)
@@ -705,7 +724,7 @@ func (e *Engine) try() {
 	}
 	if c.back != nil {
 		told := func() { e.settled("error", f.exact()) }
-		if f.untouched {
+		if f.untouched && !c.back.down {
 			// Nothing was changed, so what was up still is.
 			c.cur, c.want, c.back = c.back, &c.back.target, nil
 			c.was = true
@@ -904,14 +923,25 @@ func (e *Engine) stopResolver() {
 	e.co.dnsOwner = ""
 }
 
-// teardown restores what the journal lists. It succeeds when nothing is left.
+// teardown restores what the journal lists, and without a record what carries
+// our mark. It succeeds when nothing of ours is left.
 func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 	var states []platform.ResourceState
 	var err error
 	for range 2 {
 		rs := e.jn().Resources()
 		if len(rs) == 0 {
-			return nil
+			left, err := e.leftovers(ctx)
+			if err == nil && len(left) == 0 {
+				return nil
+			}
+			if f := e.undo(ctx, e.co.op, nil, override); f != nil {
+				return f
+			}
+			if left, _ = e.leftovers(ctx); len(left) == 0 {
+				return nil
+			}
+			return &failure{reason: ReasonConflict} // the guard of somebody else
 		}
 		op := e.co.op
 		states, err = ask(ctx, e, func(ctx context.Context) ([]platform.ResourceState, error) {
@@ -927,13 +957,36 @@ func (e *Engine) teardown(ctx context.Context, override bool) *failure {
 	if err != nil {
 		return failedWith(ctx, err)
 	}
+	if slices.ContainsFunc(states, func(s platform.ResourceState) bool {
+		return s.State == "changed-by-other" && s.Resource.Kind == "firewall"
+	}) {
+		states = e.clearMarked(ctx, states)
+	}
 	if len(e.jn().Owned()) == 0 {
 		return nil
+	}
+	if interrupted(ctx) {
+		return &failure{interrupted: true}
 	}
 	if slices.ContainsFunc(states, func(s platform.ResourceState) bool { return s.State == "changed-by-other" }) {
 		return &failure{reason: ReasonConflict}
 	}
 	return broken("INTERNAL", "STILL_THERE")
+}
+
+// clearMarked is for a guard in which somebody changed something. What carries
+// our mark is still ours, and nobody gets out before it is gone. The adapter
+// leaves the rules of others alone, and what they put in place stays in states.
+func (e *Engine) clearMarked(ctx context.Context, states []platform.ResourceState) []platform.ResourceState {
+	calls, rec := adapterCalls{e}, e.recorder(e.co.op)
+	_ = calls.RemoveOwned(ctx) // only the look afterwards tells what is gone
+	now, err := calls.Inspect(ctx, e.jn().Resources())
+	if err != nil {
+		return states
+	}
+	return slices.DeleteFunc(now, func(s platform.ResourceState) bool {
+		return s.State == "missing" && rec.Released(s.Resource.ID) == nil
+	})
 }
 
 // stuck shows that the system could not be put back.

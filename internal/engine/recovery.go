@@ -34,7 +34,7 @@ func (e *Engine) recover() {
 	ctx, done := e.begin(true)
 	on := want.Mode != "" && want.Mode != ModeOff
 	if !on && len(e.jn().Owned()) == 0 {
-		left := e.leftovers(ctx)
+		left, _ := e.leftovers(ctx) // most often there is nothing, so no answer is no alarm
 		done()
 		if len(left) > 0 {
 			// Something of ours is active and nobody knows why. It may be what
@@ -58,18 +58,36 @@ func (e *Engine) recover() {
 		gone = gone && !(guard && s.State == "owned")
 	}
 	foreign, gone = foreign && err == nil, gone || err != nil
+	t, lost := e.targetOf(want)
+	if lost == "" && t.strict() {
+		want.Strict = true // less was only tried, and nobody confirmed it
+	}
 	if !want.Strict {
 		// A manual connection that may still run is not interrupted. After a pause
 		// there is none, and nothing gets out until it is back.
 		gone = err == nil && (gone || !linked)
 	}
-	t, lost := e.targetOf(want)
+	if lost != "" && e.db == nil {
+		lost = ReasonDatabase
+	}
 	known := lost == ""
-	if !known && want.Strict {
+	// Somebody wanted it, and nobody ended it since. A manual connection ends when
+	// the computer starts again, and filters without a VPN never closed anything.
+	kept := want.Strict || want.Boot == e.o.Boot && want.Mode != ModeFilters
+	secure := func() {
+		e.secure(t, gone)
+		if err != nil && kept && c.guard == nil {
+			e.close(t, nil) // nobody could see whether one is there
+		}
+	}
+	if !known && kept {
 		// The guard needs no profile and no exit.
 		t.profile.RoutingMode, t.profile.FailureMode = ModeDirect, "strict"
+		if !want.Strict {
+			t.profile.FailureMode = "manual"
+			secure = func() { e.close(t, nil) }
+		}
 	}
-	secure := func() { e.secure(t, gone) }
 	switch {
 	case !on && !foreign:
 		e.release(nil)
@@ -79,28 +97,28 @@ func (e *Engine) recover() {
 		if known && want.Strict {
 			look = func() { e.lookAtGuard(t) }
 		}
-		if on && want.Strict && !theirs {
+		if on && kept && !theirs {
 			look = secure // what somebody changed is not the guard
 		}
 		e.stay(t, known && want.Strict, ReasonConflict, look)
 		e.announceRecovery()
-	case !known && want.Strict:
-		if e.db == nil {
-			lost = ReasonDatabase
-		}
+	case !known && kept:
 		e.stay(t, false, lost, secure)
-		if want.ExitID == "" {
+		if want.Strict && want.ExitID == "" {
 			// It was to connect by itself and something was missing. Say what.
 			c.rule = want.ProfileID
 			e.retryRule()
 		}
 	case !known:
 		e.release(&failure{reason: lost})
-	case crashes >= crashLimit && want.Strict:
-		e.stay(t, true, ReasonInterrupted, secure)
+	case crashes >= crashLimit && kept:
+		// The guard of an attempt lets a manual connection use its tunnel, and
+		// nobody has looked at that one.
+		e.stay(t, true, ReasonInterrupted, func() { e.close(t, nil) })
+		c.refused = true // until a person asks, or on another network
 	case crashes >= crashLimit:
 		e.release(&failure{reason: ReasonInterrupted})
-	case want.Strict || want.Boot == e.o.Boot:
+	case kept || want.Boot == e.o.Boot:
 		c.want, c.was = &t, true
 		e.replaceOp(e.startOp("connect").OperationID)
 		e.request(t)
@@ -220,21 +238,21 @@ func (e *Engine) close(t target, was *link) {
 
 // closeAll sets a guard that needs to know nothing about the exit. Even the
 // tunnel is closed until an attempt has got further. Only a strict profile asks
-// to stay closed over a start of the computer, and not every system can do that.
-// While it is not known whether this one can, the promise is not taken back: a
-// strict profile that asks for less would open the next start. Only when it is
-// certain that nothing would keep the promise is there none to lose. Then
-// everything is closed for now, and the attempt says what is missing.
+// to stay closed over a start of the computer. That promise is not taken back
+// while it is not known whether this system can keep it, because a strict profile
+// that asks for less would open the next start.
+//
+// The system is not asked beforehand, as it may not answer. Only when it is
+// certain that it cannot do one of the two, the other one has to close
+// everything for now, and the attempt says what is missing.
 func (e *Engine) closeAll(t target) *failure {
-	c := &e.co
-	ctx, cancel := context.WithTimeout(e.ctx, secureLimit)
-	hold := !t.strict() && e.can(ctx, "hold-until-verified")
-	cancel()
-	c.last = &link{target: t, plan: platform.Plan{Strict: !hold, Hold: hold, LAN: e.lan(t)}}
-	f := e.fasten(c.last.plan)
-	if t.strict() && f != nil && f.reason == "PROFILE_UNSUPPORTED" {
-		c.last = &link{target: t, plan: platform.Plan{Hold: true, LAN: e.lan(t)}}
-		f = e.fasten(c.last.plan)
+	set := func(strict bool) *failure {
+		e.co.last = &link{target: t, plan: platform.Plan{Strict: strict, Hold: !strict, LAN: e.lan(t)}}
+		return e.fasten(e.co.last.plan)
+	}
+	f := set(t.strict())
+	if f != nil && f.reason == "PROFILE_UNSUPPORTED" {
+		f = set(!t.strict())
 	}
 	return f
 }
@@ -311,11 +329,11 @@ func (e *Engine) inspect(ctx context.Context) ([]platform.ResourceState, error) 
 // leftovers finds what carries our mark although no journal names it. What
 // another program changed is theirs now, except for a guard: as long as one is
 // there, traffic may be stopped, and nobody may be told that all is off.
-func (e *Engine) leftovers(ctx context.Context) []platform.ResourceState {
-	states, _ := e.o.Adapter.Inspect(ctx, nil)
+func (e *Engine) leftovers(ctx context.Context) ([]platform.ResourceState, error) {
+	states, err := adapterCalls{e}.Inspect(ctx, nil)
 	return slices.DeleteFunc(states, func(s platform.ResourceState) bool {
 		return s.State == "missing" || s.State != "owned" && s.Resource.Kind != "firewall"
-	})
+	}), err
 }
 
 func (e *Engine) freeze() { e.update(func(m *model) { m.frozen = true }) }
@@ -419,7 +437,16 @@ func (a adapterCalls) RemoveOwned(ctx context.Context) error {
 }
 
 func (e *Engine) undo(ctx context.Context, op string, ids []string, override bool) *failure {
-	if len(ids) == 0 || e.jn() == nil {
+	unrecorded := e.jn() == nil || len(e.jn().Resources()) == 0
+	if unrecorded && len(ids) > 0 {
+		// Without a record there is only all or nothing, and a person who chose
+		// something else did not ask to open the network.
+		left, err := e.leftovers(ctx)
+		if err != nil || slices.ContainsFunc(left, func(s platform.ResourceState) bool { return !slices.Contains(ids, s.Resource.ID) }) {
+			return &failure{reason: ReasonNoRecord}
+		}
+	}
+	if len(ids) == 0 || unrecorded {
 		if _, err := rescue.Undo(ctx, adapterCalls{e}, e.jn(), override, op); err != nil {
 			switch {
 			case errors.Is(err, rescue.ErrStillThere):

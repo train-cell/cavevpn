@@ -493,16 +493,26 @@ func TestOneFailedCheckIsNotALoss(t *testing.T) {
 }
 
 func TestBlockIsOnlyClaimedWithProof(t *testing.T) {
-	in(t, func(w *world) {
-		a, _ := w.ready(set{"failureMode": "strict"})
-		a.connect("p1")
-		w.os.set(func(o *fakeOS) {
-			o.dead[athens] = true
-			o.broken["block"] = platform.Finding{Status: "unknown", ReasonCode: "FLOW_NOT_OBSERVED"}
+	for code, want := range map[string]string{
+		"GUARD_NOT_CONFIRMED": "ERROR TUNNEL_LOST",
+		"FLOW_NOT_OBSERVED":   "CHECKING TUNNEL_LOST", // no network to try it with
+	} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": "strict"})
+			a.connect("p1")
+			w.os.set(func(o *fakeOS) {
+				o.dead[athens] = true
+				o.broken["block"] = platform.Finding{Status: "unknown", ReasonCode: code}
+			})
+			n := len(a.states())
+			w.os.emit(platform.EventTunnelLost)
+			a.until(want)
+			time.Sleep(10 * time.Minute)
+			if s := a.states()[n:]; slices.ContainsFunc(s, func(s string) bool { return strings.HasPrefix(s, "BLOCKED") }) {
+				t.Errorf("%s: states %v", code, s)
+			}
 		})
-		w.os.emit(platform.EventTunnelLost)
-		a.until("ERROR TUNNEL_LOST")
-	})
+	}
 }
 
 func TestDoubleClick(t *testing.T) {

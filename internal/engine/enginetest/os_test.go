@@ -38,7 +38,8 @@ type computer struct {
 	Route   bool
 	DNS     []string
 	Around  []string        // local addresses that are routed around the tunnel
-	Foreign map[string]bool // resources another program changed
+	Foreign map[string]bool // resources another program put in place of ours
+	Edited  map[string]bool // ours, and another program changed something in them
 }
 
 // fakeOS implements platform.Adapter. It enforces the order an adapter relies
@@ -68,7 +69,7 @@ type fakeOS struct {
 }
 
 func newOS(path string) *fakeOS {
-	o := &fakeOS{path: path, c: computer{Foreign: map[string]bool{}}, plans: map[string]platform.Plan{}, dead: map[string]bool{}, broken: map[string]platform.Finding{},
+	o := &fakeOS{path: path, c: computer{Foreign: map[string]bool{}, Edited: map[string]bool{}}, plans: map[string]platform.Plan{}, dead: map[string]bool{}, broken: map[string]platform.Finding{},
 		events: make(chan platform.Event, 64), net: platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"}, caps: map[string]contracts.CapabilitiesItemsItem{}}
 	for _, n := range []string{"wireguard", "dns", "strict-killswitch", "hold-until-verified", "local-filters"} {
 		o.caps[n] = contracts.CapabilitiesItemsItem{Name: n, Supported: true, Configured: true}
@@ -250,7 +251,7 @@ func (o *fakeOS) Inspect(ctx context.Context, rs []platform.Resource) ([]platfor
 
 func (o *fakeOS) stateOf(id string) string {
 	switch {
-	case o.c.Foreign[id]:
+	case o.c.Foreign[id], o.c.Edited[id]:
 		return "changed-by-other"
 	case o.there(id):
 		return "owned"
@@ -278,8 +279,10 @@ func (o *fakeOS) put(ctx context.Context, step, id string, rec platform.Recorder
 
 // cannotPromise is certain that the next start would not be closed. A system that
 // has not answered may be able to. The caller holds mu.
-func (o *fakeOS) cannotPromise() bool {
-	it := o.caps["strict-killswitch"]
+func (o *fakeOS) cannotPromise() bool { return o.cannot("strict-killswitch") }
+
+func (o *fakeOS) cannot(name string) bool {
+	it := o.caps[name]
 	return !it.Supported && (it.ReasonCode == nil || *it.ReasonCode != "SYSTEM_SILENT")
 }
 
@@ -309,7 +312,7 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	o.mu.Lock()
 	o.plans[step] = p
-	if p.Strict && o.cannotPromise() || p.Hold && !o.caps["hold-until-verified"].Supported {
+	if p.Strict && o.cannotPromise() || p.Hold && o.cannot("hold-until-verified") {
 		o.mu.Unlock()
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED"}
 	}
@@ -380,6 +383,9 @@ func (o *fakeOS) Verify(ctx context.Context, p platform.Plan) (platform.Verifica
 	if ctx.Err() != nil {
 		return platform.Verification{}, ctx.Err() // whoever was not done in time says nothing
 	}
+	o.mu.Lock()
+	o.plans["Verify"] = p
+	o.mu.Unlock()
 	v := o.verify(p)
 	for name, f := range map[string]platform.Finding{"block": v.Block, "tunnel": v.Tunnel, "route": v.Route, "system": v.DNS, "egressV4": v.EgressV4} {
 		if o.told != nil && (!brief || name == "block") {
@@ -422,6 +428,10 @@ func (o *fakeOS) verify(p platform.Plan) platform.Verification {
 		if b, ok := o.broken[name]; ok {
 			*into = b
 		}
+	}
+	if _, ok := o.broken["egressV6"]; !ok && v.Block.Status != "pass" {
+		// No exit here carries IPv6, so nothing but the guard holds it back.
+		v.EgressV6.Status, v.EgressV6.ReasonCode = v.Block.Status, v.Block.ReasonCode
 	}
 	return v
 }
@@ -479,6 +489,7 @@ func (o *fakeOS) remove(id string) {
 		o.c.DNS = nil
 	}
 	delete(o.c.Foreign, id)
+	delete(o.c.Edited, id)
 }
 
 func (o *fakeOS) Restore(ctx context.Context, rs []platform.Resource, override bool, rec platform.Recorder) ([]platform.ResourceState, error) {
@@ -495,7 +506,7 @@ func (o *fakeOS) Restore(ctx context.Context, rs []platform.Resource, override b
 			return out, err
 		}
 		o.mu.Lock()
-		foreign := o.c.Foreign[id]
+		foreign := o.c.Foreign[id] || o.c.Edited[id]
 		o.mu.Unlock()
 		if foreign && !override {
 			out = append(out, platform.ResourceState{Resource: rs[i], State: "changed-by-other"})

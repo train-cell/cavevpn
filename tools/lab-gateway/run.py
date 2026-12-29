@@ -1995,7 +1995,7 @@ chmod 600 ~/.ssh/config; ssh-keygen -q -t ed25519 -N 'a phrase nobody can type h
         pc.ask("gatewayAdmin.close", {"sessionId": channel})
         check(pc.refuses("gatewayAdmin.open", {**target, "fingerprint": wrong}) != "", "another key behind the same address is refused")
 
-        profile = lambda name, mode: pc.ask("profiles.save", {"profile": {"profileId": name, "displayName": name, "routingMode": mode, "dnsPolicy": "gateway", "failureMode": "strict", "preferredExitId": None, "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0, "gatewayId": b["gatewayId"], "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+        profile = lambda name, mode, failure="strict": pc.ask("profiles.save", {"profile": {"profileId": name, "displayName": name, "routingMode": mode, "dnsPolicy": "gateway", "failureMode": failure, "preferredExitId": None, "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0, "gatewayId": b["gatewayId"], "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
         profile("home", "HOME_GATEWAY")
         o = pc.ask("run", "connection.connect", {"profileId": "home"})
         check(o["result"] == "ok", f"the app connects: {o.get('reasonCode')}")
@@ -2019,6 +2019,10 @@ chmod 600 ~/.ssh/config; ssh-keygen -q -t ed25519 -N 'a phrase nobody can type h
             check(o["result"] == "ok", f"the profile that fits connects: {o.get('reasonCode')}")
             until(lambda: state()["state"] == "EXIT_ACTIVE", "the app says that it goes out through the exit", 40)
             check(seen() == EXIT4, f"websites see the exit: {EXIT4}")
+            moved_away(w, pc, e["device"]["id"], profile, seen, state)
+            o = pc.ask("run", "connection.connect", {"profileId": "away"})
+            check(o["result"] == "ok", f"the profile that fits connects again: {o.get('reasonCode')}")
+            until(lambda: state()["state"] == "EXIT_ACTIVE", "the app says again that it goes out through the exit", 40)
         w.fresh()
         begin = time.monotonic()
         p.ask("POST", f"/v1/devices/{e['device']['id']}/revoke", {})
@@ -2079,6 +2083,39 @@ def window_connects(w: World) -> None:
         check(met == ["HOME_ACTIVE", "OFF", "EXIT_ACTIVE", "OFF"], "both ways were connected and ended")
     finally:
         docker("rm", "-f", PREFIX + "pc", check=False)
+
+
+def moved_away(w: World, pc: Desktop, device: str, profile, seen, state) -> None:
+    """The gateway gives the computer another path while a profile is connected
+    in which the person decides. Nobody disconnects, so nothing may pass by."""
+    move = lambda group: w.panel.change({"kind": "device.group", "deviceId": device, "groupId": group})
+    pc.ask("run", "connection.disconnect", {})
+    w.fresh()
+    move("home")
+    profile("mine", "HOME_GATEWAY", "manual")
+    o = pc.ask("run", "connection.connect", {"profileId": "mine"})
+    check(o["result"] == "ok", f"a profile that is not strict connects: {o.get('reasonCode')}")
+    until(lambda: state()["state"] == "HOME_ACTIVE", "the app says that it goes out through the house", 40)
+    busy(pc)
+    try:
+        # On its own card, whatever is meant for a website or a name server is
+        # beside the tunnel. Inside it only the gateway can be seen.
+        w.fresh()
+        cap = Capture(pc, "lan0", LEAK)
+        begin = time.monotonic()
+        move(w.group)
+        until(lambda: (state()["state"], state()["reasonCode"]) == ("BLOCKED", "GATEWAY_OTHER_ROUTE"), "the app closes the line here too, and says why", 60)
+        note(f"it noticed {time.monotonic() - begin:.0f} s after the change")
+        time.sleep(30)
+        leaked = cap.stop()
+        check(leaked == [], f"from the change until 30 s after the line was closed not one packet went beside the tunnel{': ' + leaked[0][:110] if leaked else ''}")
+        check(state()["state"] == "BLOCKED" and seen() == "-", "it stays closed, and websites are not reached")
+        cap = Capture(pc, "lan0", LEAK)
+        pc.ask("run", "connection.disconnect", {})
+        until(lambda: seen() != "-", "the person disconnects and gets the ordinary network back", 20)
+        check(len(cap.stop()) > 0, "and the same capture sees those packets")
+    finally:
+        calm(pc)
 
 
 @test("speed")

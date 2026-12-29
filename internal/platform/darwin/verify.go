@@ -40,8 +40,8 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	wg.Wait()
 	v.Route = a.checkRoute(ctx, p)
 	v.DNS = a.checkDNS(ctx, p, got.any)
-	v.EgressV4 = a.checkFamily(ctx, p, false, v.Tunnel, got.v4)
-	v.EgressV6 = a.checkFamily(ctx, p, true, v.Tunnel, got.v6)
+	v.EgressV4 = a.checkFamily(ctx, p, false, v.Block, v.Tunnel, got.v4)
+	v.EgressV6 = a.checkFamily(ctx, p, true, v.Block, v.Tunnel, got.v6)
 	return v, ctx.Err()
 }
 
@@ -181,10 +181,15 @@ func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, answered bool) 
 	return finding("pass", "")
 }
 
-func (a *Adapter) checkFamily(ctx context.Context, p platform.Plan, v6 bool, tunnel platform.Finding, answered bool) platform.Finding {
+func (a *Adapter) checkFamily(ctx context.Context, p platform.Plan, v6 bool, block, tunnel platform.Finding, answered bool) platform.Finding {
 	hasAddr := slices.ContainsFunc(p.Tunnel.Addresses, func(x netip.Prefix) bool { return x.Addr().Is6() == v6 })
 	if !hasAddr || !policy.CoversFamily(p.Tunnel.AllowedIPs, v6) {
-		return finding("unsupported", reasonFamilyBlocked) // the exit does not carry it, so it is closed
+		// An older connection of another program goes around PF in both families
+		// alike. For everything new this one is closed.
+		if block.Status != "pass" && block.ReasonCode != reasonOldWays {
+			return finding(block.Status, block.ReasonCode)
+		}
+		return finding("unsupported", reasonFamilyBlocked) // the exit does not carry it, and the guard holds it back
 	}
 	if tunnel.Status != "pass" {
 		return finding("fail", tunnel.ReasonCode)

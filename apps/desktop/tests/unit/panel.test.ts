@@ -106,6 +106,10 @@ describe("a connection that is not whole", () => {
     const [exit, , , block] = factsOf(stateWith(SCENES.unproven()), demoExits()[0]!, DEMO_START, "en");
     expect([exit, block]).toMatchObject([{ value: "Φρανκφούρτη 1", tone: "warn" }, { tone: "unknown" }]);
     expect(statusOf(stateWith(SCENES.unproven()), DEMO_START, "en")).toMatchObject({ tone: "warn", title: "Protection not confirmed", detail: "The tunnel works. It is not proven that nothing leaves beside it." });
+    // The service calls it limited, because the tunnel works.
+    const limited = { ...SCENES.unproven(), state: "DEGRADED" as const };
+    expect(statusOf(stateWith(limited), DEMO_START, "en")).toMatchObject({ tone: "warn", detail: "The tunnel works. It is not proven that nothing leaves beside it." });
+    expect(panel(limited).main).toEqual({ action: "disconnect", enabled: true });
     // A guard that does not hold, a wrong address and a tunnel that is gone are no question of proof.
     const open = SCENES.unproven();
     for (const worse of [SCENES.ERROR(), { ...open, reasonCode: "EXIT_MISMATCH" }, { ...open, checks: { ...open.checks, block: "fail" as const } }])

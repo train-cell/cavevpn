@@ -3,6 +3,7 @@ package enginetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -17,17 +18,268 @@ import (
 )
 
 func TestRemovedGuardLeavesATrace(t *testing.T) {
+	for _, mode := range []string{"strict", "manual"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			n := len(a.states())
+			w.os.emit(platform.EventGuardTampered)
+			time.Sleep(time.Second)
+			if s := a.states()[n:]; !slices.Equal(s, []string{"ERROR GUARD_TAMPERED", "EXIT_ACTIVE"}) {
+				t.Errorf("%s: states %v", mode, s)
+			}
+		})
+	}
+}
+
+// Another program takes the guard away, and the system says nothing about it.
+// The next look puts it back, and nobody loses a connection that works.
+func TestGuardIsPutBack(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		in(t, func(w *world) {
+			a, _ := w.ready(set{"failureMode": mode})
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			n, from := len(a.states()), w.os.count("Activate")
+			w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+			time.Sleep(2 * time.Minute)
+			if s := say(a.snap()); s != "EXIT_ACTIVE" || !w.os.has("guard") {
+				t.Errorf("%s: it says %s, guard %v", mode, s, w.os.has("guard"))
+			}
+			if s := a.states()[n:]; mode == "manual" && (len(s) > 0 || w.os.count("Activate") != from) {
+				t.Errorf("states %v, and the tunnel was set %d times", s, w.os.count("Activate")-from)
+			}
+		})
+	}
+}
+
+// Without a proof that everything beside the tunnel is closed nobody is told
+// that all is well, in no profile. The connection itself is no worse for it.
+func TestGuardWithoutAProof(t *testing.T) {
+	for name, b := range map[string]platform.Finding{
+		"nobody can tell":     {Status: "unknown", ReasonCode: "GUARD_NOT_CONFIRMED"},
+		"and nobody says why": {Status: "unknown"},
+		"it does not hold":    {Status: "fail", ReasonCode: "GUARD_INEFFECTIVE"},
+	} {
+		for _, mode := range []string{"manual", "strict"} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": mode})
+					a.wantOp(a.connect("p1"), "ok", "")
+					a.until("EXIT_ACTIVE")
+					w.os.set(func(o *fakeOS) { o.broken["block"] = b })
+					n := w.os.count("Guard") + w.os.count("Hold")
+					time.Sleep(2 * time.Minute)
+					for range 3 {
+						s, want := a.snap(), "ERROR"
+						if mode == "manual" && b.Status == "unknown" {
+							want = "DEGRADED" // it may hold, and the tunnel works
+						}
+						if string(s.State) != want {
+							t.Errorf("it says %s", say(s))
+						}
+						if mode == "manual" && (say(s) != want+" BLOCK_NOT_CONFIRMED" || s.Checks.Tunnel != "pass" || w.os.now() == "closed") {
+							t.Errorf("it says %s, tunnel %s, applications reach %q", say(s), s.Checks.Tunnel, w.os.now())
+						}
+						if s.Checks.EgressV6 == "unsupported" {
+							t.Error("IPv6 counts as closed")
+						}
+						time.Sleep(20 * time.Minute)
+					}
+					// Over an hour now. It helps no more than the first time, and on a
+					// Mac it costs every program its connections. Where nobody can tell
+					// whether the guard holds, setting it again tells nothing.
+					if n = w.os.count("Guard") + w.os.count("Hold") - n; mode == "manual" && (n > 11 || b.Status == "fail" && n < 3 || b.Status != "fail" && n > 0) {
+						t.Errorf("the guard was set %d times", n)
+					}
+					w.os.set(func(o *fakeOS) { delete(o.broken, "block") })
+					a.within(2*time.Minute, "EXIT_ACTIVE")
+					time.Sleep(90 * time.Minute) // and then the limit is forgotten
+					w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+					time.Sleep(time.Minute)
+					if s := say(a.snap()); s != "EXIT_ACTIVE" || !w.os.has("guard") {
+						t.Errorf("gone afterwards: it says %s, guard %v", s, w.os.has("guard"))
+					}
+				})
+			})
+		}
+	}
+}
+
+// A busy computer does not always see the guard at work. That is no reason to
+// say that traffic may leave, and what a person hears is over in seconds.
+func TestLooksThatMissTheGuard(t *testing.T) {
+	for _, c := range []struct {
+		status string
+		missed int
+		want   []string
+	}{
+		{"unknown", 1, nil},
+		{"unknown", 2, nil},
+		{"unknown", 5, []string{"DEGRADED BLOCK_NOT_CONFIRMED", "EXIT_ACTIVE"}},
+		{"fail", 1, nil},
+		{"fail", 3, []string{"ERROR BLOCK_NOT_CONFIRMED", "EXIT_ACTIVE"}},
+	} {
+		in(t, func(w *world) {
+			a, _ := w.ready(nil)
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			var left atomic.Int32
+			left.Store(int32(c.missed))
+			w.os.hook(func(_ context.Context, step string) error {
+				if step == "Verify" {
+					missed := left.Add(-1) >= 0
+					w.os.set(func(o *fakeOS) {
+						if delete(o.broken, "block"); missed {
+							o.broken["block"] = platform.Finding{Status: c.status, ReasonCode: "GUARD_NOT_CONFIRMED"}
+						}
+					})
+				}
+				return nil
+			})
+			n, wrong := len(a.states()), time.Duration(0)
+			for range 1800 {
+				time.Sleep(100 * time.Millisecond)
+				if s := a.snap().State; s == "ERROR" || s == "DEGRADED" {
+					wrong += 100 * time.Millisecond
+				}
+			}
+			if s := a.states()[n:]; !slices.Equal(s, c.want) || wrong > 8*time.Second {
+				t.Errorf("%s, %d looks: states %v, wrong for %v", c.status, c.missed, s, wrong)
+			}
+		})
+	}
+}
+
+// On a Mac a connection from before the installation goes around the guard until
+// it ends. The person hears about it and not about a missing network, and it is
+// over soon after the connection.
+func TestOlderConnectionThatGoesAroundTheGuard(t *testing.T) {
+	for _, mode := range []string{"manual", "strict"} {
+		for _, over := range []time.Duration{3 * time.Second, 21 * time.Second, 10 * time.Minute} {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": mode})
+				w.os.set(func(o *fakeOS) {
+					o.broken["block"] = platform.Finding{Status: "unknown", ReasonCode: "OLDER_CONNECTIONS_AROUND"}
+				})
+				time.AfterFunc(over, func() { w.os.set(func(o *fakeOS) { delete(o.broken, "block") }) })
+				a.connect("p1")
+				began := time.Now()
+				a.within(over+40*time.Second, "EXIT_ACTIVE")
+				if d := time.Since(began); mode == "manual" && over < time.Minute && d > over+12*time.Second {
+					t.Errorf("over after %v, and said after %v", over, d)
+				}
+				if s := a.states(); slices.ContainsFunc(s, func(s string) bool { return strings.HasSuffix(s, "NO_NETWORK") }) ||
+					mode == "manual" && !slices.Contains(s, "DEGRADED BLOCK_NOT_CONFIRMED") {
+					t.Errorf("%s, over after %v: states %v", mode, over, s)
+				}
+			})
+		}
+	}
+}
+
+// Without a network there is nothing to try the guard with. It is there, and
+// nothing can leave, so nobody is told that traffic may be leaving.
+func TestNoAlarmWithoutANetwork(t *testing.T) {
+	unseen := platform.Finding{Status: "unknown", ReasonCode: "FLOW_NOT_OBSERVED"}
+	for _, mode := range []string{"manual", "strict"} {
+		for _, away := range []time.Duration{5 * time.Second, 25 * time.Second, 90 * time.Second, time.Hour} {
+			for _, told := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, away for %v, told %v", mode, away, told), func(t *testing.T) {
+					in(t, func(w *world) {
+						a, _ := w.ready(set{"failureMode": mode})
+						a.wantOp(a.connect("p1"), "ok", "")
+						a.until("EXIT_ACTIVE")
+						n := len(a.states())
+						w.os.set(func(o *fakeOS) { o.broken["block"], o.dead[athens] = unseen, true })
+						if told {
+							w.os.move(platform.NetworkInfo{})
+						}
+						time.Sleep(away)
+						if s := a.snap(); away > time.Minute && s.State != "CHECKING" && s.State != "CONNECTING" {
+							t.Errorf("without a network it says %s", say(s))
+						}
+						w.os.set(func(o *fakeOS) { delete(o.broken, "block"); delete(o.dead, athens) })
+						if told {
+							w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+						}
+						a.within(4*time.Minute, "EXIT_ACTIVE")
+						if s := a.states()[n:]; slices.ContainsFunc(s, func(s string) bool { return strings.HasPrefix(s, "ERROR") }) {
+							t.Errorf("states %v", s)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// The network is away for a moment, and the exit has answered just before.
+func TestShortLossOfTheNetworkIsNoAlarm(t *testing.T) {
 	in(t, func(w *world) {
-		a, _ := w.ready(set{"failureMode": "strict"})
+		a, _ := w.ready(nil)
 		a.wantOp(a.connect("p1"), "ok", "")
 		a.until("EXIT_ACTIVE")
 		n := len(a.states())
-		w.os.emit(platform.EventGuardTampered)
-		time.Sleep(time.Second)
-		if s := a.states()[n:]; !slices.Equal(s, []string{"ERROR GUARD_TAMPERED", "EXIT_ACTIVE"}) {
+		w.os.set(func(o *fakeOS) {
+			o.broken["block"] = platform.Finding{Status: "unknown", ReasonCode: "FLOW_NOT_OBSERVED"}
+		})
+		w.os.move(platform.NetworkInfo{})
+		time.Sleep(5 * time.Second)
+		if s := say(a.snap()); s != "CHECKING NO_NETWORK" {
+			t.Errorf("without a network it says %s", s)
+		}
+		w.os.set(func(o *fakeOS) { delete(o.broken, "block") })
+		w.os.move(platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"})
+		a.within(5*time.Second, "EXIT_ACTIVE")
+		if s := a.states()[n:]; slices.ContainsFunc(s, func(s string) bool { return strings.HasPrefix(s, "ERROR") }) {
 			t.Errorf("states %v", s)
 		}
 	})
+}
+
+// Another firewall takes the guard away as often as it is set. It is not a race:
+// after a few times it is said, and tried again from time to time.
+func TestAnotherFirewallTakesTheGuardAway(t *testing.T) {
+	for _, told := range []bool{false, true} {
+		in(t, func(w *world) {
+			a, _ := w.ready(nil)
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			n, active := w.os.count("Guard"), w.os.count("Activate")
+			ctx, stop := context.WithCancel(context.Background())
+			over := make(chan struct{})
+			go func() {
+				defer close(over)
+				for ctx.Err() == nil {
+					time.Sleep(300 * time.Millisecond)
+					if !w.os.has("guard") {
+						continue
+					}
+					if w.os.set(func(o *fakeOS) { o.c.Guard = nil }); told {
+						w.os.emit(platform.EventGuardTampered)
+					}
+				}
+			}()
+			time.Sleep(time.Hour)
+			if n = w.os.count("Guard") - n; n < 3 || n > 12 || w.os.count("Activate") != active {
+				t.Errorf("told %v: the guard was set %d times, and the tunnel %d times", told, n, w.os.count("Activate")-active)
+			}
+			if s := say(a.snap()); s != "ERROR BLOCK_NOT_CONFIRMED" {
+				t.Errorf("told %v: it says %s", told, s)
+			}
+			stop()
+			<-over
+			// Whoever connects again does not wait for the next time.
+			a.wantOp(a.connect("p1"), "ok", "")
+			a.until("EXIT_ACTIVE")
+			w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+			if time.Sleep(time.Minute); !w.os.has("guard") {
+				t.Error("no guard a minute after it was taken away once more")
+			}
+		})
+	}
 }
 
 // After a restart nothing is called a failure before somebody has looked.
@@ -40,7 +292,7 @@ func TestStartInStrictModeWithoutNetwork(t *testing.T) {
 	}{
 		"the guard answers":          {nil, 4 * time.Second, []string{"RECOVERING", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
 		"nothing to try it with":     {&unseen, 4 * time.Second, []string{"RECOVERING", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
-		"no network for a long time": {&unseen, 40 * time.Second, []string{"RECOVERING", "ERROR", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
+		"no network for a long time": {&unseen, 40 * time.Second, []string{"RECOVERING", "CHECKING", "BLOCKED", "CHECKING", "EXIT_ACTIVE"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in(t, func(w *world) {
@@ -198,6 +450,36 @@ func TestStrictWithoutItsGuardAtTheStart(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The service starts again and cannot read the keys. The tunnel and the guard of
+// a manual connection still work, so they stay. When the guard goes, everything
+// is closed until the keys are there.
+func TestManualGuardThatThisRunDidNotSet(t *testing.T) {
+	in(t, func(w *world) {
+		lock := func(state string) {
+			w.secrets.mu.Lock()
+			w.secrets.state = state
+			w.secrets.mu.Unlock()
+		}
+		a, _ := w.ready(nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		w.stop()
+		lock("locked")
+		w.start()
+		a = w.app(ann)
+		time.Sleep(time.Hour)
+		if s := say(a.snap()); s != "ERROR SECRET_STORE_LOCKED" || !w.os.has("tunnel") || !w.os.has("guard") {
+			t.Errorf("it says %s, and this is there: %+v", s, w.os.c)
+		}
+		w.os.set(func(o *fakeOS) { o.c.Guard = nil })
+		time.Sleep(70 * time.Second)
+		if s := say(a.snap()); s != "BLOCKED SECRET_STORE_LOCKED" || w.os.now() != "closed" {
+			t.Errorf("a minute after the guard was removed it says %s, and applications reach %q", s, w.os.now())
+		}
+		lock("ready")
+		a.within(3*time.Minute, "EXIT_ACTIVE")
+	})
 }
 
 // Between two attempts the guard is watched as well.

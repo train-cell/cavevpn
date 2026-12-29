@@ -111,6 +111,7 @@ export function statusOf(state: Pick<AgentState, "link" | "snapshot">, now: numb
       // The tunnel carries the traffic. What is missing is the proof that nothing goes beside it, and that is not the same as no protection.
       return isUpUnproven(snapshot) ? { ...status, tone: "warn", detail: t("beside") } : { ...status, detail: t("affected") };
     case "DEGRADED":
+      if (isUpUnproven(snapshot)) return { ...status, detail: t("beside") };
       return { ...status, detail: missing.length ? t("missing", { list: list(missing) }) : status.detail };
     case "HOME_ACTIVE":
     case "EXIT_ACTIVE": {

@@ -92,18 +92,24 @@ func (e *Engine) below(p contracts.Profile, skipIP bool) string {
 	if e.o.Managed == nil {
 		return ""
 	}
-	floor, has := target{profile: *e.o.Managed}, target{profile: p}
+	floor, has := target{profile: *e.o.Managed}, target{profile: p, skipIP: skipIP}
+	if low := has.weaker(floor); low != "" || !e.lanClosed() || !p.LanAccess {
+		return low
+	}
+	return "lanAccess"
+}
+
+// weaker names the first setting in which t protects less than another target.
+func (t target) weaker(than target) string {
 	switch {
-	case floor.mode() != ModeFilters && has.mode() == ModeFilters:
+	case than.mode() != ModeFilters && t.mode() == ModeFilters:
 		return "routingMode"
 	// Whether a home gateway filters names is not known on this computer.
-	case floor.profile.DNSPolicy == "local-filter" && p.DNSPolicy != "local-filter":
+	case than.profile.DNSPolicy == "local-filter" && t.profile.DNSPolicy != "local-filter":
 		return "dnsPolicy"
-	case floor.strict() && !has.strict():
+	case than.strict() && !t.strict():
 		return "failureMode"
-	case e.lanClosed() && p.LanAccess:
-		return "lanAccess"
-	case floor.needsIP() && (!has.needsIP() || skipIP):
+	case than.needsIP() && !than.skipIP && (!t.needsIP() || t.skipIP):
 		return "blockWithoutExitIp"
 	}
 	return ""
