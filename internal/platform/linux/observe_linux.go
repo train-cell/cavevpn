@@ -3,6 +3,7 @@ package linux
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"net/netip"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -46,6 +49,7 @@ type observer struct {
 	silent   int
 	router   netip.Addr // the gateway whose hardware address was asked for
 	repaired time.Time
+	leadsOut atomic.Int64 // number of the card with the router
 }
 
 // Observe streams system changes until ctx ends. It sleeps in the kernel and
@@ -59,16 +63,22 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	if err != nil {
 		return nil, fail(err)
 	}
-	rules, err := subscribeFirewall()
+	near, err := subscribeNeighbours()
 	if err != nil {
 		_ = sock.Close()
+		return nil, fail(err)
+	}
+	rules, err := subscribeFirewall()
+	if err != nil {
+		_, _ = sock.Close(), near.Close()
 		return nil, fail(err)
 	}
 	power, perr := subscribeUevents() // absent in containers
 
 	o := &observer{a: a, out: make(chan platform.Event, 16), done: ctx.Done(), key: key}
-	routing, firewall, uevents := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
+	routing, firewall, uevents, neighbours := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
 	go pump(sock, routing, nil)
+	go pump(near, neighbours, o.besideRouter)
 	go pump(rules, firewall, notOurs)
 	if perr == nil {
 		go pump(power, uevents, func(b []byte) bool { return bytes.Contains(b, []byte("SUBSYSTEM=power_supply")) })
@@ -87,8 +97,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	go func() {
 		defer close(o.out)
 		defer func() {
-			_ = sock.Close()
-			_ = rules.Close()
+			_, _, _ = sock.Close(), near.Close(), rules.Close()
 			if perr == nil {
 				_ = power.Close()
 			}
@@ -96,6 +105,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 		}()
 		later := time.NewTimer(time.Hour)
 		later.Stop()
+		moved := false
 		quiet := time.NewTimer(quietCheck)
 		if !o.tunnelUp {
 			quiet.Stop()
@@ -106,10 +116,18 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 				return
 			case <-routing:
 				// A lost tunnel is reported at once, the rest once it settled.
+				o.a.followInside() // a network that is no longer inside is closed first
 				o.checkTunnelLink(quiet)
 				o.checkRouting()
+				moved = true
+				later.Reset(settle)
+			case <-neighbours:
 				later.Reset(settle)
 			case <-later.C:
+				if moved { // the last message may have been one too early
+					moved = false
+					o.a.followInside()
+				}
 				o.checkRouting()
 				o.reportNetwork(false)
 			case <-firewall:
@@ -280,6 +298,7 @@ func uplinkAddresses(u uplink) string {
 func (o *observer) networkInfo() platform.NetworkInfo {
 	n := platform.NetworkInfo{Kind: "other", OnBattery: o.power}
 	up := findUplink()
+	o.leadsOut.Store(int64(up.index))
 	if up.index == 0 {
 		return n
 	}
@@ -453,9 +472,25 @@ func listen(proto int, groups ...int) (netlinkSocket, error) {
 }
 
 func subscribeRouting() (netlinkSocket, error) {
-	return listen(unix.NETLINK_ROUTE, unix.RTNLGRP_LINK, unix.RTNLGRP_NEIGH, unix.RTNLGRP_IPV4_IFADDR,
+	return listen(unix.NETLINK_ROUTE, unix.RTNLGRP_LINK, unix.RTNLGRP_IPV4_IFADDR,
 		unix.RTNLGRP_IPV6_IFADDR, unix.RTNLGRP_IPV4_ROUTE, unix.RTNLGRP_IPV6_ROUTE,
 		unix.RTNLGRP_IPV4_RULE, unix.RTNLGRP_IPV6_RULE)
+}
+
+// subscribeNeighbours is kept apart. It only matters for the address of the
+// router, and with containers around it is never quiet for long.
+func subscribeNeighbours() (netlinkSocket, error) {
+	return listen(unix.NETLINK_ROUTE, unix.RTNLGRP_NEIGH)
+}
+
+// besideRouter skips neighbours on every card but the one that leads out.
+func (o *observer) besideRouter(b []byte) bool {
+	msgs, err := unixParse(b)
+	return err != nil || slices.ContainsFunc(msgs, func(m syscall.NetlinkMessage) bool {
+		const family, card = 0, 4 // in struct ndmsg
+		return len(m.Data) >= card+4 && m.Data[family] != unix.AF_BRIDGE &&
+			int64(int32(binary.NativeEndian.Uint32(m.Data[card:]))) == o.leadsOut.Load()
+	})
 }
 
 func subscribeFirewall() (netlinkSocket, error) {

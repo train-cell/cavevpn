@@ -34,6 +34,19 @@ Every program asks for a name before it opens a page. With local filters on, Cav
 
 When another program already holds the first address, Cave VPN says that the DNS port is in use and changes nothing. The other program keeps working. When only `::1` is taken, Cave VPN works without it, and the system is never sent there.
 
+## Docker on Linux
+
+With local filters on, a container gets names only when it is in a Docker network of its own. Your filters then apply to it too. Compose creates such a network by itself. By hand:
+
+```sh
+docker network create mynet
+docker run --network mynet ...
+```
+
+Containers of the default network, which is what `docker run` uses without `--network`, reach the Internet but find no names. They ask your router directly, and Cave VPN stops that question. The resolver of Cave VPN answers only programs of this computer, so it cannot take over for them. Joining a running container to another network did not help in our test. Start it again in the new one.
+
+Without local filters, names work in both kinds of network while the VPN is on.
+
 ## When something does not work
 
 | What the app says | What it means |
