@@ -78,6 +78,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - In strict mode the guard is set before anything else when the service starts, and it is watched and put back also while no connection can be made. Before, a guard that was lost stayed lost until the first attempt had come far enough.
 - macOS and Windows: a trusted network is recognised also when its router answers late. Neither system announces that answer, so the service looks again.
 - macOS: the service no longer takes the answers to its own questions about routes for changes of the network, which kept it busy without end.
+- Linux: a connection waits for the disk 5 times instead of 10, a change of the exit 4 times instead of 7. Changes that are known from the start are recorded together, and still before the first of them happens. In the lab the median until the tunnel is checked fell from 44 to 36 ms, and with a busy disk from 196 to 114 ms. macOS and Windows record the same way, not measured there.
 - The guard no longer lets all ICMP and ICMPv6 through. Only what finding neighbours needs may pass.
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
