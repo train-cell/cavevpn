@@ -43,6 +43,62 @@ func TestOnlyRunsOnAHostedMachine(t *testing.T) {
 	}
 }
 
+func TestTheSinkCountsAndIsSilent(t *testing.T) {
+	r, w := io.Pipe()
+	ctx, stop := context.WithCancel(t.Context())
+	l, err := net.Listen("tcp4", "127.0.0.1:0") // a port that is free
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := l.Addr().String()
+	l.Close()
+	ended := make(chan error, 1)
+	go func() { ended <- serveSink(ctx, at, w); w.Close() }()
+	lines := json.NewDecoder(r)
+	var got taken
+	until := func(want taken) {
+		t.Helper()
+		for got != want {
+			if err := lines.Decode(&got); err != nil {
+				t.Fatalf("%v, the last line was %+v, want %+v", err, got, want)
+			}
+		}
+	}
+	until(taken{})
+	var open []net.Conn
+	for range 3 {
+		c, err := net.Dial("tcp4", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write([]byte("12345")); err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+	}
+	until(taken{Connections: 3, Open: 3, Bytes: 15})
+	_ = open[0].SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if n, err := open[0].Read(make([]byte, 10)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("it says something: %d bytes, %v", n, err)
+	}
+	u, err := net.Dial("udp4", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	if _, err := u.Write([]byte("?")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range open {
+		c.Close()
+	}
+	until(taken{Connections: 3, Bytes: 15, Datagrams: 1})
+	stop()
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+}
+
 // cable joins two cards inside this process.
 type cable struct{ in, out chan []byte }
 
