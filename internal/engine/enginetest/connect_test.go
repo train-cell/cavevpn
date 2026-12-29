@@ -216,8 +216,15 @@ func TestSwitchHasNoGap(t *testing.T) {
 			return nil
 		})
 		a.wantOp(a.op(a.ask("connection.switch", set{"exitId": x})), "error", "PROFILE_UNSUPPORTED")
-		if s := a.until("EXIT_ACTIVE"); *s.ActiveExitID != y || s.RequestedExitID != nil || len(w.os.flows()) != flow {
-			t.Errorf("the working connection was touched: %q", w.os.flows())
+		s := a.until("EXIT_ACTIVE")
+		if *s.ActiveExitID != y {
+			t.Errorf("active is %s", *s.ActiveExitID)
+		}
+		if s.RequestedExitID != nil {
+			t.Errorf("the refused exit is still asked for: %s", *s.RequestedExitID)
+		}
+		if got := w.os.flows(); len(got) != flow {
+			t.Errorf("the working connection was touched: %d changes, then %q", flow, got)
 		}
 	})
 }
