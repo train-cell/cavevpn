@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- A speed test on the page with measurements: download, upload and response time, without a VPN and through each exit, side by side. A guided comparison measures with the VPN, disconnects, measures without it and connects the same profile again. It asks first, and it is not offered with a strict profile or one of an administrator. Nothing is asked before you choose a server and press the button. This is the window and the demo. The service cannot measure yet, and the page says so.
 - `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
 - The title bar has the colour of the window, and both follow the chosen look, also when the computer changes between light and dark.
