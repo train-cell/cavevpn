@@ -65,20 +65,38 @@ type coordinator struct {
 
 // hooks belong to an operation that changed settings together with the
 // connection: they are kept when it works and taken back when it does not.
-type hooks struct{ ok, failed func() }
+// What they return closes when the settings are stored and shown.
+type hooks struct {
+	ok, failed func() (stored <-chan struct{})
+}
 
 // settled ends the running operation and runs what depends on it.
+//
+// Whoever hears of the end may read the state at once, so the model has to be
+// right before this is called.
 func (e *Engine) settled(result, reason string) {
 	c := &e.co
 	op, h := c.op, c.then
 	c.op, c.then = "", nil
+	var stored <-chan struct{}
 	if h != nil && result == "ok" && h.ok != nil {
-		h.ok()
+		stored = h.ok()
 	}
 	if h != nil && result != "ok" && h.failed != nil {
-		h.failed()
+		stored = h.failed()
 	}
-	e.finish(op, result, reason)
+	e.finishAfter(stored, op, result, reason)
+}
+
+// finishAfter ends an operation once the settings that go with it are stored.
+// The coordinator does not wait for that itself: a request that is being stored
+// may be waiting for the coordinator.
+func (e *Engine) finishAfter(stored <-chan struct{}, op, result, reason string) {
+	if stored == nil {
+		e.finish(op, result, reason)
+		return
+	}
+	e.bg(func() { <-stored; e.finish(op, result, reason) })
 }
 
 func (c *coordinator) init(*Engine) {
@@ -558,7 +576,7 @@ func (e *Engine) try() {
 		f = broken(ReasonPortal, f.detail)
 	}
 	if c.back != nil {
-		e.settled("error", f.exact())
+		told := func() { e.settled("error", f.exact()) }
 		if f.untouched {
 			// Nothing was changed, so what was up still is.
 			c.cur, c.want, c.back = c.back, &c.back.target, nil
@@ -567,9 +585,10 @@ func (e *Engine) try() {
 				e.stopResolver()
 			}
 			e.reshow()
+			told()
 			return
 		}
-		e.goBack()
+		e.goBack(told)
 		return
 	}
 	c.tries++
@@ -641,12 +660,16 @@ func (e *Engine) forget() bool {
 
 // goBack returns to the link that was up before. The guard stays the whole
 // time, so nothing gets out in between.
-func (e *Engine) goBack() {
+func (e *Engine) goBack(told func()) {
 	c := &e.co
 	l := c.back
 	c.back = nil
 	c.want, c.was, c.tries = &l.target, true, 0
-	e.update(func(m *model) { m.requestedProfile, m.requestedExit = "", "" })
+	e.update(func(m *model) {
+		m.f.phase, m.f.reason = phaseConnecting, ""
+		m.requestedProfile, m.requestedExit = "", ""
+	})
+	told()
 	ctx, done := e.begin(true)
 	f := e.attempt(ctx, "", l.target)
 	done()
@@ -782,6 +805,7 @@ func (e *Engine) disconnect(op string, filters *target) func() {
 		}
 		c.want = nil
 		if e.jn() == nil {
+			e.stuck(broken(ReasonJournal, ""))
 			e.settled("error", ReasonJournal)
 			return
 		}
@@ -822,17 +846,23 @@ func (e *Engine) cancelWork(op, victim string) func() {
 			e.finish(op, "ok", "")
 			return
 		}
-		e.settled("cancelled", "")
+		told := func() { e.settled("cancelled", "") }
 		c.retryAt, c.tries = 0, 0
 		switch {
 		case c.back != nil:
-			e.goBack()
+			e.goBack(told)
 		case c.was && c.want != nil:
 			// The person stopped the repeated attempts. The guard stays.
 			e.update(func(m *model) { m.f.phase = phaseBlocked })
+			told()
 			e.planChecks()
 		default:
 			c.want = nil
+			e.update(func(m *model) {
+				m.f.phase, m.f.reason = phaseDisconnecting, ""
+				m.requestedProfile, m.requestedExit = "", ""
+			})
+			told()
 			c.op = op
 			e.release(nil)
 			c.op = ""

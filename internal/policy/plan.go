@@ -1,3 +1,7 @@
+// Package policy holds the rules that do not depend on an operating system:
+// whether a plan is safe to apply, and what the guard lets through. The adapters
+// turn the guard into nftables, PF or Windows filters. Nobody can pass in
+// firewall text or shell commands.
 package policy
 
 import (

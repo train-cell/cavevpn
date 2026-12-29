@@ -3447,6 +3447,17 @@
       "example": {}
     },
     {
+      "event": "networks.changed",
+      "terminal": false,
+      "data": {
+        "type": "object",
+        "required": [],
+        "properties": {},
+        "additionalProperties": false
+      },
+      "example": {}
+    },
+    {
       "event": "filters.changed",
       "terminal": false,
       "data": {

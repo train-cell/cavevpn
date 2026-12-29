@@ -446,6 +446,37 @@ func TestRuleStaysOnItsNetwork(t *testing.T) {
 }
 
 // Nobody knows where a rule of an older version was meant to count.
+// With the VPN off as well, a window hears that the computer is on another
+// network now, and what it reads then says which rules count.
+func TestWindowHearsOfAnotherNetwork(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.10", "any-lan", nil)})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		if a.snap().PendingConfirmation != nil {
+			a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+		}
+		home := platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"}
+		heard := func(what string, n platform.NetworkInfo, reason any, events int) {
+			t.Helper()
+			before := len(a.events("networks.changed"))
+			w.os.move(n)
+			time.Sleep(time.Second)
+			if got := len(a.events("networks.changed")) - before; got != events {
+				t.Errorf("%s: %d events instead of %d", what, got, events)
+			}
+			if r := a.ownRule(); r["inactiveReason"] != reason {
+				t.Errorf("%s: %v", what, r)
+			}
+		}
+		heard("away", platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"}, "RULE_OTHER_NETWORK", 1)
+		heard("no network", platform.NetworkInfo{Kind: "none"}, "RULE_OTHER_NETWORK", 1)
+		heard("back at home", home, nil, 1)
+		heard("still at home", home, nil, 0)
+		a.until("OFF")
+	})
+}
+
 func TestRuleWithoutANetworkOpensNothing(t *testing.T) {
 	in(t, func(w *world) {
 		w.ready(set{"failureMode": "strict"})
