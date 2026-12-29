@@ -7,6 +7,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,24 @@ func TestSpeedInATerminal(t *testing.T) {
 		time.Sleep(time.Second)
 		if a.speeds().Running != nil {
 			t.Error("the service goes on although nobody wants to know")
+		}
+
+		// Also when it comes before the service has answered.
+		for i := range 20 {
+			early, stop := context.WithCancel(ctx)
+			go func() {
+				defer stop()
+				for a.speeds().Running == nil {
+					runtime.Gosched()
+				}
+			}()
+			if r := run(early, "en", "", "", nil); r.code != rescue.Attention || !strings.HasSuffix(r.text, "The test was stopped. There is no result.\n") {
+				t.Fatalf("number %d: %d\n%s", i, r.code, r.text)
+			}
+			time.Sleep(time.Second)
+			if a.speeds().Running != nil {
+				t.Fatalf("number %d goes on although nobody wants to know", i)
+			}
 		}
 
 		// A program gets no result, and no text that it could take for one.

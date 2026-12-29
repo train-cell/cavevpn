@@ -49,8 +49,10 @@ func (c *Console) Speed(ctx context.Context, server *contracts.SpeedServer) int 
 			return code
 		}
 	}
+	// The answer is waited for also after Ctrl+C. Only then is it known whether a
+	// test runs that has to be stopped.
 	var begun contracts.SpeedRunResponse
-	if err := c.change(ctx, s, "speed.run", struct{}{}, &begun); err != nil {
+	if err := c.change(context.WithoutCancel(ctx), s, "speed.run", struct{}{}, &begun); err != nil {
 		code := c.refused(err)
 		if err.Error() == "SPEED_NO_SERVER" && !c.JSON {
 			me := strings.TrimPrefix(c.Command, "sudo ") // the choice belongs to the person and not to the administrator
