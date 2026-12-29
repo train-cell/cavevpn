@@ -12,7 +12,8 @@ IPv4 the way to GitHub stays the ordinary one. While the VPN is on, the guard st
 every phase is short, and a process of its own opens the network again when one takes too long.
 
 Leaks are counted by tcpdump on both cards, below PF and outside the program under test. One phase takes the guard away
-on purpose and has to see them.
+on purpose and has to see them. Two look at connections that are older than the guard, because PF does not decide about
+all of them: one with a state passes without a rule, and a program with a network stack of its own goes around PF.
 """
 import argparse
 import contextlib
@@ -30,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402 - needs the path above
-from common import EXIT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, port, until  # noqa: E402
+from common import EXIT, WEB4, WEB6, Failed, NotProvoked, Report, Watchdog, check, difference, port, until  # noqa: E402
 
 LABEL = "io.github.train-cell.cavevpn.agent"
 PACKAGE = "io.github.train-cell.cavevpn"
@@ -143,6 +144,16 @@ PICTURE = {
     "PF references": (["pfctl", "-s", "References"], None, clean_references),
 }
 
+# An anchor that macOS counts as its own. PF asks rules in it like ours, but macOS goes on giving programs a way around PF.
+APPLES = "com.apple/250.ApplicationFirewall"
+# Whether programs with a network stack of their own get such a way. macOS sets it to 0 when somebody else has an anchor in PF.
+SWITCH = "net.link.generic.system.enable_netagent"
+STOP = "pass quick on lo0 all no state\nblock drop out quick all\n"
+REMEMBER = "pass out quick all keep state\n"
+# Where the older programs send. Behind the cable it is our own peer. On the ordinary card there is none, and the address is reserved.
+OWN = ((WEB4, common.ECHO, "udp"), (EXIT, 80, "tcp"), (EXIT, common.ECHO, "udp"))
+TO_US = re.compile(" > (" + "|".join(re.escape(f"{host}:{p}") for host, p, _ in (*OWN, (WEB4, 80, "tcp"))) + ")\\b")
+
 
 class Refused(Failed):
     def __init__(self, text):
@@ -157,7 +168,7 @@ def open_the_network():
     """Without the program under test: what the watchdog does when nothing else helps."""
     out = []
     for cmd, given in ((["launchctl", "bootout", f"system/{LABEL}"], None), (["pkill", "-9", "-f", "cavevpn-agent"], None),
-                       (["pfctl", "-a", ANCHOR, "-F", "rules"], None), (["pfctl", "-F", "states"], None),
+                       (["pfctl", "-a", ANCHOR, "-F", "rules"], None), (["pfctl", "-a", APPLES, "-F", "rules"], None), (["pfctl", "-F", "states"], None),
                        (["scutil"], f"open\nremove {SERVICE}/DNS\nremove {SERVICE}/IPv4\nclose\nquit\n")):
         with contextlib.suppress(Exception):
             r = subprocess.run(cmd, input=given, stdin=None if given else subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
@@ -178,6 +189,8 @@ class Mac:
         self.dog = Watchdog(Path(__file__).resolve(), self.report.folder)
         self.exit_process = None
         self.beside = []  # programs that run beside a phase
+        self.lasting = []  # and those that are older than the installation
+        self.old_ports = set()
         self.taps = {}
         self.card, self.router = self.default_way()
 
@@ -215,13 +228,44 @@ class Mac:
         self.background(Path(self.args.tools) / "apple", host, port, way, seconds, user=self.user, out=out)
         return out
 
-    def end_background(self):
-        for p in self.beside:
+    def end_background(self, also_lasting=False):
+        for p in self.beside + (self.lasting if also_lasting else []):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(p.pid, signal.SIGKILL)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 p.wait(5)
         self.beside = []
+        if also_lasting:
+            self.lasting, self.old_ports = [], set()
+
+    def apples(self, name, seconds):
+        """One program with Apple's library for every place. Gives the ports they send from."""
+        files = [self.apple(*place, seconds, f"{name}-{n}") for n, place in enumerate(OWN)]
+
+        def ports():
+            return {int(x) for f in files for x in re.findall(r", from \S*[:.](\d+)$", f.read_text(), re.M)}
+        try:
+            until("the ports of the programs", lambda: len(ports()) == len(OWN), 8)
+        except Failed:
+            raise NotProvoked(f"only {len(ports())} of {len(OWN)} programs with Apple's library are connected") from None
+        return ports()
+
+    @contextlib.contextmanager
+    def pf(self, rules):
+        """PF with rules of the test, in the anchor of Apple. Afterwards everything is as it was."""
+        usual = self.sh("pfctl", "-a", APPLES, "-s", "rules").stdout
+        r = self.sh("pfctl", "-E")
+        token = re.search(r"Token : (\d+)", r.stdout + r.stderr)
+        try:
+            self.sh("pfctl", "-a", APPLES, "-f", "-", given=rules)
+            self.sh("pfctl", "-F", "states")
+            yield
+        finally:
+            self.sh("pfctl", "-a", APPLES, "-F", "rules", ok=False)
+            if usual.strip():
+                self.sh("pfctl", "-a", APPLES, "-f", "-", given=usual, ok=False)
+            if token:
+                self.sh("pfctl", "-X", token[1], ok=False)
 
     def default_way(self):
         r = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout
@@ -260,6 +304,20 @@ class Mac:
         self.sh("ifconfig", NEAR, "peer", FAR)
         self.sh("ifconfig", FAR, "up")
         self.join_network()
+
+    def prepare(self):
+        """The cable, the other computer, the counters, and a picture of the system before anything of Cave VPN is on it."""
+        if self.taps:
+            return
+        self.stop_exit()
+        self.plug_in()
+        self.start_exit()
+        self.listen()
+        # Until macOS has asked whether somebody else has the new address, it may answer
+        # with another one, and the next connection can fail.
+        until("the new IPv6 address", lambda: "tentative" not in self.sh("ifconfig", NEAR).stdout, 20, 0.3)
+        until("the other computer over IPv6", lambda: self.seen_as(WEB6) == f"outside {OUTSIDE6}", 20, 0.5)
+        self.usual = self.picture(keep="before")
 
     def join_network(self):
         """Addresses and routes, as a router would give them. The exit has a route of its own, because the ordinary one leads to GitHub."""
@@ -310,7 +368,7 @@ class Mac:
         """The same packet by packet, but only what may be a leak, with the time since start."""
         time.sleep(0.3)
         end = end or time.time()
-        return [f"{card}: {x}" for card, (_, file, mac) in self.taps.items() for x in common.lines(common.read_pcap(file.read_bytes()), mac, start, end, start)]
+        return [f"{card}: {x}" for card, (_, file, mac) in self.taps.items() for x in common.lines(common.read_pcap(file.read_bytes()), mac, start, end, start, bare=True)]
 
     def owners(self, ports):
         """What tcpdump says about the programs that sent from these ports, and the lines themselves."""
@@ -505,6 +563,71 @@ def pieces(m):
     }
 
 
+def sorted_out(packets, old):
+    """Packets to the places of the test: from the older programs with a stack of their own, and from everybody else."""
+    ours = [x for x in packets if TO_US.search(x)]
+    return [x for x in ours if port(x) in old], [x for x in ours if port(x) not in old]
+
+
+def by_card(packets):
+    cards = [x.split(": ")[0] for x in packets]
+    return {c: cards.count(c) for c in sorted(set(cards))}
+
+
+def cures(m, was):
+    """What could end the way of an older program: how to do it, and how to take it back."""
+    refuse = lambda do: [["route", "-n", do, "-net", half, m.router, "-ifscope", m.card, "-reject"] for half in ("0.0.0.0/1", "128.0.0.0/1")]  # noqa: E731
+    return {"the switch": ([["sysctl", f"{SWITCH}=1"], ["sysctl", f"{SWITCH}=0"]], [["sysctl", f"{SWITCH}={was}"]]),
+            "routes that refuse": (refuse("add"), refuse("delete"))}
+
+
+@phase("Programs with a network stack of their own: does PF see what they send? Without the program under test.", 200)
+def own_stack(m):
+    """Nothing here can fail the product. It shows why the product needs its anchor early, and what could end a way that is there already."""
+    m.prepare()
+    m.report.keep("stacks-before.txt", m.stacks())
+    was = m.sh("sysctl", "-n", SWITCH, ok=False).stdout.strip() or "1"
+    seen = {}
+    for name, (do, undo) in {"rules alone": ([], []), **cures(m, was)}.items():
+        short = name.split()[-1]
+        old = m.apples(f"old-{short}", 40)
+        began = time.time()
+        time.sleep(1)
+        before = sorted_out(m.seen(began), old)[0]
+        with m.pf(STOP):
+            try:
+                for c in do:
+                    m.sh(*c, ok=False)
+                for n, place in enumerate(OWN):
+                    m.apple(*place, 5, f"new-{short}-{n}")
+                time.sleep(0.7)
+                began = time.time()
+                time.sleep(2)
+                packets = m.seen(began)
+                m.report.keep(f"stacks-{short}.txt", m.stacks())
+            finally:
+                for c in undo:
+                    m.sh(*c, ok=False)
+        time.sleep(1)
+        began = time.time()
+        time.sleep(1)
+        after = sorted_out(m.seen(began), old)[0]
+        m.end_background()
+        past = sorted_out(packets, old)
+        seen[name] = {"before": by_card(before), "older programs": by_card(past[0]), "new programs": by_card(past[1]), "older ones when it is open again": by_card(after), "packets": packets[:60]}
+        m.report.keep("own-stack.json", seen)
+    # These stay until the phase "older". The service is not there yet.
+    m.old_ports = m.apples("before-the-installation", 900)
+    m.lasting, m.beside = m.beside, []
+    if not seen["rules alone"]["before"]:
+        raise NotProvoked(f"the programs were not sending: {seen}")
+    if not seen["rules alone"]["older programs"]:
+        raise NotProvoked(f"PF stops the programs with Apple's library as well, so a packet that left in spite of the rules had another way: {seen}")
+    m.same_as(m.usual)
+    return ("while PF stops everything, " + "; ".join(f"{n}: older programs still send {x['older programs'] or 'nothing'} and new ones {x['new programs'] or 'nothing'}" for n, x in seen.items())
+            + f"; the switch was {was}")
+
+
 @phase("Does the package install, and does its service run?", 240)
 def install(m):
     m.clean = pieces(m)
@@ -530,6 +653,8 @@ def install(m):
         until("the service for this person", m.answers, 30)
         s = m.ask("core.snapshot")
     check(s["state"] == "OFF", f"it starts with {s['state']} {s['reasonCode']}")
+    until("our anchor in PF", lambda: ANCHOR in m.sh("pfctl", "-v", "-s", "Anchors").stdout, 10)
+    check(not m.rules(), f"the service is off, and its anchor is not empty: {m.rules()}")
     can = {i["name"]: i for i in m.ask("capabilities.get")["items"]}
     m.report.keep("capabilities.json", can)
     short = {n: i.get("requirements") for n, i in can.items() if not i["supported"]}
@@ -545,14 +670,7 @@ def install(m):
 
 @phase("Without a VPN: does the ordinary way work, and does the counter see it?", 90)
 def baseline(m):
-    m.plug_in()
-    m.start_exit()
-    m.listen()
-    # Until macOS has asked whether somebody else has the new address, it may answer
-    # with another one, and the next connection can fail.
-    until("the new IPv6 address", lambda: "tentative" not in m.sh("ifconfig", NEAR).stdout, 20, 0.3)
-    until("the other computer over IPv6", lambda: m.seen_as(WEB6) == f"outside {OUTSIDE6}", 20, 0.5)
-    m.usual = m.picture(keep="before")
+    m.prepare()
     empty = [part for part in ("routes IPv4", "routes IPv6", "cards", "names", "network settings") if not m.usual.get(part)]
     check(not empty, f"the pictures of the system are empty, so comparing them proves nothing: {empty}")
     began = time.time()
@@ -625,6 +743,109 @@ def strict(m):
     check(m.state().startswith("OFF"), f"it says {m.state()}")
     n = m.same_as(before)
     return f"PROFILE_UNSUPPORTED, guard-before-network; {n} lines of system state are the same"
+
+
+@contextlib.contextmanager
+def ordinary(m):
+    """Older connections of ordinary programs, whose packets do pass PF: one over each card. They end with this block."""
+    stop = m.work / "stop-older"
+    stop.unlink(missing_ok=True)
+    began = time.time()
+    for card, to in ((NEAR, EXIT), (m.card, WEB4)):
+        m.background(sys.executable, Path(common.__file__), "flow", "--to", to, "--card", card, "--until", stop, user=m.user)
+    time.sleep(1.5)
+    try:
+        packets = sorted_out(m.seen(began), m.old_ports)[1]
+        if len({port(x) for x in packets}) < 2:
+            raise NotProvoked(f"the ordinary programs were not sending: {packets[:5]}")
+        yield
+    finally:
+        stop.write_text("")
+        m.end_background()
+
+
+def states(m):
+    """What a state of PF from before the guard does. The guard has to end them all: with the same rules and without that, the connections go on."""
+    with m.pf(REMEMBER), ordinary(m):
+        try:
+            m.sh("pfctl", "-a", ANCHOR, "-f", "-", given=STOP)  # PF asks it before the anchor of Apple
+            began = time.time()
+            time.sleep(1.5)
+            kept = sorted_out(m.seen(began), m.old_ports)[1]
+            m.sh("pfctl", "-F", "states")
+            time.sleep(0.2)
+            began = time.time()
+            time.sleep(1.5)
+            ended = sorted_out(m.seen(began), m.old_ports)[1]
+        finally:
+            m.sh("pfctl", "-a", ANCHOR, "-F", "rules", ok=False)
+    if not kept:
+        raise NotProvoked("a state from before the rules lets nothing through, so nobody knows what ending them is good for")
+    check(not ended, f"packets of ordinary programs leave although no state is left: {ended[:5]}")
+    return len(kept)
+
+
+@phase("Connections from before: does one of them still send beside the tunnel?", 280, ("import_exit",))
+def older(m):
+    seen = {}
+    m.report.keep("stacks-installed.txt", m.stacks())
+    try:
+        began = time.time()
+        time.sleep(1)
+        seen["own stack, open"] = by_card(sorted_out(m.seen(began), m.old_ports)[0])
+        # The service is there and off. Only its anchor can make a difference to the phase before the installation.
+        with m.pf(STOP):
+            for n, place in enumerate(OWN):
+                m.apple(*place, 5, f"new-installed-{n}")
+            time.sleep(0.7)
+            began = time.time()
+            time.sleep(2)
+            still, new = sorted_out(m.seen(began), m.old_ports)
+        m.end_background()
+        seen |= {"own stack, everything stopped": by_card(still), "new programs, everything stopped": by_card(new)}
+        seen["with a state from before"] = states(m)
+        rounds = []
+        for _ in range(3):
+            with ordinary(m):
+                m.connect()
+                began = time.time()
+                time.sleep(2)
+                m.stop_exit()  # now every program looks for another way
+                time.sleep(3)
+                own, others = sorted_out(m.seen(began), m.old_ports)
+                rounds.append({"own stack": own, "ordinary": others})
+                if own or others:
+                    m.explain(began, time.time())
+                m.start_exit()
+            m.disconnect()
+            m.report.keep("older.json", {**seen, "rounds": rounds})
+        if any(r["own stack"] for r in rounds):  # what would have helped?
+            was = m.sh("sysctl", "-n", SWITCH, ok=False).stdout.strip() or "0"
+            for name, (do, undo) in cures(m, was).items():
+                m.connect()
+                try:
+                    for c in do:
+                        m.sh(*c, ok=False)
+                    time.sleep(0.5)
+                    began = time.time()
+                    time.sleep(2)
+                    seen[f"connected, with {name}"] = by_card(sorted_out(m.seen(began), m.old_ports)[0])
+                    if not m.seen_as(WEB4):
+                        seen[f"connected, with {name}"]["the tunnel"] = "does not work any more"
+                finally:
+                    for c in undo:
+                        m.sh(*c, ok=False)
+                m.disconnect()
+        m.report.keep("older.json", {**seen, "rounds": rounds})
+    finally:
+        m.end_background(also_lasting=True)
+    text = f"{json.dumps(seen)}; three times connected, and each time the exit died: {[{k: len(x) for k, x in r.items()} for r in rounds]} packets of older programs"
+    check(not any(r["ordinary"] for r in rounds), f"LEAK, ordinary programs: {text}: {[x for r in rounds for x in r['ordinary']][:6]}")
+    check(not new, f"LEAK, programs that started after the service still go around PF: {text}: {new[:6]}")
+    check(not any(r["own stack"] for r in rounds), f"LEAK, programs that are older than the service and have a network stack of their own: {text}: {[x for r in rounds for x in r['own stack']][:6]}")
+    if not seen["own stack, open"]:
+        text = "the programs with a stack of their own had ended before, so this says nothing about them: " + text
+    return text
 
 
 @phase("Connected: does everything go through the tunnel, and nothing beside it?", 150, ("import_exit",))
@@ -836,7 +1057,7 @@ def uninstall(m):
 
 def end(m):
     """The logs of the system, and the counters switched off."""
-    m.end_background()
+    m.end_background(also_lasting=True)
     m.stop_exit()
     for p, _, _ in m.taps.values():
         p.terminate()

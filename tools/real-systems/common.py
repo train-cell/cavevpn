@@ -37,6 +37,13 @@ class Failed(Exception):
     pass
 
 
+class NotProvoked(Failed):
+    """The test could not make happen what it wants to look at. That is no pass, and no leak either."""
+
+    def __init__(self, text):
+        super().__init__(f"NOT PROVOKED: {text}")
+
+
 def check(ok, text):
     if not ok:
         raise Failed(text)
@@ -202,12 +209,15 @@ KEPT = "the empty byte that asks whether the other side is still there"
 TLS = {20: "change cipher", 21: "alert", 22: "handshake", 23: "data"}
 
 
-def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT)):
-    """Every packet of its own that may be a leak: when, what and how long. What it says is nobody's business, only which kind of TLS it is."""
+def lines(frames, mac, start, end, zero, exit_at=(EXIT, PORT), bare=False):
+    """Every packet of its own that may be a leak: when, what and how long. What it says is nobody's business, only which kind of TLS it is.
+
+    bare also takes those without data, with which a program answers for example during a download.
+    """
     out = []
     for at, f in frames:
         c = classify(f, mac, exit_at) if start <= at <= end else None
-        if not c or c[0] in ("transport", "housework", "other") or c[0].startswith("goodbye"):
+        if not c or c[0] in ("transport", "housework", "other") or c[0].startswith("goodbye") and not bare:
             continue
         text = f"{at - zero:+.4f} s {c[1]}, {getattr(f, 'size', 0) or len(f)} bytes on the wire"
         rest = f[54:] if f[12:14] == b"\x86\xdd" else f[14 + (f[14] & 15) * 4:]

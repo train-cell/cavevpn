@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402 - needs the path above
-from common import PORT, WEB4, WEB6, Failed, Report, Watchdog, check, difference, port, until  # noqa: E402
+from common import PORT, WEB4, WEB6, Failed, NotProvoked, Report, Watchdog, check, difference, port, until  # noqa: E402
 
 SERVICE = "CaveVPNAgent"
 PROGRAMS = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Cave VPN"
@@ -52,13 +52,6 @@ $ErrorActionPreference = 'SilentlyContinue'
   'firewall'     = @(Get-NetFirewallProfile | ForEach-Object { "$($_.Name) $($_.Enabled) $($_.DefaultOutboundAction)" })
 } | ConvertTo-Json -Depth 4 -Compress
 """
-
-
-class NotProvoked(Failed):
-    """The test could not make happen what it wants to look at. That is no pass, and no leak either."""
-
-    def __init__(self, text):
-        super().__init__(f"NOT PROVOKED: {text}")
 
 
 class Refused(Failed):
