@@ -847,10 +847,28 @@ def package_life(w: World) -> None:
         left = m.run(LEFT, check=False).strip()
         check(left == "", f"after purge nothing of the project is on the machine {left}")
         check(rules_of_others(m) == before, "things of others survived removal and purge")
+        m.run("useradd --system --user-group --comment 'of somebody else' cavevpn-dns")
+        account = "getent passwd cavevpn-dns; getent group cavevpn-dns; true"
+        theirs = m.run(account)
         m.run("dpkg -i /tmp/new.deb", timeout=120)
         p = w.sign_in(m, w.setup_gateway(m))
         check(p.ask("GET", "/v1/identity")["code"] != identity and p.ask("GET", "/v1/devices")["devices"] == [], "installed again after purge, it is a new gateway that knows nobody")
         p.p.kill()
+
+        # The desktop app uses an account of the same name.
+        m.write("/tmp/desktop/usr/lib/sysusers.d/cavevpn.conf", (HERE.parents[1] / "native/linux/cavevpn.sysusers").read_text())
+        m.write("/tmp/desktop/DEBIAN/control", "Package: cavevpn\nVersion: 1\nArchitecture: all\nMaintainer: lab <lab@example.invalid>\nDescription: stand-in for the desktop app\n")
+        m.write("/tmp/desktop/DEBIAN/postinst", "#!/bin/sh\nsystemd-sysusers cavevpn.conf\n", "755")
+        m.run("dpkg-deb --build /tmp/desktop /tmp/desktop.deb")
+        refused = m.run("dpkg -i /tmp/desktop.deb", check=False)
+        check("conflicts with cavevpn" in refused and not m.ok("dpkg -s cavevpn | grep -q '^Status: .* installed'"), "the desktop app is refused next to the gateway")
+
+        m.run("dpkg --purge cavevpn-gateway", timeout=120)
+        check(m.run(account) == theirs and not m.ok("getent passwd cavevpn"), "purge leaves an account that was there before us and removes the one it made")
+        m.run("userdel cavevpn-dns; dpkg -i /tmp/new.deb && dpkg -r cavevpn-gateway && dpkg -i /tmp/desktop.deb", timeout=120)
+        shared = m.run(account)
+        m.run("dpkg --purge cavevpn-gateway", timeout=120)
+        check("cavevpn-dns" in shared and m.run(account) == shared and not m.ok("getent passwd cavevpn"), "purge leaves an account that the desktop app has taken over in the meantime")
     finally:
         calm(phone.m)
         phone.m.run("ip link del wg0; printf 'nameserver 127.0.0.1\n' > /etc/resolv.conf", check=False)

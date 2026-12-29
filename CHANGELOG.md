@@ -37,6 +37,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Measurements of the running connection that never leave the computer: traffic, latency, DNS questions, health checks and the agent's own use. History is off until you turn it on and stays under 32 MiB. You can stop it and delete it separately. A diagnostics report is shown in full before you save it.
 - Updates that are signed, installed next to the running version and taken back when they do not work. They stay off until the project has a signing key.
 - Third-party notices now carry the full licence texts and copyright lines, read from the locked sources. A check fails when a dependency brings a licence that is not allowed, and another one searches the finished packages for build tools that must stay behind.
+- Home gateway for Ubuntu and Debian. Each group of devices gets a path of its own, through the house or through an exit, with its own name service and filters. A path that fails stays closed and never falls back to the house. Installing the package changes nothing on the network of the machine.
+- Your own exit server from the same package. The app shows the command, both sides compare a fingerprint, and the private key never leaves your computer.
+- `cavectl` in Greek and English for both roles. Setup shows every change first and goes back by itself when it is not confirmed from a new SSH connection. `cavectl doctor` works without a network and says what to do.
+- Devices join a gateway only after both sides compared their codes. A revoked key stops at once and is not accepted again.
+- Join and manage a gateway from the app, over your own SSH. Tried on Linux, not yet on macOS. On Windows the app cannot open the panel.
+- The name service of a gateway runs under an AppArmor profile of its own, and `cavectl doctor` says when the profile is missing.
+- Guides for a gateway and an exit server, in Greek and English.
 - Admin panel of the gateway in Greek and English: where each group goes out, devices and invitations, paths and exits, filters and exceptions, local access, activity, settings and backups. Every change shows its effect first and waits for a confirmation with the gateway's own countdown. It works by keyboard and screen reader, in light, dark and high contrast colours.
 - Linux: a resolver of our own, Unbound 1.26.3 with OpenSSL 3.5.10, built from Debian's sources. The packages do not touch the DNS service of the system. Its security updates come with Cave VPN.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
@@ -66,6 +73,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Windows: the setup copies the programs to the program folder of Windows and the service runs only from there. Before, a service with every right ran from the folder it was unpacked in, where any program of the person could exchange it.
 
 ### Removed
+- `install-gateway.sh` and `install-exit.sh`. `cavectl setup` and `cavectl exit init` replace them.
 - The first interface, whose states, exits and measurements were fixed examples.
 - `cavevpn-linux-agent` and the old adapters, which ran `wg`, `ip`, `nft`, `pfctl` and a Windows helper as separate programs.
 - The Windows helper that reported a guard without adding a single filter.

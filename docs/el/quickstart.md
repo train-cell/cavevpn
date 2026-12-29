@@ -31,41 +31,29 @@
 
 ---
 
-## Ροή 3 · Στήσιμο δικού σου Exit Server σε Linux VPS
+## Ροή 3 · Δικός σου server εξόδου
 
-1. Ανέβασε το πακέτο `dist/cavevpn-linux-x64-gateway-exit.tar.gz` (ή `arm64`) στον VPS σου και έλεγξε το hash:
-   ```bash
-   sha256sum -c SHA256SUMS.txt --ignore-missing
-   ```
-2. Κάνε **dry-run** (ασφαλής προεπισκόπηση χωρίς αλλαγή δικτύου):
-   ```bash
-   sh usr/share/cavevpn/deploy/exit/install-exit.sh --wan-if=eth0 --wg-port=51820
-   ```
-3. Εφάρμοσε τη ρύθμιση (διατηρεί ανοιχτή την υπάρχουσα θύρα SSH και ενεργοποιεί αυτόματο rollback 60s αν χαθεί η πρόσβαση):
-   ```bash
-   sudo sh usr/share/cavevpn/deploy/exit/install-exit.sh --apply --wan-if=eth0 --wg-port=51820
-   ```
-4. **Αναμενόμενο αποτέλεσμα**: Το WAN δέχεται μόνο WireGuard UDP και SSH· το DNS είναι κλειστό από το WAN (`T19`).
+```bash
+sudo apt install ./cavevpn-gateway_*.deb
+sudo cavectl exit init --device-key <publicKey> --dry-run     # δείχνει κάθε αλλαγή
+sudo cavectl exit init --device-key <publicKey>
+sudo cavectl exit confirm                                     # από νέα σύνδεση SSH
+```
+
+Η εφαρμογή δείχνει αυτές τις εντολές με το κλειδί σου. Χωρίς επιβεβαίωση ο server γυρίζει πίσω μόνος του μετά από πέντε λεπτά. Βήμα βήμα: [server εξόδου](exit.md).
 
 ---
 
-## Ροή 4 · Στήσιμο Οικιακής Πύλης Linux (VM ή φυσικός υπολογιστής)
+## Ροή 4 · Πύλη στο σπίτι
 
-1. Έλεγξε το dry-run:
-   ```bash
-   sh usr/share/cavevpn/deploy/linux/install-gateway.sh --lan-if=eth0 --wan-if=eth1 --wg-port=51822
-   ```
-2. Εφάρμοσε και αρχικοποίησε το τοπικό κατάστημα:
-   ```bash
-   sudo sh usr/share/cavevpn/deploy/linux/install-gateway.sh --apply --lan-if=eth0 --wan-if=eth1
-   sudo CAVEVPN_STATE_DIR=/var/lib/cavevpn cavectl setup
-   ```
-3. Άνοιξε το **Admin Panel** (`reports/screenshots/admin-web-1280x800.png`) αποκλειστικά μέσω loopback ή SSH tunnel:
-   ```bash
-   ssh -L 7879:127.0.0.1:7879 admin@gateway-lan
-   # Άνοιξε http://localhost:7879 (ασφαλές πλαίσιο loopback) και επιβεβαίωσε το SHA-256 fingerprint
-   ```
-4. Κάθε αλλαγή πολιτικής απαιτεί επιβεβαίωση εντός 60 δευτερολέπτων, αλλιώς επανέρχεται αυτόματα (**Rollback**).
+```bash
+sudo apt install ./cavevpn-gateway_*.deb
+sudo cavectl setup --dry-run
+sudo cavectl setup
+sudo cavectl confirm
+```
+
+Ο πίνακας διαχείρισης απαντά μόνο μέσα στην πύλη. Άνοιξε SSH tunnel με `ssh -L 7879:localhost:7879 εσύ@πύλη` και πήγαινε στο `http://localhost:7879`. Βήμα βήμα, και για εικονική μηχανή: [πύλη στο σπίτι](gateway.md).
 
 ---
 
@@ -98,15 +86,15 @@
   & "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor
   & "$env:ProgramFiles\Cave VPN\cavevpn.exe" recover
   ```
+- **Σε πύλη ή server εξόδου, και χωρίς δίκτυο**: η `sudo cavectl doctor` λέει τι δεν λειτουργεί και η `sudo cavectl recover` δίνει κωδικό για νέο κωδικό πρόσβασης.
 
 ---
 
-## Ροή 8 · Καθαρή απεγκατάσταση
+## Ροή 8 · Αφαίρεση πύλης ή server εξόδου
 
 ```bash
-# Linux gateway/exit:
-sudo cavevpn-uninstall.sh /var/lib/cavevpn
-# Αν υπάρχει ενεργή σύνδεση, το script προειδοποιεί και ζητά ρητή επιβεβαίωση:
-sudo CAVEVPN_CONFIRM_ACTIVE=1 cavevpn-uninstall.sh /var/lib/cavevpn
+sudo apt remove cavevpn-gateway    # κρατά κλειδιά, συσκευές και ρυθμίσεις
+sudo apt purge cavevpn-gateway     # δεν αφήνει τίποτα από το πρόγραμμα
 ```
-Δεύτερη εκτέλεση της απεγκατάστασης είναι απολύτως ασφαλής και αβλαβής (`E13-04`), ενώ άσχετα WireGuard προφίλ και DNS του συστήματος παραμένουν ανέπαφα.
+
+Άλλοι πίνακες firewall, άλλες συνδέσεις WireGuard και το DNS του μηχανήματος δεν αγγίζονται.
