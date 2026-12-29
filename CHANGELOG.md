@@ -49,6 +49,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Local filters start in about half a second also where IPv6 leads nowhere.
 - A profile that is changed during a pause applies when the pause ends, also after a restart. Before, the pause ended with the old profile, so "strict" was shown and not in force.
 - When a change is not confirmed in time and the connection is lost meanwhile, the connection goes back to the old profile too, not only the stored settings.
+- "Protect me on unknown Wi-Fi" also starts on a network that has no router to recognise it by. It waits five seconds for one.
 - Linux: a device you allow on the local network is reachable at once. Before, it only was after the next connection.
 - A rule for the local network counts only on the network it was given for, because the same address belongs to another device elsewhere. Rules from before name no network, so they open nothing any more. The list says so, and you can add them again.
 - Access to the local network can be taken back at any time and ends at once, also while the connection is stopped or being made. It needs no new connection. What was open at home is closed on another network, with or without a connection.
