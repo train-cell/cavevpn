@@ -18,8 +18,11 @@ export function mismatches(exit: Exit, profile: Profile, now: number): Mismatch[
   return found;
 }
 
+/** The profile accepts the exit. One that is off or has run out for now stays the answer, and the panel says why it cannot be used. */
+export const allows = (exit: Exit, profile: Profile, now: number): boolean => mismatches(exit, profile, now).every((one) => one === "disabled" || one === "expired");
+
 /**
- * The exit that one press should use when the person has not chosen another:
+ * The exit that one press should use when nothing was used or chosen yet:
  * the one of the profile, then the one the agent recommends, then the only one.
  * Without any of these the person chooses. Nothing is guessed. A preferred exit
  * that cannot be used now is still the answer: the reason is said, and no exit

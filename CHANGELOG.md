@@ -91,6 +91,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- After "Disconnect" and after "Cancel" the window and the tray offer the exit that was used last again. With several exits and a profile that prefers none, the app asked for the exit before every connection. The app remembers it only while it runs, and drops it when the exit is gone or the profile does not allow it.
 - The help on casting advised opening the whole local network first. It now names the rule for one TV, and says that a TV usually fetches the video itself, outside the VPN of this computer. The movie help says what you can do when a service refuses VPN connections.
 - Gateway panel: when the gateway is updated while the panel is open and speaks a version that the panel does not know, the panel stops and says so. A change that was on its way then is no longer sent a second time by itself.
 - Linux: a change of the exit no longer stops for five seconds. The service threw away the handshake it had just begun with the new exit, and WireGuard asks again only after that time. In the lab, with an exit 40 ms away, it happened at the first or second change. Now every change took less than a quarter of a second there.

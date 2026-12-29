@@ -96,7 +96,7 @@ export function currentPanel(app: App): Panel {
 }
 
 export function usePanel(): Panel {
-  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, capabilities: s.capabilities }));
+  const agent = useAgent((s) => ({ link: s.link, snapshot: s.snapshot, operations: s.operations, exits: s.exits, profiles: s.profiles, capabilities: s.capabilities, last: s.last }));
   const ui = useUi((s) => ({ profileId: s.profileId, exitId: s.exitId, placeId: s.placeId }));
   return panelOf({ agent, profile: pickProfile(agent, ui.profileId), exitId: ui.exitId, place: pickedPlace(agent.exits.data, ui.placeId), now: clock().now() });
 }
@@ -109,8 +109,11 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
   const { agent, ui, actions } = app;
   const { snapshot } = agent.store.get();
   const done = { ok: true, value: undefined } as const;
-  const start = async <T>(run: Promise<Outcome<T>>): Promise<Outcome<T>> => {
+  // Choosing a country and taking the exit there is a choice too.
+  const picked = ui.get().exitId !== null || panel.place !== null;
+  const start = async <T>(run: Promise<Outcome<T>>, exitId: string | null = null): Promise<Outcome<T>> => {
     const result = await run;
+    if (result.ok && exitId !== null) agent.store.set(({ last }) => ({ last: { exitId, picked: picked || (last?.exitId === exitId && last.picked) } }));
     // The person now follows the agent again, and the place came only with the exit. A selection that failed stays.
     if (result.ok) ui.set((s) => (s.exitId === null ? {} : { exitId: null, placeId: null }));
     return result;
@@ -126,6 +129,7 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
           exitId: panel.chosen.exitId,
           ...(action === "connect-unverified" ? { allowUnverifiedExitIp: true } : {}),
         }),
+        panel.chosen.exitId,
       );
     }
     case "enable-filters": {
@@ -147,11 +151,12 @@ export async function perform(app: App, action: ActionId, panel: Panel = current
         panel.chosen
           ? actions.call(CONNECTION, "connection.switch", { exitId: panel.chosen.exitId, profileId })
           : actions.call(CONNECTION, "connection.connect", { profileId, exitId: null }),
+        panel.chosen?.exitId,
       );
     }
     case "switch":
       if (!panel.chosen) return { ok: false, error: null };
-      return start(actions.call(CONNECTION, "connection.switch", { exitId: panel.chosen.exitId }));
+      return start(actions.call(CONNECTION, "connection.switch", { exitId: panel.chosen.exitId }), panel.chosen.exitId);
     case "retry": {
       const profileId = snapshot?.requestedProfileId ?? snapshot?.activeProfileId ?? panel.profile?.profileId;
       if (!profileId) return { ok: false, error: null };
