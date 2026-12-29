@@ -18,6 +18,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/resolver"
+	"github.com/train-cell/cavevpn/internal/speed"
 	"github.com/train-cell/cavevpn/internal/storage"
 	"github.com/train-cell/cavevpn/internal/verify"
 )
@@ -387,8 +388,8 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	if json.Unmarshal(c.raw, &n) != nil {
 		return nil, refuse("INVALID_REQUEST")
 	}
-	if n.SpeedServer != nil {
-		return nil, refuse("NOT_IMPLEMENTED")
+	if s := n.SpeedServer; s != nil && !(speed.Server{Kind: s.Kind, URL: s.URL}).Valid() {
+		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "speedServer"})
 	}
 	if n.ExitIPVerifierURL != nil && !verify.ValidURL(*n.ExitIPVerifierURL) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "exitIpVerifierUrl"})
@@ -423,15 +424,17 @@ type ownPreferences struct {
 	ModelURL  *string `json:"modelUrl,omitempty"`
 	ModelName *string `json:"modelName,omitempty"`
 	Home      *string `json:"home,omitempty"` // the place this person calls home
+	// Speed is whom this person measures with. It says something about them.
+	Speed *contracts.SpeedServer `json:"speed,omitempty"`
 }
 
 func ownOf(p contracts.Preferences) ownPreferences {
-	return ownPreferences{p.LocalModelURL, p.LocalModelName, p.HomeLocationID}
+	return ownPreferences{p.LocalModelURL, p.LocalModelName, p.HomeLocationID, p.SpeedServer}
 }
 
 // shared is p without what belongs to one account.
 func shared(p contracts.Preferences) contracts.Preferences {
-	p.LocalModelURL, p.LocalModelName, p.HomeLocationID = nil, nil, nil
+	p.LocalModelURL, p.LocalModelName, p.HomeLocationID, p.SpeedServer = nil, nil, nil, nil
 	return p
 }
 
@@ -465,6 +468,9 @@ func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*chan
 	ch.after = func() { // a running question was asked for the old choice
 		if other {
 			e.models.of(uid).setting.withdraw()
+		}
+		if !reflect.DeepEqual(was.Speed, is.Speed) {
+			e.stopSpeed(uid)
 		}
 		if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
 			e.co.consent.withdraw()

@@ -33,6 +33,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/journal"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/resolver"
+	"github.com/train-cell/cavevpn/internal/speed"
 	"github.com/train-cell/cavevpn/internal/storage"
 )
 
@@ -83,6 +84,11 @@ type Options struct {
 	Probe     func(ctx context.Context, server netip.Addr) error
 	Handshake func(ctx context.Context, s exits.Spec, at netip.AddrPort) (time.Duration, error)
 	Complete  func(ctx context.Context, url, model string, question []advice.Message) (string, error)
+	// Speed measures the line with the server a person chose.
+	Speed func(ctx context.Context, s speed.Server, report func(speed.Progress)) (speed.Numbers, error)
+	// SpeedArchive is where results are kept while history is on. It is made after
+	// the engine, so this asks for it.
+	SpeedArchive func() SpeedArchive
 }
 
 // Engine is the running agent without its socket.
@@ -127,7 +133,9 @@ type Engine struct {
 
 	jobs jobs
 	co   coordinator
-	flow flow
+
+	speed speedTests
+	flow  flow
 }
 
 // Open reads what is stored. It changes nothing on the system.

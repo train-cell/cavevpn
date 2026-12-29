@@ -68,6 +68,7 @@ type model struct {
 
 	network      platform.NetworkInfo
 	networkKnown bool
+	moves        uint64                 // how often the network changed, or the computer slept
 	networks     []platform.NetworkInfo // seen since the start, newest last
 	storage      string                 // ok | full | read-only
 }

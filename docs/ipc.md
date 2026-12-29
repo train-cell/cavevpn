@@ -65,6 +65,7 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 | Windows, in a terminal with administrator rights | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` | `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" recover` |
 
 - `cavevpn status` needs no administrator. It says what the service does right now, in the words of the app, with the exit, the operation and the reason. It ends with 0 when the service answered, 1 when it did not, and 3 when this person may not use it. `--json` prints the [snapshot](../packages/contracts/v1/snapshot.schema.json), or nothing without an answer.
+- `cavevpn speed` runs the [speed test](#the-speed-test) in a terminal, also without an administrator. The first time it needs `--server cloudflare` or `--server https://...` for a server with LibreSpeed. It says who then sees what, and asks before it keeps the choice. Ctrl+C stops the test. It ends with 0 when there is a result, and `--json` prints that result or nothing.
 - `doctor` only reads. It ends with 0 when nothing is wrong, 1 when something needs attention, 2 for a wrong command line and 3 when it may not look. `--json` prints the [recovery report](../packages/contracts/v1/recovery-report.schema.json).
 - `recover` lists what it will undo, warns that traffic then leaves without the VPN, and asks. `--yes` skips the question. It may run again without harm.
 - `--lang el` and `--lang en` choose the language. Otherwise it follows the system.
@@ -82,6 +83,19 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 - **Comparing exits.** `exits.measure` makes a real WireGuard handshake without touching routes. It runs only when the person asks, at a limited rate. It skips the exit in use, because a second handshake with the same key would disturb it, and it is refused while a strict guard is active.
 - **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
 - **Fingerprints.** Every part shows a public key through [`internal/fingerprint`](../internal/fingerprint/fingerprint.go), so the text is the same on both sides.
+
+## The speed test
+
+`speed.run` measures how much data the line carries and how long an answer takes, with the server in the preference `speedServer`. That preference belongs to one account and is `null` at first, so nobody is asked before a person has chosen. The method and what it cannot say are in [telemetry.md](telemetry.md#the-speed-test).
+
+- The test takes the way of every other program. There is no option for another one. `way` is `tunnel` with the exit, the profile and the mode, or `direct` while the VPN is off, paused or only filters names.
+- `speed.run` answers with an operation of the type `speed-test`. It is refused with `CONFLICT` and `SPEED_NO_SERVER` without a server, with `CONFLICT` and `SPEED_NOT_NOW` while the state is `BLOCKED` or `ERROR`, and with `BUSY` while a connection changes or a test runs, also one of another account.
+- `speed.changed` carries `running` with the phase, the per cent and what was measured so far. `mbps` is `null` until there is something. The last one has `running: null` and the `result`, or no result when the test failed or was stopped. The operation says why.
+- The way must be the same from the first to the last byte. Otherwise the operation ends with `SPEED_WAY_CHANGED` and there is no result. With a tunnel its counters must also have grown by at least what was measured.
+- A result can miss single numbers. They are `null`, and `reasonCode` says why the first of them is missing.
+- `speed.cancel` stops the test of the own account. Choosing another server does that too.
+- `speed.results` gives the running test and the last result of each way, newest first. An account sees only its own.
+- To compare with and without the VPN, a window uses `connection.pause` and `connection.resume` around a test. The pause ends by itself when nobody is there any more. If the connection cannot come back then, traffic stops.
 
 ## Advice
 
@@ -340,11 +354,11 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `MODEL_ANSWER_UNUSABLE` | Η απάντηση του μοντέλου δεν ταιριάζει με όσα ισχύουν, οπότε δεν εμφανίζεται. | The answer of the model does not fit the facts, so it is not shown. |
 | `NOTHING_TO_MEASURE` | Δεν υπάρχει έξοδος για μέτρηση. | There is no exit to measure. |
 | `SPEED_NO_SERVER` | Δεν έχεις διαλέξει server για το τεστ ταχύτητας. Διάλεξε έναν πρώτα. | You have not chosen a server for the speed test. Choose one first. |
-| `SPEED_NOT_NOW` | Η ταχύτητα μετριέται μόνο όταν το VPN είναι συνδεδεμένο ή κλειστό. Συνδέσου ή αποσυνδέσου πρώτα. | Speed is measured only while the VPN is connected or switched off. Connect or disconnect first. |
+| `SPEED_NOT_NOW` | Η ταχύτητα δεν μετριέται όσο η σύνδεση έχει πρόβλημα ή η κίνηση είναι σταματημένη. Συνδέσου ξανά ή αποσυνδέσου πρώτα. | Speed is not measured while the connection has a problem or traffic is stopped. Connect again or disconnect first. |
 | `SPEED_SERVER_FAILED` | Ο server του τεστ ταχύτητας δεν απάντησε όπως πρέπει. Δοκίμασε ξανά ή διάλεξε άλλον server. | The server of the speed test did not answer as it should. Try again, or choose another server. |
 | `SPEED_SERVER_BUSY` | Ο server του τεστ ταχύτητας δεν δέχεται άλλα αιτήματα προς το παρόν. Περίμενε λίγα λεπτά ή διάλεξε άλλον server. | The server of the speed test takes no more requests for now. Wait a few minutes, or choose another server. |
 | `SPEED_WAY_CHANGED` | Η σύνδεση ή το δίκτυο άλλαξε στη διάρκεια του τεστ, οπότε δεν υπάρχει αποτέλεσμα. Ξεκίνα το τεστ ξανά. | The connection or the network changed during the test, so there is no result. Start the test again. |
-| `SPEED_LIMIT` | Το τεστ χρησιμοποίησε όσα δεδομένα επιτρέπεται πριν μετρηθούν αρκετά. Αυτό συμβαίνει σε πολύ γρήγορες γραμμές. | The test used all the data it may use before enough was measured. This happens on very fast lines. |
+| `SPEED_LIMIT` | Το όριο δεδομένων του τεστ συμπληρώθηκε πριν μετρηθούν αρκετά. Κάθε κατεύθυνση χρησιμοποιεί έως 500 MB. | The data limit of the test was reached before enough was measured. Each direction uses up to 500 MB. |
 | `ALREADY_THERE` | Υπάρχει ήδη. | It is there already. |
 | `TOO_MANY` | Οι κανόνες είναι πάρα πολλοί. Αφαίρεσε κάποιους. | There are too many rules. Remove some. |
 | `STILL_THERE` | Κάτι δικό μας έμεινε στο σύστημα. Δοκίμασε ξανά ή τρέξε την ανάκτηση. | Something of ours is still on the system. Try again, or run recovery. |

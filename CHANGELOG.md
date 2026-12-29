@@ -41,6 +41,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
+- A speed test for your line and for every exit: download and upload in Mbps, and the response time when the line is quiet and when it is busy. It takes the way of your other programs, runs only when you ask, and with a server that you chose. When the way changes during the test, there is no number. `cavevpn speed` does the same in a terminal.
 - Rules per network, exceptions for devices next to you that end by themselves, and changes that are taken back when you do not confirm them within 60 seconds.
 - The privacy page lists every call to the outside, with its reason, its time and how to stop it. A test compares the list with the code of the service.
 - An administrator can put a profile in place with `cavevpn-agent manage`. Everybody on the computer may use it, and nobody can save or connect one with less protection.

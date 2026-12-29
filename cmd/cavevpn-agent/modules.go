@@ -33,11 +33,15 @@ func join(o *engine.Options) func(*engine.Engine) []agentapi.Module {
 	o.Tunnels = home
 	news := updates.New(updates.Options{Parts: parts()})
 	o.Updates = func() []contracts.UpdateStatus { return news.Statuses() }
-	return func(e *engine.Engine) []agentapi.Module {
-		return []agentapi.Module{
-			home,
-			telemetry.New(telemetry.Options{Counters: e.Counters(), Began: e.Began, ClearAudit: e.ClearAudit, FilterAge: e.FilterAge, Status: e.Status}),
-			news,
+	var numbers *telemetry.Module
+	o.SpeedArchive = func() engine.SpeedArchive {
+		if numbers == nil {
+			return nil // nothing has joined yet
 		}
+		return numbers
+	}
+	return func(e *engine.Engine) []agentapi.Module {
+		numbers = telemetry.New(telemetry.Options{Counters: e.Counters(), Began: e.Began, ClearAudit: e.ClearAudit, ForgetSpeed: e.ForgetSpeed, FilterAge: e.FilterAge, Status: e.Status})
+		return []agentapi.Module{home, numbers, news}
 	}
 }
