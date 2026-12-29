@@ -70,6 +70,31 @@ test("blocked traffic offers a retry and recovery, and never opens the network b
   expect(await cave.commands()).toEqual([]);
 });
 
+test("a block says that it ends by itself only when it does", async ({ cave }) => {
+  const promise = { en: "It goes on by itself when the exit answers.", el: "Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος." };
+  const block = (reasonCode: string) => cave.page.evaluate((code) => window.caveDemo!.agent.push({ state: "BLOCKED", activeExitId: null, requestedExitId: "exit-fra", reasonCode: code }), reasonCode);
+  await cave.page.setViewportSize({ width: 880, height: 632 });
+  for (const lang of ["en", "el"] as const) {
+    await cave.open({ scene: "EXIT_ACTIVE", lang });
+    for (const code of ["NO_HANDSHAKE", "TIMEOUT"]) {
+      await block(code);
+      await expect(cave.panel.getByRole("alert"), code).toContainText(promise[lang]);
+      // Its text leaves the tools of the map free, also in the smallest window.
+      for (const tool of await cave.page.locator(".map__tools button").all()) await tool.click({ trial: true });
+    }
+    await block("NO_SAFE_EXIT");
+    await expect(cave.panel).not.toContainText(promise[lang]);
+    // The exit answers again. Nobody pressed anything.
+    await cave.show("EXIT_ACTIVE");
+    await expect(cave.panel.getByRole("alert")).toHaveCount(0);
+    expect(await cave.commands()).toEqual([]);
+    // Off is off. There nothing happens by itself, also after an attempt without an answer.
+    await cave.show("silent");
+    await expect(cave.panel).toContainText("sudo cavectl exit confirm");
+    await expect(cave.panel).not.toContainText(promise[lang]);
+  }
+});
+
 test("a server that never answered names the missing confirmation first", async ({ cave }) => {
   await cave.open({ scene: "silent", lang: "en" });
   await expect(cave.panel).toContainText("sudo cavectl exit confirm");
@@ -258,3 +283,97 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
     }
   });
 }
+
+test.describe("window, tray and details speak about the same action", () => {
+  type Cave = import("../../apps/desktop/e2e/harness").Cave;
+  /** Everything on the screen and in the tray that says what is going on, read at one moment. */
+  const seen = (cave: Cave) =>
+    cave.page.evaluate(async () => {
+      const { agent } = window.caveDemo!;
+      const { state, operation } = await agent.call("core.snapshot", {});
+      const text = (selector: string): string | null => document.querySelector(selector)?.textContent ?? null;
+      const tray = agent.tray.at(-1) as { state: string; action: string; exit: string | null };
+      const id = operation?.operationId ?? null;
+      const of = (selector: string): boolean => document.querySelector(selector)?.getAttribute("data-operation") === id;
+      return {
+        state,
+        step: text('[data-testid="operation-stage"]'),
+        progress: text('[data-testid="stage"]'),
+        // The same words and the same ID, or not.
+        same: {
+          title: text('[data-testid="status"]')!.includes(tray.state),
+          action: text('[data-testid="main-action"]') === tray.action,
+          panel: of('[data-testid="panel"]'),
+          details: of(".details [data-operation]") && (text(".details [data-operation]") ?? "").includes(id!),
+        },
+        tray: { state: tray.state, action: tray.action, exit: tray.exit },
+        id,
+      };
+    });
+  const same = { title: true, action: true, panel: true, details: true };
+
+  async function start(cave: Cave, scene: "OFF" | "EXIT_ACTIVE"): Promise<void> {
+    await cave.page.setViewportSize({ width: 1440, height: 900 });
+    await cave.open({ scene, lang: "en" });
+    await cave.page.getByRole("button", { name: "Details" }).click();
+    await expect(cave.page.locator(".details h3").first()).toBeVisible();
+  }
+
+  test("at every step of a connection", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    const steps = [
+      ["CONNECTING", "Checking before the change", "Creating a secure connection"],
+      ["CONNECTING", "Turning the leak block on", "Creating a secure connection"],
+      ["CONNECTING", "Opening the tunnel", "Creating a secure connection"],
+      ["CHECKING", "Checking the exit and DNS", "Checking the exit and DNS"],
+    ] as const;
+    const ids = new Set<string | null>();
+    for (const [state, step, title] of steps) {
+      await expect.poll(() => seen(cave), step).toMatchObject({ state, step, progress: step, same, tray: { state: title, action: "Cancel", exit: null } });
+      ids.add((await seen(cave)).id);
+      await cave.advance(350);
+    }
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "EXIT_ACTIVE", step: "Done", progress: null, same, tray: { state: "External exit active", action: "Disconnect", exit: "Φρανκφούρτη 1" } });
+    ids.add((await seen(cave)).id);
+    expect(ids.size).toBe(1);
+  });
+
+  test("while an attempt is cancelled, and when a change goes back to the connection before it", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    await cave.advance(700);
+    const { id } = await seen(cave);
+    await cave.main.click();
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "DISCONNECTING", step: "Cancelled", progress: null, same, tray: { state: "Disconnecting and checking settings", exit: null } });
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "OFF", step: "Cancelled", same, tray: { state: "VPN is off", action: "Connect", exit: null } });
+
+    await start(cave, "EXIT_ACTIVE");
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "CONNECTING", same, tray: { action: "Cancel", exit: null } });
+    const change = (await seen(cave)).id;
+    await cave.main.click();
+    await cave.advance(350);
+    await expect.poll(() => seen(cave)).toMatchObject({ id: change, state: "EXIT_ACTIVE", step: "Cancelled", same, tray: { state: "External exit active", action: "Disconnect", exit: "Φρανκφούρτη 1" } });
+  });
+
+  test("when the connection is lost, blocked and tried again", async ({ cave }) => {
+    await start(cave, "OFF");
+    await cave.main.click();
+    await cave.advance(2000);
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "EXIT_ACTIVE", same });
+    const { id } = await seen(cave);
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      agent.push({ state: "BLOCKED", activeExitId: null, reasonCode: "TUNNEL_LOST" });
+    });
+    // The action that led here is over. The block is a state and no new action, so nobody invents one.
+    await expect.poll(() => seen(cave)).toMatchObject({ id, state: "BLOCKED", step: "Done", progress: null, same, tray: { state: "Internet is cut for protection", action: "Try again", exit: null } });
+    await cave.main.click();
+    await expect.poll(() => seen(cave)).toMatchObject({ state: "CONNECTING", step: "Checking before the change", progress: "Checking before the change", same, tray: { action: "Cancel" } });
+    expect((await seen(cave)).id).not.toBe(id);
+  });
+});

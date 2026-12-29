@@ -1008,6 +1008,11 @@
   overflow-wrap: anywhere;
 }
 
+.pairs code {
+  font: 500 0.8125rem/1.25rem var(--cv-mono);
+  overflow-wrap: anywhere;
+}
+
 /* Smaller windows ----------------------------------------------------------------- */
 
 @media (max-width: 1199px) {

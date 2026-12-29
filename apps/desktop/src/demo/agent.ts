@@ -1,7 +1,7 @@
 import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, strictLacks } from "../state/abilities";
-import { mismatches } from "../state/connection";
+import { ACTIVE_STATES, mismatches } from "../state/connection";
 import { rulesOf } from "./advice";
 import type { DemoClock } from "./clock";
 import { DemoGateway, OWN_DEVICE } from "./gateway";
@@ -31,6 +31,8 @@ export interface DemoOptions {
   resolver: ResolverMode;
   /** The computer left the network that its rules were given for. */
   moved: boolean;
+  /** Milliseconds between two measurements of a running connection. */
+  pace: number;
   /** The administrator has put a profile in place. */
   managed: boolean;
   /** What a model on this computer does with a question. */
@@ -61,6 +63,8 @@ export class DemoAgent implements Bridge {
 
   private readonly events = new Set<(event: AgentEvent) => void>();
   private readonly links = new Set<(state: LinkState, command?: string | null) => void>();
+  /** The connection that a running change is leaving. */
+  private before: Snapshot | null = null;
   private readonly trays = new Set<() => void>();
   private readonly blurs = new Set<() => void>();
   private snapshot: Snapshot;
@@ -102,7 +106,7 @@ export class DemoAgent implements Bridge {
       options.gateway === "none"
         ? null
         : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: options.gateway === "pending" ? at(300) : at(30 * 86_400), group: "Οικογένεια" };
-    clock.every(5000, () => this.tick());
+    clock.every(options.pace, () => this.tick());
     this.watchEnds();
   }
 
@@ -262,7 +266,31 @@ export class DemoAgent implements Bridge {
   }
 
   private operation(type: Operation["type"], stage: Operation["stage"] = "PREFLIGHT"): Operation {
-    return { operationId: `op-${++this.count}`, type, stage, generation: this.snapshot.generation + 1, startedAt: new Date(this.clock.now()).toISOString(), result: "pending" };
+    return { operationId: `op-${(++this.count).toString(16).padStart(18, "0")}`, type, stage, generation: this.snapshot.generation + 1, startedAt: new Date(this.clock.now()).toISOString(), result: "pending" };
+  }
+
+  /** A change that is over stays in the snapshot, as in the real service. */
+  private over(operation: Operation, result: "ok" | "cancelled" = "ok"): Operation {
+    return { ...operation, stage: result === "ok" ? "done" : "cancelled", result, finishedAt: new Date(this.clock.now()).toISOString() };
+  }
+
+  /** Stops the change itself. One that was leaving a working connection goes back to it. */
+  private cancel(operationId: string): { operationId: string; operation: Operation } {
+    const victim = this.snapshot.operation;
+    if (victim?.operationId !== operationId) throw new AgentError(apiError("NOT_FOUND", false));
+    if (victim.result !== "pending") throw new AgentError({ ...apiError("CONFLICT", false), safeParams: { reason: "ALREADY_OVER" } });
+    const own = this.operation("cancel");
+    const back = this.before;
+    const operation = this.over(victim, "cancelled");
+    const { generation } = own;
+    this.push({ state: back ? "CONNECTING" : "DISCONNECTING", operation, generation, requestedProfileId: null, requestedExitId: null });
+    this.play([
+      () => {
+        this.push({ ...(back ?? demoSnapshot()), operation, generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence });
+        this.emit("operation.progress", this.over(own), { operationId: own.operationId });
+      },
+    ]);
+    return { operationId: own.operationId, operation: own };
   }
 
   /** Real agents take their own time. Here each step takes 350 ms. */
@@ -277,6 +305,7 @@ export class DemoAgent implements Bridge {
     if (!floor || profile.managed) return;
     const field =
       profile.routingMode === "LOCAL_FILTER" ? "routingMode"
+      : floor.dnsPolicy === "local-filter" && profile.dnsPolicy !== "local-filter" ? "dnsPolicy"
       : floor.failureMode === "strict" && profile.failureMode !== "strict" ? "failureMode"
       : !floor.lanAccess && profile.lanAccess ? "lanAccess"
       : floor.blockWithoutExitIp && !profile.blockWithoutExitIp ? "blockWithoutExitIp"
@@ -298,9 +327,10 @@ export class DemoAgent implements Bridge {
     const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
     const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
     const generation = operation.generation;
+    this.before = ACTIVE_STATES.includes(this.snapshot.state) ? this.snapshot : null;
     if (profile.routingMode === "LOCAL_FILTER") {
       this.push({ ...requested, generation, state: "CHECKING", operation });
-      this.play([() => this.push({ ...SCENES.LOCAL_FILTERS(), generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
+      this.play([() => this.push({ ...SCENES.LOCAL_FILTERS(), operation: this.over(operation), generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
     } else {
       this.push({ ...requested, generation, state: "CONNECTING", operation, reasonCode: null });
       this.play([
@@ -314,6 +344,7 @@ export class DemoAgent implements Bridge {
           this.push({
             ...done,
             ...requested,
+            operation: this.over(operation),
             generation,
             streamId: this.snapshot.streamId,
             sequence: this.snapshot.sequence,
@@ -330,7 +361,7 @@ export class DemoAgent implements Bridge {
 
   private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {
     this.push({ state: "DISCONNECTING", operation, generation: operation.generation });
-    this.play([() => this.push({ ...demoSnapshot(), ...change, generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
+    this.play([() => this.push({ ...demoSnapshot(), ...change, operation: this.over(operation), generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
     return { operationId: operation.operationId, operation };
   }
 
@@ -539,7 +570,7 @@ export class DemoAgent implements Bridge {
     },
     "connection.connect": ({ profileId, exitId }) => this.connect(profileId, exitId ?? null, "connect"),
     "connection.switch": ({ exitId, profileId }) => this.connect(profileId ?? this.snapshot.activeProfileId ?? "prof-exit", exitId, "switch"),
-    "connection.cancel": () => this.rest(this.operation("cancel")),
+    "connection.cancel": ({ operationId }) => this.cancel(operationId),
     "connection.disconnect": () => this.rest(this.operation("disconnect", "DISCONNECTING")),
     "connection.pause": ({ minutes }) => {
       this.stop();

@@ -83,6 +83,21 @@ describe("the camera", () => {
     expect(camera.moving).toBe(false);
   });
 
+  it("ends a flight where it was going when motion is turned off on the way, and stops a glide", () => {
+    camera.set([0, 0]);
+    camera.moveTo([100, 20], 3, 0);
+    camera.tick(100);
+    expect(camera.moving).toBe(true);
+    camera.still = true;
+    expect([camera.moving, camera.centre, camera.zoom]).toEqual([false, [100, 20], 3]);
+    camera.still = false;
+    camera.fling(0.2, 0.05, 0);
+    camera.tick(16);
+    const here = camera.centre;
+    camera.still = true;
+    expect([camera.moving, camera.centre]).toEqual([false, here]);
+  });
+
   it("ends a glide by itself", () => {
     camera.fling(0.2, 0.05, 0);
     expect(camera.moving).toBe(true);
