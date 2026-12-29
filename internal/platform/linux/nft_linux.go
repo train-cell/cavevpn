@@ -71,8 +71,9 @@ type liveGuard struct {
 }
 
 // applyGuard replaces our table in one kernel transaction. There is no moment
-// without rules: packets see the old table or the new one.
-func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error) {
+// without rules: packets see the old table or the new one. announce hears the
+// digest that the new table will have before the kernel gets it.
+func applyGuard(g policy.Guard, o guardOptions, now time.Time, announce func(before liveGuard, next string)) (liveGuard, error) {
 	before, err := readGuard()
 	if err != nil {
 		return liveGuard{}, err
@@ -110,9 +111,9 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 		verdict = nftables.ChainPolicyDrop
 	}
 	prio := nftables.ChainPriority(1000)
-	out := c.AddChain(&nftables.Chain{Name: chainLeaving, Table: t, Type: nftables.ChainTypeFilter,
+	b := &builder{conn: c, table: t, now: now, accounts: o.Accounts, rules: map[string][]*nftables.Rule{}}
+	b.open(&nftables.Chain{Name: chainLeaving, Type: nftables.ChainTypeFilter,
 		Hooknum: nftables.ChainHookPostrouting, Priority: &prio, Policy: &verdict})
-	b := &builder{conn: c, table: t, chain: out, now: now, accounts: o.Accounts}
 	for _, a := range g.Protect {
 		e := ifname(expr.MetaKeyOIFNAME, tunnelLink, false)
 		e = append(e, ifname(expr.MetaKeyOIFNAME, "lo", false)...)
@@ -133,9 +134,8 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 
 	if len(g.Protect) > 0 {
 		accept := nftables.ChainPolicyAccept
-		in := c.AddChain(&nftables.Chain{Name: chainArrives, Table: t, Type: nftables.ChainTypeFilter,
+		b.open(&nftables.Chain{Name: chainArrives, Type: nftables.ChainTypeFilter,
 			Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityRaw, Policy: &accept})
-		b.chain = in
 		for _, ep := range o.Endpoints {
 			e := family(ep.Addr())
 			e = append(e, l4proto("udp")...)
@@ -159,20 +159,25 @@ func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error
 		// it wants to reach a program here, a published port of a container or a
 		// place that this computer forwards to.
 		accept, prio := nftables.ChainPolicyAccept, nftables.ChainPriorityMangle
-		b.chain = c.AddChain(&nftables.Chain{Name: chainAnswers, Table: t, Type: nftables.ChainTypeFilter,
+		b.open(&nftables.Chain{Name: chainAnswers, Type: nftables.ChainTypeFilter,
 			Hooknum: nftables.ChainHookPrerouting, Priority: prio, Policy: &accept})
 		b.answers()
 	}
 	if len(g.Names) > 0 && len(o.Inside) > 0 {
 		// Before the rules of a container engine. The first translation counts.
-		prio := *nftables.ChainPriorityNATDest - 10
-		b.chain = c.AddChain(&nftables.Chain{Name: chainNames, Table: t, Type: nftables.ChainTypeNAT,
-			Hooknum: nftables.ChainHookPrerouting, Priority: &prio})
+		accept, prio := nftables.ChainPolicyAccept, *nftables.ChainPriorityNATDest-10
+		b.open(&nftables.Chain{Name: chainNames, Type: nftables.ChainTypeNAT,
+			Hooknum: nftables.ChainHookPrerouting, Priority: &prio, Policy: &accept})
 		b.names(g.Names, o.Inside)
 	}
 	if b.err != nil {
 		return liveGuard{}, b.err
 	}
+	next, err := digestOf(b.chains, func(ch *nftables.Chain) ([]*nftables.Rule, error) { return b.rules[ch.Name], nil })
+	if err != nil {
+		return liveGuard{}, err
+	}
+	announce(before, next)
 	if err := c.Flush(); err != nil {
 		return liveGuard{}, err
 	}
@@ -287,11 +292,23 @@ type builder struct {
 	err    error
 
 	accounts map[policy.Account]uint32
+
+	// What the kernel will get, to know its digest before.
+	chains []*nftables.Chain
+	rules  map[string][]*nftables.Rule
+}
+
+// open begins a chain. The rules that follow go into it.
+func (b *builder) open(c *nftables.Chain) {
+	c.Table = b.table
+	b.chain = b.conn.AddChain(c)
+	b.chains = append(b.chains, c)
 }
 
 func (b *builder) add(name string, e ...expr.Any) {
-	b.conn.AddRule(&nftables.Rule{Table: b.table, Chain: b.chain, Exprs: e,
+	r := b.conn.AddRule(&nftables.Rule{Table: b.table, Chain: b.chain, Exprs: e,
 		UserData: userdata.AppendString(nil, userdata.TypeComment, rulePrefix+name)})
+	b.rules[b.chain.Name] = append(b.rules[b.chain.Name], r)
 }
 
 // answers writes what DecideArrival says about the tunnel. "Related" alone would
@@ -338,7 +355,7 @@ func (b *builder) names(servers []netip.Addr, nets []insideNet) {
 			continue // the first of each family
 		}
 		seen[s.Is6()] = true
-		to := &expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1}
+		to := &expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1, RegAddrMax: 1}
 		if s.Is6() {
 			to.Family = unix.NFPROTO_IPV6
 		}
@@ -604,51 +621,13 @@ func readGuard() (liveGuard, error) {
 	if err != nil {
 		return live, err
 	}
-	h := sha256.New()
-	var names []string
-	byName := map[string]*nftables.Chain{}
-	for _, ch := range chains {
-		if ch.Table != nil && ch.Table.Name == tableName {
-			names = append(names, ch.Name)
-			byName[ch.Name] = ch
-		}
+	ours := slices.DeleteFunc(chains, func(ch *nftables.Chain) bool { return ch.Table == nil || ch.Table.Name != tableName })
+	live.Blocks = slices.ContainsFunc(ours, func(ch *nftables.Chain) bool {
+		return ch.Name == chainLeaving && ch.Policy != nil && *ch.Policy == nftables.ChainPolicyDrop
+	})
+	if live.Digest, err = digestOf(ours, func(ch *nftables.Chain) ([]*nftables.Rule, error) { return c.GetRules(t, ch) }); err != nil {
+		return live, err
 	}
-	sort.Strings(names)
-	for _, n := range names {
-		ch := byName[n]
-		hook, prio, pol := uint32(math.MaxUint32), int32(0), int64(-1)
-		if ch.Hooknum != nil {
-			hook = uint32(*ch.Hooknum)
-		}
-		if ch.Priority != nil {
-			prio = int32(*ch.Priority)
-		}
-		if ch.Policy != nil {
-			pol = int64(*ch.Policy)
-		}
-		if n == chainLeaving && pol == int64(nftables.ChainPolicyDrop) {
-			live.Blocks = true
-		}
-		fmt.Fprintf(h, "chain %s %s %d %d %d\n", n, ch.Type, hook, prio, pol)
-		rules, err := c.GetRules(t, ch)
-		if err != nil {
-			return live, err
-		}
-		for _, r := range rules {
-			for _, e := range r.Exprs {
-				if l, ok := e.(*expr.Lookup); ok {
-					l.SetID = 0
-				}
-				b, err := json.Marshal(e)
-				if err != nil {
-					return live, err
-				}
-				fmt.Fprintf(h, " %T %s", e, b)
-			}
-			fmt.Fprintf(h, " %x\n", r.UserData)
-		}
-	}
-	live.Digest = hex.EncodeToString(h.Sum(nil)[:16])
 
 	sets, err := c.GetSets(t)
 	if err != nil {
@@ -666,6 +645,50 @@ func readGuard() (liveGuard, error) {
 	}
 	sort.Strings(live.Leases)
 	return live, nil
+}
+
+// digestOf covers chains, policies and rules. The kernel gives them back the way
+// they were sent, so it is known before what a table will look like.
+func digestOf(chains []*nftables.Chain, rulesOf func(*nftables.Chain) ([]*nftables.Rule, error)) (string, error) {
+	chains = slices.Clone(chains)
+	slices.SortFunc(chains, func(a, b *nftables.Chain) int { return strings.Compare(a.Name, b.Name) })
+	h := sha256.New()
+	for _, ch := range chains {
+		hook, prio, pol := uint32(math.MaxUint32), int32(0), int64(-1)
+		if ch.Hooknum != nil {
+			hook = uint32(*ch.Hooknum)
+		}
+		if ch.Priority != nil {
+			prio = int32(*ch.Priority)
+		}
+		if ch.Policy != nil {
+			pol = int64(*ch.Policy)
+		}
+		fmt.Fprintf(h, "chain %s %s %d %d %d\n", ch.Name, ch.Type, hook, prio, pol)
+		rules, err := rulesOf(ch)
+		if err != nil {
+			return "", err
+		}
+		for _, r := range rules {
+			for _, e := range r.Exprs {
+				switch x := e.(type) {
+				case *expr.Lookup:
+					c := *x
+					c.SetID = 0 // a number that the kernel gives
+					e = &c
+				case *expr.Byteorder:
+					continue // the library sends it and cannot read it back
+				}
+				b, err := json.Marshal(e)
+				if err != nil {
+					return "", err
+				}
+				fmt.Fprintf(h, " %T %s", e, b)
+			}
+			fmt.Fprintf(h, " %x\n", r.UserData)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16]), nil
 }
 
 func findTable(c *nftables.Conn) (*nftables.Table, error) {

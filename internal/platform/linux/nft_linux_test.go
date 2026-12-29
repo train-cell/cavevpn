@@ -31,6 +31,9 @@ func needKernel(t *testing.T) {
 	}
 }
 
+// nobody wants to hear what comes.
+func nobody(liveGuard, string) {}
+
 func testPlan() platform.Plan {
 	k := func(b byte) []byte { x := make([]byte, 32); x[3] = b; return x }
 	return platform.Plan{
@@ -91,7 +94,7 @@ func TestGuardInKernel(t *testing.T) {
 	p := testPlan()
 	soon := time.Now().Add(1500 * time.Millisecond)
 	p.LAN = []platform.LANAllow{{Prefix: netip.MustParsePrefix("192.168.77.0/28"), Protocol: "udp", Port: 9999, ExpiresAt: &soon}}
-	first, err := applyGuard(policy.BuildGuard(p, time.Now()), guardOptions{Endpoints: []netip.AddrPort{p.Tunnel.Endpoint}}, time.Now())
+	first, err := applyGuard(policy.BuildGuard(p, time.Now()), guardOptions{Endpoints: []netip.AddrPort{p.Tunnel.Endpoint}}, time.Now(), nobody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +134,14 @@ func TestGuardInKernel(t *testing.T) {
 		t.Error("the LAN exception outlived its end")
 	}
 
-	again, err := applyGuard(policy.BuildGuard(testPlan(), time.Now()), guardOptions{}, time.Now())
+	again, err := applyGuard(policy.BuildGuard(testPlan(), time.Now()), guardOptions{}, time.Now(), nobody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Epoch != first.Epoch || again.GuardDrops < live.GuardDrops {
 		t.Errorf("counters restarted: %+v after %+v", again, live)
 	}
-	same, err := applyGuard(policy.BuildGuard(testPlan(), time.Now()), guardOptions{}, time.Now())
+	same, err := applyGuard(policy.BuildGuard(testPlan(), time.Now()), guardOptions{}, time.Now(), nobody)
 	if err != nil || same.Digest != again.Digest {
 		t.Errorf("the same plan gave another table: %v %s %s", err, same.Digest, again.Digest)
 	}
@@ -147,7 +150,7 @@ func TestGuardInKernel(t *testing.T) {
 func TestGuardNoticesForeignRule(t *testing.T) {
 	needKernel(t)
 	t.Cleanup(func() { _ = removeGuard() })
-	was, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now())
+	was, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now(), nobody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +180,7 @@ func TestGuardLeavesForeignTablesAlone(t *testing.T) {
 	}
 	t.Cleanup(func() { c.DelTable(other); _ = c.Flush() })
 
-	if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now()); !errors.Is(err, errForeignTable) {
+	if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now(), nobody); !errors.Is(err, errForeignTable) {
 		t.Errorf("took over a table that is not ours: %v", err)
 	}
 	if err := removeGuard(); !errors.Is(err, errForeignTable) {
@@ -187,7 +190,7 @@ func TestGuardLeavesForeignTablesAlone(t *testing.T) {
 	if err := c.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now()); err != nil {
+	if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now(), nobody); err != nil {
 		t.Fatal(err)
 	}
 	if err := removeGuard(); err != nil {
@@ -215,7 +218,7 @@ func TestClearGuardOfAnotherVersion(t *testing.T) {
 		}
 	}
 	for _, foreign := range []bool{false, true} {
-		if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now()); err != nil {
+		if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now(), nobody); err != nil {
 			t.Fatal(err)
 		}
 		add("not_known_yet", rulePrefix+"something new")

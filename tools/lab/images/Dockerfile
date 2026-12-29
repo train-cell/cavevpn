@@ -23,6 +23,7 @@ STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 
 FROM ubuntu-base AS ubuntu
+RUN apt-get update && apt-get install -y --no-install-recommends strace && rm -rf /var/lib/apt/lists/*
 RUN systemctl unmask systemd-networkd.service systemd-networkd.socket && systemctl enable systemd-networkd systemd-resolved
 
 FROM ubuntu-base AS ubuntu-nm

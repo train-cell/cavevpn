@@ -1098,6 +1098,88 @@ func TestHoldNeedsLoopback(t *testing.T) {
 	}
 }
 
+// The service can end at any moment of a change. The next one has to recognise
+// the guard, or it holds everything until a person decides, and nobody has
+// touched anything.
+func TestAGuardSurvivesTheDeathOfItsProcess(t *testing.T) {
+	ctx, guard := context.Background(), platform.Resource{ID: resGuard, Kind: kinds[resGuard]}
+	load := "pfctl -a " + anchor + " -f -"
+	for _, before := range []string{"nothing", "a guard", "the note of an earlier day"} {
+		for _, dies := range []string{load, " states", "pfctl -a " + anchor + " -s rules"} {
+			name := before + ", then it ends at " + dies
+			dir, m := t.TempDir(), newMac()
+			guardIs := func(want string) {
+				t.Helper()
+				m.failOn = ""
+				if got := newAdapter(Options{StateDir: dir}, m).inspect(ctx, guard); got != want {
+					t.Errorf("%s: %s, want %s", name, got, want)
+				}
+			}
+			set := func(port uint16) error {
+				p := testPlan()
+				p.Tunnel.Endpoint = netip.AddrPortFrom(p.Tunnel.Endpoint.Addr(), port)
+				return newAdapter(Options{StateDir: dir}, m).Guard(ctx, p, nil)
+			}
+			if before != "nothing" {
+				if err := set(1001); err != nil {
+					t.Fatal(err)
+				}
+				guardIs(owned)
+			}
+			if before == "the note of an earlier day" {
+				m.anchor = "" // PF forgets everything when the computer starts again
+			}
+			was := m.anchor
+			m.failOn = dies
+			if set(1002) == nil {
+				t.Fatalf("%s: it did not end there, so this proves nothing", name)
+			}
+			if (m.anchor == was) != (dies == load) {
+				t.Fatalf("%s: the rules are %q", name, m.anchor)
+			}
+			want := owned
+			if m.anchor == "" {
+				want = gone
+			}
+			guardIs(want)
+			ours := m.anchor
+			m.anchor += "pass out quick all\n"
+			guardIs(changed)
+			m.anchor = ours
+			if err := set(1003); err != nil {
+				t.Fatal(err)
+			}
+			guardIs(owned)
+			m.anchor += "pass out quick all label \"" + labelPrefix + "other\"\n"
+			guardIs(changed)
+		}
+	}
+}
+
+// A half finished change is no guard to rely on. The same service sees that and
+// sets it again.
+func TestAHalfLoadedGuardIsSetAgain(t *testing.T) {
+	ctx, m, p := context.Background(), newMac(), testPlan()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	if err := a.Guard(ctx, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	m.failOn = " states" // older connections may still go on
+	if a.Guard(ctx, p, nil) == nil {
+		t.Fatal("it did not end there, so this proves nothing")
+	}
+	m.failOn = ""
+	if v, _ := a.Verify(ctx, p); v.Block.ReasonCode != reasonGuardChanged {
+		t.Errorf("the block says %s %s", v.Block.Status, v.Block.ReasonCode)
+	}
+	if !a.repairGuard(ctx, false) {
+		t.Error("nobody finishes it")
+	}
+	if v, _ := a.Verify(ctx, p); v.Block.Status != "pass" {
+		t.Errorf("the block says %s %s", v.Block.Status, v.Block.ReasonCode)
+	}
+}
+
 // A full disk keeps the note about the rules from being written. The rules are
 // loaded all the same, and a change by somebody else is still noticed.
 func TestGuardWithoutItsNote(t *testing.T) {
