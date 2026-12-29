@@ -1,0 +1,205 @@
+// Package windows creates and guards tunnels on Windows.
+//
+// WireGuard runs in the kernel through wireguard-nt. The guard is a set of
+// filters in the Windows Filtering Platform with a provider and a sublayer of
+// our own. Names go to our resolver through a name resolution policy and
+// through the settings of the tunnel link.
+//
+// This code compiles and its decisions are tested, but it has not been run
+// against a real system yet.
+package windows
+
+import (
+	"net/netip"
+	"time"
+
+	"github.com/train-cell/cavevpn/internal/policy"
+)
+
+// filter is one entry for the filtering platform, as plain data. Conditions on
+// different fields must all hold.
+type filter struct {
+	name   string
+	permit bool
+	layer  layer
+	weight uint64 // the highest weight decides
+
+	loopback   bool
+	onLink     uint64 // only this link
+	notOnLink  uint64 // every link but this one
+	who        identity
+	remote     netip.Prefix
+	local      netip.Addr
+	protocol   uint8
+	localPort  uint16
+	remotePort uint16
+	icmpType   int // -1 for any
+}
+
+type layer int
+
+const (
+	// Connections that start here. Windows asks again for open ones whenever
+	// the filters change.
+	connectV4 layer = iota
+	connectV6
+	// Connections from outside. Their answers are never checked on the way out,
+	// so the guard has to decide when they arrive.
+	acceptV4
+	acceptV6
+	// Packets of virtual machines and containers, which pass through.
+	forwardV4
+	forwardV6
+)
+
+func (l layer) v6() bool      { return l == connectV6 || l == acceptV6 || l == forwardV6 }
+func (l layer) forward() bool { return l >= forwardV4 }
+
+// identity is who sends. Windows knows the program and the account.
+type identity int
+
+const (
+	anyone   identity = iota
+	agent             // our program, as the system account
+	resolver          // our program or Unbound, as Local Service
+)
+
+const (
+	protoICMPv6 = 58
+	protoTCP    = 6
+	protoUDP    = 17
+
+	// The running rules are above the ones that stay for the next start, so a
+	// strict guard never gets in the way of the tunnel.
+	runWeight  = 1 << 32
+	bootWeight = 1 << 16
+)
+
+var icmpIn = []uint8{130, 134, 135, 136} // membership query, router, neighbours
+
+var protocols = map[string]uint8{"tcp": protoTCP, "udp": protoUDP, "icmpv6": protoICMPv6}
+
+// renderFilters turns the guard into filters. link is the tunnel, or 0 while
+// there is none.
+func renderFilters(g policy.Guard, link uint64, base uint64, now time.Time) []filter {
+	var out []filter
+	add := func(f filter) { out = append(out, f) }
+	connections := []layer{connectV4, connectV6, acceptV4, acceptV6}
+
+	// Loopback first: "every link except the tunnel" would include it.
+	for _, r := range g.Rules {
+		if r.Link == policy.LinkLoopback {
+			for _, l := range connections {
+				renderRule(add, r, l, link)
+			}
+		}
+	}
+	for _, a := range g.Protect {
+		for _, l := range connections {
+			if l.v6() == a.Is6() {
+				add(filter{name: policy.CounterGuard, layer: l, notOnLink: link, local: a, icmpType: -1})
+			}
+		}
+	}
+	for _, r := range g.Rules {
+		if r.Link == policy.LinkLoopback || !r.Until.IsZero() && !now.Before(r.Until) || r.Link == policy.LinkTunnel && link == 0 {
+			continue
+		}
+		for _, l := range connections {
+			renderRule(add, r, l, link)
+		}
+	}
+	if g.Block {
+		for _, t := range icmpIn {
+			add(filter{name: "neighbor-discovery", permit: true, layer: acceptV6, notOnLink: link, protocol: protoICMPv6, icmpType: int(t)})
+		}
+		for _, l := range connections {
+			add(filter{name: policy.CounterGuard, layer: l, icmpType: -1})
+		}
+		// The rules about senders do not exist for packets that only pass
+		// through. While something is held back, they are held back too.
+		if link != 0 && !held(g) {
+			add(filter{name: "tunnel", permit: true, layer: forwardV4, onLink: link, icmpType: -1})
+			add(filter{name: "tunnel", permit: true, layer: forwardV6, onLink: link, icmpType: -1})
+		}
+		add(filter{name: policy.CounterGuard, layer: forwardV4, icmpType: -1})
+		add(filter{name: policy.CounterGuard, layer: forwardV6, icmpType: -1})
+	}
+	for i := range out {
+		out[i].weight = base + uint64(len(out)-i)
+	}
+	return out
+}
+
+// held is true while the tunnel is not open to everyone.
+func held(g policy.Guard) bool {
+	for _, r := range g.Rules {
+		if r.Link == policy.LinkTunnel && r.Accept && len(r.From) == 0 && len(r.Remote) == 0 && r.Protocol == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func renderRule(add func(filter), r policy.Rule, l layer, link uint64) {
+	if r.Family == policy.FamilyV4 && l.v6() || r.Family == policy.FamilyV6 && !l.v6() {
+		return
+	}
+	base := filter{name: r.Name, permit: r.Accept, layer: l, localPort: r.LocalPort, remotePort: r.RemotePort,
+		protocol: protocols[r.Protocol], icmpType: -1}
+	if !r.Accept {
+		base.name = r.Counter
+	}
+	switch r.Link {
+	case policy.LinkLoopback:
+		base.loopback = true
+	case policy.LinkTunnel:
+		base.onLink = link
+	case policy.LinkOutside:
+		base.notOnLink = link
+	}
+	who := []identity{anyone}
+	if r.Transport {
+		// The driver opens its socket in the name of the process that set the
+		// tunnel up.
+		who = []identity{agent}
+	} else if len(r.From) > 0 {
+		who = nil
+		for _, a := range r.From {
+			switch a {
+			case policy.AccountAgent:
+				who = append(who, agent)
+			case policy.AccountDNS:
+				who = append(who, resolver)
+			}
+		}
+	}
+	remotes := r.Remote
+	if len(remotes) == 0 {
+		remotes = []netip.Prefix{{}}
+		if len(r.ICMPTypes) > 0 {
+			// The platform cannot compare the hop limit. These destinations never
+			// leave the local link, which gives the same result.
+			remotes = []netip.Prefix{netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff02::/16")}
+		}
+	}
+	types := []int{-1}
+	if len(r.ICMPTypes) > 0 {
+		types = nil
+		for _, t := range r.ICMPTypes {
+			types = append(types, int(t))
+		}
+	}
+	for _, w := range who {
+		for _, p := range remotes {
+			if p.IsValid() && p.Addr().Is6() != l.v6() {
+				continue
+			}
+			for _, t := range types {
+				f := base
+				f.who, f.remote, f.icmpType = w, p, t
+				add(f)
+			}
+		}
+	}
+}

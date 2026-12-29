@@ -1,0 +1,639 @@
+package linux
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/nftables"
+	"github.com/google/nftables/binaryutil"
+	"github.com/google/nftables/expr"
+	"github.com/google/nftables/userdata"
+	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
+
+	"github.com/train-cell/cavevpn/internal/policy"
+)
+
+const (
+	ownerPrefix  = "owner_"
+	chainLeaving = "leaving"
+	chainArrives = "arriving"
+	setPrefix    = "lease_"
+	// rulePrefix starts the comment of every rule we write, so that a rule
+	// somebody added to our table can be told apart.
+	rulePrefix = "cavevpn: "
+	// metaTimeNS is NFT_META_TIME_NS. The library has no name for it.
+	metaTimeNS = expr.MetaKey(30)
+)
+
+var errForeignTable = errors.New("a table with our name belongs to something else")
+
+// guardOptions are the parts of the guard that depend on this machine.
+type guardOptions struct {
+	// Endpoints lets replies from the exit pass strict reverse path filtering.
+	Endpoints []netip.AddrPort
+	// Forwarding is set when the computer routes for containers or virtual
+	// machines. Tracking replies costs a little, so it is only used then.
+	Forwarding bool
+	// Accounts maps the senders a rule can name to user numbers.
+	Accounts map[policy.Account]uint32
+	// Hold leaves out everything that lets an older flow continue.
+	Hold bool
+}
+
+// liveGuard is what the kernel has right now.
+type liveGuard struct {
+	Exists bool
+	Ours   bool
+	Epoch  string
+	// Digest covers chains, policies and rules, not counters or leases that
+	// may end on their own.
+	Digest     string
+	Leases     []string
+	Blocks     bool
+	GuardDrops uint64
+	DNSDrops   uint64
+}
+
+// applyGuard replaces our table in one kernel transaction. There is no moment
+// without rules: packets see the old table or the new one.
+func applyGuard(g policy.Guard, o guardOptions, now time.Time) (liveGuard, error) {
+	before, err := readGuard()
+	if err != nil {
+		return liveGuard{}, err
+	}
+	if before.Exists && !before.Ours {
+		return liveGuard{}, errForeignTable
+	}
+	epoch := before.Epoch
+	if epoch == "" {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return liveGuard{}, err
+		}
+		epoch = hex.EncodeToString(b[:])
+	}
+
+	c, err := nftables.New()
+	if err != nil {
+		return liveGuard{}, err
+	}
+	t := &nftables.Table{Name: tableName, Family: nftables.TableFamilyINet}
+	c.AddTable(t)
+	c.DelTable(t)
+	t = c.AddTable(&nftables.Table{Name: tableName, Family: nftables.TableFamilyINet})
+	c.AddObj(&nftables.CounterObj{Table: t, Name: ownerPrefix + epoch})
+	// Carry the counts over, so replacing the rules does not look like a reset.
+	c.AddObj(&nftables.CounterObj{Table: t, Name: policy.CounterGuard, Packets: before.GuardDrops})
+	c.AddObj(&nftables.CounterObj{Table: t, Name: policy.CounterDNS, Packets: before.DNSDrops})
+
+	// After every other hook, where the outgoing link is final. A rule earlier
+	// in the path could still be followed by a reroute.
+	verdict := nftables.ChainPolicyAccept
+	if g.Block {
+		verdict = nftables.ChainPolicyDrop
+	}
+	prio := nftables.ChainPriority(1000)
+	out := c.AddChain(&nftables.Chain{Name: chainLeaving, Table: t, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookPostrouting, Priority: &prio, Policy: &verdict})
+	b := &builder{conn: c, table: t, chain: out, now: now, accounts: o.Accounts}
+	for _, a := range g.Protect {
+		e := ifname(expr.MetaKeyOIFNAME, tunnelLink, false)
+		e = append(e, ifname(expr.MetaKeyOIFNAME, "lo", false)...)
+		e = append(e, family(a)...)
+		e = append(e, address(a, true, a.BitLen())...)
+		b.add("tunnel-address", append(e, drop(policy.CounterGuard)...)...)
+	}
+	for _, r := range g.Rules {
+		b.rule(r)
+	}
+	if g.Block {
+		if o.Forwarding && !o.Hold && len(g.Protect) > 0 {
+			b.add("container-replies", append(ifname(expr.MetaKeyIIFNAME, tunnelLink, true),
+				&expr.Ct{Key: expr.CtKeySTATE, Register: 1},
+				&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
+					Mask: binaryutil.NativeEndian.PutUint32(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED),
+					Xor:  binaryutil.NativeEndian.PutUint32(0)},
+				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0, 0, 0, 0}},
+				&expr.Verdict{Kind: expr.VerdictAccept})...)
+		}
+		b.add("default", drop(policy.CounterGuard)...)
+	}
+
+	if len(g.Protect) > 0 {
+		accept := nftables.ChainPolicyAccept
+		in := c.AddChain(&nftables.Chain{Name: chainArrives, Table: t, Type: nftables.ChainTypeFilter,
+			Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityRaw, Policy: &accept})
+		b.chain = in
+		for _, ep := range o.Endpoints {
+			e := family(ep.Addr())
+			e = append(e, l4proto("udp")...)
+			e = append(e, address(ep.Addr(), true, ep.Addr().BitLen())...)
+			e = append(e, port(0, ep.Port())...)
+			e = append(e, &expr.Immediate{Register: 1, Data: binaryutil.NativeEndian.PutUint32(transportMark)},
+				&expr.Meta{Key: expr.MetaKeyMARK, SourceRegister: true, Register: 1})
+			b.add("exit-replies", e...)
+		}
+		for _, a := range g.Protect {
+			e := ifname(expr.MetaKeyIIFNAME, tunnelLink, false)
+			e = append(e, ifname(expr.MetaKeyIIFNAME, "lo", false)...)
+			e = append(e, family(a)...)
+			e = append(e, address(a, false, a.BitLen())...)
+			b.add("tunnel-address", append(e, drop(policy.CounterGuard)...)...)
+		}
+	}
+	if b.err != nil {
+		return liveGuard{}, b.err
+	}
+	if err := c.Flush(); err != nil {
+		return liveGuard{}, err
+	}
+	return readGuard()
+}
+
+func removeGuard() error {
+	live, err := readGuard()
+	if err != nil || !live.Exists {
+		return err
+	}
+	if !live.Ours {
+		return errForeignTable
+	}
+	c, err := nftables.New()
+	if err != nil {
+		return err
+	}
+	c.DelTable(&nftables.Table{Name: tableName, Family: nftables.TableFamilyINet})
+	return c.Flush()
+}
+
+// clearGuard removes the guard even when another program put something into our
+// table. Then only our own rules go, so the network opens again, and the rest
+// stays and is reported as foreign.
+func clearGuard() error {
+	live, err := readGuard()
+	if err != nil || !live.Exists {
+		return err
+	}
+	if !live.Ours {
+		return errForeignTable
+	}
+	c, err := nftables.New()
+	if err != nil {
+		return err
+	}
+	t, err := findTable(c)
+	if err != nil || t == nil {
+		return err
+	}
+	chains, err := c.ListChainsOfTableFamily(nftables.TableFamilyINet)
+	if err != nil {
+		return err
+	}
+	foreign := false
+	var after []func()
+	for _, ch := range chains {
+		if ch.Table == nil || ch.Table.Name != tableName {
+			continue
+		}
+		rules, err := c.GetRules(t, ch)
+		if err != nil {
+			return err
+		}
+		kept := ch.Name != chainLeaving && ch.Name != chainArrives
+		for _, r := range rules {
+			if name, ok := userdata.GetString(r.UserData, userdata.TypeComment); ok && strings.HasPrefix(name, rulePrefix) {
+				if err := c.DelRule(r); err != nil {
+					return err
+				}
+			} else {
+				kept = true
+			}
+		}
+		if !kept {
+			after = append(after, func() { c.DelChain(ch) })
+			continue
+		}
+		foreign = true
+		if ch.Name == chainLeaving {
+			open := nftables.ChainPolicyAccept
+			ch.Policy = &open
+			after = append(after, func() { c.AddChain(ch) })
+		}
+	}
+	if !foreign {
+		return removeGuard()
+	}
+	for _, f := range after {
+		f()
+	}
+	sets, err := c.GetSets(t)
+	if err != nil {
+		return err
+	}
+	for _, s := range sets {
+		if strings.HasPrefix(s.Name, setPrefix) {
+			c.DelSet(s)
+		}
+	}
+	c.DeleteObject(&nftables.CounterObj{Table: t, Name: ownerPrefix + live.Epoch})
+	if err := c.Flush(); err != nil {
+		return err
+	}
+	// The foreign rule may use one of our counters. Then the counter stays.
+	for _, name := range []string{policy.CounterGuard, policy.CounterDNS} {
+		c.DeleteObject(&nftables.CounterObj{Table: t, Name: name})
+		_ = c.Flush()
+	}
+	return errForeignTable
+}
+
+type builder struct {
+	conn   *nftables.Conn
+	table  *nftables.Table
+	chain  *nftables.Chain
+	now    time.Time
+	leases int
+	err    error
+
+	accounts map[policy.Account]uint32
+}
+
+func (b *builder) add(name string, e ...expr.Any) {
+	b.conn.AddRule(&nftables.Rule{Table: b.table, Chain: b.chain, Exprs: e,
+		UserData: userdata.AppendString(nil, userdata.TypeComment, rulePrefix+name)})
+}
+
+// rule expands one policy rule into kernel rules, one per sender, address and
+// ICMP type.
+func (b *builder) rule(r policy.Rule) {
+	if len(r.From) == 0 {
+		b.sentBy(r, nil)
+		return
+	}
+	for _, who := range r.From {
+		uid, ok := b.accounts[who]
+		if !ok {
+			if !r.Accept {
+				b.err = errors.New("a rule that blocks names an unknown account")
+			}
+			continue // nobody has this account, so there is nobody to allow
+		}
+		// Packets without a local sender, such as forwarded ones, never match.
+		b.sentBy(r, []expr.Any{&expr.Meta{Key: expr.MetaKeySKUID, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(uid)}})
+	}
+}
+
+func (b *builder) sentBy(r policy.Rule, sender []expr.Any) {
+	remotes := r.Remote
+	if len(remotes) == 0 {
+		remotes = []netip.Prefix{{}}
+	}
+	types := r.ICMPTypes
+	if len(types) == 0 {
+		types = []uint8{0}
+	}
+	for _, remote := range remotes {
+		for _, icmp := range types {
+			var e []expr.Any
+			switch r.Link {
+			case policy.LinkLoopback:
+				e = append(e, ifname(expr.MetaKeyOIFNAME, "lo", true)...)
+			case policy.LinkTunnel:
+				e = append(e, ifname(expr.MetaKeyOIFNAME, tunnelLink, true)...)
+			}
+			e = append(e, sender...)
+			if r.Transport {
+				e = append(e, &expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+					&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(transportMark)})
+			}
+			switch {
+			case remote.IsValid():
+				e = append(e, family(remote.Addr())...)
+			case r.Family != policy.FamilyAny:
+				e = append(e, nfproto(r.Family == policy.FamilyV6)...)
+			}
+			if r.Protocol != "" {
+				e = append(e, l4proto(r.Protocol)...)
+			}
+			if len(r.ICMPTypes) > 0 {
+				e = append(e, &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
+					&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{icmp}})
+			}
+			if r.HopLimit != 0 {
+				e = append(e, &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 7, Len: 1},
+					&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{r.HopLimit}})
+			}
+			if r.LocalPort != 0 {
+				e = append(e, port(0, r.LocalPort)...)
+			}
+			if r.RemotePort != 0 {
+				e = append(e, port(2, r.RemotePort)...)
+			}
+			if remote.IsValid() {
+				if r.Until.IsZero() {
+					e = append(e, address(remote.Addr(), false, remote.Bits())...)
+				} else {
+					e = append(e, b.lease(remote, r.Until)...)
+				}
+			}
+			if r.Accept {
+				e = append(e, &expr.Verdict{Kind: expr.VerdictAccept})
+			} else {
+				e = append(e, drop(r.Counter)...)
+			}
+			b.add(r.Name, e...)
+		}
+	}
+}
+
+// lease matches an address until a moment in time. The kernel ends it by two
+// clocks: a countdown that nobody can turn back, and the wall clock, which also
+// counts the time the computer slept.
+func (b *builder) lease(p netip.Prefix, until time.Time) []expr.Any {
+	left := until.Sub(b.now)
+	if left <= 0 {
+		left = time.Millisecond
+	}
+	kind := nftables.TypeIPAddr
+	if p.Addr().Is6() {
+		kind = nftables.TypeIP6Addr
+	}
+	set := &nftables.Set{Table: b.table, Name: fmt.Sprintf("%s%d", setPrefix, b.leases), ID: uint32(b.leases + 1),
+		KeyType: kind, HasTimeout: true}
+	b.leases++
+	if err := b.conn.AddSet(set, []nftables.SetElement{{Key: p.Masked().Addr().AsSlice(), Timeout: left}}); err != nil && b.err == nil {
+		b.err = err
+	}
+	deadline := make([]byte, 8)
+	binary.BigEndian.PutUint64(deadline, uint64(until.UnixNano()))
+	e := []expr.Any{
+		&expr.Meta{Key: metaTimeNS, Register: 1},
+		&expr.Byteorder{SourceRegister: 1, DestRegister: 1, Op: expr.ByteorderHton, Len: 8, Size: 8},
+		&expr.Cmp{Op: expr.CmpOpLt, Register: 1, Data: deadline},
+	}
+	load := address(p.Addr(), false, p.Bits())
+	return append(append(e, load[:len(load)-1]...), &expr.Lookup{SourceRegister: 1, SetName: set.Name, SetID: set.ID})
+}
+
+func ifname(key expr.MetaKey, name string, equal bool) []expr.Any {
+	data := make([]byte, unix.IFNAMSIZ)
+	copy(data, name)
+	op := expr.CmpOpEq
+	if !equal {
+		op = expr.CmpOpNeq
+	}
+	return []expr.Any{&expr.Meta{Key: key, Register: 1}, &expr.Cmp{Op: op, Register: 1, Data: data}}
+}
+
+func nfproto(v6 bool) []expr.Any {
+	p := byte(unix.NFPROTO_IPV4)
+	if v6 {
+		p = unix.NFPROTO_IPV6
+	}
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{p}}}
+}
+
+func family(a netip.Addr) []expr.Any { return nfproto(a.Is6()) }
+
+func l4proto(name string) []expr.Any {
+	n := map[string]byte{"tcp": unix.IPPROTO_TCP, "udp": unix.IPPROTO_UDP, "icmpv6": unix.IPPROTO_ICMPV6}[name]
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{n}}}
+}
+
+func port(offset uint32, p uint16) []expr.Any {
+	return []expr.Any{
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: offset, Len: 2},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.BigEndian.PutUint16(p)},
+	}
+}
+
+func address(a netip.Addr, source bool, bits int) []expr.Any {
+	size, off := uint32(4), uint32(16)
+	if a.Is6() {
+		size, off = 16, 24
+	}
+	if source {
+		off -= size
+	}
+	raw := a.AsSlice()
+	e := []expr.Any{&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: off, Len: size}}
+	if bits < int(size)*8 {
+		mask := make([]byte, size)
+		for i := range mask {
+			if n := bits - i*8; n >= 8 {
+				mask[i] = 0xff
+			} else if n > 0 {
+				mask[i] = byte(0xff << (8 - n))
+			}
+			raw[i] &= mask[i]
+		}
+		e = append(e, &expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: size, Mask: mask, Xor: make([]byte, size)})
+	}
+	return append(e, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: raw})
+}
+
+func drop(counter string) []expr.Any {
+	return []expr.Any{
+		&expr.Objref{Type: int(nftables.ObjTypeCounter), Name: counter},
+		&expr.Verdict{Kind: expr.VerdictDrop},
+	}
+}
+
+func readGuard() (liveGuard, error) {
+	var live liveGuard
+	c, err := nftables.New()
+	if err != nil {
+		return live, err
+	}
+	t, err := findTable(c)
+	if err != nil || t == nil {
+		return live, err
+	}
+	live.Exists = true
+	objs, err := c.GetNamedObjects(t)
+	if err != nil {
+		return live, err
+	}
+	for _, o := range objs {
+		co, ok := counterOf(o)
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(co.Name, ownerPrefix):
+			live.Ours, live.Epoch = true, strings.TrimPrefix(co.Name, ownerPrefix)
+		case co.Name == policy.CounterGuard:
+			live.GuardDrops = co.Packets
+		case co.Name == policy.CounterDNS:
+			live.DNSDrops = co.Packets
+		}
+	}
+	if !live.Ours {
+		return live, nil
+	}
+
+	chains, err := c.ListChainsOfTableFamily(nftables.TableFamilyINet)
+	if err != nil {
+		return live, err
+	}
+	h := sha256.New()
+	var names []string
+	byName := map[string]*nftables.Chain{}
+	for _, ch := range chains {
+		if ch.Table != nil && ch.Table.Name == tableName {
+			names = append(names, ch.Name)
+			byName[ch.Name] = ch
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		ch := byName[n]
+		hook, prio, pol := uint32(math.MaxUint32), int32(0), int64(-1)
+		if ch.Hooknum != nil {
+			hook = uint32(*ch.Hooknum)
+		}
+		if ch.Priority != nil {
+			prio = int32(*ch.Priority)
+		}
+		if ch.Policy != nil {
+			pol = int64(*ch.Policy)
+		}
+		if n == chainLeaving && pol == int64(nftables.ChainPolicyDrop) {
+			live.Blocks = true
+		}
+		fmt.Fprintf(h, "chain %s %s %d %d %d\n", n, ch.Type, hook, prio, pol)
+		rules, err := c.GetRules(t, ch)
+		if err != nil {
+			return live, err
+		}
+		for _, r := range rules {
+			for _, e := range r.Exprs {
+				if l, ok := e.(*expr.Lookup); ok {
+					l.SetID = 0
+				}
+				b, err := json.Marshal(e)
+				if err != nil {
+					return live, err
+				}
+				fmt.Fprintf(h, " %T %s", e, b)
+			}
+			fmt.Fprintf(h, " %x\n", r.UserData)
+		}
+	}
+	live.Digest = hex.EncodeToString(h.Sum(nil)[:16])
+
+	sets, err := c.GetSets(t)
+	if err != nil {
+		return live, err
+	}
+	for _, s := range sets {
+		els, err := c.GetSetElements(s)
+		if err != nil {
+			return live, err
+		}
+		for _, el := range els {
+			sum := sha256.Sum256(append([]byte(s.Name+"/"), el.Key...))
+			live.Leases = append(live.Leases, hex.EncodeToString(sum[:8]))
+		}
+	}
+	sort.Strings(live.Leases)
+	return live, nil
+}
+
+func findTable(c *nftables.Conn) (*nftables.Table, error) {
+	ts, err := c.ListTablesOfFamily(nftables.TableFamilyINet)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		if t.Name == tableName {
+			return t, nil
+		}
+	}
+	return nil, nil
+}
+
+// readDrops is the cheap read used for metrics.
+func readDrops() (guard, dns uint64, epoch string, err error) {
+	c, err := nftables.New()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	objs, err := c.GetNamedObjects(&nftables.Table{Name: tableName, Family: nftables.TableFamilyINet})
+	if err != nil {
+		return 0, 0, "", err
+	}
+	for _, o := range objs {
+		if co, ok := counterOf(o); ok {
+			switch {
+			case strings.HasPrefix(co.Name, ownerPrefix):
+				epoch = strings.TrimPrefix(co.Name, ownerPrefix)
+			case co.Name == policy.CounterGuard:
+				guard = co.Packets
+			case co.Name == policy.CounterDNS:
+				dns = co.Packets
+			}
+		}
+	}
+	return guard, dns, epoch, nil
+}
+
+func counterOf(o nftables.Obj) (nftables.CounterObj, bool) {
+	switch v := o.(type) {
+	case *nftables.CounterObj:
+		return *v, true
+	case *nftables.NamedObj:
+		if co, ok := v.Obj.(*expr.Counter); ok {
+			return nftables.CounterObj{Name: v.Name, Bytes: co.Bytes, Packets: co.Packets}, true
+		}
+	}
+	return nftables.CounterObj{}, false
+}
+
+// dropWaiting discards packets that passed before the guard was loaded and still
+// wait for the hardware address of a router. The kernel keeps them in a queue
+// behind the last firewall hook and would send them in the open as soon as the
+// router answers, which can be seconds later. That is most likely right after
+// joining a network, the very moment a tunnel starts.
+//
+// Only entries without an answer are touched. The kernel asks again when the
+// next packet needs the address.
+func dropWaiting() error {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		if isOurs(l) || l.Attrs().Flags&unix.IFF_LOOPBACK != 0 {
+			continue
+		}
+		ns, err := netlink.NeighList(l.Attrs().Index, netlink.FAMILY_ALL)
+		if errors.Is(err, unix.ENODEV) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, n := range ns {
+			if n.State&unix.NUD_INCOMPLETE == 0 {
+				continue
+			}
+			if err := netlink.NeighDel(&n); err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENODEV) {
+				return err
+			}
+		}
+	}
+	return nil
+}
