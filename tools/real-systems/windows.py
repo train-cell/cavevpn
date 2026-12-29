@@ -632,6 +632,43 @@ def recover(m):
             f"{n} lines are the same as before; the next start: {m.settled()}")
 
 
+@phase("The service ends after Windows has its filters and before it has noted them. Does the next start know them as its own?", 180, ("install", "baseline"))
+def killed_in_between(m):
+    """The code of the service does it in its folder: with its first guard, and with one that takes the place of another."""
+    before, rows = m.picture(), []
+    for n, what in ((1, "the first guard"), (2, "a guard in place of another")):
+        m.shell(f"Stop-Service {SERVICE}")
+        r = m.real("TestRealDies", env={"CAVEVPN_REAL_DIES": str(n)})
+        check(r.returncode == 9, f"it did not die: {r.returncode} {(r.stdout + r.stderr)[-600:]}")
+        with m.counting() as packets:
+            began = time.time()
+            m.traffic(1.5)
+            check(not m.open_now(), f"{what}: the network is open after the process has died")
+            d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
+            m.report.keep(f"doctor-killed-in-between-{n}.txt", d.stdout)
+            check("put this on the computer" in d.stdout and "Another program changed" not in d.stdout, f"{what} is somebody else's: {d.stdout}")
+            m.shell(f"Start-Service {SERVICE}")
+            until("its channel", m.answers, 30, 0.3)
+            until("the end of its look", lambda: not m.state().startswith("RECOVERING"), 20, 0.2)
+            said = m.state()
+            check("CONFLICT" not in said, f"{what}: the next start says {said}")
+            m.traffic(1)
+            check(not m.open_now(), f"{what}: the next start opened the network, and says {said}")
+            end = time.time()
+            r = m.sh(CAVEVPN, "recover", "--yes", "--lang", "en", ok=False, timeout=70)
+            check(r.returncode == 0, f"recover ends with {r.returncode}: {r.stdout}{r.stderr}")
+            until("the network", m.open_now, 15, 1)
+            again = time.time()
+            m.traffic(1)
+        s, after = m.tally(packets, began, end), m.tally(packets, again)
+        check(s["leaks"] == 0, f"{what}: packets left: {m.lines(packets, began, end, began)} {s}")
+        check({"tcp4", "udp4", "dns"} <= {*after["kinds"]}, f"the counter was blind, so its 0 proves nothing: {after}")
+        until("OFF", lambda: m.state().startswith("OFF"), 20, 0.3)
+        rows.append(f"{what}: doctor calls it ours, the next start stays closed with {said}, recover opens it")
+    n = m.same_as(before)
+    return f"{'; '.join(rows)}; 0 packets left while it was closed; {n} lines are the same as before"
+
+
 PEER, SINK = "cavevpn-peer", 21400
 CALLED = f"{WEB4}:21500"  # where the container keeps calling. Nobody is there.
 OLDER = {"rounds": 3, "before it is ended": 0.8, "closed": 3.0, "enough": 50}

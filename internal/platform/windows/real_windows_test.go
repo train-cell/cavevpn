@@ -782,6 +782,40 @@ func TestRealLeave(t *testing.T) {
 	time.Sleep(2 * time.Minute)
 }
 
+// dying is this computer, and ends this process by force as soon as Windows has
+// the filters, before anybody could note that.
+type dying struct {
+	host
+	sets int // how many times it still sets them
+}
+
+func (h *dying) setFilters(run, boot []filter, announce func([]string)) error {
+	err := h.host.setFilters(run, boot, announce)
+	if h.sets--; h.sets == 0 && err == nil {
+		return windows.TerminateProcess(windows.CurrentProcess(), 9)
+	}
+	return err
+}
+
+// TestRealDies closes the network in the folder of the service and dies with its
+// first guard, or with one that takes the place of another. windows.py asks the
+// real programs afterwards whose guard that is.
+func TestRealDies(t *testing.T) {
+	onlyOnAHostedMachine(t)
+	n, err := strconv.Atoi(os.Getenv("CAVEVPN_REAL_DIES"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	a := New(Options{})
+	a.sys = &dying{a.sys, n}
+	for range n {
+		if err := a.Guard(context.Background(), platform.Plan{Strict: true}, nil); err != nil {
+			t.Fatal(errors.Unwrap(err))
+		}
+	}
+	t.Fatal("it is still alive")
+}
+
 // timed is this computer, and says exactly when the filters were complete.
 type timed struct {
 	host

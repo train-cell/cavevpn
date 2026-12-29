@@ -542,6 +542,45 @@ class Mac:
         os.kill(self.pid(), how)
 
     @staticmethod
+    def noted():
+        """What the service has noted about its guard, and when."""
+        file = Path(f"{HOME}/guard/guard")
+        with contextlib.suppress(OSError):
+            return file.read_text().strip(), file.stat().st_mtime_ns
+        return "", 0
+
+    def caught(self, old, rules, last, pass_over=0, seconds=20):
+        """Ends the service after PF has got new rules from it and before it has noted them. That takes a few hundredths of a second,
+        so it is frozen as soon as it says that it begins. The pfctl it has started comes to its end meanwhile, and then PF tells how far it got."""
+        end, pid = time.time() + seconds, 0
+        while time.time() < end:
+            if not pid:
+                pid = self.pid()
+                pid = 0 if pid == old else pid
+                continue
+            text, when = self.noted()
+            if text != "loading" or when == last:
+                time.sleep(0.0005)
+                continue
+            try:
+                os.kill(pid, signal.SIGSTOP)
+                time.sleep(0.05)
+                new = self.rules()
+                if self.noted()[0] == "loading" and new and new != rules:
+                    if not pass_over:
+                        self.background("launchctl", "bootout", f"system/{LABEL}")  # so that nobody starts it again yet
+                        time.sleep(0.3)
+                        os.kill(pid, signal.SIGKILL)
+                        until("the end of the service", lambda: self.sh("launchctl", "print", f"system/{LABEL}", ok=False).returncode, 30)
+                        return new
+                    pass_over, rules, last = pass_over - 1, new, self.noted()[1]
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGCONT)
+            time.sleep(0.001)
+        raise NotProvoked(f"the service was never caught between new rules in PF and its note, which says {self.noted()[0]!r}")
+
+    @staticmethod
     def logged():
         """What the service has written before it ended, each time. Only an administrator can read it."""
         with contextlib.suppress(OSError):
@@ -1105,6 +1144,35 @@ def service_killed(m):
     m.disconnect()
     n = m.same_as(before)
     return f"{rules} rules stayed; the next service was there after {restart:.1f} s and connected again after {took:.1f} s, 0 packets beside the tunnel; {n} lines are the same afterwards"
+
+
+@phase("The service is killed after PF has its new rules and before it has noted them. Does the next start know them as its own?", 170, ("import_exit",))
+def killed_in_between(m):
+    """After a kill the next start closes everything first and opens the guard for its tunnel later. It is killed again in each of the two."""
+    before, rows = m.picture(), []
+    for n, what in enumerate(("closing", "opening for the tunnel")):
+        m.connect()
+        began, old, rules, last = time.time(), m.pid(), m.rules(), m.noted()[1]
+        m.kill_service()
+        new = m.caught(old, rules, last, n)
+        dead = time.time()
+        m.traffic(1)
+        m.no_leak(dead, transport=False)
+        d = m.sh(CAVEVPN, "doctor", "--lang", "en", ok=False)
+        m.report.keep(f"doctor-killed-in-between-{n}.txt", d.stdout)
+        check("put this on the computer" in d.stdout and "Another program changed" not in d.stdout, f"killed while {what}, its own guard is somebody else's: {d.stdout}")
+        until("the next start", lambda: m.sh("launchctl", "bootstrap", "system", PLIST, ok=False).returncode == 0, 20, 0.5)
+        up = time.time()
+        until("its channel", m.answers, 30)
+        said = m.watch(up, 60, lambda now: now.startswith("EXIT_ACTIVE") or "CONFLICT" in now)
+        check(not any("CONFLICT" in s for s, _ in said) and said[-1][0].startswith("EXIT_ACTIVE"), f"killed while {what}, the next start says {said}")
+        m.works()
+        m.traffic(1)
+        m.no_leak(began)
+        m.disconnect()
+        rows.append(f"{what}: {len(rules)} rules before, {len(new)} new ones and no note of them; doctor calls them ours, connected again {said[-1][1]:.1f} s after the next start")
+    n = m.same_as(before)
+    return f"{'; '.join(rows)}; 0 packets beside the tunnel; {n} lines are the same afterwards"
 
 
 @phase("The service ends as in a crash. Does its log say so, and nothing else?", 90, ("import_exit",))
