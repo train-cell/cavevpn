@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -130,6 +131,26 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 		}
 		return r, nil
 	}
+}
+
+// serverLimit is how long one of several servers may take. One that says nothing
+// must not use up all the time.
+const serverLimit = 3 * time.Second
+
+// Addresses finds the addresses of a host at the first of the servers that knows
+// any. Like Exchange it never asks the system. While applications have to wait,
+// the program of the system that looks up names waits with them, so whoever may
+// go on in the meantime has to ask for himself.
+func Addresses(ctx context.Context, servers []netip.AddrPort, host string, typ dnsmessage.Type) []netip.Addr {
+	for _, s := range servers {
+		one, cancel := context.WithTimeout(ctx, serverLimit)
+		r, err := Exchange(one, "udp", s, strings.TrimSuffix(host, "."), typ)
+		cancel()
+		if err == nil && len(r.Addrs) > 0 {
+			return r.Addrs
+		}
+	}
+	return nil
 }
 
 // Answers reports whether a server says anything at all within the time of ctx.

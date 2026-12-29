@@ -27,10 +27,7 @@ import (
 // address.
 var ErrUnreachable = errors.New("the address service did not answer")
 
-const (
-	maxAnswer = 1024
-	nameLimit = 3 * time.Second // for one name server
-)
+const maxAnswer = 1024
 
 // Client asks for the address. The zero value trusts the certificates of the
 // system.
@@ -106,23 +103,16 @@ func (c Client) dial(ctx context.Context, network, addr string, names []netip.Ad
 	if network == "tcp4" {
 		kind = dnsmessage.TypeA
 	}
+	servers := make([]netip.AddrPort, len(names))
+	for i, n := range names {
+		servers[i] = netip.AddrPortFrom(n, cmp.Or(c.port, 53))
+	}
 	err = ErrUnreachable
-	for _, server := range names {
-		// One server that says nothing must not use up all the time.
-		sctx, cancel := context.WithTimeout(ctx, nameLimit)
-		r, rerr := dns.Exchange(sctx, "udp", netip.AddrPortFrom(server, cmp.Or(c.port, 53)), strings.TrimSuffix(host, "."), kind)
-		cancel()
-		if rerr != nil || len(r.Addrs) == 0 {
-			continue
+	for _, a := range dns.Addresses(ctx, servers, host, kind) {
+		var conn net.Conn
+		if conn, err = d.DialContext(ctx, network, net.JoinHostPort(a.String(), port)); err == nil {
+			return conn, nil
 		}
-		for _, a := range r.Addrs {
-			conn, derr := d.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
-			if derr == nil {
-				return conn, nil
-			}
-			err = derr
-		}
-		return nil, err
 	}
 	return nil, err
 }

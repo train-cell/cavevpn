@@ -153,7 +153,7 @@ func (e *Engine) addressOf(ctx context.Context, endpoint string) (netip.AddrPort
 	}
 	c, cancel := context.WithTimeout(ctx, lookupLimit)
 	defer cancel()
-	found, err := e.o.Lookup(c, host)
+	found, err := e.o.Lookup(c, host, nil)
 	if err != nil || len(found) == 0 {
 		return netip.AddrPort{}, errors.New("no address")
 	}

@@ -259,3 +259,49 @@ func TestManagedProfileOfTheAdministrator(t *testing.T) {
 		t.Errorf("after taking it away: %v, %v", p, err)
 	}
 }
+
+// While applications wait, an exit given by name is looked up at the servers of
+// the held tunnel, for both kinds of address. The system is not asked instead.
+func TestLookupAtTheServersOfTheTunnel(t *testing.T) {
+	c, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	v4, v6 := netip.MustParseAddr("203.0.113.2"), netip.MustParseAddr("2001:db8::2")
+	go func() {
+		b := make([]byte, 1500)
+		for {
+			n, from, err := c.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			var m dnsmessage.Message
+			if m.Unpack(b[:n]) != nil {
+				continue
+			}
+			m.Response, m.Additionals = true, nil
+			q := m.Questions[0]
+			h := dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}
+			switch {
+			case q.Name.String() != "exit.example.":
+				m.RCode = dnsmessage.RCodeNameError
+			case q.Type == dnsmessage.TypeA:
+				m.Answers = []dnsmessage.Resource{{Header: h, Body: &dnsmessage.AResource{A: v4.As4()}}}
+			default:
+				m.Answers = []dnsmessage.Resource{{Header: h, Body: &dnsmessage.AAAAResource{AAAA: v6.As16()}}}
+			}
+			r, _ := m.Pack()
+			_, _ = c.WriteTo(r, from)
+		}
+	}()
+	at := []netip.AddrPort{c.LocalAddr().(*net.UDPAddr).AddrPort()}
+	found, err := lookupAt(t.Context(), "exit.example", at)
+	if err != nil || !slices.Equal(found, []netip.Addr{v4, v6}) {
+		t.Errorf("%v %v", found, err)
+	}
+	// The system knows this name. The server of the tunnel does not.
+	if found, err := lookupAt(t.Context(), "localhost", at); err == nil {
+		t.Errorf("the system was asked: %v", found)
+	}
+}
