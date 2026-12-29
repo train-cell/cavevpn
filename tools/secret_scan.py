@@ -2,6 +2,7 @@
 """Looks for what must not be public: keys, tokens, passwords, home folders, addresses of people.
 
   python3 tools/secret_scan.py                    every file that a commit could take along
+  python3 tools/secret_scan.py --history HEAD     and every version of every file, and every message
   python3 tools/secret_scan.py --packages dist    and every file inside the packages
 
 No file is left out. What is made up on purpose stands in ALLOWED, value by value, so a new
@@ -27,18 +28,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 ALLOWED = {
-    # The example keys in the manual of WireGuard, wg(8) and 32 times the letter A.
+    # The example keys in the manual of WireGuard, wg(8), 32 zeros, 32 times the letter A and one typed by hand.
     "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=", "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=",
-    "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+    "2v7x3dY3d2b9z6s4f8g1h2j3k4l5m6n7o8p9q0r1s2U=",
     # Passwords and people that tests have made up.
-    "correct-horse-battery-9841", "/home/ann", r"C:\Users\me", r"C:\Users\maria",
+    "correct-horse-battery-9841", "correct-horse-battery-99", "/home/ada", "/home/ann", "/home/bob", r"C:\Users\me", r"C:\Users\maria",
     # Not an address: the name of an icon. And the account that git uses at GitHub.
     "128x128@2x.png", "git@github.com",
     # The public resolvers that the app offers or knows.
     "1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001", "8.8.8.8", "9.9.9.9", "149.112.112.112",
     "2620:fe::fe", "2620:fe::9", "194.242.2.2", "2a07:e340::2",
     # What tests use as "somewhere on the Internet", and the first address after a private range.
-    "1.2.3.4", "93.184.216.34", "172.32.0.1", "2600::1", "2606:4700::1", "2606:2800:220:1::1",
+    "1.2.3.4", "93.184.216.34", "1.1.1.0", "8.8.8.0", "172.32.0.1", "2600::1", "2606:4700::1", "2606:2800:220:1::1",
 }
 LICENCE_TEXT = re.compile(r"(?:^|[/ :])(?:THIRD_PARTY_NOTICES\.md$|licences/)")
 # What can never be the address of somebody's line, besides the documentation ranges.
@@ -164,6 +166,31 @@ def scan_tree(root: Path = ROOT) -> list[str]:
     return out
 
 
+def scan_history(refs: list[str], root: Path = ROOT) -> list[str]:
+    """What was removed again can still be read by everybody who has a clone."""
+    if git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+        return ["only a part of the history is here, so it cannot be judged (fetch-depth: 0 in a workflow)"]
+    names = dict(line.partition(" ")[::2] for line in git(root, "rev-list", "--objects", *refs, "--").splitlines())
+    out = []
+    with tempfile.TemporaryFile() as wanted:
+        wanted.write("".join(f"{sha}\n" for sha in names).encode())
+        wanted.seek(0)
+        with subprocess.Popen(["git", "cat-file", "--batch", "--buffer"], cwd=root, stdin=wanted, stdout=subprocess.PIPE) as objects:
+            for head in objects.stdout:
+                sha, kind, size = head.decode().split()
+                data = objects.stdout.read(int(size))
+                objects.stdout.read(1)
+                if kind == "blob":
+                    out += problems(f"{sha[:10]} {names[sha]}", data)
+                elif kind in ("commit", "tag"):
+                    # Who signs a commit with a name and an address wants both to be read.
+                    message = re.sub(rb"(?m)^[\w-]+-by: .*$", b"", data.partition(b"\n\n")[2])
+                    out += problems(f"{sha[:10]} message", message)
+        if objects.returncode:
+            raise SystemExit("git cat-file ended with an error, so the history was not read")
+    return out
+
+
 FORBIDDEN_MEMBERS = ("/tests/", "fixtures/", "sim.rs", ".wg.conf", "lab-ca.key", "CANARY_")
 
 
@@ -211,10 +238,14 @@ def scan_packages(folder: Path) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--history", nargs="+", metavar="REF", help="read every version that these refs lead to")
     ap.add_argument("--packages", type=Path, metavar="DIR", help="read the packages in this folder")
     args = ap.parse_args()
 
     found, read = scan_tree(), ["workspace"]
+    if args.history:
+        found += scan_history(args.history)
+        read.append(f"history of {' '.join(args.history)}")
     if args.packages:
         found += scan_packages(args.packages)
         read.append(f"packages in {args.packages}")

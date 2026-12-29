@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from secret_scan import TOKENS, WORDS, scan_tree  # noqa: E402
+from secret_scan import TOKENS, WORDS, scan_history, scan_tree  # noqa: E402
 
 KEY = base64.b64encode(bytes(range(1, 33))).decode()
 MIXED = "aB3dE5gH7jK9mN1pQ2rS4tU6vW8xY0z" * 2
@@ -99,16 +99,29 @@ with tempfile.TemporaryDirectory() as td:
     git(here, "init", "-q")
     for name, content, _ in LEAKS:
         (here / name).parent.mkdir(parents=True, exist_ok=True)
-        (here / name).write_bytes(content if isinstance(content, bytes) else content.encode())
+        # git keeps equal files only once, under one of their names, so each says its own.
+        (here / name).write_bytes(content if isinstance(content, bytes) else f"{content}{name}\n".encode())
     found = scan_tree(here)
     for name, _, wanted in LEAKS:
         assert any(line.startswith(f"{name}:") and wanted in line for line in found), (name, wanted)
     # The log of a run is public, so it must not repeat what was found.
     assert not any(secret in line for line in found for secret in (KEY, GITHUB, HOME, MIXED[:20])), found
 
+    # Taken out again, and still there for everybody with a clone.
     git(here, "add", "-A")
-    git(here, "rm", "-rqf", ".")
+    git(here, "commit", "-qm", "add")
+    git(here, "rm", "-rq", ".")
     (here / "fine.txt").write_text("".join(FINE))
     (here / "fine.png").write_bytes(png((b"eXIf", bytes(68))))
+    git(here, "add", "-A")
+    git(here, "commit", "-qm", f"remove\n\nThe key was {KEY}.\n\nSigned-off-by: Ada <ada" + "@mail-of-ada.org>")
     assert scan_tree(here) == [], scan_tree(here)
-print(f"secret_scan_test ok ({len(LEAKS)} leaks found, {len(FINE)} harmless texts left alone)")
+    found = scan_history(["HEAD"], here)
+    for name, _, wanted in LEAKS:
+        assert any(f" {name}:" in line and wanted in line for line in found), (name, wanted, "in the history")
+    assert [line for line in found if " message:" in line and "WireGuard key" in line], found
+    assert not any("message" in line and "e-mail" in line for line in found), found
+
+    git(td, "clone", "-q", "--depth", "1", here.as_uri(), "part")
+    assert "only a part" in scan_history(["HEAD"], Path(td) / "part")[0]
+print(f"secret_scan_test ok ({len(LEAKS)} leaks found in the files and in the history, {len(FINE)} harmless texts left alone)")

@@ -26,6 +26,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The scan for secrets reads every version of every file.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -46,10 +49,10 @@ jobs:
         run: |
           python3 tests/lab/test_host_guard.py
           python3 tests/lab/host_guard.py
-      - name: Secret, personal-path & leak scan
+      - name: Secret, personal-path & leak scan, also of the history
         run: |
           python3 tests/secret_scan_test.py
-          python3 tools/secret_scan.py
+          python3 tools/secret_scan.py --history HEAD
       - name: Test the licence rules
         run: python3 tests/licences_test.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
