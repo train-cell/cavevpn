@@ -216,12 +216,12 @@ func TestRecoveryIsNotUndoneByARestart(t *testing.T) {
 func TestVerifyLooksAtTraffic(t *testing.T) {
 	m := &pc{leaky: true}
 	a := newAdapter(t.TempDir(), m)
-	if v := connect(t, a, testPlan(), journal{}); v.Block.Status != "fail" {
+	if v := connect(t, a, testPlan(), journal{}); v.Block.ReasonCode != reasonGuardIneffect {
 		t.Errorf("filters that decide nothing were believed: %+v", v.Block)
 	}
 	m.leaky = false
 	m.run = m.run[1:]
-	if v, _ := a.Verify(context.Background(), testPlan()); v.Block.ReasonCode != reasonGuardTampered {
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Block.ReasonCode != reasonGuardChanged {
 		t.Errorf("%+v", v.Block)
 	}
 	if !a.repairGuard(false) {
