@@ -228,7 +228,9 @@ func clearGuard() error {
 		if err != nil {
 			return err
 		}
-		kept := ch.Name != chainLeaving && ch.Name != chainArrives && ch.Name != chainAnswers && ch.Name != chainNames
+		// A chain with our rules is ours, also when a later version made it and
+		// its name says nothing here. An empty one tells nobody whose it is.
+		kept := len(rules) == 0 && !slices.Contains([]string{chainLeaving, chainArrives, chainAnswers, chainNames}, ch.Name)
 		for _, r := range rules {
 			if name, ok := userdata.GetString(r.UserData, userdata.TypeComment); ok && strings.HasPrefix(name, rulePrefix) {
 				if err := c.DelRule(r); err != nil {

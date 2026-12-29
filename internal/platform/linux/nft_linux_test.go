@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
+	"github.com/google/nftables/userdata"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
@@ -195,6 +196,42 @@ func TestGuardLeavesForeignTablesAlone(t *testing.T) {
 	ts, _ := c.ListTablesOfFamily(nftables.TableFamilyINet)
 	if !slices.ContainsFunc(ts, func(t *nftables.Table) bool { return t.Name == "cvplt_other" }) {
 		t.Error("the other table is gone")
+	}
+}
+
+// Someone goes back to this version, or it has to clear up after a later one.
+func TestClearGuardOfAnotherVersion(t *testing.T) {
+	needKernel(t)
+	c, _ := nftables.New()
+	table := &nftables.Table{Name: tableName, Family: nftables.TableFamilyINet}
+	add := func(chain, comment string) {
+		t.Helper()
+		ch := c.AddChain(&nftables.Chain{Table: table, Name: chain, Type: nftables.ChainTypeFilter,
+			Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityMangle})
+		c.AddRule(&nftables.Rule{Table: table, Chain: ch, Exprs: []expr.Any{&expr.Counter{}},
+			UserData: userdata.AppendString(nil, userdata.TypeComment, comment)})
+		if err := c.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, foreign := range []bool{false, true} {
+		if _, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		add("not_known_yet", rulePrefix+"something new")
+		if foreign {
+			add("not_known_yet", "of somebody else")
+		}
+		if err := clearGuard(); errors.Is(err, errForeignTable) != foreign || !foreign && err != nil {
+			t.Errorf("with a foreign rule %v: %v", foreign, err)
+		}
+		if live, err := readGuard(); err != nil || live.Exists != foreign {
+			t.Errorf("with a foreign rule %v the table is there: %v, %v", foreign, live.Exists, err)
+		}
+	}
+	c.DelTable(table)
+	if err := c.Flush(); err != nil {
+		t.Fatal(err)
 	}
 }
 
