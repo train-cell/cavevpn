@@ -1517,11 +1517,11 @@ def a_pause_ends_without_a_way_to_the_exit(line):
         closed_until_connected("killed in the pause without a way to the exit", ("BLOCKED NO_NETWORK", "BLOCKED NO_ROUTE_TO_EXIT"),
                                lambda: sh(PC, "ip route del unreachable 203.0.113.1"))
 
-        # Without any network nobody can prove that the guard stops something, so the service does not say "blocked".
+        # Without any network there is nothing to try the guard with, so the service neither says "blocked" nor raises an alarm.
         pause()
         sh(PC, "networkctl down eth0")
         until("the end of the pause", lambda: ask("core.snapshot")["state"] != "PAUSED", 320)
-        closed_until_connected("run out without a network", ("ERROR NO_NETWORK", "BLOCKED NO_NETWORK"), network)
+        closed_until_connected("run out without a network", ("CHECKING NO_NETWORK", "BLOCKED NO_NETWORK"), network)
 
         no_way()  # and now the person decides otherwise
         disconnect()
@@ -2161,7 +2161,8 @@ def the_administrator_sets_a_limit(line):
         sh(PC, "systemctl restart cavevpn-agent")
         s = until("the service", lambda: ask("core.snapshot"), 20)
         s = until("a state", lambda: (lambda s: s if s["state"] not in ("RECOVERING", "DISCONNECTING") else None)(ask("core.snapshot")), 20)
-        check(s["state"] == "OFF" and s["reasonCode"] == "POLICY_MANAGED", f"the weak connection came back: {s['state']} {s['reasonCode']}")
+        check(s["state"] == "BLOCKED" and s["reasonCode"] == "POLICY_MANAGED", f"nobody ended the weak connection, and it is not allowed any more: {s['state']} {s['reasonCode']}")
+        nothing_passes(line, "not allowed any more")
         office = next(p for p in ask("profiles.list")["items"] if p.get("managed"))
         check(sh(PC, "cat /var/lib/cavevpn/agent/managed.json", ok=False, user="1000").returncode != 0, "everybody can read the folder of the service")
         fields = []
@@ -2181,11 +2182,13 @@ def the_administrator_sets_a_limit(line):
         line.no_leak()
         disconnect()
     finally:
+        with contextlib.suppress(Failed, Refused):
+            disconnect()
         sh(PC, f"{agent} unmanage; systemctl restart cavevpn-agent")
         until("the service", lambda: ask("core.snapshot")["state"] == "OFF", 20)
         ask("profiles.remove", {"profileId": "weak"})
     check(not any(p.get("managed") for p in ask("profiles.list")["items"]), "it is still there")
-    return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
+    return "a wrong file and a person without rights change nothing, the weaker connection is closed and does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
 SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, less_protection_is_not_kept, the_last_network_is_forgotten, the_record_is_gone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, a_pause_ends_without_a_way_to_the_exit, the_system_says_nothing, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_speed_is_true, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, somebody_changes_the_tunnel, the_service_dies_during_a_change, the_administrator_sets_a_limit, two_people]
