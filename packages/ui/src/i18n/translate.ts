@@ -15,6 +15,9 @@ export function fill(text: string, params: Params, lang: Lang): string {
   });
 }
 
+/** Stands where a text is missing in every language. */
+export const TEXT_MISSING: Record<Lang, string> = { el: "Το κείμενο λείπει", en: "Text missing" };
+
 export type Translate<K extends string> = (key: K, params?: Params) => string;
 
 /**
@@ -28,6 +31,6 @@ export function translator<K extends string>(lang: Lang, catalogs: Record<Lang, 
     if (own) return fill(own, params, lang);
     const spare = catalogs[other][key];
     if (spare) return fill(spare, params, other);
-    return lang === "el" ? "Το κείμενο λείπει" : "Text missing";
+    return TEXT_MISSING[lang];
   };
 }

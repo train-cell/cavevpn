@@ -9,7 +9,7 @@ import { clock, useTicker } from "../lib/clock";
 import { formatClock, formatDuration } from "../lib/format";
 import { texts } from "../lib/text";
 import { confirmHint, mismatchText } from "../places/exitText";
-import { lastProof, neverAnswered } from "../state/connection";
+import { lastProof, neverAnswered, newestOperation } from "../state/connection";
 import { actionLabel } from "../state/actionText";
 import { factsOf, routeText } from "../state/facts";
 import type { ActionId, Panel } from "../state/panel";
@@ -62,6 +62,7 @@ const T = texts({
   slowText: ["Κωδικός TIMEOUT. Μπορείς να περιμένεις ή να ακυρώσεις.", "Code TIMEOUT. You can wait or cancel."],
   blocked: ["Η κίνηση μπλοκαρίστηκε", "Traffic is blocked"],
   blockedText: ["Τίποτα δεν βγαίνει στο Internet μέχρι να επιστρέψει η προστασία ή να αποσυνδεθείς εσύ.", "Nothing leaves for the Internet until protection is back or you disconnect."],
+  blockedWaits: ["Τίποτα δεν βγαίνει στο Internet. Θα συνεχίσει μόνο του όταν απαντήσει η έξοδος.", "Nothing leaves for the Internet. It goes on by itself when the exit answers."],
   lastProof: ["Τελευταία επιβεβαίωση στις {time}.", "Last confirmed at {time}."],
   noProof: ["Δεν υπάρχει παλιότερη επιβεβαίωση.", "There is no earlier confirmation."],
   unverified: ["Δεν έχει δηλωθεί ποια δημόσια IP περιμένεις", "The public IP to expect is not set"],
@@ -78,6 +79,9 @@ const T = texts({
 /** Reasons that mean "the server did not answer". */
 const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_DOWN", "TUNNEL_LOST", "TUNNEL_SILENT"]);
 
+/** With these a block ends without anybody: the service keeps looking for the exit behind it. "Lost" says so in its own text. */
+const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
+
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
 
@@ -89,6 +93,7 @@ export function ConnectionPanel(): ReactElement {
   const lang = useLang();
   const panel = usePanel();
   const { link, snapshot } = useAgent((s) => ({ link: s.link, snapshot: s.snapshot }));
+  const operation = useAgent(newestOperation)?.operationId;
   const now = useProofClock();
   const pending = usePending(CONNECTION);
   const cancelling = usePending("cancel");
@@ -104,7 +109,7 @@ export function ConnectionPanel(): ReactElement {
   );
 
   return (
-    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-testid="panel">
+    <section className="panel" aria-label={t("panel")} data-kind={panel.kind} data-operation={operation} data-testid="panel">
       <Notice panel={panel} />
       <div className="panel__top">
         <ProfileButton panel={panel} />
@@ -310,7 +315,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="bad" live="alert" title={t("blocked")}>
         <p>
-          {t("blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
+          {t(COMES_BACK.has(snapshot.reasonCode ?? "") ? "blockedWaits" : "blockedText")} {proof ? t("lastProof", { time: formatClock(proof, lang) }) : t("noProof")} {silent(snapshot.reasonCode) ?? (snapshot.reasonCode ? reasonText(snapshot.reasonCode, lang).next : null)} <Explain />
         </p>
       </Alert>
     );

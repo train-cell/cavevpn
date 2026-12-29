@@ -209,6 +209,21 @@ test("very long Greek names stay inside their places", async ({ cave }) => {
   expect(await cave.page.locator(".places b, .panel b").count()).toBe(0);
 });
 
+test("a word without a text breaks no page and is never shown as it came", async ({ cave }) => {
+  for (const [lang, details, known, missing] of [["en", "Details", "Malware", "Text missing"], ["el", "Λεπτομέρειες", "Κακόβουλα", "Το κείμενο λείπει"]] as const) {
+    await cave.open({ scene: "EXIT_ACTIVE", lang });
+    // A newer service knows a filter that this app has no words for.
+    await cave.page.evaluate(() => window.caveDemo!.agent.push({ filtersActive: ["malware", "newer_filter.kind<b>"] as never }));
+    await cave.page.getByRole("button", { name: details, exact: true }).click();
+    const drawer = cave.page.locator(".details");
+    await expect(drawer).toContainText(`${known}, ${missing}`);
+    // Neither the eye nor a screen reader gets the raw word.
+    expect(await cave.page.locator("body").ariaSnapshot()).not.toContain("newer_filter");
+    await expect(cave.page.locator("body")).not.toContainText("newer_filter");
+    await expect(cave.status).toHaveAttribute("data-tone", "ok");
+  }
+});
+
 test("forced colours keep every state and choice readable without our palette", async ({ cave, browserName }) => {
   test.skip(browserName === "webkit", "WebKit has no forced colours");
   await cave.page.emulateMedia({ forcedColors: "active" });
