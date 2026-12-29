@@ -33,7 +33,7 @@ func addrs(s ...string) (out []netip.Addr) {
 }
 
 var catalog = []Provider{
-	{ID: "quad9-secured", DisplayName: "Quad9", Addrs: addrs("9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"), TLSName: "dns.quad9.net", PolicyURL: "https://quad9.net/service/privacy/"},
+	{ID: "quad9-secured", DisplayName: "Quad9", Addrs: addrs("9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"), TLSName: "dns.quad9.net", PolicyURL: "https://quad9.net/privacy/policy/"},
 	{ID: "mullvad-dns", DisplayName: "Mullvad DNS", Addrs: addrs("194.242.2.2", "2a07:e340::2"), TLSName: "dns.mullvad.net", PolicyURL: "https://mullvad.net/en/help/dns-over-https-and-dns-over-tls"},
 	{ID: "cloudflare-1111", DisplayName: "Cloudflare 1.1.1.1", Addrs: addrs("1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"), TLSName: "cloudflare-dns.com", PolicyURL: "https://developers.cloudflare.com/1.1.1.1/privacy/public-dns-resolver/"},
 }
