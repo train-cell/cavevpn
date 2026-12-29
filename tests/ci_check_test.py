@@ -35,12 +35,16 @@ BAD = {
     "trigger": ("  pull_request:\n", "  pull_request_target:\n"),
     "is missing at the top": ("permissions: {}\n", ""),
     "may write": ("      contents: read\n", "      contents: write\n"),
+    "a job may write": ("      contents: read\n", '      "contents": "write"\n'),
+    "job may write": ("    permissions:\n      contents: read\n", "    permissions: { contents: write }\n"),
     "does not name its permissions": ("    permissions:\n      contents: read\n    steps:\n      - uses", "    steps:\n      - uses"),
     "not kept from pull requests": ("    if: github.event_name != 'pull_request'\n", ""),
     "uses a secret": ("    if: github.event_name != 'pull_request'\n", "    if: github.event_name != 'pull_request' || true\n"),
     "computer of our own": ("    runs-on: ubuntu-latest\n", "    runs-on: [self-hosted, linux]\n"),
     "not pinned": (f"@{SHA}", "@v4"),
     "text of a stranger": ("github.ref ", "github.event.pull_request.title "),
+    "of a stranger is used": ("github.ref ", "toJSON(github.event) "),
+    "a stranger is used in": ("github.ref ", "github.event['issue'].title "),
     "no jobs": ("jobs:\n", "work:\n"),
 }
 

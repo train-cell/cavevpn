@@ -43,7 +43,7 @@ def problems(name: str, text: str) -> list[str]:
             say(f"the trigger {trigger} gives a stranger's code the rights of the repository")
     if not re.search(r"^permissions:\s*\{\}\s*$", text, re.M):
         say('"permissions: {}" is missing at the top')
-    if re.search(r"^\s*permissions:\s*(?:write-all|read-all)", text, re.M) or re.search(r"^\s+[\w-]+:\s*write\s*$", text, re.M):
+    if re.search(r"^\s*permissions:\s*(?:write-all|read-all)", text, re.M) or re.search(r"""^\s+["']?[\w-]+["']?\s*:\s*["']?write["']?\s*$|^\s*permissions:.*\bwrite\b""", text, re.M):
         say("a job may write")
     found = jobs(text)
     if not found:
@@ -60,8 +60,8 @@ def problems(name: str, text: str) -> list[str]:
     for action in re.findall(r"uses:\s*(\S+)", text):
         if not action.startswith("./") and not re.search(r"@[0-9a-f]{40}$", action):
             say(f"{action} is not pinned to a commit")
-    for used in re.findall(r"\$\{\{([^}]*)\}\}", text):
-        if re.search(CHOSEN, used):
+    for used in re.findall(r"\$\{\{(.*?)\}\}", text, re.S):
+        if re.search(CHOSEN, used) or re.search(r"toJSON\(\s*github(?:\.event)?\s*\)", used, re.I) or "github.event[" in used:
             say(f"text of a stranger is used in ${{{{{used}}}}}")
     return out
 
