@@ -57,6 +57,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - "Explain this" opens the explanation from where a state shows its reason, and "Compare exits" from the list of places. The words of a model stand below the ones of the rules, with its name and a warning, and nothing in them can be pressed.
 - Measuring, comparing and adding exits is possible in small windows too, from the list of places.
 - Somebody who may not use the service yet sees the line an administrator has to run, and gets in by itself afterwards.
+- `packages.json` says for every package which system and processor it is for, what it needs there, and that it is not signed.
 
 ### Changed
 - Approving, revoking and moving a device ask the kernel for its connections once for each way out instead of twice, and for all ways out at the same time.

@@ -139,6 +139,10 @@ def up(packages):
     for file in ("desktop.sh", "window.py"):
         shutil.copy(HERE / file, WORK / "images")
     shutil.copy(ROOT / "apps/desktop/src-tauri/tests/desktop_services.py", WORK / "images")
+    # Those for another kind of processor, if they were built as well.
+    (WORK / "images/other").mkdir()
+    for file in (f for kind in ("deb", "rpm") for f in packages.glob(f"cave-vpn*.{kind}") if not (pc / kind / f.name).exists()):
+        shutil.copy(file, WORK / "images/other")
     for folder in ("bin", "images"):
         shutil.copytree(WORK / folder, pc / folder)
     for file in ("Dockerfile.vm", "vm.py"):
@@ -298,7 +302,8 @@ class Desktop:
     def close(self):
         """The cross in the corner of the window."""
         at = dict(x.split("=") for x in self.x("search --onlyvisible --name '^Cave VPN$' windowactivate --sync getwindowgeometry --shell").stdout.split())
-        self.x(f"mousemove {int(at['X']) + int(at['WIDTH']) - 11} {int(at['Y']) - 11} click 1")
+        # From the window upwards. The older xdotool of Ubuntu counts the frame twice.
+        self.x(f"search --onlyvisible --name '^Cave VPN$' mousemove --window %1 {int(at['WIDTH']) - 11} 0 mousemove_relative -- 0 -11 click 1")
 
     def crash(self):
         """The app is gone from one moment to the next, with its window and its tray."""
@@ -478,6 +483,52 @@ def the_version_before_again(pc, line):
     check(units(pc) == WORKING, f"{units(pc)}")
     r = line.no_leak()
     return f"0 of {r['Frames']} frames leaked, both exits still there, connected again without anybody"
+
+
+SETTINGS = "/var/lib/cavevpn/agent/agent.db"
+
+
+def what_does_not_fit(pc, line):
+    """A package for another processor, and settings that a later version wrote."""
+    connected(pc, line)
+    before = lab.ask("service.status")["service"]
+    other = sh(pc.box, f"ls /opt/images/other/*.{pc.kind}", ok=False).stdout.split()
+    for file in other:
+        r = sh(pc.box, pc.install.format(file=file), ok=False, timeout=200)
+        check(r.returncode != 0, f"{file} was installed")
+    check(lab.ask("service.status")["service"] == before and units(pc) == WORKING, "the refused package changed something")
+    check(lab.seen_as() == "203.0.113.1", "the refused package ended the connection")
+
+    def format_of(version):
+        sh(pc.box, "systemctl stop cavevpn-agent")
+        old = sh(pc.box, f"""python3 -c "
+import sqlite3
+db = sqlite3.connect('file:{SETTINGS}?mode=rw', uri=True)
+print(db.execute('PRAGMA user_version').fetchone()[0])
+db.execute('PRAGMA user_version = {version}')
+db.commit()
+db.execute('PRAGMA wal_checkpoint(TRUNCATE)')" """).stdout.strip()
+        return int(old), sh(pc.box, f"sha256sum {SETTINGS}").stdout
+
+    known, written = format_of(999)
+    sh(pc.box, "systemctl start cavevpn-agent")
+    until("the service", lambda: refused("1000") is None)
+    lab.traffic()
+    now = lab.ask("core.snapshot")
+    check(now["state"] == "BLOCKED" and now["reasonCode"] == "DATABASE_DAMAGED", f"{now}")
+    try:
+        lab.ask("preferences.patch", {"onboardingDone": True})
+        check(False, "a change was accepted that cannot be saved")
+    except lab.Refused as e:
+        check("DATABASE_DAMAGED" in str(e), f"refused with {e}")
+    check(sh(pc.box, f"sha256sum {SETTINGS}").stdout == written, "the settings of the later version were changed")
+    # The version that knows them comes back, and with it everything in them.
+    check(format_of(known)[0] == 999, "the format was written over")
+    sh(pc.box, "systemctl start cavevpn-agent")
+    active_again()
+    r = line.no_leak()
+    return (f"{'a package for another processor is refused' if other else 'no package for another processor was here to try'}, with settings of a later version "
+            f"the network stays closed, nobody writes to them, and they work again afterwards. 0 of {r['Frames']} frames leaked")
 
 
 def what_the_administrator_chose_stays(pc, line):
@@ -927,7 +978,7 @@ def without_a_tray(pc, line):
 SKIP_THE_GUIDE, FIRST_EXIT, CONNECT = (559, 758), (180, 248), (1128, 665)
 
 SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the_workshop, upgrade_while_connected,
-             upgrade_that_was_cut_off, the_version_before_again, what_the_administrator_chose_stays,
+             upgrade_that_was_cut_off, the_version_before_again, what_does_not_fit, what_the_administrator_chose_stays,
              restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
              removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
              own_resolver, unbound_of_ubuntu, somebody_without_access, app_connects, three_places_say_the_same, without_a_tray]
