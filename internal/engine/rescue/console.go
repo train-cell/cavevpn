@@ -224,13 +224,7 @@ func (c *Console) Doctor(ctx context.Context) int {
 	if s.reason != "" {
 		c.why(s.reason)
 	}
-	if p := s.service.Service.ResolverProgram; p != nil {
-		line := fmt.Sprintf(c.text("dns "+p.Origin), p.Version)
-		if s.service.Service.Resolver == "running" {
-			line += " " + c.text("dns running")
-		}
-		fmt.Fprintln(c.Out, line)
-	}
+	c.program(s.service.Service)
 	if s.unlooked != nil {
 		if errors.Is(s.unlooked, fs.ErrPermission) {
 			c.say("rights", c.Command+" doctor")
@@ -272,6 +266,28 @@ func (c *Console) Doctor(ctx context.Context) int {
 		c.say("next nothing")
 	}
 	return code
+}
+
+// program says which Unbound there is. The agent knows it, so nothing is said
+// when it does not answer.
+func (c *Console) program(s contracts.ServiceStatus) {
+	p := s.ResolverProgram
+	switch {
+	case s.AgentVersion == "":
+	case p == nil:
+		c.say("dns none")
+	default:
+		line := c.text("dns " + p.Origin)
+		if p.Version != nil {
+			line = fmt.Sprintf(c.text("dns version"), *p.Version) + " " + line
+		} else {
+			line += " " + c.text("dns "+p.State)
+		}
+		if s.Resolver == "running" {
+			line += " " + c.text("dns running")
+		}
+		fmt.Fprintln(c.Out, line)
+	}
 }
 
 // Recover undoes everything of ours after asking.

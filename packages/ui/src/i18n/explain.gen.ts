@@ -65,6 +65,7 @@ export const EXPLAINED: Texts = {
   GUARD_INEFFECTIVE: ["Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά.", "The rule is there, but it does not stop traffic", "Close other firewalls and try again."],
   GUARD_TAMPERED: ["Κάποιος αφαίρεσε τον κανόνα προστασίας", "Μπήκε ξανά.", "Somebody removed the protection rule", "It is back."],
   FAMILY_BLOCKED: ["Η έξοδος δεν μεταφέρει αυτόν τον τύπο διεύθυνσης, οπότε μένει κλειστός", "", "The exit does not carry this kind of address, so it stays closed", ""],
+  FAMILY_NOT_ANSWERED: ["Περνά από τη σήραγγα", "Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων.", "It goes through the tunnel", "The exit has not answered for this address family yet."],
   FLOW_NOT_OBSERVED: ["Δεν υπήρχε δίκτυο για να γίνει ο έλεγχος", "", "There was no network to make the check with", ""],
   NOT_APPLICABLE: ["Αυτός ο έλεγχος δεν αφορά το προφίλ", "", "This check does not concern the profile", ""],
   MISSING_REQUIREMENT: ["Λείπει κάτι από το σύστημα", "Δες τη λίστα με όσα χρειάζονται.", "The system lacks something", "See the list of what is needed."],

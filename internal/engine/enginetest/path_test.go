@@ -24,6 +24,7 @@ type home struct {
 }
 
 func (g *home) Tunnel(_ context.Context, id, mode string) (agentapi.TunnelSpec, *agentapi.Error) {
+	time.Sleep(30 * time.Millisecond) // the gateway is somewhere else
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.asked++
