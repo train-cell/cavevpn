@@ -10,6 +10,7 @@ Actions:
   demo-app        The same demo as a program with an icon of its own, in dist/ or the given folder
   dev             The app with live reload and the real service, which runs only in a lab
   bench           Measure the finished app in a browser
+  lint            Format, vet, clippy and types, as the CI checks them first
   test            Run Rust, Go, contract and rule tests
   test-ui         Run UI, visual, accessibility and atlas tests
   test-contracts  Run schema, fixture, and cross-language contract checks
@@ -40,8 +41,9 @@ LAB_PROJECT = "cavevpn-lab"
 
 
 def run(cmd, cwd=ROOT, env=None, capture=False, timeout=None):
+    # On Windows pnpm is a .cmd file, which starts only by its full name.
     return subprocess.run(
-        cmd, cwd=cwd, env=env, capture_output=capture, text=True, timeout=timeout
+        [shutil.which(cmd[0]) or cmd[0], *cmd[1:]], cwd=cwd, env=env, capture_output=capture, text=True, timeout=timeout
     )
 
 
@@ -72,19 +74,19 @@ def run_parallel(steps):
 def cmd_doctor(_args):
     print(f"Host: {platform.system()} {platform.release()} ({platform.machine()})")
     checks = [
-        ("python3", ["python3", "--version"], "Install Python 3.9+ (dev tooling only)"),
+        ("python3", [sys.executable, "--version"], "Install Python 3.9+ (dev tooling only)"),
         ("git", ["git", "--version"], "Install git (local inspection only)"),
         ("rustc", ["rustc", "--version"], "Install Rust toolchain"),
         ("cargo", ["cargo", "--version"], "Install Cargo"),
         ("go", ["go", "version"], "Install the Go version named in go.mod"),
         ("node", ["node", "--version"], "Install Node.js 22+"),
-        ("pnpm", ["pnpm", "--version"], "Run: corepack enable"),
+        ("pnpm", ["pnpm", "--version"], "Run: npm install -g pnpm@12"),
         ("docker", ["docker", "version", "--format", "{{.Client.Version}}"], "Install Docker/OrbStack for isolated lab"),
     ]
     missing_req = 0
     for name, cmd, fix in checks:
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            out = run(cmd, capture=True, timeout=15)
             ok = out.returncode == 0
             ver = (out.stdout or out.stderr).strip().splitlines()[0] if ok else "MISSING"
         except Exception as e:
@@ -96,9 +98,8 @@ def cmd_doctor(_args):
                 missing_req += 1
 
     # Docker daemon + isolated lab capability probe (read-only)
-    dinfo = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}} ({{.OSType}}/{{.Architecture}})"],
-                           capture_output=True, text=True, timeout=15)
-    if dinfo.returncode == 0:
+    dinfo = run(["docker", "info", "--format", "{{.ServerVersion}} ({{.OSType}}/{{.Architecture}})"], capture=True, timeout=15) if shutil.which("docker") else None
+    if dinfo and dinfo.returncode == 0:
         print(f"  [OK  ] dockerd : {dinfo.stdout.strip()}")
     else:
         print("  [MISS] dockerd : daemon not running (start OrbStack or Docker Desktop for lab-up)")
@@ -108,7 +109,7 @@ def cmd_doctor(_args):
                         capture_output=True, text=True)
     print(f"  [{'OK  ' if hg.returncode == 0 else 'FAIL'}] hostgrd : {(hg.stdout or hg.stderr).strip()}")
 
-    # What this computer cannot prove (E00-03). Shared code can be worked on anywhere.
+    # What this computer cannot prove. Shared code can be worked on anywhere.
     here = f"{platform.system().lower()}-{platform.machine().lower()}".replace("aarch64", "arm64").replace("amd64", "x86_64")
     for name, title in (("linux-x86_64", "Linux x86_64"), ("linux-arm64", "Linux arm64"), ("darwin-arm64", "macOS arm64"), ("windows-x86_64", "Windows x64")):
         note = "this computer" if name == here else "not this computer: what is built for it here stays unverified"
@@ -158,11 +159,34 @@ def cmd_test_contracts(_args):
     return 0 if ok else 1
 
 
+def cmd_lint(_args):
+    """What the CI refuses first."""
+    rc = 0
+    for name, r, _dt in run_parallel([
+        ("gofmt", ["gofmt", "-l", "cmd", "internal", "native", "deploy", "tools"]),
+        ("go vet", ["go", "vet", "./..."]),
+        ("cargo fmt", ["cargo", "fmt", "--all", "--check"]),
+        ("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--quiet", "--", "-D", "warnings"]),
+        ("types", ["pnpm", "-r", "typecheck"]),
+    ]):
+        # gofmt names the files that it would change and still ends well.
+        ok = r.returncode == 0 and not (name == "gofmt" and r.stdout.strip())
+        if not ok:
+            print((r.stdout + r.stderr).strip()[-4000:])
+        print(f"  [{'OK  ' if ok else 'FAIL'}] {name}")
+        rc = rc or (0 if ok else 1)
+    return rc
+
+
 def cmd_test_ui(_args):
     """Unit tests first, then the finished pages in a real browser."""
+    pages = ["pnpm", "--filter", "@cavevpn/desktop", "test:e2e"]
+    if platform.system() != "Darwin":
+        print("  the recorded pictures belong to macOS, so visual.spec.ts stays out here")
+        pages += ["access", "advice", "choices", "connection", "globe", "pages", "places", "release", "states"]
     rc = run(["pnpm", "-r", "test"]).returncode
     for name, r, dt in run_parallel([
-        ("desktop pages", ["pnpm", "--filter", "@cavevpn/desktop", "test:e2e"]),
+        ("desktop pages", pages),
         ("admin pages", ["pnpm", "--filter", "@cavevpn/admin-web", "test:e2e"]),
     ]):
         if r.returncode != 0:
@@ -290,7 +314,7 @@ def cmd_verify(_args):
     if (ROOT / "tools" / "gen_sbom.py").exists():
         checks.append(("sbom-check", [sys.executable, "tools/gen_sbom.py", "--check"], "CycloneDX SBOM + notices match lockfiles"))
     if (ROOT / "apps" / "desktop" / "package.json").exists():
-        checks.append(("ui-typecheck", ["pnpm", "-r", "typecheck"], "strict TS clean"))
+        checks.append(("lint", [sys.executable, "tools/task.py", "lint"], "format, vet, clippy and types are clean"))
         checks.append(("ui-tests", [sys.executable, "tools/task.py", "test-ui"], "UI & atlas tests pass"))
 
     all_ok = True
@@ -363,6 +387,7 @@ def main():
         "bootstrap": cmd_bootstrap,
         "build": cmd_build,
         "test": cmd_test,
+        "lint": cmd_lint,
         "test-ui": cmd_test_ui,
         "test-contracts": cmd_test_contracts,
         "demo": cmd_demo,

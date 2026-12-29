@@ -17,6 +17,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Joining a home gateway and managing its devices from the app. The gateway asks for the password again before a critical action, and the app never stores it.
 - Everything works by keyboard and screen reader, at 400% zoom, with reduced motion and with the colours of the system.
 - A demo build that plays every state without touching the network. It always says that it is a simulation, and its code cannot get into a release.
+- `task.py lint` checks what the CI refuses first, and the tool finds `pnpm` on Windows too.
 - Right after connecting, the demo now says that nothing is really connected and that websites still see your own IP, and explains what a real connection needs.
 - A country without an exit now leads to a topic of the help with the two ways of adding one.
 - The architecture, its decisions, the build and the lab are now described in English and Greek, with a map of all documents. A form asks people who tried it on their own computer how it went.
