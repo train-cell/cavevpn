@@ -108,7 +108,7 @@ func TestNothingMissingWithoutText(t *testing.T) {
 	line := regexp.MustCompile(`\bmissing\(|"missing":|[mM]issing\w* += |\b(?:miss|noV6|noDNS|tunnel) = |need (?::= \[\]string|= append)|return \[\]string\{"pf-|^\s+(?:NoExit|NotAllowed|Disabled|Expired|NoDNS|NoExpectedIP) += `)
 	name := regexp.MustCompile(`"([a-z_][a-z0-9_.-]*[a-z0-9])"`)
 	// Words from the same lines that name something else.
-	skip := regexp.MustCompile(`^(missing|field|rule|rule\.source|rule\.action)$`)
+	skip := regexp.MustCompile(`^(missing|interface|field|rule|rule\.source|rule\.action)$`)
 	found := map[string]bool{}
 	for _, pattern := range []string{"../engine/*.go", "../exits/*.go", "../secrets/*.go", "../platform/linux/*.go", "../platform/darwin/*.go", "../platform/windows/*.go"} {
 		files, _ := filepath.Glob(pattern)
