@@ -1088,7 +1088,9 @@ box() { # name, bridge, IPv4 network, IPv6 network, last number
     ip addr add $3.$5/24 dev eth0; ip -6 addr add $4::$5/64 dev eth0 nodad; ip route add default via $3.1; ip -6 route add default via $4::1"
 }
 gone() { # everything named here
-  for b in $*; do ip netns del $b 2>/dev/null || ip link del $b 2>/dev/null || true; done
+  # The card goes first. Together with its namespace it would go later, when the next
+  # test may already want one with the same name.
+  for b in $*; do ip link del v$b 2>/dev/null || true; ip netns del $b 2>/dev/null || ip link del $b 2>/dev/null || true; done
 }
 [ -e /tmp/forwarding ] || sysctl -n net.ipv4.ip_forward net.ipv6.conf.all.forwarding > /tmp/forwarding
 sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1

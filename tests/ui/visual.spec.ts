@@ -174,6 +174,11 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await cave.open({ onboarding: true, link: "denied", theme, lang });
     await expect(cave.page.locator(".access")).toBeVisible();
     await cave.picture(cave.page, `welcome-denied-${look}`);
+    // The last step for somebody who has only just installed it, and has to choose who answers.
+    await cave.open({ fresh: true, theme, lang });
+    for (let step = 1; step < 4; step++) await cave.page.getByRole("button", { name: lang === "el" ? "Συνέχεια" : "Continue", exact: true }).click();
+    await expect(cave.page.locator(".welcome select")).toBeVisible();
+    await cave.picture(cave.page, `welcome-filters-${look}`);
   });
 }
 

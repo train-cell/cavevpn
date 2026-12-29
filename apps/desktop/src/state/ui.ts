@@ -39,6 +39,8 @@ export interface UiState {
   /** Last known preferences, so the window looks right before the agent answers. */
   look: Look;
   recents: readonly string[];
+  /** The person is past the first step of the guide, where the language is chosen. */
+  welcomed: boolean;
   /** An installation that waits until the person disconnects. It lasts as long as the window. */
   later: LaterInstall | null;
   /** The guided speed test, running or just over. It lasts as long as the window. */
@@ -79,6 +81,7 @@ export function createUi(): Store<UiState> {
     mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
     recents: kept("recents", isIdList) ?? [],
+    welcomed: false,
     later: null,
     compare: null,
   });

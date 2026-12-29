@@ -166,6 +166,9 @@ export const demoFilters = (): ResponseOf<"filters.list"> => ({
   ],
 });
 
+/** The lists that come with the service, before anybody has chosen who answers the rest. */
+export const freshFilters = (): ResponseOf<"filters.list"> => ({ ...demoFilters(), resolverId: null, answeredBy: "system" });
+
 const ability = (name: string, verified: boolean, requirements: string[] = [], reasonCode: string | null = requirements.length ? "MISSING_REQUIREMENT" : null): Capabilities["items"][number] => ({
   name,
   supported: requirements.length === 0,

@@ -1,5 +1,6 @@
 import type { Capabilities, Profile } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
+import type { AgentState } from "./agent";
 import { usesTunnel } from "./connection";
 
 const NAMES = {
@@ -29,8 +30,21 @@ export const cannotPause = (profile: Pick<Profile, "routingMode" | "failureMode"
  * What the computer lacks for strict protection: nothing, a list of names, or
  * null while the service has not said. Unknown is never taken for a yes.
  */
-export function strictLacks(capabilities: Capabilities | null): readonly string[] | null {
-  const item = capabilities?.items.find((i) => i.name === "strict-killswitch");
+export const strictLacks = (capabilities: Capabilities | null): readonly string[] | null => lacksFor("strict-killswitch", capabilities);
+
+/**
+ * Whether local filters can run here, or null while the service has not said.
+ * It takes two answers: what the system allows, and whether the program that
+ * answers names is there. The packages for macOS and Windows do not bring it.
+ */
+export function canFilter({ capabilities, service }: Pick<AgentState, "capabilities" | "service">): boolean | null {
+  const lacks = lacksFor("local-filters", capabilities.data);
+  if (!lacks || !service.data) return null;
+  return lacks.length === 0 && service.data.service.resolverProgram !== null;
+}
+
+function lacksFor(name: string, capabilities: Capabilities | null): readonly string[] | null {
+  const item = capabilities?.items.find((i) => i.name === name);
   if (!item) return null;
   if (item.supported) return [];
   return item.requirements?.length ? item.requirements : [item.name];

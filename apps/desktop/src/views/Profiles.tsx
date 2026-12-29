@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
-import { Copy, Lock, Trash2 } from "lucide-react";
+import { Copy, Lock, Plus, Trash2 } from "lucide-react";
 import type { Exit, Profile } from "@cavevpn/contracts";
-import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Switch, TextField, lackText, useToast } from "@cavevpn/ui";
-import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Skeleton, Switch, TextField, lackText, useToast } from "@cavevpn/ui";
+import { chosenProfile, reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
 import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import { usesTunnel } from "../state/connection";
 import { strictLacks } from "../state/abilities";
+import { FIRST_PROFILES, newProfile } from "../state/firstProfiles";
 import { profileIssues, sameProfile, withPreset, type Issue } from "../state/profileRules";
 import { FailureOf, Group, Loaded, Problem, ReviewDialog, useLimit, usePolicyChange } from "./parts";
 
 const T = texts({
   list: ["Λίστα προφίλ", "Profile list"],
   none: ["Δεν υπάρχει προφίλ", "There is no profile"],
-  noneText: ["Η υπηρεσία δεν έστειλε κανένα προφίλ. Δοκίμασε ξανά.", "The service sent no profile. Try again."],
+  noneText: ["Χωρίς προφίλ δεν γίνεται σύνδεση. Φτιάξε ένα.", "Nothing connects without a profile. Make one."],
+  noneStored: ["Η υπηρεσία δεν μπορεί να χρησιμοποιήσει την αποθήκευσή της, οπότε ίσως υπάρχουν προφίλ που δεν φαίνονται.", "The service cannot use its storage, so there may be profiles that do not show."],
   active: ["Ενεργό τώρα", "Active now"],
   managed: ["Το όρισε ο διαχειριστής αυτού του υπολογιστή", "Set by the administrator of this computer"],
   managedText: ["Μπορείς να το χρησιμοποιήσεις και να το αντιγράψεις. Δεν αλλάζει και δεν διαγράφεται από εδώ. Όσο υπάρχει, κανένα άλλο προφίλ δεν μπορεί να προστατεύει λιγότερο.", "You can use it and copy it. It cannot be changed or deleted here. While it exists, no other profile may protect less."],
@@ -79,6 +81,9 @@ const T = texts({
   checking: ["Έλεγχος…", "Checking…"],
   reset: ["Απόρριψη αλλαγών", "Discard changes"],
   draft: ["Έχεις αλλαγές που δεν έχουν εφαρμοστεί.", "You have changes that are not applied."],
+  add: ["Νέο προφίλ", "New profile"],
+  addText: ["Ξεκινά με VPN μέσα από μια έξοδό σου, χωρίς αυτόματη σύνδεση και με κλειστό το τοπικό δίκτυο. Μετά αλλάζεις ό,τι θέλεις.", "It begins with the VPN through one of your exits, without automatic connection and with the local network closed. Then you change what you want."],
+  added: ["Το προφίλ είναι έτοιμο.", "The profile is ready."],
   clone: ["Αντίγραφο", "Copy"],
   cloneTitle: ["Αντίγραφο προφίλ", "Copy the profile"],
   cloneText: ["Αντιγράφονται οι ρυθμίσεις. Κλειδιά και μυστικά δεν αντιγράφονται.", "The settings are copied. Keys and secrets are not."],
@@ -119,14 +124,31 @@ function Editor({ profiles }: { profiles: Profile[] }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const activeId = useAgent((s) => (isConfirmed(s) ? s.snapshot.activeProfileId : null));
-  const [id, setId] = useState<string | null>(() => kept(DRAFT, isDraft)?.profileId ?? app.ui.get().profileId ?? activeId ?? profiles[0]?.profileId ?? null);
+  const [id, setId] = useState<string | null>(() => kept(DRAFT, isDraft)?.profileId ?? app.ui.get().profileId ?? activeId ?? chosenProfile(app)?.profileId ?? null);
   const profile = profiles.find((p) => p.profileId === id) ?? profiles[0];
-  const [cloning, setCloning] = useState(false);
+  const ready = useReady();
+  const [making, setMaking] = useState<"new" | "copy" | null>(null);
+  const beginning = usePending(FIRST_PROFILES);
+  const failed = useFailure(FIRST_PROFILES);
+  const stored = useAgent((s) => s.service.data?.service.storage ?? "ok") === "ok";
+  const dialog = making ? <NewDialog source={making === "copy" ? (profile ?? null) : null} onClose={() => setMaking(null)} onCreated={setId} /> : null;
   if (!profile) {
+    if (beginning) return <Skeleton label={t("creating")} />;
     return (
-      <EmptyState title={t("none")} actions={<Button onClick={() => reload(app, "profiles")}>{t("check")}</Button>}>
-        {t("noneText")}
-      </EmptyState>
+      <>
+        {failed ? <Problem error={failed} onRetry={() => app.actions.forget(FIRST_PROFILES)} /> : null}
+        <EmptyState
+          title={t("none")}
+          actions={
+            <Button variant="primary" disabled={!ready || !stored} icon={<Plus size={16} aria-hidden="true" />} onClick={() => setMaking("new")}>
+              {t("add")}
+            </Button>
+          }
+        >
+          {t(stored ? "noneText" : "noneStored")}
+        </EmptyState>
+        {dialog}
+      </>
     );
   }
   return (
@@ -147,12 +169,15 @@ function Editor({ profiles }: { profiles: Profile[] }): ReactElement {
             </li>
           ))}
         </ul>
-        <Button icon={<Copy size={16} aria-hidden="true" />} onClick={() => setCloning(true)}>
+        <Button icon={<Plus size={16} aria-hidden="true" />} disabled={!ready} onClick={() => setMaking("new")}>
+          {t("add")}
+        </Button>
+        <Button icon={<Copy size={16} aria-hidden="true" />} disabled={!ready} onClick={() => setMaking("copy")}>
           {t("clone")}
         </Button>
       </nav>
       <ProfileForm key={profile.profileId} saved={profile} active={profile.profileId === activeId} onRemoved={() => setId(null)} />
-      {cloning ? <CloneDialog source={profile} onClose={() => setCloning(false)} onCreated={setId} /> : null}
+      {dialog}
     </div>
   );
 }
@@ -384,24 +409,32 @@ function Networks({ value, onChange }: { value: readonly string[]; onChange: (id
   );
 }
 
-function CloneDialog({ source, onClose, onCreated }: { source: Profile; onClose: () => void; onCreated: (id: string) => void }): ReactElement {
+/** A name that no other profile has, on this computer or for another account of it. */
+const randomId = (): string => `profile-${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+
+/** With a source it makes a copy, without one a profile that begins from the safe values. */
+function NewDialog({ source, onClose, onCreated }: { source: Profile | null; onClose: () => void; onCreated: (id: string) => void }): ReactElement {
   const app = useApp();
   const t = useText(T);
   const toast = useToast();
-  const [name, setName] = useState(() => t("cloneName", { name: source.displayName }));
-  const pending = usePending("profile:clone");
+  const [name, setName] = useState(() => (source ? t("cloneName", { name: source.displayName }) : ""));
+  const work = source ? "profile:clone" : "profile:new";
+  const pending = usePending(work);
   const create = async (): Promise<void> => {
-    const result = await app.actions.call("profile:clone", "profiles.clone", { profileId: source.profileId, displayName: name.trim() });
+    const displayName = name.trim();
+    const result = source
+      ? await app.actions.call(work, "profiles.clone", { profileId: source.profileId, displayName })
+      : await app.actions.call(work, "profiles.save", { profile: newProfile(randomId(), displayName) });
     if (!result.ok) return;
     app.agent.patch("profiles", (all) => (all.some((p) => p.profileId === result.value.profileId) ? all : [...all, result.value]));
-    toast(t("created"));
+    toast(t(source ? "created" : "added"));
     onCreated(result.value.profileId);
     onClose();
   };
   return (
     <Modal
       open
-      title={t("cloneTitle")}
+      title={t(source ? "cloneTitle" : "add")}
       closeLabel={t("close")}
       onClose={onClose}
       footer={
@@ -414,9 +447,9 @@ function CloneDialog({ source, onClose, onCreated }: { source: Profile; onClose:
       }
     >
       <div className="stack stack--tight">
-        <p className="cv-muted">{t("cloneText")}</p>
+        <p className="cv-muted">{t(source ? "cloneText" : "addText")}</p>
         <TextField label={t("name")} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-        <FailureOf name="profile:clone" />
+        <FailureOf name={work} />
       </div>
     </Modal>
   );
