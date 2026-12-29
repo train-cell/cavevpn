@@ -51,6 +51,9 @@ type preview struct {
 	uid   string
 	until time.Duration
 	touch bool // the connection that is up now depends on it
+	// closes says that it only takes access to the local network back. That is
+	// possible at any time and never waits for anything.
+	closes bool
 }
 
 const (
@@ -134,9 +137,6 @@ func (e *Engine) policyPreview(c *call) (any, *agentapi.Error) {
 	pv := &preview{uid: c.who.UID}
 	pv.ChangeID, pv.Kind, pv.Lines, pv.Warnings = randomID("change"), req.Kind, []contracts.ChangePreviewLinesItem{}, []string{}
 	t, busy, on := e.active()
-	if busy {
-		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
-	}
 	line := func(path, before, after, risk string) {
 		if before != after {
 			pv.Lines = append(pv.Lines, contracts.ChangePreviewLinesItem{Path: path, Before: opt(before), After: opt(after), Risk: risk})
@@ -155,6 +155,9 @@ func (e *Engine) policyPreview(c *call) (any, *agentapi.Error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if busy && !pv.closes {
+		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	b, _ := json.Marshal(pv.edit)
 	sum := sha256.Sum256(append(b, pv.ChangeID...))
@@ -252,7 +255,8 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 	}
 	n.Revision++
 	pv.Profile = &n
-	pv.touch = e.m.activeProfile == n.ProfileID && e.m.f.phase == phaseActive && protects(old) != protects(n.Profile)
+	pv.closes = old.ProfileID != "" && onlyCloses(old, n.Profile)
+	pv.touch = e.m.activeProfile == n.ProfileID && e.m.f.phase == phaseActive && protects(old) != protects(n.Profile) && !pv.closes
 	base := "none"
 	if pv.touch {
 		base = "interrupts-traffic"
@@ -286,12 +290,24 @@ func (e *Engine) previewProfile(c *call, pv *preview, p *contracts.Profile, line
 		{n.DNSPolicy == "local-filter" && e.m.prefs.ResolverID == nil, "DNS_PROVIDER_NOT_CHOSEN"},
 		{target{profile: n.Profile}.needsIP(), "STOPS_WITHOUT_CONFIRMED_ADDRESS"},
 		{n.FailureMode == "strict", "STAYS_BLOCKED_AFTER_RESTART"},
+		{e.m.f.phase == phasePaused && e.m.requestedProfile == n.ProfileID, "AFTER_THE_PAUSE"},
 	} {
 		if w.on {
 			pv.Warnings = append(pv.Warnings, w.code)
 		}
 	}
 	return nil
+}
+
+// onlyCloses reports whether a profile changes in nothing that matters except
+// that the local network is less open.
+func onlyCloses(old, n contracts.Profile) bool {
+	trusted := old.AutoConnect.TrustedNetworkIDs
+	if n.LanAccess && (!old.LanAccess || slices.ContainsFunc(n.AutoConnect.TrustedNetworkIDs, func(id string) bool { return !slices.Contains(trusted, id) })) {
+		return false
+	}
+	n.LanAccess, n.AutoConnect.TrustedNetworkIDs = old.LanAccess, trusted
+	return protects(old) == protects(n)
 }
 
 func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRequest, line liner, tunnel bool) *agentapi.Error {
@@ -303,7 +319,7 @@ func (e *Engine) previewRule(c *call, pv *preview, req contracts.PolicyPreviewRe
 		if !ok {
 			return refuse("NOT_FOUND")
 		}
-		pv.RemoveRule = id
+		pv.RemoveRule, pv.closes = id, true
 		line("rules", r.text(), "", "none")
 		return nil // taking an exception away cuts nobody off
 	}
@@ -428,15 +444,23 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		return nil, because("CONFLICT", "PREVIEW_DIFFERS")
 	case pv.BaseRevision != e.revision():
 		return nil, refuseWith("STALE_REVISION", map[string]any{"revision": e.revision()})
-	case waiting:
+	case waiting && !pv.closes:
 		return nil, because("CONFLICT", "WAITS_FOR_CONFIRMATION")
 	}
 	t, busy, on := e.active()
-	if busy {
+	if busy && !pv.closes {
 		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	touch, next := pv.touch && on, t
-	if touch && pv.Profile != nil {
+	paused := false
+	if pv.Profile != nil {
+		var exit string
+		if paused, exit = e.waitsFor(pv.Profile.ProfileID); paused {
+			t.exit = exit
+		}
+	}
+	paused = paused && !pv.closes
+	if (touch || paused) && pv.Profile != nil {
 		var err *agentapi.Error
 		if next, err = e.aim(pv.Profile, "", false); err != nil {
 			return nil, err
@@ -457,6 +481,11 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 	}
 	doc, _ := json.Marshal(stored{Kind: pv.Kind, Change: pv.edit, Reverse: back, Exit: t.exit})
 	rev := storage.PolicyRevision{ID: pv.ChangeID, Parent: parent, State: state, Doc: doc, CreatedAt: e.now()}
+	if waiting {
+		// The change that waits stays the last one, so that it can still be taken
+		// back. That must not open again what is closed now.
+		rev = e.closedInReverse(pv.Profile)
+	}
 	db, apply := ch.db, ch.apply
 	ch.db = func(tx *storage.Tx) { db(tx); tx.PutPolicy(rev) }
 	ch.apply = func(m *model) {
@@ -465,14 +494,43 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		delete(m.previews, pv.ChangeID)
 	}
 	switch {
-	case pv.RemoveRule != "":
-		ch.after = func() { e.finish(op.OperationID, "ok", ""); e.later(e.lanChanged) }
+	case pv.closes:
+		ch.after = func() {
+			e.atOnce(func() {
+				if pv.Profile != nil {
+					e.follow(pv.Profile.Profile)
+				}
+				if f := e.lanChanged(); f != nil {
+					e.finish(op.OperationID, "error", f.exact())
+					return
+				}
+				e.finish(op.OperationID, "ok", "")
+			})
+		}
+	case paused:
+		ch.after = func() {
+			e.later(func() {
+				switch c := &e.co; {
+				case c.want == nil || c.want.profile.ProfileID != next.profile.ProfileID:
+				case c.pauseEnd == 0:
+					e.connect(op.OperationID, next)() // the pause ended just now
+					return
+				default:
+					if f := e.waitWith(next); f != nil {
+						e.revertPolicy(rev, back)
+						e.finish(op.OperationID, "error", f.exact())
+						return
+					}
+				}
+				e.finish(op.OperationID, "ok", "")
+			})
+		}
 	case !touch:
 		ch.after = func() { e.finish(op.OperationID, "ok", "") }
 	case pv.AddRule != nil:
 		ch.after = func() {
 			e.later(func() {
-				e.lanChanged()
+				_ = e.lanChanged()
 				if e.co.cur == nil {
 					e.revertPolicy(rev, back)
 					e.finish(op.OperationID, "error", ReasonBlock)
@@ -488,6 +546,45 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		})}
 	}
 	return ch, nil
+}
+
+// closedInReverse is the change that waits for its confirmation, with a way
+// back that keeps the local network as closed as p has it.
+func (e *Engine) closedInReverse(p *storage.Profile) storage.PolicyRevision {
+	rev, d, ok := e.lastPolicy()
+	if back := d.Reverse.Profile; ok && p != nil && back != nil && back.ProfileID == p.ProfileID {
+		back.LanAccess, back.AutoConnect.TrustedNetworkIDs, back.Revision = p.LanAccess, p.AutoConnect.TrustedNetworkIDs, p.Revision+1
+		rev.Doc, _ = json.Marshal(d)
+	}
+	return rev
+}
+
+// follow gives the copies of a profile that are in use what has been stored.
+func (e *Engine) follow(p contracts.Profile) {
+	c := &e.co
+	in := []*target{c.want}
+	for _, l := range []*link{c.cur, c.back, c.last} {
+		if l != nil {
+			in = append(in, &l.target)
+		}
+	}
+	for _, t := range in {
+		if t != nil && t.profile.ProfileID == p.ProfileID {
+			t.profile = p
+		}
+	}
+	e.update(func(m *model) {
+		if m.link.profile.ProfileID == p.ProfileID {
+			m.link.profile = p
+		}
+	})
+}
+
+// waitsFor reports whether a pause ends with this profile, and with which exit.
+func (e *Engine) waitsFor(profile string) (bool, string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.m.f.phase == phasePaused && e.m.requestedProfile == profile, e.m.requestedExit
 }
 
 // watch starts the minute in which a person has to say that it works. It runs
@@ -556,11 +653,11 @@ func (e *Engine) rollback(op, id string) func() {
 			return
 		}
 		e.revertPolicy(rev, d.Reverse)
-		if e.co.cur == nil {
-			e.finish(op, "ok", "")
-			return
+		c := &e.co
+		var t target
+		if c.want != nil {
+			t = *c.want
 		}
-		t := e.co.cur.target
 		switch {
 		case d.Change.AddRule != nil || d.Change.RemoveRule != "":
 			// The guard follows the setting; both change here.
@@ -571,7 +668,13 @@ func (e *Engine) rollback(op, id string) func() {
 				e.m.leases[r.ID] = *r
 			}
 			e.mu.Unlock()
-			e.lanChanged()
+			if f := e.lanChanged(); f != nil {
+				e.finish(op, "error", f.exact())
+				return
+			}
+			e.finish(op, "ok", "")
+			return
+		case c.want == nil:
 			e.finish(op, "ok", "")
 			return
 		case d.Reverse.Resolver != nil && t.local():
@@ -579,6 +682,14 @@ func (e *Engine) rollback(op, id string) func() {
 		case d.Reverse.Profile != nil && d.Reverse.Profile.ProfileID == t.profile.ProfileID:
 			t.profile, t.exit = d.Reverse.Profile.Profile, d.Exit
 		default:
+			e.finish(op, "ok", "")
+			return
+		}
+		if c.pauseEnd != 0 {
+			if f := e.waitWith(t); f != nil {
+				e.finish(op, "error", f.exact())
+				return
+			}
 			e.finish(op, "ok", "")
 			return
 		}

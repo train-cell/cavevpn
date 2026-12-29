@@ -10,6 +10,7 @@ const (
 
 var lacking = []Entry{
 	{"administrator-rights", Computer, Text{"Η υπηρεσία δεν έχει δικαιώματα διαχειριστή.", "Εγκατάστησε ξανά το Cave VPN."}, Text{"The service has no administrator rights.", "Install Cave VPN again."}},
+	{"programs-that-only-administrators-can-change", Computer, Text{"Τα προγράμματα του Cave VPN βρίσκονται σε φάκελο που αλλάζουν και άλλοι εκτός από διαχειριστές.", "Εγκατάστησέ το ξανά στον προτεινόμενο φάκελο."}, Text{"The programs of Cave VPN are in a folder that others than administrators can change.", "Install it again in the suggested folder."}},
 	{"kernel-wireguard", Computer, Text{"Ο πυρήνας του συστήματος δεν έχει WireGuard.", "Ενημέρωσε το σύστημα."}, Text{"The kernel of the system has no WireGuard.", "Update the system."}},
 	{"kernel-nftables", Computer, Text{"Ο πυρήνας του συστήματος δεν έχει nftables.", "Ενημέρωσε το σύστημα."}, Text{"The kernel of the system has no nftables.", "Update the system."}},
 	{"kernel-ipv6", Computer, Text{"Το IPv6 είναι κλειστό στο σύστημα.", ""}, Text{"IPv6 is turned off in the system.", ""}},

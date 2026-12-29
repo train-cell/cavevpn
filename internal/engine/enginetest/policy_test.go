@@ -169,6 +169,82 @@ func TestChangeOfAProfileInUse(t *testing.T) {
 	}
 }
 
+// What is chosen during a pause has to be what the pause ends with.
+func TestStrictChosenDuringAPause(t *testing.T) {
+	strict := func(a *app) map[string]any {
+		return a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+	}
+	for name, end := range map[string]func(w *world, a *app) *app{
+		"the person ends the pause":   func(_ *world, a *app) *app { a.op(a.ask("connection.resume", set{})); return a },
+		"its time is over":            func(_ *world, a *app) *app { time.Sleep(6 * time.Minute); return a },
+		"the computer starts again":   func(w *world, _ *app) *app { w.reboot(); return w.app(ann) },
+		"the agent starts again":      func(w *world, _ *app) *app { w.crash(); return w.app(ann) },
+		"no way to the exit any more": func(w *world, a *app) *app { w.os.hook(noRoute); a.ask("connection.resume", set{}); return a },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(nil)
+				a.connect("p1")
+				a.op(a.ask("connection.pause", set{"minutes": 5}))
+				pv := strict(a)
+				if !slices.Contains(pv["warnings"].([]any), any("AFTER_THE_PAUSE")) {
+					t.Errorf("warnings %v", pv["warnings"])
+				}
+				a.wantOp(a.op(a.apply(pv)), "ok", "")
+				a.until("PAUSED")
+				a = end(w, a)
+				time.Sleep(time.Minute)
+				w.os.mu.Lock()
+				g, boot := w.os.c.Guard, w.os.c.Boot
+				w.os.mu.Unlock()
+				if g == nil || !g.Strict || !boot || w.os.now() == "open" {
+					t.Errorf("state %s, guard %+v, comes back after a restart: %v, applications reach %q", say(a.snap()), g, boot, w.os.now())
+				}
+			})
+		})
+	}
+	t.Run("and taken back", func(t *testing.T) {
+		in(t, func(w *world) {
+			a, _ := w.ready(nil)
+			a.connect("p1")
+			a.op(a.ask("connection.pause", set{"minutes": 5}))
+			pv := strict(a)
+			a.wantOp(a.op(a.apply(pv)), "ok", "")
+			a.wantOp(a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]})), "ok", "")
+			a.until("PAUSED")
+			a.op(a.ask("connection.resume", set{}))
+			a.until("EXIT_ACTIVE")
+			w.os.mu.Lock()
+			defer w.os.mu.Unlock()
+			if a.mode("p1") != "manual" || w.os.c.Guard.Strict || w.os.c.Boot {
+				t.Errorf("mode %s, guard %+v, boot %v", a.mode("p1"), w.os.c.Guard, w.os.c.Boot)
+			}
+		})
+	})
+}
+
+// The minute runs out while the connection is lost. What is wanted from then on
+// is the old profile, not only what is stored.
+func TestUnconfirmedChangeOfALostConnection(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		time.Sleep(2 * time.Minute)
+		w.os.set(func(o *fakeOS) { delete(o.dead, athens) })
+		w.os.move(platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"})
+		a.until("EXIT_ACTIVE")
+		w.os.mu.Lock()
+		defer w.os.mu.Unlock()
+		if a.mode("p1") != "manual" || w.os.c.Guard.Strict {
+			t.Errorf("the profile says %s, the guard is strict: %v", a.mode("p1"), w.os.c.Guard.Strict)
+		}
+	})
+}
+
 func TestOnlyOneChangeWaits(t *testing.T) {
 	in(t, func(w *world) {
 		a, _ := w.ready(nil)
@@ -231,6 +307,160 @@ func TestLocalNetworkOnlyWhereTrusted(t *testing.T) {
 			t.Error("closed at home")
 		}
 		a.until("EXIT_ACTIVE")
+	})
+}
+
+func atHome(change set) set {
+	out := set{"lanAccess": true, "autoConnect": set{"onLogin": false, "onUntrustedWifi": false, "trustedNetworkIds": []string{"net-home"}, "onlyOnAcPower": false}}
+	for k, v := range change {
+		out[k] = v
+	}
+	return out
+}
+
+// What was open at home is closed on another network, also when nothing can be
+// connected there.
+func TestLocalNetworkOfAnotherPlaceWhileBlocked(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(atHome(set{"failureMode": "strict"}))
+		a.connect("p1")
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		a.until("BLOCKED TUNNEL_LOST")
+		w.os.hook(noRoute)
+		w.os.move(platform.NetworkInfo{ID: "net-evil", Label: "Free Wi-Fi", Kind: "wifi"})
+		time.Sleep(time.Second)
+		if got := w.lan(); len(got) != 0 {
+			t.Errorf("state %s, on a network nobody trusts, still reachable outside the tunnel: %v", say(a.snap()), got)
+		}
+	})
+}
+
+// Taking a permission back works in every state, and it does not wait for
+// anything that is going on.
+func TestPermissionIsTakenBackAtAnyTime(t *testing.T) {
+	remove := func(a *app, id any) map[string]any {
+		return a.apply(a.ask("policy.preview", set{"kind": "firewall-rule", "removeRuleId": id}))
+	}
+	closed := func(a *app, _ any) map[string]any {
+		return a.apply(a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 1, "failureMode": "strict"})}))
+	}
+	whileBlocked := func(w *world, a *app) {
+		w.os.hook(noRoute)
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.emit(platform.EventTunnelLost)
+		time.Sleep(2 * time.Second)
+	}
+	whileTrying := func(w *world, a *app) {
+		w.os.hook(func(ctx context.Context, step string) error {
+			if step == "Activate" {
+				<-ctx.Done() // for as long as it is allowed to take
+				return ctx.Err()
+			}
+			return nil
+		})
+		w.os.emit(platform.EventTunnelLost)
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		for w.os.count("Activate") < 2 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	for name, c := range map[string]struct {
+		state func(w *world, a *app)
+		take  func(a *app, rule any) map[string]any
+		rule  bool
+	}{
+		"a rule while blocked":                      {whileBlocked, remove, true},
+		"a rule during an attempt":                  {whileTrying, remove, true},
+		"a rule while connected":                    {func(*world, *app) {}, remove, true},
+		"the whole local network while blocked":     {whileBlocked, closed, false},
+		"the whole local network during an attempt": {whileTrying, closed, false},
+		"the whole local network while connected":   {func(*world, *app) {}, closed, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) {
+				change := set{"failureMode": "strict"}
+				if !c.rule {
+					change = atHome(change)
+				}
+				a, _ := w.ready(change)
+				a.until("OFF")
+				a.connect("p1")
+				var id any
+				if c.rule {
+					pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.0/24", "any-lan", nil)})
+					a.wantOp(a.op(a.apply(pv)), "ok", "")
+					a.ask("policy.confirm", set{"changeId": pv["changeId"]})
+					rules := a.ask("service.status", set{})["rules"].([]any)
+					id = rules[len(rules)-1].(map[string]any)["ruleId"]
+				}
+				if len(w.lan()) == 0 {
+					t.Fatal("nothing is open, so this proves nothing")
+				}
+				c.state(w, a)
+				attempts, began := w.os.count("Prepare"), time.Now()
+				a.wantOp(a.op(c.take(a, id)), "ok", "")
+				if took := time.Since(began); took > time.Second {
+					t.Errorf("it took %v", took)
+				}
+				if got := w.lan(); len(got) != 0 {
+					t.Errorf("state %s, still open: %v", say(a.snap()), got)
+				}
+				if name == "the whole local network while connected" && (w.os.count("Prepare") != attempts || a.snap().PendingConfirmation != nil) {
+					t.Error("it was connected again, or it asks for a confirmation")
+				}
+				time.Sleep(time.Hour)
+				if got := w.lan(); len(got) != 0 {
+					t.Errorf("an hour later state %s, open again: %v", say(a.snap()), got)
+				}
+				if slices.Contains(w.os.flows()[1:], "open") {
+					t.Errorf("a gap: %q", w.os.flows())
+				}
+			})
+		})
+	}
+}
+
+// Another change waits for its confirmation. Taking that one back must not
+// bring the permission back.
+func TestPermissionTakenBackWhileAChangeWaits(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(atHome(nil))
+		a.until("OFF")
+		a.connect("p1")
+		a.op(a.apply(a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", atHome(set{"revision": 1, "failureMode": "strict"}))})))
+		a.wantOp(a.op(a.apply(a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"revision": 2, "failureMode": "strict"})}))), "ok", "")
+		if got := w.lan(); len(got) != 0 || a.snap().PendingConfirmation == nil {
+			t.Errorf("open: %v, waiting: %v", got, a.snap().PendingConfirmation)
+		}
+		time.Sleep(2 * time.Minute)
+		a.until("EXIT_ACTIVE")
+		if got := w.lan(); len(got) != 0 || a.mode("p1") != "manual" {
+			t.Errorf("after the other change was taken back: open %v, mode %s", got, a.mode("p1"))
+		}
+		w.restart()
+		a = w.app(ann)
+		a.until("EXIT_ACTIVE")
+		if got := w.lan(); len(got) != 0 {
+			t.Errorf("open after a restart: %v", got)
+		}
+	})
+}
+
+func TestRuleTakenBackWhileBlockedByItsUndo(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		pv := a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.0/24", "any-lan", nil)})
+		a.wantOp(a.op(a.apply(pv)), "ok", "")
+		w.os.set(func(o *fakeOS) { o.dead[athens] = true })
+		w.os.hook(noRoute)
+		w.os.emit(platform.EventTunnelLost)
+		time.Sleep(2 * time.Second)
+		a.wantOp(a.op(a.ask("policy.rollback", set{"changeId": pv["changeId"]})), "ok", "")
+		if got := w.lan(); len(got) != 0 {
+			t.Errorf("state %s, the guard still lets through %v", say(a.snap()), got)
+		}
 	})
 }
 
