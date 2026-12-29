@@ -4,7 +4,8 @@ import { DIST as dist, expect, plain } from "../../apps/desktop/e2e/harness";
 const files = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((name) => /\.(html|js|css)$/.test(name));
 const read = (name: string): string => readFileSync(dist + name, "utf8");
 
-const test = plain.extend({ baseURL: "http://127.0.0.1:4174" });
+// The release stands beside the demo, one port further.
+const test = plain.extend({ baseURL: async ({ baseURL }, use) => use(baseURL!.replace(/\d+$/, (port) => String(Number(port) + 1))) });
 
 test("the release holds nothing of the demo", () => {
   expect(files.length).toBeGreaterThan(10);
