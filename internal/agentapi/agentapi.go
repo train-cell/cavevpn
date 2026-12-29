@@ -101,6 +101,14 @@ type Attention interface {
 	Watched() bool // true while an app window is on screen
 }
 
+// Rechecker is optional for a Host. A module calls it when it learns that the
+// running connection may no longer be the one the person chose. The engine then
+// asks its TunnelSource again and stops calling the connection protected until
+// the answer is in. A refusal ends the tunnel; a strict guard stays in place.
+type Rechecker interface {
+	Recheck()
+}
+
 // Waker is optional for a Module. The engine calls it when the first window
 // becomes visible, so the module does not wait for its next slow tick.
 type Waker interface {
