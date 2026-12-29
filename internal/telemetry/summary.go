@@ -12,7 +12,7 @@ import (
 const (
 	NoSession      = "NO_SESSION"       // nothing is running
 	NotMeasured    = "NOT_MEASURED"     // no value yet, or this system offers none
-	HistoryOff     = "HISTORY_OFF"      // the person did not ask for history
+	HistoryOff     = "HISTORY_OFF"      // nothing is stored, and history is off
 	HistoryMissing = "HISTORY_UNUSABLE" // the file cannot be read or written
 )
 

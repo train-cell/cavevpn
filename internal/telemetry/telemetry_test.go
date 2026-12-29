@@ -180,7 +180,10 @@ var rxExit = map[string]any{"direction": "rx", "leg": "exit"}
 func TestTheDictionaryIsTheOneOfTheContract(t *testing.T) {
 	var metric struct {
 		Properties struct {
-			Name struct{ Enum []string }
+			Name   struct{ Enum []string }
+			Labels struct {
+				Properties map[string]struct{ Enum []string }
+			}
 		}
 	}
 	var failure struct {
@@ -198,18 +201,13 @@ func TestTheDictionaryIsTheOneOfTheContract(t *testing.T) {
 		}
 	}
 	seen := map[string]bool{}
-	values := map[string][]string{
-		"direction": {"rx", "tx"}, "leg": {"local", "exit"}, "family": {"v4", "v6"},
-		"outcome": {"ok", "error", "timeout"}, "check": {"tunnel", "dns", "egress", "block"},
-		"cause": {"dns", "exit", "other"}, "process": {"agent"},
-	}
 	for _, s := range Catalog {
 		seen[s.Metric.Name] = true
 		if !slices.Contains(metric.Properties.Name.Enum, s.Metric.Name) {
 			t.Errorf("%s is not in the contract", s.Metric.Name)
 		}
 		for k, v := range s.Labels {
-			if !slices.Contains(values[k], v) {
+			if !slices.Contains(metric.Properties.Labels.Properties[k].Enum, v) {
 				t.Errorf("%s has the label %s=%s", s.Metric.Name, k, v)
 			}
 		}
@@ -369,7 +367,8 @@ func TestE10_03ClocksThatJump(t *testing.T) {
 		l.mu.Lock()
 		l.offset -= 30 * time.Minute
 		l.mu.Unlock()
-		time.Sleep(5 * time.Minute)
+		// Long enough to reach the minutes that were already written once.
+		time.Sleep(35 * time.Minute)
 		now := l.Now()
 		for _, w := range []string{"session", "24h"} {
 			item := find(t, window(t, m, w), "vpn_transfer_bytes_total", rxExit)
@@ -390,13 +389,24 @@ func TestE10_03ClocksThatJump(t *testing.T) {
 
 		// Sleep: the wall clock moves on, the monotonic one does not.
 		before, _ := total(find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rxExit))
+		slept := l.Now()
 		l.mu.Lock()
 		l.offset += 2 * time.Hour
 		l.mu.Unlock()
 		time.Sleep(time.Minute)
-		after, gaps := total(find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rxExit))
-		if gaps == 0 || after-before > 61_000 {
-			t.Fatalf("sleep was measured: %v bytes more, %d gaps", after-before, gaps)
+		item := find(t, window(t, m, "session"), "vpn_transfer_bytes_total", rxExit)
+		if after, _ := total(item); after-before > 61_000 {
+			t.Fatalf("sleep was measured: %v bytes more", after-before)
+		}
+		for i, p := range item.Points {
+			at, _ := time.Parse(time.RFC3339, p.At)
+			if p.Value != nil && at.After(slept.Add(time.Minute)) && at.Before(slept.Add(119*time.Minute)) {
+				t.Fatalf("a value at %s, in the middle of sleep", p.At)
+			}
+			if at.After(slept) && i > 0 && item.Points[i-1].Value != nil && p.Value != nil && at.After(slept.Add(2*time.Hour)) &&
+				item.Points[i-1].At < stamp(slept.Add(time.Minute)) {
+				t.Fatal("no gap where the computer slept")
+			}
 		}
 		m.Stop()
 	})
@@ -682,9 +692,94 @@ func TestE10_06TheQuotaHoldsAndDeletingWorksWhileCollecting(t *testing.T) {
 		if !find(t, window(t, m, "24h"), "vpn_transfer_bytes_total", rxExit).Available {
 			t.Fatal("collecting did not go on")
 		}
+		if !l.Preferences().HistoryEnabled {
+			t.Fatal("deleting moved the switch")
+		}
+	})
+}
+
+func TestStoppingHistoryKeepsWhatIsStoredUntilItExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		l.history = true
+		m := l.start(t, Options{})
+		stored := func(w string) (contracts.MetricSummary, contracts.MetricSummarySeriesItem) {
+			s := window(t, m, w)
+			return s, find(t, s, "vpn_transfer_bytes_total", rxExit)
+		}
+		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
+		time.Sleep(10*time.Minute + time.Second)
+		// The switch counts from the moment it moves, even if the event about
+		// it is late.
+		l.mu.Lock()
+		l.history = false
+		l.mu.Unlock()
+		time.Sleep(5 * time.Minute)
 		l.prefer(m, false)
-		if _, names := onlyHistory(t, l.folder); len(names) != 0 {
-			t.Fatalf("history was turned off and left %v", names)
+		_, item := stored("24h")
+		before, _ := total(item)
+		if before > 610_000 {
+			t.Fatalf("%v bytes were written after the switch", before)
+		}
+		time.Sleep(20 * time.Minute)
+		s, item := stored("24h")
+		if after, _ := total(item); s.HistoryEnabled || before < 590_000 || after != before {
+			t.Fatalf("%v bytes were stored, %v after twenty minutes of being off", before, after)
+		}
+
+		// On again: the pause is a gap.
+		l.prefer(m, true)
+		time.Sleep(10 * time.Minute)
+		if _, item = stored("24h"); true {
+			if sum, gaps := total(item); gaps == 0 || sum < before+500_000 {
+				t.Fatalf("%v bytes with %d gaps after turning history on again", sum, gaps)
+			}
+		}
+
+		// Off for good. The rows still expire while the agent runs.
+		l.prefer(m, false)
+		time.Sleep(26 * time.Hour)
+		if _, item = stored("24h"); item.Available || *item.ReasonCode != HistoryOff {
+			t.Fatalf("minutes outlived their day: %+v", item)
+		}
+		if _, item = stored("7d"); !item.Available {
+			t.Fatal("the hours are gone too early")
+		}
+		cleared := ask[contracts.HistoryClearResponse](t, m, "history.clear", map[string]any{"scope": "metrics"})
+		if _, names := onlyHistory(t, l.folder); len(names) != 0 || len(cleared.Cleared) != 1 {
+			t.Fatalf("deleting while off left %v", names)
+		}
+		if _, item = stored("7d"); item.Available || *item.ReasonCode != HistoryOff {
+			t.Fatal("deleted hours are still shown")
+		}
+		m.Stop()
+	})
+}
+
+func TestOldDataIsGoneBeforeAnybodyReadsIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		l.history = true
+		m := l.start(t, Options{})
+		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
+		time.Sleep(10 * time.Minute)
+		m.Stop()
+		l.mu.Lock()
+		l.history, l.snapshot = false, state("OFF", "OFF")
+		l.mu.Unlock()
+		time.Sleep(30 * 24 * time.Hour) // the computer was not used
+
+		m = l.start(t, Options{})
+		defer m.Stop()
+		// Start has returned and nothing has been asked yet.
+		s, err := existing(l.folder, quota)
+		if err != nil || s == nil {
+			t.Fatalf("no file to look into: %v", err)
+		}
+		defer s.close()
+		var left int
+		if err := s.db.QueryRow("SELECT count(*) FROM bucket").Scan(&left); err != nil || left != 0 {
+			t.Fatalf("%d rows from last month (%v)", left, err)
 		}
 	})
 }
@@ -733,7 +828,13 @@ func TestATroubledSourceNeverHoldsUpTheEngine(t *testing.T) {
 					t.Fatal("the engine had to wait")
 				}
 				time.Sleep(5 * time.Minute)
-				window(t, m, "session")
+				// The other sources go on: a new state is seen within seconds.
+				l.enter(m, state("BLOCKED", "DIRECT"))
+				time.Sleep(3 * time.Second)
+				events := window(t, m, "session").Events
+				if len(events) == 0 || events[len(events)-1].Code != "TRAFFIC_BLOCKED" {
+					t.Fatalf("the timeline stopped with the counters: %v", events)
+				}
 				m.Stop()
 				time.Sleep(time.Hour) // let the hanging reading end
 			})

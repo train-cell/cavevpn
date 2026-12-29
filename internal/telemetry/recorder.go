@@ -94,6 +94,7 @@ type recorder struct {
 	axis    axis
 	session *session
 	// history collects whole minutes for the file, or is nil without consent.
+	// Turning it off drops what was not written yet.
 	history *Track
 
 	snapshot *contracts.Snapshot
@@ -140,6 +141,21 @@ func (r *recorder) setHistory(on bool) {
 	} else if !on {
 		r.history = nil
 	}
+}
+
+// finished takes the minutes that are over out of memory, or all of them.
+func (r *recorder) finished(now time.Time, everything bool) []*row {
+	t := r.history
+	if t == nil {
+		return nil
+	}
+	n := 0
+	for n < len(t.rows) && (everything || t.rows[n].start+t.width <= now.Unix()) {
+		n++
+	}
+	rows := append([]*row{}, t.rows[:n]...)
+	t.rows = append([]*row{}, t.rows[n:]...)
+	return rows
 }
 
 // putBack keeps minutes that could not be written for another try. When the

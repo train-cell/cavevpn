@@ -48,9 +48,15 @@ type Module struct {
 	disk    sync.Mutex
 	store   *store
 	limit   int64
-	trouble bool          // the last attempt to use the file failed
-	expired time.Duration // when old rows were last removed
+	trouble bool      // the last attempt to use the file failed
+	expired time.Time // when old rows were last removed
 }
+
+var (
+	_ agentapi.Module   = (*Module)(nil)
+	_ agentapi.Observer = (*Module)(nil)
+	_ agentapi.Waker    = (*Module)(nil)
+)
 
 // New prepares the module. It touches nothing before Start.
 func New(options Options) *Module {
@@ -73,6 +79,9 @@ func (m *Module) Start(ctx context.Context, host agentapi.Host) error {
 	m.safely(func() {
 		m.followHistory()
 		m.locked(func() { m.recorder.observe(&snapshot, m.now()) })
+		// The agent may have been off for weeks. What expired meanwhile goes
+		// before anybody can ask for it.
+		m.flush(ctx, false)
 	})
 	go func() {
 		defer close(m.done)
@@ -102,8 +111,8 @@ func (m *Module) Stop() error {
 	return nil
 }
 
-// Wake takes a reading soon. The agent calls it when a window appears, so that
-// the numbers in it are not half a minute old.
+// Wake implements agentapi.Waker. It takes a reading soon, so that the numbers
+// in a window that just appeared are not half a minute old.
 func (m *Module) Wake() {
 	select {
 	case m.wake <- struct{}{}:
@@ -181,7 +190,6 @@ func (m *Module) run(ctx context.Context) {
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	next := time.Duration(-1) // due time of the next reading, or none
-	m.safely(func() { m.flush(ctx, false) })
 	for {
 		running := false
 		m.locked(func() { running = m.recorder.session != nil })
@@ -281,15 +289,12 @@ func (m *Module) read(ctx context.Context) *agentapi.Counters {
 	}
 }
 
-// followHistory applies the preference. Turning history off removes it.
+// followHistory applies the preference. Stopping and deleting are separate
+// choices: off means that nothing more is written, while the stored points
+// stay readable until they expire or the person deletes them.
 func (m *Module) followHistory() {
 	on := m.host.Preferences().HistoryEnabled
 	m.locked(func() { m.recorder.setHistory(on) })
-	m.disk.Lock()
-	defer m.disk.Unlock()
-	if !on {
-		m.trouble = m.erase() != nil
-	}
 }
 
 func (m *Module) erase() error {
@@ -301,35 +306,20 @@ func (m *Module) erase() error {
 	return eraseHistory(m.host.DataDir())
 }
 
-// flush writes finished minutes, or all of them at the end.
+// flush writes finished minutes, or all of them at the end, and lets old rows
+// expire. The latter goes on while history is off.
 func (m *Module) flush(ctx context.Context, everything bool) {
 	// Locked before any row leaves memory. A summary would otherwise miss the
 	// minutes that are on their way to the file.
 	m.disk.Lock()
 	defer m.disk.Unlock()
-	at := m.now()
-	now := at.wall
+	now := m.host.Now()
 	var rows []*row
-	on := false
-	m.locked(func() {
-		t := m.recorder.history
-		if on = t != nil; !on {
-			return
-		}
-		n := 0
-		for n < len(t.rows) && (everything || t.rows[n].start+t.width <= now.Unix()) {
-			n++
-		}
-		rows = append(rows, t.rows[:n]...)
-		t.rows = append(t.rows[:0:0], t.rows[n:]...)
-	})
-	// Without anything new the file is only touched once an hour, to let old
-	// rows expire.
-	if !on || (len(rows) == 0 && m.expired > 0 && at.mono-m.expired < time.Hour) {
-		return
+	// Asked again here: the switch may have moved a moment ago.
+	if m.host.Preferences().HistoryEnabled {
+		m.locked(func() { rows = m.recorder.finished(now, everything) })
 	}
-	// The person may have turned history off while this waited.
-	if !m.host.Preferences().HistoryEnabled {
+	if since := now.Sub(m.expired); len(rows) == 0 && since >= 0 && since < time.Hour {
 		return
 	}
 	if m.store == nil {
@@ -344,14 +334,15 @@ func (m *Module) flush(ctx context.Context, everything bool) {
 			return
 		}
 	}
-	m.expired = max(1, at.mono)
 	// A stop in the middle of a write must not lose the minute.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	m.trouble = m.store.write(ctx, rows, now) != nil
 	if m.trouble {
 		m.locked(func() { m.recorder.putBack(rows) })
+		return
 	}
+	m.expired = now
 }
 
 // Handlers implements agentapi.Module.
@@ -426,10 +417,6 @@ func (m *Module) stored(ctx context.Context, window string, on bool, now moment)
 		width, shown, keep = 3600, 3600, keepHour
 	}
 	c := chart{width: shown, when: utc}
-	if !on {
-		c.why = HistoryOff
-		return c
-	}
 	m.disk.Lock()
 	defer m.disk.Unlock()
 	if m.store == nil {
@@ -458,12 +445,17 @@ func (m *Module) stored(ctx context.Context, window string, on bool, now moment)
 		}
 	})
 	c.rows = regroup(rows, shown)
-	if len(c.rows) == 0 && m.trouble {
+	switch {
+	case len(c.rows) > 0:
+	case m.trouble:
 		c.why = HistoryMissing
+	case !on:
+		c.why = HistoryOff
 	}
 	return c
 }
 
+// clear deletes and nothing else. A history that is on goes on afterwards.
 func (m *Module) clear(ctx context.Context, scope string) (any, *agentapi.Error) {
 	out := contracts.HistoryClearResponse{Cleared: []string{}}
 	if scope != "metrics" && scope != "audit" && scope != "all" {
