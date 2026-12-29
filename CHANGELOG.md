@@ -22,6 +22,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Third-party notices now carry the full licence texts and copyright lines, read from the locked sources. A check fails when a dependency brings a licence that is not allowed, and another one searches the finished packages for build tools that must stay behind.
 
 - Admin panel of the gateway in Greek and English: where each group goes out, devices and invitations, paths and exits, filters and exceptions, local access, activity, settings and backups. Every change shows its effect first and waits for a confirmation with the gateway's own countdown. It works by keyboard and screen reader, in light, dark and high contrast colours.
+- Linux: a resolver of our own, Unbound 1.26.3 with OpenSSL 3.5.10, built from Debian's sources. The packages do not touch the DNS service of the system. Its security updates come with Cave VPN.
 
 ### Changed
 - The project is now called Cave VPN.

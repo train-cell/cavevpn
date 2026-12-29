@@ -40,6 +40,25 @@ The service tells the module which parts it may replace (`updates.Part`). A part
 
 A program that updates itself calls `updates.Guard` before anything else, and ends if it returns true.
 
+## The resolver inside the Linux packages
+
+The desktop packages for Linux bring their own Unbound, in `/usr/libexec/cavevpn/unbound`. The one of the system would start as a service of its own on port 53, and on some systems it may only read its own folder.
+
+**The security updates of this Unbound, and of the OpenSSL inside it, come with a new version of Cave VPN and not with the updates of the system.** Whoever publishes Cave VPN has to follow [Debian's list for Unbound](https://security-tracker.debian.org/tracker/source-package/unbound) and [for OpenSSL](https://security-tracker.debian.org/tracker/source-package/openssl). `cavevpn doctor` names the version in use and says whether it is ours.
+
+The program is built from Debian's sources with their security fixes. `scripts/desktop/unbound/versions.env` holds the exact versions and the date of the copy of Debian they come from. To update it, change the date and the versions there and run
+
+```
+scripts/desktop/unbound/build.sh OUTPUT_FOLDER --update-licences
+python3 tools/gen_sbom.py
+```
+
+The build needs Docker. It refuses a program that asks the system for more than the C library, needs a newer one than Ubuntu 22.04 has, or carries licence texts that nobody has read. The same input gives the same file, byte for byte.
+
+## A gateway on the same computer
+
+The desktop app and the home gateway cannot share a computer in this version. Both guard the network, and their packages refuse to be installed together. Put the gateway on a computer or a virtual machine of its own.
+
 ## Reasons
 
 `updates.*` answers with a `reasonCode` in the status, or with `UPDATE_REJECTED` and `reason`:
