@@ -1,5 +1,5 @@
 import type { ApiError, Snapshot } from "@cavevpn/contracts";
-import { EXPLAINED } from "./explain.gen";
+import { EXPLAINED, LACKING } from "./explain.gen";
 import { OWN_REASONS } from "./reasons";
 import type { Lang } from "./translate";
 
@@ -44,16 +44,15 @@ export interface ReasonText {
   next: string;
 }
 
+const inLang = (row: readonly [string, string, string, string], lang: Lang): ReasonText => (lang === "el" ? { title: row[0], next: row[1] } : { title: row[2], next: row[3] });
+
 /** The words for a code: the fixed ones where there are some, otherwise those of the service. */
 function find(code: string, lang: Lang): ReasonText | null {
-  const at = lang === "el" ? 0 : 1;
   if (Object.hasOwn(OWN_REASONS, code)) {
-    const [title, next] = OWN_REASONS[code]![at];
+    const [title, next] = OWN_REASONS[code]![lang === "el" ? 0 : 1];
     return { title, next };
   }
-  if (!Object.hasOwn(EXPLAINED, code)) return null;
-  const row = EXPLAINED[code]!;
-  return { title: row[at * 2]!, next: row[at * 2 + 1]! };
+  return Object.hasOwn(EXPLAINED, code) ? inLang(EXPLAINED[code]!, lang) : null;
 }
 
 export const hasReason = (code: string): boolean => find(code, "en") !== null;
@@ -69,11 +68,31 @@ export function reasonText(code: string, lang: Lang): ReasonText {
 }
 
 /**
- * The words for an error. Its code is a wide class, and "reason" says exactly
- * what it was. A reason without words is shown as unknown: the words of its
- * class could be about something else.
+ * Sentences about what a computer or an exit lacks, by the names the service
+ * uses. The same sentence is said once. A name without words is shown as it is,
+ * so it can be looked up.
+ */
+export function lackText(names: readonly string[], lang: Lang): string {
+  const say = (name: string): string => {
+    if (!Object.hasOwn(LACKING, name)) return lang === "el" ? `Λείπει κάτι που δεν γνωρίζω: ${name}.` : `Something is missing that this app does not know: ${name}.`;
+    const { title, next } = inLang(LACKING[name]!, lang);
+    return next ? `${title}. ${next}` : `${title}.`;
+  };
+  return [...new Set(names.map(say))].join(" ");
+}
+
+/** Only names of things pass. Anything else could be text of an operating system. */
+const isName = (value: unknown): value is string => typeof value === "string" && /^[a-z_][a-z0-9_.-]{0,63}$/.test(value);
+
+/**
+ * The words for an error. Its code is a wide class, "reason" says exactly what
+ * it was, and "missing" names what was not there. A reason without words is
+ * shown as unknown: the words of its class could be about something else.
  */
 export function errorText(error: Pick<ApiError, "reasonCode" | "safeParams">, lang: Lang): ReasonText {
-  const exact = error.safeParams?.["reason"];
-  return reasonText(typeof exact === "string" && /^[A-Z][A-Z0-9_]*$/.test(exact) ? exact : error.reasonCode, lang);
+  const { reason, missing } = error.safeParams ?? {};
+  if (typeof reason === "string" && /^[A-Z][A-Z0-9_]*$/.test(reason)) return reasonText(reason, lang);
+  const text = reasonText(error.reasonCode, lang);
+  const names = Array.isArray(missing) ? missing.filter(isName) : [];
+  return names.length ? { title: text.title, next: lackText(names, lang) } : text;
 }
