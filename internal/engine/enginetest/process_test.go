@@ -563,6 +563,7 @@ func TestRecoverDoesNotCompete(t *testing.T) {
 	m.start("")
 	m.app().until("EXIT_ACTIVE")
 	_ = m.proc.Process.Signal(syscall.SIGSTOP)
+	time.Sleep(200 * time.Millisecond) // until all of it stands still
 	defer func() { _ = m.proc.Process.Signal(syscall.SIGCONT) }()
 	c, out := m.console("en", nil)
 	if code := c.Recover(context.Background()); code != rescue.Cannot || !strings.Contains(out.String(), "STOP-IT") || m.computer().Guard == nil {

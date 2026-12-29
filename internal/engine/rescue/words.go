@@ -45,6 +45,8 @@ var words = map[string][2]string{
 	"left alone":      {"Αυτά έμειναν όπως τα άφησε το άλλο πρόγραμμα:", "This was left the way the other program set it:"},
 	"failed":          {"Δεν αναιρέθηκαν όλα.", "Not everything was undone."},
 
+	"id sysctl-src-valid-mark": {"Μια ρύθμιση του πυρήνα που χρειάζεται η σήραγγα", "A kernel setting that the tunnel needs"},
+
 	"kind firewall":  {"Ο κανόνας που σταματά την κίνηση έξω από το VPN", "The rule that stops traffic outside the VPN"},
 	"kind interface": {"Η σήραγγα του VPN", "The VPN tunnel"},
 	"kind route":     {"Οι διαδρομές προς τη σήραγγα", "The routes into the tunnel"},
