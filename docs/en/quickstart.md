@@ -1,71 +1,99 @@
-# Quick Start & Third-Party Verification Guide (English)
+# Quick start
 
-This guide covers all 8 user workflows from Section 9 and provides a reproducible verification checklist for independent reviewers.
+[Ελληνικά](../el/quickstart.md)
 
-## 1. Local DNS Filters Only (Zero VPN Exit Required)
-1. Launch the desktop app (`apps/desktop` or local package `dist/cavevpn-macos-arm64-desktop-unsigned.tar.gz`).
-2. Complete the 4-step **Onboarding** wizard (`reports/screenshots/desktop-1440x900-onboarding.png`).
-3. In **Filters** (`reports/screenshots/desktop-1440x900-filters.png`), explicitly select a DNS-over-TLS upstream (`Quad9`, `Mullvad`, or `Cloudflare`). No DNS changes occur until selected.
-4. Small starter lists for `ads` and `trackers` work offline. The bundled `phishing` and `malware` files are placeholders, so download a real list for those categories. Use **Why Blocked?** to inspect any domain locally with zero network queries.
-5. Status clearly displays `Local filters only (no VPN)` — your home IP remains visible.
+There is no release yet. You can look at the app without risk, or build a package yourself. What has been proven on which system is in the [feature matrix](../feature-matrix.md).
 
-More about providers, lists, limits and other DNS programs: [DNS and local filters](dns.md).
+## Look first
 
-## 2. Import an Existing WireGuard `.conf`
-1. On **Connect** (`reports/screenshots/desktop-1440x900-dark-en.png`), click **+ Add Exit**.
-2. Paste or load a standard WireGuard `.conf`. Forbidden shell hooks (`PreUp`, `PostUp`, `PreDown`, `PostDown`, `SaveConfig`) are rejected (`E04-02`).
-3. Search or pick the location on the offline 3D globe (pressing **Enter** previews only; it never initiates a connection), then click **Connect**.
-4. Open **Details** to inspect local proof badges (`Tunnel`, `DNS`, `IPv6`, `Kill Switch`) and optionally trigger opt-in external exit verification.
-
-## 3. Your own exit server
 ```bash
-sudo apt install ./cavevpn-gateway_*.deb
-sudo cavectl exit init --device-key <publicKey> --dry-run     # shows every change
-sudo cavectl exit init --device-key <publicKey>
-sudo cavectl exit confirm                                     # from a new SSH connection
+pnpm install --frozen-lockfile
+python3 tools/task.py demo
 ```
-The app shows these commands with your key in them. Without the confirmation the server goes back by itself after five minutes. Step by step: [exit server](exit.md).
 
-## 4. A gateway at home
+This opens the finished app with made-up data. It says so on every page, and nothing on your computer changes.
+
+## Install
+
+| System | How |
+|---|---|
+| Ubuntu 22.04 or later, Debian 12 or later | `scripts/package.sh linux-desktop-arm64` or `linux-desktop-x64`, then `sudo apt install ./cave-vpn_*.deb` |
+| Fedora | The same script, then `sudo dnf install ./cave-vpn-*.rpm` |
+| macOS, Windows | Can be built, never tried on a real computer. Do not install it on one you need. |
+
+Only the person who installed it may use the app. Anybody else sees the line that an administrator has to run for them.
+
+## Choose where you start
+
+The app asks at its first start. You can change your mind later, and you can leave the guide at every step without turning anything on.
+
+### I only want filters
+
+You need nothing else, and your address does not change.
+
+1. Choose **Local filters** in the guide, or open **Filters** later.
+2. Choose who answers your DNS questions. Nothing changes before you do.
+3. Turn on ads and trackers. For phishing and malware, download a list first: the files that come with the app are only placeholders.
+
+The window says that filters are on and the VPN is off. When a page does not open, **Why is it blocked?** names the list. More: [DNS and local filters](dns.md).
+
+### I have a WireGuard file
+
+1. Press **Add exit** and open the `.conf` file, or paste its text.
+2. Read what the app found. A file that wants to run commands is refused.
+3. Give it a name and a place, and save. Saving does not connect.
+4. Press **Connect**.
+
+Websites now see the address of that server. A country you gave the exit is your own note. It proves nothing about where the server stands.
+
+### I want an exit of my own
+
+You need a Linux server somewhere else. The app shows every command, and it takes about ten minutes: [exit server](exit.md).
+
+### I want to go out through my home
+
+You need a Linux computer or a virtual machine at home that stays on: [home gateway](gateway.md).
+
+## What the window tells you
+
+| It says | It means |
+|---|---|
+| **VPN is off** | Traffic takes its usual way, and websites see your own address. |
+| **External exit active** | Tunnel, DNS and block were checked. Traffic goes out at the exit. |
+| **Limited protection** | It works, but one thing is not proven. The line under it says which. |
+| **Internet is cut for protection** | The tunnel is gone and nothing gets out beside it. Press **Try again** or **Disconnect**. |
+
+Green appears only while the proof is fresh. If the service stops answering, green goes away.
+
+## Two ways to be protected
+
+- **By hand.** Blocks when the tunnel drops. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. After a restart of the computer it is off.
+- **Strict.** Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. **Combined protection** adds the filters and cannot be weakened.
+
+macOS cannot keep the strict promise while it starts, so the app does not offer it there.
+
+A printer or another device at home stays reachable if you add a rule for it in **Firewall**. The rule names one service on one network and can end by itself.
+
+## When something is wrong
+
+If the app does not open, or the Internet stays cut, these work without the app, without the service and without the Internet:
+
 ```bash
-sudo apt install ./cavevpn-gateway_*.deb
-sudo cavectl setup --dry-run
-sudo cavectl setup
-sudo cavectl confirm
+sudo cavevpn doctor     # what is in place
+sudo cavevpn recover    # asks, then gives the network back
 ```
-The admin panel answers on the gateway only. Open an SSH tunnel with `ssh -L 7879:localhost:7879 you@gateway` and go to `http://localhost:7879`. Step by step, also for a virtual machine: [home gateway](gateway.md).
 
-## 5. Combined Protection (`GATEWAY_EXIT`)
-Select **Combined Protection** in the connection dock. Enforces strict fail-closed kill switch (`block`), active DNS filters, `lanAccess=false`, and zero app exclusions. If the exit tunnel drops, all protected traffic halts cleanly without WAN fallback (`T05`).
+On Windows, in a terminal with administrator rights: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor`, and `recover`. On a gateway or an exit server: `sudo cavectl doctor`. [More](../ipc.md#when-nobody-answers)
 
-## 6. Movie Preset & Home Device Groups (TV / Casting)
-- **Movie** locks the active exit and suspends non-essential probes. If a streaming service rejects the VPN IP, Cave VPN explains clearly without auto-switching country, DNS, or security policy (`E11-04`).
-- TVs enrolled as `dns-only` display honest DNS-only coverage. Casting allows only a single RFC1918 `/32` host per enrolled device, never a global LAN exemption (`E11-05`).
+## Remove it
 
-## 7. Disconnect, Pause & Recovery
-- Clicking **Disconnect** returns cleanly to `VPN off` and removes Cave VPN guard rules.
-- Pause is strictly forbidden in lockdown mode and automatically cancels on wake after suspend (`E11-01`).
-- When the app does not open or the network stays closed, `sudo cavevpn doctor` says what is in place and `sudo cavevpn recover` undoes it. On Windows, use `& "$env:ProgramFiles\Cave VPN\cavevpn.exe"` instead of `sudo cavevpn`, in a terminal with administrator rights. Both work without the app, without the service and without the Internet. [Details](../ipc.md#when-nobody-answers)
-- On a gateway or exit server, also without a network: `sudo cavectl doctor` says what is wrong, `sudo cavectl recover` gives a code for a new password.
-
-## 8. Remove a gateway or exit server
 ```bash
-sudo apt remove cavevpn-gateway    # keeps keys, devices and settings
-sudo apt purge cavevpn-gateway     # leaves nothing of the project
+sudo apt remove cave-vpn    # keeps your settings and exits
+sudo apt purge cave-vpn     # deletes them too
 ```
-Other firewall tables, other WireGuard interfaces and the DNS of the machine are not touched.
 
----
+On Fedora: `sudo dnf remove cave-vpn`, and delete `/var/lib/cavevpn` yourself if you want the settings gone. The connection ends first and the network is given back. If that is not possible, the removal stops and says what to do. Other VPNs and your own firewall rules are not touched.
 
-## Independent Third-Party Verification Guide
-Reviewers can reproduce every local & isolated-lab verification check without modifying host networking:
-```bash
-python3 tools/task.py doctor
-python3 tools/task.py test
-python3 tools/task.py test-ui
-python3 tools/task.py lab-up && python3 tools/task.py lab-test && python3 tools/task.py lab-down
-python3 tools/secret_scan.py --packages dist
-sh scripts/lifecycle_test.sh
-python3 tools/task.py verify
-```
-Inspect `reports/verification.md`, `reports/lab-report.json`, `reports/perf-report.md`, `reports/ui-report.json`, `reports/sbom.cdx.json`, and `dist/SHA256SUMS.txt`.
+## Check it yourself
+
+You do not have to believe us: [how to check Cave VPN](verify.md).

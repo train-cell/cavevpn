@@ -1,21 +1,25 @@
-# Security Policy
+# Security
 
-## Scope & Security Model
-Cave VPN is a local-first, self-hosted WireGuard & DNS filtering suite. Its architecture and threat model (`T-01`..`T-10`) are documented in [docs/adr/0001-architecture.md](docs/adr/0001-architecture.md).
+## Report a problem
 
-Cave VPN has no release yet. These are the security rules every change must keep. The README says which platforms have been verified.
-1. **Fail-Closed Strict Protection**: Denied egress by default before tunnel bring-up; IPv4, IPv6, and DNS leak prevention on drop (`T05`), TunnelVision (`/25` hostile route) defense (`T20`), and TunnelCrack (public CIDR LAN allow) rejection (`E09-08`).
-2. **Loopback-Only Administration**: `gatewayd` refuses non-loopback bind addresses (`127.0.0.1` / `::1` only), uses per-install self-signed TLS with strict SHA-256 fingerprint pinning (no OS CA root installation, no bypass on identity change `E08-08`), Argon2id passwords, HttpOnly/SameSite=Strict cookies, and CSRF tokens.
-3. **Strict Privilege Separation**: `gatewayd` runs unprivileged; `net-helper` verifies OS peer credentials (`SO_PEERCRED` / `LOCAL_PEERCRED`), enforces a closed command allowlist, and invokes OS tools via argument arrays without a shell.
-4. **Zero Shell Hooks in Imported Configs**: `PreUp`, `PostUp`, `PreDown`, `PostDown`, and `SaveConfig` are unconditionally rejected (`E04-02`).
-5. **Zero Unsolicited Telemetry**: Offline Natural Earth maps, bundled local Inter fonts, RAM-only session telemetry, opt-in 32 MiB history with privacy allowlist canary tests (`T10` / `E10-05`), and strictly opt-in external exit verification (`E12-06`).
+Please do **not** open a public issue for a security problem. Use **Report a vulnerability** in the Security tab of the repository, which only the maintainers can read. Say which part and version it is about, what somebody could do with it, and how to see it happen. Leave out real keys, addresses and names.
 
-## Non-Goals
-- Cave VPN is NOT a censorship-circumvention/obfuscation tool, Tor/anonymity mixnet, or commercial exit provider.
-- Do not use Cave VPN against third-party networks or endpoints you do not own or hold explicit authorization to operate.
+Every confirmed problem gets a fix with a test that fails without it, and a line in the [changelog](CHANGELOG.md).
 
-## Reporting a Vulnerability
-Please do **not** open public GitHub issues for unpatched security vulnerabilities.
-- Report privately through GitHub Security Advisories ("Report a vulnerability" in the Security tab). Include a minimal reproduction, the affected component and version, and the impact.
-- Do not include real private keys, live IPs, or personal user data in reports.
-- Every confirmed security fix receives a permanent regression test prior to release.
+There is no release yet, so there is no version that receives fixes separately.
+
+## What every change must keep
+
+1. **Closed when in doubt.** In strict mode nothing leaves outside the tunnel: not before it is up, not when it drops, not after a crash, and not because the local network announces other routes. That holds for IPv4, IPv6 and DNS.
+2. **Nothing is called protected without a proof.** A state comes from checks that have an end, never from the fact that a command returned.
+3. **Few programs with rights.** The window has none. On the gateway the server has none either, and a small helper accepts a fixed list of commands from it alone. No text from a person becomes part of a command line.
+4. **Administration stays at home.** The panel of the gateway answers on the gateway only. The app reaches it through a pinned key or the person's own SSH, and refuses a changed identity.
+5. **Files from others are data.** A WireGuard file that wants to run commands is refused as a whole.
+6. **Keys stay where they were made.** They are stored encrypted, and appear in no log, export, message or argument of a program.
+7. **Nothing is sent to us.** There is no address it could go to. Measurements stay on the computer, and the history is off until somebody turns it on.
+
+The [architecture record](docs/adr/0001-architecture.md) has the threat model. The limits of each system are in [adapter-conformance.md](docs/adapter-conformance.md), and [how to check it yourself](docs/en/verify.md) shows the tests behind these rules.
+
+## What it is not
+
+Cave VPN does not make you anonymous and is not made to get around censorship. Whoever runs your exit sees the connections that leave it. Use it only with networks and servers that are yours or that you may use.
