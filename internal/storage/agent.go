@@ -324,6 +324,9 @@ type Lease struct {
 	Doc       json.RawMessage
 	CreatedAt time.Time
 	ExpiresAt time.Time
+	// Spent is how much of it earlier starts of the computer used up, as far as
+	// that was noted. It belongs to the reader and is not stored with the lease.
+	Spent time.Duration
 	// Boot and Mono are the system start and its running time at creation. They
 	// notice a wall clock that was set back.
 	Boot string

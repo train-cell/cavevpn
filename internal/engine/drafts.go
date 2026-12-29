@@ -266,7 +266,7 @@ func (e *Engine) keyLease(uid, text string) (keyLease, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, l := range e.m.leases {
-		if k, ok := readKey(l); ok && l.Owner == uid && (text == "" || k.Text == text) && leaseLeft(l, e.now(), e.mono(), e.o.Boot) > time.Hour {
+		if k, ok := readKey(l); ok && l.Owner == uid && (text == "" || k.Text == text) && leaseLeft(l, e.now(), e.mono()) > time.Hour {
 			return k, true
 		}
 	}

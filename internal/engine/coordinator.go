@@ -50,6 +50,7 @@ type coordinator struct {
 	nextFlow    time.Duration
 	nextAddress time.Duration
 	addressFail int
+	nextSpent   time.Duration // when to note again how much of the exceptions is used up
 	portal      bool          // the network had a sign-in page
 	nameBy      time.Duration // until when a Wi-Fi network has time to tell who it is
 	nameless    bool          // it did not
