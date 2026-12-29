@@ -33,10 +33,14 @@ Priority: optional
 Maintainer: Cave VPN contributors <noreply@cavevpn.invalid>
 Installed-Size: {size}
 Depends: systemd (>= 249), nftables (>= 1.0.2), unbound (>= 1.13), dns-root-data, ca-certificates, iproute2
+Conflicts: cavevpn
 Description: Cave VPN home gateway and exit server
  WireGuard gateway with filtering resolvers and strict paths for each group of
  devices, or an own exit server somewhere else. Nothing changes on the machine
  until "cavectl setup" or "cavectl exit init" is run.
+ .
+ It belongs on a computer or virtual machine of its own and cannot be installed
+ next to the Cave VPN desktop app.
 """
 
 # The distribution's unbound package starts a resolver for the machine itself
@@ -112,8 +116,13 @@ if [ "$1" = configure ]; then
     if aa-enabled --quiet 2>/dev/null; then
         apparmor_parser -r -T -W /etc/apparmor.d/cavevpn-resolver || echo "The AppArmor profile of the name service could not be loaded. Run: sudo cavectl doctor" >&2
     fi
-    systemd-sysusers cavevpn.conf
-    systemd-tmpfiles --create cavevpn.conf
+    # Purging removes only the accounts that are made here.
+    for name in cavevpn cavevpn-dns; do
+        getent passwd "$name" >/dev/null || echo "passwd $name" >> /var/lib/cavevpn-package/accounts
+        getent group "$name" >/dev/null || echo "group $name" >> /var/lib/cavevpn-package/accounts
+    done
+    systemd-sysusers cavevpn-gateway.conf
+    systemd-tmpfiles --create cavevpn-gateway.conf
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
         # Devices stay connected: the helper leaves the tunnel up while it restarts.
@@ -165,9 +174,12 @@ if [ "$1" = purge ]; then
     find /var/cache/apparmor -name cavevpn-resolver -delete 2>/dev/null || true
     rm -rf /etc/cavevpn /var/lib/cavevpn-gateway /var/lib/cavevpn-net /var/lib/cavevpn-filters /var/lib/cavevpn-dns /var/lib/cavevpn-setup /run/cavevpn-net /run/cavevpn-gateway /run/cavevpn-dns
     # Everything these accounts owned is gone, so their numbers are free again.
-    for user in cavevpn cavevpn-dns; do
-        if getent passwd "$user" >/dev/null; then userdel "$user" || true; fi
-        if getent group "$user" >/dev/null; then groupdel "$user" || true; fi
+    # One that was there before us stays, and so does one that a package which
+    # came later declares as its own.
+    for name in cavevpn cavevpn-dns; do
+        if grep -qsE "^[ugm]!?[[:space:]]+$name([[:space:]]|$)" /usr/lib/sysusers.d/*.conf /etc/sysusers.d/*.conf; then continue; fi
+        if grep -qsx "passwd $name" /var/lib/cavevpn-package/accounts && getent passwd "$name" >/dev/null; then userdel "$name" || true; fi
+        if grep -qsx "group $name" /var/lib/cavevpn-package/accounts && getent group "$name" >/dev/null; then groupdel "$name" || true; fi
     done
     if [ -e /var/lib/cavevpn-package/unbound-off ]; then unbound_stays; fi
     rm -rf /var/lib/cavevpn-package
@@ -191,7 +203,7 @@ def build(arch: str, version: str) -> dict[str, tuple[bytes, int]]:
     for unit in sorted([*linux.glob("*.service"), *linux.glob("*.slice")]):
         files[f"{UNITS}/{unit.name}"] = (unit.read_bytes(), 0o644)
     for source, place in (("sysusers.conf", "sysusers.d"), ("tmpfiles.conf", "tmpfiles.d"), ("modules.conf", "modules-load.d")):
-        files[f"usr/lib/{place}/cavevpn.conf"] = ((linux / source).read_bytes(), 0o644)
+        files[f"usr/lib/{place}/{NAME}.conf"] = ((linux / source).read_bytes(), 0o644)
     files["etc/apparmor.d/cavevpn-resolver"] = ((linux / "apparmor.conf").read_bytes(), 0o644)
     for source in sorted((ROOT / "data/filters/bundled").iterdir()):
         files[f"usr/share/cavevpn/filters/{source.name}"] = (source.read_bytes(), 0o644)
