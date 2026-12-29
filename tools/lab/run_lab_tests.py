@@ -29,6 +29,8 @@ EXITS = {
     1: {"v4": "203.0.113.1", "v6": "2001:db8:e1::1", "net": "10.82.201", "net6": "fd82:0:201:"},
     2: {"v4": "203.0.113.2", "v6": "2001:db8:e2::1", "net": "10.82.202", "net6": "fd82:0:202:"},
 }
+# Each exit knows the computer by another key, as with files of two providers.
+KEYS = {1: "", 2: "-2"}
 
 
 class Failed(Exception):
@@ -67,7 +69,7 @@ class Computer:
     """One computer under test."""
 
     def __init__(self, kind):
-        self.kind, self.box = kind, f"cvplt-{kind}"
+        self.kind, self.box, self.pub = kind, f"cvplt-{kind}", {}
 
     def start(self):
         subprocess.run([*COMPOSE, "up", "-d", "--build", self.kind], check=True, capture_output=True)
@@ -75,7 +77,6 @@ class Computer:
         # and disturbs the next one.
         sh(self.box, "for t in ip nft wg pkill sysctl curl dig ping iperf3; do command -v $t >/dev/null || { echo missing $t; exit 1; }; done")
         self.learn()
-        self.pub = sh(self.box, f"{CV} keygen").stdout.strip()
         for n in EXITS:
             self.enroll(n)
         self.wait_online()
@@ -85,7 +86,8 @@ class Computer:
 
     def enroll(self, n):
         e = EXITS[n]
-        sh(f"cvplt-exit{n}", f"wg set wg0 peer {self.pub} allowed-ips {e['net']}.2/32,{e['net6']}:2/128")
+        self.pub[n] = sh(self.box, f"{CV} keygen {KEYS[n]}").stdout.strip()
+        sh(f"cvplt-exit{n}", f"wg set wg0 peer {self.pub[n]} allowed-ips {e['net']}.2/32,{e['net6']}:2/128")
 
     def wait_online(self, v4=True):
         want = "ip -4 route show default | grep -q 'dev eth0' && " if v4 else ""
@@ -95,6 +97,7 @@ class Computer:
         e = EXITS[exit]
         p = {
             "Strict": True,
+            "Key": KEYS[exit],
             "PublicKey": sh(f"cvplt-exit{exit}", "cat /tmp/pub").stdout.strip(),
             "Endpoint": f"{e['v4']}:51820",
             "Addresses": [f"{e['net']}.2/32", f"{e['net6']}:2/128"],
@@ -1300,7 +1303,7 @@ def exit_reaches_through(pc, line):
         sh(pc.box, "bash", stdin=GUEST)
         pc.connect(pc.plan(LAN=[{"Prefix": "10.82.10.254/32", "Protocol": "tcp", "Port": 8000}]))
         # A dishonest exit simply sends these addresses into the tunnel.
-        sh("cvplt-exit1", f"wg set wg0 peer {pc.pub} allowed-ips {e['net']}.2/32,{e['net6']}:2/128,172.31.5.0/24,fd82:0:31::/64,10.82.10.254/32 && "
+        sh("cvplt-exit1", f"wg set wg0 peer {pc.pub[1]} allowed-ips {e['net']}.2/32,{e['net6']}:2/128,172.31.5.0/24,fd82:0:31::/64,10.82.10.254/32 && "
            "ip route add 172.31.5.0/24 dev wg0 && ip -6 route add fd82:0:31::/64 dev wg0 && ip route add 10.82.10.254/32 dev wg0")
         servers = [subprocess.Popen(["docker", "exec", pc.box, "ip", "netns", "exec", "guest", CV, "serve", "-text", PRIVATE], stdout=subprocess.PIPE, text=True),
                    serving("cvplt-isp", "cvplt-isp")]
@@ -1530,7 +1533,6 @@ def bare_computer():
     pc = Computer("ubuntu-bare")
     subprocess.run([*COMPOSE, "up", "-d", "--build", pc.kind], check=True, capture_output=True)
     pc.learn()
-    pc.pub = sh(pc.box, f"{CV} keygen").stdout.strip()
     pc.enroll(1)
     pc.wait_online()
     before = sh(pc.box, f"{CV} state; sha256sum /etc/resolv.conf").stdout

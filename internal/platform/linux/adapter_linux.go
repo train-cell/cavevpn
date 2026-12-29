@@ -676,6 +676,9 @@ func (a *Adapter) activateTunnel(ctx context.Context, p platform.Plan, f Facts, 
 		if mtu == 0 {
 			mtu = tunnelMTU(outer, f.IPv6)
 		}
+		if err := a.useKey(t.PrivateKey); err != nil {
+			return err
+		}
 		var err error
 		if useNM, err = a.nmLink(ctx, tunnelLink, &netlink.Wireguard{}, nmSettings(p, mtu, f.IPv6), f); err != nil {
 			return err
