@@ -51,6 +51,11 @@ export interface AgentState extends Lists {
   /** When the snapshot arrived, on the clock that never goes back. */
   snapshotMono: number;
   operations: Readonly<Record<string, Operation>>;
+  /**
+   * The exit that was used or asked for last while this app runs, and whether
+   * the person picked it. Kept in memory only, because it is a history.
+   */
+  last: { exitId: string; picked: boolean } | null;
   settled: { changeId: string; outcome: "confirmed" | "rolled-back" } | null;
   ticks: readonly Tick[];
   /** What the model of the person wrote, by the question it belongs to. */
@@ -104,6 +109,7 @@ export function createAgent(bridge: Bridge): Agent {
     snapshot: null,
     snapshotMono: 0,
     operations: {},
+    last: null,
     settled: null,
     ticks: [],
     answers: {},
@@ -117,6 +123,17 @@ export function createAgent(bridge: Bridge): Agent {
     networks: empty(),
     gateway: empty(),
     recovery: empty(),
+  });
+
+  // Whoever gives a profile another preferred exit says something newer than the exit that was picked before.
+  let known = store.get().profiles.data;
+  store.subscribe(() => {
+    const { profiles, last } = store.get();
+    const before = known;
+    known = profiles.data;
+    if (!last?.picked || !before || !known || before === known) return;
+    const newer = known.some((p) => p.preferredExitId && before.some((old) => old.profileId === p.profileId && old.preferredExitId !== p.preferredExitId));
+    if (newer) store.set({ last: { ...last, picked: false } });
   });
 
   const readers: { [N in ListName]: () => Promise<NonNullable<Lists[N]["data"]>> } = {
@@ -166,7 +183,8 @@ export function createAgent(bridge: Bridge): Agent {
     // The shell already drops old events. This is a cheap second check: an
     // earlier attempt may never bring back a success.
     if (old && old.streamId === next.streamId && (next.generation < old.generation || (next.generation === old.generation && next.sequence < old.sequence))) return;
-    store.set({ snapshot: next, snapshotMono: clock().mono() });
+    const exitId = next.streamId === LAST_KNOWN_STREAM ? null : (next.requestedExitId ?? next.activeExitId);
+    store.set((s) => ({ snapshot: next, snapshotMono: clock().mono(), ...(exitId === null || exitId === s.last?.exitId ? {} : { last: { exitId, picked: false } }) }));
     noteOperation(next.operation);
   }
 

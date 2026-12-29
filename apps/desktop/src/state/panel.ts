@@ -1,7 +1,7 @@
 import type { Exit, Operation, Profile, Snapshot } from "@cavevpn/contracts";
 import { asksStrict, strictLacks } from "./abilities";
 import { isConfirmed, type AgentState } from "./agent";
-import { ACTIVE_STATES, carryingExit, defaultExit, exitInPlace, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
+import { ACTIVE_STATES, allows, carryingExit, defaultExit, exitInPlace, mismatches, runningOperation, usesTunnel, type Mismatch } from "./connection";
 import { waitsForPermission } from "./status";
 
 export type ActionId =
@@ -48,7 +48,7 @@ export interface Panel {
 }
 
 export interface PanelInput {
-  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities">;
+  agent: Pick<AgentState, "link" | "snapshot" | "operations" | "exits" | "profiles" | "capabilities" | "last">;
   /** What the person picked, by ID. */
   profile: Profile | null;
   exitId: string | null;
@@ -71,7 +71,17 @@ export function panelOf({ agent, profile, exitId, place = null, now }: PanelInpu
   const snapshot: Snapshot | null = isConfirmed(agent) ? agent.snapshot : null;
   const tunnel = usesTunnel(profile);
   const here = place && exitId === null && tunnel ? exits.filter((exit) => place.exitIds.includes(exit.exitId)) : null;
-  const usual = (): Exit | null => byId(here ?? exits, "exitId", attemptedExit(snapshot)) ?? (here ? exitInPlace(here, profile, now) : defaultExit(exits, profile, now));
+  const usual = (): Exit | null => {
+    if (!profile) return null;
+    const all = here ?? exits;
+    const again = (id: string | null): Exit | null => {
+      const exit = byId(all, "exitId", id);
+      return exit && (here ? mismatches(exit, profile, now).length === 0 : allows(exit, profile, now)) ? exit : null;
+    };
+    // The preferred exit of the profile gives way only to one that the person picked.
+    const goesOn = agent.last?.picked || !byId(all, "exitId", profile.preferredExitId);
+    return again(attemptedExit(snapshot)) ?? (goesOn ? again(agent.last?.exitId ?? null) : null) ?? (here ? exitInPlace(here, profile, now) : defaultExit(exits, profile, now));
+  };
   const chosen = !tunnel ? null : exitId === null ? usual() : byId(exits, "exitId", exitId);
   // What stops every exit of the place. When one of them would do, nothing is missing.
   const reasons = here && profile ? here.map((exit) => mismatches(exit, profile, now)) : [];

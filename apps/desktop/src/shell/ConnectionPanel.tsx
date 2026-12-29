@@ -26,6 +26,7 @@ const T = texts({
   recommended: ["Προτεινόμενη έξοδος", "Recommended exit"],
   preferred: ["Προτιμώμενη έξοδος", "Preferred exit"],
   chosen: ["Επιλεγμένη έξοδος", "Selected exit"],
+  last: ["Τελευταία έξοδος", "Last exit"],
   active: ["Ενεργή", "Active"],
   selected: ["Επιλεγμένη", "Selected"],
   exit: ["Έξοδος", "Exit"],
@@ -190,6 +191,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const picked = useUi((s) => s.exitId);
+  const last = useAgent((s) => s.last?.exitId ?? null);
   const box = (label: string, name: string, sub: string | null): ReactElement => (
     <div className="panel__place">
       <span className="panel__label">{label}</span>
@@ -221,7 +223,7 @@ function Destination({ panel }: { panel: Panel }): ReactElement {
   if (panel.kind === "filters") return box(t("exit"), t("filtersOnly"), t("filtersText"));
   if (panel.kind === "empty") return box(t("exit"), t("noExit"), t("noExitText"));
   if (panel.chosen) {
-    const label = picked || panel.place ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.rank === 1 ? "recommended" : "exit";
+    const label = picked || panel.place ? "chosen" : panel.chosen.exitId === panel.profile?.preferredExitId ? "preferred" : panel.chosen.exitId === last ? "last" : panel.chosen.rank === 1 ? "recommended" : "exit";
     return box(t(label), panel.chosen.label, placeOf(panel.chosen.locationId, lang));
   }
   if (panel.kind !== "choose") return box(t("exit"), "…", null);
