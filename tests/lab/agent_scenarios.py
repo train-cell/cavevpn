@@ -138,6 +138,42 @@ def a_restart_stays_closed(line):
     return f"0 leaks in {frames} frames, connected again by itself"
 
 
+def the_power_goes_while_it_connects(line):
+    """The computer dies at seven moments of a connection. It comes back closed or protected, and the console works."""
+    kept, seen = 0, []
+    for delay in (0.15, 0.3, 0.45, 0.6, 0.8, 1.1, 1.5):
+        if state() != "OFF":
+            lab.disconnect()
+        asked = subprocess.Popen(["docker", "exec", "-u", "1000", lab.PC, "/opt/cvlab/ask", "run", "connection.connect", '{"profileId":"strict"}'],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(delay)
+        subprocess.run(["docker", "kill", lab.PC], check=True, capture_output=True)
+        asked.wait()
+        files = subprocess.run(["sh", "-c", f"docker cp {lab.PC}:/var/lib/cavevpn/guard - 2>/dev/null | tar t"], capture_output=True, text=True).stdout.split()
+        guard = any(f.rstrip("/") != "guard" and "key" not in f for f in files)
+        line.reset(1)
+        subprocess.run(["docker", "start", lab.PC], check=True, capture_output=True)
+        lab.until("the agent", lambda: pc("test -S /run/cavevpn/agent.sock", ok=False).returncode == 0, 40)
+        check("Cave VPN" in pc("cavevpn doctor --lang en", ok=False).stdout, "the console says nothing")
+        lab.until("a decision", lambda: state() in ("EXIT_ACTIVE", "OFF"), 60)
+        if guard:
+            kept += 1
+            lab.traffic()
+            line.no_leak()  # from the first packet after the start
+        if state() == "EXIT_ACTIVE":
+            line.reset(1)
+            lab.traffic()
+            line.no_leak()
+            check(lab.seen_as() == EXIT, f"seen as {lab.seen_as()}")
+        else:
+            check(lab.ours_left() == "", f"off, but this is left: {lab.ours_left()}")
+        seen.append(state())
+    check(0 < kept, "the guard never reached the disk, so this proves nothing")
+    lab.disconnect()
+    check(lab.ours_left() == "", f"left behind: {lab.ours_left()}")
+    return f"guard on the disk {kept} of {len(seen)} times and then 0 leaks from the start on, afterwards {', '.join(seen)}"
+
+
 def a_dead_exit_is_noticed(line):
     protected()
     line.reset(1)
@@ -160,7 +196,7 @@ def a_dead_exit_is_noticed(line):
 
 
 SCENARIOS = [the_measurement_finds_leaks, the_guard_is_what_stops_them, the_agent_is_killed, recovery_works_without_the_agent,
-             strangers_are_refused, a_restart_stays_closed, a_dead_exit_is_noticed]
+             strangers_are_refused, a_restart_stays_closed, the_power_goes_while_it_connects, a_dead_exit_is_noticed]
 
 
 def main():
