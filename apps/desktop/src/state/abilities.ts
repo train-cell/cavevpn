@@ -1,4 +1,4 @@
-import type { Capabilities, Profile, ServiceStatus } from "@cavevpn/contracts";
+import type { Capabilities, Profile } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import { usesTunnel } from "./connection";
 
@@ -31,16 +31,4 @@ export function strictLacks(capabilities: Capabilities | null): readonly string[
   if (!item) return null;
   if (item.supported) return [];
   return item.requirements?.length ? item.requirements : [item.name];
-}
-
-export interface ResolverProgram {
-  origin: "bundled" | "system";
-  state: "ready" | "checking" | "broken";
-  version: string | null;
-}
-
-/** An older service names the program only after it answered, so it has no state of its own there. */
-export function resolverProgram(service: Pick<ServiceStatus, "resolverProgram">): ResolverProgram | null {
-  const program: (Omit<ResolverProgram, "state"> & { state?: ResolverProgram["state"] }) | null = service.resolverProgram;
-  return program && { origin: program.origin, version: program.version, state: program.state ?? "ready" };
 }

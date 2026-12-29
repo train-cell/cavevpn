@@ -7,7 +7,6 @@ import { clock, useTicker } from "../lib/clock";
 import { readDomain } from "../lib/domain";
 import { formatDateTime, formatDuration, formatMoment, formatNumber } from "../lib/format";
 import { texts } from "../lib/text";
-import { resolverProgram } from "../state/abilities";
 import type { Filters as FilterData } from "../state/agent";
 import { FailureOf, Group, Loaded, Problem, ReviewDialog, usePolicyChange } from "./parts";
 
@@ -119,7 +118,7 @@ function NobodyAnswers(): ReactElement | null {
   const lang = useLang();
   const service = useAgent((s) => s.service.data?.service ?? null);
   if (!service) return null;
-  const program = resolverProgram(service);
+  const program = service.resolverProgram;
   if (program?.state === "broken") {
     return (
       <Alert tone="bad" live="status" title={t("broken")} actions={<Button onClick={() => go(app, "recovery")}>{t("recovery")}</Button>}>
