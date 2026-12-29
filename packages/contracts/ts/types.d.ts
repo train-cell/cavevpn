@@ -246,7 +246,7 @@ export interface Metric {
 
 export interface Operation {
   operationId: string;
-  type: "connect" | "disconnect" | "switch" | "pause" | "resume" | "cancel" | "policy-apply" | "policy-rollback" | "filter-update" | "gateway-enroll" | "update-install" | "recovery-restore" | "exit-measure";
+  type: "connect" | "disconnect" | "switch" | "pause" | "resume" | "cancel" | "policy-apply" | "policy-rollback" | "filter-update" | "gateway-enroll" | "update-install" | "recovery-restore" | "exit-measure" | "speed-test";
   stage: "PREFLIGHT" | "PREPARING" | "GUARDED" | "TUNNELING" | "VERIFYING" | "COMMITTING" | "MONITORING" | "DISCONNECTING" | "done" | "failed" | "cancelled";
   generation: number;
   startedAt: string;
@@ -273,6 +273,7 @@ export interface Preferences {
   localModelName: string | null;
   onboardingDone: boolean;
   notifications: boolean;
+  speedServer: SpeedServer | null;
 }
 
 export interface Profile {
@@ -377,6 +378,40 @@ export interface Snapshot {
   } | null;
 }
 
+export interface SpeedProgress {
+  operationId: string;
+  phase: "latency" | "download" | "upload";
+  percent: number;
+  mbps: number | null;
+  latencyMs: number | null;
+  bytesUsed: number;
+}
+
+export interface SpeedResult {
+  resultId: string;
+  at: string;
+  way: "direct" | "tunnel";
+  mode: "DIRECT" | "HOME_GATEWAY" | "GATEWAY_EXIT" | null;
+  exitId: string | null;
+  profileId: string | null;
+  serverKind: "cloudflare" | "librespeed";
+  serverHost: string;
+  networkId: string | null;
+  downMbps: number | null;
+  upMbps: number | null;
+  idleMs: number | null;
+  jitterMs: number | null;
+  downLoadedMs: number | null;
+  upLoadedMs: number | null;
+  bytesUsed: number;
+  reasonCode: string | null;
+}
+
+export interface SpeedServer {
+  kind: "cloudflare" | "librespeed";
+  url: string;
+}
+
 export interface UpdateStatus {
   channel: "app" | "service" | "atlas" | "filters";
   currentVersion: string;
@@ -460,6 +495,7 @@ export interface CommandMap {
       localModelName?: string | null;
       onboardingDone?: boolean;
       notifications?: boolean;
+      speedServer?: SpeedServer | null;
     };
     response: Preferences;
   };
@@ -918,6 +954,27 @@ export interface CommandMap {
     };
     response: MetricSummary;
   };
+  "speed.run": {
+    kind: "operation";
+    request: Record<string, never>;
+    response: {
+      operationId: string;
+      operation: Operation;
+    };
+  };
+  "speed.cancel": {
+    kind: "mutate";
+    request: Record<string, never>;
+    response: Record<string, never>;
+  };
+  "speed.results": {
+    kind: "read";
+    request: Record<string, never>;
+    response: {
+      running: SpeedProgress | null;
+      results: Array<SpeedResult>;
+    };
+  };
   "history.clear": {
     kind: "mutate";
     request: {
@@ -1011,6 +1068,10 @@ export interface EventMap {
     rxBytes: number | null;
     txBytes: number | null;
     handshakeAgeSeconds: number | null;
+  };
+  "speed.changed": {
+    running: SpeedProgress | null;
+    result: SpeedResult | null;
   };
   "updates.changed": UpdateStatus;
   "recovery.needed": RecoveryReport;

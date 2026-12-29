@@ -19,6 +19,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 // userspace runs WireGuard inside this process. The link disappears together
@@ -62,8 +63,7 @@ func (u *userspace) configure(t *platform.Tunnel, card int) error {
 	var b strings.Builder
 	set := func(k, v string) { b.WriteString(k + "=" + v + "\n") }
 	set("private_key", hex.EncodeToString(t.PrivateKey))
-	pub := hex.EncodeToString(t.PublicKey)
-	if have.peer != pub { // the same peer keeps its session
+	if !local.SameTunnel(t, have.own, have.peers...) { // the same peer keeps its session
 		set("replace_peers", "true")
 	}
 	b.WriteString(peerSettings(t))
@@ -97,10 +97,10 @@ func peerSettings(t *platform.Tunnel) string {
 func (u *userspace) dropStaged() error {
 	const renewAfter = 2 * time.Minute
 	s, err := u.stats()
-	if err != nil || s.peer == "" || time.Since(s.handshake) < renewAfter {
+	if err != nil || len(s.peers) == 0 || time.Since(s.handshake) < renewAfter {
 		return err
 	}
-	if err := u.dev.IpcSet("public_key=" + s.peer + "\nremove=true\n"); err != nil {
+	if err := u.dev.IpcSet("public_key=" + hex.EncodeToString(s.peers[0]) + "\nremove=true\n"); err != nil {
 		return errors.New("the tunnel refused to drop its queue")
 	}
 	if err := u.dev.IpcSet(u.peer); err != nil {
@@ -127,6 +127,12 @@ func (u *userspace) stats() (wireStats, error) {
 }
 
 func (u *userspace) close() error { u.dev.Close(); return nil }
+
+// cardUp belongs to the tunnel's way out: whether that card is there and switched on.
+func (system) cardUp(index int) bool {
+	i, err := net.InterfaceByIndex(index)
+	return err == nil && i.Flags&net.FlagUp != 0
+}
 
 // cardBind is a UDP transport on one network card.
 type cardBind struct {

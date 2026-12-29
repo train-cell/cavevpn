@@ -34,6 +34,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/ipc"
 	"github.com/train-cell/cavevpn/internal/ipc/schema"
 	"github.com/train-cell/cavevpn/internal/resolver"
+	"github.com/train-cell/cavevpn/internal/speed"
 )
 
 const (
@@ -70,6 +71,9 @@ type world struct {
 
 	pages   int
 	modules []agentapi.Module
+	measure func(ctx context.Context, report func(speed.Progress)) (speed.Numbers, error)
+	servers []speed.Server // that were asked to measure
+	archive engine.SpeedArchive
 	tunnels agentapi.TunnelSource
 	eng     *engine.Engine
 	srv     *ipc.Server
@@ -171,6 +175,17 @@ func (w *world) options() engine.Options {
 				return 20 * time.Millisecond, nil
 			}
 			return f(ctx, at)
+		},
+		SpeedArchive: func() engine.SpeedArchive { return w.archive },
+		Speed: func(ctx context.Context, s speed.Server, report func(speed.Progress)) (speed.Numbers, error) {
+			w.mu.Lock()
+			w.servers = append(w.servers, s)
+			f := w.measure
+			w.mu.Unlock()
+			if f == nil {
+				return speed.Numbers{}, speed.ErrServer
+			}
+			return f(ctx, report)
 		},
 		Complete: func(ctx context.Context, url, model string, q []advice.Message) (string, error) {
 			w.mu.Lock()

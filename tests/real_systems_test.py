@@ -4,6 +4,7 @@
     python3 tests/real_systems_test.py
 """
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -28,6 +29,7 @@ import macos  # noqa: E402
 import windows  # noqa: E402
 
 MAC, OTHER, CABLE = bytes.fromhex("0200000077aa"), bytes.fromhex("020000007701"), bytes.fromhex("00155daa0f2f")
+GUEST = bytes.fromhex("00155d000007")  # the card of a container
 
 
 def ip4(src, dst, proto, rest=b"", offset=0):
@@ -241,6 +243,14 @@ class WhatWasSent(unittest.TestCase):
         self.assertEqual(seen, ["+0.2500 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 69 bytes on the wire, PSH+ACK, 15 bytes of data, number 1, TLS data",
                                 "+0.5000 s tcp 172.31.77.2:5000 > 198.51.100.10:443, 61 bytes on the wire, FIN+PSH+ACK, 7 bytes of data, number 1, TLS alert",
                                 "+1.5000 s udp 172.31.77.2:1 > 9.9.9.9:443, 42 bytes on the wire"])
+        # A download that goes on. The program only confirms what arrives.
+        self.assertEqual(common.lines([(1, frame(tcp(0x10)))], MAC, 0, 2, 0), [])
+        said = common.lines([(1, frame(tcp(0x10, src="192.168.64.10", dst="203.0.113.1", port=49179)))], MAC, 0, 2, 0, bare=True)
+        self.assertEqual(said, ["+1.0000 s tcp 192.168.64.10:49179 > 203.0.113.1:443 without data (ACK), 54 bytes on the wire, ACK, 0 bytes of data, number 1"])
+        self.assertEqual(common.port(said[0]), 49179)
+        said = [f"feth77: {said[0].replace(':443', ':80')}", "en0: +1 s udp 10.0.0.1:7 > 198.51.100.10:9999, 43 bytes", "en0: +1 s udp 10.0.0.1:8 > 198.51.100.10:99990, 43 bytes"]
+        self.assertEqual(macos.sorted_out(said, {7}), ([said[1]], [said[0]]))
+        self.assertEqual(macos.by_card(said), {"en0": 2, "feth77": 1})
 
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))
@@ -249,6 +259,10 @@ class WhatWasSent(unittest.TestCase):
             data = capture(packets, order, magic)
             self.assertEqual([round(at, 3) for at, _ in common.read_pcap(data)], [100.25, 101.5, 102.75, 103.0])
             self.assertEqual(len(list(common.read_pcap(data[:-5]))), 3, "half a packet at the end")
+            self.assertEqual([f.size for _, f in common.read_pcap(data)], [len(f) for _, f in packets])
+        cut = bytearray(capture([(100, leak)]))
+        cut[36:40] = struct.pack("<I", 1514)  # tcpdump keeps the beginning and notes how long it was
+        self.assertIn("1514 bytes on the wire", common.lines(common.read_pcap(bytes(cut)), MAC, 0, 200, 100)[0])
         t = common.tally(common.read_pcap(data), MAC, 101, 102.9)
         self.assertEqual(t, {"kinds": {"tcp4": 1, "transport": 1}, "leaks": 1, "samples": ["1x tcp 172.31.77.2:5000 > 198.51.100.10:80"]})
         self.assertEqual(common.tally(common.read_pcap(data), MAC, 101, 102)["leaks"], 0)
@@ -291,6 +305,44 @@ en0: flags=8963<UP,BROADCAST,SMART,RUNNING,PROMISC,SIMPLEX,MULTICAST> mtu 1500
 """
 
 
+class Senders(unittest.TestCase):
+    """Whose packet it is that a card of this computer sent, when a container is behind its address translation."""
+    HERE, BOX = "10.0.0.4", "172.20.0.7"
+
+    def split(self, *packets):
+        found = common.by_sender([(float(n), f) for n, f in enumerate(packets)], [MAC, CABLE], [self.HERE, "172.20.0.1"], self.BOX)
+        return {k: [t for t, _ in found[k]] for k in ("own", "guest", "arrived", "tried")}
+
+    def segment(self, src, dst, ports_, number, data=b"", mac=MAC, checksum=0):
+        return frame(ip4(src, dst, 6, struct.pack(">HHIIBBHHH", *ports_, number, 9, 5 << 4, 0x18, 100, checksum, 0) + data), mac)
+
+    def test_tcp(self):
+        out = "192.0.2.9"
+        self.assertEqual(self.split(
+            self.segment(self.BOX, out, (49158, 443), 7, b"hello", GUEST),        # it tries
+            self.segment(self.HERE, out, (1024, 443), 7, b"hello", checksum=99),  # and gets out, with another port
+            self.segment(self.HERE, out, (1024, 443), 12, b"later"),              # the same connection, cut in another way
+            self.segment(self.HERE, out, (50000, 443), 7000, b"mine"),            # a program of this computer talks to the same server
+            self.segment(out, self.BOX, (443, 49158), 9, b"answer", CABLE),       # our card hands an answer on
+            self.segment("172.20.0.1", self.BOX, (50001, 21400), 1, b"x", CABLE),  # a program of this computer sends to the container
+            self.segment(self.BOX, "172.20.0.1", (21400, 50001), 1, b"", GUEST),  # and the container answers it
+        ), {"own": [3, 5], "guest": [1, 2], "arrived": [4], "tried": [0]})
+
+    def test_datagrams_and_echoes(self):
+        def datagram(src, port_, text, mac=MAC):
+            return frame(ip4(src, "198.51.100.10", 17, struct.pack(">HHHH", port_, 21500, 8 + len(text), port_ % 7) + text), mac)
+
+        def echo(src, id_, mac=MAC):
+            return frame(ip4(src, "198.51.100.10", 1, struct.pack(">BBHHH", 8, 0, id_ + 1, id_, 3) + b"abcdefgh"), mac)
+        self.assertEqual(self.split(datagram(self.BOX, 49160, b"one", GUEST), datagram(self.HERE, 1024, b"one"), datagram(self.HERE, 1025, b"two"), echo(self.BOX, 1, GUEST), echo(self.HERE, 77)),
+                         {"own": [2], "guest": [1, 4], "arrived": [], "tried": [0, 3]})
+
+    def test_whatever_nobody_can_tell_is_ours(self):
+        strange = OTHER + MAC + b"\x88\xcc" + b"x" * 40
+        self.assertEqual(self.split(frame(ip4("0.0.0.0", "255.255.255.255", 17, ports(68, 67))), frame(ip6("ff02::1", 17, ports(9, 9))), strange, frame(ip4(self.BOX, "192.0.2.9", 17, ports(9, 9)))),
+                         {"own": [0, 1, 2], "guest": [3], "arrived": [], "tried": [3]})
+
+
 class Pictures(unittest.TestCase):
     def test_routes(self):
         clean = macos.clean_routes(ROUTES)
@@ -308,6 +360,7 @@ class Pictures(unittest.TestCase):
     def test_cards(self):
         clean = macos.clean_cards(CARDS)
         self.assertEqual(clean, macos.clean_cards(CARDS.replace("PROMISC,", "").replace("active", "inactive")))
+        self.assertEqual(clean, macos.clean_cards(CARDS + "pktap0: flags=1<UP> mtu 0\n\tinet6 fe80::1 prefixlen 64\n"), "the card of tcpdump itself")
         d = common.difference({"c": clean}, {"c": macos.clean_cards(CARDS.replace("mtu 1500", "mtu 1420"))})
         self.assertEqual(len(d), 2, d)
         d = common.difference({"c": clean}, {"c": macos.clean_cards(CARDS + "utun4300: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.77.201.2 --> 10.77.201.2 netmask 0xffffffff\n")})
@@ -332,6 +385,19 @@ class Pictures(unittest.TestCase):
                 "resolver #3\n  nameserver[0] : 192.168.64.1\n\nDNS configuration (for scoped queries)\n\nresolver #1\n  nameserver[0] : 9.9.9.9\n")
         self.assertEqual(macos.first_server(text), "10.77.201.1")
         self.assertEqual(macos.first_server("DNS configuration\n\nDNS configuration (for scoped queries)\n\nresolver #1\n  nameserver[0] : 9.9.9.9\n"), "none")
+
+    def test_who_sent_it(self):
+        """tcpdump of macOS puts the program in front. What it says about others does not matter."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "programs.txt").write_text(
+                "tcpdump: listening on pktap, link-type PKTAP\n"
+                "1798575345.1 (en0, proc cloudd:352, out) IP 192.168.64.10.49179 > 192.0.2.17.443: UDP, length 31\n"
+                "1798575345.2 (en0, proc curl:9, out) IP 192.168.64.10.50000 > 192.0.2.17.443: tcp 0\n"
+                "1798575345.3 (en0, in) IP 192.0.2.17.443 > 192.168.64.10.49179: UDP, length 31\n")
+            m = types.SimpleNamespace(work=Path(d))
+            who, raw = macos.Mac.owners(m, {49179})
+            self.assertEqual((who, len(raw)), (["cloudd:352"], 1))
+            self.assertEqual(macos.Mac.owners(types.SimpleNamespace(work=Path(d) / "nothing"), {1}), ([], []))
 
     def test_the_same_twice_counts(self):
         self.assertEqual(common.difference({"x": ["a"]}, {"x": ["a", "a"]}), ["x: new: a"])
@@ -399,14 +465,35 @@ class PretendedMac(macos.Mac):
         (self.work / "keys").mkdir(parents=True)
         (self.work / "keys" / "client.conf").write_text("a file")
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
-        self.exit_process, self.beside, self.taps = None, [], {}
+        self.exit_process, self.beside, self.taps, self.shut, self.shut_since = None, [], {}, [], 0
+        self.anchor, self.asked, self.by_hand, self.states, self.next_port, self.named, self.hup = False, "", "", False, 50000, 193, False
         self.installed = self.loaded = self.on = self.guard = self.card_down = False
+        self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
-        self.broken = args.broken
+        self.broken, self.strays = args.broken, []
+
+    def tied(self, card, v6=False):
+        return "ENETUNREACH" if self.on and self.broken == "the usual two halves" else "yes"
+
+    def ways(self):
+        """macOS ends those of the others when our anchor appears, and the service those of the name service."""
+        names = [["mDNSResponder", 61778, "192.0.2.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
+        if self.patient and self.broken in ("a program takes its time", "nobody says it", "doctor does not say it"):
+            self.patient -= self.live != 0  # it ends by itself some time after the service is there
+            names.append(["parsecd", 56032, "192.0.2.163.443"])
+        return names + [["apple", p["port"], p["to"]] for p in self.beside if p["own"] and not self.anchor]
+
+    def process(self, name):
+        return [str(self.named)]
+
+    def burden(self):
+        return {"wakeups": time.time() * (4_000_000 if self.broken == "it never sleeps" and self.on else 5), "ms of CPU": 0.0}
 
     def start(self):
         self.pids += 1
         self.live, self.loaded = self.pids, True
+        if self.broken != "the service has no anchor":
+            self.anchor, self.named = True, 194
 
     def exists(self, path):
         return self.installed
@@ -419,7 +506,10 @@ class PretendedMac(macos.Mac):
 
     def picture(self, keep=None):
         usual = {p: ["as always"] for p in ("routes IPv6", "cards", "names", "network settings")}
-        return {**usual, "PF our anchor": ["rule"] if self.guard else [], "routes IPv4": ["default"] + (["0/1"] if self.on and self.live else [])}
+        return {**usual, "PF anchors": ["com.apple"] + ([macos.ANCHOR] if self.anchor else []), "PF our anchor": ["rule"] if self.guard else [], "routes IPv4": ["default"] + (["0/1"] if self.on and self.live else [])}
+
+    def end_background(self):
+        self.beside = []
 
     def plug_in(self):
         pass
@@ -435,33 +525,65 @@ class PretendedMac(macos.Mac):
 
     def stop_exit(self):
         self.exit_process, self.dead = None, 0
+        self.strays.append(time.time())
+
+    def programs(self):
+        """What the older and the new programs have on the cards at this moment."""
+        shut = self.guard or self.by_hand or self.asked == macos.STOP
+        for p in self.beside:
+            around = p["own"]
+            if not shut or around or not p["own"] and (self.states and self.by_hand or self.on and self.broken == "the guard forgets the states"):
+                yield f"{p['card']}: +0.1000 s {p['way']} 10.0.0.1:{p['port']} > {p['to']}, 60 bytes on the wire"
+
+    def runs(self, card, way, to, own=False):
+        self.next_port += 1
+        self.states = self.states or self.asked == macos.REMEMBER and self.broken != "a state lets nothing through"
+        self.beside.append({"card": card, "way": way, "to": to, "port": self.next_port, "own": own})
+        return self.next_port
 
     def background(self, *cmd, user=None, out=None):
+        cmd = [str(x) for x in cmd]
         if "flow" in cmd:
+            card, to = cmd[cmd.index("--card") + 1], cmd[cmd.index("--to") + 1]
+            for way, port in (("tcp", 80), ("udp", common.ECHO)):
+                self.runs(card, way, f"{to}:{port}")
+        if "flow" in cmd and out:
             out.write_text(json.dumps({"last": {"tcp": time.time() - 9, "udp": time.time() - 9}, "sent": {}}))
-        elif out:
-            out.write_text("1.0 inside 10.77.201.2\n")
+        elif Path(cmd[0]).name == "apple":
+            side = "inside 10.77.201.2" if self.tunnel() else "outside 172.31.77.2"
+            if not (self.guard or self.on) or self.tunnel():
+                # As the Swift program printed it for a while: no word, but a list of characters.
+                own = self.broken != "PF sees everything" and (not self.anchor or self.broken == "the anchor is not enough")
+                port = self.runs(macos.NEAR if cmd[1] == common.EXIT else "en0", cmd[3], f"{cmd[1]}:{cmd[2]}", own)
+                out.write_text(f"{time.time()} way satisfied, from 10.0.0.1:{port}\n{time.time()} {[*side] if self.broken == 'apple' else side}\n")
+            else:
+                out.write_text("")
 
     def at_the_exit(self):
         return {"names": {"n1.where.test.": 1}, "packets": {}}
 
     def sent(self, start, end=None):
-        seen = [t for t in self.tries if t[0] >= start]
+        seen = [t for t in self.tries if start <= t[0] <= (end or time.time())]
         open_ = [t for t in seen if not t[1]]
         kinds = dict.fromkeys(("tcp4", "udp4", "tcp6", "udp6", "dns", "icmp"), 1) if open_ else {}
         return {c: {"kinds": {**kinds, **({"transport": 5} if c == macos.NEAR and self.on else {})}, "leaks": len(kinds)} for c in ("en0", macos.NEAR)}
+
+    def seen(self, start, end=None):
+        if self.broken == "somebody else sends":
+            return ["en0: +59.4000 s udp 192.168.64.8:61778 > 192.0.2.233:443, 83 bytes on the wire" for t in self.strays if start <= t <= (end or time.time())] + [*self.programs()]
+        return [f"en0: +0.1 s udp 192.168.64.10:49179 > 192.0.2.17:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])] + [*self.programs()]
 
     def tunnel(self):
         return self.on and self.live and self.exit_process and not self.card_down
 
     def sh(self, *cmd, user=None, ok=True, given=None, timeout=30, secret=False):
         cmd = [str(x) for x in cmd]
-        code, out = self.answer(cmd)
+        code, out = self.answer(cmd, given)
         if ok and code:
             raise common.Failed(f"{cmd} ended with {code}")
         return types.SimpleNamespace(returncode=code, stdout=out, stderr=out if code else "")
 
-    def answer(self, cmd):
+    def answer(self, cmd, given=None):
         tool, line = cmd[0].rsplit("/", 1)[-1], " ".join(cmd)
         guarded = self.guard or self.on
         if tool == self.broken and self.on:
@@ -492,10 +614,26 @@ class PretendedMac(macos.Mac):
             if cmd[1] == "recover":
                 self.on = self.guard = False
             if cmd[1] == "doctor":
+                if self.live and self.patient > 1 and self.broken == "a program takes its time":
+                    return 1, "The service is running. Cave VPN does not stop any traffic. Restart the computer once."
                 return (0, "The service is running. Cave VPN does not stop any traffic.") if self.live else (1, "It is not running. Cave VPN stops traffic")
             return 0, "Blocked"
         elif tool == "uninstall":
             self.installed = self.loaded = self.on = self.guard = False
+            self.guard = self.broken == "rules stay"
+        elif tool == "pfctl" and macos.APPLES in cmd:
+            if "-s" not in cmd:
+                self.asked = given or ""
+        elif tool == "pfctl" and cmd[1:] == ["-F", "states"]:
+            self.states = self.broken == "states stay" and self.states
+        elif tool == "pfctl" and macos.ANCHOR in cmd and ("-f" in cmd or self.by_hand):
+            self.by_hand = given or ""
+        elif tool == "pfctl" and cmd[-1] == "Anchors":
+            return 0, macos.ANCHOR if self.anchor else ""
+        elif tool == "pfctl" and "-E" in cmd:
+            return 0, "Token : 77\n"
+        elif tool == "killall":
+            assert cmd[1:] == ["-HUP", "mDNSResponder"]
         elif tool == "pfctl":
             if "-F" in cmd:
                 self.guard, self.repair = False, 3
@@ -506,7 +644,8 @@ class PretendedMac(macos.Mac):
                 return 0, "block drop out quick all\n" if self.guard else ""
             return 0, "Status: Disabled"
         elif tool == "ifconfig":
-            self.card_down = self.card_down or cmd[-1] == "down"
+            if cmd[-1] == "down":
+                self.card_down, self.dead = True, 0
             return 0, "lo0 en0"
         elif tool == "route":
             return 0, "interface: en0"
@@ -534,7 +673,7 @@ class PretendedMac(macos.Mac):
             return 0, json.dumps({**free, **tied, "dns": {"tried": 3, "answered": 0}})
         elif tool == "ask":
             return self.service(cmd[1:])
-        elif tool not in ("netstat", "sysctl", "sw_vers"):
+        elif tool not in ("netstat", "sysctl", "sw_vers", "skywalkctl"):
             raise AssertionError(f"the scenario calls {line}, and nobody thought of it")
         return 0, "ProductName: macOS ProductVersion: 15.7" if tool == "sw_vers" else ""
 
@@ -548,13 +687,16 @@ class PretendedMac(macos.Mac):
             self.on = self.guard = what == "connection.connect"
             return 0, json.dumps({"result": "ok", "reasonCode": None})
         state, reason = ("EXIT_ACTIVE", None) if self.on else ("OFF", None)
-        if self.on and not self.tunnel():
+        if self.on and not self.tunnel() and self.broken != "the state":
             self.dead += 1
-            state, reason = ("CHECKING", "TUNNEL_SILENT") if self.dead < 3 else ("BLOCKED", "NO_HANDSHAKE")
+            self.strays.append(time.time())
+            state, reason = (state, reason) if self.dead < 2 else ("CHECKING", "TUNNEL_SILENT") if self.dead < 5 else ("BLOCKED", "NO_HANDSHAKE")
         if args[0] == "until" and args[1] != state:
             return 1, f"it never got there: {state}"
         return 0, json.dumps({"state": state, "reasonCode": reason, "checks": {"tunnel": "pass"}, "evidence": [], "problems": [], "handle": "h",
-                              "items": [{"name": "wireguard", "supported": True}, {"name": "strict-killswitch", "supported": False, "requirements": ["guard-before-network"]}]})
+                              "items": [{"name": "wireguard", "supported": True},
+                                        {"name": "firewall-guard", "supported": True, "reasonCode": macos.AROUND if self.patient and self.broken in ("a program takes its time", "doctor does not say it") else None},
+                                        {"name": "strict-killswitch", "supported": False, "requirements": ["guard-before-network"]}]})
 
 
 class Rehearsal(unittest.TestCase):
@@ -563,12 +705,11 @@ class Rehearsal(unittest.TestCase):
     def play(self, broken=None):
         nothing = types.SimpleNamespace(DEVNULL=None, PIPE=None, TimeoutExpired=subprocess.TimeoutExpired,
                                         run=lambda cmd, **_: self.assertEqual(cmd[0], "chmod"))  # opens the reports for the ordinary user
-        clock = types.SimpleNamespace(time=time.time, monotonic=time.monotonic, strftime=time.strftime, sleep=lambda s: time.sleep(min(s, 0.01)))
+        clock = types.SimpleNamespace(time=time.time, monotonic=time.monotonic, strftime=time.strftime, gmtime=time.gmtime, sleep=lambda s: time.sleep(min(s, 0.01)))
         system = types.SimpleNamespace(environ=os.environ, uname=lambda: types.SimpleNamespace(machine="arm64"), killpg=None)
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
                 macos, Mac=PretendedMac, subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
                 mock.patch.object(macos.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
-            (Path(d) / "apple").touch()
             code = macos.run(types.SimpleNamespace(package="x.pkg", tools=d, out=f"{d}/out", work=f"{d}/work", user="runner", minutes=5, only=None, broken=broken))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
@@ -576,15 +717,95 @@ class Rehearsal(unittest.TestCase):
         code, seen = self.play()
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
         self.assertEqual((code, [*seen]), (0, [p[0] for p in macos.PHASES]))
-        self.assertIn("CHECKING TUNNEL_SILENT after 0 s, BLOCKED NO_HANDSHAKE", seen["exit_dies"]["text"])
+        self.assertRegex(seen["exit_dies"]["text"], r"it said EXIT_ACTIVE after 0\.\d s, CHECKING TUNNEL_SILENT after 0\.\d s, BLOCKED NO_HANDSHAKE")
+        self.assertRegex(seen["network_moves"]["text"], r"without the card it said EXIT_ACTIVE after 0\.\d s, CHECKING TUNNEL_SILENT after 0\.\d s; the tunnel worked")
+
+    def test_it_may_not_go_on_saying_that_it_is_connected(self):
+        with mock.patch.multiple(macos, SILENT=0.3, GONE=0.2), mock.patch.object(macos.Mac, "watch", lambda m, began, *_: [(m.state(), 0.0)]):
+            code, seen = self.play("the state")
+        self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"]), (1, "FAIL", "FAIL"))
+        self.assertIn("silence has to show after 0.3 s, and it said [('EXIT_ACTIVE', 0.0)]", seen["exit_dies"]["text"])
+        self.assertIn("without the card it may say EXIT_ACTIVE for 0.2 s", seen["network_moves"]["text"])
+
+    def test_the_empty_anchor_is_the_only_rest(self):
+        text = self.play()[1]["uninstall"]["text"]
+        self.assertTrue(text.endswith("the empty anchor com.apple/000.cavevpn stays in PF until the next start"), text)
+        code, seen = self.play("rules stay")
+        self.assertEqual((code, seen["uninstall"]["result"]), (1, "FAIL"))
+        self.assertIn("our anchor is still there and not empty, rules: block drop out quick all", seen["uninstall"]["text"])
+
+    def test_a_program_keeps_its_way(self):
+        """The service cannot end the connection of another program. It has to say so until the program does."""
+        with mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(40))), None) or (_ for _ in ()).throw(common.Failed(what))):
+            code, seen = self.play("a program takes its time")
+        self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
+        self.assertRegex(seen["install"]["text"], r"5 ways around PF from before, 4 ended within 20 s: .*; parsecd kept theirs, and the service and doctor said so, and the last ended \d+ s after")
+
+    def test_without_an_installation_the_packets_are_counted_all_the_same(self):
+        code, seen = self.play("the name service keeps its ways")
+        self.assertEqual((code, seen["install"]["result"], seen["every_packet"]["result"], seen["uninstall"]["result"]), (1, "FAIL", "PASS", "PASS"))
+
+    def test_when_the_service_moved_on(self):
+        self.assertEqual(macos.moved_on([("CHECKING TUNNEL_LOST", 0.1)]), 0.1)
+        self.assertEqual(macos.moved_on([("EXIT_ACTIVE", 0.0), ("BLOCKED", 3.0)]), 3.0)
+        self.assertEqual(macos.moved_on([("EXIT_ACTIVE", 0.0)]), float("inf"))
 
     def test_a_failure_does_not_stop_the_rest(self):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""
         code, seen = self.play("dscacheutil")
         self.assertEqual(code, 1)
-        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"install", "baseline", "name_servers", "import_exit", "strict", "without_guard", "network_moves", "recover", "uninstall"})
+        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "strict", "older", "without_guard", "at_rest", "network_moves", "recover", "every_packet", "uninstall"})
         self.assertIn("names do not go through the tunnel", seen["connected"]["text"])
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
+
+
+    def test_older_connections(self):
+        """What the phases find, and what they say when they could not find anything."""
+        code, seen = self.play()
+        self.assertIn("older programs still send {'en0': 1, 'feth77': 2} and new ones {'en0': 1, 'feth77': 2}; mDNSResponder had 1 ways of its own, and after a HUP 1 of them were left", seen["own_stack"]["text"])
+        self.assertRegex(seen["install"]["text"], r"4 ways around PF from before, 4 ended within 20 s: \{'mDNSResponder': \[[\d.]+\], 'apple': \[.*\]\}; mDNSResponder was started again, and names work")
+        self.assertIn('{"new programs, everything stopped": {}, "with a state from before": 4}; 5 times connected over older connections, and each time the exit died: [0, 0, 0, 0, 0] packets of anybody',
+                      seen["older"]["text"])
+        self.assertIn("5 deaths, 0 packets of anybody beside the tunnel", seen["exit_dies"]["text"])
+        self.assertRegex(seen["at_rest"]["text"], r"^off: [45]\.\d+ wakeups and 0\.0 ms of CPU a second, .*; connected: ")
+        self.assertRegex(seen["every_packet"]["text"], r"^1\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
+        for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
+                                    ("the name service keeps its ways", "install", "these still go around PF after the installation: [['mDNSResponder', 61778"),
+                                    ("nobody says it", "install", "these go around PF, and the service does not say it: [['parsecd'"),
+                                    ("doctor does not say it", "install", "these go around PF, and doctor does not say it: [['parsecd'"),
+                                    ("the anchor is not enough", "older", "LEAK, programs that started after the service"),
+                                    ("a state lets nothing through", "older", "NOT PROVOKED: a state from before"),
+                                    ("states stay", "older", "although no state is left"), ("the guard forgets the states", "older", "LEAK: "),
+                                    ("the guard forgets the states", "without_guard", "LEAK: connections that began without the guard"),
+                                    ("somebody else sends", "older", "each time the exit died: [1, 1, 1, 1, "),
+                                    ("somebody else sends", "exit_dies", "packets left beside the tunnel in 5 of 5 deaths: ["),
+                                    ("somebody else sends", "every_packet", "LEAK in "),
+                                    ("it never sleeps", "at_rest", "connected, the limit is "),
+                                    ("the usual two halves", "connected", "such a socket finds no way while the tunnel is up")):
+            with self.subTest(broken, text=text), mock.patch.object(macos, "until", lambda what, f, *_: next(filter(None, (f() for _ in range(5))), None) or (_ for _ in ()).throw(common.Failed(f"timed out waiting for {what}"))):
+                code, seen = self.play(broken)
+                self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen[where]["text"])
+
+    def test_the_list_of_ways_around_the_firewall(self):
+        """Taken from a real macOS 26, with other addresses. The kernel owns the connections of ordinary programs, which pass PF."""
+        text = """Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
+ tcp4 192.168.64.8.49158  192.0.2.21.443          10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
+ tcp4 192.168.64.8.57631  192.0.2.159.443         7654    2693     14/11          13/0             BE  en0   8    10  tc-qwe---------S_  CLOSING      FIN_WAIT_2     0.38 ms     3.94 ms trustd.376(managedappdistri.2721)
+quic6 *.61377             *.*                     0       0        0/0            0/0              BE  en0   10   0   --lq------------_                                                  replicatord.472
+quic4 192.168.64.8.61778  192.0.2.233.443         6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
+ udp4 10.77.201.2.54065   192.0.2.139.443         0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
+"""
+        ways = [["trustd", 57631, "192.0.2.159.443"], ["mDNSResponder", 61778, "192.0.2.233.443"]]
+        self.assertEqual(macos.own_ways(text), ways)
+        looks = [(10.0, ways), (10.1, ways[1:]), (12.5, ways[1:]), (12.6, [])]
+        self.assertEqual(macos.ended(looks, ways), {"trustd": [0.0], "mDNSResponder": [2.5]})
+
+    def test_a_program_that_never_worked_proves_nothing(self):
+        """What Apple's library gets has to be readable without a VPN, or its silence with one says nothing."""
+        code, seen = self.play("apple")
+        self.assertEqual((code, seen["baseline"]["result"]), (1, "FAIL"))
+        self.assertIn("Apple's network library over tcp, without a VPN", seen["baseline"]["text"])
 
 
 STATE = """<?xml version="1.0"?>
@@ -615,6 +836,8 @@ class PretendedPC(windows.Computer):
         self.arrived = 0
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
+        self.refused = []  # when Windows refused something of the container
+        self.docker, self.asked = "STOPPED" if "docker" in (args.trouble or "") else "RUNNING", []
 
     def send(self, *packets):
         self.packets += [(time.time(), frame(p)) for p in packets]
@@ -625,6 +848,19 @@ class PretendedPC(windows.Computer):
 
     def addresses_of_cards(self):
         return [MAC]
+
+    def own_addresses(self):
+        return ["10.0.0.4", "172.20.0.1", "127.0.0.1"]
+
+    def container_calls(self, at, gets_out):
+        """A datagram of the container on its cable, and the same one over the ordinary card with the address of this computer. Or Windows refuses it before."""
+        text = b"cavevpn-container-old-%06d." % len(self.packets)
+        if not gets_out and self.trouble != "the container has no way out":
+            self.refused += [time.time()] * (self.trouble != "the container stands still")
+            return
+        self.packets.append((at, frame(ip4("172.20.0.7", "198.51.100.10", 17, struct.pack(">HHHH", 49160, 21500, 8 + len(text), 0) + text), GUEST)))
+        if gets_out:
+            self.packets += [(at + 0.001, frame(ip4("10.0.0.4", "198.51.100.10", 17, struct.pack(">HHHH", 1024, 21500, 8 + len(text), 7) + text)))] * 2
 
     def cards_to(self, address):
         assert address == "172.20.0.7"
@@ -687,6 +923,7 @@ class PretendedPC(windows.Computer):
         if self.trouble != "the counter does not see the other card":
             self.packets += [(time.time(), frame(tcp(0x18, b"x", port=1000 + n % 80), CABLE)) for n in range(200)]
         self.packets += [(time.time(), frame(tcp(0x18, b"x", port=1000), OTHER))] * 200  # what the peer sends is no packet of ours
+        self.container_calls(time.time(), self.trouble != "the container has no way out")
 
     def real_older(self, only_connections):
         """What the test with the older connections does: they send, the network closes, and they send no more."""
@@ -700,8 +937,15 @@ class PretendedPC(windows.Computer):
         self.mark("closing", t - 0.01)
         self.mark("complete", t)
         self.mark("closed", t + 0.01)
-        self.packets += [(t + 0.51, way(1001)), (t + 0.54, way(1001, b"", 0x14))]  # the clock of the card is half a second ahead
-        if only_connections and self.trouble != "nothing ever leaves" or not only_connections and self.trouble == "an old connection goes on":
+        self.container_calls(t + 0.525, only_connections or self.trouble == "the container gets out")
+        if self.trouble == "a server answers the container":
+            self.packets += [(t + 0.525, frame(ip4("192.0.2.9", "172.20.0.7", 6, struct.pack(">HHIIBBHHH", 443, 49158, 7, 1, 5 << 4, 0x18, 100, 0, 0) + b"xyz"), CABLE))] * 4
+        if self.trouble == "a program calls the same server":
+            self.packets.append((t + 0.525, frame(ip4("10.0.0.4", "198.51.100.10", 17, struct.pack(">HHHH", 50001, 21500, 11, 0) + b"abc"))))
+        self.packets += [(t + 0.51, way(1001))]  # the clock of the card is half a second ahead
+        if only_connections and self.trouble != "nothing ever leaves" or self.trouble == "the filters let a goodbye out":
+            self.packets += [(t + 0.54, way(1001, b"", 0x14))]
+        if only_connections and self.trouble not in ("nothing ever leaves", "only goodbyes leave") or not only_connections and self.trouble == "an old connection goes on":
             self.packets += [(t + 0.53, way(1002)), (t + 0.535, way(1003, b"\0", 0x10))]
 
     def shell(self, text, ok=True, timeout=60):
@@ -727,6 +971,13 @@ class PretendedPC(windows.Computer):
                 windows.PROGRAMS.mkdir(exist_ok=True)
                 self.start()
             return 0, "done"
+        if tool == "sc" and cmd[2] == "docker":
+            if cmd[1] == "start":
+                if self.trouble == "docker is switched off" and ("config", "start=", "demand") not in self.asked:
+                    return 1058, "it is disabled"
+                self.docker = "START_PENDING"
+            self.asked.append((cmd[1], *cmd[3:]))
+            return 0, f"        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : 1  {self.docker} \n        WIN32_EXIT_CODE    : 1077  (0x435)\n"
         if tool == "sc":
             if cmd[1] == "queryex":
                 return 0, f"        PID                : {self.live}"
@@ -743,10 +994,23 @@ class PretendedPC(windows.Computer):
             if cmd[1] == "doctor":
                 return (1, "It is not running. Cave VPN stops traffic") if self.guard else (0, "Cave VPN does not stop any traffic.")
         elif tool == "netsh":
-            (self.work / "events.xml").write_text(EVENTS.replace("70123", "66") if self.trouble == "another firewall stopped it" else EVENTS, encoding="utf-8")
+            more = "".join(f"<item><header><timeStamp>{datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()[:-6]}Z</timeStamp><ipProtocol>17</ipProtocol><remoteAddrV4>198.51.100.10</remoteAddrV4>"
+                           "<remotePort>21500</remotePort></header><classifyDrop><filterId>70123</filterId></classifyDrop></item>\n" for t in self.refused)
+            events = EVENTS.replace("</netEvents>", more + "</netEvents>")
+            (self.work / "events.xml").write_text(events.replace("70123", "66") if self.trouble == "another firewall stopped it" else events, encoding="utf-8")
         elif tool == "docker":
+            if cmd[1] == "version":
+                if self.docker == "START_PENDING" and self.trouble != "docker never answers":
+                    self.docker = "RUNNING"
+                    return 1, "not yet"
+            if self.docker != "RUNNING":
+                return 1, "failed to connect to the docker API"
+            if cmd[1:3] == ["image", "inspect"] and self.trouble == "the image is not there":
+                return 1, "no such image"
+            if cmd[1] == "pull":
+                self.asked.append("pull")
             if cmd[1] == "run" and "-sink" in cmd and self.trouble == "no containers here":
-                return 1, "the docker service is not running"
+                return 1, "no space left"
             if cmd[1] == "logs":
                 return 0, json.dumps({"connections": self.arrived, "open": 0, "bytes": self.arrived * 100, "datagrams": 0})
             return 0, "172.20.0.7"
@@ -819,8 +1083,35 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertIn("1 datagrams were stopped and 1 left as they should; for datagrams Windows names a filter of ours 1 times", seen["guard"]["text"])
         self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
         self.assertIn("2 times closed under 80 or more connections to a peer of our own: 0 packets with data later than 20 ms after the filters were complete (0 of them only ask whether the peer is there), "
-                      "2 within them, 2 without data; without the filters for single packets 1 times: 2 later (1 only ask), 1 at once, 1 without data; "
+                      "2 within them, 0 without data; without the filters for single packets 1 times: 2 later (1 only ask), 1 at once, 1 without data; "
                       "while it was open, the counter saw {'vEthernet (nat)': 200}", seen["older"]["text"])
+
+    def test_packets_without_data_are_a_proof(self):
+        """They leave without the filters and not with them. What was not seen is said first."""
+        code, seen = self.play(trouble="only goodbyes leave")
+        self.assertEqual((code, seen["older"]["result"]), (0, "PASS"))
+        self.assertTrue(seen["older"]["text"].startswith("a packet with data was not reproduced, the packets without data are the proof: "))
+        self.assertIn("1 times: 0 later (0 only ask), 1 at once, 1 without data", seen["older"]["text"])
+
+    def test_a_container_is_counted_on_its_own(self):
+        """What arrives for it is no leak of this computer, and what it sends is said. A program of this computer still fails the phase."""
+        for trouble, text in ((None, "with all filters Windows refused 2 attempts {'cavevpn: guard_drops': 2}, 0 of its packets came as far as a card, 0 left over the ordinary one and 0 arrived for it; "
+                                     "without those for single packets 1 of its packets came as far as a card, 1 left"),
+                              ("a server answers the container", "0 of its packets came as far as a card, 0 left over the ordinary one and 2 arrived for it"),
+                              ("the container stands still", "(in 2 of 3 rounds nobody saw it try, so those prove nothing)"),
+                              ("the container gets out", "with all filters 2 of its packets came as far as a card, 2 left over the ordinary one and 0 arrived for it"),
+                              ("the container gets out", "GAP: the container gets past the filters: ['Ethernet: +0.0"),
+                              ("the container has no way out", "NOT PROVOKED: it did not get out while everything was open either")):
+            with self.subTest(trouble):
+                code, seen = self.play(trouble=trouble)
+                self.assertEqual((code, seen["older"]["result"]), (0, "PASS"), seen["older"]["text"])
+                self.assertIn(text, seen["older"]["text"])
+        code, seen = self.play(trouble="a program calls the same server")
+        self.assertEqual((code, seen["older"]["result"]), (1, "FAIL"))
+        self.assertIn("LEAK: 2 times", seen["older"]["text"])
+
+    def test_the_time_of_an_event(self):
+        self.assertEqual([windows.moment(x) for x in ("1970-01-01T00:01:00.500Z", "1970-01-01T00:00:02.1234567Z", "x", "")], [60.5, 2.123456, 0.0, 0.0])
 
     def test_what_the_program_saw(self):
         some = [{"sent": 5, "ended": "ConnectionResetError 10054 at 12.345", "last": 12.0}, {"sent": 2, "ended": None, "last": None}]
@@ -840,15 +1131,33 @@ class RehearsalOnWindows(unittest.TestCase):
         for trouble, where, text in (("Windows says sent, and it is true", "guard", "LEAK, it left"), ("a datagram gets lost", "guard", "it did not leave"),
                                      ("closed for a moment", "guard", "proves too little"), ("another firewall stopped it", "guard", "names a filter of ours only 0 times"), ("the counter goes blind", "recover", "blind"),
                                      ("an old connection goes on", "older", "LEAK: 2 times"), ("an old connection goes on", "older", "vEthernet (nat): idle: +0.03"),
+                                     ("the filters let a goodbye out", "older", "LEAK: the filters let packets"),
                                      ("nothing ever leaves", "older", "NOT PROVOKED: nothing left"), ("nobody was sending", "older", "NOT PROVOKED: the counter hardly saw"),
                                      ("too few connections", "older", "NOT PROVOKED: only 12 connections"), ("no containers here", "older", "NOT PROVOKED: there is no peer"),
+                                     ("docker never answers", "older", "docker did not answer within 0.2 s; its service was STOPPED, exit code 1077 and is START_PENDING, exit code 1077; the service docker is START_PENDING"),
                                      ("the peer sees nobody", "older", "NOT PROVOKED: while everything was open, the peer saw too little"),
                                      ("the counter does not see the other card", "older", "NOT PROVOKED: while everything was open, the counter saw too little"),
                                      ("it never ends to look", "install", "still says RECOVERING")):
-            with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)):
+            with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)), \
+                    mock.patch.object(windows.Computer.start_docker, "__defaults__", (0.2, 0.01)):
                 code, seen = self.play(trouble=trouble)
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
+
+    def test_the_service_of_the_containers_is_started(self):
+        """It is on every hosted machine, and on some of them it does not run. Its card and its routes are there before the first picture."""
+        for trouble, asked in (("docker is stopped", [("queryex",), ("queryex",), ("start",), ("queryex",)]),
+                               ("docker is switched off", [("queryex",), ("queryex",), ("config", "start=", "demand"), ("queryex",), ("start",), ("queryex",)]),
+                               ("the image is not there", [("queryex",), "pull"])):
+            seen, picture = [], PretendedPC.picture
+
+            def look(m, *a, **k):
+                seen.append((m.docker, m.asked[:]))
+                return picture(m, *a, **k)
+            with self.subTest(trouble), mock.patch.object(windows.Computer.start_docker, "__defaults__", (5, 0.01)), mock.patch.object(PretendedPC, "picture", look):
+                code, phases = self.play(trouble=trouble)
+                self.assertEqual({n: p["text"] for n, p in phases.items() if p["result"] == "FAIL"}, {})
+                self.assertEqual((seen[0][0], seen[-1][1]), ("RUNNING", asked))
 
 
 class TheWatchdog(unittest.TestCase):

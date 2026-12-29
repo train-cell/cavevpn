@@ -1,4 +1,5 @@
 @import "./pages.css";
+@import "./speed.css";
 
 /* Window ---------------------------------------------------------------- */
 
@@ -824,6 +825,29 @@
   gap: 8px;
   padding-top: 14px;
   border-top: 1px solid var(--cv-line);
+}
+
+.panel__facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 44 pixels to press, without a taller panel. */
+.panel__speed {
+  position: relative;
+  margin-block: -2px;
+}
+
+.panel__speed::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.panel__speed[data-running] {
+  color: var(--cv-accent);
 }
 
 .facts {

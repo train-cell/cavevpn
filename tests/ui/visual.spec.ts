@@ -118,6 +118,49 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await cave.page.locator("main nav button").filter({ hasText: "Γραφείο" }).click();
     await cave.picture(cave.page, `managed-${look}`);
   });
+  test(`speed test ${look}`, async ({ cave }) => {
+    const say = (el: string, en: string): string => (lang === "el" ? el : en);
+    // Without movement, because a picture of something that moves is another one each time.
+    const query = { scene: "EXIT_ACTIVE", theme, lang, speedserver: "cloudflare", motion: "on" };
+    const speed = cave.page.locator(".speed");
+    const main = cave.page.getByTestId("speed-main");
+    await cave.open({ ...query, speedpast: "both" }, "metrics");
+    await ready(cave, "metrics");
+    await cave.picture(cave.page, `speed-results-${look}`);
+    await cave.open({ ...query, speedpast: "direct" }, "metrics");
+    await main.click();
+    // One phase after the other, as the messages of the service come.
+    for (const ms of [1000, 800, 10_000, 4000]) {
+      await cave.advance(ms);
+      await expect(cave.page.getByRole("progressbar")).toBeVisible();
+    }
+    await cave.page.mouse.move(0, 0);
+    await cave.picture(speed, `speed-running-${look}`);
+    await cave.open({ ...query, speedpast: "tunnel" }, "metrics");
+    await cave.page.getByTestId("speed-compare").getByRole("button").click();
+    await cave.picture(cave.page.getByRole("dialog"), `speed-question-${look}`);
+
+    await cave.page.setViewportSize({ width: 960, height: 1000 });
+    await cave.open({ ...query, speedend: "failed", fail: "connection.resume:BUSY", speedpast: "partial" }, "metrics");
+    await main.click();
+    await cave.advance(7000);
+    await expect(cave.page.getByTestId("speed-stage").getByRole("alert")).toBeVisible();
+    await cave.page.mouse.move(0, 0);
+    await cave.picture(speed, `speed-failed-${look}`);
+    await cave.page.evaluate(() => (window.caveDemo!.agent.speed.end.how = "ok"));
+    await cave.page.getByTestId("speed-compare").getByRole("button").click();
+    await cave.page.getByRole("button", { name: say("Έναρξη σύγκρισης", "Start the comparison") }).click();
+    const end = cave.page.getByTestId("speed-compare").getByRole("alert");
+    for (let i = 0; i < 100 && !(await end.isVisible()); i++) await cave.advance(500);
+    await cave.page.mouse.move(0, 0);
+    await cave.picture(speed, `speed-left-paused-${look}`);
+
+    // Taller than a phone, so that the line of the demo, which stays at the top, covers nothing in the picture.
+    await cave.page.setViewportSize({ width: 390, height: 2600 });
+    await cave.open({ ...query, speedpast: "both" }, "metrics");
+    await ready(cave, "metrics");
+    await cave.picture(speed, `speed-narrow-${look}`);
+  });
   test(`components ${look}`, async ({ cave }) => {
     await cave.page.goto(`/gallery.html?theme=${theme}&lang=${lang}`);
     await expect(cave.page.locator("h1")).toBeVisible();
@@ -174,6 +217,9 @@ test("high contrast", async ({ cave }) => {
   await cave.picture(cave.page.getByTestId("map"), "earth-high-contrast", EARTH);
   await cave.withoutGlobe();
   await cave.picture(cave.page, "map-high-contrast-el");
+  await cave.open({ scene: "EXIT_ACTIVE", theme: "high-contrast", lang: "el", speedserver: "cloudflare", speedpast: "both", motion: "on" }, "metrics");
+  await ready(cave, "metrics");
+  await cave.picture(cave.page.locator(".speed"), "speed-high-contrast-el");
 });
 
 test("forced colours", async ({ cave, browserName }) => {
@@ -186,6 +232,9 @@ test("forced colours", async ({ cave, browserName }) => {
   await ready(cave, "");
   await cave.withoutGlobe();
   await cave.picture(cave.page, "forced-colors-blocked");
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en", speedserver: "cloudflare", speedpast: "both", motion: "on" }, "metrics");
+  await ready(cave, "metrics");
+  await cave.picture(cave.page.locator(".speed"), "forced-colors-speed");
 });
 
 test("flat map", async ({ cave }) => {

@@ -170,7 +170,7 @@ jobs:
         run: |
           pnpm --filter @cavevpn/admin-web exec playwright test --project=chromium
           pnpm --filter @cavevpn/desktop run build:demo
-          pnpm --filter @cavevpn/desktop exec playwright test --project=chromium access advice choices connection first globe pages places release states
+          pnpm --filter @cavevpn/desktop exec playwright test --project=chromium access advice choices connection first globe pages places release speed states
 
   package-unsigned-dryrun:
     name: Unsigned Local Package Build (Non-PR Only)

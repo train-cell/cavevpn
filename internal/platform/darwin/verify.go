@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -35,7 +36,7 @@ func (a *Adapter) Verify(ctx context.Context, p platform.Plan) (platform.Verific
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); got = a.askAll(ctx, p.DNS.Servers) }()
-	v.Tunnel = waitHandshake(ctx, w)
+	v.Tunnel = waitHandshake(ctx, w, p.Tunnel)
 	wg.Wait()
 	v.Route = a.checkRoute(ctx, p)
 	v.DNS = a.checkDNS(ctx, p, got.any)
@@ -51,6 +52,7 @@ func finding(status, reason string) platform.Finding {
 func (a *Adapter) keepChecks(v platform.Verification) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
+	a.looked = time.Time{} // the check itself sent packets into the guard, and a new connection counts from here
 	a.checks = map[string]platform.Finding{"tunnel": v.Tunnel, "route": v.Route, "dns": v.DNS, "block": v.Block,
 		"egressV4": v.EgressV4, "egressV6": v.EgressV6}
 }
@@ -96,38 +98,70 @@ func (a *Adapter) checkBlock(ctx context.Context, p platform.Plan) platform.Find
 	if !seen {
 		return finding("unknown", reasonNotObserved)
 	}
+	if a.stillAround(ctx) {
+		return finding("unknown", reasonOldWays)
+	}
 	return finding("pass", "")
 }
 
-func waitHandshake(ctx context.Context, w wire) platform.Finding {
+// waitHandshake asks again and again, because the tunnel tells nobody when it is
+// there. An exit that works answers within one trip, so the first questions are
+// close together. After that each pause is a quarter of the time so far. With a dead
+// exit the checks follow each other for more than a minute, and asking every 5
+// milliseconds all that time woke the computer about 600 times a second.
+func waitHandshake(ctx context.Context, w wire, t *platform.Tunnel) platform.Finding {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	began := time.Now()
 	const fresh = 3 * time.Minute // older keys are no longer accepted
 	for {
 		s, err := w.stats()
+		if err == nil && !local.SameTunnel(t, s.own, s.peers...) {
+			return finding("fail", reasonLinkChanged)
+		}
 		if err == nil && !s.handshake.IsZero() && time.Since(s.handshake) < fresh {
 			return finding("pass", "")
 		}
 		select {
 		case <-ctx.Done():
 			return finding("fail", reasonNoHandshake)
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(min(max(time.Since(began)/4, 5*time.Millisecond), 200*time.Millisecond)):
 		}
 	}
 }
 
 func (a *Adapter) checkRoute(ctx context.Context, p platform.Plan) platform.Finding {
-	for _, r := range tunnelRoutes(p) {
-		if a.linkFor(ctx, sample(r)) != tunnelLink {
-			return finding("fail", reasonRouteMissing)
-		}
+	table, err := a.sys.run(ctx, "", netstat, "-rn")
+	if !a.leadIntoTunnel(ctx, tunnelRoutes(p), table) {
+		return finding("fail", reasonRouteMissing)
 	}
 	// macOS has no second routing table. Traffic to these places does not leave
 	// in the open, because the guard blocks it, but it does not work either.
-	if out, err := a.sys.run(ctx, "", netstat, "-rn"); err == nil && len(bypassRoutes(out, p.Tunnel.Endpoint.Addr())) > 0 {
+	if err == nil && len(bypassRoutes(table, p.Tunnel.Endpoint.Addr())) > 0 {
 		return finding("unknown", reasonBypassRoute)
 	}
 	return finding("pass", "")
+}
+
+// leadIntoTunnel reports whether all these routes are there and are ours. The kernel
+// is asked about one of each family, about every single address, and about whatever
+// is not in the table. Asking about all of them would start a program for each, and
+// that every minute.
+func (a *Adapter) leadIntoTunnel(ctx context.Context, routes []netip.Prefix, table string) bool {
+	ours, asked := ownRoutes(table), map[bool]bool{}
+	for _, r := range routes {
+		v6 := r.Addr().Is6()
+		if !r.IsSingleIP() {
+			if asked[v6] && slices.Contains(ours, r) {
+				continue
+			}
+			asked[v6] = true
+		}
+		if a.linkFor(ctx, sample(r)) != tunnelLink {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, answered bool) platform.Finding {
@@ -141,7 +175,7 @@ func (a *Adapter) checkDNS(ctx context.Context, p platform.Plan, answered bool) 
 	if !decidesAllNames(parseResolvers(out), p.DNS.Servers) {
 		return finding("fail", reasonDNSNotManaged)
 	}
-	if !answered {
+	if !answered || a.stillNameless(ctx) {
 		return finding("fail", reasonDNSUnavailable)
 	}
 	return finding("pass", "")

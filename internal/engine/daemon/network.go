@@ -23,6 +23,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/filters"
+	"github.com/train-cell/cavevpn/internal/speed"
 	"github.com/train-cell/cavevpn/internal/verify"
 )
 
@@ -34,6 +35,7 @@ func Network(o *engine.Options) {
 	o.Probe = Probe
 	o.Handshake = Handshake
 	o.Complete = advice.Complete
+	o.Speed = speed.Client{}.Run
 }
 
 func lookup(ctx context.Context, host string, names []netip.Addr) ([]netip.Addr, error) {

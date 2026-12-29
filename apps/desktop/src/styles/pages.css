@@ -89,7 +89,8 @@ td > .row--tight {
     padding-top: 4px;
   }
 
-  .group + .group:not(.split *) {
+  .group + .group:not(.split *),
+  .page__part {
     padding-top: 32px;
     border-top: 1px solid var(--cv-line);
   }

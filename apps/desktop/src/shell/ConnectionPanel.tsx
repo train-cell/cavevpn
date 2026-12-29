@@ -1,8 +1,8 @@
 import { useRef, type ReactElement } from "react";
-import { ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
+import { ArrowDownUp, ChevronsUpDown, Clock, Lock, Pause, Settings2, ShieldQuestion, X } from "lucide-react";
 import { placeName } from "@cavevpn/atlas";
 import type { ApiError, Operation } from "@cavevpn/contracts";
-import { Alert, Button, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
+import { Alert, Button, IconButton, Menu, errorText, lackText, reasonText, useKeptFocus, type Lang } from "@cavevpn/ui";
 import { CONNECTION, go, pause, perform, reload, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText, useUi } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { clock, endOf, useTicker } from "../lib/clock";
@@ -15,6 +15,7 @@ import { factsOf, routeText } from "../state/facts";
 import { FIRST_PROFILES } from "../state/firstProfiles";
 import { NO_VERIFIER, type ActionId, type Panel } from "../state/panel";
 import { gapText } from "../state/route";
+import { runningTest } from "../state/speed";
 import { missingText, stageName } from "../state/status";
 import { AccessNeeded, useLimit } from "../views/parts";
 import { StatusIcon, useProofClock } from "./StatusStrip";
@@ -68,6 +69,8 @@ const T = texts({
   recovering: ["Έλεγχος μετά την επανεκκίνηση", "Checking after the restart"],
   recoveringStrict: ["Η αυστηρή προστασία κρατά το Internet κλειστό. Ελέγχω ότι ο αποκλεισμός ισχύει ακόμη, το πολύ για 10 δευτερόλεπτα. Μπορείς να αποσυνδεθείς και τώρα.", "Strict protection keeps the Internet closed. I am checking that the block still holds, for 10 seconds at most. You can also disconnect now."],
   recoveringOpen: ["Ελέγχω τι έμεινε από την προηγούμενη σύνδεση. Μέχρι τότε δεν ξέρω αν υπάρχει προστασία.", "I am checking what is left of the last connection. Until then I do not know whether you are protected."],
+  speed: ["Τεστ ταχύτητας", "Speed test"],
+  speedRuns: ["Τεστ ταχύτητας, σε εξέλιξη", "Speed test, in progress"],
   explain: ["Εξήγησέ το", "Explain this"],
   to: ["Προς: {exit}", "To: {exit}"],
   slow: ["Αργεί περισσότερο από το συνηθισμένο", "This takes longer than usual"],
@@ -153,21 +156,34 @@ export function ConnectionPanel(): ReactElement {
         </div>
       </div>
       <div className="panel__bottom">
-        <dl className="facts">
-          {factsOf({ link, snapshot }, panel.active, now, lang).map((fact) => (
-            <div key={fact.id} className="facts__item" data-testid={`fact-${fact.id}`} data-tone={fact.tone}>
-              <dt>{fact.label}</dt>
-              <dd>
-                <StatusIcon tone={fact.tone} size={14} />
-                <span title={fact.value}>{fact.value}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <div className="panel__facts">
+          <dl className="facts">
+            {factsOf({ link, snapshot }, panel.active, now, lang).map((fact) => (
+              <div key={fact.id} className="facts__item" data-testid={`fact-${fact.id}`} data-tone={fact.tone}>
+                <dt>{fact.label}</dt>
+                <dd>
+                  <StatusIcon tone={fact.tone} size={14} />
+                  <span title={fact.value}>{fact.value}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <SpeedButton />
+        </div>
         {below ? <div className="panel__others">{panel.others.map(other)}</div> : null}
       </div>
     </section>
   );
+}
+
+/** The way to the speed test. It only opens the page: a test uses data, so it starts there and with a press of its own. */
+function SpeedButton(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const testing = useAgent((s) => runningTest(s) !== null);
+  const comparing = useUi((s) => s.compare?.state === "running");
+  const running = testing || comparing;
+  return <IconButton className="panel__speed" label={t(running ? "speedRuns" : "speed")} side="top" data-running={running || undefined} icon={<ArrowDownUp size={18} aria-hidden="true" />} onClick={() => go(app, "metrics")} />;
 }
 
 function ProfileButton({ panel }: { panel: Panel }): ReactElement {

@@ -57,6 +57,12 @@ This page is written by `python3 tools/feature_matrix.py` from `features.json`. 
 | `T-DNS-PRIVACY-LEVELS` | [Pi-hole](https://docs.pi-hole.net/ftldns/privacylevels/) | Counts how much was blocked, never what. | You cannot look up which websites were visited. | Names have no place in the data. A test tries to put them there. | Nothing that costs money. | verified: Linux arm64, macOS arm64<br>built, not verified: Linux x86_64, Windows x64 |
 | `T-RESOLVER-CONFLICT` | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html) | Notices that another program answers DNS on this computer and leaves it running. | Two programs cannot share one address and port. | The settings of the other program are not touched. | Nothing that costs money. | verified: Linux arm64<br>built, not verified: Linux x86_64, macOS arm64, Windows x64 |
 
+## Asked for without an example
+
+| Feature | What Cave VPN does | Known limit | Privacy | Needs | Status |
+|---|---|---|---|---|---|
+| `F-SPEED-TEST` | Measures download, upload and response time without a VPN and through each exit, and shows them side by side. A guided comparison does both, with a pause of the VPN that the service ends by itself. | Compared with lines of a known rate in the lab, with a stand-in for the server. A real LibreSpeed server and the one of Cloudflare have not been tried yet. One test uses up to 1 GB of data. A strict profile has no comparison. | Nobody is asked before you choose a server and press the button. The server sees the time, the amount of data and the IP address you come from. | The server of Cloudflare or a LibreSpeed server of your own. | verified: Linux arm64<br>built, not verified: Linux x86_64, macOS arm64, Windows x64 |
+
 ## Proof
 
 | Feature | Tests in this repository |
@@ -102,3 +108,4 @@ This page is written by `python3 tools/feature_matrix.py` from `features.json`. 
 | `T-ROLE-BOUNDARIES` | `internal/gatewaydaemon/daemon_test.go::TestEverythingNeedsASession`<br>`internal/gatewaydaemon/daemon_test.go::TestSelfServiceShowsNothingElse`<br>`internal/gatewaydaemon/daemon_test.go::TestOtherWebsitesAndNamesAreRefused`<br>`tools/lab-gateway/run.py::boundaries`<br>`tools/lab-gateway/run.py::local_access` |
 | `T-DNS-PRIVACY-LEVELS` | `internal/telemetry/telemetry_test.go::TestE10_05NothingPersonalCanEnter`<br>`internal/telemetry/telemetry_test.go::TestE10_01WithoutConsentNothingIsStored` |
 | `T-RESOLVER-CONFLICT` | `tools/lab-engine/agent_lab.py::port_taken`<br>`tools/lab-engine/agent_lab.py::dns_neighbour`<br>`internal/engine/enginetest/settings_test.go::TestDNSPortInUse` |
+| `F-SPEED-TEST` | `tools/lab-engine/agent_lab.py::the_speed_is_true`<br>`internal/engine/enginetest/speed_test.go::TestSpeedOfEveryWay`<br>`internal/engine/enginetest/speed_test.go::TestSpeedAndTheWayChanges`<br>`internal/engine/enginetest/speed_test.go::TestSpeedThatTheTunnelDidNotCarry`<br>`internal/engine/enginetest/speed_console_test.go::TestSpeedInATerminal`<br>`tests/ui/speed.spec.ts::asks first, shows its steps and ends connected with both results` |

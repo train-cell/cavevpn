@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 var errForeignLink = errors.New("a link with our name belongs to something else")
@@ -148,36 +150,80 @@ func (a *Adapter) configurePeer(t *platform.Tunnel) error {
 	}
 	cfg := wgtypes.Config{FirewallMark: &mark, ReplacePeers: true, Peers: []wgtypes.PeerConfig{peer}}
 	if dev.PrivateKey != priv {
+		// The session ends with the old key, and its last handshake would still pass
+		// for an answer to the new one.
 		cfg.PrivateKey = &priv
-	}
-	if len(dev.Peers) == 1 && dev.Peers[0].PublicKey == pub {
+	} else if len(dev.Peers) == 1 && dev.Peers[0].PublicKey == pub {
 		cfg.ReplacePeers = false
 	}
 	return wg.ConfigureDevice(tunnelLink, cfg)
 }
 
-// useKey gives a link that is there already the key for the next exit. When
-// NetworkManager changes a running link it replaces the peer and keeps the old
-// private key, and an exit that knows this computer by another key never
-// answers. It has to be there before the new peer: the first handshake begins
-// at once, and WireGuard waits five seconds for the second.
-func (a *Adapter) useKey(private []byte) error {
+func sameTunnel(d *wgtypes.Device, t *platform.Tunnel) bool {
+	var exits [][]byte
+	for _, p := range d.Peers {
+		exits = append(exits, p.PublicKey[:])
+	}
+	return local.SameTunnel(t, d.PublicKey[:], exits...)
+}
+
+// useKey gives a link that is there already the key for the next exit, because
+// NetworkManager keeps the private key of a running link and an exit that knows
+// this computer by another key never answers. It has to be there before the new
+// peer: the first handshake begins at once, and WireGuard waits five seconds for
+// the second.
+//
+// The earlier exit gets nothing to carry first. Otherwise the next packet of a
+// program would greet it with the new key, and whoever runs it could tell that
+// both keys are of one computer. NetworkManager removes it when it sets the next
+// one.
+func (a *Adapter) useKey(t *platform.Tunnel) error {
 	if l, err := ownLink(tunnelLink); err != nil || l == nil {
 		return err
 	}
-	key, err := wgtypes.NewKey(private)
+	key, err := wgtypes.NewKey(t.PrivateKey)
 	if err != nil {
 		return err
 	}
-	wg, err := a.wireguard()
+	d, err := a.device()
+	if err != nil || d.PrivateKey == key {
+		return err
+	}
+	var peers []wgtypes.PeerConfig
+	for _, p := range d.Peers {
+		c := wgtypes.PeerConfig{PublicKey: p.PublicKey, UpdateOnly: true, ReplaceAllowedIPs: true, PersistentKeepaliveInterval: new(time.Duration)}
+		if bytes.Equal(p.PublicKey[:], t.PublicKey) {
+			// Its session ends with the old key, and its last handshake would still
+			// pass for an answer to the new one.
+			c = wgtypes.PeerConfig{PublicKey: p.PublicKey, Remove: true}
+		}
+		peers = append(peers, c)
+	}
+	if err := a.wg.ConfigureDevice(tunnelLink, wgtypes.Config{Peers: peers}); err != nil {
+		return err
+	}
+	return a.wg.ConfigureDevice(tunnelLink, wgtypes.Config{PrivateKey: &key})
+}
+
+// dropOthers leaves only the chosen exit on the link. NetworkManager removes what
+// it has set before, and adds the chosen exit beside one that another program has
+// put there. It comes last, because the handshake with the chosen one has begun
+// by now and has to go on.
+func (a *Adapter) dropOthers(t *platform.Tunnel) error {
+	d, err := a.device()
 	if err != nil {
 		return err
 	}
-	dev, err := wg.Device(tunnelLink)
-	if err != nil || dev.PrivateKey == key {
-		return err
+	var others []wgtypes.PeerConfig
+	for _, p := range d.Peers {
+		if !bytes.Equal(p.PublicKey[:], t.PublicKey) {
+			others = append(others, wgtypes.PeerConfig{PublicKey: p.PublicKey, Remove: true})
+		}
 	}
-	return wg.ConfigureDevice(tunnelLink, wgtypes.Config{PrivateKey: &key})
+	if len(others) == 0 {
+		return nil
+	}
+	return a.wg.ConfigureDevice(tunnelLink, wgtypes.Config{Peers: others})
 }
 
 // dropStaged discards packets of applications that WireGuard still keeps for an
@@ -282,15 +328,23 @@ type peerState struct {
 }
 
 func (a *Adapter) peer() (peerState, error) {
-	var s peerState
+	d, err := a.device()
+	if err != nil {
+		return peerState{}, err
+	}
+	return onlyPeer(d)
+}
+
+func (a *Adapter) device() (*wgtypes.Device, error) {
 	wg, err := a.wireguard()
 	if err != nil {
-		return s, err
+		return nil, err
 	}
-	d, err := wg.Device(tunnelLink)
-	if err != nil {
-		return s, err
-	}
+	return wg.Device(tunnelLink)
+}
+
+func onlyPeer(d *wgtypes.Device) (peerState, error) {
+	var s peerState
 	if len(d.Peers) != 1 {
 		return s, os.ErrNotExist
 	}

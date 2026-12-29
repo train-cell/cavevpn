@@ -208,7 +208,11 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 		return []*link{l}, nil
 	}
 
-	l.canHold = e.can(ctx, "hold-until-verified")
+	wait, _ := e.ability(ctx, "hold-until-verified")
+	if unsure(wait) { // without it a strict profile would be less than it says
+		return nil, broken("TIMEOUT", ReasonSystem)
+	}
+	l.canHold = wait.Supported
 	l.hold = l.canHold && (t.strict() || t.needsIP())
 	if t.needsIP() && !l.hold {
 		return nil, broken("PROFILE_UNSUPPORTED", "HOLD_UNAVAILABLE")
@@ -381,25 +385,18 @@ type abilities struct {
 	mu    sync.Mutex
 	at    time.Duration
 	items map[string]contracts.CapabilitiesItemsItem
+	lost  int // how often they were forgotten
 }
 
 func (a *abilities) forget() {
 	a.mu.Lock()
 	a.items = nil
+	a.lost++
 	a.mu.Unlock()
 }
 
 func (e *Engine) ability(ctx context.Context, name string) (contracts.CapabilitiesItemsItem, bool) {
-	a := &e.abilities
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.items == nil || e.mono()-a.at > abilityTime {
-		a.items, a.at = map[string]contracts.CapabilitiesItemsItem{}, e.mono()
-		for _, it := range e.o.Adapter.Capabilities(ctx).Items {
-			a.items[it.Name] = it
-		}
-	}
-	it, ok := a.items[name]
+	it, ok := e.able(ctx)[name]
 	return it, ok
 }
 
@@ -408,9 +405,52 @@ func (e *Engine) can(ctx context.Context, name string) bool {
 	return ok && it.Supported
 }
 
+// able asks the system. That can take as long as ctx allows, so nobody else
+// waits for the answer meanwhile.
+func (e *Engine) able(ctx context.Context) map[string]contracts.CapabilitiesItemsItem {
+	a := &e.abilities
+	a.mu.Lock()
+	known, lost := a.items, a.lost
+	if known != nil && e.mono()-a.at > abilityTime {
+		known = nil
+	}
+	a.mu.Unlock()
+	if known != nil {
+		return known
+	}
+	at := e.mono()
+	items, answered := map[string]contracts.CapabilitiesItemsItem{}, ctx.Err() == nil
+	for _, it := range e.o.Adapter.Capabilities(ctx).Items {
+		items[it.Name] = it
+		answered = answered && !unsure(it)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Without an answer it is worth nothing in a minute, or in a second. The same
+	// goes when somebody said in between that things have changed.
+	if answered && ctx.Err() == nil && a.lost == lost {
+		a.items, a.at = items, at
+	}
+	return items
+}
+
+// ReasonSystem is about something that may be there: the system did not say.
+const ReasonSystem = "SYSTEM_SILENT"
+
+func unsure(it contracts.CapabilitiesItemsItem) bool {
+	return !it.Supported && val(it.ReasonCode) == ReasonSystem
+}
+
 // lacks names what the system is missing for a target, so a person can install
-// it. Something the adapter does not mention is left for it to decide.
+// it. Something the adapter does not mention is left for it to decide, and so is
+// what the system did not say in time: an attempt asks again, more than once.
+//
+// Whoever asks here keeps every other change waiting, also the one to disconnect.
+// So a system that says nothing at all is not waited for.
 func (e *Engine) lacks(ctx context.Context, t target) []string {
+	ctx, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
+	able := e.able(ctx)
 	need := []string{"dns"}
 	if t.mode() != ModeFilters {
 		need = append(need, "wireguard")
@@ -427,8 +467,8 @@ func (e *Engine) lacks(ctx context.Context, t target) []string {
 	}
 	var out []string
 	for _, n := range need {
-		it, ok := e.ability(ctx, n)
-		if ok && it.Supported || !ok && n != "hold-until-verified" {
+		it, ok := able[n]
+		if ok && it.Supported || !ok && n != "hold-until-verified" || unsure(it) {
 			continue
 		}
 		if len(it.Requirements) == 0 {

@@ -20,7 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "windows-x64")
+SOURCE = ("source", "url", "checkedAt")
 STATUSES = ("verified", "implemented_unverified", "planned", "not_applicable")
+# What the owner asked for and no product was the example of. These rows name no source.
+LISTS = ("services", "tools", "own")
 FIELDS = ("id", "source", "url", "checkedAt", "what", "limit", "privacy", "needs", "stage", "platforms", "tests", "proof")
 
 WORDS = {
@@ -32,7 +35,7 @@ WORDS = {
         "how": "This page is written by `python3 tools/feature_matrix.py` from `features.json`. "
                "A feature is *verified* on a kind of computer only when a named test of this repository proved it there. "
                "Everything else says so.",
-        "services": "Services", "tools": "Self-hosted tools",
+        "services": "Services", "tools": "Self-hosted tools", "own": "Asked for without an example",
         "head": ("Feature", "Seen at", "What Cave VPN does", "Known limit", "Privacy", "Needs", "Status"),
         "proof": "Proof", "proofHead": ("Feature", "Tests in this repository"),
         "verified": "verified", "implemented_unverified": "built, not verified", "planned": "planned", "not_applicable": "does not apply",
@@ -47,7 +50,7 @@ WORDS = {
         "how": "Τη σελίδα τη γράφει το `python3 tools/feature_matrix.py` από το `features.json`. "
                "Μια λειτουργία είναι *επαληθευμένη* σε ένα είδος υπολογιστή μόνο όταν την απέδειξε εκεί ένα τεστ που ονομάζεται εδώ. "
                "Για όλα τα άλλα η σελίδα το λέει.",
-        "services": "Υπηρεσίες", "tools": "Εργαλεία για δική σου εγκατάσταση",
+        "services": "Υπηρεσίες", "tools": "Εργαλεία για δική σου εγκατάσταση", "own": "Ζητήθηκαν χωρίς παράδειγμα",
         "head": ("Λειτουργία", "Παράδειγμα από", "Τι κάνει το Cave VPN", "Γνωστό όριο", "Ιδιωτικότητα", "Χρειάζεται", "Κατάσταση"),
         "proof": "Αποδείξεις", "proofHead": ("Λειτουργία", "Τεστ στο αποθετήριο"),
         "verified": "επαληθευμένο", "implemented_unverified": "υπάρχει, δεν έχει επαληθευτεί", "planned": "αργότερα", "not_applicable": "δεν αφορά",
@@ -72,17 +75,23 @@ def proof_exists(proof: str) -> bool:
     return f'"{name}"' in text
 
 
+def every(data: dict) -> list[dict]:
+    return [row for key in LISTS for row in data[key]]
+
+
 def problems(data: dict) -> list[str]:
     out: list[str] = []
-    rows = data["services"] + data["tools"]
+    rows = every(data)
+    own = {row.get("id") for row in data["own"]}
     ids = [row.get("id") for row in rows]
     out += [f"{i}: used twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
     if (len(data["services"]), len(data["tools"])) != (31, 10):
         out.append("the plan names 31 services and 10 tools")
     for row in rows:
         name = row.get("id", "?")
-        out += [f"{name}: {field} is missing" for field in FIELDS if field not in row]
-        if any(field not in row for field in FIELDS):
+        missing = [field for field in FIELDS if field not in row and not (name in own and field in SOURCE)]
+        out += [f"{name}: {field} is missing" for field in missing]
+        if missing:
             continue
         out += [f"{name}: {field} needs Greek and English" for field in ("what", "limit", "privacy", "needs") if not (row[field].get("en") and row[field].get("el"))]
         if set(row["platforms"]) != set(PLATFORMS):
@@ -107,15 +116,16 @@ def page(data: dict, lang: str) -> str:
     words = WORDS[lang]
     cell = lambda text: text.replace("|", "\\|")
     out = [f"# {words['title']}", "", words["other"], "", words["intro"].format(date=data["checkedAt"]), "", words["how"], ""]
-    for key in ("services", "tools"):
-        out += [f"## {words[key]}", "", "| " + " | ".join(words["head"]) + " |", "|" + "---|" * len(words["head"])]
+    for key in LISTS:
+        head = [word for i, word in enumerate(words["head"]) if key != "own" or i != 1]
+        out += [f"## {words[key]}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
         for row in data[key]:
             out.append("| " + " | ".join(cell(c) for c in (
-                f"`{row['id']}`", f"[{row['source']}]({row['url']})", row["what"][lang], row["limit"][lang], row["privacy"][lang], row["needs"][lang],
+                f"`{row['id']}`", *([] if key == "own" else [f"[{row['source']}]({row['url']})"]), row["what"][lang], row["limit"][lang], row["privacy"][lang], row["needs"][lang],
                 status(row, words))) + " |")
         out.append("")
     out += [f"## {words['proof']}", "", "| " + " | ".join(words["proofHead"]) + " |", "|" + "---|" * len(words["proofHead"])]
-    for row in data["services"] + data["tools"]:
+    for row in every(data):
         out.append(f"| `{row['id']}` | " + ("<br>".join(f"`{cell(p)}`" for p in row["proof"]) or words["none"]) + " |")
     return "\n".join(out) + "\n"
 
@@ -132,7 +142,7 @@ def main() -> int:
             path.write_text(text, encoding="utf-8")
     for line in found:
         print(line, file=sys.stderr)
-    rows = data["services"] + data["tools"]
+    rows = every(data)
     print(f"features: {len(rows)}, verified somewhere: {sum('verified' in r['platforms'].values() for r in rows)}, problems: {len(found)}")
     return 1 if found else 0
 

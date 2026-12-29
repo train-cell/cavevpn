@@ -135,11 +135,12 @@ func required(l *link, proofs map[string]proof) []string {
 	return r
 }
 
-// taken reports whether something on this computer took away what the last
-// attempt had made: the tunnel, its routes or its DNS. The exit has no part in
+// taken reports whether something on this computer took away or changed what the
+// last attempt had made: the tunnel, its routes or its DNS. The exit has no part in
 // that, and the DNS of the system forgets it with every restart of its service.
 func (f findings) taken() bool {
-	return f.proofs[CheckTunnel].detail == "TUNNEL_DOWN" || f.proofs[CheckRoute].status == failed || f.proofs[CheckDNS].detail == "DNS_NOT_MANAGED"
+	t := f.proofs[CheckTunnel].detail
+	return t == "TUNNEL_DOWN" || t == "TUNNEL_CHANGED" || f.proofs[CheckRoute].status == failed || f.proofs[CheckDNS].detail == "DNS_NOT_MANAGED"
 }
 
 // judge names the first required check that did not pass.

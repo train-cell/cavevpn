@@ -12,6 +12,15 @@
   font: 500 0.8125rem/1.25rem var(--cv-font);
 }
 
+/* Where the whole window scrolls, the line would leave the screen, and with it the only word that says what this is. */
+@media (max-width: 720px) and (min-height: 521px) {
+  .demo-banner {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+  }
+}
+
 .demo-banner > button {
   padding: 0 4px;
   border: 0;

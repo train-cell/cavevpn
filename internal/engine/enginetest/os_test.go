@@ -196,7 +196,13 @@ func (o *fakeOS) move(n platform.NetworkInfo) {
 	o.emit(platform.EventNetworkChanged)
 }
 
-func (o *fakeOS) Capabilities(context.Context) contracts.Capabilities {
+func (o *fakeOS) Capabilities(ctx context.Context) contracts.Capabilities {
+	o.mu.Lock()
+	f := o.before
+	o.mu.Unlock()
+	if f != nil { // a question and no step, so it is not counted among them
+		_ = f(ctx, "Capabilities")
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	c := contracts.Capabilities{SchemaVersion: 1, Platform: "linux-x64", Items: []contracts.CapabilitiesItemsItem{}}
@@ -270,6 +276,13 @@ func (o *fakeOS) put(ctx context.Context, step, id string, rec platform.Recorder
 	return rec.Observed(r)
 }
 
+// cannotPromise is certain that the next start would not be closed. A system that
+// has not answered may be able to. The caller holds mu.
+func (o *fakeOS) cannotPromise() bool {
+	it := o.caps["strict-killswitch"]
+	return !it.Supported && (it.ReasonCode == nil || *it.ReasonCode != "SYSTEM_SILENT")
+}
+
 func (o *fakeOS) Prepare(ctx context.Context, p platform.Plan, _ platform.Recorder) error {
 	if err := o.step(ctx, "Prepare"); err != nil {
 		return err
@@ -277,6 +290,9 @@ func (o *fakeOS) Prepare(ctx context.Context, p platform.Plan, _ platform.Record
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.plans["Prepare"] = p
+	if p.Strict && o.cannotPromise() {
+		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"cavevpn-guard.service"}}}
+	}
 	if p.Hold && !o.caps["hold-until-verified"].Supported {
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"hold-until-verified"}}}
 	}
@@ -293,7 +309,7 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	o.mu.Lock()
 	o.plans[step] = p
-	if p.Strict && !o.caps["strict-killswitch"].Supported || p.Hold && !o.caps["hold-until-verified"].Supported {
+	if p.Strict && o.cannotPromise() || p.Hold && !o.caps["hold-until-verified"].Supported {
 		o.mu.Unlock()
 		return &agentapi.Error{Code: "PROFILE_UNSUPPORTED"}
 	}
@@ -312,6 +328,10 @@ func (o *fakeOS) Guard(ctx context.Context, p platform.Plan, rec platform.Record
 	}
 	if p.Strict && !o.has("boot") {
 		return o.put(ctx, step, "boot", rec, func() { o.c.Boot = true })
+	}
+	if !p.Strict && o.has("boot") { // the promise ends with the first plan that does not ask for it
+		o.set(func(o *fakeOS) { o.c.Boot = false })
+		return rec.Released("boot")
 	}
 	return nil
 }
@@ -385,8 +405,12 @@ func (o *fakeOS) verify(p platform.Plan) platform.Verification {
 	}
 	g := o.c.Guard
 	works, silent := o.c.Tunnel != "" && o.c.Tunnel == at && !o.dead[at], "NO_HANDSHAKE"
-	if o.c.Tunnel == "" {
+	switch o.c.Tunnel {
+	case at:
+	case "":
 		silent = "TUNNEL_DOWN"
+	default:
+		silent = "TUNNEL_CHANGED"
 	}
 	v := platform.Verification{
 		Block:  f(g != nil && g.Tunnel == at && g.Hold == p.Hold, "GUARD_MISSING"),

@@ -29,6 +29,7 @@ const (
 	reasonMissing        = "MISSING_REQUIREMENT"
 	reasonNotApplicable  = "NOT_APPLICABLE"
 	reasonLinkDown       = "TUNNEL_DOWN"
+	reasonLinkChanged    = "TUNNEL_CHANGED"
 	reasonNoHandshake    = "NO_HANDSHAKE"
 	reasonBypassRoute    = "BYPASS_ROUTE"
 	reasonRouteMissing   = "ROUTE_MISSING"
@@ -73,6 +74,8 @@ type uplink struct {
 }
 
 type wireStats struct {
+	own       []byte   // public key of this computer, nil when the driver does not tell it
+	peers     [][]byte // public keys of the exits, of which there is one
 	endpoint  netip.AddrPort
 	rx, tx    uint64
 	handshake time.Time

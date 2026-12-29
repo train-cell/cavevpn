@@ -1,9 +1,12 @@
 package darwin
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -43,7 +46,24 @@ type mac struct {
 	failOn    string
 	hidden    atomic.Bool  // the router has not told its hardware address
 	lookups   atomic.Int64 // how often it was looked up
+	anchored  bool         // PF knows our anchor since an earlier start of the service
+	ways      string       // what the name service has open past PF, and which signal ends it
+	others    int          // how many more looks find a connection of another program past PF
+	noList    bool         // macOS does not say who goes around PF
+	nameless  bool         // the name service does not come back
+	cardGone  atomic.Bool
 }
+
+const flows = `Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
+ tcp4 192.168.64.8.49158  192.0.2.21.443          10474   0        28/26          0/0              BE  en0   1    -   -c-q------------_                                                  kernel_task.0(Runner.Worker.1042)
+quic6 *.61377             *.*                     0       0        0/0            0/0              BE  en0   10   0   --lq------------_                                                  replicatord.472
+quic6 fe80::1%awdl0.61378 fe80::2%awdl0.61379     10      10       1/0            1/0              BE  awdl0 10   0   tc-q------------_  MULTIPLE     MULTIPLE                           sharingd.473
+ udp4 10.77.201.2.54065   192.0.2.139.443         0       580      0/0            20/0             BE  utun4300 3 0   tc-q------------_  SINGLE       NO_TRAFFIC                         cloudd.411
+`
+const otherWay = ` tcp4 192.168.64.11.56032  192.0.2.163.443       11370   3039     16/10          12/0             BE  en0   26   0   tc-qwe----------_  ESTABLISHED  ESTABLISHED  10.250ms     5.250ms    parsecd.453
+`
+const oldWay = `quic4 192.168.64.8.61778  192.0.2.233.443         6089    6089     14/0           12/0             BE  en0   17   1   tc-q-----------S_  MULTIPLE     MULTIPLE                           mDNSResponder.193
+`
 
 func newMac() *mac {
 	return &mac{mainRules: "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all\n",
@@ -59,8 +79,38 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 	switch {
 	case cmd == "pfctl -s rules":
 		return m.mainRules, nil
+	case cmd == "pfctl -v -s Anchors":
+		if m.anchored {
+			return "  com.apple\n  " + anchor + "\n", nil
+		}
+		return "  com.apple\n", nil
+	case cmd == "skywalkctl flow -n":
+		if m.noList {
+			return "", errors.New("no such tool")
+		}
+		out := flows
+		if m.others > 0 {
+			m.others--
+			out += otherWay
+		}
+		if m.ways != "" {
+			out += oldWay
+		}
+		return out, nil
+	case strings.HasPrefix(cmd, "killall "):
+		if m.ways == "refused" {
+			return "", errors.New("operation not permitted")
+		}
+		if args[0] == m.ways {
+			m.ways = ""
+		}
+	case strings.HasPrefix(cmd, "dscacheutil "):
+		if m.nameless {
+			return "", nil
+		}
+		return "name: localhost\nip_address: 127.0.0.1\n", nil
 	case cmd == "pfctl -a "+anchor+" -f -":
-		m.anchor = stdin
+		m.anchor, m.anchored = stdin, true
 	case cmd == "pfctl -a "+anchor+" -F rules":
 		m.anchor = ""
 	case cmd == "pfctl -a "+anchor+" -s rules":
@@ -114,7 +164,16 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (string
 		} // like the real tool, it does not always say that it failed
 	case strings.HasPrefix(cmd, "route -n get"):
 		return m.lookup(args[3]), nil
-	case strings.HasPrefix(cmd, "netstat"), strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
+	case strings.HasPrefix(cmd, "netstat"):
+		out := "default 192.168.1.1 UGScg en0\n"
+		for r, l := range m.other {
+			out += r + " " + l + " USc " + l + "\n"
+		}
+		for r := range m.routes {
+			out += r + " " + tunnelLink + " USc " + tunnelLink + "\n"
+		}
+		return out, nil
+	case strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
 		strings.HasPrefix(cmd, "ipconfig"):
 		return "", nil
 	case strings.HasPrefix(cmd, "arp"), strings.HasPrefix(cmd, "ndp"):
@@ -159,6 +218,7 @@ func (m *mac) linkExists(n string) bool {
 	return n == tunnelLink && (m.link != nil || m.foreign)
 }
 func (m *mac) card(n string) (uplink, error)   { return uplink{index: 4, mtu: 1500, name: n}, nil }
+func (m *mac) cardUp(int) bool                 { return !m.cardGone.Load() }
 func (m *mac) nets() []policy.LocalNet         { return nil }
 func (m *mac) account(n string) (uint32, bool) { return dnsUID, n == DNSAccount && !m.noAccount }
 func (m *mac) admin() bool                     { return true }
@@ -173,7 +233,17 @@ func (m *mac) wakeTime() int64                                       { return m.
 func (m *mac) consoleUser() uint32                                   { return m.user }
 func (m *mac) powerChanges(context.Context) <-chan struct{}          { return nil }
 func (m *mac) routeChanges(context.Context) (<-chan struct{}, error) { return m.routeCh, nil }
-func (m *mac) probe(int, bool) error {
+
+// probe finds its way like a socket that is tied to a card: over the default route,
+// which the kernel looks up by asking for the address 0.0.0.0 or ::.
+func (m *mac) probe(_ int, v6 bool) error {
+	none := "0.0.0.0"
+	if v6 {
+		none = "::"
+	}
+	if strings.Contains(m.lookup(none), tunnelLink) {
+		return errors.New("network is unreachable")
+	}
 	if !m.leaky && strings.Contains(m.anchor, "block drop out quick all") {
 		m.drops++
 		return errors.New("no route to host")
@@ -184,6 +254,8 @@ func (m *mac) probe(int, bool) error {
 type fakeWire struct {
 	m        *mac
 	endpoint netip.AddrPort
+	own      []byte
+	peers    [][]byte
 	card     int
 	dropped  int
 }
@@ -192,17 +264,63 @@ func (w *fakeWire) index() int { return 30 }
 func (w *fakeWire) configure(t *platform.Tunnel, card int) error {
 	w.m.log = append(w.m.log, "configure tunnel")
 	w.endpoint, w.card = t.Endpoint, card
+	w.own, w.peers = publicKey(t.PrivateKey), [][]byte{t.PublicKey}
 	return nil
 }
 func (w *fakeWire) moveTo(card int) error { w.card = card; return nil }
 func (w *fakeWire) dropStaged() error     { w.dropped++; return nil }
 func (w *fakeWire) stats() (wireStats, error) {
-	return wireStats{endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
+	return wireStats{own: w.own, peers: w.peers, endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
 }
 func (w *fakeWire) close() error {
 	w.m.log = append(w.m.log, "close tunnel")
 	w.m.link, w.m.routes = nil, map[string]bool{} // the kernel takes the routes away
 	return nil
+}
+
+// lateWire has no handshake until a moment, and counts who asks.
+type lateWire struct {
+	fakeWire
+	from  time.Time
+	asked int
+}
+
+func (w *lateWire) stats() (wireStats, error) {
+	w.asked++
+	s := wireStats{own: publicKey(testPlan().Tunnel.PrivateKey), peers: [][]byte{testPlan().Tunnel.PublicKey}}
+	if !time.Now().Before(w.from) {
+		s.handshake = w.from
+	}
+	return s, nil
+}
+
+func TestWaitingForAnExitIsQuiet(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	dead := &lateWire{from: time.Now().Add(time.Hour)}
+	if f := waitHandshake(ctx, dead, testPlan().Tunnel); f.ReasonCode != reasonNoHandshake {
+		t.Errorf("%+v", f)
+	}
+	if dead.asked > 40 { // every 5 milliseconds would be 400
+		t.Errorf("asked %d times in 2 seconds", dead.asked)
+	}
+	for _, after := range []time.Duration{0, 30 * time.Millisecond, 400 * time.Millisecond} {
+		began := time.Now()
+		if f := waitHandshake(context.Background(), &lateWire{from: began.Add(after)}, testPlan().Tunnel); f.Status != "pass" {
+			t.Errorf("%v: %+v", after, f)
+		}
+		if late := time.Since(began) - after; late > after/4+150*time.Millisecond { // the rest is for a busy computer
+			t.Errorf("a handshake after %v was seen %v later", after, late)
+		}
+	}
+}
+
+func publicKey(private []byte) []byte {
+	k, err := ecdh.X25519().NewPrivateKey(private)
+	if err != nil {
+		panic(err)
+	}
+	return k.PublicKey().Bytes()
 }
 
 type journal map[string]platform.Resource
@@ -239,6 +357,32 @@ func connect(t *testing.T, a *Adapter, p platform.Plan, j journal) platform.Veri
 		t.Fatal(err)
 	}
 	return v
+}
+
+// Another program can bring an earlier exit back on our link. Its handshake may
+// be fresh, so only the keys tell. The next attempt sets them again.
+func TestSomebodyElseChangesTheTunnel(t *testing.T) {
+	earlier := bytes.Repeat([]byte{9}, 32)
+	for name, change := range map[string]func(*fakeWire){
+		"an earlier exit":           func(w *fakeWire) { w.peers = [][]byte{earlier} },
+		"an earlier exit beside it": func(w *fakeWire) { w.peers = append(w.peers, earlier) },
+		"the key for another exit":  func(w *fakeWire) { w.own = earlier },
+		"no exit":                   func(w *fakeWire) { w.peers = nil },
+	} {
+		m, j := newMac(), journal{}
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+			t.Fatalf("%+v", v.Tunnel)
+		}
+		change(m.link)
+		v, _ := a.Verify(context.Background(), testPlan())
+		if v.Tunnel.Status != "fail" || v.Tunnel.ReasonCode != "TUNNEL_CHANGED" || v.EgressV4.Status != "fail" {
+			t.Errorf("%s: tunnel %+v, IPv4 %+v", name, v.Tunnel, v.EgressV4)
+		}
+		if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+			t.Errorf("%s: a new attempt leaves it: %+v", name, v.Tunnel)
+		}
+	}
 }
 
 func TestConnectAndRestore(t *testing.T) {
@@ -396,6 +540,26 @@ func TestAnotherVPNKeepsItsRoutes(t *testing.T) {
 	if m.other["0.0.0.0/1"] != "utun3" {
 		t.Error("the other VPN lost its route")
 	}
+	if len(m.routes) > 0 {
+		t.Errorf("and got %v on top of it", m.routes)
+	}
+}
+
+// With 0.0.0.0/1 on a real macOS the check could send nothing after connecting, and
+// the tunnel's own socket would have reached nothing on a Mac with one card.
+func TestSocketsTiedToTheCardKeepTheirWay(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	if v := connect(t, a, testPlan(), journal{}); v.Block.Status != "pass" {
+		t.Errorf("%+v", v.Block)
+	}
+	before := m.drops
+	for _, v6 := range []bool{false, true} {
+		_ = m.probe(4, v6)
+	}
+	if m.drops != before+2 {
+		t.Errorf("the guard saw %d of 2 packets", m.drops-before)
+	}
 }
 
 func TestForeignRulesStay(t *testing.T) {
@@ -484,6 +648,176 @@ func TestSwitchAndHold(t *testing.T) {
 	}
 	if m.link.dropped != 1 {
 		t.Error("the handshake with the new exit was thrown away")
+	}
+}
+
+// Our anchor is there as soon as the service runs. It closes nothing, it does not
+// switch PF on, and it is no guard.
+func TestAnchorBeforeAnythingIsClosed(t *testing.T) {
+	load := "pfctl -a " + anchor + " -f -"
+	observe := func(m *mac) *Adapter {
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if _, err := a.Observe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	m := newMac()
+	a := observe(m)
+	if !slices.Contains(m.log, load) || m.anchor != "" || m.tokens != 0 {
+		t.Errorf("rules %q, %d references, %v", m.anchor, m.tokens, m.log)
+	}
+	if states, err := a.Inspect(context.Background(), nil); err != nil || len(states) != 0 {
+		t.Errorf("an empty anchor counts as something of ours: %+v %v", states, err)
+	}
+
+	// The service comes back after a crash. The guard of the last run stays, also
+	// when PF does not say what is in there.
+	for _, failOn := range []string{"", "-s rules"} {
+		m = newMac()
+		m.anchor, m.failOn = "block drop out quick all\n", failOn
+		observe(m)
+		if m.anchor == "" || slices.Contains(m.log, load) {
+			t.Errorf("the guard of the last run was replaced: %v", m.log)
+		}
+	}
+}
+
+// Every program that a check starts wakes the computer, and there is a check every
+// minute for as long as the tunnel is up.
+func TestACheckStartsFewPrograms(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), journal{})
+	from := len(m.log)
+	if v, err := a.Verify(context.Background(), testPlan()); err != nil || v.Route.Status != "pass" {
+		t.Fatalf("%+v %v", v.Route, err)
+	}
+	if n := len(m.log) - from; n > 16 {
+		t.Errorf("%d programs: %v", n, m.log[from:])
+	}
+	// One route in the middle is gone. The kernel is asked, and that is a fault.
+	delete(m.routes, "8.0.0.0/5")
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonRouteMissing {
+		t.Errorf("a route is missing: %+v", v.Route)
+	}
+	// So is one that leads somewhere else.
+	m.other["8.0.0.0/5"] = "utun3"
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonRouteMissing {
+		t.Errorf("a route belongs to another VPN: %+v", v.Route)
+	}
+}
+
+// The name service of macOS keeps connections that go around PF. They end once, when
+// our anchor appears, and as gently as it goes.
+func TestOldWaysEndOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		m         *mac
+		signals   []string
+		block     string
+		dns, back string
+	}{
+		"nobody goes around":          {newMac(), nil, "pass ", "pass ", "pass "},
+		"it lets go of them":          {&mac{ways: "-HUP"}, []string{"-HUP"}, "pass ", "pass ", "pass "},
+		"it has to start again":       {&mac{ways: "-TERM"}, []string{"-HUP", "-TERM"}, "pass ", "pass ", "pass "},
+		"macOS does not allow it":     {&mac{ways: "refused"}, []string{"-HUP"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"it holds on to them":         {&mac{ways: "nothing"}, []string{"-HUP", "-TERM"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"another program does soon":   {&mac{others: 2}, nil, "pass ", "pass ", "pass "},
+		"another program does not":    {&mac{others: 1 << 30}, nil, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"only the other one does not": {&mac{others: 1 << 30, ways: "-HUP"}, []string{"-HUP"}, "unknown OLDER_CONNECTIONS_AROUND", "pass ", "pass "},
+		"nobody can look":             {&mac{noList: true}, []string{"-TERM"}, "pass ", "pass ", "pass "},
+		"names do not come back":      {&mac{ways: "-TERM", nameless: true}, []string{"-HUP", "-TERM"}, "pass ", "fail DNS_UNAVAILABLE", "pass "},
+	} {
+		m, base := c.m, newMac()
+		m.mainRules, m.routes, m.other, m.routeCh = base.mainRules, base.routes, base.other, base.routeCh
+		a := newAdapter(Options{StateDir: t.TempDir()}, m)
+		a.patience = patience{settle: time.Millisecond, closing: 20 * time.Millisecond, names: 20 * time.Millisecond, pause: time.Millisecond}
+		start := func() (signals []string) {
+			from := len(m.log)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if _, err := a.Observe(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range m.log[from:] {
+				if s, ok := strings.CutPrefix(l, "killall "); ok {
+					signals = append(signals, strings.TrimSuffix(s, " mDNSResponder"))
+				}
+			}
+			return signals
+		}
+		if got := start(); !slices.Equal(got, c.signals) {
+			t.Errorf("%s: sent %v, not %v", name, got, c.signals)
+		}
+		// Whoever asks while nothing is connected hears the same.
+		said := map[string]string{}
+		for _, it := range a.Capabilities(context.Background()).Items {
+			if it.Supported && !it.Configured && it.ReasonCode != nil {
+				said[it.Name] = *it.ReasonCode
+			}
+		}
+		want := map[string]string{}
+		if strings.HasPrefix(c.block, "unknown") {
+			want["firewall-guard"] = "OLDER_CONNECTIONS_AROUND"
+		}
+		if strings.HasPrefix(c.dns, "fail") {
+			want["dns"] = "NAME_SERVICE_SILENT"
+		}
+		if !maps.Equal(said, want) {
+			t.Errorf("%s: before connecting it says %v", name, said)
+		}
+		v := connect(t, a, testPlan(), journal{})
+		if got := v.Block.Status + " " + v.Block.ReasonCode; got != c.block {
+			t.Errorf("%s: block is %s", name, got)
+		}
+		if got := v.DNS.Status + " " + v.DNS.ReasonCode; got != c.dns {
+			t.Errorf("%s: names are %s", name, got)
+		}
+		m.ways, m.others, m.nameless = "", 0, false // the person has started the computer again, or it came back by itself
+		if v, err := a.Verify(context.Background(), testPlan()); err != nil || v.Block.Status != "pass" || v.DNS.Status+" "+v.DNS.ReasonCode != c.back {
+			t.Errorf("%s: it stays bad: %+v %+v %v", name, v.Block, v.DNS, err)
+		}
+		// Whatever comes later, the name service is left alone until the computer starts again.
+		m.ways = "-TERM"
+		if got := start(); len(got) != 0 {
+			t.Errorf("%s: the next start of the service sent %v", name, got)
+		}
+		if v, _ := a.Verify(context.Background(), testPlan()); !m.noList && v.Block.ReasonCode != "OLDER_CONNECTIONS_AROUND" {
+			t.Errorf("%s: the next start of the service does not see what is still open: %+v", name, v.Block)
+		}
+	}
+}
+
+// Without its card the tunnel sends nothing, so nothing is missing an answer.
+func TestTheCardOfTheTunnelIsGone(t *testing.T) {
+	m := newMac()
+	a := newAdapter(Options{StateDir: t.TempDir()}, m)
+	connect(t, a, testPlan(), journal{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ev, err := a.Observe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ev // where we are
+	m.cardGone.Store(true)
+	for range 2 { // it is news only once
+		m.routeCh <- struct{}{}
+	}
+	select {
+	case e := <-ev:
+		if e.Kind != platform.EventTunnelLost {
+			t.Errorf("%+v", e)
+		}
+	case <-time.After(settle):
+		t.Error("the tunnel still counts as alive")
+	}
+	select {
+	case e := <-ev:
+		t.Errorf("a second event: %+v", e)
+	case <-time.After(3 * settle):
 	}
 }
 
@@ -607,6 +941,7 @@ func TestCounters(t *testing.T) {
 		t.Errorf("without a tunnel there is nothing to count: %+v", c)
 	}
 	connect(t, a, testPlan(), journal{})
+	started := 0
 	m.drops = 5
 	c, _ = a.ReadCounters(context.Background())
 	if *c.FirewallDrops != 5 || *c.RxBytes != 7 || *c.TxBytes != 9 || !*c.InterfaceUp {
@@ -618,6 +953,21 @@ func TestCounters(t *testing.T) {
 	m.drops = 1 // PF starts again at zero with new rules
 	if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 6 {
 		t.Errorf("the count went backwards: %d", *c.FirewallDrops)
+	}
+
+	// The engine asks every 3 seconds for as long as the tunnel is up.
+	started, m.drops = len(m.log), 4
+	for range 5 {
+		if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 6 || *c.RxBytes != 7 {
+			t.Errorf("%+v", c)
+		}
+	}
+	if len(m.log) != started {
+		t.Errorf("reading the counters started %v", m.log[started:])
+	}
+	a.looked = a.looked.Add(-countEvery)
+	if c, _ = a.ReadCounters(context.Background()); *c.FirewallDrops != 9 {
+		t.Errorf("an old number stays: %d", *c.FirewallDrops)
 	}
 }
 

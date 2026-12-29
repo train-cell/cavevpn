@@ -10,7 +10,7 @@ An operating system counts as verified only when the same code has run there. A 
 |---|---|---|---|
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Verified in the lab** with Ubuntu 24.04 and Fedora 44 | A real computer with Wi-Fi, sleep and a battery |
 | Linux x86_64 | the same | **Verified in the lab** on a hosted computer, the same scenarios | A real computer, as above |
-| macOS | `internal/platform/darwin` | Has run on a hosted virtual Mac with macOS 26, with open faults | A Mac for tests |
+| macOS | `internal/platform/darwin` | Has run on a hosted virtual Mac with macOS 26, never on an ordinary one | A Mac for tests |
 | Windows | `internal/platform/windows`, `native/windows` | The guard has run on a hosted Windows Server 2025, the tunnel never | Windows 11 x64 and the signed `wireguard.dll` |
 
 ## Capabilities
@@ -162,6 +162,8 @@ Median, and the 95th percentile in parentheses:
 | Longest pause in the traffic when the server changes | 7.1 (9.5) | 14.3 (23.8) | 17.9 (27.6) |
 
 A power cut must not find a change that was not written down. So a connection waits for the disk 5 times, and a change of the server 4 times. Changes that are known in advance are written together, in one record that is there completely or not at all after a power cut. With one record for each change it was 10 and 7. On `ubuntu`, taking turns on the same computer, the median until the tunnel is verified fell from 44.1 to 35.7 ms, with 80 measurements each. With three programs that wrote to the disk all the time it fell from 196 to 114 ms, with 40 measurements. The slowest connections did not clearly change.
+
+The guard that is there from the start of the computer does not make the network come later. On `ubuntu-nm`, in 20 restarts with it and 20 without it, taking turns, NetworkManager had a usable IPv4 address 0.48 and 0.46 seconds after its own start on average, and the guard stopped no DHCP or router message.
 
 Median, lowest and highest value of 5 measurements:
 

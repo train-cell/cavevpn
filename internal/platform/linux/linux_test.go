@@ -1,9 +1,12 @@
 package linux
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -67,6 +70,86 @@ func TestChoose(t *testing.T) {
 				t.Errorf("missing dns %v strict %v, want %v %v", got.MissingDNS, got.MissingStrict, c.dnsMiss, c.strict)
 			}
 		})
+	}
+}
+
+// Nobody answered: that is not the same as "it is not there", and what is really
+// missing is still named.
+func TestWhatNobodyAnswered(t *testing.T) {
+	full := Facts{Admin: true, KernelWG: true, Netfilter: true, IPv6: true, BootUnit: true, Resolved: true, ResolvConf: ResolvConfResolved}
+	strict := func(c Choice) []string { return c.MissingStrict }
+	dns := func(c Choice) []string { return c.MissingDNS }
+	for name, c := range map[string]struct {
+		change  func(*Facts)
+		what    func(Choice) []string
+		missing []string // nil when nobody knows
+	}{
+		"no guard at boot":                      {func(f *Facts) { f.BootUnit = false }, strict, []string{GuardUnit}},
+		"nobody knows the guard at boot":        {func(f *Facts) { f.BootUnit, f.BusSilent = false, true }, strict, nil},
+		"no WireGuard, and nobody says more":    {func(f *Facts) { f.KernelWG, f.BootUnit, f.BusSilent = false, false, true }, strict, []string{"kernel-wireguard"}},
+		"no systemd-resolved":                   {func(f *Facts) { f.Resolved = false }, dns, []string{"systemd-resolved"}},
+		"nobody says who answers names":         {func(f *Facts) { f.Resolved, f.BusSilent = false, true }, dns, nil},
+		"NetworkManager did not answer in time": {func(f *Facts) { f.ResolvConf, f.BusSilent = ResolvConfNM, true }, dns, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := full
+			c.change(&f)
+			got := Choose(f)
+			if len(c.what(got)) == 0 {
+				t.Fatal("this would go on as if all was there")
+			}
+			err := got.lacks(c.what(got))
+			missing, _ := err.Params["missing"].([]string)
+			code, reason := "PROFILE_UNSUPPORTED", ReasonMissing
+			if c.missing == nil {
+				code, reason = "TIMEOUT", ReasonSilent
+			}
+			if err.Code != code || !slices.Equal(missing, c.missing) || err.Retryable != (c.missing == nil) || (err.Params["reason"] == ReasonSilent) != (c.missing == nil) {
+				t.Errorf("%s %v", err.Code, err.Params)
+			}
+			if r, need := got.why(c.what(got)); r != reason || !slices.Equal(need, c.missing) {
+				t.Errorf("shown as %s %v", r, need)
+			}
+		})
+	}
+}
+
+func TestUnanswered(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		waited time.Duration
+		want   string
+	}{
+		{context.DeadlineExceeded, 5 * time.Second, "fail"},
+		{context.DeadlineExceeded, 5*time.Second - time.Microsecond, "fail"},
+		{context.DeadlineExceeded, time.Second, "unknown"},
+		{context.Canceled, 5 * time.Second, "unknown"},
+	} {
+		if got := unanswered(c.err, c.waited); got != c.want {
+			t.Errorf("%v after %v: %s", c.err, c.waited, got)
+		}
+	}
+}
+
+func TestSilent(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{fmt.Errorf("asking: %w", context.DeadlineExceeded), true},
+		{context.Canceled, true},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}, true},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.Timeout"}, true},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.TimedOut"}, true},
+		{dbus.Error{Name: "org.freedesktop.systemd1.NoSuchUnit"}, false},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.FileNotFound"}, false},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied"}, false},
+		{io.EOF, false},
+	} {
+		if silent(c.err) != c.want {
+			t.Errorf("%v: %t", c.err, !c.want)
+		}
 	}
 }
 

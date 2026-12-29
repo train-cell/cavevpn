@@ -18,7 +18,8 @@
     "localModelUrl",
     "localModelName",
     "onboardingDone",
-    "notifications"
+    "notifications",
+    "speedServer"
   ],
   "properties": {
     "language": {
@@ -95,6 +96,17 @@
     },
     "notifications": {
       "type": "boolean"
+    },
+    "speedServer": {
+      "anyOf": [
+        {
+          "$ref": "speed-server.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The server that a person chose for speed tests. null at first. Nothing is asked before a test is started."
     }
   },
   "additionalProperties": false

@@ -1,7 +1,11 @@
 package rescue
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -47,4 +51,52 @@ func TestStatusUsesTheWordsOfTheWindow(t *testing.T) {
 	if n := strings.Count(block, "\",\n"); n != 2*len(labels) {
 		t.Errorf("the window has %d texts and the console %d", n, 2*len(labels))
 	}
+}
+
+// While nothing is connected no check runs, so doctor asks what the part of the system
+// says about itself. Then it does not end with "there is nothing to do".
+func TestDoctorSaysWhatIsWrongWithoutAConnection(t *testing.T) {
+	older := "OLDER_CONNECTIONS_AROUND"
+	for name, c := range map[string]struct {
+		item contracts.CapabilitiesItemsItem
+		code int
+		said string
+		not  string
+	}{
+		"older connections":  {contracts.CapabilitiesItemsItem{Name: "firewall-guard", Supported: true, ReasonCode: &older}, Attention, "Restart the computer once.", "There is nothing to do."},
+		"all is well":        {contracts.CapabilitiesItemsItem{Name: "firewall-guard", Supported: true}, Fine, "There is nothing to do.", "Restart"},
+		"while connected":    {contracts.CapabilitiesItemsItem{Name: "firewall-guard", Supported: true, Configured: true, ReasonCode: &older}, Fine, "There is nothing to do.", "Restart"},
+		"not on this system": {contracts.CapabilitiesItemsItem{Name: "firewall-guard", ReasonCode: &older}, Fine, "There is nothing to do.", "Restart"},
+	} {
+		var out bytes.Buffer
+		console := &Console{Lang: "en", Out: &out, Dial: func() (net.Conn, error) { return service(t, c.item), nil }}
+		if code := console.Doctor(context.Background()); code != c.code || !strings.Contains(out.String(), c.said) || strings.Contains(out.String(), c.not) {
+			t.Errorf("%s: %d\n%s", name, code, out.String())
+		}
+	}
+}
+
+// service answers like a service that is off, with one part of the system.
+func service(t *testing.T, item contracts.CapabilitiesItemsItem) net.Conn {
+	here, there := net.Pipe()
+	t.Cleanup(func() { there.Close() })
+	answers := map[string]any{
+		"core.snapshot":    contracts.Snapshot{State: "OFF"},
+		"recovery.inspect": contracts.RecoveryReport{},
+		"capabilities.get": contracts.Capabilities{Items: []contracts.CapabilitiesItemsItem{item}},
+	}
+	go func() {
+		for lines := bufio.NewScanner(there); lines.Scan(); {
+			var asked contracts.Envelope
+			if json.Unmarshal(lines.Bytes(), &asked) != nil {
+				return
+			}
+			result, _ := json.Marshal(answers[asked.Command])
+			b, _ := json.Marshal(contracts.ResponseFrame{RequestID: asked.RequestID, OK: true, Result: result})
+			if _, err := there.Write(append(b, '\n')); err != nil {
+				return
+			}
+		}
+	}()
+	return here
 }

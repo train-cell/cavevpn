@@ -1,7 +1,9 @@
 package windows
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -181,20 +183,31 @@ func (m *pc) ours() (map[uint64]bool, error) { return map[uint64]bool{ourFilter:
 type fakeWire struct {
 	m        *pc
 	endpoint netip.AddrPort
+	own      []byte
+	peers    [][]byte
 	dropped  int
 }
 
 func (w *fakeWire) link() uint64 { return tunnelLUID }
 func (w *fakeWire) configure(t *platform.Tunnel) error {
 	w.endpoint = t.Endpoint
+	w.own, w.peers = publicKey(t.PrivateKey), [][]byte{t.PublicKey}
 	return w.m.step("peer")
 }
 func (w *fakeWire) network(*platform.Tunnel, int, []netip.Addr) error { return w.m.step("network") }
 func (w *fakeWire) dropStaged() error                                 { w.dropped++; return nil }
 func (w *fakeWire) stats() (wireStats, error) {
-	return wireStats{endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
+	return wireStats{own: w.own, peers: w.peers, endpoint: w.endpoint, rx: 7, tx: 9, handshake: time.Now()}, nil
 }
 func (w *fakeWire) close() error { w.m.link = nil; return w.m.step("close") }
+
+func publicKey(private []byte) []byte {
+	k, err := ecdh.X25519().NewPrivateKey(private)
+	if err != nil {
+		panic(err)
+	}
+	return k.PublicKey().Bytes()
+}
 
 type journal map[string]platform.Resource
 
@@ -393,6 +406,32 @@ func TestRecoveryIsNotUndoneByARestart(t *testing.T) {
 	}
 	if m.log[0] != "clear boot" || len(m.boot) != 0 {
 		t.Errorf("the next start would close the network again: %v", m.log)
+	}
+}
+
+// Another program can bring an earlier exit back on our link. Its handshake may
+// be fresh, so only the keys tell. The next attempt sets them again.
+func TestSomebodyElseChangesTheTunnel(t *testing.T) {
+	earlier := bytes.Repeat([]byte{9}, 32)
+	for name, change := range map[string]func(*fakeWire){
+		"an earlier exit":           func(w *fakeWire) { w.peers = [][]byte{earlier} },
+		"an earlier exit beside it": func(w *fakeWire) { w.peers = append(w.peers, earlier) },
+		"the key for another exit":  func(w *fakeWire) { w.own = earlier },
+		"no exit":                   func(w *fakeWire) { w.peers = nil },
+	} {
+		m, j := &pc{}, journal{}
+		a := newAdapter(t.TempDir(), m)
+		if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+			t.Fatalf("%+v", v.Tunnel)
+		}
+		change(m.link)
+		v, _ := a.Verify(context.Background(), testPlan())
+		if v.Tunnel.Status != "fail" || v.Tunnel.ReasonCode != "TUNNEL_CHANGED" || v.EgressV4.Status != "fail" {
+			t.Errorf("%s: tunnel %+v, IPv4 %+v", name, v.Tunnel, v.EgressV4)
+		}
+		if v := connect(t, a, testPlan(), j); v.Tunnel.Status != "pass" {
+			t.Errorf("%s: a new attempt leaves it: %+v", name, v.Tunnel)
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	lists "github.com/train-cell/cavevpn/data/filters"
+	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/dns/relay"
 	"github.com/train-cell/cavevpn/internal/engine"
@@ -197,17 +198,21 @@ const consoleUsage = `cavevpn shows what Cave VPN did to this computer and undoe
 It works without the app and without the Internet.
 
   cavevpn status     say what the service does right now, in the words of the app
+  cavevpn speed      measure your line, through the VPN when it is on. Stop it with Ctrl+C.
   cavevpn doctor     show what is in place. Changes nothing.
   cavevpn recover    undo it and open the network. Asks first.
   cavevpn version    print the version
 
   --lang el|en       language (otherwise that of the system)
-  --json             status, doctor: print it for programs
-  --yes              recover: do not ask
+  --json             status, doctor, speed: print it for programs
+  --yes              recover, speed: do not ask
+  --server NAME      speed: cloudflare, or the https address of a server with LibreSpeed.
+                     It is asked once and kept.
 `
 
 func console(args []string, in io.Reader, out io.Writer) int {
 	lang, asJSON, yes, cmd := "", false, false, ""
+	var server *contracts.SpeedServer
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--lang" && i+1 < len(args) && (args[i+1] == "el" || args[i+1] == "en"):
@@ -219,7 +224,15 @@ func console(args []string, in io.Reader, out io.Writer) int {
 			asJSON = true
 		case a == "--yes":
 			yes = true
-		case cmd == "" && (a == "status" || a == "doctor" || a == "recover" || a == "version"):
+		case a == "--server" && i+1 < len(args):
+			i++
+			s, ok := rescue.SpeedServer(args[i])
+			if !ok {
+				fmt.Fprint(out, consoleUsage)
+				return rescue.Usage
+			}
+			server = &s
+		case cmd == "" && (a == "status" || a == "speed" || a == "doctor" || a == "recover" || a == "version"):
 			cmd = a
 		default:
 			fmt.Fprint(out, consoleUsage)
@@ -230,7 +243,8 @@ func console(args []string, in io.Reader, out io.Writer) int {
 		fmt.Fprintln(out, version)
 		return rescue.Fine
 	}
-	if cmd == "" || asJSON && cmd != "doctor" && cmd != "status" || yes && cmd != "recover" {
+	// With --json nobody is there to answer a question.
+	if cmd == "" || asJSON && cmd == "recover" || yes && cmd != "recover" && server == nil || server != nil && (cmd != "speed" || asJSON && !yes) {
 		fmt.Fprint(out, consoleUsage)
 		return rescue.Usage
 	}
@@ -260,6 +274,8 @@ func console(args []string, in io.Reader, out io.Writer) int {
 	switch cmd {
 	case "status":
 		return r.Status(ctx)
+	case "speed":
+		return r.Speed(ctx, server)
 	case "doctor":
 		return r.Doctor(ctx)
 	}

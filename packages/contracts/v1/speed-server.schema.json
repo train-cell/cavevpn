@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/v1/speed-server.schema.json",
+  "title": "SpeedServer",
+  "type": "object",
+  "required": [
+    "kind",
+    "url"
+  ],
+  "properties": {
+    "kind": {
+      "enum": [
+        "cloudflare",
+        "librespeed"
+      ]
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https://",
+      "description": "cloudflare has exactly https://speed.cloudflare.com. For librespeed it is the folder that holds garbage.php and empty.php."
+    }
+  },
+  "additionalProperties": false
+}

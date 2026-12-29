@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"bytes"
 	"errors"
 	"net/netip"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
 	"github.com/train-cell/cavevpn/internal/platform"
+	"github.com/train-cell/cavevpn/internal/platform/local"
 )
 
 const (
@@ -139,7 +141,7 @@ func (k *kernelTunnel) close() error { return k.a.Close() }
 
 func (k *kernelTunnel) configure(t *platform.Tunnel) error {
 	flags := driver.InterfaceHasPrivateKey
-	if k.last == nil || string(k.last.PublicKey) != string(t.PublicKey) { // the same peer keeps its session
+	if s, err := k.stats(); err != nil || !local.SameTunnel(t, s.own, s.peers...) { // the same peer keeps its session
 		flags |= driver.InterfaceReplacePeers
 	}
 	if err := k.set(t, flags, driver.PeerReplaceAllowedIPs); err != nil {
@@ -190,10 +192,21 @@ func (k *kernelTunnel) dropStaged() error {
 func (k *kernelTunnel) stats() (wireStats, error) {
 	var s wireStats
 	c, err := k.a.Configuration()
-	if err != nil || c.PeerCount == 0 {
+	if err != nil {
 		return s, err
 	}
+	if c.Flags&driver.InterfaceHasPublicKey != 0 {
+		s.own = bytes.Clone(c.PublicKey[:])
+	}
+	if c.PeerCount == 0 {
+		return s, nil
+	}
 	p := c.FirstPeer()
+	s.peers = [][]byte{bytes.Clone(p.PublicKey[:])}
+	for i, x := uint32(1), p; i < c.PeerCount; i++ {
+		x = x.NextPeer()
+		s.peers = append(s.peers, bytes.Clone(x.PublicKey[:]))
+	}
 	s.endpoint, s.rx, s.tx = p.Endpoint.AddrPort(), p.RxBytes, p.TxBytes
 	if p.LastHandshake != 0 {
 		const from1601 = 116444736000000000 // steps of 100 ns between 1601 and 1970

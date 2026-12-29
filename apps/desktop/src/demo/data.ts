@@ -119,6 +119,7 @@ export const demoPreferences = (): Preferences => ({
   localModelName: null,
   onboardingDone: true,
   notifications: true,
+  speedServer: null,
 });
 
 export type ResolverMode = "bundled" | "system" | "checking" | "broken" | "none";
@@ -247,7 +248,7 @@ const connecting = (stage: "PREFLIGHT" | "TUNNELING" | "VERIFYING", reasonCode: 
 export const SCENES = {
   OFF: () => demoSnapshot(),
   LOCAL_FILTERS: () => demoSnapshot({ state: "LOCAL_FILTERS", desired: "LOCAL_FILTERS", activeProfileId: "prof-local", requestedProfileId: "prof-local", filtersActive: both, checks: { ...none, dns: "pass" }, evidence: proof({ ...none, dns: "pass" }) }),
-  PAUSED: () => demoSnapshot({ ...running, state: "PAUSED", pausedUntil: at(5 * 60 - 48), filtersActive: [] }),
+  PAUSED: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "PAUSED", pausedUntil: at(5 * 60 - 48), filtersActive: [] }),
   RECOVERING: () => demoSnapshot({ state: "RECOVERING", reasonCode: null, checks: { ...none, block: "pass" }, evidence: proof({ ...none, block: "pass" }) }),
   DISCONNECTING: () => demoSnapshot({ ...running, state: "DISCONNECTING", desired: "OFF", requestedProfileId: null, requestedExitId: null, operation: { operationId: "op-demo-2", type: "disconnect", stage: "DISCONNECTING", generation: 1, startedAt: at(-1), result: "pending" } }),
   CONNECTING: () => demoSnapshot({ ...running, activeProfileId: null, activeExitId: null, state: "CONNECTING", checks: { ...none, block: "pass", tunnel: "pending" }, evidence: proof({ ...none, block: "pass" }), operation: connecting("TUNNELING") }),
