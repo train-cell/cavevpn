@@ -101,7 +101,14 @@ A **path** says where a group goes out and what is filtered. In the panel you gi
 
 A name service that does not answer is not such a part. Nobody else is asked and nothing takes another way, so what you were promised still holds: a film goes on, only new names do not open, and the overview says it. The path closes when nothing comes out of the tunnel to the exit either. While a device uses the path, that takes less than a minute. An exit from a WireGuard file without a name service proves itself more slowly, so there the path may close for some seconds first. An answer with a false signature is not silence: then the path closes until the answers are right again.
 
-If you chose a service that checks which address websites see, a wrong address closes the path of that exit. A silent service does nothing in either direction: it closes no path, and it opens none that had a wrong address, also after a restart. Only the right address opens it. If the service is gone for good, choose another one or switch the check off.
+If you chose a service that checks which address websites see, a wrong address closes the path of that exit. A silent service does nothing in either direction: it closes no path, and it opens none that had a wrong address, also after a restart. Only the right address opens it, and each address family counts: a right IPv4 address does not clear a wrong IPv6 one. The panel shows both.
+
+There are two ways out when the right address cannot come any more, for example because the exit has no IPv6 now:
+
+- Switch the check off in the settings. The wrong answer is remembered and counts again when you switch it on.
+- Remove the exit and import it again with a new file of the exit server. It starts without a past.
+
+If only the service is gone, choose another one.
 
 To add your own exit server:
 

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -43,7 +44,11 @@ type Engine struct {
 	// change serializes everything that alters the machine.
 	change sync.Mutex
 
-	wrongs sync.Mutex // serializes writing the file about wrong addresses
+	// wrongs serializes writing the file about wrong addresses. unsaved means
+	// that it does not say yet what is known here.
+	wrongs  sync.Mutex
+	unsaved atomic.Bool
+	full    bool // the last writing failed, guarded by wrongs
 
 	// mu guards the fields below. It is never held during slow work.
 	mu       sync.RWMutex
@@ -123,9 +128,7 @@ func New(o Options) (*Engine, error) {
 	for _, r := range gone {
 		e.revoked[r.PublicKey] = r.At
 	}
-	if err := e.loadWrong(); err != nil && !errors.Is(err, errNoFile) {
-		return nil, fmt.Errorf("saved wrong addresses cannot be read: %w", err)
-	}
+	e.loadWrong()
 	// Revocation wins over everything else that was saved.
 	e.peers = slices.DeleteFunc(e.peers, func(p netstate.Peer) bool { _, no := e.revoked[p.PublicKey]; return no })
 	return e, nil
@@ -164,6 +167,7 @@ func (e *Engine) Stop() {
 		stop()
 	}
 	e.mu.Unlock()
+	e.saveWrong() // the last chance, when the disk was full before
 }
 
 // recover settles what an interruption left behind and prepares first use.

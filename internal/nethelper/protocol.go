@@ -318,8 +318,10 @@ type Status struct {
 	Seen        map[string]ExitIP `json:"seen"` // by exit, what websites see
 	Pending     *PendingStatus    `json:"pending"`
 	LastSettled *Settled          `json:"lastSettled"`
-	CPUSeconds  float64           `json:"cpuSeconds"`
-	MemoryBytes uint64            `json:"memoryBytes"`
+	// SetAside names damaged files that were replaced and kept.
+	SetAside    []string `json:"setAside,omitempty"`
+	CPUSeconds  float64  `json:"cpuSeconds"`
+	MemoryBytes uint64   `json:"memoryBytes"`
 }
 
 // PendingStatus is a change that waits for its confirmation.
