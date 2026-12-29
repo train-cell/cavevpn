@@ -491,7 +491,9 @@ func (a *Adapter) findFacts(ctx context.Context) Facts {
 	if u := findUplink(); u.name != "" {
 		all := readTrim("/proc/sys/net/ipv4/conf/all/rp_filter")
 		dev := readTrim("/proc/sys/net/ipv4/conf/" + u.name + "/rp_filter")
-		f.RestrictedRPF = max(all, dev) == "1"
+		// Loose checking also drops the exit's answer while the tunnel has no route,
+		// which is the case for a moment whenever the link is set up again.
+		f.RestrictedRPF = max(all, dev) != "0"
 	}
 	f.ResolvConf = readResolvConf()
 	if u, err := user.Lookup(DNSAccount); err == nil {

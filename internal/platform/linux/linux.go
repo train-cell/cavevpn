@@ -104,7 +104,7 @@ type Facts struct {
 	NMResolvConf  string // its resolv.conf handling
 	ForwardingV4  bool
 	ForwardingV6  bool
-	RestrictedRPF bool    // strict reverse path filtering on the uplink
+	RestrictedRPF bool    // the uplink checks where a sender would be reached
 	DNSAccount    *uint32 // user number of the local resolver, nil when it does not exist
 }
 
