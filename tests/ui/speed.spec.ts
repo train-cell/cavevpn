@@ -111,6 +111,8 @@ test.describe("a speed test", () => {
     await expect(bar).toHaveAttribute("aria-valuetext", /^Upload, \d\d%$/);
     await expect(frankfurt(cave).locator(".speed__meter").nth(0)).toContainText(/1[67]\d\.\d Mbps\s*so far/);
     await expect(frankfurt(cave).locator(".speed__meter").nth(1)).not.toContainText("Mbps");
+    // Both arcs: what came in stays while what goes out is measured.
+    for (const series of ["rx", "tx"]) await expect(stage(cave).locator(`.dial__arc[data-series="${series}"]`)).toHaveAttribute("d", /^M/);
     await pass(cave, 12_000);
 
     await expect(main(cave)).toHaveText("Measure");
@@ -216,7 +218,6 @@ test.describe("a speed test", () => {
 
   test("is not offered while nothing can be measured, with the reason", async ({ cave }) => {
     const cases = {
-      PAUSED: "only while the VPN is connected or switched off",
       BLOCKED: "only while the VPN is connected or switched off",
       ERROR: "only while the VPN is connected or switched off",
       CONNECTING: /in progress|busy|finish/i,
@@ -232,6 +233,20 @@ test.describe("a speed test", () => {
       await expect(direct(cave), scene).toContainText("212.6 Mbps");
       await expect(cave.page.locator(".speed__card .cv-badge"), scene).toHaveCount(0);
     }
+  });
+
+  test("counts as one without a VPN while the VPN is paused", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "PAUSED" }, "metrics");
+    await expect(stage(cave)).toContainText("Without a VPN");
+    await expect(stage(cave)).toContainText("The VPN is paused");
+    await expect(direct(cave).locator(".cv-badge")).toHaveText("In use");
+    await expect(cave.page.getByTestId("speed-none")).toContainText("Once the VPN is on again");
+    await main(cave).click();
+    await pass(cave, 23_000);
+    await expect(direct(cave)).toContainText("212.6 Mbps");
+    // To measure does not touch the pause.
+    await expect(cave.status).toContainText("Paused until");
+    expect(await cave.commands()).toEqual(["speed.run"]);
   });
 
   test("without the service or the right to use it, nothing looks as if it could be measured", async ({ cave }) => {
@@ -301,6 +316,7 @@ test.describe("the results beside each other", () => {
     await expect(direct(cave)).toContainText("The measurement without a VPN is missing");
     await direct(cave).getByRole("button", { name: "Compare" }).click();
     await expect(cave.page.getByRole("dialog")).toContainText("You will be without a VPN for a while");
+    // The administrator of the demo asks for strict protection, so the comparison cannot do it.
     await cave.open({ ...READY, speedpast: "tunnel", managed: true }, "metrics");
     await expect(direct(cave)).toContainText("Once you have disconnected");
     await expect(direct(cave).getByRole("button")).toHaveCount(0);
@@ -325,8 +341,9 @@ test.describe("the comparison with and without the VPN", () => {
     await cave.open(READY, "metrics");
     await pressCompare(cave);
     const dialog = cave.page.getByRole("dialog");
-    await expect(dialog).toContainText("every program reaches the Internet without the VPN");
-    await expect(dialog.getByRole("listitem")).toHaveText(["Measure through Frankfurt 1", "Disconnect the VPN", "Measure without the VPN", "Connect to the same exit again, with the profile External exit"]);
+    await expect(dialog).toContainText("for about half a minute, every program reaches the Internet without the VPN");
+    await expect(dialog).toContainText("The VPN comes back by itself after 5 minutes at the latest, whatever happens");
+    await expect(dialog.getByRole("listitem")).toHaveText(["Measure through Frankfurt 1", "Pause the VPN", "Measure without the VPN", "Resume the VPN through the same exit, with the profile External exit"]);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await pass(cave, 5000);
     expect(await cave.commands()).toEqual([]);
@@ -336,14 +353,17 @@ test.describe("the comparison with and without the VPN", () => {
     await expect(step(cave, "Measure with the VPN", "in progress")).toHaveAttribute("aria-current", "step");
     await expect(main(cave)).toHaveText("Stop");
     await passUntil(cave, step(cave, "Measure without the VPN", "in progress"));
-    // In the middle nothing looks protected.
-    await expect(cave.status).toContainText("VPN is off");
-    await expect(stage(cave)).toContainText("Without a VPN");
+    // In the middle nothing looks protected, and the end of the pause is on the page.
+    await expect(cave.status).toContainText("Paused until 12:05");
+    await expect(cave.status).toHaveAttribute("data-tone", "warn");
+    await expect(stage(cave)).toContainText("The VPN is paused");
+    await expect(comparison(cave)).toContainText("comes back by itself at 12:05 at the latest");
     await passUntil(cave, comparison(cave).getByText("The comparison is complete"));
     await expect(comparison(cave)).toContainText("State now: External exit active");
+    await expect(comparison(cave)).not.toContainText("comes back by itself");
     await expect(frankfurt(cave)).toContainText("\u221218%");
     await expect(direct(cave)).toContainText("212.6 Mbps");
-    expect((await cave.sent()).map((s) => [s.command, s.payload])).toEqual([["speed.run", {}], ["connection.disconnect", {}], ["speed.run", {}], ["connection.connect", { profileId: "prof-exit", exitId: "exit-fra" }]]);
+    expect((await cave.sent()).map((s) => [s.command, s.payload])).toEqual([["speed.run", {}], ["connection.pause", { minutes: 5 }], ["speed.run", {}], ["connection.resume", {}]]);
   });
 
   test("goes on while another page is open, and the panel says that it runs", async ({ cave }) => {
@@ -353,14 +373,14 @@ test.describe("the comparison with and without the VPN", () => {
     await pass(cave, 3000);
     await cave.page.locator(".rail button").first().click();
     await expect(cave.panel.getByRole("button", { name: "Speed test, in progress" })).toBeVisible();
-    for (let i = 0; i < 100 && !(await cave.commands()).includes("connection.connect"); i++) await cave.advance(500);
+    for (let i = 0; i < 100 && !(await cave.commands()).includes("connection.resume"); i++) await cave.advance(500);
     await pass(cave, 5000);
     await expect(cave.status).toContainText("External exit active");
     await cave.panel.getByRole("button", { name: "Speed test", exact: true }).click();
     await expect(comparison(cave)).toContainText("The comparison is complete");
   });
 
-  test("connects again when it is stopped in the middle", async ({ cave }) => {
+  test("resumes when it is stopped in the middle", async ({ cave }) => {
     await cave.open(READY, "metrics");
     await pressCompare(cave);
     await button(cave, "Start the comparison").click();
@@ -369,30 +389,87 @@ test.describe("the comparison with and without the VPN", () => {
     await main(cave).click();
     await passUntil(cave, comparison(cave).getByText("The comparison was stopped"));
     await expect(comparison(cave)).toContainText("State now: External exit active");
-    await expect(step(cave, "Connect again", "done")).toBeVisible();
-    expect(await cave.commands()).toEqual(["speed.run", "connection.disconnect", "speed.run", "speed.cancel", "connection.connect"]);
+    await expect(step(cave, "Resume the VPN", "done")).toBeVisible();
+    expect(await cave.commands()).toEqual(["speed.run", "connection.pause", "speed.run", "speed.cancel", "connection.resume"]);
   });
 
-  test("says that the VPN is off when it does not open again, and offers it", async ({ cave }) => {
-    // Small enough that the end of the comparison is below what the window shows.
-    await cave.page.setViewportSize({ width: 960, height: 672 });
-    await cave.open(READY, "metrics");
+  /** A comparison that stays in the pause, because the service refuses to end it. */
+  const leftPaused = async (cave: Cave): Promise<Locator> => {
+    await cave.open({ ...READY, fail: "connection.resume:BUSY" }, "metrics");
     await pressCompare(cave);
     await button(cave, "Start the comparison").click();
     await passUntil(cave, step(cave, "Measure without the VPN", "in progress"));
     await cave.page.getByRole("heading", { name: "Speed test" }).evaluate((el) => el.scrollIntoView());
-    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("connection.connect", "BUSY"));
-    await passUntil(cave, comparison(cave).getByRole("alert"));
     const alert = comparison(cave).getByRole("alert");
-    await expect(alert).toContainText("The VPN did not open again");
+    await passUntil(cave, alert);
+    return alert;
+  };
+
+  test("says when the VPN comes back if it does not resume at once, and offers to do it now", async ({ cave }) => {
+    // Small enough that the end of the comparison is below what the window shows.
+    await cave.page.setViewportSize({ width: 960, height: 672 });
+    const alert = await leftPaused(cave);
+    await expect(alert).toContainText("The VPN did not resume at once");
     await expect(alert).toBeInViewport({ ratio: 1 });
-    await expect(alert).toContainText("State now: VPN is off");
-    await expect(step(cave, "Connect again", "not finished")).toBeVisible();
-    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("connection.connect", null));
-    await alert.getByRole("button", { name: "Connect again" }).click();
+    await expect(alert).toContainText("State now: Paused until 12:05");
+    await expect(alert).toContainText("comes back by itself at 12:05 at the latest");
+    await expect(step(cave, "Resume the VPN", "not finished")).toBeVisible();
+    await expect(alert.getByRole("button")).toHaveText(["Resume now", "Close"]);
+    // It fails once more, and the way out stays.
+    await alert.getByRole("button", { name: "Resume now" }).click();
+    await expect(alert).toContainText("Something else is in progress");
+    await expect(alert.getByRole("button", { name: "Resume now" })).toBeEnabled();
+    await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("connection.resume", null));
+    await alert.getByRole("button", { name: "Resume now" }).click();
     await pass(cave, 5000, 400);
     await expect(alert).toHaveCount(0);
     await expect(cave.status).toContainText("External exit active");
+    expect((await cave.commands()).filter((c) => c === "connection.connect")).toEqual([]);
+  });
+
+  test("follows the pause to its end when nobody presses anything", async ({ cave }) => {
+    await leftPaused(cave);
+    await pass(cave, 5 * 60_000, 5000);
+    await expect(cave.status).toContainText("External exit active");
+    // Both ways were measured and the VPN is back. Nothing is wrong any more.
+    await expect(comparison(cave)).toContainText("The comparison is complete");
+    await expect(comparison(cave)).toContainText("State now: External exit active");
+    await expect(comparison(cave).getByRole("alert")).toHaveCount(0);
+    await expect(comparison(cave).getByRole("button", { name: /Resume now|Connect again/ })).toHaveCount(0);
+  });
+
+  test("offers to connect again when the VPN is off or closed for another reason", async ({ cave }) => {
+    for (const [scene, state] of [["OFF", "VPN is off"], ["BLOCKED", "Internet is cut for protection"]] as const) {
+      // The name in the address makes it a new page each time, and not a step inside the old one.
+      await cave.open({ ...READY, round: scene }, "metrics");
+      await pressCompare(cave);
+      await button(cave, "Start the comparison").click();
+      await passUntil(cave, step(cave, "Measure without the VPN", "in progress"));
+      await cave.show(scene);
+      const alert = comparison(cave).getByRole("alert");
+      await passUntil(cave, alert);
+      await expect(alert).toContainText("the connection was changed from elsewhere");
+      await expect(alert).toContainText(state);
+      await expect(alert).not.toContainText("comes back by itself");
+      await expect(alert.getByRole("button")).toHaveText(["Connect again", "Close"]);
+      await alert.getByRole("button", { name: "Connect again" }).click();
+      await pass(cave, 5000, 400);
+      await expect(alert).toHaveCount(0);
+      await expect(cave.status).toContainText("External exit active");
+      expect((await cave.sent()).at(-1)).toMatchObject({ command: "connection.connect", payload: { profileId: "prof-exit", exitId: "exit-fra" } });
+    }
+  });
+
+  test("a window that opens in the pause shows the pause and no broken steps", async ({ cave }) => {
+    await cave.open({ ...READY, scene: "PAUSED", speedpast: "tunnel" }, "metrics");
+    await expect(cave.status).toContainText("Paused until 12:04");
+    await expect(comparison(cave)).toContainText("The VPN is paused already");
+    await expect(comparison(cave).locator("[data-mark], [aria-current]")).toHaveCount(0);
+    await expect(comparison(cave).getByRole("listitem")).toHaveText(["1Measure with the VPN", "2Pause the VPN", "3Measure without the VPN", "4Resume the VPN"]);
+    await expect(comparison(cave).getByRole("alert")).toHaveCount(0);
+    // What the whole app offers in a pause is still there.
+    await cave.page.locator(".rail button").first().click();
+    await expect(cave.main).toHaveText("Resume protection");
   });
 
   test("touches nothing when the first test fails", async ({ cave }) => {
@@ -402,22 +479,29 @@ test.describe("the comparison with and without the VPN", () => {
     await passUntil(cave, comparison(cave).getByRole("alert"));
     await expect(comparison(cave).getByRole("alert")).toContainText("takes no more requests for now");
     await expect(comparison(cave).getByRole("alert")).toContainText("State now: External exit active");
-    await expect(step(cave, "Disconnect", "not done")).toBeVisible();
+    await expect(step(cave, "Pause the VPN", "not done")).toBeVisible();
     // One problem is said once.
     await expect(stage(cave).getByRole("alert")).toHaveCount(0);
     expect(await cave.commands()).toEqual(["speed.run"]);
   });
 
-  test("is not offered where it would open what a rule keeps closed, with the reason", async ({ cave }) => {
-    for (const [query, reason] of [[{ managed: true }, "The administrator of this computer"], [{ scene: "PAUSED" }, "during a pause"], [{ scene: "OFF" }, "It needs an open VPN"], [{ scene: "CONNECTING" }, "changing now"]] as const) {
+  test("is not offered where there can be no pause, with the reason", async ({ cave }) => {
+    for (const [query, reason] of [[{ managed: true }, "The administrator of this computer"], [{ scene: "PAUSED" }, "The VPN is paused already"], [{ scene: "OFF" }, "It needs an open VPN"], [{ scene: "CONNECTING" }, "changing now"]] as const) {
       await cave.open({ ...READY, ...query }, "metrics");
       await expect(comparison(cave)).toContainText(reason);
       await expect(comparison(cave).getByRole("button")).toHaveCount(0);
     }
-    await cave.open(READY, "metrics");
-    await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ profiles: (all) => all.map((p) => ({ ...p, failureMode: "strict" as const })) }));
-    await expect(comparison(cave)).toContainText("asks for strict protection");
-    await expect(comparison(cave).getByRole("button")).toHaveCount(0);
+    for (const part of ["failureMode", "blockWithoutExitIp"] as const) {
+      await cave.open({ ...READY, round: part }, "metrics");
+      await expect(comparison(cave).getByRole("button")).toHaveCount(1);
+      await cave.page.evaluate((name) => window.caveDemo!.agent.elsewhere({ profiles: (all) => all.map((p) => ({ ...p, ...(name === "failureMode" ? { failureMode: "strict" as const } : { blockWithoutExitIp: true }) })) }), part);
+      await expect(comparison(cave)).toContainText("Your profile allows no pause");
+      await expect(comparison(cave).getByRole("button")).toHaveCount(0);
+      // The panel offers no pause either.
+      await cave.page.locator(".rail button").first().click();
+      await expect(cave.main).toHaveText("Disconnect");
+      await expect(cave.panel.getByRole("button", { name: "Pause" })).toHaveCount(0);
+    }
   });
 
   test("the question closes when somebody else disconnects meanwhile", async ({ cave }) => {
@@ -600,7 +684,7 @@ test.describe("for everybody", () => {
       await cave.open({ ...look, scene: "OFF", speedpast: "direct" }, "metrics");
       await scan("a way is missing");
       await cave.open({ ...look, scene: "PAUSED", speedpast: "many" }, "metrics");
-      await scan("not now, many results");
+      await scan("paused, many results");
       await cave.open({ ...look, speedend: "busy" }, "metrics");
       await pressCompare(cave);
       await scan("question");
@@ -608,6 +692,15 @@ test.describe("for everybody", () => {
       await scan("comparison");
       await passUntil(cave, comparison(cave).getByRole("alert"));
       await scan("comparison ended early");
+      await cave.page.evaluate(() => (window.caveDemo!.agent.speed.end.how = "ok"));
+      await cave.page.evaluate(() => window.caveDemo!.agent.setFailure("connection.resume", "BUSY"));
+      await comparison(cave).getByRole("alert").getByRole("button", { name: "Close" }).click();
+      await pressCompare(cave);
+      await button(cave, "Start the comparison").click();
+      await passUntil(cave, step(cave, "Measure without the VPN", "in progress"));
+      await scan("paused by the comparison");
+      await passUntil(cave, comparison(cave).getByRole("button", { name: "Resume now" }));
+      await scan("left in the pause");
     });
   }
 

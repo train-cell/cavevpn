@@ -141,7 +141,7 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     await cave.picture(cave.page.getByRole("dialog"), `speed-question-${look}`);
 
     await cave.page.setViewportSize({ width: 960, height: 1000 });
-    await cave.open({ ...query, speedend: "failed", fail: "connection.connect:BUSY", speedpast: "partial" }, "metrics");
+    await cave.open({ ...query, speedend: "failed", fail: "connection.resume:BUSY", speedpast: "partial" }, "metrics");
     await main.click();
     await cave.advance(7000);
     await expect(cave.page.getByTestId("speed-stage").getByRole("alert")).toBeVisible();
@@ -153,7 +153,7 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
     const end = cave.page.getByTestId("speed-compare").getByRole("alert");
     for (let i = 0; i < 100 && !(await end.isVisible()); i++) await cave.advance(500);
     await cave.page.mouse.move(0, 0);
-    await cave.picture(speed, `speed-left-off-${look}`);
+    await cave.picture(speed, `speed-left-paused-${look}`);
 
     // Taller than a phone, so that the line of the demo, which stays at the top, covers nothing in the picture.
     await cave.page.setViewportSize({ width: 390, height: 2600 });
