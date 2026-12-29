@@ -87,7 +87,7 @@ func (s *system) filters() (filterState, error) {
 
 // setFilters replaces everything in one transaction, so no packet ever meets a
 // half-written guard.
-func (s *system) setFilters(run, boot []filter) error {
+func (s *system) setFilters(run, boot []filter, announce func(ids []string)) error {
 	w, err := session()
 	if err != nil {
 		return err
@@ -101,6 +101,11 @@ func (s *system) setFilters(run, boot []filter) error {
 	if err != nil {
 		return err
 	}
+	var ids []string
+	for _, r := range rules {
+		ids = append(ids, windows.GUID(r.ID).String())
+	}
+	announce(ids)
 	return transact(w, func() error {
 		if err := addOwner(w); err != nil {
 			return err

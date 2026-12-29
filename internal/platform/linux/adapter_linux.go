@@ -409,11 +409,8 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec pl
 	if err := local.IntendAll(rec, planned...); err != nil {
 		return err
 	}
-	live, err := applyGuard(g, o, now)
-	if err != nil {
-		return err
-	}
-	if err := noteGuard(a.o.RunDir, live); err != nil {
+	live, unnoted, err := putGuard(a.o.RunDir, g, o, now)
+	if err := errors.Join(err, unnoted); err != nil {
 		return err
 	}
 	a.rememberGuard(&p, o, live)
@@ -427,6 +424,7 @@ func (a *Adapter) setGuard(ctx context.Context, p platform.Plan, f Facts, rec pl
 		return err
 	}
 	res.Written = writtenGuard(live)
+	moment("unrecorded")
 	return rec.Observed(res)
 }
 
@@ -534,11 +532,10 @@ func (a *Adapter) followInside() {
 	before := opts.Inside
 	if opts.Inside = a.insideNow(notInside(*plan, opts.Endpoints)); !sameInside(before, opts.Inside) {
 		now := time.Now()
-		live, err := applyGuard(policy.BuildGuard(*plan, now, opts.Endpoints...), opts, now)
+		live, _, err := putGuard(a.o.RunDir, policy.BuildGuard(*plan, now, opts.Endpoints...), opts, now)
 		if err != nil {
 			return // the next message or the closing timer tries again
 		}
-		_ = noteGuard(a.o.RunDir, live)
 		a.rememberGuard(plan, opts, live)
 		closed := func(n insideNet) bool {
 			return !slices.ContainsFunc(opts.Inside, func(m insideNet) bool { return m.index == n.index })
@@ -999,8 +996,8 @@ func (a *Adapter) inspect(ctx context.Context, r platform.Resource) (string, err
 			return changed, nil
 		}
 		// Without a record, the note next to the guard says what it looked like.
-		note := readNoted(a.o.RunDir).Digest
-		if live.Digest == note || sameGuard(r.Written, live) || r.Written == "" && note == "" {
+		note := readNoted(a.o.RunDir)
+		if note.knows(live.Digest) || sameGuard(r.Written, live) || r.Written == "" && note == (noted{}) {
 			return owned, nil
 		}
 		return changed, nil

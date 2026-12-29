@@ -790,12 +790,12 @@ type timed struct {
 	onlyConnections bool
 }
 
-func (h *timed) setFilters(run, boot []filter) error {
+func (h *timed) setFilters(run, boot []filter, announce func([]string)) error {
 	if h.onlyConnections {
 		run = slices.DeleteFunc(slices.Clone(run), func(f filter) bool { return f.layer.packet() })
 	}
 	tell(h.t, "closing", fmt.Sprint(len(run), " filters"))
-	err := h.host.setFilters(run, boot)
+	err := h.host.setFilters(run, boot, announce)
 	tell(h.t, "complete", fmt.Sprint(err))
 	return err
 }

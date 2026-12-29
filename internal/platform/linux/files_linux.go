@@ -39,14 +39,52 @@ func readTrim(path string) string {
 type noted struct {
 	Digest string `json:"digest"`
 	Epoch  string `json:"epoch"`
+	// Next is the table that was on its way. Whoever wrote this may have ended
+	// before or after the kernel got it, so both tables are ours.
+	Next string `json:"next,omitempty"`
 }
 
-func noteGuard(runDir string, g liveGuard) error {
-	b, err := json.Marshal(noted{Digest: g.Digest, Epoch: g.Epoch})
+func (n noted) knows(digest string) bool {
+	return digest != "" && (digest == n.Digest || digest == n.Next)
+}
+
+func (n noted) write(runDir string) error {
+	b, err := json.Marshal(n)
 	if err != nil {
 		return err
 	}
 	return local.WriteFile(filepath.Join(runDir, digestFile), b)
+}
+
+// moment is where a test ends this process. Outside of tests nothing happens.
+var moment = func(string) {}
+
+// putGuard replaces the guard and notes what it looks like, so that this process
+// can end at any moment without its guard becoming somebody else's. A note that
+// cannot be written is no reason to leave the computer open: the guard is set
+// first, and unnoted says it afterwards.
+func putGuard(runDir string, g policy.Guard, o guardOptions, now time.Time) (live liveGuard, unnoted, err error) {
+	live, err = applyGuard(g, o, now, func(before liveGuard, next string) {
+		n := readNoted(runDir)
+		if n == (noted{}) || n.knows(before.Digest) {
+			n = noted{Digest: before.Digest, Epoch: before.Epoch}
+		}
+		// Otherwise somebody else has changed the table that is there, and it does
+		// not become ours by being replaced a moment later.
+		n.Next = next
+		if n.write(runDir) != nil {
+			// The old note would call the new table somebody else's.
+			_ = local.RemoveFile(filepath.Join(runDir, digestFile))
+		}
+		moment("announced")
+	})
+	if err != nil {
+		return live, nil, err
+	}
+	moment("set")
+	unnoted = noted{Digest: live.Digest, Epoch: live.Epoch}.write(runDir)
+	moment("noted")
+	return live, unnoted, nil
 }
 
 func readNoted(runDir string) noted {
@@ -65,11 +103,11 @@ func LoadBootGuard(stateDir, runDir string) (loaded bool, err error) {
 	if !fileExists(filepath.Join(stateDir, armedFile)) {
 		return false, nil
 	}
-	live, err := applyGuard(policy.BootGuard(), guardOptions{}, time.Now())
+	_, unnoted, err := putGuard(runDir, policy.BootGuard(), guardOptions{}, time.Now())
 	if err != nil {
 		return false, err
 	}
-	return true, noteGuard(runDir, live)
+	return true, unnoted
 }
 
 // markedReplies says whether a kernel setting has to change. That is so where

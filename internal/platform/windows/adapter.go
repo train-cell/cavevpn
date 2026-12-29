@@ -105,7 +105,8 @@ type host interface {
 	filters() (filterState, error)
 	// setFilters replaces the running filters in one transaction. boot replaces
 	// the ones for the next start as well.
-	setFilters(run, boot []filter) error
+	// announce hears the IDs of the running filters before they are set.
+	setFilters(run, boot []filter, announce func(ids []string)) error
 	clearFilters() error
 	clearBoot() error
 	openTunnel() (wire, error)
@@ -328,6 +329,8 @@ func (a *Adapter) lets(exit netip.AddrPort) bool {
 
 const noteFile = "guard"
 
+var writeNote = local.WriteFile // a test lets it fail
+
 func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.AddrPort) error {
 	now := time.Now()
 	g := policy.BuildGuard(p, now, old...)
@@ -365,7 +368,8 @@ func (a *Adapter) setGuard(p platform.Plan, rec platform.Recorder, old ...netip.
 		return err
 	}
 	run := append(renderFilters(g, link, runWeight, now), renderPackets(g, link, runWeight, now)...)
-	if err := a.sys.setFilters(run, stay); err != nil {
+	before, _ := a.sys.filters()
+	if err := a.sys.setFilters(run, stay, func(ids []string) { a.announce(digest(before.ids), digest(ids)) }); err != nil {
 		return err
 	}
 	st, err := a.sys.filters()
@@ -448,7 +452,20 @@ func (a *Adapter) setNote(digest string) {
 	a.stateMu.Lock()
 	a.noted = digest
 	a.stateMu.Unlock()
-	if local.WriteFile(filepath.Join(a.dir, noteFile), []byte(digest)) != nil {
+	if writeNote(filepath.Join(a.dir, noteFile), []byte(digest)) != nil {
+		_ = local.RemoveFile(filepath.Join(a.dir, noteFile))
+	}
+}
+
+// announce notes the filters that are on their way next to those that are there.
+// This process can end before or after they are set, and the next one has to
+// recognise both, or it would call its own guard somebody else's.
+func (a *Adapter) announce(now, next string) {
+	n := a.note()
+	if now == a.coming() {
+		n = now // the last process ended before it could say so
+	}
+	if writeNote(filepath.Join(a.dir, noteFile), []byte(n+"\n"+next)) != nil {
 		_ = local.RemoveFile(filepath.Join(a.dir, noteFile))
 	}
 }
@@ -458,10 +475,21 @@ func (a *Adapter) note() string {
 	n := a.noted
 	a.stateMu.Unlock()
 	if n == "" {
-		b, _ := os.ReadFile(filepath.Join(a.dir, noteFile))
-		n = strings.TrimSpace(string(b))
+		n, _ = a.readNote()
 	}
 	return n
+}
+
+// coming is the digest that was announced and never confirmed.
+func (a *Adapter) coming() string {
+	_, next := a.readNote()
+	return next
+}
+
+func (a *Adapter) readNote() (is, next string) {
+	b, _ := os.ReadFile(filepath.Join(a.dir, noteFile))
+	is, next, _ = strings.Cut(string(b), "\n")
+	return strings.TrimSpace(is), strings.TrimSpace(next)
 }
 
 func (a *Adapter) dropNote() error {
@@ -644,7 +672,7 @@ func (a *Adapter) inspect(r platform.Resource) string {
 			return changed
 		case len(st.ids) == 0:
 			return gone // also after a restart, when only the boot filters are left
-		case now != note && now != r.Written && (note != "" || r.Written != ""):
+		case now != note && now != a.coming() && now != r.Written && (note != "" || r.Written != ""):
 			return changed
 		}
 		return owned

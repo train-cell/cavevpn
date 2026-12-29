@@ -154,15 +154,15 @@ func (a *Adapter) checkBlock(p platform.Plan) platform.Finding {
 		return finding("unknown", ReasonGuardMissing)
 	}
 	a.stateMu.Lock()
-	expect := a.state.guard.Digest
+	expect := a.state.guard
 	a.stateMu.Unlock()
-	if expect == "" {
-		expect = readNoted(a.o.RunDir).Digest
+	if expect.Digest == "" {
+		expect = readNoted(a.o.RunDir)
 	}
 	switch {
 	case !live.Exists:
 		return finding("fail", ReasonGuardMissing)
-	case !live.Ours, live.Digest != expect, live.Blocks != want.Block:
+	case !live.Ours, !expect.knows(live.Digest), live.Blocks != want.Block:
 		return finding("fail", ReasonGuardChanged)
 	}
 	v4, v6 := a.probe(want.Block)
