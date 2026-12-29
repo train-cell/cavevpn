@@ -83,9 +83,12 @@ jobs:
           go vet ./...
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
+      # One failure does not hide the next: everything that can run does.
       - name: Rust tests
-        run: cargo test --workspace --locked
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Go tests
+        if: ${{ !cancelled() }}
         run: go test -timeout 20m ./...
       # A normal run takes a selection of the changes that the agent has to survive,
       # and a few of the random stories. This is all of them, and many new stories.

@@ -65,6 +65,7 @@ var table = []Entry{
 	{"GUARD_MISSING", Checks, Text{"Λείπει ο κανόνας που σταματά την υπόλοιπη κίνηση.", ""}, Text{"The rule that stops other traffic is missing.", ""}},
 	{"GUARD_CHANGED", Checks, Text{"Κάποιος άλλαξε τον κανόνα που σταματά την υπόλοιπη κίνηση.", ""}, Text{"Somebody changed the rule that stops other traffic.", ""}},
 	{"GUARD_INEFFECTIVE", Checks, Text{"Ο κανόνας υπάρχει, αλλά δεν σταματά την κίνηση.", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά."}, Text{"The rule is there, but it does not stop traffic.", "Close other firewalls and try again."}},
+	{"GUARD_NOT_CONFIRMED", Checks, Text{"Το σύστημα δεν είπε τι έγιναν τα δοκιμαστικά πακέτα, οπότε δεν είναι βέβαιο ότι ο κανόνας τα σταμάτησε.", "Κλείσε άλλα τείχη προστασίας και δοκίμασε ξανά."}, Text{"The system did not say what became of the test packets, so it is not certain that the rule stopped them.", "Close other firewalls and try again."}},
 	{"GUARD_TAMPERED", Checks, Text{"Κάποιος αφαίρεσε τον κανόνα προστασίας. Μπήκε ξανά.", ""}, Text{"Somebody removed the protection rule. It is back.", ""}},
 	{"FAMILY_BLOCKED", Checks, Text{"Η έξοδος δεν μεταφέρει αυτόν τον τύπο διεύθυνσης, οπότε μένει κλειστός.", ""}, Text{"The exit does not carry this kind of address, so it stays closed.", ""}},
 	{"FAMILY_NOT_ANSWERED", Checks, Text{"Περνά από τη σήραγγα. Η έξοδος δεν έχει απαντήσει ακόμη σε αυτή την οικογένεια διευθύνσεων.", ""}, Text{"It goes through the tunnel. The exit has not answered for this address family yet.", ""}},

@@ -38,6 +38,12 @@ func TestDialBelievesOnlyTheService(t *testing.T) {
 				t.Skip("the name is taken, or this account may not choose the owner: ", err)
 			}
 			defer l.Close()
+			go func() { // nobody can open the pipe before somebody accepts
+				if c, err := l.Accept(); err == nil {
+					defer c.Close()
+					_, _ = c.Read(make([]byte, 1)) // until the other end is closed
+				}
+			}()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			conn, err := Dial(ctx)

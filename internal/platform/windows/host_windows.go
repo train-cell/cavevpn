@@ -3,6 +3,7 @@ package windows
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/tailscale/wf"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
@@ -288,37 +290,108 @@ func isPublic(a netip.Addr) bool {
 // unicastIF is IP_UNICAST_IF and IPV6_UNICAST_IF, which have the same number.
 const unicastIF = 31
 
-// probe sends one empty packet to an address reserved for documentation, tied
-// to the network card. Nobody can receive it.
-func (s *system) probe(card uint32, v6 bool) error {
-	network, to := "udp4", "192.0.2.1:9"
+// probe asks the guard about an address reserved for documentation, over the
+// network card. Nobody can answer, and nobody could receive what leaves.
+func (s *system) probe(ctx context.Context, card uint32, v6 bool) error {
+	to := netip.MustParseAddr("192.0.2.1")
 	if v6 {
-		network, to = "udp6", "[2001:db8::1]:9"
+		to = netip.MustParseAddr("2001:db8::1")
 	}
+	w, err := session()
+	if err != nil {
+		return errors.Join(errUnclear, err)
+	}
+	defer w.Close()
+	// A port that nobody else asks for, so that no other packet is taken for ours.
+	return stops(ctx, asked{w, card}, netip.AddrPortFrom(to, uint16(20000+rand.N(40000))))
+}
+
+// asked puts the questions to the filtering platform of this computer.
+type asked struct {
+	w    *wf.Session
+	card uint32
+}
+
+func (q asked) dial(ctx context.Context, network string, to netip.AddrPort) (net.Conn, error) {
 	d := net.Dialer{Timeout: time.Second, Control: func(_, _ string, c syscall.RawConn) error {
 		var e error
-		if err := c.Control(func(fd uintptr) {
-			if v6 {
-				e = windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IPV6, unicastIF, int(card))
+		err := c.Control(func(fd uintptr) {
+			if to.Addr().Is6() {
+				e = windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IPV6, unicastIF, int(q.card))
 				return
 			}
 			// For IPv4 the number is expected in network byte order.
-			b := [4]byte{byte(card >> 24), byte(card >> 16), byte(card >> 8), byte(card)}
+			b := [4]byte{byte(q.card >> 24), byte(q.card >> 16), byte(q.card >> 8), byte(q.card)}
 			e = windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IP, unicastIF, int(*(*int32)(unsafe.Pointer(&b[0]))))
-		}); err != nil {
-			return err
-		}
-		return e
+		})
+		return errors.Join(err, e)
 	}}
-	c, err := d.Dial(network, to)
+	return d.DialContext(ctx, network, to.String())
+}
+
+func noWay(err error) bool {
+	return errors.Is(err, windows.WSAENETUNREACH) || errors.Is(err, windows.WSAEHOSTUNREACH) || errors.Is(err, windows.WSAEADDRNOTAVAIL)
+}
+
+func (q asked) send(to netip.AddrPort) error {
+	c, err := q.dial(context.Background(), "udp", to)
 	if err == nil {
 		defer c.Close()
 		_, err = c.Write([]byte{0})
 	}
-	if errors.Is(err, windows.WSAEACCES) {
-		return errBlocked
+	switch {
+	case errors.Is(err, windows.WSAEACCES):
+		return nil // the list has to say who refused it
+	case noWay(err):
+		return errNoWay
 	}
 	return err
+}
+
+func (q asked) connect(ctx context.Context, to netip.AddrPort) (refused bool, err error) {
+	c, err := q.dial(ctx, "tcp", to)
+	if err == nil {
+		c.Close()
+		return false, nil
+	}
+	var late net.Error
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case errors.Is(err, windows.WSAEACCES):
+		return true, nil
+	case noWay(err):
+		return false, errNoWay
+	case errors.As(err, &late) && late.Timeout(), errors.Is(err, windows.WSAECONNREFUSED), errors.Is(err, windows.WSAECONNRESET):
+		return false, nil
+	}
+	return false, err
+}
+
+func (q asked) drops() ([]drop, error) {
+	list, err := q.w.DropEvents()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]drop, len(list))
+	for i, d := range list {
+		out[i] = drop{at: d.Timestamp, protocol: d.IPProtocol, to: d.RemoteAddr, filter: d.FilterID}
+	}
+	return out, nil
+}
+
+func (q asked) ours() (map[uint64]bool, error) {
+	rules, err := q.w.Rules()
+	if err != nil {
+		return nil, err
+	}
+	out := map[uint64]bool{}
+	for _, r := range rules {
+		if r.Provider == providerID {
+			out[r.KernelID] = true
+		}
+	}
+	return out, nil
 }
 
 // ask reports whether a server answers a question for the root zone.

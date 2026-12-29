@@ -238,7 +238,25 @@ func (w *world) stop() {
 func (w *world) crash() {
 	w.t.Helper()
 	left := w.t.TempDir()
-	if err := os.CopyFS(left, os.DirFS(w.dir)); err != nil {
+	err := filepath.WalkDir(w.dir, func(from string, d fs.DirEntry, err error) error {
+		to := filepath.Join(left, strings.TrimPrefix(from, w.dir))
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			return os.MkdirAll(to, 0o700)
+		case strings.HasSuffix(from, "-shm"):
+			// Memory that the programs with the database open share. It does not
+			// outlive them, and Windows lets nobody else read it.
+			return nil
+		}
+		b, err := os.ReadFile(from)
+		if err == nil {
+			err = os.WriteFile(to, b, 0o600)
+		}
+		return err
+	})
+	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.stop()
