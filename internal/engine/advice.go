@@ -49,14 +49,6 @@ func (e *Engine) adviceAsk(c *call) (*change, *agentapi.Error) {
 	return &change{result: out}, nil
 }
 
-// localModel is the program one account has chosen. It belongs to that account
-// alone: whoever chooses it gets the facts about the exits of the one who asks,
-// and writes the text that person reads.
-type localModel struct {
-	URL  *string `json:"url"`
-	Name *string `json:"name"`
-}
-
 // modelUse is what one account has going on with its model.
 type modelUse struct {
 	asking  atomic.Bool // one question at a time
@@ -133,14 +125,14 @@ func (e *Engine) askModel(uid, id string, f advice.Facts, lang string) string {
 func (e *Engine) localModel(uid string) (url, name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	own := e.m.ownModels[uid]
-	return val(own.URL), val(own.Name)
+	own := e.m.own[uid]
+	return val(own.ModelURL), val(own.ModelName)
 }
 
 // prefsOf are the preferences as one account sees them.
 func (m *model) prefsOf(uid string) contracts.Preferences {
-	p, own := m.prefs, m.ownModels[uid]
-	p.LocalModelURL, p.LocalModelName = own.URL, own.Name
+	p, own := m.prefs, m.own[uid]
+	p.LocalModelURL, p.LocalModelName, p.HomeLocationID = own.ModelURL, own.ModelName, own.Home
 	return p
 }
 

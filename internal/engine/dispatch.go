@@ -474,14 +474,14 @@ func (e *Engine) sendSnapshot(conn *ipc.Conn, env contracts.Envelope) *ipc.Reply
 	_ = json.Unmarshal(env.Payload, &req)
 	v := e.current()
 	if req.Subscribe == nil || !*req.Subscribe {
-		conn.SendSnapshot(env.RequestID, v.snap.Revision, v.body)
+		conn.SendSnapshot(env.RequestID, v.snap.Revision, v.of(conn.Caller))
 		return nil
 	}
 	e.mu.Lock()
 	v = e.view.Load()
 	watched := e.hub.Watched()
 	fresh := e.hub.Subscribe(conn, req.Visible == nil || *req.Visible)
-	conn.SendSnapshot(env.RequestID, v.snap.Revision, v.body)
+	conn.SendSnapshot(env.RequestID, v.snap.Revision, v.of(conn.Caller))
 	woke := !watched && e.hub.Watched()
 	e.mu.Unlock()
 	if woke {

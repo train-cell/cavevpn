@@ -49,6 +49,10 @@ type coordinator struct {
 
 	nextCheck   time.Duration
 	nextFlow    time.Duration
+	silence     bool          // the next check is because nothing comes back
+	lateSince   time.Duration // since when no name is answered, 0 when they are
+	quietSince  time.Duration // since when the tunnel brings nothing in such checks
+	quietAt     uint64        // and what it had brought until then
 	nextAddress time.Duration
 	addressFail int
 	nextSpent   time.Duration // when to note again how much of the exceptions is used up
@@ -478,7 +482,7 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	e.adopt(m, l, f)
 	e.refresh()
 	e.mu.Unlock()
-	c.cur, c.last, c.back, c.was, c.tries, c.retryAt = l, l, nil, true, 0, 0
+	c.cur, c.last, c.back, c.was, c.tries, c.retryAt, c.lateSince, c.quietSince = l, l, nil, true, 0, 0, 0, 0
 	c.want = &l.target
 	c.addressFail, c.nextAddress = 0, 0
 	e.settle()

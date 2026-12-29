@@ -472,7 +472,7 @@ func (e *Engine) exitsRemove(c *call) (*change, *agentapi.Error) {
 		return nil, because("CONFLICT", "EXIT_IN_USE")
 	}
 	if e.awaited(req.ExitID) {
-		return nil, because("CONFLICT", "WAITS_FOR_CONFIRMATION")
+		return nil, e.waits(c.who)
 	}
 	return &change{
 		erases: true,

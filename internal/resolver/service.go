@@ -467,7 +467,7 @@ func bogus(code uint16) bool { return code >= 5 && code <= 12 || code == 1 || co
 func (s *Service) diagnose(ctx context.Context, p Provider) error {
 	switch relay.Look(ctx, relay.Options{Command: s.o.RelayCommand, Account: s.o.Account}, p.TLSName, s.o.CABundle, p.Endpoints()) {
 	case relay.Answers:
-		return ErrValidation // it is the right one and it answers, but its answers were refused
+		return ErrValidation // it answers us at once, so its answers did arrive and were refused
 	case relay.Trusted:
 		return ErrNoAnswer
 	case relay.Untrusted:

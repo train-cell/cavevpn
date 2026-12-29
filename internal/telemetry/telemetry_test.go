@@ -509,6 +509,45 @@ func TestTheFirstSecondsOfATunnelAreCounted(t *testing.T) {
 	})
 }
 
+// The resolver starts after the tunnel, so the first reading knows nothing about
+// names. That must not cost the readings after it: the questions of the first
+// half minute would be lost, and the number missing for a whole one. The same
+// goes for the packets that the guard drops.
+func TestTheFirstQuestionsAreCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		l.hidden = true
+		var asked, blocked, dropped *uint64
+		l.answer = func(int) (agentapi.Counters, error) {
+			up := true
+			return agentapi.Counters{InterfaceUp: &up, SessionID: "a", DNSQueries: asked, DNSBlocked: blocked, FirewallDrops: dropped}, nil
+		}
+		m := l.start(t, Options{})
+		defer m.Stop()
+		l.enter(m, state("CONNECTING", "DIRECT"))
+		time.Sleep(100 * time.Millisecond)
+		l.set(func() { asked, blocked, dropped = ptr(uint64(2)), ptr(uint64(0)), ptr(uint64(4)) })
+		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
+		time.Sleep(time.Second)
+		l.set(func() { asked, blocked, dropped = ptr(uint64(42)), ptr(uint64(25)), ptr(uint64(11)) })
+		time.Sleep(31 * time.Second)
+		s := window(t, m, "session")
+		for name, want := range map[string]float64{"vpn_dns_queries_total": 40, "vpn_dns_blocked_total": 25, "vpn_firewall_drops_total": 7} {
+			if sum, _ := total(find(t, s, name, nil)); math.Abs(sum-want) > 0.5 {
+				t.Errorf("%s: %v of %v", name, sum, want)
+			}
+		}
+		// While the resolver starts again nothing is known, and nothing is made up.
+		l.set(func() { asked, blocked = nil, nil })
+		time.Sleep(30 * time.Second)
+		l.set(func() { asked, blocked = ptr(uint64(1000)), ptr(uint64(500)) })
+		time.Sleep(61 * time.Second)
+		if sum, _ := total(find(t, window(t, m, "session"), "vpn_dns_blocked_total", nil)); math.Abs(sum-25) > 0.5 {
+			t.Errorf("%v blocked names after a gap", sum)
+		}
+	})
+}
+
 func TestE10_03ClocksThatJump(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// 2000-01-01 is where the bubble begins; move close to the hour that

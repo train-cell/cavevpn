@@ -117,12 +117,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - After "Disconnect" and after "Cancel" the window and the tray offer the exit that was used last again. With several exits and a profile that prefers none, the app asked for the exit before every connection. The app remembers it only while it runs, and drops it when the exit is gone or the profile does not allow it.
 - The help on casting advised opening the whole local network first. It now names the rule for one TV, and says that a TV usually fetches the video itself, outside the VPN of this computer. The movie help says what you can do when a service refuses VPN connections.
 - Gateway panel: when the gateway is updated while the panel is open and speaks a version that the panel does not know, the panel stops and says so. A change that was on its way then is no longer sent a second time by itself.
+- A working connection is not cut any more because names are answered late or the DNS provider is silent. The app says that names are late, and the VPN stays on. Only wrong answers or a silent tunnel end it.
+- When an exit dies, the app says that the tunnel brings no answer. After 15 seconds it used to blame DNS.
 - Local filters: when a fast line suddenly gets slow, names keep working. They could stop for 10 seconds and more. A DNS provider that is only slow is no longer accused of false signatures.
 - With local filters the measurements showed a latency of a few milliseconds on any line. That was the time this computer needed. Now there is no number where none was measured.
 - When the background service breaks, its log names the place and no longer the values it worked with. The first bytes of a key could be among them.
 - When an exit never answers, the app says so. It used to say that the connection was lost and comes back by itself, although there had never been one.
 - Deleting a profile, an exit or a rule also removes its name and addresses from the record of earlier changes and from every copy of the database. The same happens when an exception ends by itself.
-- The first seconds of traffic after connecting are counted when no window is open.
+- The first seconds of traffic after connecting are counted when no window is open. The number of DNS questions no longer takes a minute to appear.
 - Linux: a change of the exit no longer stops for five seconds. The service threw away the handshake it had just begun with the new exit, and WireGuard asks again only after that time. In the lab, with an exit 40 ms away, it happened at the first or second change. Now every change took less than a quarter of a second there.
 - The tray no longer shows words that were written for the state before. A window that froze at that moment could have left "External exit active" next to the sign for a block.
 - Linux: containers and virtual machines keep their connection while the VPN is on. They go out through the tunnel, the computer reaches them, and published ports work, without an exception. Before, not even two containers of the same Docker network reached each other. A bridge with a real card in it still counts as the local network.
@@ -130,6 +132,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - With the contrast themes of Windows, small icons such as the one of the search follow the colour of the text beside them. Two of them were hard to see.
 
 ### Security
+- With several people on one computer, only the person who made a change can keep it or take it back, or the administrator. Before, somebody else could lower a protection that you had just raised. Others are told only that a change waits and until when.
+- The place you call home, and the language model on this computer with its answers, belong to your account. Other people on the same computer do not see them.
 - The admin panel of a gateway needs a second secret with every request. Before, a program on another port of `localhost` could get the session cookie from your browser when you opened a page of it, and manage the gateway with it.
 - Restoring a backup names the devices the gateway does not know and lets them in only when you say so. Before, somebody who could change the file could add a device of their own. For scripts there is `--accept-unknown-devices`.
 - Restoring a backup also shows each known device that would come back with another name, group or address, and asks about it. Before, somebody who could change the file could give a guest's device the place of yours without a word.
