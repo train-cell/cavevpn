@@ -81,10 +81,19 @@ On OrbStack, the networks of the lab show as routes on the host while the lab is
 
 ## Other labs
 
-This lab tests the adapter. Three others use the same idea and have their own commands:
+This lab tests the adapter. Four others use the same idea and have their own commands:
 
 | Lab | What it tests |
 |---|---|
 | `tools/lab-engine/agent_lab.py` | The whole agent with a real resolver |
 | `tools/lab-gateway/run.py` | The gateway and the exit server |
 | `scripts/desktop/linux/lab/lab.py` | The Linux packages of the desktop app: install, update, remove |
+| `tools/real-systems/macos.py` | The macOS package on a real macOS, see below |
+
+## Real systems
+
+A container cannot be a Mac. `.github/workflows/real-systems.yml` therefore uses hosted machines of GitHub, which are thrown away after each run. There the package is installed with the installer of macOS, and the service of launchd connects, loses its exit, is killed, and is removed. Routes, DNS, PF and network cards are compared before and after. The scripts refuse to run on any other computer, because they change its network.
+
+The exit is a small program with an IP stack of its own (`tools/real-systems/exit`). It sits behind a pair of virtual network cards, so for macOS it is a foreign computer at the other end of a cable. `tcpdump` counts leaks on both ways out, below the firewall. One phase removes the guard on purpose, and the counter has to see leaks then.
+
+What this does not show: Wi-Fi, a lid that closes, a login window for a captive network, the app window on the screen, other VPN programs on the same Mac, and an exit that is really far away.
