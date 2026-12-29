@@ -335,6 +335,52 @@ func TestRuleWhileNamesAreSilent(t *testing.T) {
 	}
 }
 
+// Who asks for filters alone has decided against the VPN on this network, as
+// with "disconnect". Nothing that happens on it speaks for another wish.
+func TestFiltersByHandStay(t *testing.T) {
+	cafe := platform.NetworkInfo{ID: "net-cafe", Kind: "wifi"}
+	for how, choose := range map[string]func(a *app){
+		"disconnect, then filters": func(a *app) {
+			a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+			time.Sleep(time.Second)
+			a.wantOp(a.connect("f"), "ok", "")
+		},
+		"disconnect and keep them": func(a *app) {
+			a.wantOp(a.op(a.ask("connection.disconnect", set{"keepFilters": true})), "ok", "")
+		},
+		"filters in place of the VPN": func(a *app) { a.wantOp(a.connect("f"), "ok", "") },
+	} {
+		t.Run(how, func(t *testing.T) {
+			in(t, func(w *world) {
+				a, _ := w.ready(set{"failureMode": "strict", "autoConnect": alone(false, true)})
+				a.addProfile("f", set{"routingMode": "LOCAL_FILTER", "dnsPolicy": "local-filter"})
+				a.ask("resolver.setUpstream", set{"resolverId": "quad9-secured"})
+				w.os.move(cafe)
+				a.until("EXIT_ACTIVE")
+				choose(a)
+				a.until("LOCAL_FILTERS")
+				for name, next := range map[string]func(){
+					"power": func() { w.os.emit(platform.EventPowerChanged) },
+					"sleep": func() {
+						w.os.emit(platform.EventSuspend)
+						w.sleep(time.Hour)
+						w.os.emit(platform.EventResume)
+					},
+					"the same network again": func() { w.os.emit(platform.EventNetworkChanged) },
+				} {
+					next()
+					time.Sleep(time.Minute)
+					if s := say(a.snap()); s != "LOCAL_FILTERS" {
+						t.Errorf("%s: it says %s", name, s)
+					}
+				}
+				w.os.move(platform.NetworkInfo{ID: "net-hotel", Kind: "wifi"})
+				a.within(time.Minute, "EXIT_ACTIVE")
+			})
+		})
+	}
+}
+
 // The filters are paused, and the network is one that a rule is about. A person
 // asked for that pause, so it is not ended.
 func TestRuleWaitsForThePauseOfFilters(t *testing.T) {

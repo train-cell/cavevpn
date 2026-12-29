@@ -191,7 +191,9 @@ func (e *Engine) startConnect(c *call, kind string, t target) *change {
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.connect(op.OperationID, t)},
 		apply: func(m *model) {
 			m.requestedProfile, m.requestedExit, m.desired, m.op = t.profile.ProfileID, t.exit, t.mode(), op.OperationID
-			e.jobs.quiet = false
+			// Filters alone are a decision against the VPN on this network, and no
+			// rule takes it back.
+			e.jobs.quiet = t.mode() == ModeFilters
 			e.jobs.request = request{op: op.OperationID, uid: c.who.UID, name: c.name, digest: string(d), base: c.base}
 			if m.f.phase == phaseIdle || m.f.phase == phaseFailed || m.f.phase == phasePaused {
 				m.f.phase, m.f.reason, m.pausedUntil = phaseConnecting, "", time.Time{}
