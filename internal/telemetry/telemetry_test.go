@@ -319,6 +319,52 @@ func TestSlowReadingsAreSpreadOverTheirTime(t *testing.T) {
 	})
 }
 
+// The traffic never changes, so no point may look slower than another one.
+func TestAPartlyMeasuredPointSaysSo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		l.history = true
+		m := l.start(t, Options{})
+		defer m.Stop()
+		time.Sleep(33*time.Minute + 2*time.Second) // in the middle of every kind of bucket
+		l.enter(m, state("EXIT_ACTIVE", "DIRECT"))
+		time.Sleep(21 * time.Second)
+		check := func(windows ...string) {
+			t.Helper()
+			for _, name := range windows {
+				s := window(t, m, name)
+				rx, partly := find(t, s, "vpn_transfer_bytes_total", rxExit), 0
+				for _, p := range rx.Points {
+					if p.Value == nil {
+						continue
+					}
+					seconds := float64(s.ResolutionSeconds)
+					if p.MeasuredSeconds != nil {
+						partly++
+						if seconds = *p.MeasuredSeconds; seconds <= 0 || seconds >= float64(s.ResolutionSeconds) {
+							t.Fatalf("%s: %v of %d seconds", name, seconds, s.ResolutionSeconds)
+						}
+					}
+					if math.Abs(*p.Value/seconds-1000) > 1 {
+						t.Fatalf("%s: a point of %v in %v seconds: %+v", name, *p.Value, seconds, rx.Points)
+					}
+				}
+				if len(rx.Points) == 0 || partly == 0 {
+					t.Fatalf("%s: no partly measured point in %+v", name, rx.Points)
+				}
+				if up := find(t, s, "vpn_handshake_age_seconds", nil); up.Available && up.Points[0].MeasuredSeconds != nil {
+					t.Fatalf("%s: a state is not an amount", name)
+				}
+			}
+		}
+		check("session", "24h", "7d")
+		time.Sleep(12 * time.Minute)
+		l.enter(m, state("OFF", "OFF"))
+		time.Sleep(20 * time.Minute)
+		check("24h", "7d")
+	})
+}
+
 func TestNothingRunsWhileNothingIsConnected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t)
