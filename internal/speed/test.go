@@ -126,17 +126,18 @@ func judge(code int) error {
 	return ErrServer
 }
 
-// ping is one round trip on an open connection: from the last byte of the
-// question to the first byte of the answer. The time that the server says it
-// needed itself does not belong to the line. reused is false when the connection
-// was opened for it, and then the number does not count.
+// ping is one round trip on an open connection: from the moment the question has
+// its connection to the first byte of the answer. The time that the server says
+// it needed itself does not belong to the line. reused is false when the
+// connection was opened for it, and then the number does not count.
 func (t *test) ping(ctx context.Context, h *http.Client) (d time.Duration, reused bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, pingLimit)
 	defer cancel()
 	var asked, answered time.Time
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn:              func(i httptrace.GotConnInfo) { reused = i.Reused },
-		WroteRequest:         func(httptrace.WroteRequestInfo) { asked = time.Now() },
+		// The moment when the question was written would be noted by another
+		// goroutine, and nothing says that this one sees it in time.
+		GotConn:              func(i httptrace.GotConnInfo) { asked, reused = time.Now(), i.Reused },
 		GotFirstResponseByte: func() { answered = time.Now() },
 	})
 	r, err := t.request(ctx, http.MethodGet, t.server.small(), nil, 0)
