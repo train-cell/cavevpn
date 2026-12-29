@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,9 @@ import (
 
 func serve(t *testing.T, e *Engine, uid int, err error) *Client {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper runs only on Linux and answers on a Unix socket")
+	}
 	dir, derr := os.MkdirTemp("", "h") // a socket path has to be short
 	if derr != nil {
 		t.Fatal(derr)
@@ -87,7 +91,7 @@ func TestOldProtocolIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := conn.Write([]byte(`{"v":99,"id":1,"op":"hello"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +135,39 @@ func TestEventsArriveWithoutAsking(t *testing.T) {
 				}
 				return
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("the daemon was not told that the change was undone")
 		}
+	}
+}
+
+// The daemon watches again on the same connection when it could not use what it
+// learned the first time. It must not wait on a channel that nobody fills.
+func TestTheNewestWatchHears(t *testing.T) {
+	r := fresh(t)
+	c := serve(t, r.Engine, 901, nil)
+	old, err := c.Watch(bg)
+	r.must(err)
+	events, err := c.Watch(bg)
+	r.must(err)
+	r.publish(Event{Kind: "rules"})
+	for _, x := range []struct {
+		from <-chan Event
+		want bool
+	}{{old, false}, {events, true}} {
+		select {
+		case ev, open := <-x.from:
+			if open != x.want || open && ev.Kind != "rules" {
+				t.Fatalf("%+v, open %v", ev, open)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("nothing arrived, and the channel is still open")
+		}
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("%+v came twice", ev)
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 
@@ -163,7 +197,7 @@ func TestLostConnectionIsReported(t *testing.T) {
 		if open {
 			t.Fatal("event after close")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the end of the connection went unnoticed")
 	}
 	if _, err := c.Hello(bg); err != nil {

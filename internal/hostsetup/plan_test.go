@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -172,6 +173,9 @@ func TestSetupAfterRemovalKnowsTheOldAddresses(t *testing.T) {
 }
 
 func TestOwnResolverBringsItsFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the setup of a server runs only on Linux, and this one is about its paths")
+	}
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		p := filepath.Join(dir, name)

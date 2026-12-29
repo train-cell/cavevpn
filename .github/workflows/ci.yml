@@ -38,6 +38,7 @@ jobs:
         run: |
           python3 tests/ci_check_test.py
           python3 tests/release_check_test.py
+          python3 tests/real_systems_test.py
           python3 tools/ci_check.py
       - name: The documents point at things that exist
         run: python3 tools/docs_check.py
@@ -93,6 +94,11 @@ jobs:
         env:
           CAVEVPN_ALL: "1"
         run: go test -count=1 -timeout 20m -run 'TestAnswersThatChange|TestLongStories' ./internal/engine/enginetest
+      - name: The other computer of the tests on real systems
+        shell: bash
+        run: |
+          go -C tools/real-systems vet ./...
+          go -C tools/real-systems test ./...
 
   desktop-app:
     name: Desktop App on a Private Linux Display

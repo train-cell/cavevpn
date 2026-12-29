@@ -256,3 +256,22 @@ for (const [width, height] of [[1440, 900], [1100, 700], [880, 600]] as const) {
     }
   });
 }
+
+test("a page that was never open before opens at once", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await cave.page.waitForFunction(() => performance.getEntriesByType("resource").some((r) => r.name.includes("/Recovery-")));
+  await cave.page.waitForTimeout(100);
+  const grey = await cave.page.evaluate(async () => {
+    let seen = 0;
+    const watch = new MutationObserver(() => (seen += document.querySelectorAll("main .cv-skeleton").length));
+    watch.observe(document.querySelector("main")!, { childList: true, subtree: true });
+    for (const page of ["help", "settings"]) {
+      window.location.hash = `#/${page}`;
+      await new Promise((done) => setTimeout(done, 120));
+    }
+    watch.disconnect();
+    return seen;
+  });
+  expect(grey).toBe(0);
+  await expect(cave.page.getByRole("group", { name: "Language" })).toBeVisible();
+});

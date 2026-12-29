@@ -340,13 +340,23 @@ func (s *Server) devices(c *call) (any, error) {
 	return out, nil
 }
 
-func (s *Server) groups(c *call) (any, error) {
+// known is look for answers that would be wrong without a policy. An empty list
+// says that there is nothing, and that is not true before the first policy.
+func (s *Server) known(c *call) (picture, error) {
 	p, err := s.look(c)
+	if err == nil && p.policy.Revision == 0 {
+		err = errNoPolicy
+	}
+	return p, err
+}
+
+func (s *Server) groups(c *call) (any, error) {
+	p, err := s.known(c)
 	return map[string]any{"revision": p.policy.Revision, "groups": p.groupViews()}, err
 }
 
 func (s *Server) profiles(c *call) (any, error) {
-	p, err := s.look(c)
+	p, err := s.known(c)
 	return map[string]any{"revision": p.policy.Revision, "profiles": p.profileViews()}, err
 }
 
@@ -387,7 +397,7 @@ func (s *Server) exits(c *call) (any, error) {
 
 // policy returns the editable parts with the revision an edit has to name.
 func (s *Server) policy(c *call) (any, error) {
-	p, err := s.look(c)
+	p, err := s.known(c)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,9 @@ var bg = context.Background()
 
 func open(t *testing.T, dir string, c *clock) *Store {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway runs only on Linux, and its database needs Unix permissions")
+	}
 	s, err := Open(bg, dir, c.now)
 	if err != nil {
 		t.Fatal(err)

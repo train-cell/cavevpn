@@ -4,7 +4,7 @@ Websites see the address of the exit, not the one of your home. The exit is a Li
 
 ## What you need
 
-- A server with Ubuntu 24.04 or Debian 13, 64 bit, and SSH access with sudo.
+- A server with Ubuntu 24.04 or Debian 13, 64 bit, and SSH access with sudo. The package needs Unbound 1.16 or newer, which both have. Ubuntu 22.04 does not.
 - The console of the provider's website, in case SSH stops working.
 - If the provider has a firewall of its own, open UDP 51820 there.
 

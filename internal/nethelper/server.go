@@ -89,6 +89,7 @@ func (s *Server) talk(ctx context.Context, c net.Conn, root bool) {
 			cancel()
 		}
 	}
+	watching := false
 	room := make(chan struct{}, maxInFlight)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -111,7 +112,12 @@ func (s *Server) talk(ctx context.Context, c net.Conn, root bool) {
 			send(response{ID: q.ID, Code: "PERMISSION_DENIED"})
 			continue
 		}
+		if q.Op == OpWatch && watching {
+			send(response{ID: q.ID, Result: json.RawMessage("{}")})
+			continue // every event is sent already, and once is enough
+		}
 		if q.Op == OpWatch {
+			watching = true
 			events, end := s.Engine.Watch()
 			wg.Add(1)
 			go func() {

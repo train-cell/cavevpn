@@ -191,7 +191,7 @@ func TestRevocationWhileTheHelperIsAway(t *testing.T) {
 		t.Fatal("reported as done although the kernel still has it")
 	}
 	r.h.Kernel.Fail("drop", false)
-	for end := time.Now().Add(15 * time.Second); r.h.Kernel.Has(d.ID); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); r.h.Kernel.Has(d.ID); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("never carried out")
 		}

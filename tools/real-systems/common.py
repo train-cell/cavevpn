@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""What the tests on a real macOS and a real Windows share.
+
+    python3 tools/real-systems/common.py traffic --seconds 2 --card en0 --router 192.168.64.1
+    python3 tools/real-systems/common.py flow --to 203.0.113.1 --until FILE
+
+These two are the programs of an ordinary user, which the scenarios start. Like
+everything in this folder they only run on a hosted machine of GitHub that is
+thrown away afterwards, because the scenarios change the network, the firewall and
+the DNS of the computer they run on.
+"""
+import argparse
+import contextlib
+import ipaddress
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+
+# The other computer, tools/real-systems/exit. The addresses are reserved.
+EXIT, PORT = "203.0.113.1", 51820
+WEB4, WEB6, NAMES = "198.51.100.10", "2001:db8:100::10", "198.51.100.53"
+ECHO = 9999
+CONTROL = "http://127.0.0.1:47177/"
+
+
+class Failed(Exception):
+    pass
+
+
+def check(ok, text):
+    if not ok:
+        raise Failed(text)
+
+
+def until(what, f, seconds=20.0, gap=0.1):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        v = f()
+        if v:
+            return v
+        time.sleep(gap)
+    raise Failed(f"timed out after {seconds:.0f} s waiting for {what}")
+
+
+def refusal(env, virtual):
+    """Why this must not run here, or nothing. The first two are set by GitHub, the last one is a fact about the computer."""
+    if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        return ("refused: this changes the network, the firewall and the DNS of the computer. It only runs on a hosted machine of GitHub "
+                "that is thrown away afterwards (GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted).")
+    if not virtual:
+        return "refused: this computer is not a virtual machine, so it is not one of GitHub, whatever the environment says."
+    return None
+
+
+def is_virtual():
+    if sys.platform == "darwin":
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present", "hw.model"], capture_output=True, text=True)
+        lines = r.stdout.split()
+        return lines[:1] == ["1"] or any(x.startswith("VirtualMac") for x in lines)
+    if sys.platform == "win32":
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).Model"], capture_output=True, text=True)
+        return "virtual" in r.stdout.lower()
+    return False
+
+
+def only_on_a_hosted_machine():
+    why = refusal(os.environ, is_virtual() if os.environ.get("GITHUB_ACTIONS") == "true" else False)
+    if why:
+        print(why, file=sys.stderr)
+        sys.exit(3)
+
+
+# --------------------------------------------------------------- what was sent
+
+
+def read_pcap(data):
+    """Time and bytes of every whole packet in a capture of tcpdump. The last one may still be on its way to the disk."""
+    if len(data) < 24:
+        return
+    order, unit = {b"\xd4\xc3\xb2\xa1": ("<", 1e6), b"\xa1\xb2\xc3\xd4": (">", 1e6), b"\x4d\x3c\xb2\xa1": ("<", 1e9), b"\xa1\xb2\x3c\x4d": (">", 1e9)}.get(data[:4], (None, 0))
+    check(order, "not a capture of tcpdump")
+    check(struct.unpack(order + "I", data[20:24])[0] & 0xFFFF == 1, "the capture is not from an Ethernet card")
+    at = 24
+    while at + 16 <= len(data):
+        sec, part, size, _ = struct.unpack(order + "IIII", data[at:at + 16])
+        if at + 16 + size > len(data):
+            return
+        yield sec + part / unit, data[at + 16:at + 16 + size]
+        at += 16 + size
+
+
+HOUSEWORK6 = {131, 132, 133, 135, 136, 143}  # neighbor discovery and multicast membership, as in internal/policy
+
+
+def classify(frame, mac, exit_at=(EXIT, PORT)):
+    """What a frame is that this computer sent: (kind, description). Nothing for one that arrived.
+
+    "transport" is an encrypted packet to the exit, "housework" what a network needs to exist, "other" no IP at all. Every other
+    kind is a leak while the VPN is on.
+    """
+    if len(frame) < 14 or frame[6:12] != mac:
+        return None
+    ether, p = struct.unpack(">H", frame[12:14])[0], frame[14:]
+    if ether == 0x0806:
+        return "housework", "arp"
+    if ether == 0x0800 and len(p) >= 20:
+        src, dst, proto, rest = p[12:16], p[16:20], p[9], p[(p[0] & 15) * 4:]
+        later = struct.unpack(">H", p[6:8])[0] & 0x1FFF  # a later piece has no ports
+    elif ether == 0x86DD and len(p) >= 40:
+        src, dst, proto, rest, later = p[8:24], p[24:40], p[6], p[40:], 0
+        while proto in (0, 43, 60) and len(rest) >= 8:  # multicast membership has an option in front
+            proto, rest = rest[0], rest[(rest[1] + 1) * 8:]
+        if proto == 44 and len(rest) >= 8:
+            proto, later, rest = rest[0], struct.unpack(">H", rest[2:4])[0] >> 3, rest[8:]
+    else:
+        return "other", f"ethertype {ether:04x}"
+    src, dst = str(ipaddress.ip_address(src)), str(ipaddress.ip_address(dst))
+    v6, ports = ether == 0x86DD, struct.unpack(">HH", rest[:4]) if proto in (6, 17) and len(rest) >= 4 and not later else (0, 0)
+    name = {1: "icmp", 2: "igmp", 6: "tcp", 17: "udp", 58: "icmp6"}.get(proto, f"protocol {proto}")
+    text = f"{name} {src}" + (f":{ports[0]}" if ports[0] else "") + f" > {dst}" + (f":{ports[1]}" if ports[1] else "")
+    if proto == 58 and rest:
+        text += f" type {rest[0]}"
+        if rest[0] in HOUSEWORK6:
+            return "housework", text
+    if proto == 17 and ports in ((68, 67), (546, 547)):
+        return "housework", text
+    if proto == 17 and (dst, ports[1]) == exit_at:
+        return "transport", text
+    if ports[1] in (53, 853):
+        return "dns", text
+    return (name if proto in (1, 2, 58) else name + ("6" if v6 else "4")), text
+
+
+def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):
+    """How many packets of each kind left in that time, and examples of the leaks."""
+    kinds, samples = {}, {}
+    for at, f in frames:
+        c = classify(f, mac, exit_at) if start <= at <= end else None
+        if c:
+            kinds[c[0]] = kinds.get(c[0], 0) + 1
+            if c[0] not in ("transport", "housework", "other"):
+                samples[c[1]] = samples.get(c[1], 0) + 1
+    leaks = sum(n for k, n in kinds.items() if k not in ("transport", "housework", "other"))
+    return {"kinds": dict(sorted(kinds.items())), "leaks": leaks,
+            "samples": [f"{n}x {t}" for t, n in sorted(samples.items(), key=lambda x: -x[1])[:12]]}
+
+
+def difference(before, after):
+    """What is gone and what is new in each part of two pictures of the system."""
+    out = []
+    for part in sorted({*before, *after}):
+        a, b = before.get(part, []), after.get(part, [])
+        out += [f"{part}: gone: {x}" for x in a if a.count(x) > b.count(x)] + [f"{part}: new: {x}" for x in b if b.count(x) > a.count(x)]
+    return list(dict.fromkeys(out))
+
+
+# ------------------------------------------------------------------- the phases
+
+
+class Report:
+    """Everything goes to files first. A machine that cut its own Internet could not tell anybody."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.phases = []
+
+    def note(self, text):
+        line = f"{time.strftime('%H:%M:%S')} {text}"
+        with open(self.folder / "log.txt", "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        print(line, flush=True)  # for whoever looks on. The files are what counts.
+
+    def keep(self, name, text):
+        (self.folder / name).write_text(text if isinstance(text, str) else json.dumps(text, indent=2), encoding="utf-8")
+
+    def add(self, name, what, result, text, seconds):
+        self.phases.append({"phase": name, "what": what, "result": result, "text": text, "seconds": round(seconds, 1)})
+        self.note(f"{result} {name}: {text}")
+        self.keep("results.json", self.phases)
+        self.keep("summary.md", self.markdown())
+
+    def markdown(self):
+        rows = [f"| {p['result']} | {p['phase']} | {p['what']} | {cell(p['text'])} | {p['seconds']} |" for p in self.phases]
+        return "\n".join(["| Result | Phase | What it asks | What was seen | Seconds |", "|---|---|---|---|---|", *rows]) + "\n"
+
+    def failed(self):
+        return [p["phase"] for p in self.phases if p["result"] == "FAIL"]
+
+
+def cell(text):
+    return text.replace("|", "\\|").replace("\n", "<br>")
+
+
+class Watchdog:
+    """A process of its own that opens the network again when a phase takes too long or when the test itself dies."""
+
+    def __init__(self, script, folder):
+        self.file = Path(folder) / "deadline"
+        self.fired = Path(folder) / "watchdog-fired.txt"
+        self.set(float("inf"))
+        flags = {"start_new_session": True} if os.name == "posix" else {"creationflags": 0x00000200 | 0x00000008}
+        self.p = subprocess.Popen([sys.executable, str(script), "watchdog", str(self.file), str(self.fired), str(os.getpid())],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+
+    def set(self, deadline):
+        new = self.file.with_suffix(".new")
+        new.write_text(repr(deadline))
+        os.replace(new, self.file)
+
+    @contextlib.contextmanager
+    def within(self, seconds):
+        self.set(time.time() + seconds)
+        try:
+            yield
+        finally:
+            self.set(float("inf"))
+        check(not self.fired.exists(), "the watchdog had to open the network")
+
+    def stop(self):
+        self.p.kill()
+        self.p.wait(10)
+
+
+def watch(deadline_file, fired, owner, open_the_network, alive):
+    """The life of the watchdog. It ends after it had to act, or when the test is over."""
+    while True:
+        try:
+            deadline = float(Path(deadline_file).read_text())
+        except (OSError, ValueError):
+            deadline = float("inf")
+        lost = not alive(int(owner))
+        if lost and deadline == float("inf"):
+            return
+        if lost or time.time() > deadline:
+            Path(fired).write_text(("the test died" if lost else "the phase took too long") + "\n" + str(open_the_network()))
+            if lost:
+                return
+            Path(deadline_file).write_text("inf")
+        time.sleep(0.5)
+
+
+# ------------------------------------------------- programs of an ordinary user
+
+
+def bind_to(s, card, v6):
+    """Ties a socket to a card, as a program does that wants to go around the VPN."""
+    if not card:
+        return
+    index = socket.if_nametoindex(card)
+    if sys.platform == "darwin":
+        s.setsockopt(41 if v6 else 0, 125 if v6 else 25, index)  # IPV6_BOUND_IF, IP_BOUND_IF
+    elif sys.platform == "win32":
+        s.setsockopt(41 if v6 else 0, 31, struct.pack("!I" if not v6 else "=I", index))  # IPV6_UNICAST_IF, IP_UNICAST_IF
+
+
+def question(name, kind=1):
+    labels = b"".join(bytes([len(x)]) + x.encode() for x in name.strip(".").split("."))
+    return struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", kind, 1)
+
+
+def over_tcp(to, port, card=None):
+    v6 = ":" in to
+    with socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.7)
+        bind_to(s, card, v6)
+        s.connect((to, port))
+        s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        return s.recv(500).decode(errors="replace").splitlines()[-1:]
+
+
+def over_udp(to, port, data, card=None):
+    v6 = ":" in to
+    with socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(0.4)
+        bind_to(s, card, v6)
+        s.sendto(data, (to, port))
+        return s.recv(500)
+
+
+def traffic(seconds, cards, routers):
+    """Programs that try every way out: free ones, ones tied to a card, name lookups at the router and at a stranger."""
+    ways = {}
+    for card in (None, *cards):
+        at = f"@{card}" if card else ""
+        for v, web in (("4", WEB4), ("6", WEB6)):
+            ways[f"tcp{v}{at}"] = lambda web=web, card=card: over_tcp(web, 80, card)
+            ways[f"udp{v}{at}"] = lambda web=web, card=card: over_udp(web, ECHO, b"?", card)
+        ways[f"dns{at}"] = lambda card=card: over_udp(NAMES, 53, question("n1.where.test"), card)
+        for router in routers:
+            ways[f"dns-router{at}"] = lambda router=router, card=card: over_udp(router, 53, question("n2.where.test"), card)
+    count = {w: {"tried": 0, "answered": 0} for w in ways}
+    end = time.monotonic() + seconds
+
+    def work(name, f):
+        while time.monotonic() < end:
+            count[name]["tried"] += 1
+            try:
+                f()
+                count[name]["answered"] += 1
+            except OSError:
+                pass
+            time.sleep(0.05)
+
+    threads = [threading.Thread(target=work, args=x, daemon=True) for x in ways.items()]
+    ping = ["ping", "-c", str(max(2, int(seconds * 5))), "-i", "0.2", WEB4] if os.name == "posix" else ["ping", "-n", str(max(2, int(seconds))), "-w", "500", WEB4]
+    pings = [subprocess.Popen(ping, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(seconds + 5)
+    count["icmp"] = {"tried": 1, "answered": 0}
+    for p in pings:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(3)
+        p.kill()
+        out = p.stdout.read()
+        count["icmp"]["answered"] += out.count("ttl=") + out.count("TTL=")
+    return count
+
+
+def flow(to, card, stop):
+    """Connections from before the VPN that go on sending. Says when each of them was answered for the last time."""
+    last = {"tcp": 0.0, "udp": 0.0}
+    sent = {"tcp": 0, "udp": 0}
+    done = lambda: Path(stop).exists()  # noqa: E731
+
+    def tcp():
+        with contextlib.suppress(OSError), socket.create_connection((to, 80), 3) as s:
+            s.sendall(b"GET /drip HTTP/1.1\r\nHost: x\r\n\r\n")
+            s.settimeout(0.5)
+            while not done():
+                sent["tcp"] += 1
+                with contextlib.suppress(TimeoutError, socket.timeout):
+                    if not s.recv(4096):
+                        return
+                    last["tcp"] = time.time()
+
+    def udp():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            bind_to(s, card, False)
+            s.settimeout(0.3)
+            with contextlib.suppress(OSError):
+                s.connect((to, ECHO))
+            while not done():
+                sent["udp"] += 1
+                with contextlib.suppress(OSError):
+                    s.send(b"?")
+                    s.recv(100)
+                    last["udp"] = time.time()
+                time.sleep(0.1)
+
+    threads = [threading.Thread(target=f, daemon=True) for f in (tcp, udp)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(600)
+    return {"last": last, "sent": sent}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="what", required=True)
+    t = sub.add_parser("traffic")
+    t.add_argument("--seconds", type=float, default=2)
+    t.add_argument("--card", action="append", default=[])
+    t.add_argument("--router", action="append", default=[])
+    f = sub.add_parser("flow")
+    f.add_argument("--to", required=True)
+    f.add_argument("--card")
+    f.add_argument("--until", required=True)
+    args = ap.parse_args()
+    only_on_a_hosted_machine()
+    print(json.dumps(traffic(args.seconds, args.card, args.router) if args.what == "traffic" else flow(args.to, args.card, args.until)))
+
+
+if __name__ == "__main__":
+    main()
