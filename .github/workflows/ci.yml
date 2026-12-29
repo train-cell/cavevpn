@@ -86,6 +86,13 @@ jobs:
         run: cargo test --workspace --locked
       - name: Go tests
         run: go test ./...
+      # A normal run takes a selection of the changes that the agent has to survive,
+      # and a few of the random stories. This is all of them, and many new stories.
+      - name: Every change of the answers the agent gets
+        if: runner.os == 'Linux'
+        env:
+          CAVEVPN_ALL: "1"
+        run: go test -count=1 -timeout 20m -run 'TestAnswersThatChange|TestLongStories' ./internal/engine/enginetest
 
   desktop-app:
     name: Desktop App on a Private Linux Display
