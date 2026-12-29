@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -147,13 +148,19 @@ func (e *Engine) lan(t target) []platform.LANAllow {
 			out = append(out, r.allow(l.ExpiresAt)...)
 		}
 	}
+	// The order is complete, so the same rules always give the same guard.
 	slices.SortFunc(out, func(a, b platform.LANAllow) int {
-		if c := a.Prefix.Addr().Compare(b.Prefix.Addr()); c != 0 {
-			return c
-		}
-		return int(a.Port) - int(b.Port)
+		return cmp.Or(a.Prefix.Addr().Compare(b.Prefix.Addr()), cmp.Compare(a.Prefix.Bits(), b.Prefix.Bits()),
+			cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.Port, b.Port), when(a.ExpiresAt).Compare(when(b.ExpiresAt)))
 	})
 	return out
+}
+
+func when(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 // links works out every way to reach the target, best first. It changes
