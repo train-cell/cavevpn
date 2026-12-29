@@ -113,6 +113,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Turning movement off, in the app or in the system, also ends a flight of the map that is under way. It went on to its end before.
 - A word of a newer service that this app has no text for no longer empties the window. A plain sentence stands in its place.
 - Full protection on a gateway no longer closes because one answer of the encrypted name service was late or lost. It asks again at once. When the name service is down for longer, open connections go on and only new names do not open. The path still closes when the exit itself does not answer.
+- Gateway: right after the first start, a question about filters, groups or devices waits until the network part has answered. Before, the panel could say that a group or a profile does not exist. When nothing answers, it says so and offers to try again.
+- Gateway: the panel keeps getting news from the network part when the first exchange with it after a start failed.
 - Gateway: which address websites see is now remembered for each exit. After full protection moved to another exit, the new one counted as right because the old one was, for up to five minutes. Now it is asked about at once, and a wrong address of the old exit no longer closes the new one.
 - Gateway: a wrong address stays wrong until the right one is seen, also after a restart of the gateway, and also when only the other address family answers. Before, a restart opened the path if the checking service was silent just then.
 - Gateway: full protection closes also when a check finds something missing in the moment in which something else is being changed. Before, the path could stay open until the next check found something new.

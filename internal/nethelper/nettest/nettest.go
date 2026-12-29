@@ -256,6 +256,23 @@ type Helper struct {
 	stop   []func()
 }
 
+// Serve answers at one more path, for one user.
+func (h *Helper) Serve(path string, uid int) (*nethelper.Client, error) {
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = (&nethelper.Server{Engine: h.Engine, DaemonUID: 901, Caller: func(net.Conn) (int, error) { return uid, nil }}).Serve(ctx, ln)
+	}()
+	c := nethelper.NewClient(path)
+	h.stop = append(h.stop, func() { c.Close(); cancel(); <-done })
+	return c, nil
+}
+
 // Stop ends it, like a stopped service.
 func (h *Helper) Stop() {
 	for i := len(h.stop) - 1; i >= 0; i-- {
@@ -279,23 +296,8 @@ func Start(dir string, k *Kernel) (*Helper, error) {
 		return nil, err
 	}
 	h.stop = append(h.stop, func() { os.RemoveAll(run) })
-	client := func(name string, uid int) (*nethelper.Client, error) {
-		ln, err := net.Listen("unix", filepath.Join(run, name))
-		if err != nil {
-			return nil, err
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = (&nethelper.Server{Engine: e, DaemonUID: 901, Caller: func(net.Conn) (int, error) { return uid, nil }}).Serve(ctx, ln)
-		}()
-		c := nethelper.NewClient(filepath.Join(run, name))
-		h.stop = append(h.stop, func() { c.Close(); cancel(); <-done })
-		return c, nil
-	}
-	if h.Client, err = client("d", 901); err == nil {
-		h.Root, err = client("r", 0)
+	if h.Client, err = h.Serve(filepath.Join(run, "d"), 901); err == nil {
+		h.Root, err = h.Serve(filepath.Join(run, "r"), 0)
 	}
 	if err != nil {
 		h.Stop()

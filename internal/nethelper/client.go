@@ -128,7 +128,11 @@ func (c *Client) call(ctx context.Context, op string, args, result any) error {
 	}
 	c.calls[q.ID] = wait
 	conn := c.conn
-	if op == OpWatch && c.events == nil {
+	if op == OpWatch {
+		// Only the newest one listens. Whoever watched before has given up.
+		if c.events != nil {
+			close(c.events)
+		}
 		c.events = result.(chan Event)
 	}
 	_, err = conn.Write(append(b, '\n'))

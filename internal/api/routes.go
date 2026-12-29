@@ -88,6 +88,8 @@ func (s *Server) audited(c *call, kind string) error {
 
 func missing(err error, what string) error {
 	switch {
+	case errors.Is(err, gatewaystore.ErrNoPolicy):
+		return errNoPolicy
 	case errors.Is(err, gatewaystore.ErrNotFound):
 		return refuse("NOT_FOUND", what)
 	case errors.Is(err, gatewaystore.ErrConflict):
@@ -521,7 +523,7 @@ func (s *Server) backup(c *call) (any, error) {
 		}
 		return t.Audit(gatewaystore.Event{Type: "backup.made", Role: c.role, Result: "ok"})
 	}); err != nil {
-		return nil, err
+		return nil, missing(err, "policy")
 	}
 	raw, err := b.Encode()
 	if err != nil {
