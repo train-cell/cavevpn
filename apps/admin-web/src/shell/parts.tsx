@@ -1,0 +1,65 @@
+import { Button, cx, useToast } from "@cavevpn/ui";
+import { Copy } from "lucide-react";
+import { useId, type ReactElement, type ReactNode } from "react";
+import { useText } from "../text/text";
+
+/** A part of a page with its name. */
+export function Section({ title, about, actions, children, wide }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }): ReactElement {
+  const id = useId();
+  return (
+    <section className={cx("section", wide && "section--wide")} aria-labelledby={id}>
+      <div className="section__head">
+        <h2 id={id}>{title}</h2>
+        {about ? <p>{about}</p> : null}
+        {actions ? <div className="row">{actions}</div> : null}
+      </div>
+      <div className="section__body">{children}</div>
+    </section>
+  );
+}
+
+export function Pairs({ items }: { items: readonly (readonly [name: string, value: ReactNode] | null | false)[] }): ReactElement {
+  return (
+    <dl className="pairs">
+      {items.map((item) =>
+        item ? (
+          <div key={item[0]}>
+            <dt>{item[0]}</dt>
+            <dd>{item[1]}</dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
+  );
+}
+
+const text = {
+  copy: ["Αντιγραφή", "Copy"],
+  copied: ["Αντιγράφηκε", "Copied"],
+  failed: ["Η αντιγραφή δεν έγινε. Επίλεξε το κείμενο με το χέρι.", "It was not copied. Select the text by hand."],
+} as const;
+
+/** Text for another place: a command, a key, an invitation. */
+export function CopyText({ value, label, tall }: { value: string; label: string; tall?: boolean }): ReactElement {
+  const say = useText(text);
+  const toast = useToast();
+  return (
+    <div className="copy">
+      <code className={cx("copy__text", tall && "copy__text--tall")} tabIndex={tall ? 0 : undefined} aria-label={tall ? label : undefined} role={tall ? "group" : undefined}>
+        {value}
+      </code>
+      <Button
+        icon={<Copy size={16} aria-hidden="true" />}
+        aria-label={`${say("copy")}: ${label}`}
+        onClick={() => {
+          navigator.clipboard.writeText(value).then(
+            () => toast(say("copied")),
+            () => toast(say("failed")),
+          );
+        }}
+      >
+        {say("copy")}
+      </Button>
+    </div>
+  );
+}

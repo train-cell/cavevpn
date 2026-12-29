@@ -769,6 +769,8 @@ def two_homes(w: World) -> None:
         e = p2.ask("POST", "/v1/enrollments", {"name": "Laptop", "groupId": "home"})
         r = w.panel.raw("GET", f"/v1/enrollments/{e['device']['id']}")
         check(r["status"] == 404, "an invitation of one house means nothing in the other")
+        # After a loss of power WireGuard needs a moment to notice.
+        until(lambda: w.c2.sees() == HOME4, "the device of the first house is online", 60)
         r = w.c2.m.run(f"curl -s -m 3 -H 'Content-Type: application/json' -d '{{\"code\":\"{two['code']}\"}}' http://{w.c2.invite['confirm']}/v1/self/confirm", check=False)
         check("code-differs" in r, "the code of one house is refused by the other")
         backup = lab.gw.run("cd /tmp && rm -f b.json && cavectl backup --out b.json >/dev/null && cat b.json")

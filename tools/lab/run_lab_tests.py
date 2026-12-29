@@ -352,6 +352,15 @@ def restart(pc):
     pc.wait_online()
 
 
+def after_a_failure(pc):
+    """The next scenario must not inherit what a failed one left behind."""
+    sh(pc.box, f"{CV} driver remove", ok=False)
+    try:
+        restart(pc)
+    except (Failed, subprocess.SubprocessError) as e:
+        print(f"     the computer did not come back well: {e}", flush=True)
+
+
 def restart_computer(pc, line):
     """The computer restarts while a strict profile is on."""
     pc.connect(pc.plan())
@@ -1038,6 +1047,8 @@ def main():
             secs = time.monotonic() - t
             results.append({"computer": kind, "scenario": s.__name__, "ok": ok, "seconds": round(secs, 1), "note": note})
             print(f"{'PASS' if ok else 'FAIL'} {s.__name__} ({secs:.1f}s): {note}", flush=True)
+            if not ok and pc is not None:
+                after_a_failure(pc)
         if pc is not None:
             sh(pc.box, f"{CV} driver remove", ok=False)
         subprocess.run([*COMPOSE, "stop", kind], capture_output=True)
