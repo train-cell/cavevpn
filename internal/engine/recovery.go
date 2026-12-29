@@ -57,7 +57,8 @@ func (e *Engine) recover() {
 		gone = gone && !(guard && s.State == "owned")
 	}
 	foreign, gone = foreign && err == nil, gone || err != nil
-	t, known := e.targetOf(want)
+	t, lost := e.targetOf(want)
+	known := lost == ""
 	if !known && want.Strict {
 		// The guard needs no profile and no exit.
 		t.profile.RoutingMode, t.profile.FailureMode = ModeDirect, "strict"
@@ -78,13 +79,12 @@ func (e *Engine) recover() {
 		e.stay(t, known && want.Strict, ReasonConflict, look)
 		e.announceRecovery()
 	case !known && want.Strict:
-		reason := ReasonExitGone
 		if e.db == nil {
-			reason = ReasonDatabase
+			lost = ReasonDatabase
 		}
-		e.stay(t, false, reason, secure)
+		e.stay(t, false, lost, secure)
 	case !known:
-		e.release(&failure{reason: ReasonExitGone})
+		e.release(&failure{reason: lost})
 	case crashes >= crashLimit && want.Strict:
 		e.stay(t, true, ReasonInterrupted, secure)
 	case crashes >= crashLimit:
@@ -206,25 +206,28 @@ func (e *Engine) request(t target) {
 	})
 }
 
-// targetOf finds what the journal names. Only the profile as it is stored now
-// counts.
-func (e *Engine) targetOf(d journal.Desired) (target, bool) {
+// targetOf finds what the journal names, or says why it cannot be used again.
+// Only the profile as it is stored now counts.
+func (e *Engine) targetOf(d journal.Desired) (t target, lost string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if d.Mode == ModeFilters && d.ProfileID == "" {
-		t := filtersOnly
+		t = filtersOnly
 		t.resolver = val(e.m.prefs.ResolverID)
-		return t, true
+		return t, ""
 	}
 	p := e.m.profiles[d.ProfileID]
 	if p == nil {
-		return target{}, false
+		return target{}, ReasonExitGone
 	}
-	t := target{profile: p.Profile, exit: d.ExitID, resolver: val(e.m.prefs.ResolverID)}
+	if e.below(p.Profile, false) != "" {
+		return target{}, ReasonManaged
+	}
+	t = target{profile: p.Profile, exit: d.ExitID, resolver: val(e.m.prefs.ResolverID)}
 	if t.mode() == ModeDirect && e.m.exits[d.ExitID] == nil {
-		return t, false
+		return t, ReasonExitGone
 	}
-	return t, true
+	return t, ""
 }
 
 func (e *Engine) inspect(ctx context.Context) ([]platform.ResourceState, error) {
