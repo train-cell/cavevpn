@@ -107,6 +107,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- The app connects through a home gateway. It treated the gateway as an exit, which the service does not have, so no profile through a gateway could be used from the window. Now it uses the gateway that this computer joined, sends no exit, and makes the profile for it on the page of the devices. Without a gateway, or while it waits for approval, the app says so and leads there.
+- A profile that asks for a check of the public IP says before connecting what is missing: the address service, or an address you confirmed for this exit. Before, the app offered to connect without the check, and the service always refused. It offers that now only after the address service did not answer.
+- The panel of the gateway no longer speaks of a package to download. There is none yet, and it says how to get the new one.
+- The demo refuses what the real service refuses, with the same reasons. One list plays against both, so a test that is green with the demo no longer hides a refusal.
 - After a new installation the app can connect. It makes the first profiles itself, "VPN" and, where filters can run, "Local filters". Before, there was none and no way to make one, so nobody without a profile from elsewhere could connect at all.
 - The guide and the map ask who answers DNS queries before they turn filters on. Before, the button ended in a refusal, and the guide had no way to choose.
 - An exit without DNS is described as what it is. The app said that the local filters would answer in its place, which happens only with a profile that asks for them. The notice now leads to the profile.
