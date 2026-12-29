@@ -86,6 +86,11 @@
                     "number",
                     "null"
                   ]
+                },
+                "measuredSeconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "For amounts: how many seconds of the interval were measured. Absent means all of it."
                 }
               },
               "additionalProperties": false
