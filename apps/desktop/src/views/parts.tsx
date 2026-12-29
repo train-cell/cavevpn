@@ -13,6 +13,11 @@ const T = texts({
   again: ["Δοκιμή ξανά", "Try again"],
   stale: ["Αυτά ίσχυαν {age}", "This is from {age}"],
   offline: ["Χωρίς σύνδεση με την υπηρεσία. Μπορείς να διαβάσεις, όχι να αλλάξεις.", "No link to the service. You can read, not change."],
+  denied: ["Αυτός ο λογαριασμός δεν έχει ακόμη πρόσβαση στο Cave VPN", "This account may not use Cave VPN yet"],
+  runOnce: ["Εκτέλεσε μία φορά αυτή τη γραμμή σε τερματικό.", "Run this line in a terminal, once."],
+  askAdmin: ["Ζήτησε από όποιον διαχειρίζεται τον υπολογιστή να σου δώσει πρόσβαση.", "Ask whoever manages this computer to give you access."],
+  byItself: ["Μετά η εφαρμογή συνδέεται μόνη της. Εδώ δεν χρειάζεται να κάνεις κάτι άλλο.", "The app then connects by itself. Nothing else has to be done here."],
+  noAccess: ["Θα φανεί μόλις αποκτήσεις πρόσβαση.", "This appears once you have access."],
   review: ["Έλεγχος αλλαγής", "Review the change"],
   close: ["Κλείσιμο", "Close"],
   apply: ["Εφαρμογή", "Apply"],
@@ -37,12 +42,15 @@ export function Loaded<N extends ListName>({ name, children, rows }: { name: N; 
   const t = useText(T);
   const lang = useLang();
   const ready = useReady();
+  const denied = useAgent((s) => s.link === "denied");
   const list = useAgent((s) => s[name]) as Lists[N];
   useEffect(() => {
     if (ready) reload(app, name);
   }, [app, name, ready]);
   const data = list.data as NonNullable<Lists[N]["data"]> | null;
   if (data === null) {
+    // The top of the page says why and what to do. A page has several lists, and one notice is enough.
+    if (denied) return <p className="cv-muted">{t("noAccess")}</p>;
     if (list.error || !ready) return <Problem error={list.error ?? NO_SERVICE} onRetry={() => void (ready ? app.agent.load(name) : app.actions.run("link", () => app.agent.resync()))} />;
     return <Skeleton label={t("loading")} {...(rows ? { rows } : {})} />;
   }
@@ -55,6 +63,24 @@ export function Loaded<N extends ListName>({ name, children, rows }: { name: N; 
       ) : null}
       {children(data)}
     </>
+  );
+}
+
+/**
+ * The service runs, and this account may not use it. The line comes from the
+ * computer and is shown as it came: the app never makes up a command.
+ */
+export function AccessNeeded(): ReactElement | null {
+  const t = useText(T);
+  const denied = useAgent((s) => s.link === "denied");
+  const command = useAgent((s) => s.accessCommand);
+  if (!denied) return null;
+  return (
+    <Alert tone="wait" live="status" title={t("denied")} className="access">
+      <p>{t(command ? "runOnce" : "askAdmin")}</p>
+      {command ? <CommandLine text={command} /> : null}
+      <p>{t("byItself")}</p>
+    </Alert>
   );
 }
 

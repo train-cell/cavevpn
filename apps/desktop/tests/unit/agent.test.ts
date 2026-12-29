@@ -1,6 +1,7 @@
 import { AgentError } from "@cavevpn/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { apiError } from "../../src/bridge/errors";
+import { readLink } from "../../src/bridge/tauri";
 import type { DemoClock } from "../../src/demo/clock";
 import { SCENES, demoExits, demoSnapshot } from "../../src/demo/data";
 import { Actions } from "../../src/state/actions";
@@ -132,6 +133,46 @@ describe("the picture of the agent", () => {
     expect(await agent.resync()).toBe(false);
     expect(agent.store.get().link).toBe("unreachable");
     expect(JSON.stringify(agent.store.get())).not.toContain("secret");
+  });
+});
+
+describe("an account without access", () => {
+  const command = "sudo some-tool allow me";
+  const refuse = (): never => {
+    throw new AgentError(apiError("PERMISSION_DENIED"));
+  };
+
+  it("keeps the line it was given while every question fails, and connects by itself", async () => {
+    const agent = createAgent(bridge);
+    bridge.answers["core.snapshot"] = refuse;
+    agent.start();
+    await settle();
+    expect(agent.store.get()).toMatchObject({ link: "denied", accessCommand: null });
+    bridge.setLink("denied", command);
+    await agent.resync();
+    expect(agent.store.get()).toMatchObject({ link: "denied", accessCommand: command });
+    expect(isConfirmed(agent.store.get())).toBe(false);
+    bridge.answers["core.snapshot"] = () => demoSnapshot();
+    bridge.setLink("ready");
+    await settle();
+    expect(agent.store.get()).toMatchObject({ link: "ready", accessCommand: null });
+    expect(isConfirmed(agent.store.get())).toBe(true);
+  });
+  it("forgets the line when the service is gone", () => {
+    const agent = createAgent(bridge);
+    agent.start();
+    bridge.setLink("denied", command);
+    expect(agent.store.get().accessCommand).toBe(command);
+    bridge.setLink("unreachable");
+    expect(agent.store.get()).toMatchObject({ link: "unreachable", accessCommand: null });
+  });
+  it("reads what the shell sends, and never shows a line that hides something", () => {
+    expect(readLink("ready")).toEqual(["ready", null]);
+    expect(readLink("denied")).toEqual(["denied", null]);
+    expect(readLink({ state: "denied", command })).toEqual(["denied", command]);
+    expect(readLink({ state: "ready", command })).toEqual(["ready", null]);
+    for (const odd of [undefined, null, 7, "new-state", {}, { state: "constructor" }, [command]]) expect(readLink(odd)).toEqual(["unreachable", null]);
+    for (const hidden of [`${command}\nrm -r x`, `${command}\r`, `a\u202eb`, `a\u200bb`, "\u001b[2K", " ", "x".repeat(1001), 5]) expect(readLink({ state: "denied", command: hidden })).toEqual(["denied", null]);
   });
 });
 

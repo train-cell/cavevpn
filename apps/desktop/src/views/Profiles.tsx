@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Copy, Lock, Trash2 } from "lucide-react";
 import type { Exit, Profile } from "@cavevpn/contracts";
-import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Switch, TextField, reasonText, useToast } from "@cavevpn/ui";
+import { Alert, Badge, Button, Checkbox, ChoiceCards, EmptyState, Modal, Segmented, SelectField, Switch, TextField, lackText, reasonText, useToast } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { isRecord, keep, kept } from "../lib/keep";
 import { texts } from "../lib/text";
 import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import { usesTunnel } from "../state/connection";
+import { strictLacks } from "../state/abilities";
 import { profileIssues, sameProfile, withPreset, type Issue } from "../state/profileRules";
 import { FailureOf, Group, Loaded, Problem, ReviewDialog, usePolicyChange } from "./parts";
 
@@ -46,7 +47,9 @@ const T = texts({
   failure: ["Αν χαθεί η προστασία", "If protection is lost"],
   "failure.strict": ["Αποκλεισμός", "Block"],
   "failure.manual": ["Απόφαση δική μου", "I decide"],
-  strictText: ["Το Internet κόβεται μέχρι να επιστρέψει η προστασία.", "The Internet is cut until protection is back."],
+  strictText: ["Αυστηρή προστασία: το Internet κόβεται μέχρι να επιστρέψει η προστασία.", "Strict protection: the Internet is cut until protection is back."],
+  noCombined: ["Η Συνδυασμένη προστασία είναι πάντα αυστηρή και αυτός ο υπολογιστής δεν μπορεί να την κρατήσει.", "Combined protection is always strict, and this computer cannot keep that."],
+  notSaid: ["Η υπηρεσία δεν έχει πει ακόμη αν αυτός ο υπολογιστής μπορεί αυστηρή προστασία.", "The service has not said yet whether this computer can do strict protection."],
   manualText: ["Η κίνηση μπορεί να συνεχίσει χωρίς VPN και επιτρέπεται παύση.", "Traffic may go on without the VPN, and a pause is allowed."],
   lan: ["Πρόσβαση στο τοπικό δίκτυο", "Access to the local network"],
   lanHint: ["Για εκτυπωτές και συσκευές στο ίδιο δίκτυο. Ανοίγει και την αντίστροφη κατεύθυνση μόνο με κανόνα στο Firewall.", "For printers and devices on the same network. The other direction needs a rule in Firewall."],
@@ -85,6 +88,8 @@ const T = texts({
   "issue.name": ["Γράψε ένα όνομα.", "Write a name."],
   "issue.gateway": ["Χρειάζεται ενεργή πύλη. Πρόσθεσέ την από τις Συσκευές.", "It needs an active gateway. Add one in Devices."],
   "issue.combined": ["Η Συνδυασμένη προστασία χρειάζεται εξωτερική έξοδο.", "Combined protection needs an external exit."],
+  "issue.strict": ["Αυτό το προφίλ ζητά αυστηρή προστασία. Διάλεξε εσύ τι θα γίνεται, δεν αλλάζει από μόνο του.", "This profile asks for strict protection. Choose what should happen yourself, it does not change on its own."],
+  "issue.strict-tunnel": ["Η αυστηρή προστασία χρειάζεται VPN.", "Strict protection needs a VPN."],
   "issue.dns-gateway": ["Η πύλη απαντά μόνο όταν η διαδρομή περνά από αυτήν.", "The gateway answers only when the route goes through it."],
   "issue.dns-no-gateway": ["Δεν υπάρχει πύλη.", "There is no gateway."],
   "issue.dns-tunnel": ["Η προτιμώμενη έξοδος δεν δίνει DNS.", "The preferred exit offers no DNS."],
@@ -107,7 +112,7 @@ function Editor({ profiles }: { profiles: Profile[] }): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const activeId = useAgent((s) => (isConfirmed(s) ? s.snapshot.activeProfileId : null));
-  const [id, setId] = useState<string | null>(() => kept(DRAFT, isDraft)?.profileId ?? activeId ?? profiles[0]?.profileId ?? null);
+  const [id, setId] = useState<string | null>(() => kept(DRAFT, isDraft)?.profileId ?? app.ui.get().profileId ?? activeId ?? profiles[0]?.profileId ?? null);
   const profile = profiles.find((p) => p.profileId === id) ?? profiles[0];
   const [cloning, setCloning] = useState(false);
   if (!profile) {
@@ -154,7 +159,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   });
   const dirty = !sameProfile(draft, saved);
   const [removing, setRemoving] = useState(false);
-  useEffect(() => reload(app, "gateway", "networks"), [app]);
+  useEffect(() => reload(app, "gateway", "networks", "capabilities"), [app]);
   useEffect(() => {
     if (dirty) keep(DRAFT, draft);
     else if (kept(DRAFT, isDraft)?.profileId === saved.profileId) keep(DRAFT, null);
@@ -171,7 +176,10 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   const change = usePolicyChange("profile", active ? undefined : save);
   const saveFailure = useFailure("profile:save");
   const set = (patch: Partial<Profile>): void => setDraft((d) => ({ ...d, ...patch }));
-  const issues = profileIssues(draft, exits, gateway);
+  // Strict protection is offered only after the service has said that it exists here.
+  const lacks = useAgent((s) => strictLacks(s.capabilities.data));
+  const canStrict = lacks?.length === 0;
+  const issues = profileIssues(draft, exits, gateway, lacks);
   const issue = (name: keyof typeof issues): string | null => (issues[name] ? t(`issue.${issues[name] as Issue}`) : null);
   const locked = draft.preset === "combined";
   const tunnel = usesTunnel(draft);
@@ -186,7 +194,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
         event.preventDefault();
         const form = event.currentTarget;
         if (Object.keys(issues).length) {
-          form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+          form.querySelector<HTMLElement>("[aria-invalid=true], [data-issue] input:not(:disabled)")?.focus();
           return;
         }
         void change.check({ kind: "profile", profile: draft });
@@ -202,7 +210,8 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
           <div className="box">
             <TextField label={t("name")} value={draft.displayName} maxLength={60} error={issue("displayName")} onChange={(e) => set({ displayName: e.target.value })} />
             <div className="stack stack--tight">
-              <Segmented label={t("preset")} name="preset" value={draft.preset} onChange={(preset) => setDraft((d) => withPreset(d, preset))} choices={(["none", "movie", "combined"] as const).map((value) => ({ value, label: t(`preset.${value}`) }))} />
+              <Segmented label={t("preset")} name="preset" value={draft.preset} onChange={(preset) => setDraft((d) => withPreset(d, preset))} choices={(["none", "movie", "combined"] as const).map((value) => ({ value, label: t(`preset.${value}`), disabled: value === "combined" && !canStrict }))} />
+              {canStrict ? null : <p className="cv-muted">{t(lacks ? "noCombined" : "notSaid")}</p>}
               {draft.preset === "none" ? null : <p className="cv-muted">{t(draft.preset === "movie" ? "movieText" : "combinedText")}</p>}
             </div>
           </div>
@@ -248,12 +257,19 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
                 </option>
               ))}
             </SelectField>
-            <div className="stack stack--tight">
+            <div className="stack stack--tight" data-issue={issues.failureMode}>
               <p className="cv-field__label">{t("failure")}</p>
-              <Segmented label={t("failure")} name="failure" value={draft.failureMode} onChange={(failureMode) => set({ failureMode })} choices={(["strict", "manual"] as const).map((value) => ({ value, label: t(`failure.${value}`), disabled: locked && value === "manual" }))} />
+              <Segmented label={t("failure")} name="failure" value={draft.failureMode} onChange={(failureMode) => set({ failureMode })} choices={(["strict", "manual"] as const).map((value) => ({ value, label: t(`failure.${value}`), disabled: value === "strict" ? !canStrict || !tunnel : locked }))} />
               <p className="cv-muted">
                 {t(draft.failureMode === "strict" ? "strictText" : "manualText")} {locked ? t("locked") : ""}
               </p>
+              {issue("failureMode") ? (
+                <Alert tone="bad" title={issue("failureMode")}>
+                  {issues.failureMode === "strict" && lacks ? lackText(lacks, lang) : null}
+                </Alert>
+              ) : canStrict || !tunnel ? null : (
+                <p className="cv-muted">{lacks ? lackText(lacks, lang) : t("notSaid")}</p>
+              )}
             </div>
             <Switch label={t("lan")} hint={locked ? t("locked") : t("lanHint")} disabled={locked} checked={draft.lanAccess} onChange={(lanAccess) => set({ lanAccess })} />
             {tunnel && draft.routingMode !== "HOME_GATEWAY" ? <Switch label={t("ip")} hint={locked ? t("locked") : t("ipHint")} disabled={locked} checked={draft.blockWithoutExitIp === true} onChange={(blockWithoutExitIp) => set({ blockWithoutExitIp })} /> : null}

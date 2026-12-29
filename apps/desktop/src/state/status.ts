@@ -39,6 +39,8 @@ const T = texts({
   lastKnown: ["Τελευταία γνωστή κατάσταση, δεν έχει επιβεβαιωθεί ακόμη", "Last known state, not confirmed yet"],
   waiting: ["Αναμονή για την υπηρεσία", "Waiting for the service"],
   waitingDetail: ["Ζητώ την πραγματική κατάσταση από την υπηρεσία.", "Asking the service for the real state."],
+  denied: ["Δεν έχεις ακόμη πρόσβαση στο Cave VPN", "You may not use Cave VPN yet"],
+  deniedDetail: ["Μέχρι τότε δεν μπορώ να δω αν υπάρχει προστασία.", "Until then I cannot see whether you are protected."],
   tunnel: ["σήραγγα", "tunnel"],
   dns: ["DNS", "DNS"],
   egressV4: ["έξοδος IPv4", "IPv4 exit"],
@@ -74,6 +76,7 @@ export function statusOf(state: Pick<AgentState, "link" | "snapshot">, now: numb
   const t = say(T, lang);
   if (!isConfirmed(state)) {
     // Nothing the agent said before counts now, whatever that state was.
+    if (state.link === "denied") return { tone: "unknown", title: t("denied"), detail: t("deniedDetail"), confirmed: false };
     if (state.link === "unreachable" || state.link === "incompatible") {
       const reason = reasonText(state.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE", lang);
       return { tone: "unknown", title: reason.title, detail: reason.next, confirmed: false };

@@ -42,6 +42,8 @@ export interface Tick {
 
 export interface AgentState extends Lists {
   link: LinkState;
+  /** The line that lets this account use the service, exactly as it came. Only while the link is "denied". */
+  accessCommand: string | null;
   snapshot: Snapshot | null;
   /** When the snapshot arrived, on the clock that never goes back. */
   snapshotMono: number;
@@ -92,6 +94,7 @@ export interface Agent {
 export function createAgent(bridge: Bridge): Agent {
   const store = createStore<AgentState>({
     link: "connecting",
+    accessCommand: null,
     snapshot: null,
     snapshotMono: 0,
     operations: {},
@@ -124,7 +127,7 @@ export function createAgent(bridge: Bridge): Agent {
 
   // A late answer to an old question must not replace a newer one.
   const turn: Partial<Record<ListName, number>> = {};
-  const wanted = new Set<ListName>(["exits", "profiles", "service"]);
+  const wanted = new Set<ListName>(["exits", "profiles", "service", "capabilities"]);
 
   async function loadOne<N extends ListName>(name: N): Promise<void> {
     wanted.add(name);
@@ -214,15 +217,15 @@ export function createAgent(bridge: Bridge): Agent {
     }
   }
 
-  function onLink(link: LinkState): void {
+  function onLink(link: LinkState, command: string | null = null): void {
     const { link: before, snapshot } = store.get();
     if (link !== "ready") {
       // What was true before the break proves nothing after it. Only a new
       // snapshot can confirm a state again, even if the link comes back first.
-      store.set({ link, ticks: [], settled: null, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
+      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], settled: null, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
       return;
     }
-    store.set({ link });
+    store.set({ link, accessCommand: null });
     if (before === "ready") return;
     void load(...wanted);
     if (!isConfirmed(store.get())) void resync();
@@ -243,7 +246,10 @@ export function createAgent(bridge: Bridge): Agent {
       return isConfirmed(store.get());
     } catch (cause) {
       const { reasonCode } = toApiError(cause);
-      onLink(reasonCode === "SCHEMA_UNSUPPORTED" ? "incompatible" : "unreachable");
+      // Without access every question fails. That says nothing new, and the way in has to stay on the screen.
+      const { link, accessCommand } = store.get();
+      if (link === "denied" || reasonCode === "PERMISSION_DENIED") onLink("denied", accessCommand);
+      else onLink(reasonCode === "SCHEMA_UNSUPPORTED" ? "incompatible" : "unreachable");
       return false;
     }
   }
