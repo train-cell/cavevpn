@@ -85,7 +85,7 @@ def plain_wireguard(pc):
     p = pc.plan(1)
     sh(pc.box, f"""set -e
       ip link add plain type wireguard
-      wg set plain fwmark 77 private-key /var/lib/cvlab/client.key peer {p['PublicKey']} endpoint {p['Endpoint']} allowed-ips 0.0.0.0/0,::/0
+      cat /var/lib/cvlab/client.key | wg set plain fwmark 77 private-key /dev/stdin peer {p['PublicKey']} endpoint {p['Endpoint']} allowed-ips 0.0.0.0/0,::/0
       ip addr add {p['Addresses'][0]} dev plain
       ip link set plain mtu 1420 up
       ip route add default dev plain table 77

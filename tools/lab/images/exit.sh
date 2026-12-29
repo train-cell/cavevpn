@@ -11,12 +11,11 @@ ip -6 route replace default via fd82:0:20::254
 ip route replace 198.51.100.0/24 via 10.82.20.10
 ip -6 route replace 2001:db8:100::/64 via fd82:0:20::10
 sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
-umask 077
-wg genkey > /tmp/k
 ip link add wg0 type wireguard
-wg set wg0 listen-port 51820 private-key /tmp/k
-rm /tmp/k
-wg show wg0 public-key > /tmp/pub
+# Through pipes, because AppArmor of newer Ubuntu hosts keeps "wg" from files, in
+# containers too.
+wg genkey | wg set wg0 listen-port 51820 private-key /dev/stdin
+wg show wg0 public-key | cat > /tmp/pub
 ip addr add $T4.1/24 dev wg0
 ip -6 addr add ${T6}:1/64 dev wg0 nodad
 ip link set wg0 mtu 1420 up
