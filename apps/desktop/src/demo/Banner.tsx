@@ -13,10 +13,10 @@ const T = texts({
 export function DemoBanner(): ReactElement {
   const t = useText(T);
   return (
-    <div className="demo-banner" role="note" data-testid="demo-banner">
+    <section className="demo-banner" aria-label={t("title")} data-testid="demo-banner">
       <FlaskConical size={16} aria-hidden="true" />
       <strong>{t("title")}</strong>
       <span>{t("text")}</span>
-    </div>
+    </section>
   );
 }

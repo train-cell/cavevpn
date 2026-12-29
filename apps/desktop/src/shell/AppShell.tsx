@@ -146,10 +146,10 @@ function Frame({ view }: { view: Exclude<View, "welcome"> }): ReactElement {
         <StatusStrip />
       </header>
       {map && !listInDrawer ? (
-        <div className="column">
+        <section className="column" aria-label={t("places")}>
           <LocationExplorer />
           <PlaceCard />
-        </div>
+        </section>
       ) : null}
       <main id="main" className="stage" tabIndex={-1}>
         <PendingChange />
