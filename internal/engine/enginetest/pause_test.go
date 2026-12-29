@@ -134,15 +134,16 @@ func TestPauseEndsAndNothingCanBegin(t *testing.T) {
 			func(w *world) { w.os.set(func(o *fakeOS) { clear(o.dead); o.net.CaptivePortal = &no }) }, "BLOCKED CAPTIVE_PORTAL"},
 	} {
 		for how, end := range ends {
-			for system, canHold := range map[string]bool{"": true, ", no hold": false} {
-				if strings.Contains(name, "sign-in") && !canHold {
+			// A Mac cannot stay closed while it starts, so it refuses a strict guard.
+			for system, lacks := range map[string]string{"": "", ", no hold": "hold-until-verified", ", like a Mac": "strict-killswitch"} {
+				if strings.Contains(name, "sign-in") && lacks == "hold-until-verified" {
 					continue // the guard of the tunnel is in place, and the tunnel carries nothing
 				}
 				t.Run(name+", "+how+system, func(t *testing.T) {
 					t.Parallel()
 					in(t, func(w *world) {
-						if !canHold {
-							w.os.caps["hold-until-verified"] = contracts.CapabilitiesItemsItem{Name: "hold-until-verified"}
+						if lacks != "" {
+							w.os.caps[lacks] = contracts.CapabilitiesItemsItem{Name: lacks}
 						}
 						a, _ := w.ready(set{"failureMode": "manual"})
 						a.wantOp(a.connect("p1"), "ok", "")
@@ -166,6 +167,9 @@ func TestPauseEndsAndNothingCanBegin(t *testing.T) {
 							t.Errorf("after 20 minutes it says %s instead of %s", s, c.want)
 						}
 						closed("20 minutes later")
+						if w.os.has("boot") != (lacks == "hold-until-verified") {
+							t.Errorf("the next start of the computer begins closed: %v", w.os.has("boot"))
+						}
 						if how == "by time" {
 							w.restart()
 							time.Sleep(20 * time.Minute)
