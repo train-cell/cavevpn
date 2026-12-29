@@ -84,6 +84,105 @@ test("the menu bar action does the main action, and opens the window when a choi
   expect(JSON.stringify(tray)).toContain("Ακύρωση");
 });
 
+test.describe("the exit that was used last", () => {
+  type Cave = import("../../apps/desktop/e2e/harness").Cave;
+  const tray = (cave: Cave) => cave.page.evaluate(() => window.caveDemo!.agent.tray.at(-1) as { action: string });
+  const connect = (exitId: string) => ({ command: "connection.connect", payload: { profileId: "prof-exit", exitId } });
+
+  /** Several exits, none of them ranked, and a profile that prefers none. Nobody can know which one it should be. */
+  async function open(cave: Cave): Promise<void> {
+    await cave.open({ scene: "OFF", lang: "en" });
+    await cave.page.evaluate(() =>
+      window.caveDemo!.agent.elsewhere({
+        exits: (all) => all.map((e) => ({ ...e, rank: null })),
+        profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, preferredExitId: null } : p)),
+      }),
+    );
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Εξωτερική έξοδος/ }).click();
+    await expect(cave.main).toHaveText("Choose exit");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Choose exit");
+  }
+
+  test("is the choice again after a disconnect, in the window and in the tray", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.main).toHaveText("Disconnect");
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.status).toContainText("VPN is off");
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Connect");
+    await cave.page.evaluate(() => window.caveDemo!.agent.pressTray());
+    await expect.poll(() => cave.sent()).toEqual([connect("exit-sto"), { command: "connection.disconnect", payload: {} }, connect("exit-sto")]);
+    // It is a history, so it is kept nowhere.
+    await cave.advance(10_000);
+    expect(await cave.page.evaluate(() => Object.keys(localStorage).filter((key) => /last|exit/i.test(key)))).toEqual([]);
+  });
+
+  test("is the choice again after a cancelled attempt, until the person picks another one", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await expect(cave.main).toHaveText("Cancel");
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    await cave.pick("Άμστερνταμ");
+    await expect(cave.panel).toContainText("Selected exitΆμστερνταμ");
+    await cave.main.click();
+    expect((await cave.sent()).filter((one) => one.command === "connection.connect")).toEqual([connect("exit-sto"), connect("exit-ams")]);
+  });
+
+  test("is no choice any more when it was removed meanwhile", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.main).toHaveText("Connect");
+    await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ exits: (all) => all.filter((e) => e.exitId !== "exit-sto") }));
+    await expect(cave.main).toHaveText("Choose exit");
+    await expect(cave.panel).not.toContainText("Στοκχόλμη");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Choose exit");
+  });
+
+  test("is no choice for a profile that does not allow it, and comes back with one that does", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    const allow = (ids: string[]) => cave.page.evaluate((allowedExitIds) => window.caveDemo!.agent.elsewhere({ profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, allowedExitIds } : p)) }), ids);
+    await allow(["exit-fra", "exit-ams"]);
+    await expect(cave.main).toHaveText("Choose exit");
+    await expect.poll(async () => (await tray(cave)).action).toBe("Choose exit");
+    await allow(["exit-fra", "exit-sto"]);
+    await expect(cave.main).toHaveText("Connect");
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    // Another profile with a gateway of its own cannot use a server.
+    await cave.panel.getByRole("button", { name: /Profile/ }).click();
+    await cave.page.getByRole("menuitemradio", { name: /Σπίτι/ }).click();
+    await expect(cave.panel).toContainText("Πύλη σπιτιού");
+    expect(await cave.commands()).toEqual(["connection.connect", "connection.cancel"]);
+  });
+
+  test("gives way to a preferred exit that is set afterwards", async ({ cave }) => {
+    await open(cave);
+    await cave.pick("Στοκχόλμη");
+    await cave.main.click();
+    await cave.main.click();
+    await cave.advance(10_000);
+    await expect(cave.panel).toContainText("Last exitΣτοκχόλμη");
+    await cave.page.evaluate(() => window.caveDemo!.agent.elsewhere({ profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, preferredExitId: "exit-ams" } : p)) }));
+    await expect(cave.panel).toContainText("Preferred exitΆμστερνταμ");
+  });
+});
+
 test.describe("the public address", () => {
   const open = async (cave: import("../../apps/desktop/e2e/harness").Cave): Promise<void> => {
     await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });

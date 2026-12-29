@@ -119,3 +119,58 @@ describe("a change", () => {
     expect(changes.store.get()).toMatchObject({ proposal: null, waiting: null });
   });
 });
+
+describe("a gateway that was updated meanwhile", () => {
+  const newer = (status = 200): Reply => ({ status, body: { schemaVersion: 2, state: "ready", reasonCode: "SOMETHING_NEW" } });
+
+  it("gets nothing again after the line broke, when it speaks another version now", async () => {
+    const { fake, live, changes } = await start({ "POST /v1/changes/c-1/apply": ["silence"], "GET /v1/identity": [newer()] });
+    const run = changes.apply();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await run;
+    expect(fake.of("/v1/changes/c-1/apply")).toHaveLength(1);
+    expect(live.store.get()).toMatchObject({ phase: "other-version", status: { data: null } });
+    expect(changes.store.get()).toMatchObject({ proposal: null, waiting: null, news: null });
+    // And it stays quiet.
+    const asked = fake.asked.length;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fake.asked).toHaveLength(asked);
+  });
+
+  it("gets nothing again while it does not say which version it speaks", async () => {
+    const { fake, changes } = await start({ "POST /v1/changes/c-1/apply": ["silence"], "GET /v1/identity": ["silence"] });
+    const run = changes.apply();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await run;
+    expect(fake.of("/v1/changes/c-1/apply")).toHaveLength(1);
+    expect(changes.store.get().proposal?.error?.code).toBe(UNREACHABLE);
+  });
+
+  it("is refused by its answer to a change, and the change is not sent twice", async () => {
+    for (const status of [200, 409]) {
+      const { fake, live, changes } = await start({ "POST /v1/changes/c-1/apply": [newer(status)] });
+      await changes.apply();
+      expect(fake.of("/v1/changes/c-1/apply")).toHaveLength(1);
+      expect(live.store.get().phase).toBe("other-version");
+      expect(changes.store.get().news).toBeNull();
+    }
+  });
+
+  it("is asked for its version before the first change after a break", async () => {
+    const { fake, live } = await start({});
+    fake.asked = [];
+    live.client.doubt();
+    await live.client.write("PUT", "/v1/filters", { on: true });
+    await live.client.write("PUT", "/v1/filters", { on: false });
+    expect(fake.asked.map((a) => `${a.method} ${a.path}`)).toEqual(["GET /v1/identity", "PUT /v1/filters", "PUT /v1/filters"]);
+  });
+
+  it("can be opened again once both have the same version", async () => {
+    const { fake, live } = await start({ "GET /v1/identity": [newer(), { status: 200, body: { schemaVersion: 1, state: "ready" } }] });
+    await live.open();
+    expect(live.store.get().phase).toBe("other-version");
+    await live.open();
+    expect(live.store.get().phase).toBe("signed-in");
+    expect(fake.asked.filter((a) => a.method !== "GET")).toHaveLength(1); // the preview of before
+  });
+});

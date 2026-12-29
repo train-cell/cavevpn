@@ -44,6 +44,10 @@ export class Refusal extends Error {
 }
 
 export const UNREACHABLE = "PANEL_UNREACHABLE";
+/** The gateway speaks another version of the contract than this panel. */
+export const OTHER_VERSION = "PANEL_OTHER_VERSION";
+/** The only version this panel can read and write. */
+const SCHEMA = 1;
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -59,7 +63,18 @@ export const newKey = (): string => crypto.randomUUID();
 export const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 export class Client {
-  constructor(readonly transport: Transport) {}
+  /** The line broke, so another gateway version may be at its other end by now. */
+  private unsure = false;
+
+  constructor(
+    readonly transport: Transport,
+    private readonly onOther: () => void = () => undefined,
+  ) {}
+
+  /** Before the next change the gateway has to say again which version it speaks. */
+  doubt(): void {
+    this.unsure = true;
+  }
 
   /** What a screen reads by itself does not keep a session alive. */
   async read<T>(path: string, query: Record<string, string> = {}, background = true): Promise<T> {
@@ -68,12 +83,18 @@ export class Client {
 
   /**
    * Sends a change. When the line breaks nobody knows whether it arrived, so it
-   * goes out again with the same key and the server does it once.
+   * goes out again with the same key and the server does it once. After an
+   * update the other end may take the same words for something else. So it goes
+   * out only when the gateway has said that it still speaks this version.
    */
   async write<T>(method: Method, path: string, body?: object, more: { ifMatch?: number; tries?: number } = {}): Promise<T> {
     const ask: Ask = { method, path, key: newKey(), ...(body ? { body } : {}), ...(more.ifMatch === undefined ? {} : { ifMatch: more.ifMatch }) };
     for (let left = more.tries ?? 3; ; left--) {
       try {
+        if (this.unsure) {
+          await this.ask({ method: "GET", path: "/v1/identity", query: { background: "1" } });
+          this.unsure = false;
+        }
         return await this.ask<T>(ask);
       } catch (error) {
         // A confirmation has to come on a connection that is newer than the change.
@@ -98,7 +119,13 @@ export class Client {
     try {
       reply = await this.transport.send(ask);
     } catch {
+      this.doubt();
       throw new Refusal(UNREACHABLE, "", 0);
+    }
+    if (record(reply.body) && reply.body["schemaVersion"] !== undefined && reply.body["schemaVersion"] !== SCHEMA) {
+      this.doubt();
+      this.onOther();
+      throw new Refusal(OTHER_VERSION, "", reply.status);
     }
     if (reply.status < 200 || reply.status > 299) throw refusal(reply);
     return reply;

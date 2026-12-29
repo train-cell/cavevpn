@@ -1,4 +1,4 @@
-import { Client, Refusal, signedOut, UNREACHABLE, type Transport } from "../api/client";
+import { Client, OTHER_VERSION, Refusal, signedOut, UNREACHABLE, type Transport } from "../api/client";
 import type { Capabilities, Devices, Exits, Filters, Identity, Policy, Resolvers, Session, Settings, Status } from "../api/types";
 import { createStore, type Store } from "./store";
 
@@ -44,7 +44,7 @@ export interface Read<T> {
   at: number;
 }
 
-export type Phase = "opening" | "setup" | "signed-out" | "signed-in" | "unreachable";
+export type Phase = "opening" | "setup" | "signed-out" | "signed-in" | "unreachable" | "other-version";
 
 type Shelf = { [K in Thing]: Read<Things[K]> };
 
@@ -71,7 +71,7 @@ export class Live {
   private closed = false;
 
   constructor(readonly transport: Transport) {
-    this.client = new Client(transport);
+    this.client = new Client(transport, () => this.close({ phase: "other-version", farewell: "" }));
     this.store = createStore<LiveState>({
       phase: "opening",
       identity: null,
@@ -90,19 +90,25 @@ export class Live {
 
   /** Finds out where the person stands. A page that was loaded again continues its session. */
   async open(): Promise<void> {
+    this.closed = false;
     try {
       const identity = await this.client.read<Identity>("/v1/identity", {}, false);
       this.store.set({ identity });
       if (identity.state === "setup") return this.store.set({ phase: "setup" });
-    } catch {
-      return this.store.set({ phase: "unreachable" });
+    } catch (error) {
+      return this.missed(error, "unreachable");
     }
     try {
       await this.client.read<Session>("/v1/session");
       this.enter();
     } catch (error) {
-      this.store.set({ phase: error instanceof Refusal && error.code === UNREACHABLE ? "unreachable" : "signed-out" });
+      this.missed(error, "signed-out");
     }
+  }
+
+  private missed(error: unknown, otherwise: Phase): void {
+    const code = error instanceof Refusal ? error.code : "";
+    if (code !== OTHER_VERSION) this.store.set({ phase: code === UNREACHABLE ? "unreachable" : otherwise });
   }
 
   enter(): void {
@@ -111,7 +117,10 @@ export class Live {
     this.unfollow?.();
     this.unfollow = this.transport.follow({
       topic: (topic) => this.heard(topic),
-      live: (live) => this.store.set({ live }),
+      live: (live) => {
+        if (!live) this.client.doubt();
+        this.store.set({ live });
+      },
       ended: () => this.leave("ended"),
     });
     clearInterval(this.timer);
@@ -120,13 +129,17 @@ export class Live {
     for (const thing of this.wanted.keys()) void this.load(thing);
   }
 
-  /** Nothing about the gateway stays on the screen or in memory. */
   leave(farewell: "ended" | "left"): void {
+    this.close({ phase: "signed-out", farewell });
+  }
+
+  /** Nothing about the gateway stays on the screen or in memory. */
+  private close(end: Pick<LiveState, "phase" | "farewell">): void {
     if (this.closed) return;
     this.closed = true;
     this.stop();
     const empty = Object.fromEntries((Object.keys(PATHS) as Thing[]).map((thing) => [thing, nothing])) as unknown as Shelf;
-    this.store.set({ ...empty, phase: "signed-out", farewell, live: false });
+    this.store.set({ ...empty, ...end, live: false });
   }
 
   stop(): void {
@@ -162,7 +175,7 @@ export class Live {
           this.put(thing, { data: await this.client.read<never>(PATHS[thing]), error: null, at: Date.now() });
         } catch (error) {
           if (!(error instanceof Refusal)) throw error;
-          if (signedOut(error)) return this.leave("ended");
+          if (this.over(error)) return;
           this.put(thing, { ...this.store.get()[thing], error });
         }
       } while (this.stale.has(thing) && !this.closed);
@@ -176,8 +189,9 @@ export class Live {
     await Promise.all(things.map((thing) => (this.wanted.has(thing) ? this.load(thing) : void this.stale.add(thing))));
   }
 
-  /** Any call that shows the session is over ends it here too. */
+  /** Any call that shows the session is over ends it here too. With another version it has ended already. */
   over(error: unknown): boolean {
+    if (error instanceof Refusal && error.code === OTHER_VERSION) return true;
     if (signedOut(error)) {
       this.leave("ended");
       return true;

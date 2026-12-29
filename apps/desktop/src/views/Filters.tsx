@@ -1,9 +1,9 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Download, RefreshCw, Search, Undo2 } from "lucide-react";
 import type { DnsExplanation, FilterCategory } from "@cavevpn/contracts";
 import { Alert, Badge, Button, Checkbox, Modal, SelectField, Switch, Table, TextField, errorText, reasonText, useToast } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
-import { clock, useTicker } from "../lib/clock";
+import { clock, useEnds, useTicker } from "../lib/clock";
 import { readDomain } from "../lib/domain";
 import { formatDateTime, formatDuration, formatMoment, formatNumber } from "../lib/format";
 import { texts } from "../lib/text";
@@ -327,6 +327,25 @@ function Why(): ReactElement {
     const result = await app.actions.call("dns:explain", "dns.explain", { name });
     setAnswer(result.ok ? result.value : null);
   };
+  // An exception that ends or a list that changes can turn the answer around. So the
+  // answer on the page is asked again, and it is taken away when nobody replies.
+  const name = answer?.name ?? null;
+  const rules = useAgent((s) => (s.filters.loading || s.exceptions.loading || s.personalRules.loading ? null : [s.filters.data, s.exceptions.data, s.personalRules.data]));
+  const basis = useRef(rules);
+  useEffect(() => {
+    if (rules === null) return undefined;
+    const changed = basis.current !== rules;
+    basis.current = rules;
+    if (!changed || name === null) return undefined;
+    let wanted = true;
+    const put = (next: DnsExplanation | null): void => {
+      if (wanted) setAnswer(next);
+    };
+    app.agent.bridge.call("dns.explain", { name }).then(put, () => put(null));
+    return () => {
+      wanted = false;
+    };
+  }, [app, name, rules]);
   const canExcept = answer?.decision === "blocked" && (answer.category === "ads" || answer.category === "trackers");
   return (
     <Group title={t("why")} text={t("whyText")}>
@@ -446,8 +465,9 @@ function Exceptions(): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const ready = useReady();
-  const count = useAgent((s) => s.exceptions.data?.length ?? 0);
-  useTicker(count > 0, 10_000);
+  const ends = useAgent((s) => s.exceptions.data)?.map((e) => e.expiresAt) ?? [];
+  useTicker(ends.length > 0, 10_000);
+  useEnds(ends);
   const now = clock().now();
   return (
     <Group title={t("exceptions")} text={t("exceptionsText")}>

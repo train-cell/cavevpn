@@ -86,6 +86,9 @@ export const demoProfiles = (): Profile[] => [
   profile("prof-local", "Τοπικά φίλτρα", { routingMode: "LOCAL_FILTER", dnsPolicy: "local-filter", failureMode: "manual" }),
 ];
 
+/** One that the administrator of the computer has put in place. */
+export const managedProfile = (): Profile => profile("prof-managed", "Γραφείο", { preferredExitId: "exit-fra", managed: true });
+
 export const demoPreferences = (): Preferences => ({
   language: "el",
   theme: "dark",
