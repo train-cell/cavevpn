@@ -69,7 +69,12 @@ fi
 POSTRM = """#!/bin/sh
 set -e
 if [ "$1" = purge ]; then
-    rm -rf /etc/cavevpn /var/lib/cavevpn-gateway /var/lib/cavevpn-net /var/lib/cavevpn-filters /var/lib/cavevpn-dns /var/lib/cavevpn-setup
+    rm -rf /etc/cavevpn /var/lib/cavevpn-gateway /var/lib/cavevpn-net /var/lib/cavevpn-filters /var/lib/cavevpn-dns /var/lib/cavevpn-setup /run/cavevpn-net /run/cavevpn-gateway /run/cavevpn-dns
+    # Everything these accounts owned is gone, so their numbers are free again.
+    for user in cavevpn cavevpn-dns; do
+        if getent passwd "$user" >/dev/null; then userdel "$user" || true; fi
+        if getent group "$user" >/dev/null; then groupdel "$user" || true; fi
+    done
 fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
 """
