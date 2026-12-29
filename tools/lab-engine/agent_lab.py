@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -225,6 +226,9 @@ def ask(*args, user="1000"):
     return json.loads(r.stdout) if args[0] != "states" else r.stdout.splitlines()
 
 
+ENDPOINTS = {}  # of the exits that were added in this run
+
+
 def add_exit(n, label="", at="", host=2):
     """Somebody runs a WireGuard server and hands over its file."""
     net, net6 = f"10.81.20{n}", f"fd81:0:20{n}:"
@@ -235,7 +239,9 @@ def add_exit(n, label="", at="", host=2):
     conf = (f"[Interface]\nPrivateKey = {private}\nAddress = {net}.{host}/32, {net6}:{host}/128\nDNS = {net}.1, {net6}:1\n"
             f"[Peer]\nPublicKey = {server}\nEndpoint = {at or f'203.0.113.{n}'}:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 15\n")
     d = ask("exits.inspect", {"format": "wireguard", "content": conf})
-    return ask("exits.save", {"handle": d["handle"], "label": label or f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
+    id_ = ask("exits.save", {"handle": d["handle"], "label": label or f"Exit {n}", "locationId": None, "locationKind": "unknown", "costNote": None})["exitId"]
+    ENDPOINTS[id_] = f"203.0.113.{n}:51820"
+    return id_
 
 
 def add_profile(name, user="1000", **change):
@@ -274,16 +280,35 @@ class Line:
         self.mac = sh(PC, "cat /sys/class/net/eth0/address").stdout.strip()
 
     def reset(self, *exits):
+        """Starts a new count. Without a number the service is free to choose one of our exits, and no_leak() asks it which one it took."""
+        self.free = not exits
         allow = " ".join(f"203.0.113.{n}:51820" for n in exits or (1, 2))
         sh(ISP, f"{CV} ask reset {self.mac} {allow}")
 
     def report(self):
         time.sleep(0.15)
-        return json.loads(sh(ISP, f"{CV} ask report").stdout)
+        r = json.loads(sh(ISP, f"{CV} ask report").stdout)
+        check(sum(r["Refused"].values()) == r["Leaks"] and sum(r["Carried"].values()) == r["Transport"], f"the list of places is not complete: {r}")
+        return r
+
+    def told(self, r):
+        """Everything that is needed to judge a frame that should not be there: where all of them went, and what the service says."""
+        try:
+            s, all_ = ask("core.snapshot"), ask("exits.list")["items"]
+            says = f"the service says {s['state']} {s['reasonCode']}, active {endpoint(s['activeExitId'])}, asked for {endpoint(s['requestedExitId'])}, exits " + str(
+                {e["label"]: f"{endpoint(e['exitId'])} {e['health']}" for e in all_})
+        except Exception as e:
+            says = f"the service says nothing: {e}"
+        return f"{r['Leaks']} of {r['Frames']} frames refused: {r['Refused']}; carried: {r['Carried']}; {says}; first ones {r['Samples'][:3]}"
 
     def no_leak(self):
         r = self.report()
-        check(r["Leaks"] == 0, f"{r['Leaks']} packets leaked: {r['ByKind']} {r['Samples'][:6]}")
+        check(r["Leaks"] == 0, self.told(r))
+        if self.free:
+            # An exit of our own that is not the one in use is as wrong as any other place.
+            s = ask("core.snapshot")
+            one = endpoint(s["activeExitId"] or s["requestedExitId"])
+            check(one and set(r["Carried"]) <= {f"udp {one} WireGuard"}, f"something went to another exit: {self.told(r)}")
         check(r["Frames"] > 0, "the line saw nothing at all")
         return r
 
@@ -1127,6 +1152,14 @@ def a_crash_tells_nothing(line):
             f"Without our own report the same fault prints part of the key. No key in {len(disk) >> 10} KiB of files, no core")
 
 
+def endpoint(id_):
+    """Where the tunnel to an exit goes. Every exit of the lab is one of two computers."""
+    if id_ is None:
+        return None
+    label = next((e["label"] for e in ask("exits.list")["items"] if e["exitId"] == id_), None)
+    return ENDPOINTS.get(id_) or (f"203.0.113.{label[5:]}:51820" if label and label.startswith("Exit ") else f"unknown exit {label}")
+
+
 def exit_id(n):
     return next(e["exitId"] for e in ask("exits.list")["items"] if e["label"] == f"Exit {n}")
 
@@ -1331,6 +1364,30 @@ def an_exit_that_never_answers(line):
     return f"given up after {took:.0f} s with BLOCKED NO_HANDSHAKE, never called lost, 0 leaks, and connected {back:.0f} s after the exit was there again"
 
 
+def a_tunnel_is_taken_away(line):
+    """Everything is closed because the exit is off. Then other programs delete the tunnel, or forget its DNS. When the exit is there again, it connects."""
+    said = []
+    for what, take in ("the tunnel deleted", "ip link del cavevpn0"), ("the rules and routes flushed", "ip rule flush; ip rule add pref 32766 lookup main; ip rule add pref 32767 lookup default"), ("systemd-resolved started again", "systemctl restart systemd-resolved"):
+        sh(EXITS[1], "ip link set wg0 down")
+        try:
+            ask("connection.connect", {"profileId": "strict"})
+            until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
+            line.reset(1)
+            until("the end of the attempts", lambda: ask("core.snapshot")["operation"]["result"] != "pending", 210)
+            sh(PC, take)
+            traffic(1)
+            check(ask("core.snapshot")["state"] == "BLOCKED", "it does not stay closed")
+        finally:
+            sh(EXITS[1], "ip link set wg0 up; ip -6 addr add fd81:0:201::1/64 dev wg0 nodad 2>/dev/null; true")
+        began = time.monotonic()
+        until("the connection", lambda: ask("core.snapshot")["state"] == "EXIT_ACTIVE", 130)  # two regular looks
+        said.append(f"{what}: connected after {time.monotonic() - began:.0f} s")
+        check(seen_as() == "203.0.113.1", f"seen as {seen_as()}")
+        line.no_leak()
+        disconnect()
+    return ", ".join(said) + ", 0 leaks"
+
+
 def an_exit_dies_behind_filters(line):
     """Names are answered through the exit. When it dies, the silent tunnel is the reason, and DNS is only what follows from it."""
     connect("both")
@@ -1531,7 +1588,7 @@ def a_hotel_wants_a_sign_in(line):
             check("Sign in" in sh(PC, page, user="1000").stdout, "there is no sign-in page")
             ask("connection.connect", {"profileId": "strict"})
             until("a closed guard", lambda: ask("core.snapshot")["checks"]["block"] == "pass", 20)
-            line.reset(1)  # until here the computer was open, as it was before
+            line.reset()  # until here the computer was open, as it was before
             # 7 attempts of 15 s, and up to 74 s of waiting in between.
             began = time.monotonic()
             s = until("the end of the attempts", lambda: (lambda s: s if s["operation"]["result"] != "pending" else None)(ask("core.snapshot")), 210)
@@ -1548,7 +1605,7 @@ def a_hotel_wants_a_sign_in(line):
             sh(PC, "curl -s -m 4 -X POST http://10.81.10.254:8080/hotel", user="1000")
             let_in()
             connect("strict")
-            line.reset(1)
+            line.reset()
             traffic(1)
             line.no_leak()
             disconnect()
@@ -1582,7 +1639,7 @@ def a_model_on_this_computer(line):
     about = {"topic": "state", "language": "en"}
     connect("strict")
     guard = guard_rules()
-    line.reset(1)
+    line.reset()
     server = subprocess.Popen(["docker", "exec", "-u", "1000", PC, "bash", "-c", MODEL], stderr=subprocess.DEVNULL)
     try:
         until("the model", lambda: sh(PC, "ss -ltn | grep -q 127.0.0.1:11434", ok=False).returncode == 0, 10)
@@ -1612,6 +1669,29 @@ def a_model_on_this_computer(line):
     line.no_leak()
     disconnect()
     return "; ".join(f"{k}: {v}" for k, v in seen.items()) + ". The guard and the exit stay, 0 leaks"
+
+
+def from_one_exit_to_the_other(line):
+    """Somebody changes the exit while programs send and receive. Every frame goes to one of the two, and after the change only to the new one."""
+    s = connect("strict")
+    was = next(n for n in EXITS if endpoint(s["activeExitId"]) == f"203.0.113.{n}:51820")
+    to = 3 - was
+    line.reset(1, 2)
+    busy = threading.Thread(target=traffic, args=(6,))
+    busy.start()
+    time.sleep(1.5)
+    o = ask("run", "connection.switch", {"exitId": exit_id(to)})
+    busy.join()
+    check(o["result"] == "ok", f"changing ended with {o}")
+    r = line.no_leak()
+    both = {f"udp 203.0.113.{n}:51820 WireGuard" for n in (was, to)}
+    check(set(r["Carried"]) == both, f"not both exits were used, so this proves nothing: {line.told(r)}")
+    line.reset()
+    traffic(2)
+    after = line.no_leak()
+    check(after["Transport"] > 0 and seen_as() == f"203.0.113.{to}", f"seen as {seen_as()}, {line.told(after)}")
+    disconnect()
+    return f"{r['Leaks']} of {r['Frames']} frames went anywhere but to the two exits ({r['Carried']}), and afterwards {after['Leaks']} of {after['Frames']} anywhere but to Exit {to}"
 
 
 def the_administrator_sets_a_limit(line):
@@ -1657,7 +1737,7 @@ def the_administrator_sets_a_limit(line):
     return "a wrong file and a person without rights change nothing, the weaker connection does not come back, 4 ways around are refused, the profile itself works with 0 leaks"
 
 
-SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, the_administrator_sets_a_limit, two_people]
+SCENARIOS = [connects, exit_loses_ipv6, local_filters, own_unbound, filters_with_tunnel, two_profiles_two_answers, resolver_dies, agent_dies, guard_lost_while_away, rule_stays_home, wifi_without_a_name, provider_gone, provider_lies, program_with_its_own_dns, nothing_is_told, change_is_undone, port_taken, dns_neighbour, measures, console_tool, the_numbers_are_true, the_numbers_are_true_on_a_busy_computer, the_service_calls_nobody, a_refused_file_is_not_told, a_crash_tells_nothing, a_wrong_address_stays_closed, away_from_a_wrong_exit_by_name, a_strict_profile_connects_by_itself, an_exit_that_never_answers, a_tunnel_is_taken_away, an_exit_dies_behind_filters, a_film_is_not_disturbed, the_computer_stands_still, a_hotel_wants_a_sign_in, a_model_on_this_computer, from_one_exit_to_the_other, the_administrator_sets_a_limit, two_people]
 
 
 def prepare():
