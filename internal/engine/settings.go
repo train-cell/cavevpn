@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -379,7 +380,7 @@ func (e *Engine) profilesRemove(c *call) (*change, *agentapi.Error) {
 
 func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 	e.mu.Lock()
-	old := e.m.prefs
+	old := e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
 	n := old
 	// Only the fields that were sent change. null clears one.
@@ -400,16 +401,41 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 			return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "resolverId"})
 		}
 	}
-	return e.setPreferences(old, n)
+	return e.setPreferences(c.who.UID, old, n)
 }
 
-func (e *Engine) setPreferences(old, n contracts.Preferences) (*change, *agentapi.Error) {
+// setPreferences stores what everybody shares and what belongs to this account
+// apart from each other.
+func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*change, *agentapi.Error) {
+	shared, before := n, old
+	shared.LocalModelURL, shared.LocalModelName = nil, nil
+	before.LocalModelURL, before.LocalModelName = nil, nil
+	other := val(old.LocalModelURL) != val(n.LocalModelURL) || val(old.LocalModelName) != val(n.LocalModelName)
+	onlyOwn := other && reflect.DeepEqual(shared, before)
+	e.mu.Lock()
+	own := maps.Clone(e.m.ownModels)
+	e.mu.Unlock()
+	if own == nil {
+		own = map[string]localModel{}
+	}
+	if own[uid] = (localModel{n.LocalModelURL, n.LocalModelName}); n.LocalModelURL == nil && n.LocalModelName == nil {
+		delete(own, uid)
+	}
 	ch := &change{result: n, bump: true,
-		db: func(tx *storage.Tx) { tx.PutSetting("preferences", n) }, apply: func(m *model) { m.prefs = n },
-		extra: func(send publisher) { send("preferences.changed", n) }}
+		db:    func(tx *storage.Tx) { tx.PutSetting("preferences", shared); tx.PutSetting("local-models", own) },
+		apply: func(m *model) { m.prefs, m.ownModels = shared, own },
+		extra: func(send publisher) {
+			everybody := e.everybodysPreferences()
+			send("preferences.changed", personal(func(to string) any {
+				if onlyOwn && to != uid {
+					return nil // nobody else has to know
+				}
+				return everybody(to)
+			}))
+		}}
 	ch.after = func() { // a running question was asked for the old choice
-		if val(old.LocalModelURL) != val(n.LocalModelURL) || val(old.LocalModelName) != val(n.LocalModelName) {
-			e.model.withdraw()
+		if other {
+			e.models.of(uid).setting.withdraw()
 		}
 		if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
 			e.co.consent.withdraw()
@@ -422,6 +448,12 @@ func (e *Engine) setPreferences(old, n contracts.Preferences) (*change, *agentap
 		}
 	}
 	return ch, nil
+}
+
+// everybodysPreferences tells each account the shared preferences together with
+// its own. It is used while mu is held.
+func (e *Engine) everybodysPreferences() personal {
+	return func(uid string) any { return e.m.prefsOf(uid) }
 }
 
 // changeProvider moves a running connection to another DNS provider. When that
@@ -449,7 +481,7 @@ func (e *Engine) keepPreference(old contracts.Preferences) (stored <-chan struct
 	return e.amend("preferences.changed", func(m *model) (any, func(*storage.Tx)) {
 		m.prefs.ResolverID = old.ResolverID
 		p := m.prefs
-		return p, func(tx *storage.Tx) { tx.PutSetting("preferences", p) }
+		return e.everybodysPreferences(), func(tx *storage.Tx) { tx.PutSetting("preferences", p) }
 	})
 }
 
@@ -488,11 +520,11 @@ func (e *Engine) resolverSetUpstream(c *call) (*change, *agentapi.Error) {
 		return nil, refuseWith("NOT_FOUND", map[string]any{"field": "resolverId"})
 	}
 	e.mu.Lock()
-	old := e.m.prefs
+	old := e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
 	n := old
 	n.ResolverID = &req.ResolverID
-	ch, err := e.setPreferences(old, n)
+	ch, err := e.setPreferences(c.who.UID, old, n)
 	if err != nil {
 		return nil, err
 	}

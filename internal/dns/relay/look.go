@@ -4,12 +4,17 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Verdict is what a visit to a DNS provider showed.
@@ -18,7 +23,8 @@ type Verdict int
 const (
 	Unreachable Verdict = iota
 	Untrusted           // somebody answers there without the right certificate
-	Trusted
+	Trusted             // it is the right one, and it does not answer in time
+	Answers
 )
 
 const (
@@ -43,7 +49,7 @@ func Look(ctx context.Context, o Options, name, bundle string, at []netip.AddrPo
 		return Unreachable
 	}
 	var exit *exec.ExitError
-	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() < codeBase || exit.ExitCode() > codeBase+int(Trusted) {
+	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() < codeBase || exit.ExitCode() > codeBase+int(Answers) {
 		return Unreachable
 	}
 	return Verdict(exit.ExitCode() - codeBase)
@@ -75,8 +81,12 @@ func look(args []string) Verdict {
 			var cert *tls.CertificateVerificationError
 			switch {
 			case err == nil:
+				if answers(ctx, conn) {
+					seen <- Answers
+				} else {
+					seen <- Trusted
+				}
 				_ = conn.Close()
-				seen <- Trusted
 			case errors.As(err, &cert):
 				seen <- Untrusted
 			default:
@@ -89,4 +99,32 @@ func look(args []string) Verdict {
 		best = max(best, <-seen)
 	}
 	return best
+}
+
+// answers asks for the start of the root zone, which every resolver knows.
+func answers(ctx context.Context, c net.Conn) bool {
+	const id = 1
+	m := dnsmessage.Message{Header: dnsmessage.Header{ID: id, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET}}}
+	q, err := m.Pack()
+	if err != nil {
+		return false
+	}
+	if t, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(t)
+	}
+	if _, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...)); err != nil {
+		return false
+	}
+	var size [2]byte
+	if _, err := io.ReadFull(c, size[:]); err != nil {
+		return false
+	}
+	b := make([]byte, binary.BigEndian.Uint16(size[:]))
+	if _, err := io.ReadFull(c, b); err != nil {
+		return false
+	}
+	var p dnsmessage.Parser
+	h, err := p.Start(b)
+	return err == nil && h.Response && h.ID == id
 }

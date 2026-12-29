@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    window::Color, AppHandle, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    window::Color, AppHandle, LogicalSize, Manager, PhysicalPosition, Theme, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 pub const MAIN: &str = "main";
@@ -32,6 +32,7 @@ pub fn show(app: &AppHandle, route: Option<&'static str>) {
         let window = match app.get_webview_window(MAIN) {
             Some(window) => {
                 let _ = window.unminimize();
+                bring_back(&app, &window);
                 let _ = window.show();
                 if let Some(route) = route {
                     // The name comes from a fixed list, never from outside.
@@ -163,6 +164,36 @@ fn screens(app: &AppHandle) -> Vec<Screen> {
         .collect()
 }
 
+/// The screen of a hidden window may have been unplugged meanwhile. Not every
+/// system moves a window that nobody sees.
+fn bring_back(app: &AppHandle, window: &WebviewWindow) {
+    let Some(now) = place_of(window) else { return };
+    let Some(p) = placement::back_in_sight(now, &screens(app), main_screen(app)) else {
+        return;
+    };
+    if p.maximized {
+        let _ = window.unmaximize();
+    }
+    let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
+    let _ = window.set_size(LogicalSize::new(p.width, p.height));
+    if p.maximized {
+        let _ = window.maximize();
+    }
+}
+
+fn place_of(window: &WebviewWindow) -> Option<Place> {
+    let at = window.outer_position().ok()?;
+    let size = window.inner_size().ok()?;
+    let scale = window.scale_factor().ok()?;
+    Some(Place {
+        x: at.x,
+        y: at.y,
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+        maximized: window.is_maximized().unwrap_or(false),
+    })
+}
+
 fn main_screen(app: &AppHandle) -> usize {
     let main = app.primary_monitor().ok().flatten();
     let all = app.available_monitors().unwrap_or_default();
@@ -234,18 +265,8 @@ fn remember_place(app: &AppHandle) {
         }
         return;
     }
-    if let (Ok(at), Ok(size), Ok(scale)) = (
-        window.outer_position(),
-        window.inner_size(),
-        window.scale_factor(),
-    ) {
-        hub.saved().window = Some(Place {
-            x: at.x,
-            y: at.y,
-            width: f64::from(size.width) / scale,
-            height: f64::from(size.height) / scale,
-            maximized: false,
-        });
+    if let Some(place) = place_of(&window) {
+        hub.saved().window = Some(place);
     }
 }
 

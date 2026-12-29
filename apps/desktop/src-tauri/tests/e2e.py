@@ -13,11 +13,13 @@ Nothing outside a temporary home folder is touched.
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from stage import AGENT, APP, LINUX, Program, Stage, home_folder
 
@@ -346,6 +348,52 @@ def a_tray_that_disappears_does_not_hide_the_app():
         assert s.ended() == 0
 
 
+def a_window_whose_screen_is_gone_opens_in_sight():
+    """Once with the place from the last run, once with a window that was only
+    hidden. The screen of the test is 1440 by 900."""
+
+    def place(s):
+        out = subprocess.run(["xwininfo", "-id", *s.window()], capture_output=True, text=True).stdout
+        find = lambda name: int(re.search(rf"{name}:\s+(-?\d+)", out).group(1))  # noqa: E731
+        return tuple(map(find, ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")))
+
+    def in_sight(s):
+        if not s.window():
+            return False
+        x, y, width, height = place(s)
+        return x >= 0 and y >= 0 and x + width <= 1440 and y + height <= 900
+
+    with home_folder() as home:
+        with Stage("EXIT_ACTIVE", home=home) as s:
+            s.up()
+            assert s.until(s.window)
+            assert s.until(s.in_front), "the window has the focus"
+            key("alt+F4")
+            time.sleep(0.7)
+            key("Return")
+            assert s.until(lambda: not s.window()), "the window is hidden"
+        saved = next(Path(home).rglob("app-state.json"))
+        text = json.loads(saved.read_text())
+        text["window"].update(x=5000, y=300, width=1000.0, height=700.0)
+        saved.write_text(json.dumps(text))
+        with Stage("EXIT_ACTIVE", home=home) as s:
+            s.up()
+            assert s.until(s.window)
+            assert s.until(lambda: in_sight(s)), place(s)
+            assert s.until(s.in_front), "the window has the focus"
+            before = place(s)
+            window = s.window()[0]
+            key("alt+F4")
+            assert s.until(lambda: not s.window()), "the window is hidden"
+            subprocess.run(["xdotool", "windowmove", window, "5000", "300"], timeout=10)
+            time.sleep(0.5)
+            s.desktop.order("click Open")
+            assert s.until(s.window)
+            assert s.until(lambda: in_sight(s)), place(s)
+            assert s.until(s.in_front), "the window has the focus"
+            assert place(s)[2:] == before[2:], (place(s), before)
+
+
 def a_hidden_start_opens_no_window():
     with Stage(arguments=["--hidden"]) as s:
         assert s.agent.wait(lambda l: l if l.get("request") == "core.snapshot" else None)
@@ -462,6 +510,7 @@ ONLY_LINUX = [
     closing_hides_the_window_and_says_so_once,
     without_a_tray_closing_ends_only_the_app,
     a_tray_that_disappears_does_not_hide_the_app,
+    a_window_whose_screen_is_gone_opens_in_sight,
     a_hidden_start_opens_no_window,
     a_page_hidden_for_long_gives_its_memory_back,
     starting_at_login_is_written_only_on_request,

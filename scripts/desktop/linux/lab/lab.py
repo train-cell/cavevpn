@@ -36,6 +36,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 NEXT = "0.1.1"
+sys.path.insert(0, str(ROOT / "tools"))
+import release_check  # noqa: E402 - needs the path above
 
 
 def engines_lab():
@@ -986,9 +988,10 @@ SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the
 ON_THE_COMPUTER = {honest_computer, first_installation, own_resolver, unbound_of_ubuntu, removed_while_connected, back_after_a_removal, nothing_stays_when_asked}
 
 
-def test(only, systems):
+def test(only, systems, record=None):
     bad = 0
     for pc in systems:
+        good, before = 0, bad
         for scenario in SCENARIOS:
             name = f"{pc.name}: {scenario.__name__.replace('_', ' ')}"
             if only not in name or (scenario not in ON_THE_COMPUTER if pc is Computer else scenario is unbound_of_ubuntu):
@@ -996,10 +999,14 @@ def test(only, systems):
             began = time.monotonic()
             try:
                 note = scenario(pc, fresh(pc, bare=scenario is first_installation))
+                good += 1
                 print(f"ok    {name} ({time.monotonic() - began:.0f} s): {note}", flush=True)
             except (lab.Failed, subprocess.SubprocessError, KeyError, IndexError, StopIteration) as e:
                 bad += 1
                 print(f"FAIL  {name}: {type(e).__name__} {e}", flush=True)
+        if record and not only:  # a part of the scenarios is no trial of the package
+            digest = sh(pc.box, f"sha256sum {file_of(pc, '0.1.0')}").stdout.split()[0]
+            release_check.record(record, digest, "ubuntu" if pc is Computer else pc.name, "lab", good, bad - before)
     print(f"{bad} failed")
     return bad
 
@@ -1010,6 +1017,7 @@ def main():
     actions.add_parser("up").add_argument("packages", type=Path)
     run = actions.add_parser("test")
     run.add_argument("-k", default="")
+    run.add_argument("--record", type=Path, help="adds the result to a file for tools/release_check.py")
     run.add_argument("system", nargs="?", choices=[s.name for s in SYSTEMS])
     actions.add_parser("down")
     options = parser.parse_args()
@@ -1018,7 +1026,8 @@ def main():
     elif options.action == "down":
         down()
     else:
-        sys.exit(1 if test(options.k, [s for s in SYSTEMS if options.system in (None, s.name)]) else 0)
+        record = options.record and options.record.resolve()
+        sys.exit(1 if test(options.k, [s for s in SYSTEMS if options.system in (None, s.name)], record) else 0)
 
 
 if __name__ == "__main__":

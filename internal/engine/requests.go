@@ -542,7 +542,7 @@ func (e *Engine) serviceStatus(c *call) (any, *agentapi.Error) {
 	out := contracts.ServiceStatusResponse{Service: e.Status(), Updates: []contracts.UpdateStatus{}, Rules: e.rules()}
 	out.Service.InstalledForUser = e.users[c.who.UID]
 	e.mu.Lock()
-	out.Preferences = e.m.prefs
+	out.Preferences = e.m.prefsOf(c.who.UID)
 	e.mu.Unlock()
 	if e.o.Updates != nil {
 		out.Updates = append(out.Updates, e.o.Updates()...)

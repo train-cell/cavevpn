@@ -109,6 +109,18 @@ func (e *Engine) below(p contracts.Profile, skipIP bool) string {
 	return ""
 }
 
+// belowOnTheWayBack names the setting that an edit would bring below the limit.
+// A change from before the limit can have such a way back.
+func (e *Engine) belowOnTheWayBack(back edit) string {
+	switch {
+	case back.Profile != nil:
+		return e.below(back.Profile.Profile, false)
+	case back.AddRule != nil && e.lanClosed():
+		return "lanAccess"
+	}
+	return ""
+}
+
 func tooLow(field string) *agentapi.Error {
 	return refuseWith(ReasonManaged, map[string]any{"field": field})
 }

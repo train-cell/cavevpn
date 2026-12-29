@@ -6,6 +6,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/advice"
@@ -41,24 +43,56 @@ func (e *Engine) adviceAsk(c *call) (*change, *agentapi.Error) {
 	}
 	out.Rules = f.Rules(req.Language)
 	if out.ReasonCode == nil {
-		out.ReasonCode = opt(e.askModel(out.AdviceID, f, req.Language))
+		out.ReasonCode = opt(e.askModel(c.who.UID, out.AdviceID, f, req.Language))
 		out.Waiting = out.ReasonCode == nil
 	}
 	return &change{result: out}, nil
 }
 
+// localModel is the program one account has chosen. It belongs to that account
+// alone: whoever chooses it gets the facts about the exits of the one who asks,
+// and writes the text that person reads.
+type localModel struct {
+	URL  *string `json:"url"`
+	Name *string `json:"name"`
+}
+
+// modelUse is what one account has going on with its model.
+type modelUse struct {
+	asking  atomic.Bool // one question at a time
+	setting consent     // ends that question when the setting changes
+}
+
+type modelUses struct {
+	mu sync.Mutex
+	by map[string]*modelUse
+}
+
+func (m *modelUses) of(uid string) *modelUse {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.by == nil {
+		m.by = map[string]*modelUse{}
+	}
+	if m.by[uid] == nil {
+		m.by[uid] = &modelUse{}
+	}
+	return m.by[uid]
+}
+
 // askModel starts one question, or says why it does not. Nothing of it is
 // stored, and nothing the model says is ever read as an instruction.
-func (e *Engine) askModel(id string, f advice.Facts, lang string) string {
-	if e.asking.Swap(true) {
+func (e *Engine) askModel(uid, id string, f advice.Facts, lang string) string {
+	use := e.models.of(uid)
+	if use.asking.Swap(true) {
 		return "BUSY"
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, modelLimit)
 	// Watch first and look at the setting afterwards. The other way round, one
 	// that is cleared in between would still send the question.
-	stop := e.model.watch(cancel)
-	end := func() { stop(); cancel(); e.asking.Store(false) }
-	url, name := e.localModel()
+	stop := use.setting.watch(cancel)
+	end := func() { stop(); cancel(); use.asking.Store(false) }
+	url, name := e.localModel(uid)
 	if url == "" || name == "" {
 		end()
 		return "MODEL_OFF"
@@ -67,7 +101,7 @@ func (e *Engine) askModel(id string, f advice.Facts, lang string) string {
 		out := contracts.AdviceAnsweredEvent{AdviceID: id}
 		answer, err := e.o.Complete(ctx, url, name, f.Messages(lang))
 		text, ok := f.Accept(answer)
-		now, nowName := e.localModel()
+		now, nowName := e.localModel(uid)
 		switch {
 		case e.ctx.Err() != nil:
 			end()
@@ -85,16 +119,29 @@ func (e *Engine) askModel(id string, f advice.Facts, lang string) string {
 		}
 		end() // whoever sees the answer may ask again at once
 		e.mu.Lock()
-		e.publish(nil, "advice.answered", out)
+		e.publish(nil, "advice.answered", personal(func(to string) any {
+			if to != uid {
+				return nil
+			}
+			return out
+		}))
 		e.mu.Unlock()
 	})
 	return ""
 }
 
-func (e *Engine) localModel() (url, name string) {
+func (e *Engine) localModel(uid string) (url, name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return val(e.m.prefs.LocalModelURL), val(e.m.prefs.LocalModelName)
+	own := e.m.ownModels[uid]
+	return val(own.URL), val(own.Name)
+}
+
+// prefsOf are the preferences as one account sees them.
+func (m *model) prefsOf(uid string) contracts.Preferences {
+	p, own := m.prefs, m.ownModels[uid]
+	p.LocalModelURL, p.LocalModelName = own.URL, own.Name
+	return p
 }
 
 // sessionNumbers are totals of this session, as the measurements page shows
