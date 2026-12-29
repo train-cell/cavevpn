@@ -72,20 +72,20 @@ func LoadBootGuard(stateDir, runDir string) (loaded bool, err error) {
 	return true, noteGuard(runDir, live)
 }
 
-// allowMarkedReplies is needed where the uplink checks reverse paths:
-// replies from the exit would otherwise be dropped before WireGuard sees them.
-func (a *Adapter) allowMarkedReplies(rec platform.Recorder) error {
+// markedReplies says whether a kernel setting has to change. That is so where
+// the uplink checks reverse paths: replies from the exit would otherwise be
+// dropped before WireGuard sees them.
+func markedReplies(f Facts) (platform.Resource, bool) {
 	before := readTrim(srcValidMark)
-	if before == "1" {
-		return nil
-	}
-	r := platform.Resource{ID: resSysctl, Kind: "file", Previous: before, Written: "1"}
-	if err := rec.Intend(r); err != nil {
-		return err
-	}
+	return platform.Resource{ID: resSysctl, Kind: "file", Previous: before, Written: "1"}, f.RestrictedRPF && before != "1"
+}
+
+// allowMarkedReplies makes the change that markedReplies asked for and that is
+// on record by now.
+func (a *Adapter) allowMarkedReplies(r platform.Resource, rec platform.Recorder) error {
 	// The note lives in a folder that a restart empties, because a restart also
 	// takes the setting back. So the note alone says whether it is still ours.
-	if err := local.WriteFile(filepath.Join(a.o.RunDir, sysctlFile), []byte(before)); err != nil {
+	if err := local.WriteFile(filepath.Join(a.o.RunDir, sysctlFile), []byte(r.Previous)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(srcValidMark, []byte("1"), 0o644); err != nil {

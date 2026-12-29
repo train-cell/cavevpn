@@ -203,7 +203,9 @@ class Exit:
 
     @staticmethod
     def now(n=1):
-        return int(sh(f"cvplt-exit{n}", "date +%s%N").stdout.strip().ljust(19, "0"))
+        """The clock of the recorder itself. The date command there knows only
+        whole seconds, which would count what the scenario before has sent."""
+        return Exit.between(1 << 62, n=n)["Now"]
 
 
 PERSON, RESOLVER = "1000", "cavevpn-dns"
