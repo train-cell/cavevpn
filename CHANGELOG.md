@@ -108,6 +108,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- When the service is killed while it changes the guard, the next start recognises the guard as its own and connects again by itself. Before, a kill in one particular moment, about a millisecond on Linux, made it believe that another program had changed the guard. Then everything stayed blocked until somebody used the recovery. On Linux this was tried by killing the service exactly there. For macOS and Windows it was tried only with a simulated system.
 - Linux with NetworkManager: after a change of the exit, a restart of NetworkManager no longer brings the earlier exit back onto the tunnel.
 - A tunnel that another program has changed is noticed at the next check, with a reason of its own, and set again. Before, an earlier exit with a recent answer could pass for the chosen one.
 - Linux: an exit that does not answer always counts as down for the next choice between your exits. Before, chance could decide whether the same exit was tried again.

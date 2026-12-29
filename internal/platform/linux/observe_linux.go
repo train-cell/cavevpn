@@ -245,8 +245,7 @@ func (a *Adapter) repairGuard() (tampered bool) {
 		return false
 	}
 	now := time.Now()
-	if fixed, err := applyGuard(policy.BuildGuard(*plan, now, opts.Endpoints...), opts, now); err == nil {
-		_ = noteGuard(a.o.RunDir, fixed)
+	if fixed, _, err := putGuard(a.o.RunDir, policy.BuildGuard(*plan, now, opts.Endpoints...), opts, now); err == nil {
 		_ = dropWaiting()
 		a.rememberGuard(plan, opts, fixed)
 	}
