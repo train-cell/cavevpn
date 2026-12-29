@@ -61,7 +61,17 @@ func checkDriver() error {
 	if !signedBy(p16, signer) {
 		return errors.New("the driver library has another signer")
 	}
-	// Load it now, while the file is held.
+	return loadDriver() // now, while the file is held
+}
+
+func loadDriver() (err error) {
+	// The package panics when the library does not load, for example because it
+	// is meant for another processor.
+	defer func() {
+		if recover() != nil {
+			err = errors.New("the driver library does not load")
+		}
+	}()
 	_, err = driver.RunningVersion()
 	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 		return nil // loaded, but no tunnel has used the driver yet
@@ -99,8 +109,14 @@ type kernelTunnel struct {
 	last *platform.Tunnel
 }
 
+// openTunnel also takes over a link that a crashed process left behind: the
+// driver replaces an unused one with the same identity. One that is in use
+// belongs to another running copy.
 func openTunnel() (wire, error) {
 	a, err := driver.CreateAdapter(linkName, "CaveVPN", &linkGUID)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return nil, errForeignLink
+	}
 	if err != nil {
 		return nil, err
 	}
