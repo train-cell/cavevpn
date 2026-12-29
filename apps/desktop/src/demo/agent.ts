@@ -1,0 +1,483 @@
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type RequestOf, type ResponseOf, type Snapshot } from "@cavevpn/contracts";
+import { apiError } from "../bridge/errors";
+import type { DemoClock } from "./clock";
+import { SCENES, at, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, type SceneName } from "./data";
+
+export interface DemoOptions {
+  scene: SceneName;
+  link: LinkState;
+  /** Answers that fail, by command. */
+  fail: Partial<Record<string, ApiError["reasonCode"]>>;
+  exits: Exit[] | null;
+  gateway: "none" | "pending" | "active";
+  onboarding: boolean;
+  history: boolean;
+  /** History from before, while storing is off. */
+  stored: boolean;
+  home: string | null;
+  recovery: boolean;
+  /** What the file picker gives back. */
+  file: "good" | "problems" | "duplicate" | "cancel";
+  look: Partial<Pick<ResponseOf<"service.status">["preferences"], "language" | "theme" | "reducedMotion">>;
+}
+
+type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
+
+const PRINT = "630D-CD29-66C4-3366-9112-5448";
+const PRINT_DEVICE = "A17F-0B52-9E3C-771D-42C8-06EB";
+
+/**
+ * Plays the part of the agent in a demo build. It changes nothing on any
+ * computer. Its only purpose is to bring the window into each state.
+ */
+export class DemoAgent implements Bridge {
+  readonly kind = "demo";
+  /** Every command the window sent, so that a test can prove what it did not send. */
+  readonly log: { command: Command; payload: unknown }[] = [];
+  readonly tray: unknown[] = [];
+
+  private readonly events = new Set<(event: AgentEvent) => void>();
+  private readonly links = new Set<(state: LinkState) => void>();
+  private readonly trays = new Set<() => void>();
+  private readonly blurs = new Set<() => void>();
+  private snapshot: Snapshot;
+  private link: LinkState;
+  private exits: Exit[];
+  private profiles = demoProfiles();
+  private filters = demoFilters();
+  private preferences: Preferences;
+  private rules = demoRules();
+  private updates = demoUpdates();
+  private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
+  private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
+  private binding: ResponseOf<"gateway.inspect">["binding"];
+  private count = 100;
+  private stored: boolean;
+  private script: (() => void)[] = [];
+  private bytes = { rx: 4_200_000, tx: 610_000 };
+  private changes = new Map<string, () => void>();
+
+  constructor(
+    private readonly clock: DemoClock,
+    private readonly options: DemoOptions,
+  ) {
+    this.link = options.link;
+    this.snapshot = SCENES[options.scene]();
+    this.exits = options.exits ?? demoExits();
+    this.preferences = { ...demoPreferences(), ...options.look, historyEnabled: options.history, onboardingDone: !options.onboarding, homeLocationId: options.home };
+    this.stored = options.history || options.stored;
+    this.binding =
+      options.gateway === "none"
+        ? null
+        : { gatewayId: "gw-1", label: "Σπίτι", status: options.gateway, gatewayFingerprint: PRINT, devicePublicKey: "demo", deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(30 * 86_400), group: "family" };
+    clock.every(5000, () => this.tick());
+  }
+
+  // Bridge ---------------------------------------------------------------
+
+  async call<C extends Command>(command: C, payload: RequestOf<C>): Promise<ResponseOf<C>> {
+    this.log.push({ command, payload });
+    await Promise.resolve();
+    if (this.link !== "ready" && command !== "core.snapshot") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
+    const code = this.options.fail[command];
+    if (code) throw new AgentError(apiError(code));
+    const handler = this.handlers[command] as ((payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>>) | undefined;
+    if (!handler) throw new AgentError(apiError("NOT_IMPLEMENTED", false));
+    return structuredClone(await handler(payload));
+  }
+
+  onEvent(listener: (event: AgentEvent) => void): () => void {
+    this.events.add(listener);
+    return () => this.events.delete(listener);
+  }
+  onLink(listener: (state: LinkState) => void): () => void {
+    this.links.add(listener);
+    return () => this.links.delete(listener);
+  }
+  async importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite"): Promise<ExitDraft | null> {
+    const code = this.options.fail["exits.inspect"];
+    if (code) throw new AgentError(apiError(code));
+    if (this.options.file === "cancel") return null;
+    const bad = this.options.file === "problems";
+    return {
+      handle: "draft-demo",
+      expiresAt: at(600),
+      suggestedLabel: "Zürich",
+      kind: format === "wireguard" ? "wireguard-profile" : "own-server",
+      families: ["ipv4"],
+      providesDns: true,
+      supportedModes: bad ? [] : ["DIRECT"],
+      hasPresharedKey: true,
+      warnings: ["NO_IPV6"],
+      problems: bad ? [{ field: "PostUp", code: "HOOK_NOT_ALLOWED", line: 6 }, { field: "Endpoint", code: "MISSING", line: null }] : [],
+      duplicateOfExitId: this.options.file === "duplicate" ? "exit-ams" : null,
+      expectedExitIpDeclared: false,
+    };
+  }
+  async saveDiagnostics(): Promise<boolean> {
+    return true;
+  }
+  async openHelp(): Promise<void> {
+    // There is no browser to open in a demo.
+  }
+  async setTrayText(text: unknown): Promise<void> {
+    this.tray.push(text);
+  }
+  onTrayAction(listener: () => void): () => void {
+    this.trays.add(listener);
+    return () => this.trays.delete(listener);
+  }
+  onWindowBlur(listener: () => void): () => void {
+    this.blurs.add(listener);
+    return () => this.blurs.delete(listener);
+  }
+
+  // Controls for tests and for the gallery ---------------------------------
+
+  pressTray(): void {
+    for (const listener of this.trays) listener();
+  }
+  blur(): void {
+    for (const listener of this.blurs) listener();
+  }
+  setLink(state: LinkState): void {
+    this.link = state;
+    for (const listener of this.links) listener(state);
+  }
+  show(scene: SceneName): void {
+    this.stop();
+    this.push({ ...SCENES[scene](), generation: this.snapshot.generation + 1 });
+  }
+  setFailure(command: string, code: ApiError["reasonCode"] | null): void {
+    if (code) this.options.fail[command] = code;
+    else delete this.options.fail[command];
+  }
+  setExits(change: (exits: Exit[]) => Exit[]): void {
+    this.exits = change(this.exits);
+    this.emit("exits.changed", {});
+  }
+  emit<E extends AgentEvent["event"]>(event: E, data: Extract<AgentEvent, { event: E }>["data"], more: Partial<AgentEvent> = {}): void {
+    const { streamId, sequence, revision, generation } = this.snapshot;
+    const message = { schemaVersion: 1, streamId, sequence, revision, generation, operationId: null, ...more, event, data: structuredClone(data) } as unknown as AgentEvent;
+    for (const listener of [...this.events]) listener(message);
+  }
+  push(change: Partial<Snapshot>): void {
+    this.snapshot = { ...this.snapshot, ...change, sequence: this.snapshot.sequence + 1 };
+    this.emit("connection.state", this.snapshot);
+  }
+
+  // Behaviour --------------------------------------------------------------
+
+  private tick(): void {
+    if (this.link !== "ready" || this.snapshot.state !== "EXIT_ACTIVE") return;
+    const wave = Math.sin(this.clock.mono() / 9000) + 1.4;
+    this.bytes = { rx: this.bytes.rx + Math.round(wave * 2_400_000), tx: this.bytes.tx + Math.round(wave * 280_000) };
+    this.emit("metrics.tick", { at: new Date(this.clock.now()).toISOString(), rxBytes: this.bytes.rx, txBytes: this.bytes.tx, handshakeAgeSeconds: Math.round((this.clock.mono() / 1000) % 120) });
+    const from = (this.clock.now() - Date.parse(at(0))) / 1000;
+    this.push({ evidence: this.snapshot.evidence.map((e) => (e.status === "pass" ? { ...e, checkedAt: at(from), expiresAt: at(from + 90) } : e)) });
+  }
+
+  private stop(): void {
+    for (const cancel of this.script) cancel();
+    this.script = [];
+  }
+
+  private operation(type: Operation["type"], stage: Operation["stage"] = "PREFLIGHT"): Operation {
+    return { operationId: `op-${++this.count}`, type, stage, generation: this.snapshot.generation + 1, startedAt: new Date(this.clock.now()).toISOString(), result: "pending" };
+  }
+
+  /** Real agents take their own time. Here each step takes 350 ms. */
+  private play(steps: (() => void)[]): void {
+    this.stop();
+    this.script = steps.map((step, i) => this.clock.after(350 * (i + 1), step));
+  }
+
+  private connect(profileId: string, exitId: string | null, type: "connect" | "switch"): { operationId: string; operation: Operation } {
+    const profile = this.profiles.find((p) => p.profileId === profileId);
+    const target = this.exits.find((e) => e.exitId === (exitId ?? profile?.preferredExitId));
+    if (!profile) throw new AgentError(apiError("NOT_FOUND"));
+    if (profile.routingMode !== "LOCAL_FILTER" && (!target || !target.enabled)) throw new AgentError(apiError("NO_SAFE_EXIT"));
+    const operation = this.operation(type);
+    const requested = { requestedProfileId: profileId, requestedExitId: target?.exitId ?? null, desired: profile.routingMode === "LOCAL_FILTER" ? "LOCAL_FILTERS" : profile.routingMode } as const;
+    const stage = (next: Operation["stage"], change: Partial<Snapshot>): (() => void) => () => this.push({ operation: { ...operation, stage: next }, ...change });
+    const generation = operation.generation;
+    if (profile.routingMode === "LOCAL_FILTER") {
+      this.push({ ...requested, generation, state: "CHECKING", operation });
+      this.play([() => this.push({ ...SCENES.LOCAL_FILTERS(), generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
+    } else {
+      this.push({ ...requested, generation, state: "CONNECTING", operation, reasonCode: null });
+      this.play([
+        stage("GUARDED", { checks: { ...SCENES.CONNECTING().checks } }),
+        stage("TUNNELING", {}),
+        stage("VERIFYING", { state: "CHECKING", checks: SCENES.CHECKING().checks }),
+        () => {
+          const home = profile.routingMode === "HOME_GATEWAY";
+          const done = SCENES[home ? "HOME_ACTIVE" : "EXIT_ACTIVE"]();
+          const from = (this.clock.now() - Date.parse(at(0))) / 1000;
+          this.push({
+            ...done,
+            ...requested,
+            generation,
+            streamId: this.snapshot.streamId,
+            sequence: this.snapshot.sequence,
+            activeProfileId: profileId,
+            activeExitId: target!.exitId,
+            exitIp: { status: target!.exitIpStatus === "verified" ? "verified" : target!.exitIpStatus === "observed" ? "observed" : "not-configured", checkedAt: at(from) },
+            evidence: done.evidence.map((e) => (e.status === "pass" ? { ...e, checkedAt: at(from), expiresAt: at(from + 90) } : e)),
+          });
+        },
+      ]);
+    }
+    return { operationId: operation.operationId, operation };
+  }
+
+  private rest(operation: Operation, change: Partial<Snapshot> = {}): { operationId: string; operation: Operation } {
+    this.push({ state: "DISCONNECTING", operation, generation: operation.generation });
+    this.play([() => this.push({ ...demoSnapshot(), ...change, generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence })]);
+    return { operationId: operation.operationId, operation };
+  }
+
+  private done(type: Operation["type"]): { operationId: string; operation: Operation } {
+    const operation: Operation = { ...this.operation(type), stage: "done", result: "ok" };
+    return { operationId: operation.operationId, operation };
+  }
+
+  private summary(window: MetricSummary["window"]): MetricSummary {
+    const step = window === "session" ? 5 : window === "24h" ? 300 : 3600;
+    const online = this.snapshot.state === "EXIT_ACTIVE";
+    const has = window === "session" ? online : this.stored;
+    const reasonCode = has ? null : window === "session" ? "NO_SESSION" : "HISTORY_OFF";
+    const count = window === "session" ? 72 : window === "24h" ? 288 : 168;
+    const series = (direction: "rx" | "tx", size: number): MetricSummary["series"][number] => {
+      const points = Array.from({ length: count }, (_, i) => ({
+        at: at((i - count) * step),
+        // Holes, as they happen in life: a pause, and a counter that started again.
+        value: (i > 27 && i < 33) || i === 52 ? null : Math.round(size * step * (0.55 + 0.45 * Math.sin(i / 6 + size)) * (i % 17 > 12 ? 1.8 : 1)),
+      }));
+      return { name: "vpn_transfer_bytes_total", unit: "bytes", labels: { direction, leg: "exit" }, points: has ? points : [], sampleCount: has ? count - 6 : 0, available: has, reasonCode };
+    };
+    return {
+      window,
+      resolutionSeconds: step,
+      historyEnabled: this.preferences.historyEnabled,
+      sessionStartedAt: online ? at(-72 * 5) : null,
+      lastSampleAt: has ? at(-step) : null,
+      series: [series("rx", 820_000), series("tx", 120_000), { name: "vpn_dns_queries_total", unit: "count", labels: {}, points: [], sampleCount: 0, available: has, reasonCode }],
+      latency: has ? { p50Ms: 42, p95Ms: 71, sampleCount: 64, enough: true } : { p50Ms: null, p95Ms: null, sampleCount: 3, enough: false },
+      dns: has ? { queries: 1840, blocked: 212, blockedRatio: 212 / 1840, available: true } : { queries: null, blocked: null, blockedRatio: null, available: false },
+      events: online
+        ? [
+            { at: at(-360), code: "CONNECTED", params: { seconds: 2.4 } },
+            { at: at(-220), code: "PROTECTION_LIMITED", params: { reasonCode: "VERIFIER_UNREACHABLE" } },
+            { at: at(-195), code: "PROTECTION_RESTORED", params: {} },
+          ]
+        : [],
+    };
+  }
+
+  private readonly handlers: Handlers = {
+    "core.snapshot": () => {
+      queueMicrotask(() => {
+        for (const listener of this.links) listener(this.link);
+      });
+      if (this.options.scene === "last-known") return this.snapshot;
+      if (this.link !== "ready") throw new AgentError(apiError(this.link === "incompatible" ? "SCHEMA_UNSUPPORTED" : "AGENT_UNREACHABLE"));
+      return this.snapshot;
+    },
+    "capabilities.get": demoCapabilities,
+    "profiles.list": () => ({ items: this.profiles, nextCursor: null }),
+    "exits.list": ({ cursor }) => {
+      // Pages, as the agent sends them, so that paging is always exercised.
+      const from = cursor ? Number(cursor) : 0;
+      const next = from + 200;
+      return { items: this.exits.slice(from, next), nextCursor: next < this.exits.length ? String(next) : null };
+    },
+    "favorites.set": ({ exitId, favorite }) => {
+      this.exits = this.exits.map((e) => (e.exitId === exitId ? { ...e, favorite } : e));
+      return { revision: 20 };
+    },
+    "preferences.patch": (patch) => (this.preferences = { ...this.preferences, ...patch }),
+    "networks.list": () => ({ items: [{ networkId: "net-1", label: "Γραφείο", kind: "wifi", current: false }, { networkId: "net-2", label: null, kind: "wifi", current: true }] }),
+    "profiles.save": ({ profile }) => {
+      const saved = { ...profile, revision: profile.revision + 1 };
+      this.profiles = this.profiles.map((p) => (p.profileId === saved.profileId ? saved : p));
+      return saved;
+    },
+    "profiles.clone": ({ profileId, displayName }) => {
+      const copy = { ...this.profiles.find((p) => p.profileId === profileId)!, profileId: `prof-${++this.count}`, displayName, revision: 1 };
+      this.profiles = [...this.profiles, copy];
+      return copy;
+    },
+    "profiles.remove": ({ profileId }) => {
+      this.profiles = this.profiles.filter((p) => p.profileId !== profileId);
+      return { revision: 20 };
+    },
+    "filters.list": () => this.filters,
+    "filters.setCategory": ({ category, enabled }) => {
+      this.filters = { ...this.filters, categories: this.filters.categories.map((c) => (c.category === category ? { ...c, enabled } : c)) };
+      return this.filters.categories.find((c) => c.category === category)!;
+    },
+    "filters.update": ({ category }) => {
+      this.filters = { ...this.filters, categories: this.filters.categories.map((c) => (c.category === category ? { ...c, listState: "downloaded", version: "2026.12.29", ruleCount: 130_412, lastGoodFetch: at(0), source: "StevenBlack hosts", license: "MIT", reasonCode: null } : c)) };
+      return this.done("filter-update");
+    },
+    "exceptions.list": () => ({ items: this.exceptions }),
+    "exceptions.add": ({ domain, includeSubdomains, categories, minutes }) => {
+      const now = this.clock.now();
+      const item = { id: `ex-${++this.count}`, domain, includeSubdomains, categories, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + minutes * 60_000).toISOString() };
+      this.exceptions = [...this.exceptions, item];
+      return item;
+    },
+    "exceptions.remove": ({ id }) => {
+      this.exceptions = this.exceptions.filter((e) => e.id !== id);
+      return { revision: 20 };
+    },
+    "personalRules.list": () => ({ items: this.personal }),
+    "personalRules.add": ({ domain, includeSubdomains }) => {
+      const item = { id: `pr-${++this.count}`, domain, includeSubdomains, createdAt: new Date(this.clock.now()).toISOString() };
+      this.personal = [...this.personal, item];
+      return item;
+    },
+    "personalRules.remove": ({ id }) => {
+      this.personal = this.personal.filter((e) => e.id !== id);
+      return { revision: 20 };
+    },
+    "dns.explain": ({ name }) => {
+      const exception = this.exceptions.find((e) => name === e.domain || (e.includeSubdomains && name.endsWith(`.${e.domain}`)));
+      const blocked = !exception && /^(ads?|track)/.test(name);
+      return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? "ads" : null, matchedRule: blocked ? name : null, listSource: blocked ? "Cave VPN baseline" : null, listVersion: blocked ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
+    },
+    "gateway.inspect": ({ invite }) => ({ binding: this.binding, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
+    "gateway.enroll": ({ label }) => (this.binding = { gatewayId: "gw-1", label: "Σπίτι", status: "pending", gatewayFingerprint: PRINT, devicePublicKey: "demo", deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(30 * 86_400), group: label ? "family" : null }),
+    "gateway.confirm": () => (this.binding = { ...this.binding!, status: "active" }),
+    "gateway.leave": () => {
+      this.binding = null;
+      return { revision: 20 };
+    },
+    "gatewayAdmin.open": () => ({ sessionId: "adm-1", expiresAt: at(1800) }),
+    "gatewayAdmin.close": () => ({}),
+    "gatewayAdmin.request": ({ method, path, body }) => {
+      // The only password that the demo accepts is the word "demo".
+      if (path === "/v1/session" && method === "POST") return { status: body?.["password"] === "demo" ? 200 : 401, body: {} };
+      if (path === "/v1/devices")
+        return {
+          status: 200,
+          body: {
+            devices: [
+              { deviceId: "d1", name: "Φορητός", group: "family", fingerprint: PRINT_DEVICE, status: "active", createdAt: at(-9e5), expiresAt: at(26e5) },
+              { deviceId: "d2", name: "Κινητό", group: "family", fingerprint: "11C0-90AA-5B1E-7F02-88D3-C4A9", status: "pending", createdAt: at(-300), expiresAt: null },
+              { deviceId: "d3", name: "Παλιό tablet", group: "guests", fingerprint: "77E1-02CD-93BA-41F0-6D5E-8B27", status: "revoked", createdAt: at(-9e6), expiresAt: null },
+            ],
+          },
+        };
+      if (path === "/v1/groups") return { status: 200, body: { groups: [{ id: "family", name: "Οικογένεια", policyMode: "HOME_GATEWAY" }, { id: "guests", name: "Επισκέπτες", policyMode: "DNS" }] } };
+      if (path === "/v1/audit") return { status: 200, body: { events: [{ at: at(-120), kind: "session.login", role: "admin", result: "ok" }] } };
+      if (path === "/v1/status") return { status: 200, body: { revision: 7 } };
+      return { status: 200, body: {} };
+    },
+    "updates.check": ({ channel }) => {
+      const next = { ...this.updates.find((u) => u.channel === channel)!, state: "available", availableVersion: "0.2.0", lastCheckedAt: at(0), sourceUrl: "https://github.com/train-cell/cave-vpn/releases" } as const;
+      this.updates = this.updates.map((u) => (u.channel === channel ? next : u));
+      return next;
+    },
+    "updates.verify": ({ channel }) => ({ ...this.updates.find((u) => u.channel === channel)!, state: "ready", availableVersion: "0.2.0", signatureOk: true }),
+    "updates.install": () => this.done("update-install"),
+    "exits.deviceKey": () => ({ handle: "key-demo", publicKey: "DEMO0000000000000000000000000000000000000000=", fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
+    "exits.save": ({ label, locationId, locationKind, costNote, replaceExitId }) => {
+      const old = this.exits.find((e) => e.exitId === replaceExitId);
+      const saved = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, rank: null, rankReason: null, rttMs: null, lastCheckedAt: null, health: "unknown" as const, exitIpStatus: "not-configured" as const, usedByProfileIds: [], families: ["ipv4" as const] }), label, locationId, locationKind, costNote: costNote ?? null };
+      this.exits = [...this.exits.filter((e) => e.exitId !== saved.exitId), saved];
+      return saved;
+    },
+    "exits.confirmIp": ({ exitId }) => {
+      this.exits = this.exits.map((e) => (e.exitId === exitId ? { ...e, exitIpStatus: "verified" } : e));
+      this.push({ exitIp: { status: "verified", checkedAt: at(0) } });
+      return this.exits.find((e) => e.exitId === exitId)!;
+    },
+    "exits.measure": () => {
+      this.exits = this.exits.map((e, i) => (e.enabled ? { ...e, rttMs: 20 + ((i * 37) % 180), health: "up", lastCheckedAt: at(0) } : e));
+      this.emit("exits.changed", {});
+      return this.done("exit-measure");
+    },
+    "exits.remove": ({ exitId, dryRun }) => {
+      const affectedProfileIds = this.profiles.filter((p) => p.preferredExitId === exitId || p.allowedExitIds.includes(exitId)).map((p) => p.profileId);
+      if (!dryRun) {
+        this.exits = this.exits.filter((e) => e.exitId !== exitId);
+        this.profiles = this.profiles.map((p) => (p.preferredExitId === exitId ? { ...p, preferredExitId: null } : p));
+      }
+      return { removed: !dryRun, affectedProfileIds };
+    },
+    "connection.connect": ({ profileId, exitId }) => this.connect(profileId, exitId ?? null, "connect"),
+    "connection.switch": ({ exitId, profileId }) => this.connect(profileId ?? this.snapshot.activeProfileId ?? "prof-exit", exitId, "switch"),
+    "connection.cancel": () => this.rest(this.operation("cancel")),
+    "connection.disconnect": () => this.rest(this.operation("disconnect", "DISCONNECTING")),
+    "connection.pause": ({ minutes }) => {
+      this.stop();
+      this.push({ state: "PAUSED", operation: null, pausedUntil: new Date(this.clock.now() + minutes * 60_000).toISOString() });
+      return this.done("pause");
+    },
+    "connection.resume": () => this.connect(this.snapshot.activeProfileId ?? "prof-exit", this.snapshot.activeExitId, "connect"),
+    "policy.preview": ({ kind, profile, rule, removeRuleId, resolverId }) => {
+      const changeId = `chg-${++this.count}`;
+      const lines: ResponseOf<"policy.preview">["lines"] = [];
+      if (profile) {
+        const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
+        for (const key of ["displayName", "routingMode", "dnsPolicy", "failureMode", "preferredExitId", "lanAccess", "preset", "blockWithoutExitIp"] as const) {
+          if (old[key] !== profile[key]) lines.push({ path: key, before: String(old[key] ?? ""), after: String(profile[key] ?? ""), risk: (key === "lanAccess" && profile[key]) || (key === "failureMode" && profile[key] === "manual") ? "reduces-protection" : "none" });
+        }
+        this.changes.set(changeId, () => (this.profiles = this.profiles.map((p) => (p.profileId === profile.profileId ? { ...profile, revision: profile.revision + 1 } : p))));
+      } else if (rule) {
+        lines.push({ path: "rule", before: null, after: `${rule.action}, ${rule.destination}`, risk: rule.action === "allow" ? "reduces-protection" : "none" });
+        this.changes.set(changeId, () => (this.rules = [...this.rules, { ruleId: changeId, source: rule.source, destination: rule.destination, service: rule.service, action: rule.action, expiresAt: rule.minutes ? new Date(this.clock.now() + rule.minutes * 60_000).toISOString() : null, reason: rule.reason, builtin: false }]));
+      } else if (removeRuleId) {
+        lines.push({ path: "rule", before: this.rules.find((r) => r.ruleId === removeRuleId)?.destination ?? "", after: null, risk: "none" });
+        this.changes.set(changeId, () => (this.rules = this.rules.filter((r) => r.ruleId !== removeRuleId)));
+      } else if (resolverId) {
+        lines.push({ path: "resolverId", before: this.filters.resolverId, after: resolverId, risk: "none" });
+        this.changes.set(changeId, () => (this.filters = { ...this.filters, resolverId }));
+      }
+      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings: rule?.action === "allow" ? ["LAN_ACCESS_OPENED"] : [], affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
+    },
+    "policy.apply": ({ changeId }) => {
+      this.changes.get(changeId)?.();
+      this.emit("policy.pending", { changeId, expiresAt: new Date(this.clock.now() + 60_000).toISOString(), remainingSeconds: 60 });
+      this.emit("profiles.changed", {});
+      this.emit("filters.changed", {});
+      return this.done("policy-apply");
+    },
+    "policy.confirm": ({ changeId }) => {
+      this.emit("policy.settled", { changeId, outcome: "confirmed" });
+      return { revision: 20 };
+    },
+    "policy.rollback": ({ changeId }) => {
+      this.emit("policy.settled", { changeId, outcome: "rolled-back" });
+      return this.done("policy-rollback");
+    },
+    "health.run": ({ revealExitIp }) => ({ snapshot: this.snapshot, exitIpV4: revealExitIp ? "203.0.113.24" : null, exitIpV6: revealExitIp ? "2001:db8::24" : null }),
+    "metrics.summary": ({ window }) => this.summary(window),
+    // Deleting and storing are two separate things, as in the product.
+    "history.clear": ({ scope }) => {
+      if (scope !== "audit") this.stored = false;
+      return { cleared: scope === "all" ? ["metrics", "audit"] : [scope] };
+    },
+    "diagnostics.preview": () => ({ previewId: "diag-1", expiresAt: at(900), fields: [{ name: "system", value: "lab" }, { name: "state", value: this.snapshot.state }], excluded: ["ip-addresses", "domains", "keys", "network-names", "file-paths", "server-names", "locations"], byteSize: 412 }),
+    "recovery.inspect": () =>
+      this.options.recovery
+        ? {
+            needed: true,
+            pendingOperations: [{ ...this.operation("connect", "TUNNELING"), startedAt: at(-900) }],
+            ownedResources: [
+              { id: "nft-table-inet-cavevpn", kind: "firewall", state: "owned", recommendedAction: "restore" },
+              { id: "resolver-link-wlan0", kind: "dns", state: "changed-by-other", recommendedAction: "ask" },
+            ],
+            conflicts: ["RESTORE_CONFLICT"],
+            guardActive: true,
+          }
+        : { needed: false, pendingOperations: [], ownedResources: [], conflicts: [], guardActive: this.snapshot.checks.block === "pass" },
+    "recovery.restore": () => {
+      this.options.recovery = false;
+      return this.done("recovery-restore");
+    },
+    "service.status": () => ({ service: demoService(), preferences: this.preferences, updates: this.updates, rules: this.rules }),
+  };
+}
