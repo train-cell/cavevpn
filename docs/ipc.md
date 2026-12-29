@@ -142,6 +142,18 @@ With `autoConnect` nobody may be there who sees that it did not work. A strict p
 - When a person asks for the connection and nothing was changed yet, a failure still ends with `OFF` and the reason. The same goes for a profile that is not strict.
 - `connection.disconnect` always opens the network again, and the profile stays off until the computer changes network. `cavevpn recover` does the same without the agent. If the profile also protects on unknown Wi-Fi, a new start of the service on such a network is a new reason to connect.
 
+### A connection that nobody ended
+
+Whoever connects with a profile that is not strict decides alone when the connection ends. As long as nobody disconnects, traffic does not go out without the tunnel, also when the agent cannot go on by itself:
+
+| What happened | State |
+|---|---|
+| The home gateway sends the computer another way, or does not take it any more | `BLOCKED` with the reason of the gateway |
+| The service started again and cannot read its settings, or the profile or its exit is gone | `BLOCKED` with `DATABASE_DAMAGED` or `EXIT_REMOVED` |
+| The service started again and the administrator asks for more protection now | `BLOCKED` with `POLICY_MANAGED` |
+
+`connection.disconnect`, `cavevpn recover` and a restart of the computer open the network.
+
 ### When the disk is full
 
 A guard that is on record already can be closed without another line in the journal. Disconnecting and recovery work, and that nothing is wanted any more is recorded by making the journal shorter, which needs no room. If not even that works, the network is open, but the operation ends with `error` and `STORAGE_FULL`: the next start would connect again.
@@ -163,7 +175,7 @@ Everything is closed before the connection is tried, in every profile, and stays
 
 - **A sign-in page.** In a hotel the page cannot open while everything is closed. The state is `BLOCKED` with `CAPTIVE_PORTAL`, and the person disconnects, signs in and connects again.
 - **An exit with a name.** Nobody can look up a name while everything is closed, so the last known address is used. If the exit has moved during the pause, it stays closed until the person disconnects and connects again.
-- **An administrator who asks for strict protection during the pause.** If the service starts again before the pause is over, a profile that is not strict is not allowed any more. It is taken away and not closed: `OFF` with `POLICY_MANAGED`.
+- **An administrator who asks for strict protection during the pause.** If the service starts again before the pause is over, a profile that is not strict is not allowed any more. It is not connected again, and everything stays closed: `BLOCKED` with `POLICY_MANAGED`. The person connects with the profile of the administrator, or disconnects.
 
 ## A profile of the administrator
 
@@ -179,7 +191,7 @@ It is also a lower limit. No profile with less protection can be saved, previewe
 | `lanAccess` | On, when it is off in the limit. New rules for the local network are refused too, and older ones open nothing (`inactiveReason` is `POLICY_MANAGED`). |
 | `blockWithoutExitIp` | Off, when it is on in the limit or the limit is `combined`. `allowUnverifiedExitIp` is refused too. |
 
-What was stored before the limit came stays stored and cannot be used. If such a profile was connected, the agent does not connect it again after a restart. A strict guard stays in place then.
+What was stored before the limit came stays stored and cannot be used. If such a profile was connected, the agent does not connect it again when the service starts. Everything stays closed then, with `BLOCKED` and `POLICY_MANAGED`, until the person connects with a profile that is allowed, or disconnects. After a restart of the computer a manual profile is off, as always.
 
 A change that made a profile stronger cannot be taken back when the old profile is below the limit. `policy.rollback` answers `POLICY_MANAGED`. If such a change still waits for its confirmation when the minute ends or the service starts, it stays: the connection goes on with the stronger profile, `policy.settled` says `confirmed`, and an operation that wanted to go back ends with `POLICY_MANAGED`. The agent then forgets the old profile. After another restart `policy.rollback` answers `NOT_FOUND`, also when the limit is gone.
 

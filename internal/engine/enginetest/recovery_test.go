@@ -230,6 +230,74 @@ func TestDamagedDatabase(t *testing.T) {
 	})
 }
 
+// A person had a connection and did not end it. That its settings cannot be read
+// when the service starts again is no reason to open everything, in no profile.
+func TestSettingsThatCannotBeRead(t *testing.T) {
+	junk := func(w *world) error {
+		_ = os.Remove(w.file(engine.DatabaseFile + "-wal"))
+		return os.WriteFile(w.file(engine.DatabaseFile), bytes.Repeat([]byte("damaged "), 4096), 0o600)
+	}
+	away := func(w *world) error {
+		_ = os.Remove(w.file(engine.DatabaseFile + "-wal"))
+		return os.Remove(w.file(engine.DatabaseFile))
+	}
+	for name, c := range map[string]struct {
+		spoil  func(w *world) error
+		reason string
+	}{"damaged": {junk, "DATABASE_DAMAGED"}, "not there": {away, "EXIT_REMOVED"}} {
+		for _, mode := range []string{"manual", "strict"} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in(t, func(w *world) {
+					a, _ := w.ready(set{"failureMode": mode})
+					a.connect("p1")
+					w.stop()
+					if err := c.spoil(w); err != nil {
+						t.Fatal(err)
+					}
+					w.start()
+					a = w.app(ann)
+					for range 2 {
+						time.Sleep(10 * time.Minute)
+						if s := say(a.snap()); s != "BLOCKED "+c.reason || w.os.now() != "closed" {
+							t.Errorf("it says %s, and applications reach %q", s, w.os.now())
+						}
+					}
+					if f := w.os.flows(); slices.Contains(f[1:], "open") {
+						t.Errorf("applications reached %q", f)
+					}
+					w.reboot()
+					a = w.app(ann)
+					state, reach := "OFF ", "open" // a manual connection ends with the computer
+					if mode == "strict" {
+						state, reach = "BLOCKED ", "closed"
+					}
+					if a.until(state + c.reason); w.os.now() != reach {
+						t.Errorf("after a restart of the computer applications reach %q", w.os.now())
+					}
+					a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+					if a.until("OFF"); w.os.now() != "open" {
+						t.Errorf("after disconnecting applications reach %q", w.os.now())
+					}
+				})
+			})
+		}
+	}
+	// Filters without a VPN never closed anything.
+	t.Run("filters only", func(t *testing.T) {
+		in(t, func(w *world) {
+			w.filtering()
+			w.stop()
+			if err := junk(w); err != nil {
+				t.Fatal(err)
+			}
+			w.start()
+			if w.app(ann).until("OFF DATABASE_DAMAGED"); w.os.now() != "open" || len(w.os.c.DNS) > 0 {
+				t.Errorf("applications reach %q, names go to %v", w.os.now(), w.os.c.DNS)
+			}
+		})
+	})
+}
+
 // A fault that ends the agent in every attempt does not repeat for ever.
 func TestAgentDiesInEveryAttempt(t *testing.T) {
 	for mode, want := range map[string]string{"strict": "BLOCKED INTERRUPTED", "manual": "OFF INTERRUPTED"} {

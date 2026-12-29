@@ -64,12 +64,22 @@ func (e *Engine) recover() {
 		gone = err == nil && (gone || !tunnel)
 	}
 	t, lost := e.targetOf(want)
+	if lost != "" && e.db == nil {
+		lost = ReasonDatabase
+	}
 	known := lost == ""
-	if !known && want.Strict {
+	// Somebody wanted it, and nobody ended it since. A manual connection ends when
+	// the computer starts again, and filters without a VPN never closed anything.
+	kept := want.Strict || want.Boot == e.o.Boot && want.Mode != ModeFilters
+	secure := func() { e.secure(t, gone) }
+	if !known && kept {
 		// The guard needs no profile and no exit.
 		t.profile.RoutingMode, t.profile.FailureMode = ModeDirect, "strict"
+		if !want.Strict {
+			t.profile.FailureMode = "manual"
+			secure = func() { e.close(t, nil) }
+		}
 	}
-	secure := func() { e.secure(t, gone) }
 	switch {
 	case !on && !foreign:
 		e.release(nil)
@@ -84,12 +94,9 @@ func (e *Engine) recover() {
 		}
 		e.stay(t, known && want.Strict, ReasonConflict, look)
 		e.announceRecovery()
-	case !known && want.Strict:
-		if e.db == nil {
-			lost = ReasonDatabase
-		}
+	case !known && kept:
 		e.stay(t, false, lost, secure)
-		if want.ExitID == "" {
+		if want.Strict && want.ExitID == "" {
 			// It was to connect by itself and something was missing. Say what.
 			c.rule = want.ProfileID
 			e.retryRule()
