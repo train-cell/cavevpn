@@ -83,6 +83,7 @@ func TestThePreviewAndTheRuleAgree(t *testing.T) {
 func TestThePreviewNamesWhatIsMissing(t *testing.T) {
 	in(t, func(w *world) {
 		w.start()
+		time.Sleep(time.Second) // until then it can be busy with its own start
 		a := w.app(ann)
 		if _, missing := a.here(set{"blockWithoutExitIp": true}); !slices.Equal(missing, []string{"exit-ip-verifier"}) {
 			t.Errorf("without an address service it misses %q", missing)
