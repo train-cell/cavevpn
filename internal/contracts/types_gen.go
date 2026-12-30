@@ -948,6 +948,7 @@ type Snapshot struct {
 	Evidence            []SnapshotEvidenceItem       `json:"evidence"`
 	ExitIP              SnapshotExitIP               `json:"exitIp"`
 	FiltersActive       []string                     `json:"filtersActive"`
+	Missing             []string                     `json:"missing,omitempty"`
 	Operation           *Operation                   `json:"operation"`
 	ReasonCode          *string                      `json:"reasonCode"`
 	PausedUntil         *string                      `json:"pausedUntil"`

@@ -23,6 +23,9 @@ type home struct {
 	err    *agentapi.Error
 	at     string
 	asked  int
+	// What it says about the exit and the filters of this computer.
+	expect  netip.Addr
+	filters []string
 }
 
 func (g *home) Tunnel(_ context.Context, id, mode string) (agentapi.TunnelSpec, *agentapi.Error) {
@@ -34,7 +37,8 @@ func (g *home) Tunnel(_ context.Context, id, mode string) (agentapi.TunnelSpec, 
 		return agentapi.TunnelSpec{}, g.err
 	}
 	return agentapi.TunnelSpec{PrivateKeyRef: g.key, PublicKey: g.server, Endpoint: g.at, Addresses: []netip.Prefix{netip.MustParsePrefix("10.9.0.2/32")},
-		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, DNS: []netip.Addr{addr("10.9.0.1")}, MTU: 1420, Keepalive: 25 * time.Second}, nil
+		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, DNS: []netip.Addr{addr("10.9.0.1")}, MTU: 1420, Keepalive: 25 * time.Second,
+		ExpectedV4: g.expect, Filters: g.filters}, nil
 }
 
 func (g *home) says(at string, err *agentapi.Error) {

@@ -59,6 +59,7 @@ type link struct {
 	canHold  bool          // the system can let them wait and still answer us
 	provider resolver.Provider
 	families []string
+	filters  []string            // that the home gateway uses, nil when it did not say
 	expect   addresses           // what the public address should be, if somebody said so
 	byName   bool                // the exit is known by name, not by address
 	around   []platform.LANAllow // the exceptions that the routes know
@@ -223,7 +224,7 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 	if t.needsIP() && !l.hold {
 		return nil, broken("PROFILE_UNSUPPORTED", "HOLD_UNAVAILABLE")
 	}
-	spec, ref, f := e.route(ctx, t)
+	spec, ref, f := e.route(ctx, t, &l.filters)
 	if f != nil {
 		return nil, f
 	}
@@ -257,8 +258,9 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 	return out, nil
 }
 
-// route finds the tunnel of a target: a stored exit, or the home gateway.
-func (e *Engine) route(ctx context.Context, t target) (s exits.Spec, addressRef string, f *failure) {
+// route finds the tunnel of a target: a stored exit, or the home gateway. That one
+// also says which filters it uses.
+func (e *Engine) route(ctx context.Context, t target, used *[]string) (s exits.Spec, addressRef string, f *failure) {
 	if t.mode() != ModeDirect {
 		if e.o.Tunnels == nil || val(t.profile.GatewayID) == "" {
 			return s, "", broken("PROFILE_UNSUPPORTED", "NO_GATEWAY")
@@ -267,6 +269,7 @@ func (e *Engine) route(ctx context.Context, t target) (s exits.Spec, addressRef 
 		if aerr != nil {
 			return s, "", failedWith(ctx, aerr)
 		}
+		*used = g.Filters
 		private, f := e.key(ctx, g.PrivateKeyRef)
 		if f != nil {
 			return s, "", f

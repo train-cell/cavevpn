@@ -1381,6 +1381,8 @@ pub struct Snapshot {
     pub exit_ip: SnapshotExitIp,
     #[serde(rename = "filtersActive")]
     pub filters_active: Vec<SnapshotFiltersActiveItem>,
+    #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<String>>,
     #[serde(rename = "operation")]
     pub operation: Option<Operation>,
     #[serde(rename = "reasonCode")]

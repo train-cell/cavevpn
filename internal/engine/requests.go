@@ -152,6 +152,10 @@ func (e *Engine) aim(p *storage.Profile, asked string, skipIP bool) (target, *ag
 		return t, &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonJournal}, NextAction: "recovery.inspect"}
 	case low != "":
 		return t, tooLow(low)
+	case t.combined():
+		if missing, next := e.unready(t, url); len(missing) > 0 {
+			return t, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": missing}, NextAction: next}
+		}
 	case t.local() && t.resolver == "":
 		return t, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"dns-provider"}}, NextAction: "resolver.setUpstream"}
 	case t.needsIP() && url == "":

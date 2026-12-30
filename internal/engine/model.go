@@ -54,9 +54,10 @@ type model struct {
 	requestedExit    string
 	op               string // the operation the window shows
 	pausedUntil      time.Time
-	link             target // of the active connection
-	dnsTrouble       string // why the local resolver could not start
-	frozen           bool   // somebody else changed what we set; a person decides
+	link             target   // of the active connection
+	gatewayFilters   []string // that the home gateway uses for it, nil when it did not say
+	dnsTrouble       string   // why the local resolver could not start
+	frozen           bool     // somebody else changed what we set; a person decides
 	confirm          *confirmation
 	answeredBy       string    // system | local | gateway | tunnel
 	filtering        bool      // the lists of this computer decide
@@ -238,10 +239,13 @@ func (m *model) snapshot(now time.Time, mono time.Duration) (contracts.Snapshot,
 // can see is different. The caller holds mu.
 func (e *Engine) refresh() {
 	mono := e.mono()
+	missing, lacks := e.lacking()
+	e.m.f.lacks = lacks
 	s, until := e.m.snapshot(e.now(), mono)
+	s.Missing = missing
 	if e.m.filtering && slices.Contains([]string{StateLocalFilters, StateExit, StateHome, StateDegraded}, s.State) {
 		for _, c := range dns.Order {
-			if e.lib.Usable(c) && e.lib.Record(c).Enabled || c == dns.Personal && len(e.m.personal) > 0 && e.lib.Record(c).Enabled {
+			if e.filterOn(c) || c == dns.Personal && len(e.m.personal) > 0 && e.lib.Record(c).Enabled {
 				s.FiltersActive = append(s.FiltersActive, c)
 			}
 		}

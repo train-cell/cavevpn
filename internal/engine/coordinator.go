@@ -553,7 +553,7 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	// The gateway may have spoken up while this attempt ran. That question is
 	// answered after it, not by it.
 	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP, asking: m.f.asking}
-	m.desired, m.pausedUntil, m.link = l.mode(), time.Time{}, l.target
+	m.desired, m.pausedUntil, m.link, m.gatewayFilters = l.mode(), time.Time{}, l.target, l.filters
 	m.activeProfile, m.activeExit = l.profile.ProfileID, l.exit
 	m.requestedProfile, m.requestedExit = "", ""
 	m.answeredBy, m.filtering = answerer(l.target), l.local()

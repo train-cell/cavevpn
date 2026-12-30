@@ -47,6 +47,8 @@ var table = []Entry{
 	{"SECRET_DAMAGED", States, Text{"Το αποθηκευμένο κλειδί είναι κατεστραμμένο.", "Πρόσθεσε ξανά το αρχείο της εξόδου."}, Text{"The stored key is damaged.", "Add the file of the exit again."}},
 	{"CANCELLED", States, Text{"Ακυρώθηκε.", ""}, Text{"It was cancelled.", ""}},
 	{"STORAGE_READ_ONLY", States, Text{"Οι ρυθμίσεις δεν μπορούν να αποθηκευτούν.", "Έλεγξε τον δίσκο."}, Text{"Settings cannot be saved.", "Check the disk."}},
+	{"FILTERS_INCOMPLETE", States, Text{"Η Συνδυασμένη προστασία δεν έχει όλα τα φίλτρα της. Τα υπόλοιπα ισχύουν.", "Δες στα φίλτρα ποια είναι κλειστά ή χρειάζονται λίστα."}, Text{"Combined protection does not have all of its filters. The rest of it holds.", "See under filters which ones are off or need a list."}},
+	{"FILTERS_NOT_KNOWN", States, Text{"Η οικιακή πύλη δεν λέει ποια φίλτρα εφαρμόζει, οπότε η Συνδυασμένη προστασία δεν επιβεβαιώνεται ολόκληρη.", "Ενημέρωσε την πύλη ή έλεγξε εκεί τα φίλτρα αυτού του υπολογιστή."}, Text{"The home gateway does not say which filters it uses, so not all of combined protection is confirmed.", "Update the gateway, or check the filters of this computer there."}},
 
 	{"DNS_PORT_IN_USE", Checks, Text{"Άλλο πρόγραμμα χρησιμοποιεί τη θύρα του DNS.", "Κλείσε το άλλο πρόγραμμα DNS ή διάλεξε προφίλ χωρίς τοπικά φίλτρα."}, Text{"Another program uses the DNS port.", "Close the other DNS program, or choose a profile without local filters."}},
 	{"DNS_PROGRAM_MISSING", Checks, Text{"Λείπει το πρόγραμμα Unbound.", "Εγκατάστησέ το και δοκίμασε ξανά."}, Text{"The program Unbound is missing.", "Install it and try again."}},

@@ -368,6 +368,7 @@ export interface Snapshot {
     checkedAt: string | null;
   };
   filtersActive: Array<"ads" | "trackers" | "phishing" | "malware" | "personal">;
+  missing?: Array<string>;
   operation: Operation | null;
   reasonCode: string | null;
   pausedUntil: string | null;

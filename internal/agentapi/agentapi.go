@@ -165,4 +165,8 @@ type TunnelSpec struct {
 	MTU                            int
 	Keepalive                      time.Duration
 	ExpectedV4, ExpectedV6         netip.Addr // zero when not declared
+	// Filters are the categories the gateway blocks for this computer. Nil means
+	// that it did not say, which is not the same as none. When they change, the
+	// module calls Rechecker.
+	Filters []string
 }

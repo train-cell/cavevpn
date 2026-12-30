@@ -91,6 +91,7 @@ impl LastState {
             reason_code: None,
             paused_until: None,
             pending_confirmation: None,
+            missing: None,
         }
     }
 }

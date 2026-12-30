@@ -247,6 +247,13 @@
         ]
       }
     },
+    "missing": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What combined protection does not have at this moment, by the same names as in the list missing of a refusal. Left out when it has everything, and for every other profile."
+    },
     "operation": {
       "anyOf": [
         {
