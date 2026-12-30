@@ -102,8 +102,8 @@ function GroupLine({ group, status }: { group: Group; status: Status }): ReactEl
   const [profileId, setProfile] = useState(group.profileId);
   const name = names.group(group.id);
   return (
-    <li className="group-line">
-      <div className="line__text">
+    <li className="gw-group-line">
+      <div className="gw-line__text">
         <strong>{name}</strong>
         <span>{say("devices", { n: group.devices })}</span>
       </div>
@@ -135,8 +135,8 @@ function PathCard({ profile, onEdit }: { profile: Profile; onEdit: () => void })
   const name = names.profile(profile.id);
   const gate = profile.gate;
   return (
-    <li className="card">
-      <div className="row row--between">
+    <li className="gw-card">
+      <div className="gw-row gw-row--between">
         <h3>{name}</h3>
         <More
           name={name}
@@ -151,7 +151,7 @@ function PathCard({ profile, onEdit }: { profile: Profile; onEdit: () => void })
         {profile.exitId ? `: ${names.exit(profile.exitId)}` : ""}
       </p>
       <p className="cv-muted">{profile.combined ? say("combined") : names.filters(profile.filters)}</p>
-      <div className="row row--between">
+      <div className="gw-row gw-row--between">
         <Badge tone={gate === "open" ? "ok" : gate === "closed" ? "bad" : "neutral"}>{say(gate)}</Badge>
         {profile.queries !== null && profile.inUse ? <span className="cv-muted cv-num">{say("names", { n: profile.queries, b: profile.blocked ?? 0 })}</span> : null}
       </div>
@@ -211,7 +211,7 @@ function PathForm({ profile, exits, filters, onClose }: { profile: Profile | nul
       title={profile ? names.profile(profile.id) : say("newPath")}
       closeLabel={say("close")}
       onClose={onClose}
-      className="modal--wide"
+      className="gw-modal--wide"
       footer={
         <>
           <Button onClick={onClose}>{say("cancel")}</Button>
@@ -221,8 +221,8 @@ function PathForm({ profile, exits, filters, onClose }: { profile: Profile | nul
         </>
       }
     >
-      <form id="path" className="stack" onSubmit={submit}>
-        <div className="stack stack--tight">
+      <form id="path" className="gw-stack" onSubmit={submit}>
+        <div className="gw-stack gw-stack--tight">
           <h3>{say("kind")}</h3>
           <ChoiceCards<Kind>
             label={say("kind")}
@@ -250,8 +250,8 @@ function PathForm({ profile, exits, filters, onClose }: { profile: Profile | nul
           </>
         ) : null}
         {full ? null : (
-          <fieldset className="stack stack--tight">
-            <legend className="legend">{say("filters")}</legend>
+          <fieldset className="gw-stack gw-stack--tight">
+            <legend className="gw-legend">{say("filters")}</legend>
             {FILTERS.map((f) => (
               <Checkbox key={f} label={names.filter(f)} hint={ready(f) ? undefined : say("noList")} disabled={!ready(f)} checked={ready(f) && chosen.includes(f)} onChange={(on) => setChosen(on ? [...chosen, f] : chosen.filter((x) => x !== f))} />
             ))}
@@ -286,7 +286,7 @@ function GroupForm({ status, onClose }: { status: Status; onClose: () => void })
     >
       <form
         id="group"
-        className="stack"
+        className="gw-stack"
         onSubmit={(event) => {
           event.preventDefault();
           onClose();
@@ -314,12 +314,12 @@ function ExitCards({ exits }: { exits: Exits }): ReactElement {
   return (
     <>
       {exits.exits.length > 0 ? (
-        <ul className="lines">
+        <ul className="gw-lines">
           {exits.exits.map((e) => {
             const ips = [e.seen?.v4, e.seen?.v6].filter(Boolean).join(", ");
             return (
-              <li key={e.id} className="stack stack--tight">
-                <div className="row row--between">
+              <li key={e.id} className="gw-stack gw-stack--tight">
+                <div className="gw-row gw-row--between">
                   <h3>{e.label}</h3>
                   <Badge>{say(e.ownServer ? "own" : "other")}</Badge>
                 </div>
@@ -341,7 +341,7 @@ function ExitCards({ exits }: { exits: Exits }): ReactElement {
       ) : (
         <p>{say("noExits")}</p>
       )}
-      <div className="stack stack--tight">
+      <div className="gw-stack gw-stack--tight">
         <p>{say("addOwn")}</p>
         <CopyText value="sudo cavectl exits prepare" label="cavectl exits prepare" />
         <p>{say("addFile")}</p>
@@ -359,8 +359,8 @@ export default function Paths(): ReactElement {
   const [grouping, setGrouping] = useState(false);
   const plus = <Plus size={18} aria-hidden="true" />;
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
       </header>
@@ -368,14 +368,14 @@ export default function Paths(): ReactElement {
         {(status) => (
           <>
             <Section title={say("groups")} about={say("groupsAbout")} actions={<Button icon={plus} onClick={() => setGrouping(true)}>{say("newGroup")}</Button>}>
-              <ul className="lines">
+              <ul className="gw-lines">
                 {status.groups.map((g) => (
                   <GroupLine key={`${g.id} ${g.profileId}`} group={g} status={status} />
                 ))}
               </ul>
             </Section>
             <Section title={say("paths")} about={say("pathsAbout")} actions={<Button icon={plus} onClick={() => setForm({ profile: null })}>{say("newPath")}</Button>}>
-              <ul className="cards">
+              <ul className="gw-cards">
                 {status.profiles.map((p) => (
                   <PathCard key={p.id} profile={p} onEdit={() => setForm({ profile: p })} />
                 ))}

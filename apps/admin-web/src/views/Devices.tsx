@@ -127,13 +127,13 @@ function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: st
   const f = useFormat();
   const now = useNow();
   return (
-    <ul className="lines">
+    <ul className="gw-lines">
       {devices.map((d) => {
         const { tone, words } = describe(d, say, f, now);
         return (
           <li key={d.id}>
-            <button type="button" className="line" onClick={() => onOpen(d.id)}>
-              <span className="line__text">
+            <button type="button" className="gw-line" onClick={() => onOpen(d.id)}>
+              <span className="gw-line__text">
                 <strong>{d.name}</strong>
                 <span>{names.group(d.groupId)}</span>
               </span>
@@ -185,13 +185,13 @@ function KeyAndCode({ action, plain, busy, onAccept }: { action?: string; plain?
     return () => void (current = false);
   }, [trimmed, good]);
   return (
-    <div className="stack stack--tight">
-      <TextField label={say("key")} hint={say("keyHint")} name="public-key" className="mono" value={key} error={trimmed.length >= 44 && !good ? say("notKey") : null} onChange={(event) => setKey(event.target.value)} />
-      <div className="stack stack--tight" role="status">
+    <div className="gw-stack gw-stack--tight">
+      <TextField label={say("key")} hint={say("keyHint")} name="public-key" className="gw-mono" value={key} error={trimmed.length >= 44 && !good ? say("notKey") : null} onChange={(event) => setKey(event.target.value)} />
+      <div className="gw-stack gw-stack--tight" role="status">
         {code ? (
-          <div className="compare">
+          <div className="gw-compare">
             <p>{say(plain ? "sameKey" : "sameCode")}</p>
-            {plain ? <code className="compare__key">{trimmed}</code> : <Fingerprint value={code} label={say("code")} />}
+            {plain ? <code className="gw-compare__key">{trimmed}</code> : <Fingerprint value={code} label={say("code")} />}
           </div>
         ) : null}
       </div>
@@ -265,11 +265,11 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   );
 
   return (
-    <Modal open title={device ? device.name : say("invite")} closeLabel={say("close")} onClose={onClose} footer={footer} className="modal--wide">
-      <div className="stack">
+    <Modal open title={device ? device.name : say("invite")} closeLabel={say("close")} onClose={onClose} footer={footer} className="gw-modal--wide">
+      <div className="gw-stack">
         <Problem error={error} />
         {!made ? (
-          <form id="invite" className="stack" onSubmit={make}>
+          <form id="invite" className="gw-stack" onSubmit={make}>
             <TextField label={say("name")} hint={say("nameHint")} name="device-name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
             <SelectField label={say("group")} hint={say("groupHint")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
               {groups.map((g) => (
@@ -289,7 +289,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
           </Alert>
         ) : (
           <>
-            <div className="row row--between">
+            <div className="gw-row gw-row--between">
               <Segmented<Kind>
                 label={say("how")}
                 name="kind"
@@ -304,7 +304,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
             </div>
             {status === "invited" ? (
               <>
-                <section className="stack stack--tight">
+                <section className="gw-stack gw-stack--tight">
                   <h3>{say("step1")}</h3>
                   <p>{say(kind === "cave" ? "step1Cave" : "step1Other")}</p>
                   {kind === "cave" || !invite ? (
@@ -321,13 +321,13 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
                     />
                   )}
                 </section>
-                <section className="stack stack--tight">
+                <section className="gw-stack gw-stack--tight">
                   <h3>{say("step2")}</h3>
                   <KeyAndCode plain={kind === "other"} busy={busy === "accept"} onAccept={accept} />
                 </section>
               </>
             ) : (
-              <section className="stack stack--tight">
+              <section className="gw-stack gw-stack--tight">
                 <h3>{say("step3")}</h3>
                 <p>{say(kind === "cave" ? "step3Cave" : "step3Other")}</p>
                 {kind === "other" && invite ? <CopyText value={`http://${invite.confirm}`} label={say("endpoint")} /> : null}
@@ -370,8 +370,8 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
   };
 
   return (
-    <Drawer open title={device.name} closeLabel={say("close")} onClose={onClose} className="side">
-      <div className="stack">
+    <Drawer open title={device.name} closeLabel={say("close")} onClose={onClose} className="gw-side">
+      <div className="gw-stack">
         {asking ? null : <Problem error={error} />}
         <Pairs
           items={[
@@ -401,7 +401,7 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
         ) : (
           <>
             <form
-              className="stack stack--tight"
+              className="gw-stack gw-stack--tight"
               onSubmit={(event) => {
                 event.preventDefault();
                 void run("name", async () => {
@@ -419,7 +419,7 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
               ) : null}
             </form>
             {groups.length > 1 ? (
-              <div className="stack stack--tight">
+              <div className="gw-stack gw-stack--tight">
                 <SelectField label={say("group")} hint={say("groupHint")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -432,7 +432,7 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
             ) : null}
             {device.status === "active" ? (
               rotating ? (
-                <section className="stack stack--tight">
+                <section className="gw-stack gw-stack--tight">
                   <h3>{say("newKey")}</h3>
                   <p>{say("newKeyWhy")}</p>
                   <KeyAndCode
@@ -472,7 +472,7 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
           </>
         }
       >
-        <div className="stack">
+        <div className="gw-stack">
           <Problem error={error} />
           <p>{say("revokeWhat")}</p>
           <p className="cv-muted">{say("revokeSelf")}</p>
@@ -493,8 +493,8 @@ export default function Devices(): ReactElement {
   const goOn = (id: string): void => void run("open", async () => setInviting({ started: await live.client.read<Enrollment>(`/v1/enrollments/${id}`) }));
   const groups = status?.groups ?? [];
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
         <Button variant="primary" icon={<Plus size={18} aria-hidden="true" />} disabled={groups.length === 0} onClick={() => setInviting({ started: null })}>

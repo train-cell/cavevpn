@@ -88,7 +88,7 @@ test("a page that cannot be loaded leaves the panel standing and comes by itself
 test("the times on show follow the computer to another zone while the panel is open", async ({ owner, context }) => {
   const cdp = await context.newCDPSession(owner);
   const go = (timezoneId: string): Promise<unknown> => cdp.send("Emulation.setTimezoneOverride", { timezoneId });
-  const time = owner.locator(".proof__time").first();
+  const time = owner.locator(".gw-proof__time").first();
   const minutes = async (): Promise<number> => {
     const [h, m] = (await time.textContent())!.split(":").map(Number) as [number, number];
     return h * 60 + m;

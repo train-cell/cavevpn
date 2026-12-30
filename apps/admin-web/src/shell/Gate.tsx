@@ -59,7 +59,7 @@ function PasswordField({ label, hint, fresh, value, onChange, autoFocus }: { lab
     if (autoFocus) field.current?.focus();
   }, [autoFocus]);
   return (
-    <div className="secret">
+    <div className="gw-secret">
       <TextField
         ref={field}
         label={label}
@@ -73,7 +73,7 @@ function PasswordField({ label, hint, fresh, value, onChange, autoFocus }: { lab
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
-      <button type="button" className="secret__eye" aria-pressed={shown} onClick={() => setShown(!shown)}>
+      <button type="button" className="gw-secret__eye" aria-pressed={shown} onClick={() => setShown(!shown)}>
         {say(shown ? "hide" : "show")}
       </button>
     </div>
@@ -85,7 +85,7 @@ function SignIn({ farewell, onForgot }: { farewell: LiveState["farewell"]; onFor
   const [password, setPassword] = useState("");
   const { error, busy, refused, send } = useEntry();
   return (
-    <form className="stack" onSubmit={(event) => send(event, "/v1/session", { password })}>
+    <form className="gw-stack" onSubmit={(event) => send(event, "/v1/session", { password })}>
       <h1>{say("signIn")}</h1>
       {farewell && !error ? <Alert tone="info" live="status" title={say(farewell)} /> : null}
       {refused ? (
@@ -95,7 +95,7 @@ function SignIn({ farewell, onForgot }: { farewell: LiveState["farewell"]; onFor
       ) : null}
       <Problem error={error} />
       <PasswordField autoFocus label={say("password")} value={password} onChange={setPassword} />
-      <div className="row">
+      <div className="gw-row">
         <Button type="submit" variant="primary" size="l" pending={busy && say("busy")}>
           {say("enter")}
         </Button>
@@ -114,9 +114,9 @@ function WithCode({ first, onBack }: { first: boolean; onBack: () => void }): Re
   const [label, setLabel] = useState("");
   const { error, busy, refused, send } = useEntry();
   return (
-    <form className="stack" onSubmit={(event) => send(event, first ? "/v1/setup" : "/v1/recovery", { code: code.trim().toUpperCase(), password, ...(first && label.trim() ? { label: label.trim() } : {}) })}>
+    <form className="gw-stack" onSubmit={(event) => send(event, first ? "/v1/setup" : "/v1/recovery", { code: code.trim().toUpperCase(), password, ...(first && label.trim() ? { label: label.trim() } : {}) })}>
       <h1>{say(first ? "setup" : "recover")}</h1>
-      <div className="stack stack--tight">
+      <div className="gw-stack gw-stack--tight">
         <p>{say(first ? "codeSetup" : "codeRecover")}</p>
         <CopyText value={first ? "sudo cavectl setup" : "sudo cavectl recover"} label={first ? "cavectl setup" : "cavectl recover"} />
         <p className="cv-muted">{say("codeAfter")}</p>
@@ -127,10 +127,10 @@ function WithCode({ first, onBack }: { first: boolean; onBack: () => void }): Re
         </Alert>
       ) : null}
       <Problem error={error} />
-      <TextField label={say("code")} name="code" autoComplete="one-time-code" autoCapitalize="characters" required className="code-field" placeholder="ABCD-EFGH-JKMN-PQRS" value={code} onChange={(event) => setCode(event.target.value)} />
+      <TextField label={say("code")} name="code" autoComplete="one-time-code" autoCapitalize="characters" required className="gw-code-field" placeholder="ABCD-EFGH-JKMN-PQRS" value={code} onChange={(event) => setCode(event.target.value)} />
       <PasswordField fresh label={say(first ? "password" : "newPassword")} hint={say("rule")} value={password} onChange={setPassword} />
       {first ? <TextField label={say("name")} hint={say("nameHint")} name="label" maxLength={64} value={label} onChange={(event) => setLabel(event.target.value)} /> : null}
-      <div className="row">
+      <div className="gw-row">
         <Button type="submit" variant="primary" size="l" pending={busy && say("busy")}>
           {say(first ? "finish" : "save")}
         </Button>
@@ -185,10 +185,10 @@ function Unreachable(): ReactElement {
   const say = useText(text);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="stack">
+    <div className="gw-stack">
       <h1>{say("unreachable")}</h1>
       <p>{say("unreachableWhy")}</p>
-      <div className="stack stack--tight">
+      <div className="gw-stack gw-stack--tight">
         <p>{say("console")}</p>
         <CopyText value="sudo cavectl doctor" label="cavectl doctor" />
       </div>
@@ -214,7 +214,7 @@ function OtherVersion(): ReactElement {
   const page = live.transport.kind === "browser";
   const [busy, setBusy] = useState(false);
   return (
-    <div className="stack" role="alert">
+    <div className="gw-stack" role="alert">
       <h1>{say("other")}</h1>
       <p>{say("otherWhy")}</p>
       <p>{say(page ? "otherPage" : "otherApp")}</p>
@@ -240,18 +240,18 @@ export function Gate({ state }: { state: LiveState }): ReactElement {
   const [forgot, setForgot] = useState(false);
   const { phase, identity } = state;
   return (
-    <main className="gate">
-      <div className="gate__side" aria-hidden="true">
-        <CaveBackdrop className="gate__rock" />
+    <main className="gw-gate">
+      <div className="gw-gate__side" aria-hidden="true">
+        <CaveBackdrop className="gw-gate__rock" />
       </div>
-      <div className="gate__form">
-        <p className="gate__brand">
+      <div className="gw-gate__form">
+        <p className="gw-gate__brand">
           <Mark size={28} />
           Cave VPN{identity && identity.label !== "home" ? ` · ${identity.label}` : ""}
         </p>
         {phase === "other-version" ? <OtherVersion /> : phase === "unreachable" ? <Unreachable /> : phase === "setup" ? <WithCode first onBack={() => undefined} /> : phase === "signed-out" ? forgot ? <WithCode first={false} onBack={() => setForgot(false)} /> : <SignIn farewell={state.farewell} onForgot={() => setForgot(true)} /> : null}
         {identity && phase !== "opening" && phase !== "unreachable" && phase !== "other-version" ? (
-          <div className="gate__code">
+          <div className="gw-gate__code">
             <p>{say("fingerprint")}</p>
             <Fingerprint value={identity.code} label={say("fingerprint")} />
             <p className="cv-muted">{say("same")}</p>

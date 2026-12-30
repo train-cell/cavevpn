@@ -151,7 +151,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
         </>
       }
     >
-      <form id="rule" className="stack" onSubmit={submit}>
+      <form id="rule" className="gw-stack" onSubmit={submit}>
         <SelectField label={say("group")} hint={say("homeOnly")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
           {groups.map((g) => (
             <option key={g.id} value={g.id}>
@@ -160,7 +160,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
           ))}
         </SelectField>
         <TextField label={say("address")} hint={say("addressHint")} name="address" required value={destination} onChange={(event) => setDestination(event.target.value)} />
-        <div className="inline">
+        <div className="gw-inline">
           <div className="cv-field">
             <span className="cv-field__label" aria-hidden="true">
               {say("protocol")}
@@ -199,8 +199,8 @@ export default function Access(): ReactElement {
   const [adding, setAdding] = useState(false);
   const can = status !== null && homeGroups(status).length > 0;
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
         <Button variant="primary" icon={<Plus size={18} aria-hidden="true" />} disabled={!can} onClick={() => setAdding(true)}>
@@ -215,19 +215,19 @@ export default function Access(): ReactElement {
               <Rules policy={policy} />
             </Section>
             <Section title={say("base")} about={say("baseAbout")}>
-              <ul className="lines">
+              <ul className="gw-lines">
                 {(["g1", "g2", "g3", "g4"] as const).map((g) => (
-                  <li key={g} className="sure">
+                  <li key={g} className="gw-sure">
                     <Lock size={16} aria-hidden="true" />
-                    <span className="line__text">
+                    <span className="gw-line__text">
                       <strong>{say(g)}</strong>
                       <span>{say(`${g}Why`)}</span>
                     </span>
                   </li>
                 ))}
-                <li className="sure">
+                <li className="gw-sure">
                   <Lock size={16} aria-hidden="true" />
-                  <span className="line__text">
+                  <span className="gw-line__text">
                     <strong>{say("management")}</strong>
                     <span className="cv-num">{policy.management.length > 0 ? say("managementPorts", { ports: policy.management.map((m) => `${m.protocol.toUpperCase()} ${m.port}`).join(", ") }) : say("noPorts")}</span>
                   </span>

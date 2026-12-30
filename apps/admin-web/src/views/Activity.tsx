@@ -109,7 +109,7 @@ function Numbers({ m }: { m: Metrics }): ReactElement {
     [say("cpu"), cpu === null || span === 0 ? say("none") : say("cpuOf", { p: f.percent(cpu / span) })],
   ].map(([a, b, c]) => [a!, b!, c] as const);
   return (
-    <dl className="facts">
+    <dl className="gw-facts">
       {facts.map(([label, value, more]) => (
         <div key={label}>
           <dt>{label}</dt>
@@ -224,8 +224,8 @@ export default function Activity(): ReactElement {
   const { data, error, load } = useMetrics(window);
   const off = error?.detail === "history-off";
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
         <Segmented<Window> label={say("window")} name="window" value={window} onChange={setWindow} choices={(["session", "24h", "7d"] as const).map((value) => ({ value, label: say(value) }))} />
@@ -245,9 +245,9 @@ export default function Activity(): ReactElement {
       </Section>
       <Section title={say("events")}>
         {data && data.events.length > 0 ? (
-          <ul className="lines">
+          <ul className="gw-lines">
             {data.events.map((e) => (
-              <li key={`${e.at} ${e.code}`} className="row row--between">
+              <li key={`${e.at} ${e.code}`} className="gw-row gw-row--between">
                 <span>{e.code in text ? say(e.code as "CHANGE_UNDONE") : say("other", { code: e.code })}</span>
                 <span className="cv-muted cv-num">{f.moment(e.at)}</span>
               </li>

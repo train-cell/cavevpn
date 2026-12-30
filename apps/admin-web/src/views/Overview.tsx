@@ -86,10 +86,10 @@ type Mouth = "open" | "closed" | "held" | "unknown" | "names";
 /** The opening of a cave. Open, blocked by rock, or not known. */
 function Opening({ state }: { state: Mouth }): ReactElement {
   return (
-    <svg className={`mouth mouth--${state}`} width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
-      <path className="mouth__rock" d="M2 40C2 17 9 4 22 4s20 13 20 36Z" />
-      <path className="mouth__hole" d="M11 40c0-14 3-22 11-22s11 8 11 22Z" />
-      {state === "closed" || state === "held" ? <path className="mouth__stone" d="M14 40c1-7 3-11 8-11s8 4 9 11Z" /> : null}
+    <svg className={`gw-mouth gw-mouth--${state}`} width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+      <path className="gw-mouth__rock" d="M2 40C2 17 9 4 22 4s20 13 20 36Z" />
+      <path className="gw-mouth__hole" d="M11 40c0-14 3-22 11-22s11 8 11 22Z" />
+      {state === "closed" || state === "held" ? <path className="gw-mouth__stone" d="M14 40c1-7 3-11 8-11s8 4 9 11Z" /> : null}
     </svg>
   );
 }
@@ -105,18 +105,18 @@ function PathLine({ group, profile, on, exits }: { group: Group; profile: Profil
   const missing = profile?.verdict?.missing ?? [];
   const silent = gate === "open" && missing.length === 0 && profile?.verdict?.checks.some((c) => c.name === "upstream" && c.result.status === "fail");
   return (
-    <li className={`path path--${mouth}`}>
-      <div className="path__group">
+    <li className={`gw-path gw-path--${mouth}`}>
+      <div className="gw-path__group">
         <strong>{names.group(group.id)}</strong>
         <span>{group.devices === 0 ? say("empty") : on === null ? say("count", { n: group.devices }) : say("online", { on, n: group.devices })}</span>
       </div>
-      <span className="path__line" aria-hidden="true" />
-      <div className="path__gate">
+      <span className="gw-path__line" aria-hidden="true" />
+      <div className="gw-path__gate">
         <Opening state={mouth} />
         <Badge tone={mouth === "open" || mouth === "names" ? "ok" : mouth === "unknown" ? "neutral" : mouth === "held" ? "wait" : "bad"}>{say(mouth === "names" ? "open" : mouth === "unknown" ? "unsure" : mouth)}</Badge>
       </div>
-      <span className="path__line path__line--out" aria-hidden="true" />
-      <div className="path__end">
+      <span className="gw-path__line gw-path__line--out" aria-hidden="true" />
+      <div className="gw-path__end">
         {profile?.mode === "DNS_ONLY" ? (
           <span>{say("seesNothing")}</span>
         ) : (
@@ -127,7 +127,7 @@ function PathLine({ group, profile, on, exits }: { group: Group; profile: Profil
           </>
         )}
         <span className="cv-muted">{names.profile(group.profileId)}</span>
-        {gate === "unused" ? <span className="cv-muted">{say("noUse")}</span> : missing.length > 0 ? <span className="path__missing">{say("missing", { what: missing.map((m) => check(m as keyof typeof CHECKS)).join(", ") })}</span> : silent ? <span className="path__missing">{say("silent")}</span> : null}
+        {gate === "unused" ? <span className="cv-muted">{say("noUse")}</span> : missing.length > 0 ? <span className="gw-path__missing">{say("missing", { what: missing.map((m) => check(m as keyof typeof CHECKS)).join(", ") })}</span> : silent ? <span className="gw-path__missing">{say("silent")}</span> : null}
       </div>
     </li>
   );
@@ -139,11 +139,11 @@ function Proof({ name, verdict }: { name: string; verdict: Verdict }): ReactElem
   const f = useFormat();
   const newest = verdict.checks.reduce((at, c) => (c.result.at && c.result.at > at ? c.result.at : at), "");
   return (
-    <details className="proof">
+    <details className="gw-proof">
       <summary>
         <ChevronRight size={16} aria-hidden="true" />
         <span>{name}</span>
-        {newest ? <span className="proof__time cv-muted cv-num">{f.time(newest)}</span> : null}
+        {newest ? <span className="gw-proof__time cv-muted cv-num">{f.time(newest)}</span> : null}
       </summary>
       <ul>
         {verdict.checks.map(({ name: id, result: r }) => (
@@ -205,7 +205,7 @@ function Troubles({ status }: { status: Status }): ReactElement | null {
     status.unknownDevices ? trouble("strangers", "sudo cavectl repair", status.unknownDevices) : null,
     ...held.map((g) => <Held key={g.id} group={g} />),
   ].filter(Boolean);
-  return list.length > 0 ? <div className="stack stack--tight">{list}</div> : null;
+  return list.length > 0 ? <div className="gw-stack gw-stack--tight">{list}</div> : null;
 }
 
 export default function Overview(): ReactElement {
@@ -218,14 +218,14 @@ export default function Overview(): ReactElement {
   const { data: exits } = useThing("exits");
   const { data: resolvers } = useThing("resolvers");
   return (
-    <div className="page">
+    <div className="gw-page">
       <Shown thing="status" rows={6}>
         {(status) => {
           const nobody = status.devices.active + status.devices.waiting === 0;
           const on = (id: string): number | null => devices?.devices.filter((d) => d.groupId === id && d.status === "active" && d.connected).length ?? null;
           return (
             <>
-              <header className="page__head">
+              <header className="gw-page__head">
                 <h1>{say(nobody && status.state === "ready" ? "nobody" : status.state)}</h1>
                 <p className="cv-muted">{status.observedAt ? say("readAt", { when: f.away(Math.min(now, Date.parse(status.observedAt)), now) }) : say("notRead")}</p>
               </header>
@@ -236,7 +236,7 @@ export default function Overview(): ReactElement {
                     <p>{say("noGroupsWhy")}</p>
                   </EmptyState>
                 ) : (
-                  <ul className="paths">
+                  <ul className="gw-paths">
                     {status.groups.map((g) => (
                       <PathLine key={g.id} group={g} profile={status.profiles.find((p) => p.id === g.profileId)} on={on(g.id)} exits={exits} />
                     ))}
@@ -245,7 +245,7 @@ export default function Overview(): ReactElement {
               </Section>
               {status.profiles.some((p) => p.verdict) ? (
                 <Section title={say("proof")} about={say("proofAbout")}>
-                  <div className="lines">
+                  <div className="gw-lines">
                     {status.profiles.map((p) => (p.verdict ? <Proof key={p.id} name={names.profile(p.id)} verdict={p.verdict} /> : null))}
                   </div>
                 </Section>

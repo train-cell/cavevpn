@@ -96,7 +96,7 @@ function Stored({ settings }: { settings: Stored }): ReactElement {
     <>
       <Section title={say("name")} about={say("nameAbout")}>
         <form
-          className="stack stack--tight"
+          className="gw-stack gw-stack--tight"
           onSubmit={(event) => {
             event.preventDefault();
             void put("label", { label: label.trim() });
@@ -134,7 +134,7 @@ function Password(): ReactElement {
     toast(say("changed"));
   };
   return (
-    <form className="stack stack--tight" onSubmit={(event) => void submit(event)}>
+    <form className="gw-stack gw-stack--tight" onSubmit={(event) => void submit(event)}>
       <Problem error={error?.why} />
       <TextField label={say("current")} type="password" name="current" autoComplete="current-password" required value={current} onChange={(event) => setCurrent(event.target.value)} />
       <TextField label={say("next")} hint={say("rule")} type="password" name="next" autoComplete="new-password" required minLength={12} maxLength={256} value={next} onChange={(event) => setNext(event.target.value)} />
@@ -151,7 +151,7 @@ function Verifier({ url }: { url: string }): ReactElement {
   const [value, setValue] = useState(url);
   return (
     <form
-      className="stack stack--tight"
+      className="gw-stack gw-stack--tight"
       onSubmit={(event) => {
         event.preventDefault();
         void changes.propose(say("titleVerifier"), { kind: "verifier.set", url: value.trim() });
@@ -181,7 +181,7 @@ function Backup(): ReactElement {
       toast(say("made"));
     });
   return (
-    <div className="stack stack--tight">
+    <div className="gw-stack gw-stack--tight">
       <Problem error={error?.why} />
       {live.transport.kind === "browser" ? (
         <Button icon={<Download size={16} aria-hidden="true" />} pending={busy !== "" && say("making")} onClick={() => void make()}>
@@ -203,8 +203,8 @@ export default function Settings(): ReactElement {
   const say = useText(text);
   const { data: status } = useThing("status");
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
       </header>
       <Shown thing="settings" rows={4}>
@@ -220,7 +220,7 @@ export default function Settings(): ReactElement {
         <Backup />
       </Section>
       <Section title={say("console")} about={say("consoleAbout")}>
-        <div className="stack stack--tight">
+        <div className="gw-stack gw-stack--tight">
           <p>{say("doctor")}</p>
           <CopyText value="sudo cavectl doctor" label="cavectl doctor" />
           <p>{say("recover")}</p>
@@ -230,7 +230,7 @@ export default function Settings(): ReactElement {
         </div>
       </Section>
       <Section title={say("version")}>
-        <div className="stack stack--tight">
+        <div className="gw-stack gw-stack--tight">
           {status ? <p>{say("versionNow", { version: status.version })}</p> : null}
           <p>{say("upgrade")}</p>
           <CopyText value="sudo apt install ./cavevpn-gateway_*.deb" label="apt install" />
