@@ -1,4 +1,5 @@
 import { Cave, expect, inside, test, type Page } from "../../apps/desktop/e2e/harness";
+import { antipodes, closeCities } from "./arrangements";
 
 test.use({ globe: true });
 
@@ -375,6 +376,55 @@ const go = async (cave: Cave, point: Point, zoom: number): Promise<void> => {
   await cave.page.evaluate(([p, z]) => [...window.caveDemo!.maps][0]!.camera.set(p as [number, number], z), [point, zoom] as const);
   await cave.mapReady();
 };
+
+test("a route to the other side of the Earth goes over its edge and not into empty space", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.mapReady();
+  await antipodes(cave);
+  const box = (await cave.page.getByTestId("map").boundingBox())!;
+  const signs = async (): Promise<string[]> => (await shown(cave)).exits.flatMap((sign) => sign.ids);
+  // The globe turns to the exit, so the home is behind it.
+  expect(await signs()).toContain("exit-fra");
+  const [middle, edge] = [await at(cave, [174.78, -41.3]), await at(cave, [174.78, 48.6])];
+  const radius = Math.hypot(edge.x - middle.x, edge.y - middle.y);
+  const reach = (await shown(cave)).way.map(([x, y]) => Math.hypot(box.x + x + 3 - middle.x, box.y + y + 3 - middle.y) / radius);
+  expect(Math.max(...reach), "the line reaches the edge").toBeGreaterThan(0.95);
+  expect(Math.max(...reach), "and stays at it").toBeLessThan(1.1);
+  await go(cave, [-3.7, 40.4], 1);
+  expect(await signs()).not.toContain("exit-fra");
+  expect((await shown(cave)).way.length).toBeGreaterThan(0);
+
+  // The flat map has both ends, and the line joins them.
+  await cave.page.getByRole("button", { name: "Flat map" }).click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  await cave.mapReady();
+  expect(await signs()).toContain("exit-fra");
+  const { way } = await shown(cave);
+  for (const end of [[-3.7, 40.4], [174.78, -41.3]] as Point[]) {
+    const spot = await at(cave, end);
+    expect(Math.min(...way.map(([x, y]) => Math.hypot(box.x + x + 3 - spot.x, box.y + y + 3 - spot.y)))).toBeLessThan(8);
+  }
+});
+
+test("exits in close cities share signs, and none is lost or hidden at any scale", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  await closeCities(cave);
+  const counts: number[] = [];
+  for (const flat of [false, true]) {
+    if (flat) await cave.page.getByRole("button", { name: "Flat map" }).click();
+    await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", flat ? "flat" : "globe");
+    for (const zoom of [1, 4, 12]) {
+      await go(cave, [4.7, 51.6], zoom);
+      const { exits } = await shown(cave);
+      expect(exits.flatMap((sign) => sign.ids).sort(), `zoom ${zoom}`).toEqual(["exit-be-antwerp", "exit-be-brussels", "exit-nl-amsterdam", "exit-nl-rotterdam", "exit-nl-the-hague", "exit-nl-utrecht"]);
+      for (const [i, one] of exits.entries()) for (const other of exits.slice(i + 1)) expect(Math.hypot(one.x - other.x, one.y - other.y), `zoom ${zoom}`).toBeGreaterThan(20);
+      counts.push(exits.length);
+    }
+  }
+  expect(counts[0], "one sign from far away").toBe(1);
+  expect(counts[2], "more of them close up").toBeGreaterThan(1);
+});
 
 test("the ground has few names from far away and more from near, in the language of the window", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "el", motion: "on" });

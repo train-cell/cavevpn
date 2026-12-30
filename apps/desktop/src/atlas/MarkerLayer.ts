@@ -39,9 +39,14 @@ const priorityOf = (pin: Pin): number => PRIORITY[pin.state] + (pin.state === "p
 const GROUP_PIXELS = 30;
 /** Half of a 44 pixel target. */
 const REACH = 22;
-/** How high a route rises over the globe, for each radian of its way and at most. */
+/**
+ * How high a route rises over the globe, for each radian of its way. One that
+ * goes around to the other side stays low. The globe turns to one end of it, so
+ * its height is seen from the side, and a high one would point into empty space.
+ */
 const RISE = 0.16;
-const HIGHEST = 0.32;
+const LOW = 0.04;
+const height = (way: number): number => (way <= 90 ? way * RAD * RISE : LOW + (90 * RAD * RISE - LOW) * ((180 - way) / 90) ** 2);
 /** A new route draws itself once from its start. Nothing on the map moves for ever. */
 const DRAW: Record<Route["kind"], number> = { preview: MOTION.drawer, active: MOTION.cameraMax };
 /** The ring that opens once around an exit when its connection is confirmed. */
@@ -144,7 +149,7 @@ export class MarkerLayer {
         // One place has no way to itself, and no line is drawn for it.
         if (line.length < 2) return [];
         const way = angularDistance(from, to);
-        const top = Math.min(HIGHEST, way * RAD * RISE);
+        const top = height(way);
         const parts = splitAtAntimeridian(line).map((part) => part.map((point) => ({ point, lift: top * Math.sin(Math.PI * Math.min(1, angularDistance(from, point) / way)) })));
         return [{ key, kind, parts, length: parts.reduce((sum, part) => sum + part.length, 0), to, since: this.opened ? now : -Infinity, over: kind === "active" && before.has(key.replace("active", "preview")) }];
       });
