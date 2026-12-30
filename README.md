@@ -87,8 +87,8 @@ It is not an anonymity network, not a tool against censorship, and it does not g
 | System | State |
 |---|---|
 | Linux on ARM | Real tunnels, firewall, DNS and packages are tested in a lab of containers |
-| Linux on Intel and AMD | The same labs pass on a hosted computer: the network, and the installed packages on Ubuntu and Fedora |
-| macOS on Apple silicon | Early. The tunnel has run on a hosted virtual Mac with macOS 26. In the last three runs nothing left beside it, also when the exit died. Nobody has tried macOS 14, an ordinary Mac, sleep or Wi-Fi yet, so do not use it on a Mac that you need |
+| Linux on Intel and AMD | The same labs pass on a hosted computer: the network, the service, the home gateway, and the installed packages on Ubuntu and Fedora |
+| macOS on Apple silicon | Early. The tunnel has run on hosted virtual Macs with macOS 26 and macOS 15. In the last eight runs on macOS 26 and in the one on macOS 15 nothing left beside it, also when the exit died. Nobody has tried macOS 14, an ordinary Mac, sleep or Wi-Fi yet, so do not use it on a Mac that you need |
 | Windows | Early. The setup and the guard have run on a hosted Windows Server 2025. A tunnel has never run there, and Windows 11 has not been tried |
 
 The [feature matrix](docs/feature-matrix.md) names, for each feature, the test that proves it and the system it ran on.
