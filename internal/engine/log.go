@@ -58,11 +58,11 @@ func (e *Engine) auditList(c *call) (any, *agentapi.Error) {
 		limit = int(min(*req.Limit, logPageMax))
 	}
 	if e.db == nil {
-		return nil, storageError(errNoDatabase)
+		return nil, e.storageError(errNoDatabase)
 	}
 	list, more, err := e.db.Events(c.ctx, before, limit, e.now())
 	if err != nil {
-		return nil, storageError(err)
+		return nil, e.storageError(err)
 	}
 	out := contracts.AuditListResponse{Items: []contracts.AuditListResponseItemsItem{}}
 	for _, ev := range list {

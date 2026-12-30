@@ -177,7 +177,7 @@ func (h host) RunOperation(kind string, fn func(ctx context.Context, stage func(
 	e := h.e
 	op := e.newOp(kind)
 	if err := e.store(func(tx *storage.Tx) error { tx.PutOperation(op); return nil }); err != nil {
-		return op, storageError(err)
+		return op, h.e.storageError(err)
 	}
 	e.mu.Lock()
 	e.m.putOp(op)

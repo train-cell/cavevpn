@@ -84,6 +84,7 @@ const (
 	ReasonJournal     = "RECOVERY_RECORD_DAMAGED"
 	ReasonNoRecord    = "RECOVERY_RECORD_MISSING"
 	ReasonDatabase    = "DATABASE_DAMAGED"
+	ReasonDatabaseOld = "DATABASE_NOT_UPDATED"
 	ReasonInterrupted = "INTERRUPTED"
 	ReasonOffline     = "NO_NETWORK"
 	ReasonBypass      = "BYPASS_ROUTE"

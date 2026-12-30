@@ -107,7 +107,7 @@ type Engine struct {
 	lib     *filters.Library
 	hub     *ipc.Hub
 	hashKey []byte
-	damaged string // reason code, when database or journal cannot be used
+	unread  string // reason code, when the database cannot be used
 	started time.Time
 	users   map[string]bool
 
@@ -164,8 +164,7 @@ func Open(o Options) (*Engine, error) {
 	switch jn, err := journal.Open(filepath.Join(o.Dir, JournalFile), journal.Options{}); {
 	case err == nil:
 		e.record.Store(jn)
-	case errors.Is(err, journal.ErrCorrupt):
-		e.damaged = ReasonJournal
+	case errors.Is(err, journal.ErrCorrupt): // it goes on without one, and says so
 	default:
 		return nil, err
 	}
@@ -201,12 +200,13 @@ func (e *Engine) load() error {
 	switch {
 	case err == nil:
 		e.db = db
-	case errors.Is(err, storage.ErrCorruptDB), errors.Is(err, storage.ErrNewerSchema):
+	case errors.Is(err, storage.ErrCorruptDB), errors.Is(err, storage.ErrNewerSchema), errors.Is(err, storage.ErrMigration):
 		if db != nil {
 			db.Close()
 		}
-		if e.damaged == "" {
-			e.damaged = ReasonDatabase
+		e.unread = ReasonDatabase
+		if errors.Is(err, storage.ErrMigration) {
+			e.unread = ReasonDatabaseOld
 		}
 	default:
 		return err

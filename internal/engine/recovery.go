@@ -70,7 +70,7 @@ func (e *Engine) recover() {
 		gone = err == nil && (gone || !linked)
 	}
 	if lost != "" && e.db == nil {
-		lost = ReasonDatabase
+		lost = e.unread
 	}
 	known := lost == ""
 	// Somebody wanted it, and nobody ended it since. A manual connection ends when

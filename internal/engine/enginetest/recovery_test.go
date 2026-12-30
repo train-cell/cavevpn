@@ -3,6 +3,7 @@ package enginetest
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -585,4 +586,50 @@ func (w *world) report(a *app) contracts.RecoveryReport {
 	var r contracts.RecoveryReport
 	into(w.t, a.ask("recovery.inspect", set{}), &r)
 	return r
+}
+
+// A newer version cannot give the database the form it needs. It goes on without
+// the settings, as with a damaged file, and says what is the case. The file and a
+// copy of it are what they were, so the version before can use either.
+func TestDatabaseThatCannotBeUpdated(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(set{"failureMode": "strict"})
+		a.connect("p1")
+		w.stop()
+		db, err := sql.Open("sqlite", w.file(engine.DatabaseFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// It says that it has the first form, and what the next step adds is there.
+		if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		w.start()
+		a = w.app(ann)
+		a.until("BLOCKED DATABASE_NOT_UPDATED")
+		a.refused("preferences.patch", set{"theme": "dark"}, "INTERNAL", "DATABASE_NOT_UPDATED")
+		a.refused("audit.list", set{}, "INTERNAL", "DATABASE_NOT_UPDATED")
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		a.wantOp(a.op(a.ask("connection.disconnect", set{})), "ok", "")
+		if a.until("OFF"); w.os.now() != "open" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+		w.stop()
+		for _, name := range []string{engine.DatabaseFile, engine.DatabaseFile + ".before-update"} {
+			db, err := sql.Open("sqlite", w.file(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n, form int
+			if err := errors.Join(db.QueryRow(`SELECT count(*) FROM profiles`).Scan(&n), db.QueryRow(`PRAGMA user_version`).Scan(&form), db.Close()); err != nil || n != 1 || form != 1 {
+				t.Errorf("%s has %d profiles and the form %d: %v", name, n, form, err)
+			}
+		}
+		w.start()
+	})
 }

@@ -367,7 +367,7 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 			if ch.undo != nil {
 				ch.undo()
 			}
-			return e.no(storageError(err))
+			return e.no(e.storageError(err))
 		}
 		if err != nil { // only memory can remember it now
 			e.calls.mu.Lock()
@@ -444,12 +444,12 @@ func (e *Engine) store(f func(*storage.Tx) error) error {
 	return err
 }
 
-func storageError(err error) *agentapi.Error {
+func (e *Engine) storageError(err error) *agentapi.Error {
 	switch {
 	case errors.Is(err, storage.ErrStorageFull):
 		return &agentapi.Error{Code: "STORAGE_FULL", Retryable: true, Cause: err}
 	case errors.Is(err, errNoDatabase):
-		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonDatabase}, NextAction: "recovery.inspect", Cause: err}
+		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": e.unread}, NextAction: "recovery.inspect", Cause: err}
 	case errors.Is(err, storage.ErrReadOnly):
 		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": "STORAGE_READ_ONLY"}, Cause: err}
 	}
@@ -535,7 +535,7 @@ func (e *Engine) moduleChange(c *call, digest []byte) *ipc.Reply {
 			tx.PutAnswer(storage.Answer{UID: c.who.UID, Key: c.key, Command: c.name, Digest: digest, CreatedAt: e.now()})
 			return nil
 		}); err != nil {
-			return e.no(storageError(err))
+			return e.no(e.storageError(err))
 		}
 	}
 	v, aerr := e.module(c)
