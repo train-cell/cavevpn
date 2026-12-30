@@ -15,7 +15,7 @@ const T = texts({
   own: ["Έχω ένα", "I have one"],
   made: ["Να φτιαχτεί εδώ", "Make one here"],
   ownKey: ["Ιδιωτικό κλειδί", "Private key"],
-  ownKeyHint: ["Πηγαίνει στην υπηρεσία του Cave VPN και, όταν αποθηκεύσεις, στην ασφαλή αποθήκη του υπολογιστή. Δεν εμφανίζεται ξανά.", "It goes to the Cave VPN service and, when you save, to the secure storage of this computer. It is not shown again."],
+  ownKeyHint: ["Πηγαίνει στην υπηρεσία του Cave VPN και, όταν αποθηκεύσεις, φυλάσσεται κρυπτογραφημένο σε αυτόν τον υπολογιστή. Δεν εμφανίζεται ξανά.", "It goes to the Cave VPN service and, when you save, it is kept encrypted on this computer. It is not shown again."],
   wiped: ["Για ασφάλεια σβήστηκε από εδώ. Γράψε το ξανά για νέο έλεγχο.", "For safety it was cleared here. Enter it again for another check."],
   preparing: ["Δημιουργία κλειδιού", "Making a key"],
   madeText: ["Το ιδιωτικό κλειδί μένει στην υπηρεσία αυτού του υπολογιστή. Δώσε στον server το δημόσιο κλειδί και γράψε εδώ όσα σου δώσει εκείνος.", "The private key stays with the service on this computer. Give the server the public key, and enter here what it gives you."],

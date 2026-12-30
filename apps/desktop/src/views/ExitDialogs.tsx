@@ -38,7 +38,7 @@ const T = texts({
   step3: ["Αποθήκευση", "Save"],
   source: ["Τι έχεις;", "What do you have?"],
   wireguard: ["Αρχείο WireGuard", "WireGuard file"],
-  wireguardText: ["Ένα αρχείο .conf από server ή υπηρεσία που ήδη έχεις. Το κλειδί του πηγαίνει στην ασφαλή αποθήκη του υπολογιστή.", "A .conf file from a server or a service you already have. Its key goes to the secure storage of this computer."],
+  wireguardText: ["Ένα αρχείο .conf από server ή υπηρεσία που ήδη έχεις. Το κλειδί του φυλάσσεται κρυπτογραφημένο σε αυτόν τον υπολογιστή.", "A .conf file from a server or a service you already have. Its key is kept encrypted on this computer."],
   server: ["Δικός μου server", "My own server"],
   serverText: ["Ένα Linux σε άλλο δίκτυο με το cavectl. Το ιδιωτικό κλειδί δεν φεύγει ποτέ από αυτόν τον υπολογιστή.", "A Linux machine on another network with cavectl. The private key never leaves this computer."],
   hand: ["Στοιχεία με το χέρι", "Details by hand"],
