@@ -1728,6 +1728,46 @@ def one_card(w: World) -> None:
         no_house_router(lab)
 
 
+@test("P08 crash")
+def crash_tells_nothing(w: World) -> None:
+    """The services of the gateway end by the signals of a crash while they hold
+    keys. What gets to the journal and to files? A fault inside a function that
+    has a key in its hands is tried in tools/lab-engine/agent_lab.py. Both use
+    the same internal/crash."""
+    import base64
+    gw = w.lab.gw
+    keys = [gw.run("wg show cavevpn0 private-key").strip()]
+    for n in gw.run("ip netns | awk '/^cavevpn-x/ {print $1}'").split():
+        keys += gw.run(f"ip netns exec {n} wg show all private-key | awk '{{print $2}}'").split()
+    raw = [base64.b64decode(k) for k in keys]
+    check(len(raw) > 1 and all(len(k) == 32 for k in raw), f"{len(raw)} private keys are in use, and this test looks for them")
+    began = gw.run("date +%s").strip()
+    pid = lambda unit: gw.run(f"systemctl show -p MainPID --value {unit}").strip()
+    for unit in ("cavevpn-net-helper", "cavevpn-gatewayd"):
+        check(re.search(r"Max core file size\s+0\s+0", gw.run(f"cat /proc/{pid(unit)}/limits")), f"{unit} may not write its memory to the disk")
+        for signal in ("QUIT", "ABRT", "SEGV"):
+            old = pid(unit)
+            gw.run(f"kill -{signal} {old}")
+            until(lambda: pid(unit) not in ("0", old) and gw.ok(f"systemctl is-active -q {unit}"), f"{unit} runs again", 30)
+        gw.run(f"systemctl reset-failed {unit}")
+    until(lambda: gw.ok("cavectl doctor"), "healthy again", 60)
+    log = gw.run(f"journalctl -b --no-pager -o cat --since @{began} -u 'cavevpn*'")
+    check(all(log.count(f"ended by a signal: {s}") == 2 for s in ("quit", "aborted", "segmentation fault")), "the journal says each time what ended the service")
+    # As text, as hexadecimal digits, and as Go prints the bytes of an argument.
+    forms = [*keys, *(k.hex() for k in raw)]
+    printed = [", ".join(f"0x{b:x}" for b in k[i:i + 3]) for k in raw for i in range(30)]
+    check(not any(x in log for x in [*forms, *printed]) and "goroutine " not in log, "it holds no key and no arguments of functions")
+    gw.write("/run/lab-keys", "\n".join(forms), "600")
+    found = gw.run("grep -rlaF -f /run/lab-keys /var /etc /tmp /srv /root 2>/dev/null; rm /run/lab-keys", check=False).split()
+    check(found and all(f.startswith("/var/lib/cavevpn-net/") for f in found), f"on the disk the keys are only where the helper keeps them: {', '.join(found)}")
+    left = gw.run(r"find / -xdev \( -name core -o -name 'core.*' -o -name '*cavevpn*crash*' \) -type f -size +100k 2>/dev/null", check=False).split()
+    check(not left, f"nobody wrote the memory of a service to the disk {left or ''}".strip())
+    w.panel.p.kill()
+    w.panel = w.sign_in(gw)
+    until(lambda: w.c1.sees() == EXIT4 and w.c2.sees() == HOME4, "the devices are online", 60)
+    note("the services came back by themselves, and the devices are online")
+
+
 @test("backup")
 def foreign_backup(w: World) -> None:
     """Somebody who can write to the backup file adds a device of their own, or
@@ -2357,7 +2397,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
