@@ -543,16 +543,7 @@ class Mac:
 
     def watch(self, began, seconds, enough):
         """What the service says from now on, each state with the time since it began, until it says enough."""
-        said = []
-        while time.time() - began < seconds:
-            now = self.state()
-            if not said or said[-1][0] != now:
-                said.append((now, round(time.time() - began, 1)))
-                self.report.note(f"after {time.time() - began:.1f} s it says {now}")
-            if enough(now):
-                break
-            time.sleep(0.2)
-        return said
+        return common.said_since(self, began, seconds, enough)
 
     def pid(self):
         r = self.sh("launchctl", "print", f"system/{LABEL}", ok=False)

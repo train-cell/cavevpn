@@ -293,6 +293,20 @@ def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):
             "samples": [f"{n}x {t}" for t, n in sorted(samples.items(), key=lambda x: -x[1])[:12]]}
 
 
+def said_since(m, began, seconds, enough):
+    """What the service says from now on, each state with the time since it began, until it says enough."""
+    said = []
+    while time.time() - began < seconds:
+        now = m.state()
+        if not said or said[-1][0] != now:
+            said.append((now, round(time.time() - began, 1)))
+            m.report.note(f"after {time.time() - began:.1f} s it says {now}")
+        if enough(now):
+            break
+        time.sleep(0.2)
+    return said
+
+
 def difference(before, after):
     """What is gone and what is new in each part of two pictures of the system."""
     out = []

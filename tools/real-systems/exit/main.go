@@ -114,7 +114,7 @@ func run(card string, plain bool, endpoint, dir, control string) error {
 		return err
 	}
 	seen := newRecord()
-	var bind conn.Bind = conn.NewDefaultBind()
+	bind := conn.NewStdNetBind()
 	if plain {
 		l, err := net.Listen("tcp", ":80")
 		if err != nil {
