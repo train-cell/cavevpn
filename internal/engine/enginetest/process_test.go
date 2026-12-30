@@ -247,7 +247,7 @@ func (m *machine) app() *app {
 	for end := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		c, err := net.Dial("unix", socket(m.dir).Path)
 		if err == nil {
-			return m.w.talk(c)
+			return m.w.talk(c, "")
 		}
 		if time.Now().After(end) {
 			m.t.Fatalf("the agent does not listen: %v\n%s", err, m.out)

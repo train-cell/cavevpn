@@ -63,6 +63,7 @@ type world struct {
 	unsaid    bool            // the system does not say who has one
 	probeErr  error
 	told      func(question string, v verdict) // hears every answer the agent gets
+	heard     func(who, what string, b []byte) // hears everything the agent sends
 	lookup    map[string][]netip.Addr
 	handshake func(ctx context.Context, at netip.AddrPort) (time.Duration, error)
 	model     func(ctx context.Context) (string, error) // on this computer
@@ -335,6 +336,7 @@ func (p *pipes) Addr() net.Addr { return &net.UnixAddr{Name: "test", Net: "unix"
 // against the contract, so each test is a contract test as well.
 type app struct {
 	w   *world
+	who string
 	c   *ipc.Client
 	mu  sync.Mutex
 	evs []contracts.StreamEvent
@@ -347,11 +349,11 @@ func (w *world) app(uid string) *app {
 	w.t.Helper()
 	here, there := net.Pipe()
 	w.line.in <- named{there, agentapi.Caller{UID: uid, PID: 1, Root: uid == "0"}}
-	return w.talk(here)
+	return w.talk(here, uid)
 }
 
-func (w *world) talk(c net.Conn) *app {
-	a := &app{w: w, c: ipc.NewClient(c)}
+func (w *world) talk(c net.Conn, who string) *app {
+	a := &app{w: w, who: who, c: ipc.NewClient(c)}
 	w.t.Cleanup(func() { a.c.Close() })
 	go func() {
 		last := int64(0)
@@ -365,6 +367,7 @@ func (w *world) talk(c net.Conn) *app {
 				w.t.Errorf("event %d after %d", ev.Sequence, last)
 			}
 			last = ev.Sequence
+			a.hears("event "+ev.Event, ev.Data)
 			var s contracts.Snapshot
 			if ev.Event == "connection.state" {
 				_ = json.Unmarshal(ev.Data, &s)
@@ -390,16 +393,27 @@ func (a *app) send(cmd string, payload any, key string, base *int64) contracts.R
 	if err != nil {
 		a.w.t.Fatalf("%s: %v", cmd, err)
 	}
+	a.hears("answer "+cmd, f.Result)
 	if f.Error == nil {
 		if err := a.w.reg.Commands[cmd].Response.ValidateJSON(f.Result); err != nil {
 			a.w.t.Errorf("answer to %s: %v in %s", cmd, err, f.Result)
 		}
 	} else if b, _ := json.Marshal(f.Error); true {
+		a.hears("error of "+cmd, b)
 		if err := a.w.reg.Files["error.schema.json"].ValidateJSON(b); err != nil {
 			a.w.t.Errorf("error of %s: %v in %s", cmd, err, b)
 		}
 	}
 	return f
+}
+
+func (a *app) hears(what string, b []byte) {
+	a.w.mu.Lock()
+	f := a.w.heard
+	a.w.mu.Unlock()
+	if f != nil {
+		f(a.who, what, b)
+	}
 }
 
 // try sends a request the way the app does.
