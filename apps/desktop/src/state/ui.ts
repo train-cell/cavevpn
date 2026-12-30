@@ -74,9 +74,10 @@ export function viewFromHash(hash: string): View {
 }
 
 /**
- * The globe needs far more memory than the flat map. Only the window on Windows
- * tells how much the computer has, in steps. On other systems there is no such
- * number, and the flat map comes when the graphics card gives up.
+ * The globe takes some 110 MB more than the flat map, in Chromium on a sharp
+ * screen. Only Chromium, and so the window on Windows, tells how much memory the
+ * computer has, in steps. On other systems there is no such number, and the flat
+ * map comes when the graphics card gives up.
  */
 const littleMemory = (): boolean => ((navigator as { deviceMemory?: number }).deviceMemory ?? Infinity) <= 2;
 
