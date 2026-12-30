@@ -69,16 +69,20 @@ export function reasonText(code: string, lang: Lang): ReasonText {
 
 /**
  * Sentences about what a computer or an exit lacks, by the names the service
- * uses. The same sentence is said once. A name without words is shown as it is,
- * so it can be looked up.
+ * uses. The same sentence is said once, and advice that several have in common
+ * comes after the last of them. A name without words is shown as it is, so it
+ * can be looked up.
  */
 export function lackText(names: readonly string[], lang: Lang): string {
-  const say = (name: string): string => {
-    if (!Object.hasOwn(LACKING, name)) return lang === "el" ? `Λείπει κάτι που δεν γνωρίζω: ${name}.` : `Something is missing that this app does not know: ${name}.`;
-    const { title, next } = inLang(LACKING[name]!, lang);
-    return next ? `${title}. ${next}` : `${title}.`;
-  };
-  return [...new Set(names.map(say))].join(" ");
+  const byAdvice = new Map<string, Set<string>>();
+  for (const name of names) {
+    const known = Object.hasOwn(LACKING, name) ? inLang(LACKING[name]!, lang) : null;
+    const { title, next } = known ?? { title: lang === "el" ? `Λείπει κάτι που δεν γνωρίζω: ${name}` : `Something is missing that this app does not know: ${name}`, next: "" };
+    // Without advice each one stays where it is.
+    const key = next || title;
+    byAdvice.set(key, (byAdvice.get(key) ?? new Set()).add(`${title}.`));
+  }
+  return [...byAdvice].map(([next, titles]) => [...titles, ...(titles.has(`${next}.`) ? [] : [next])].join(" ")).join(" ");
 }
 
 /** Only names of things pass. Anything else could be text of an operating system. */

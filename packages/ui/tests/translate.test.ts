@@ -56,6 +56,10 @@ describe("texts", () => {
     // Two accounts with the same sentence are one sentence.
     expect(lackText(["cavevpn-dns-account", "_cavevpndns-account"], "en")).toBe(lackText(["cavevpn-dns-account"], "en"));
     expect(lackText(["something-new"], "en")).toContain("something-new");
+    // What to do about several of them is said once, after the last one.
+    const filters = lackText(["filter-malware", "dns-provider", "filter-phishing"], "en");
+    expect(filters).toMatch(/malware.*phishing.*Filters are turned on.*/);
+    expect(filters.match(/Filters are turned on/g)).toHaveLength(1);
     for (const [name, texts] of Object.entries(LACKING)) for (const text of [texts[0], texts[2]]) expect(text, name).not.toBe("");
   });
   it("never show text of a system that came in place of a name", () => {
