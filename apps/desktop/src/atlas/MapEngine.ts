@@ -476,6 +476,11 @@ export class MapEngine {
     return this.camera.project(point);
   }
 
+  /** The exits that have a sign now, with the words beside it, for tests that count them. */
+  get shown(): MarkerLayer["shown"] {
+    return this.signs.shown;
+  }
+
   /** Everything has arrived and is drawn, and nothing moves. */
   get settled(): boolean {
     return (this.status === "globe" || this.status === "flat") && this.coming === 0 && this.request === 0 && !this.camera.moving && !this.drawing;

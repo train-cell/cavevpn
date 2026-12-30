@@ -2,13 +2,15 @@ import { RAD, angularDistance, clusterPoints, greatCircle, splitAtAntimeridian, 
 import { MOTION, type MapPalette, type Palette } from "@cavevpn/ui";
 import type { CameraController } from "./CameraController";
 
-export type PinState = "active" | "selected" | "plain" | "unavailable";
+export type PinState = "active" | "selected" | "plain";
 
 export interface Pin {
   id: string;
   point: LonLat;
   label: string;
   state: PinState;
+  /** In words, what keeps the exit from being used. Its sign is then empty and crossed out. */
+  trouble: string | null;
 }
 
 export interface Route {
@@ -29,7 +31,9 @@ export interface MarkerScene {
 
 export type MarkerHit = { kind: "exit"; id: string } | { kind: "group"; ids: string[]; coincident: boolean; point: LonLat };
 
-const PRIORITY: Record<PinState, number> = { active: 0, selected: 1, plain: 2, unavailable: 3 };
+const PRIORITY: Record<PinState, number> = { active: 0, selected: 1, plain: 2 };
+/** One that can be used stands for its neighbours before one that cannot. */
+const priorityOf = (pin: Pin): number => PRIORITY[pin.state] + (pin.state === "plain" && pin.trouble !== null ? 1 : 0);
 /** Pins closer than this many pixels share one sign. */
 const GROUP_PIXELS = 30;
 /** Half of a 44 pixel target. */
@@ -59,6 +63,8 @@ interface Drawn {
   x: number;
   y: number;
   cluster: Cluster;
+  /** The words beside it, or null when they had no room. */
+  words: string | null;
 }
 
 /** Pins, groups, labels and the route, over either map. */
@@ -94,7 +100,7 @@ export class MarkerLayer {
   setScene(scene: MarkerScene, now: number): void {
     if (scene.pins !== this.scene.pins) {
       this.byId = new Map(scene.pins.map((pin) => [pin.id, pin]));
-      this.points = scene.pins.map((pin) => ({ id: pin.id, point: pin.point, priority: PRIORITY[pin.state] }));
+      this.points = scene.pins.map((pin) => ({ id: pin.id, point: pin.point, priority: priorityOf(pin) }));
       this.clusteredFor = 0;
     }
     if (scene.routes !== this.scene.routes) {
@@ -215,7 +221,7 @@ export class MarkerLayer {
     for (const cluster of this.clusters) {
       const at = camera.project(cluster.lead.point);
       if (at.facing < 0.04 || at.x < -20 || at.y < -20 || at.x > width + 20 || at.y > height + 20) continue;
-      this.drawn.push({ x: at.x, y: at.y, cluster });
+      this.drawn.push({ x: at.x, y: at.y, cluster, words: null });
     }
     // The most important sign is painted last, on top of its neighbours.
     for (let i = this.drawn.length - 1; i >= 0; i--) {
@@ -224,31 +230,37 @@ export class MarkerLayer {
       const many = cluster.members.length;
       const hot = cluster.members.some((m) => m.id === this.hover);
       const strong = pin.state === "active" || pin.state === "selected";
-      const radius = (many > 1 ? 11 : strong ? 8 : 6) + (hot ? 2 : 0);
+      const empty = pin.trouble !== null;
+      const radius = (many > 1 ? 11 : strong ? 8 : empty ? 7 : 6) + (hot ? 2 : 0);
       const colour = pin.state === "active" ? palette.ok : pin.state === "selected" ? palette.accent : palette.text;
       c.beginPath();
       c.arc(x, y, radius + 2, 0, 7);
       c.fillStyle = map.labelHalo;
       c.fill();
       c.beginPath();
-      c.arc(x, y, radius, 0, 7);
-      if (pin.state === "unavailable") {
-        c.setLineDash([3, 2.5]);
-        c.strokeStyle = palette.text2;
+      c.arc(x, y, empty ? radius - 1 : radius, 0, 7);
+      if (empty) {
+        const arm = radius * 0.4;
+        if (many === 1) {
+          c.moveTo(x - arm, y - arm);
+          c.lineTo(x + arm, y + arm);
+          c.moveTo(x + arm, y - arm);
+          c.lineTo(x - arm, y + arm);
+        }
+        c.strokeStyle = colour;
         c.lineWidth = 1.75;
         c.stroke();
-        c.setLineDash([]);
       } else {
         c.fillStyle = colour;
         c.fill();
       }
       if (many > 1) {
-        c.fillStyle = pin.state === "unavailable" ? palette.text : map.labelHalo;
+        c.fillStyle = empty ? palette.text : map.labelHalo;
         c.font = `600 11px ${this.font}`;
         c.textAlign = "center";
         c.textBaseline = "middle";
         c.fillText(many > 99 ? "99+" : String(many), x, y + 0.5);
-      } else if (pin.state === "active") {
+      } else if (pin.state === "active" && !empty) {
         c.beginPath();
         c.arc(x, y, 3, 0, 7);
         c.fillStyle = map.labelHalo;
@@ -272,25 +284,38 @@ export class MarkerLayer {
    */
   private drawLabels(c: CanvasRenderingContext2D, camera: CameraController, width: number, height: number): void {
     const taken: [number, number, number, number][] = this.drawn.map(({ x, y }) => [x - 12, y - 12, x + 12, y + 12]);
-    c.font = `500 13px ${this.font}`;
     c.textBaseline = "middle";
     c.lineJoin = "round";
-    const write = (text: string, x: number, y: number, gap: number, must: boolean): void => {
-      const w = c.measureText(text).width;
-      const places: [number, number][] = [[x + gap, y], [x - gap - w, y], [x - w / 2, y - gap - 7], [x - w / 2, y + gap + 7]];
+    const [large, small] = [`500 13px ${this.font}`, `400 11px ${this.font}`];
+    const measure = (text: string, font: string): number => {
+      c.font = font;
+      return c.measureText(text).width;
+    };
+    const line = (text: string, font: string, x: number, y: number): void => {
+      c.font = font;
+      c.strokeText(text, x, y);
+      c.fillText(text, x, y);
+    };
+    /** A note stands under the name, in smaller letters. */
+    const write = (text: string, x: number, y: number, gap: number, must: boolean, note: string | null = null): boolean => {
+      const w = Math.max(measure(text, large), note === null ? 0 : measure(note, small));
+      const half = note === null ? 9 : 16;
+      const places: [number, number][] = [[x + gap, y], [x - gap - w, y], [x - w / 2, y - gap + 2 - half], [x - w / 2, y + gap - 2 + half]];
       const free = places.find(([px, py]) => {
-        if (px < 4 || px + w > width - 4 || py < 10 || py > height - 10) return false;
-        return !taken.some((t) => px < t[2] && px + w > t[0] && py - 9 < t[3] && py + 9 > t[1] && !(x >= t[0] && x <= t[2] && y >= t[1] && y <= t[3]));
+        if (px < 4 || px + w > width - 4 || py < half + 1 || py > height - half - 1) return false;
+        return !taken.some((t) => px < t[2] && px + w > t[0] && py - half < t[3] && py + half > t[1] && !(x >= t[0] && x <= t[2] && y >= t[1] && y <= t[3]));
       });
       const spot = free ?? (must ? places[0]! : null);
-      if (!spot) return;
-      taken.push([spot[0] - 4, spot[1] - 9, spot[0] + w + 4, spot[1] + 9]);
+      if (!spot) return false;
+      const [px, py] = spot;
+      taken.push([px - 4, py - half, px + w + 4, py + half]);
       c.textAlign = "left";
       c.strokeStyle = this.map.labelHalo;
       c.lineWidth = 4;
-      c.strokeText(text, spot[0], spot[1]);
       c.fillStyle = this.map.label;
-      c.fillText(text, spot[0], spot[1]);
+      line(text, large, px, note === null ? py : py - 7);
+      if (note !== null) line(note, small, px, py + 8);
+      return true;
     };
     const { home, place } = this.scene;
     if (home) {
@@ -308,11 +333,12 @@ export class MarkerLayer {
       }
     }
     let written = 0;
-    for (const { x, y, cluster } of this.drawn) {
+    for (const drawn of this.drawn) {
+      const { x, y, cluster } = drawn;
       const pin = this.byId.get(cluster.lead.id)!;
       const must = pin.state === "active" || pin.state === "selected" || cluster.members.some((m) => m.id === this.hover);
       if (!must && (written >= 14 || cluster.members.length > 1)) continue;
-      write(pin.label, x, y, cluster.members.length > 1 ? 16 : 13, must);
+      if (write(pin.label, x, y, cluster.members.length > 1 ? 16 : 13, must, pin.trouble)) drawn.words = [pin.label, pin.trouble].filter((one) => one !== null).join(", ");
       written++;
     }
   }
@@ -332,6 +358,11 @@ export class MarkerLayer {
     c.lineWidth = 2;
     c.strokeStyle = kind === "home" ? this.palette.text : this.palette.accent;
     c.stroke();
+  }
+
+  /** What the last picture shows, for tests that count it. No tolerance of a picture can hide a sign from them. */
+  get shown(): { exits: string[]; words: string | null }[] {
+    return this.drawn.map(({ cluster, words }) => ({ exits: cluster.members.map((m) => m.id), words }));
   }
 
   /** Positions are logical pixels of the canvas. The nearest sign wins. */

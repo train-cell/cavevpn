@@ -20,6 +20,27 @@ test("a place without an exit is found, and says so instead of inventing one", a
   await expect(cave.page.locator(first).first()).toBeVisible();
 });
 
+test("an exit that is known not to answer says so in its row, and is not among the available ones", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  await expect(cave.row("Reykjavík")).toContainText("Does not answer");
+  await expect(cave.row("Reykjavík").locator(".place__side svg")).toBeVisible();
+  // Nobody has asked this one yet, and that is no trouble.
+  await expect(cave.row("Tokyo")).toContainText("Unknown");
+  await expect(cave.row("Tokyo").locator(".place__side svg")).toHaveCount(0);
+  await cave.row("Reykjavík").click();
+  await expect(cave.page.locator(".card-place__facts")).toContainText(/Does not answer.*Asked 4 min ago/);
+  await cave.page.getByRole("radio", { name: "Available" }).check({ force: true });
+  await expect(cave.row("Tokyo")).toHaveCount(1);
+  await expect(cave.row(/Reykjavík|Sydney/)).toHaveCount(0);
+
+  // With nothing else left, the empty list does not claim that no exit was added.
+  await cave.page.evaluate(() => window.caveDemo!.agent.setExits((all) => all.map((e) => ({ ...e, health: "down" as const }))));
+  await expect(cave.page.locator(".places__empty")).toContainText("No exit is available now");
+  await cave.page.getByRole("button", { name: "All exits" }).click();
+  await expect(cave.row("Tokyo")).toContainText("Does not answer");
+  expect(await cave.commands()).toEqual([]);
+});
+
 test("Control or Command and K reaches the field from every page, and Enter only previews", async ({ cave, browserName }) => {
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "filters");
   await cave.page.keyboard.press(browserName === "webkit" ? "Meta+K" : "Control+K");

@@ -12,7 +12,8 @@ import type { MarkerScene, Pin, Route } from "../atlas/MarkerLayer";
 import { clock } from "../lib/clock";
 import { useStore } from "../lib/store";
 import { texts } from "../lib/text";
-import { isUsable } from "../places/sections";
+import { troubleText } from "../places/exitText";
+import { troubleOf } from "../places/sections";
 import { isConfirmed } from "../state/agent";
 import { ConnectionPanel } from "./ConnectionPanel";
 import { useStill, useTheme } from "./look";
@@ -70,10 +71,11 @@ export function MapView(): ReactElement {
     return exits.flatMap((exit): Pin[] => {
       const point = geoIndex.pointOf(exit.locationId);
       if (!point) return [];
-      const state = exit.exitId === activeId ? "active" : exit.exitId === exitId ? "selected" : isUsable(exit, now) ? "plain" : "unavailable";
-      return [{ id: exit.exitId, point, label: exit.label, state }];
+      const state = exit.exitId === activeId ? "active" : exit.exitId === exitId ? "selected" : "plain";
+      const trouble = troubleOf(exit, now);
+      return [{ id: exit.exitId, point, label: exit.label, state, trouble: trouble && troubleText(trouble, lang) }];
     });
-  }, [exits, activeId, exitId, cities]);
+  }, [exits, activeId, exitId, lang, cities]);
 
   const scene = useMemo<MarkerScene>(() => {
     void cities;
@@ -212,6 +214,7 @@ export function MapView(): ReactElement {
 /** Servers in the same town. Zooming could never separate them, so they are a list. */
 function Group({ ids, x, y, title, onClose }: { ids: readonly string[]; x: number; y: number; title: string; onClose: () => void }): ReactElement {
   const app = useApp();
+  const lang = useLang();
   const exits = useAgent((s) => s.exits.data) ?? EMPTY;
   const root = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: x, top: y });
@@ -239,6 +242,7 @@ function Group({ ids, x, y, title, onClose }: { ids: readonly string[]; x: numbe
       <ul>
         {ids.map((id) => {
           const exit = exits.find((e) => e.exitId === id);
+          const trouble = exit ? troubleOf(exit, clock().now()) : null;
           return exit ? (
             <li key={id}>
               <button
@@ -249,6 +253,7 @@ function Group({ ids, x, y, title, onClose }: { ids: readonly string[]; x: numbe
                 }}
               >
                 {exit.label}
+                {trouble ? <span className="group-list__more">{troubleText(trouble, lang)}</span> : null}
               </button>
             </li>
           ) : null;

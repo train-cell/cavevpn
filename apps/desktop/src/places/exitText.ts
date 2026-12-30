@@ -3,6 +3,7 @@ import type { Lang } from "@cavevpn/ui";
 import type { Mismatch } from "../state/connection";
 import { EXIT_SERVER } from "../lib/commands";
 import { say, texts } from "../lib/text";
+import type { Trouble } from "./sections";
 
 const T = texts({
   "own-server": ["Δικός μου server", "My own server"],
@@ -15,6 +16,9 @@ const T = texts({
   up: ["Απαντά", "Answers"],
   down: ["Δεν απαντά", "Does not answer"],
   healthUnknown: ["Δεν έχει ελεγχθεί", "Not checked"],
+  // The short form of what keeps an exit from being used. The one that is silent does not answer.
+  "trouble.off": ["Ανενεργή", "Off"],
+  "trouble.expired": ["Έχει λήξει", "Expired"],
   confirmHint: ["Αυτός ο server δεν έχει απαντήσει ποτέ. Πρώτα έλεγξε αν έτρεξες σε αυτόν «{command}» από δεύτερη σύνδεση SSH. Χωρίς επιβεβαίωση γύρισε μόνος του στην προηγούμενη κατάσταση. Μπορείς να τρέξεις ξανά την πρώτη εντολή με το ίδιο κλειδί χωρίς κίνδυνο.", "This server has never answered. First check that you ran “{command}” on it from a second SSH connection. Without that it went back to its earlier state by itself. You can safely run the first command again with the same key."],
   // Reasons that stop a pair of profile and exit.
   disabled: ["Η έξοδος είναι απενεργοποιημένη.", "The exit is turned off."],
@@ -34,6 +38,7 @@ const T = texts({
 export const exitKind = (exit: Pick<Exit, "kind">, lang: Lang): string => say(T, lang)(exit.kind);
 export const mismatchText = (code: Mismatch, lang: Lang): string => say(T, lang)(code);
 export const healthText = (exit: Pick<Exit, "health">, lang: Lang): string => say(T, lang)(exit.health === "unknown" ? "healthUnknown" : exit.health);
+export const troubleText = (trouble: Trouble, lang: Lang): string => say(T, lang)(trouble === "silent" ? "down" : `trouble.${trouble}`);
 /** The first thing to check on a new server of one's own. */
 export const confirmHint = (lang: Lang): string => say(T, lang)("confirmHint", { command: EXIT_SERVER.confirm });
 export const noPlace = (lang: Lang): string => say(T, lang)("noPlace");

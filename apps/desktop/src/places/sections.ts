@@ -36,7 +36,12 @@ export interface SectionInput {
   now: number;
 }
 
-export const isUsable = (exit: Exit, now: number): boolean => exit.enabled && !(exit.validUntil && Date.parse(exit.validUntil) <= now);
+export type Trouble = "off" | "expired" | "silent";
+
+/** What keeps an exit from being used, as far as anybody knows. One that was never asked is in no trouble. */
+export const troubleOf = (exit: Pick<Exit, "enabled" | "validUntil" | "health">, now: number): Trouble | null =>
+  !exit.enabled ? "off" : exit.validUntil && Date.parse(exit.validUntil) <= now ? "expired" : exit.health === "down" ? "silent" : null;
+export const isUsable = (exit: Exit, now: number): boolean => troubleOf(exit, now) === null;
 
 /** Few exits need no extra click to be seen. */
 const OPEN_BY_DEFAULT = 12;

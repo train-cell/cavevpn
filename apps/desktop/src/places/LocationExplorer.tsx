@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ChevronRight, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
+import { ChevronRight, CircleX, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
 import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, errorText, type Lang } from "@cavevpn/ui";
@@ -13,8 +13,8 @@ import { carryingExit, carryingGateway } from "../state/connection";
 import { profileThrough, viaGateway } from "../state/route";
 import type { PlaceTab } from "../state/ui";
 import { AccessibleLocationList, type ListHandle } from "./AccessibleLocationList";
-import { exitKind, noPlace, rankText } from "./exitText";
-import { buildSections, isUsable, rowTarget, type Row, type Section } from "./sections";
+import { exitKind, noPlace, rankText, troubleText } from "./exitText";
+import { buildSections, rowTarget, troubleOf, type Row, type Section } from "./sections";
 
 const T = texts({
   search: ["Αναζήτηση", "Search"],
@@ -29,7 +29,7 @@ const T = texts({
   "group.home": ["Σπίτι", "Home"],
   "group.favorites": ["Αγαπημένα", "Favorites"],
   "group.recent": ["Πρόσφατες", "Recent"],
-  "group.available": ["Διαθέσιμες χώρες", "Available countries"],
+  "group.available": ["Χώρες με έξοδο", "Countries with an exit"],
   "group.unplaced": ["Έξοδοι χωρίς τοποθεσία", "Exits without a location"],
   "group.countries": ["Χώρες χωρίς έξοδο", "Countries without an exit"],
   "group.all": ["Χώρες", "Countries"],
@@ -43,7 +43,6 @@ const T = texts({
   "gateway.expired": ["Η πρόσβαση έληξε", "Access has expired"],
   noProfile: ["Κανένα προφίλ δεν περνά από εδώ", "No profile goes through it yet"],
   unknown: ["Άγνωστο", "Unknown"],
-  off: ["Ανενεργή", "Off"],
   live: ["Σε χρήση τώρα", "In use now"],
   open: ["Άνοιγμα: {name}", "Open {name}"],
   close: ["Κλείσιμο: {name}", "Close {name}"],
@@ -52,6 +51,9 @@ const T = texts({
   noAvailable: ["Δεν υπάρχει διαθέσιμη έξοδος για αυτή την αναζήτηση", "No exit is available for this search"],
   noAvailableText: ["Χρειάζεται δεύτερο δίκτυο εξόδου. Πρόσθεσε έναν server ή ένα αρχείο WireGuard που έχεις.", "You need a second network to exit from. Add a server or a WireGuard file that you have."],
   noExits: ["Δεν έχεις προσθέσει έξοδο", "You have not added an exit"],
+  noneNow: ["Καμία έξοδος δεν είναι διαθέσιμη τώρα", "No exit is available now"],
+  noneNowText: ["Οι έξοδοί σου δεν απαντούν, έχουν λήξει ή είναι ανενεργές. Στο «Όλες» βλέπεις τι ισχύει για την καθεμία.", "Your exits do not answer, have expired or are off. “All” says which of these is true for each."],
+  showAll: ["Όλες οι έξοδοι", "All exits"],
   noFavorites: ["Κανένα αγαπημένο ακόμη", "No favorites yet"],
   noFavoritesText: ["Πάτησε το αστέρι δίπλα σε μια έξοδο για να τη βρίσκεις εδώ.", "Press the star next to an exit to find it here."],
   noResults: ["Κανένα αποτέλεσμα για «{query}»", "No results for “{query}”"],
@@ -104,7 +106,7 @@ const PlaceRow = memo(function PlaceRow({ app, row, active, selected, live, lang
   const tab = active ? 0 : -1;
   if (row.kind === "exit") {
     const { exit } = row;
-    const usable = isUsable(exit, clock().now());
+    const trouble = troubleOf(exit, clock().now());
     const second = recommended ? rankText(exit, lang) : where(row.place, lang);
     return (
       <div className={cx("place", row.depth === 1 && "place--inner", selected && "place--selected")}>
@@ -118,7 +120,10 @@ const PlaceRow = memo(function PlaceRow({ app, row, active, selected, live, lang
             </span>
             <span className="place__more">{live ? t("live") : second}</span>
           </span>
-          <span className="place__side cv-num">{usable ? (exit.rttMs === null ? t("unknown") : formatMs(exit.rttMs, lang)) : t("off")}</span>
+          <span className="place__side cv-num" data-trouble={trouble ?? undefined}>
+            {trouble ? <CircleX size={14} aria-hidden="true" /> : null}
+            {trouble ? troubleText(trouble, lang) : exit.rttMs === null ? t("unknown") : formatMs(exit.rttMs, lang)}
+          </span>
         </button>
         <button
           type="button"
@@ -395,6 +400,7 @@ const useFailureOf = (prefix: string): ApiError | null =>
 
 function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query: string; loading: boolean }): ReactElement {
   const t = useText(T);
+  const some = useAgent((s) => (s.exits.data?.length ?? 0) > 0);
   if (loading) return <Skeleton label={t("loading")} rows={5} />;
   const add = (
     <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => openDialog(app, { kind: "exit-add" })}>
@@ -405,6 +411,13 @@ function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query
     return (
       <EmptyState compact title={t("noFavorites")}>
         {t("noFavoritesText")}
+      </EmptyState>
+    );
+  }
+  if (tab === "available" && !query && some) {
+    return (
+      <EmptyState compact title={t("noneNow")} actions={<Button onClick={() => app.ui.set({ tab: "all" })}>{t("showAll")}</Button>}>
+        {t("noneNowText")}
       </EmptyState>
     );
   }

@@ -431,8 +431,15 @@
 
 .place__side {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font: var(--cv-type-small);
   color: var(--cv-text-2);
+}
+
+.place__side[data-trouble="silent"] {
+  color: var(--cv-bad);
 }
 
 .place__star {
@@ -676,6 +683,12 @@
   padding: 6px 8px;
   border-radius: var(--cv-radius-field);
   text-align: left;
+}
+
+.group-list__more {
+  display: block;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
 }
 
 .group-list button:hover {

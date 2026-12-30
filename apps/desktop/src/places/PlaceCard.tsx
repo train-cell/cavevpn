@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { CircleHelp, Pencil, Plus, Trash2, X } from "lucide-react";
+import { CircleHelp, CircleX, Pencil, Plus, Trash2, X } from "lucide-react";
 import { formatCoordinates, placeName } from "@cavevpn/atlas";
 import { Badge, Button, IconButton } from "@cavevpn/ui";
 import { openDialog, useAgent, useApp, useLang, useText, useUi } from "../app";
@@ -9,7 +9,8 @@ import { formatAge, formatDate, formatMs } from "../lib/format";
 import { texts } from "../lib/text";
 import { HOW_TO_ADD } from "../lib/topics";
 import { neverAnswered } from "../state/connection";
-import { confirmHint, exitKind, healthText, placeKind } from "./exitText";
+import { confirmHint, exitKind, healthText, placeKind, troubleText } from "./exitText";
+import { troubleOf } from "./sections";
 
 const T = texts({
   close: ["Κλείσιμο", "Close"],
@@ -21,6 +22,7 @@ const T = texts({
   remove: ["Αφαίρεση", "Remove"],
   measured: ["{ms}, {age}", "{ms}, {age}"],
   notMeasured: ["Χωρίς μέτρηση", "Not measured"],
+  asked: ["Έλεγχος {age}", "Asked {age}"],
   cost: ["Κόστος: {note}", "Cost: {note}"],
   until: ["Ισχύει έως {date}", "Valid until {date}"],
   both: ["IPv4 και IPv6", "IPv4 and IPv6"],
@@ -40,6 +42,7 @@ export function PlaceCard(): ReactElement | null {
   const country = place ? geoIndex.countryOf(place.id) : null;
   const here = !exit && country ? geoIndex.exitsIn(country.id).length : 0;
   const now = clock().now();
+  const trouble = exit ? troubleOf(exit, now) : null;
   const placeLine = place ? [placeName(place, lang), country && country.id !== place.id ? placeName(country, lang) : null].filter(Boolean).join(", ") : null;
   return (
     <aside className="card-place" aria-label={exit?.label ?? placeLine ?? ""}>
@@ -62,8 +65,14 @@ export function PlaceCard(): ReactElement | null {
             {placeLine ? ` · ${placeLine} (${placeKind(exit.locationKind, lang)})` : ""}
           </p>
           <p className="card-place__facts">
-            <Badge tone={exit.health === "down" ? "bad" : "neutral"}>{healthText(exit, lang)}</Badge>
-            <Badge>{exit.rttMs !== null && exit.lastCheckedAt ? t("measured", { ms: formatMs(exit.rttMs, lang), age: formatAge(exit.lastCheckedAt, now, lang) }) : t("notMeasured")}</Badge>
+            {trouble ? (
+              <Badge tone={trouble === "silent" ? "bad" : "neutral"} icon={<CircleX size={14} aria-hidden="true" />}>
+                {troubleText(trouble, lang)}
+              </Badge>
+            ) : (
+              <Badge>{healthText(exit, lang)}</Badge>
+            )}
+            <Badge>{exit.lastCheckedAt === null ? t("notMeasured") : exit.rttMs === null ? t("asked", { age: formatAge(exit.lastCheckedAt, now, lang) }) : t("measured", { ms: formatMs(exit.rttMs, lang), age: formatAge(exit.lastCheckedAt, now, lang) })}</Badge>
             <Badge>{t(exit.families.length > 1 ? "both" : exit.families[0] === "ipv6" ? "ipv6" : "ipv4")}</Badge>
             {exit.costNote ? <Badge>{t("cost", { note: exit.costNote })}</Badge> : null}
             {exit.validUntil ? <Badge>{t("until", { date: formatDate(exit.validUntil, lang) })}</Badge> : null}

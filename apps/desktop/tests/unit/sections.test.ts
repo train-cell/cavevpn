@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_START } from "../../src/demo/clock";
 import { demoBinding, demoExits, manyExits } from "../../src/demo/data";
-import { buildSections, rowTarget, type SectionInput } from "../../src/places/sections";
+import { buildSections, rowTarget, troubleOf, type SectionInput } from "../../src/places/sections";
 import { fullIndex } from "./helpers";
 
 const index = fullIndex();
@@ -30,7 +30,18 @@ describe("the list of places", () => {
     const shown = sections.flatMap((s) => s.rows.filter((r) => r.kind === "exit").map(rowTarget));
     expect(shown).not.toContain("exit-syd");
     expect(shown).not.toContain("exit-old");
+    // It was asked and gave no answer.
+    expect(shown).not.toContain("exit-new");
     expect(sections.some((s) => s.id === "countries")).toBe(false);
+  });
+  it("knows why an exit cannot be used, and takes no missing answer for a refusal", () => {
+    const [one] = demoExits();
+    const past = "2026-01-01T00:00:00Z";
+    expect(troubleOf(one!, DEMO_START)).toBeNull();
+    expect(troubleOf({ ...one!, health: "unknown", validUntil: null }, DEMO_START)).toBeNull();
+    expect(troubleOf({ ...one!, health: "down" }, DEMO_START)).toBe("silent");
+    expect(troubleOf({ ...one!, health: "down", validUntil: past }, DEMO_START)).toBe("expired");
+    expect(troubleOf({ ...one!, health: "down", validUntil: past, enabled: false }, DEMO_START)).toBe("off");
   });
   it("finds a country in Greek and English, with and without accents", () => {
     for (const query of ["Ιαπωνία", "ιαπωνια", "ΙΑΠΩΝ", "japan", "Japan"]) expect(targets(list({ query }), "results").slice(0, 2)).toEqual(["country-jp", "exit-tyo"]);

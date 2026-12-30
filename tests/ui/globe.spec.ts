@@ -7,6 +7,7 @@ const FRANKFURT: Point = [8.68, 50.11];
 const PARIS: Point = [2.4, 47];
 const STOCKHOLM: Point = [18.07, 59.33];
 const REYKJAVIK: Point = [-21.94, 64.15];
+const TOKYO: Point = [139.75, 35.69];
 
 const at = async (cave: Cave, point: Point): Promise<{ x: number; y: number }> => {
   const box = (await cave.page.getByTestId("map").boundingBox())!;
@@ -254,6 +255,52 @@ for (const theme of ["dark", "light", "high-contrast"] as const) {
     await cave.pick("Στοκχόλμη");
     await cave.mapReady();
     expect(await ring(cave, STOCKHOLM, 8)).toBeGreaterThan(3);
+  });
+}
+
+/** What every sign on the map stands for, with the words beside it. */
+const signs = (cave: Cave): Promise<{ exits: string[]; words: string | null }[]> => cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.shown);
+
+/** How much the middle of a sign stands out from the place between its arms, seen without colours. A full sign gives 1. */
+const crossed = (cave: Cave, point: Point): Promise<number> =>
+  cave.page.evaluate((place) => {
+    const canvas = [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].at(-1)!;
+    const copy = document.createElement("canvas");
+    [copy.width, copy.height] = [canvas.width, canvas.height];
+    const context = copy.getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(canvas, 0, 0);
+    const { x, y } = [...window.caveDemo!.maps][0]!.locate(place as [number, number]);
+    const ratio = canvas.width / canvas.getBoundingClientRect().width;
+    const light = (dx: number): number => {
+      const [red, green, blue] = context.getImageData(Math.round((x + dx) * ratio), Math.round(y * ratio), 1, 1).data as unknown as [number, number, number];
+      const part = (v: number): number => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * part(red) + 0.7152 * part(green) + 0.0722 * part(blue) + 0.05;
+    };
+    const [middle, beside] = [light(0), light(3.4)];
+    return Math.max(middle, beside) / Math.min(middle, beside);
+  }, point);
+
+for (const theme of ["dark", "light", "high-contrast"] as const) {
+  test(`an exit that does not answer has a crossed sign and words on both maps (${theme})`, async ({ cave }) => {
+    await cave.open({ scene: "OFF", theme, lang: "en" });
+    await cave.mapReady();
+    // Both signs beside it are of exits that can be used. On the flat map Stockholm shares its sign.
+    const look = async (map: string, other: Point, words: string): Promise<void> => {
+      expect(await crossed(cave, REYKJAVIK), `silent, ${map}`).toBeGreaterThan(3);
+      expect(await crossed(cave, other), `not silent, ${map}`).toBeLessThan(1.1);
+      const shown = (await signs(cave)).map((sign) => sign.words);
+      expect(shown).toEqual(expect.arrayContaining(["Reykjavík, Does not answer", words]));
+    };
+    await look("globe", STOCKHOLM, "Στοκχόλμη");
+    await cave.page.getByRole("button", { name: /flat map/i }).click();
+    await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+    await cave.mapReady();
+    await look("flat map", TOKYO, "Tokyo");
+    // It answers again, and the sign follows.
+    await cave.page.evaluate(() => window.caveDemo!.agent.setExits((all) => all.map((e) => (e.exitId === "exit-new" ? { ...e, health: "up" as const } : e))));
+    await cave.mapReady();
+    expect(await crossed(cave, REYKJAVIK)).toBeLessThan(1.1);
+    expect((await signs(cave)).map((sign) => sign.words)).toContain("Reykjavík");
   });
 }
 
