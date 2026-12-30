@@ -2,6 +2,8 @@ package enrollment_test
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"slices"
@@ -143,6 +145,23 @@ func TestSecondUseOfAKeyIsRefused(t *testing.T) {
 	code(t, err, "INVALID_REQUEST", "device-key")
 	if r.h.Kernel.Path(a.ID) != "HOME_GATEWAY" {
 		t.Fatal("the first device was disturbed")
+	}
+}
+
+// Everybody knows the private half of the key that the picture for phones holds
+// in the place of a real one.
+func TestTheKeyOfThePictureIsRefused(t *testing.T) {
+	r := setup(t)
+	zeros, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := base64.StdEncoding.EncodeToString(zeros.PublicKey().Bytes())
+	d, _, _ := r.Invite(bg, enrollment.Wish{Name: "Phone", GroupID: "home"})
+	_, err = r.Confirm(bg, d.ID, known, netstate.KeyCode(known))
+	code(t, err, "INVALID_REQUEST", "key-of-the-picture")
+	if _, err := r.Confirm(bg, d.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10))); err != nil {
+		t.Fatal("the invitation ended with the mistake:", err)
 	}
 }
 

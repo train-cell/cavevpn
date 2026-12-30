@@ -20,6 +20,30 @@ export function readInvite(text: string): Invitation | null {
   }
 }
 
+/**
+ * What the WireGuard app of a phone or a TV can read from a picture or a file.
+ * It takes nothing without a private key, and the gateway neither has nor wants
+ * one. So 32 zeros stand there, which everybody knows and which the gateway
+ * refuses. The person lets the app make a real pair of keys.
+ */
+export function deviceFile(i: Invitation): string {
+  const prefix = (a: string): string => `${a}/${a.includes(":") ? 128 : 32}`;
+  return [
+    "[Interface]",
+    `PrivateKey = ${btoa("\0".repeat(32))}`,
+    `Address = ${i.addresses.map(prefix).join(", ")}`,
+    `DNS = ${i.dns.join(", ")}`,
+    `MTU = ${i.mtu}`,
+    "",
+    "[Peer]",
+    `PublicKey = ${i.gatewayKey}`,
+    "AllowedIPs = 0.0.0.0/0, ::/0",
+    `Endpoint = ${i.endpoints[0] ?? ""}`,
+    "PersistentKeepalive = 25",
+    "",
+  ].join("\n");
+}
+
 /** A WireGuard public key as every app shows it: 32 bytes in base64. */
 export function isKey(text: string): boolean {
   if (!/^[A-Za-z0-9+/]{43}=$/.test(text)) return false;

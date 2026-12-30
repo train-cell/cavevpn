@@ -683,6 +683,17 @@
   background: var(--cv-canvas);
 }
 
+/* Its colours stay when the system replaces all others, or no camera reads it. */
+.gw-qr {
+  width: min(280px, 100%);
+  border-radius: var(--cv-radius-row);
+  forced-color-adjust: none;
+}
+
+.gw-qr--small {
+  width: min(160px, 100%);
+}
+
 .gw-compare__key {
   font: 0.875rem/1.375rem var(--cv-mono);
   overflow-wrap: anywhere;

@@ -1,3 +1,5 @@
+import { createPrivateKey, createPublicKey } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, join, noBarriers, test } from "./gateway";
 
 test("a device joins only after both sides compared their codes", async ({ owner, gateway }) => {
@@ -34,15 +36,38 @@ test("a device joins only after both sides compared their codes", async ({ owner
   await expect(owner.getByRole("button", { name: /Anna's phone.*Never connected yet/ })).toBeVisible();
 });
 
-test("a phone with the WireGuard app gets every value it has to type", async ({ owner }) => {
+/** What a WireGuard app shows for the private key in its file. */
+function publicHalf(key: string): string {
+  const head = Buffer.from("302e020100300506032b656e04220420", "hex"); // X25519 in PKCS #8
+  const own = createPrivateKey({ key: Buffer.concat([head, Buffer.from(key, "base64")]), format: "der", type: "pkcs8" });
+  return createPublicKey(own).export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+}
+
+test("a phone scans a picture, a TV gets a file, and nobody has to type a key", async ({ owner, gateway }) => {
   await owner.getByRole("link", { name: "Devices" }).click();
   await owner.getByRole("button", { name: "Invite a device" }).click();
   const dialog = owner.getByRole("dialog");
   await dialog.getByLabel("Name of the device").fill("TV");
   await dialog.getByRole("button", { name: "Create the invitation" }).click();
   await dialog.getByRole("radio", { name: "Another WireGuard app" }).check();
+  await expect(dialog.getByRole("img", { name: "QR code with the public settings of the gateway" })).toBeVisible();
+  await noBarriers(owner);
+  const [file] = await Promise.all([owner.waitForEvent("download"), dialog.getByRole("button", { name: "Download the file" }).click()]);
+  expect(file.suggestedFilename()).toBe("cavevpn.conf");
+  const content = await readFile(await file.path(), "utf8");
+  expect(content).toMatch(/^\[Interface\]\nPrivateKey = A{43}=\nAddress = 10\.[\d.]+\/32, fd[0-9a-f:]+\/128\n[^]*Endpoint = 10\.83\.10\.2:51820\n/);
+  // Whoever forgets to make new keys is told, and can go on.
+  await dialog.getByLabel("The device's public key").fill(publicHalf(/^PrivateKey = (.*)$/m.exec(content)![1]!));
+  await dialog.getByRole("button", { name: "It matches, accept the device" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("This key came with the QR code, and everybody knows it.");
+  await dialog.getByText("Fill them in by hand").click();
   for (const label of ["Addresses", "DNS", "Public key of the gateway", "Endpoint", "Allowed IPs"]) await expect(dialog.getByText(label, { exact: true })).toBeVisible();
   await expect(dialog.getByText("10.83.10.2:51820")).toBeVisible();
+  const { key } = await gateway.ask({ do: "key", id: "TV" });
+  await dialog.getByLabel("The device's public key").fill(key!);
+  await dialog.getByRole("button", { name: "It matches, accept the device" }).click();
+  await expect(dialog.getByRole("img", { name: "QR code with the address of the page" })).toBeVisible();
+  await noBarriers(owner);
   await dialog.getByRole("button", { name: "Cancel the invitation" }).click();
   await expect(owner.getByText("There is no device yet")).toBeVisible();
 });

@@ -2,10 +2,10 @@ import { Alert, Badge, Button, Drawer, EmptyState, Fingerprint, Modal, Segmented
 import { ChevronRight, Plus } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
 import type { Refusal } from "../api/client";
-import { isKey, keyCode, readInvite } from "../api/invite";
+import { deviceFile, isKey, keyCode, readInvite, type Invitation } from "../api/invite";
 import type { Device, Enrollment, Group } from "../api/types";
 import { Problem, Shown, useNow, useThing, useTools } from "../shell/context";
-import { CopyText, Pairs, Section } from "../shell/parts";
+import { CopyText, Pairs, QrCode, Section } from "../shell/parts";
 import { Cancelled } from "../state/change";
 import { useNames } from "../text/names";
 import { useFormat, useText } from "../text/text";
@@ -54,16 +54,23 @@ const text = {
   other: ["Άλλη εφαρμογή WireGuard", "Another WireGuard app"],
   step1: ["1. Δώσε την πρόσκληση", "1. Hand over the invitation"],
   step1Cave: ["Στην εφαρμογή Cave VPN άνοιξε «Συσκευές», πάτησε «Προσθήκη πύλης» και επικόλλησέ την.", "In the Cave VPN app open “Devices”, press “Add gateway” and paste it."],
-  step1Other: ["Στο κινητό ή στην τηλεόραση διάλεξε «Νέα σήραγγα από την αρχή», άσε την εφαρμογή να φτιάξει κλειδιά και συμπλήρωσε αυτά:", "On the phone or TV choose “Create from scratch”, let the app generate the keys and fill in these:"],
+  scan: ["Στην εφαρμογή WireGuard πάτησε «+» και σκάναρε τον κωδικό. Ό,τι χρειάζεται από την πύλη μπαίνει μόνο του.", "In the WireGuard app press “+” and scan the code. Everything it needs from the gateway fills in by itself."],
+  picture: ["Κωδικός QR με τις δημόσιες ρυθμίσεις της πύλης", "QR code with the public settings of the gateway"],
+  ownKeys: ["Άνοιξε τη νέα σήραγγα για επεξεργασία, φτιάξε νέα κλειδιά με το κουμπί της εφαρμογής και αποθήκευσε. Ο κωδικός δεν έχει μέσα κλειδί της συσκευής, γι' αυτό δεν συνδέεται πριν από αυτό το βήμα.", "Open the new tunnel for editing, make new keys with the button of the app, and save. The code holds no key of the device, so it cannot connect before this step."],
+  file: ["Κατέβασε το αρχείο", "Download the file"],
+  fileWhy: ["Για συσκευή χωρίς κάμερα, όπως μια τηλεόραση. Έχει ό,τι και ο κωδικός.", "For a device without a camera, such as a TV. It holds the same as the code."],
+  byHand: ["Συμπλήρωσέ τα με το χέρι", "Fill them in by hand"],
   invitation: ["Πρόσκληση", "Invitation"],
   addresses: ["Διευθύνσεις", "Addresses"],
   dns: ["DNS", "DNS"],
   peerKey: ["Δημόσιο κλειδί της πύλης", "Public key of the gateway"],
   endpoint: ["Endpoint", "Endpoint"],
   allowed: ["Allowed IPs", "Allowed IPs"],
+  page: ["Διεύθυνση της σελίδας", "Address of the page"],
   step2: ["2. Φέρε το δημόσιο κλειδί της συσκευής", "2. Bring the device's public key"],
   key: ["Δημόσιο κλειδί της συσκευής", "The device's public key"],
   keyHint: ["44 χαρακτήρες με = στο τέλος. Το ιδιωτικό κλειδί μένει πάντα στη συσκευή.", "44 characters with = at the end. The private key always stays on the device."],
+  bringKey: ["Πάτησε στην εφαρμογή πάνω στο δημόσιο κλειδί για να αντιγραφεί και στείλ' το εδώ όπως σε βολεύει, για παράδειγμα με ένα μήνυμα στον εαυτό σου. Δεν είναι μυστικό.", "Tap the public key in the app to copy it, and send it here in any way you like, for example in a message to yourself. It is no secret."],
   notKey: ["Αυτό δεν είναι δημόσιο κλειδί WireGuard.", "This is not a WireGuard public key."],
   sameCode: ["Η συσκευή πρέπει να δείχνει αυτόν τον κωδικό", "The device has to show this code"],
   sameKey: ["Η εφαρμογή WireGuard δεν δείχνει κωδικό. Σύγκρινε ολόκληρο το κλειδί με την οθόνη της συσκευής.", "The WireGuard app shows no code. Compare the whole key with the screen of the device."],
@@ -72,7 +79,8 @@ const text = {
   accepting: ["Γίνεται δεκτή", "Accepting"],
   step3: ["3. Επιβεβαίωσε στη συσκευή", "3. Confirm on the device"],
   step3Cave: ["Η εφαρμογή στη συσκευή δείχνει τον κωδικό της πύλης. Πρέπει να είναι αυτός:", "The app on the device shows the gateway's code. It has to be this one:"],
-  step3Other: ["Σύνδεσε τη συσκευή, άνοιξε σε αυτή τη διεύθυνση και γράψε τον κωδικό της πύλης:", "Connect the device, open this address on it and type the gateway's code:"],
+  step3Other: ["Σύνδεσε τη συσκευή και άνοιξε σε αυτήν τη διεύθυνση. Με την κάμερα δεν χρειάζεται να τη γράψεις. Μετά γράψε εκεί τον κωδικό της πύλης:", "Connect the device and open this address on it. With the camera you do not have to type it. Then type the gateway's code there:"],
+  pageAt: ["Κωδικός QR με τη διεύθυνση της σελίδας", "QR code with the address of the page"],
   done: ["Η συσκευή «{name}» μπήκε", "“{name}” has joined"],
   doneWhy: ["Βγαίνει στο Internet με τους κανόνες της ομάδας «{group}».", "It goes online with the rules of the group “{group}”."],
   finished: ["Τέλος", "Done"],
@@ -234,6 +242,46 @@ const STAYS = [
   ["43200", "month"],
 ] as const;
 
+/** Nobody types a key: a picture for a camera, a file for the rest, and the values for whoever wants them. */
+function ForOtherApps({ invite }: { invite: Invitation }): ReactElement {
+  const { live } = useTools();
+  const say = useText(text);
+  const content = useMemo(() => deviceFile(invite), [invite]);
+  const save = (): void => {
+    const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
+    // The app takes the name of the tunnel from the file, and at most 15 letters.
+    Object.assign(document.createElement("a"), { href: url, download: "cavevpn.conf" }).click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <>
+      <p>{say("scan")}</p>
+      <QrCode value={content} label={say("picture")} />
+      <p>{say("ownKeys")}</p>
+      {live.transport.kind === "browser" ? (
+        <div className="gw-stack gw-stack--tight">
+          <p className="cv-muted">{say("fileWhy")}</p>
+          <div>
+            <Button onClick={save}>{say("file")}</Button>
+          </div>
+        </div>
+      ) : null}
+      <details>
+        <summary>{say("byHand")}</summary>
+        <Pairs
+          items={[
+            [say("addresses"), <CopyText value={invite.addresses.join(", ")} label={say("addresses")} />],
+            [say("dns"), <CopyText value={invite.dns.join(", ")} label={say("dns")} />],
+            [say("peerKey"), <CopyText value={invite.gatewayKey} label={say("peerKey")} />],
+            [say("endpoint"), <CopyText value={invite.endpoints[0] ?? ""} label={say("endpoint")} />],
+            [say("allowed"), <CopyText value="0.0.0.0/0, ::/0" label={say("allowed")} />],
+          ]}
+        />
+      </details>
+    </>
+  );
+}
+
 function Invite({ groups, started, onClose }: { groups: readonly Group[]; started: Enrollment | null; onClose: () => void }): ReactElement {
   const { live, changes } = useTools();
   const say = useText(text);
@@ -344,23 +392,18 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
               <>
                 <section className="gw-stack gw-stack--tight">
                   <h3>{say("step1")}</h3>
-                  <p>{say(kind === "cave" ? "step1Cave" : "step1Other")}</p>
                   {kind === "cave" || !invite ? (
-                    <CopyText tall value={made.invite} label={say("invitation")} />
+                    <>
+                      <p>{say("step1Cave")}</p>
+                      <CopyText tall value={made.invite} label={say("invitation")} />
+                    </>
                   ) : (
-                    <Pairs
-                      items={[
-                        [say("addresses"), <CopyText value={invite.addresses.join(", ")} label={say("addresses")} />],
-                        [say("dns"), <CopyText value={invite.dns.join(", ")} label={say("dns")} />],
-                        [say("peerKey"), <CopyText value={invite.gatewayKey} label={say("peerKey")} />],
-                        [say("endpoint"), <CopyText value={invite.endpoints[0] ?? ""} label={say("endpoint")} />],
-                        [say("allowed"), <CopyText value="0.0.0.0/0, ::/0" label={say("allowed")} />],
-                      ]}
-                    />
+                    <ForOtherApps invite={invite} />
                   )}
                 </section>
                 <section className="gw-stack gw-stack--tight">
                   <h3>{say("step2")}</h3>
+                  {kind === "other" ? <p>{say("bringKey")}</p> : null}
                   <KeyAndCode plain={kind === "other"} busy={busy === "accept"} onAccept={accept} />
                 </section>
               </>
@@ -368,7 +411,12 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
               <section className="gw-stack gw-stack--tight">
                 <h3>{say("step3")}</h3>
                 <p>{say(kind === "cave" ? "step3Cave" : "step3Other")}</p>
-                {kind === "other" && invite ? <CopyText value={`http://${invite.confirm}`} label={say("endpoint")} /> : null}
+                {kind === "other" && invite ? (
+                  <>
+                    <QrCode small value={`http://${invite.confirm}`} label={say("pageAt")} />
+                    <CopyText value={`http://${invite.confirm}`} label={say("page")} />
+                  </>
+                ) : null}
                 <Fingerprint value={made.gatewayCode} label={say("code")} />
               </section>
             )}

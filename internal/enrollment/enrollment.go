@@ -8,6 +8,8 @@ package enrollment
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -214,12 +216,26 @@ func (s *Service) Confirm(ctx context.Context, id, key, code string) (gatewaysto
 	return d, nil
 }
 
+// zeroKey belongs to a private key of 32 zeros. The picture for phones holds
+// that one, because their app reads none without a key. Whoever knows it could
+// speak as the device.
+var zeroKey = func() string {
+	k, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
+	if err != nil {
+		panic(err)
+	}
+	return base64.StdEncoding.EncodeToString(k.PublicKey().Bytes())
+}()
+
 func (s *Service) checkKey(key, code string) error {
 	if _, err := netstate.ParseKey(key); err != nil {
 		return refuse("INVALID_REQUEST", "device-key")
 	}
 	if key == s.Who().GatewayKey {
 		return refuse("INVALID_REQUEST", "device-key")
+	}
+	if key == zeroKey {
+		return refuse("INVALID_REQUEST", "key-of-the-picture")
 	}
 	if !netstate.SameCode(netstate.KeyCode(key), code) {
 		return refuse("INVALID_REQUEST", "code-differs")

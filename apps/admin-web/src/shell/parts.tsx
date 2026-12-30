@@ -1,6 +1,7 @@
 import { Button, cx, useToast } from "@cavevpn/ui";
 import { Copy } from "lucide-react";
-import { useId, type ReactElement, type ReactNode } from "react";
+import { useId, useMemo, type ReactElement, type ReactNode } from "react";
+import { qr } from "../api/qr";
 import { useText } from "../text/text";
 
 /** A part of a page with its name. */
@@ -40,6 +41,20 @@ const text = {
 } as const;
 
 /** Text for another place: a command, a key, an invitation. */
+/** Dark on light in every theme, with the border that a camera needs. */
+export function QrCode({ value, label, small }: { value: string; label: string; small?: boolean }): ReactElement {
+  const { size, path } = useMemo(() => {
+    const rows = qr(value);
+    return { size: rows.length + 8, path: rows.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x + 4} ${y + 4}h1v1h-1z`] : []))).join("") };
+  }, [value]);
+  return (
+    <svg className={cx("gw-qr", small && "gw-qr--small")} role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges">
+      <rect width={size} height={size} fill="#fff" />
+      <path d={path} fill="#000" />
+    </svg>
+  );
+}
+
 export function CopyText({ value, label, tall }: { value: string; label: string; tall?: boolean }): ReactElement {
   const say = useText(text);
   const toast = useToast();

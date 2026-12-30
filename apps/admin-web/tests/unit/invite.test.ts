@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isKey, keyCode, readInvite } from "../../src/api/invite";
+import { deviceFile, isKey, keyCode, readInvite } from "../../src/api/invite";
 
 const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString("base64");
 
@@ -19,5 +19,25 @@ describe("keys and invitations", () => {
     expect(readInvite(text)).toEqual(content);
     expect(readInvite(`${text.slice(0, 40)}\n ${text.slice(40)}`)).toEqual(content);
     expect(["", "cavevpn-invite:", "cavevpn-invite:%%%", text.slice(0, 50)].map(readInvite)).toEqual([null, null, null, null]);
+  });
+
+  // The gateway refuses exactly the key of 32 zeros. devices.spec.ts takes the
+  // one from this file and sees that.
+  it("writes a file for other apps that holds no key of anybody", () => {
+    const file = deviceFile({ gatewayKey: key, endpoints: ["192.168.1.2:51820", "192.168.1.3:51820"], addresses: ["10.83.100.34", "fd83:100::22"], dns: ["10.83.100.1", "fd83:100::1"], confirm: "10.83.100.1:7880", mtu: 1420 });
+    expect(file.split("\n")).toEqual([
+      "[Interface]",
+      "PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "Address = 10.83.100.34/32, fd83:100::22/128",
+      "DNS = 10.83.100.1, fd83:100::1",
+      "MTU = 1420",
+      "",
+      "[Peer]",
+      `PublicKey = ${key}`,
+      "AllowedIPs = 0.0.0.0/0, ::/0",
+      "Endpoint = 192.168.1.2:51820",
+      "PersistentKeepalive = 25",
+      "",
+    ]);
   });
 });
