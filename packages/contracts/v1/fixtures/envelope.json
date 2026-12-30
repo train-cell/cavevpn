@@ -6,7 +6,6 @@
   "idempotencyKey": "test-key-0007",
   "payload": {
     "profileId": "prof-example",
-    "displayName": "Example",
-    "routingMode": "DIRECT"
+    "exitId": "exit-example"
   }
 }
