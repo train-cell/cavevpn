@@ -50,6 +50,9 @@ type Answer struct {
 	// Expected are the addresses websites should see, when the owner of the
 	// exit declared them.
 	Expected []netip.Addr `json:"expected,omitempty"`
+	// Filters are the categories the gateway blocks for this device. None is an
+	// answer, and nil means that there is no answer.
+	Filters []string `json:"filters"`
 }
 
 // sealed is what travels: the exact bytes of an answer, and who says so.

@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,6 +100,7 @@ type binding struct {
 type record struct {
 	Invite   invite.Invite `json:"invite"`
 	Expected []netip.Addr  `json:"expected"`
+	Filters  []string      `json:"filters"` // nil when the gateway did not say
 }
 
 const (
@@ -583,8 +585,8 @@ func (m *Module) learn(ctx context.Context, b *binding, r record, a invite.Answe
 	n := *b
 	n.Status, n.Group, n.Mode, n.AccessEndsAt = a.Status, a.Group, string(a.Mode), accessEnd(a)
 	stale := ""
-	if !same(r.Expected, a.Expected) {
-		r.Expected = a.Expected
+	if !same(r.Expected, a.Expected) || !sameFilters(r.Filters, a.Filters) {
+		r.Expected, r.Filters = a.Expected, a.Filters
 		ref, err := m.putRecord(ctx, r)
 		if err != nil {
 			return m.secretError(err)
@@ -609,6 +611,9 @@ func accessEnd(a invite.Answer) time.Time {
 	}
 	return a.ExpiresAt.UTC()
 }
+
+// sameFilters keeps "none" apart from "it did not say".
+func sameFilters(a, b []string) bool { return (a == nil) == (b == nil) && slices.Equal(a, b) }
 
 func same(a, b []netip.Addr) bool {
 	if len(a) != len(b) {
@@ -706,6 +711,7 @@ func (m *Module) Tunnel(ctx context.Context, gatewayID, mode string) (agentapi.T
 		PrivateKeyRef: b.KeyRef, PublicKey: server, Endpoint: r.Invite.Endpoints[min(b.Endpoint, len(r.Invite.Endpoints)-1)].String(),
 		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
 		DNS:        r.Invite.DNS, MTU: r.Invite.MTU, Keepalive: keepalive,
+		Filters: r.Filters,
 	}
 	if s.MTU == 0 {
 		s.MTU = deviceMTU
@@ -756,7 +762,8 @@ func (m *Module) refresh(ctx context.Context, b *binding, r record, key []byte) 
 }
 
 // ask reads what the gateway says now, and stores it when it is news. It
-// reports whether the tunnel itself is another one than before.
+// reports whether the engine has to look again: at the tunnel, at the address of
+// the exit or at the filters.
 func (m *Module) ask(ctx context.Context, b *binding, r record, how func(context.Context) (invite.Answer, int, error)) (moved, heard bool) {
 	a, at, err := how(ctx)
 	if err != nil || a.ReasonCode != "" || a.Status != active {
@@ -769,7 +776,7 @@ func (m *Module) ask(ctx context.Context, b *binding, r record, how func(context
 	if late && m.dropNext() == nil {
 		m.changed() // the key in use still answers, so the new one was never taken
 	}
-	moved = string(a.Mode) != b.Mode || !same(a.Expected, r.Expected)
+	moved = string(a.Mode) != b.Mode || !same(a.Expected, r.Expected) || !sameFilters(a.Filters, r.Filters)
 	if !moved && a.Group == b.Group && at == b.Endpoint && accessEnd(a).Equal(b.AccessEndsAt) {
 		return false, true
 	}

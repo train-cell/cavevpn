@@ -616,6 +616,24 @@ func TestNobodyIsToldAboutAnotherPath(t *testing.T) {
 	if spec.ExpectedV4 != netip.MustParseAddr("203.0.113.9") {
 		t.Errorf("the declared address of the exit is missing: %+v", spec)
 	}
+	// The app names what combined protection lacks, so it has to know what the
+	// gateway filters. None is an answer too.
+	if spec.Filters == nil || len(spec.Filters) != 0 {
+		t.Errorf("the gateway filters nothing here, and the app knows %#v", spec.Filters)
+	}
+	change(obj{"kind": "profile.update", "profileId": away, "filters": []string{"ads", "malware"}})
+	w.e.later(time.Minute)
+	time.Sleep(60 * time.Millisecond)
+	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil { // it asks again before it refuses
+		t.Error("the old path is offered again")
+	}
+	if spec, err = w.m.Tunnel(t.Context(), b.GatewayID, "GATEWAY_EXIT"); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(spec.Filters)
+	if !slices.Equal(spec.Filters, []string{"ads", "malware"}) {
+		t.Errorf("the gateway filters ads and malware, and the app knows %#v", spec.Filters)
+	}
 	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil {
 		t.Error("the old path is still offered")
 	}
@@ -893,7 +911,11 @@ func TestFollowingTheGateway(t *testing.T) {
 		return invite.Answer{}, 0, errSilent
 	}
 	see := func(state, desired string) { w.m.Observe("connection.state", w.e.says(state, desired, "pass")) }
-	home := invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά"}
+	spec, terr := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY")
+	if terr != nil || spec.Filters == nil {
+		t.Fatalf("after joining the filters of the gateway are not known: %+v %v", spec, terr)
+	}
+	home := invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά", Filters: spec.Filters}
 	wait := func(what string, ok func() bool) {
 		t.Helper()
 		for range 3000 { // 30 seconds
@@ -945,6 +967,16 @@ func TestFollowingTheGateway(t *testing.T) {
 	<-asked
 	say <- answer{a: moved}
 	wait("one lost call was the end of it", func() bool { return rechecks() == 2 })
+
+	poke() // back at home, but the owner has switched every filter off
+	<-asked
+	moved = home
+	moved.Filters = []string{}
+	say <- answer{a: moved}
+	wait("the engine was not told about the filters", func() bool { return rechecks() == 3 })
+	if spec, terr = w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); terr != nil || spec.Filters == nil || len(spec.Filters) != 0 {
+		t.Fatalf("%+v %v", spec, terr)
+	}
 
 	see("OFF", "OFF")
 	wait("it still asks after the end", func() bool { w.m.mu.Lock(); defer w.m.mu.Unlock(); return !w.m.following })

@@ -135,6 +135,7 @@ func (s *Server) inside(ctx context.Context, from netip.Addr, q invite.Ask) invi
 		return a
 	}
 	a.Status, a.Mode, a.Group, a.Gate, a.ExpiresAt = v.Status, v.Mode, v.Group, v.Gate, v.ExpiresAt
+	a.Filters = append([]string{}, v.Filters...)
 	if v.exit != "" {
 		if h, err := s.Helper.Hello(ctx); err == nil {
 			for _, e := range h.Exits {
