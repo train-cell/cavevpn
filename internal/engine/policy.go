@@ -596,12 +596,27 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 			})
 		}
 	default:
-		ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: e.reconnect(op.OperationID, next, &hooks{
+		e.tries(ch, op, rev.ID, e.reconnect(op.OperationID, next, &hooks{
 			ok:     func() <-chan struct{} { e.watch(rev.ID); return nil },
 			failed: func() <-chan struct{} { return e.revertPolicy(rev, back, nil) },
-		})}
+		}))
 	}
 	return ch, nil
+}
+
+// tries makes run the work that shows whether a change works. When something
+// newer takes its place before its turn comes, nobody has tried the change, so
+// it is taken back.
+func (e *Engine) tries(ch *change, op contracts.Operation, id string, run func()) {
+	began := false // only the coordinator asks
+	ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: func() { began = true; run() }}
+	ch.after = func() {
+		e.later(func() {
+			if !began {
+				e.unconfirmed(id)
+			}
+		})
+	}
 }
 
 // closedInReverse is the change that waits for its confirmation, with a way

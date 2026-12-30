@@ -503,19 +503,10 @@ func (e *Engine) exchange(c *call, x storage.Exit, t target, key *storage.Lease)
 		ok:     func() <-chan struct{} { e.watch(rev.ID); return nil },
 		failed: func() <-chan struct{} { return e.revertPolicy(rev, back, nil) },
 	})
-	began := false // only the coordinator asks
-	ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: func() {
-		began = true
+	e.tries(ch, op, rev.ID, func() {
 		delete(e.co.known, x.ExitID)
 		run()
-	}}
-	ch.after = func() {
-		e.later(func() {
-			if !began { // something newer took its place, so nobody has tried it
-				e.unconfirmed(rev.ID)
-			}
-		})
-	}
+	})
 	return ch, nil
 }
 
