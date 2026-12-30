@@ -64,7 +64,7 @@ The setup wrote `cavevpn-exit.json`. It holds no private key. Copy it to your co
 scp you@server:cavevpn-exit.json .
 ```
 
-Give the exit a name and a place, save it, and press **Connect**. If you entered a **Public IP check service** in **Settings**, the app also compares the address that websites see with the one in the file. Without one it says that nobody has checked it.
+Give the exit a name and a place, save it, and press **Connect**. If you entered a **Public IP check service** in **Settings**, the app also compares the address that websites see with the one in the file. Without one it says that nobody has checked it. If the file declares an IPv4 and an IPv6 address, each of them needs an answer of its own.
 
 ## More computers
 

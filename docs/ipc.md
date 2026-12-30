@@ -152,6 +152,12 @@ A living exit answers a handshake within that time, also when it is slow. While 
 
 When no question gets an answer at all, only the 20 seconds decide. Until then the agent cannot tell a dead exit from a slow line, and the connection stays.
 
+### Checking now
+
+`health.run` looks at the connection when somebody asks for it. A check within two seconds of the last one gets that result. The address service is asked once in ten seconds, and so is a connection that is closed. Every proof carries its time, so an answer that is given again does not look new.
+
+With `pathSize` among the `checks` the exit is asked how large a packet gets through. The first answer is `pending`, so ask again until it is not. Many exits do not answer. Nothing is changed by itself: the person writes the number into the file of the exit.
+
 ### Silence never takes a wrong answer back
 
 Whoever could give the right answer may be kept from giving it. A question that got a wrong answer therefore counts as answered wrongly until the right answer comes to the same question:
