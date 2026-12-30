@@ -59,6 +59,8 @@ export type Finding = {
   status: "pass" | "fail" | "unknown" | "unsupported";
   code?: string;
   at?: string;
+  /** The families that still have no right answer of their own. */
+  missing?: Array<"ipv4" | "ipv6">;
 };
 
 export type Check = {

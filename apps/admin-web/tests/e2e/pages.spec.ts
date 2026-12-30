@@ -106,3 +106,18 @@ test("the times on show follow the computer to another zone while the panel is o
   await expect.poll(() => apart(before)).toBeGreaterThanOrEqual(540);
   expect(await apart(before)).toBeLessThan(545);
 });
+
+test("an address that only one family confirmed is not called confirmed, and the other one is named", async ({ owner }) => {
+  await owner.route("**/v1/status*", async (route) => {
+    const response = await route.fetch();
+    const status = (await response.json()) as { profiles: { verdict: { checks: unknown[] } | null }[] };
+    // Right after its start the gateway has no verdict yet. The page asks again.
+    status.profiles[0]!.verdict?.checks.push({ name: "address", result: { status: "unknown", missing: ["ipv6"] }, required: false });
+    await route.fulfill({ response, json: status });
+  });
+  await owner.reload();
+  await owner.locator(".gw-proof summary").first().click();
+  await expect(owner.getByRole("listitem").filter({ hasText: "Address that websites see" })).toContainText("Not confirmed for IPv6");
+  // The page goes on asking until the gateway of this test is gone.
+  await owner.unrouteAll({ behavior: "ignoreErrors" });
+});

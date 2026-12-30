@@ -98,7 +98,8 @@
       "properties": {
         "status": {"enum": ["pass", "fail", "unknown", "unsupported"]},
         "code": {"type": "string"},
-        "at": {"type": "string", "format": "date-time"}
+        "at": {"type": "string", "format": "date-time"},
+        "missing": {"type": "array", "description": "The families that still have no right answer of their own.", "items": {"enum": ["ipv4", "ipv6"]}}
       }
     },
     "Check": {

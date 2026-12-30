@@ -79,6 +79,7 @@ const RESULTS = {
   fail: ["Απέτυχε", "Failed"],
   unknown: ["Άγνωστο", "Unknown"],
   unsupported: ["Δεν αφορά αυτή τη διαδρομή", "Not for this path"],
+  without: ["Δεν επιβεβαιώθηκε για {what}", "Not confirmed for {what}"],
 } as const;
 
 type Mouth = "open" | "closed" | "held" | "unknown" | "names";
@@ -149,7 +150,7 @@ function Proof({ name, verdict }: { name: string; verdict: Verdict }): ReactElem
         {verdict.checks.map(({ name: id, result: r }) => (
           <li key={id}>
             <span>{check(id)}</span>
-            <Badge tone={r.status === "pass" ? "ok" : r.status === "fail" ? "bad" : "neutral"}>{result(r.code === "refused" ? "refused" : r.status)}</Badge>
+            <Badge tone={r.status === "pass" ? "ok" : r.status === "fail" ? "bad" : "neutral"}>{r.missing?.length ? result("without", { what: r.missing.map((m) => check(m)).join(", ") }) : result(r.code === "refused" ? "refused" : r.status)}</Badge>
           </li>
         ))}
       </ul>

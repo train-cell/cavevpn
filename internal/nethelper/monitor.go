@@ -339,7 +339,9 @@ func (e *Engine) keepHealth(h Health) {
 }
 
 func sameHealth(a, b Health) bool {
-	eq := func(x, y Finding) bool { return x.Status == y.Status && x.Code == y.Code }
+	eq := func(x, y Finding) bool {
+		return x.Status == y.Status && x.Code == y.Code && slices.Equal(x.Missing, y.Missing)
+	}
 	return a.Gate == b.Gate && eq(a.Resolver, b.Resolver) && eq(a.Filters, b.Filters) && eq(a.Upstream, b.Upstream) &&
 		eq(a.Tunnel, b.Tunnel) && eq(a.Route, b.Route) && eq(a.IPv4, b.IPv4) && eq(a.IPv6, b.IPv6) && eq(a.Address, b.Address)
 }

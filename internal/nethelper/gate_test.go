@@ -455,7 +455,7 @@ func TestTheWrongAddressStaysOnShow(t *testing.T) {
 	f.says(right4["ex-1"], netip.Addr{})
 	f.use("ex-3")
 	f.checkAll(bg)
-	f.want(open, "pass")
+	f.want(open, "unknown") // the other family has not answered for the new exit
 }
 
 // The gate can move later than the proof, or not at all. Whoever has a window

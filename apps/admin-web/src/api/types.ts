@@ -52,6 +52,7 @@ export type Finding = {
   status: "pass" | "fail" | "unknown" | "unsupported";
   code?: string;
   at?: string;
+  missing?: ("ipv4" | "ipv6")[];
 };
 
 export type Check = {
