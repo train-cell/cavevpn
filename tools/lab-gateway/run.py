@@ -2450,7 +2450,23 @@ def gateway_changed(w: World) -> None:
         finally:
             gw.run(f"cp -p /root/channel.kept {key}; rm /root/channel.kept; {restart}")
         until(lambda: code() == gateway["gatewayFingerprint"], "the gateway has its certificate back", 30)
-        check(opens() == "", "with the old certificate the app goes on")
+        # Shortly after a restart the first question can end without an answer. The app says so
+        # and offers to try again. Any other reason is a mistake at once.
+        def goes_on(what: str) -> None:
+            asked = 0
+
+            def answered() -> bool:
+                nonlocal asked
+                asked += 1
+                said = opens()
+                if said and "AGENT_UNREACHABLE" not in said:
+                    raise Failed(f"{what}: {said}")
+                return not said
+
+            until(answered, what, 15)
+            note(what if asked == 1 else f"{what}, at question {asked}")
+
+        goes_on("with the old certificate the app goes on")
 
         gw.run("mkdir /root/ssh.kept; mv /etc/ssh/ssh_host_* /root/ssh.kept; ssh-keygen -A > /dev/null; systemctl restart ssh")
         try:
@@ -2458,7 +2474,7 @@ def gateway_changed(w: World) -> None:
             check("SSH_HOST_CHANGED" in said, "another SSH key is refused as well, with its own reason")
         finally:
             gw.run("rm /etc/ssh/ssh_host_*; mv /root/ssh.kept/* /etc/ssh/; rmdir /root/ssh.kept; systemctl restart ssh")
-        check(opens() == "", "with the old SSH key the app goes on")
+        goes_on("with the old SSH key the app goes on")
         check(trusted() == before, "no refusal changed which certificates and SSH hosts the computer trusts")
         w.panel.p.kill()
         w.panel = w.sign_in(gw)

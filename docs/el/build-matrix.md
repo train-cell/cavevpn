@@ -2,7 +2,7 @@
 
 English: [docs/build-matrix.md](../build-matrix.md)
 
-Τελευταίος έλεγχος: 2026-12-29, σε macOS 26.6 arm64 με OrbStack (πυρήνας Linux 7.2.9).
+Τελευταίος έλεγχος: 2026-12-30, σε macOS 26.6 arm64 με OrbStack (πυρήνας Linux 7.2.9).
 
 Ένα επιτυχημένο build δεν σημαίνει ότι το πρόγραμμα δουλεύει σε εκείνο το λειτουργικό. Τι έχει τρέξει στην πράξη γράφεται στο [adapter-conformance.md](adapter-conformance.md).
 

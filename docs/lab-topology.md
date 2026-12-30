@@ -80,6 +80,8 @@ The images have the processor of the computer that builds them. `.github/workflo
 
 With the kernel come its AppArmor rules for programs. Ubuntu 26.04 has rules for `wg`, `dig`, `nc` and `tcpdump`, by their path, and they apply inside the containers as well. The lab of the gateway keeps these four at another path. It checks at the start that no rule holds them, because a recording that may not be written looks like one without a leak.
 
+Ubuntu 24.04 has no rule for `bwrap` and forbids what it does. Fedora reads its icons through `bwrap`, so on such a host the Fedora of the packages' lab ends the app as soon as a window with icons opens. A Fedora with its own kernel has no AppArmor. On a disposable host `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` lifts the limit until the next start.
+
 On OrbStack, the networks of the lab show as routes on the host while the lab is up. OrbStack adds them by itself, and they go away with `lab-down`.
 
 ## Other labs
