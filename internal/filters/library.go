@@ -52,15 +52,37 @@ type manifest struct {
 	}
 }
 
+func readManifest(files fs.FS) (m manifest, err error) {
+	b, err := fs.ReadFile(files, "bundled/manifest.json")
+	if err != nil {
+		return m, nil // a build without lists
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, errors.New("filters: unreadable manifest")
+	}
+	return m, nil
+}
+
+// ShippedVersion is the version of the newest list that ships with the
+// product, or empty. The lists that a person downloads have their own.
+func ShippedVersion(files fs.FS) (version string) {
+	m, _ := readManifest(files)
+	var newest time.Time
+	for _, e := range m.Bundled {
+		if version == "" || e.UpdatedAt.After(newest) {
+			version, newest = e.Version, e.UpdatedAt
+		}
+	}
+	return version
+}
+
 // Open reads the shipped lists from files and the downloaded ones from dir. A
 // list that is damaged counts as missing, which the person sees.
 func Open(dir string, files fs.FS, recs map[string]Record) (*Library, error) {
 	l := &Library{dir: dir, shipped: map[string]shipped{}, recs: map[string]Record{}, got: map[string]*dns.Index{}, busy: map[string]bool{}}
-	var m manifest
-	if b, err := fs.ReadFile(files, "bundled/manifest.json"); err == nil {
-		if err := json.Unmarshal(b, &m); err != nil {
-			return nil, errors.New("filters: unreadable manifest")
-		}
+	m, err := readManifest(files)
+	if err != nil {
+		return nil, err
 	}
 	for _, e := range m.Bundled {
 		b, err := fs.ReadFile(files, "bundled/"+e.File)

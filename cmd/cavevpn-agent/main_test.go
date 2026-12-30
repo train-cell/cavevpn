@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	lists "github.com/train-cell/cavevpn/data/filters"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
+	"github.com/train-cell/cavevpn/internal/filters"
 )
 
 func TestTheNameDecides(t *testing.T) {
@@ -19,6 +21,31 @@ func TestTheNameDecides(t *testing.T) {
 	} {
 		if got := called(arg0); got != want {
 			t.Errorf("%q is %q", arg0, got)
+		}
+	}
+}
+
+// What this program knows is said. It does not guess at the app and its map.
+func TestVersionsAreToldApart(t *testing.T) {
+	p := parts()
+	if p["service"].Version != version {
+		t.Errorf("service: %q", p["service"].Version)
+	}
+	l, err := filters.Open(t.TempDir(), lists.Files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ads := l.Category("ads", 0).Version; ads == nil || p["filters"].Version != *ads {
+		t.Errorf("filters: %q", p["filters"].Version)
+	}
+	for _, c := range []string{"app", "atlas"} {
+		if v := p[c].Version; v != "" {
+			t.Errorf("%s: %q", c, v)
+		}
+	}
+	for c, x := range p {
+		if x.Root != "" {
+			t.Errorf("an update may replace the files of %s, which belong to the system", c)
 		}
 	}
 }

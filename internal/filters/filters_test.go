@@ -218,6 +218,23 @@ func TestShippedListsSayWhatTheyAre(t *testing.T) {
 	}
 }
 
+func TestShippedVersion(t *testing.T) {
+	files := func(s string) fs.FS { return fstest.MapFS{"bundled/manifest.json": {Data: []byte(s)}} }
+	for name, c := range map[string]struct {
+		files fs.FS
+		want  string
+	}{
+		"the newest one": {files(`{"bundled":[{"version":"2026.9.1","updatedAt":"2026-09-01T00:00:00Z"},{"version":"2026.12.1","updatedAt":"2026-12-01T00:00:00Z"},{"version":"2026.2.1","updatedAt":"2026-02-01T00:00:00Z"}]}`), "2026.12.1"},
+		"no date":        {files(`{"bundled":[{"version":"1"}]}`), "1"},
+		"no lists":       {fstest.MapFS{}, ""},
+		"damaged":        {files(`{"bundled":`), ""},
+	} {
+		if got := ShippedVersion(c.files); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
 func TestMissingOrChangedShippedList(t *testing.T) {
 	files := fstest.MapFS{}
 	for _, n := range []string{"manifest.json", "ads.txt", "trackers.txt", "phishing.txt", "malware.txt"} {
