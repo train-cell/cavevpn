@@ -110,6 +110,8 @@ export type Device = {
   createdAt: string;
   expiresAt: string | null;
   endedAt: string | null;
+  /** When the access of a guest ends by itself. Null for everybody else. */
+  accessEndsAt: string | null;
   connected: boolean | null;
   lastHandshake: string | null;
   receivedBytes: number | null;
@@ -194,6 +196,8 @@ export type DeviceKey = {
 export type NewDevice = {
   name: string;
   groupId: string;
+  /** Makes the device a guest, whose access ends by itself after so many minutes. */
+  stayMinutes?: number;
 };
 
 export type Enrollment = {
@@ -481,6 +485,8 @@ export type DeviceFact = {
   /** The name the group has now, when it exists now. */
   group: string;
   address: string;
+  /** When the access of a guest ends, else empty. */
+  ends: string;
 };
 
 export type SelfCode = {

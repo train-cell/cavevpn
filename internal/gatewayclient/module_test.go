@@ -443,7 +443,12 @@ func (p *panel) do(method, path string, body any) map[string]any {
 // invite points the invitation at the test's own WireGuard port.
 func (p *panel) invite(name string) (id, text string) {
 	p.w.t.Helper()
-	e := p.do("POST", "/v1/enrollments", obj{"name": name, "groupId": "home"})
+	return p.ask(obj{"name": name, "groupId": "home"})
+}
+
+func (p *panel) ask(wish obj) (id, text string) {
+	p.w.t.Helper()
+	e := p.do("POST", "/v1/enrollments", wish)
 	i, err := invite.Parse(e["invite"].(string))
 	if err != nil {
 		p.w.t.Fatal(err)
@@ -712,6 +717,37 @@ func TestLockedStoreAndLateConfirmation(t *testing.T) {
 	w.e.later(24 * time.Hour)
 	w.refused("gateway.confirm", obj{"gatewayId": b.GatewayID, "gatewayFingerprint": b.GatewayFingerprint}, "CONFLICT", "INVITE_EXPIRED")
 	w.refused("gateway.inspect", obj{"invite": text}, "CONFLICT", "INVITE_EXPIRED")
+}
+
+// A guest sees when its access ends, and is told that it has ended.
+func TestAGuestKnowsItsEnd(t *testing.T) {
+	w := start(t)
+	p := w.owner()
+	id, text := p.ask(obj{"name": "Laptop", "groupId": "home", "stayMinutes": 120})
+	var b contracts.GatewayBinding
+	w.ok("gateway.enroll", obj{"invite": text, "label": "x"}, &b)
+	p.approve(id, b)
+	w.ok("gateway.confirm", obj{"gatewayId": b.GatewayID, "gatewayFingerprint": b.GatewayFingerprint}, &b)
+	look := func() contracts.GatewayBinding {
+		t.Helper()
+		var i inspected
+		w.ok("gateway.inspect", obj{}, &i)
+		return *i.Binding
+	}
+	w.stopM()
+	w.boot() // it is still known after a restart
+	b = look()
+	end, err := time.Parse(time.RFC3339, *b.ExpiresAt)
+	if left := time.Until(end); b.Status != active || err != nil || left < 118*time.Minute || left > 120*time.Minute {
+		t.Fatalf("%s until %v, %v", b.Status, *b.ExpiresAt, err)
+	}
+	w.e.later(2 * time.Hour)
+	if b = look(); b.Status != expired {
+		t.Fatalf("the access is over and the app says %s", b.Status)
+	}
+	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil || err.Params["reason"] != "GATEWAY_ENDED" {
+		t.Fatalf("%v", err)
+	}
 }
 
 // The owner of the gateway may move a computer while it is connected.

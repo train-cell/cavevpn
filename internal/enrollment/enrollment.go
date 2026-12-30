@@ -20,8 +20,12 @@ import (
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
-// Life is how long an invitation waits.
-const Life = 5 * time.Minute
+const (
+	// Life is how long an invitation waits.
+	Life = 5 * time.Minute
+	// maxStay is the longest time a guest may get at once.
+	maxStay = 30 * 24 * time.Hour
+)
 
 // Helper is the part of the privileged helper that concerns devices.
 type Helper interface {
@@ -85,19 +89,34 @@ func PeerOf(h netstate.Host, d gatewaystore.Device) (netstate.Peer, bool) {
 	p := netstate.Peer{ID: d.ID, PublicKey: d.PublicKey, Address4: v4.Addr(), Address6: v6.Addr(), GroupID: d.GroupID}
 	switch d.Status {
 	case gatewaystore.Active:
-		p.State = netstate.PeerActive
+		p.State, p.ExpiresAt = netstate.PeerActive, d.AccessEndsAt
 	case gatewaystore.Pending:
 		p.State, p.ExpiresAt = netstate.PeerPending, d.ExpiresAt
+		if d.AccessEndsAt != nil && d.AccessEndsAt.Before(*d.ExpiresAt) {
+			p.ExpiresAt = d.AccessEndsAt
+		}
 	default:
 		return p, false
 	}
 	return p, ok
 }
 
+// Wish says for whom an invitation is.
+type Wish struct {
+	Name    string `json:"name"`
+	GroupID string `json:"groupId"`
+	// StayMinutes makes the device a guest. Its access ends by itself so long
+	// after the invitation.
+	StayMinutes int `json:"stayMinutes"`
+}
+
 // Invite reserves an address and returns the public package for the device.
-func (s *Service) Invite(ctx context.Context, name, group string) (d gatewaystore.Device, text string, err error) {
-	if !invite.ValidName(name) {
+func (s *Service) Invite(ctx context.Context, w Wish) (d gatewaystore.Device, text string, err error) {
+	if !invite.ValidName(w.Name) {
 		return d, "", refuse("INVALID_REQUEST", "name")
+	}
+	if w.StayMinutes < 0 || w.StayMinutes > int(maxStay/time.Minute) {
+		return d, "", refuse("INVALID_REQUEST", "minutes")
 	}
 	var groupName string
 	err = s.Store.Do(ctx, func(t *gatewaystore.Tx) error {
@@ -105,7 +124,7 @@ func (s *Service) Invite(ctx context.Context, name, group string) (d gatewaystor
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(groups, func(g gatewaystore.Group) bool { return g.ID == group })
+		i := slices.IndexFunc(groups, func(g gatewaystore.Group) bool { return g.ID == w.GroupID })
 		if i < 0 {
 			if _, err := t.ActivePolicy(); errors.Is(err, gatewaystore.ErrNoPolicy) {
 				return refuse("AGENT_UNREACHABLE", "helper") // no group is known yet
@@ -113,7 +132,7 @@ func (s *Service) Invite(ctx context.Context, name, group string) (d gatewaystor
 			return refuse("NOT_FOUND", "group")
 		}
 		groupName = groups[i].Name
-		d, err = t.Invite(name, group, s.Host.DeviceSlots(), Life)
+		d, err = t.Invite(w.Name, w.GroupID, s.Host.DeviceSlots(), Life, time.Duration(w.StayMinutes)*time.Minute)
 		return err
 	})
 	if err != nil {
@@ -322,7 +341,7 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 	return s.Helper.RevokePeer(context.WithoutCancel(ctx), id)
 }
 
-// Expire ends invitations whose time is over.
+// Expire ends invitations and guests whose time is over.
 func (s *Service) Expire(ctx context.Context) error {
 	var ended []gatewaystore.Device
 	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) (err error) { ended, err = t.Expire(); return err }); err != nil {
@@ -330,7 +349,11 @@ func (s *Service) Expire(ctx context.Context) error {
 	}
 	var errs []error
 	for _, d := range ended {
-		errs = append(errs, s.Helper.RemovePeer(ctx, d.ID))
+		if d.Status == gatewaystore.Active {
+			errs = append(errs, s.Helper.RevokePeer(ctx, d.ID))
+		} else {
+			errs = append(errs, s.Helper.RemovePeer(ctx, d.ID))
+		}
 	}
 	if len(ended) > 0 {
 		s.changed()

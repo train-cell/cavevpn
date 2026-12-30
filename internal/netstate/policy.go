@@ -101,7 +101,7 @@ type Peer struct {
 	Address6  netip.Addr `json:"address6"`
 	GroupID   string     `json:"groupId"`
 	State     PeerState  `json:"state"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"` // pending devices only
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"` // of an invitation or a guest
 }
 
 // ProfileByID returns the profile or nil.

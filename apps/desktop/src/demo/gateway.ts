@@ -33,6 +33,7 @@ const device = (d: Pick<Api.Device, "id" | "name" | "groupId" | "status" | "code
   createdAt: at(-9e5),
   expiresAt: null,
   endedAt: null,
+  accessEndsAt: null,
   connected: false,
   lastHandshake: null,
   receivedBytes: 0,
@@ -281,10 +282,10 @@ export class DemoGateway {
     };
   }
 
-  private invite({ name, groupId }: Api.NewDevice): Answer {
+  private invite({ name, groupId, stayMinutes }: Api.NewDevice): Answer {
     if (!name?.trim()) return refused(422, "INVALID_REQUEST", "name");
     const n = ++this.made;
-    const made = device({ id: `dev-new-${n}`, name, groupId, status: "invited", code: "", addresses: [`10.83.100.${40 + n}`, `fd83:100::${28 + n}`], createdAt: this.time(), expiresAt: this.time(FRESH_MS) });
+    const made = device({ id: `dev-new-${n}`, name, groupId, status: "invited", code: "", addresses: [`10.83.100.${40 + n}`, `fd83:100::${28 + n}`], createdAt: this.time(), expiresAt: this.time(FRESH_MS), accessEndsAt: stayMinutes ? this.time(stayMinutes * 60_000) : null });
     this.devices = [...this.devices, made];
     this.record("device.invited", this.time());
     this.tell("devices");

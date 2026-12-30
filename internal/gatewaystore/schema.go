@@ -125,4 +125,6 @@ CREATE TABLE audit_events (
 ) STRICT;
 CREATE INDEX audit_age ON audit_events (at);
 `,
+	// A guest has an end from the beginning. Everybody else has none.
+	"ALTER TABLE device_bindings ADD COLUMN access_ends_at INTEGER;",
 }

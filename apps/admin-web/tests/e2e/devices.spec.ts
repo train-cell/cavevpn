@@ -86,3 +86,14 @@ test("the whole way works without a mouse, and the focus comes back", async ({ o
   await expect(dialog).toHaveCount(0);
   await expect(button).toBeFocused();
 });
+
+test("a guest is told apart from the others, with the time when its access ends", async ({ owner, gateway }) => {
+  await join(owner, gateway, "Laptop");
+  await join(owner, gateway, "Anna", "One day");
+  const line = (name: string): ReturnType<typeof owner.getByRole> => owner.getByRole("button", { name: new RegExp(name) });
+  await expect(line("Anna")).toContainText(/Home, guest until \d+ \w+,? \d\d:\d\d/);
+  await expect(line("Laptop")).not.toContainText("guest");
+  await line("Anna").click();
+  await expect(owner.getByRole("dialog", { name: "Anna" })).toContainText(/Access ends\s*\d+ \w+/);
+  await noBarriers(owner);
+});

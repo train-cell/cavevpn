@@ -83,7 +83,8 @@ type binding struct {
 	Status        string    `json:"status"`
 	PublicKey     string    `json:"publicKey"`
 	Addresses     []string  `json:"addresses"`
-	ExpiresAt     time.Time `json:"expiresAt,omitzero"`
+	ExpiresAt     time.Time `json:"expiresAt,omitzero"`    // of the invitation
+	AccessEndsAt  time.Time `json:"accessEndsAt,omitzero"` // when this computer is a guest
 	Group         string    `json:"group"`
 	Mode          string    `json:"mode"` // the path the gateway gives this computer
 	Endpoint      int       `json:"endpoint"`
@@ -194,7 +195,8 @@ func (m *Module) set(b *binding) {
 	m.mu.Unlock()
 }
 
-// current returns a copy. An invitation whose time ran out ended by itself.
+// current returns a copy. An invitation and a guest whose time ran out ended by
+// themselves.
 func (m *Module) current() *binding {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -202,7 +204,8 @@ func (m *Module) current() *binding {
 		return nil
 	}
 	b := *m.b
-	if b.Status == pending && !m.host.Now().Before(b.ExpiresAt) {
+	now := m.host.Now()
+	if b.Status == pending && !now.Before(b.ExpiresAt) || b.Status == active && !b.AccessEndsAt.IsZero() && !now.Before(b.AccessEndsAt) {
 		b.Status = expired
 	}
 	return &b
@@ -213,8 +216,12 @@ func (b *binding) view() contracts.GatewayBinding {
 		GatewayID: b.GatewayID, Label: b.Label, Status: b.Status, GatewayFingerprint: b.Code,
 		DevicePublicKey: b.PublicKey, DeviceFingerprint: netstate.KeyCode(b.PublicKey), PeerAddresses: b.Addresses,
 	}
-	if b.Status == pending || b.Status == expired {
-		s := b.ExpiresAt.UTC().Format(time.RFC3339)
+	end := b.AccessEndsAt
+	if end.IsZero() && (b.Status == pending || b.Status == expired) {
+		end = b.ExpiresAt
+	}
+	if !end.IsZero() {
+		s := end.UTC().Format(time.RFC3339)
 		v.ExpiresAt = &s
 	}
 	if b.Group != "" {
@@ -475,7 +482,7 @@ func (m *Module) confirm(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 // learn stores what the gateway said about this computer.
 func (m *Module) learn(ctx context.Context, b *binding, r record, a invite.Answer) *agentapi.Error {
 	n := *b
-	n.Status, n.Group, n.Mode = a.Status, a.Group, string(a.Mode)
+	n.Status, n.Group, n.Mode, n.AccessEndsAt = a.Status, a.Group, string(a.Mode), accessEnd(a)
 	stale := ""
 	if !same(r.Expected, a.Expected) {
 		r.Expected = a.Expected
@@ -494,6 +501,14 @@ func (m *Module) learn(ctx context.Context, b *binding, r record, a invite.Answe
 	m.forget(stale)
 	*b = n
 	return nil
+}
+
+// accessEnd is when the gateway stops to serve this computer, or never.
+func accessEnd(a invite.Answer) time.Time {
+	if a.Status != active || a.ExpiresAt == nil {
+		return time.Time{}
+	}
+	return a.ExpiresAt.UTC()
 }
 
 func same(a, b []netip.Addr) bool {
@@ -652,7 +667,7 @@ func (m *Module) ask(ctx context.Context, b *binding, r record, how func(context
 	m.heard = m.host.Mono()
 	m.mu.Unlock()
 	moved = string(a.Mode) != b.Mode || !same(a.Expected, r.Expected)
-	if !moved && a.Group == b.Group && at == b.Endpoint {
+	if !moved && a.Group == b.Group && at == b.Endpoint && accessEnd(a).Equal(b.AccessEndsAt) {
 		return false, true
 	}
 	b.Endpoint = at

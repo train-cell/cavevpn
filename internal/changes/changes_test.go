@@ -44,7 +44,7 @@ func setup(t *testing.T) *rig {
 	r := &rig{Service: &changes.Service{Store: s, Helper: h, Host: nettest.Host()}, h: h, t: t}
 	r.must(r.Adopt(bg))
 	r.must(s.Do(bg, func(tx *gatewaystore.Tx) (err error) {
-		if r.dev, err = tx.Invite("Laptop", "home", 100, time.Minute); err != nil {
+		if r.dev, err = tx.Invite("Laptop", "home", 100, time.Minute, 0); err != nil {
 			return err
 		}
 		return errors.Join(tx.BindKey(r.dev.ID, nettest.Key(10)), tx.Activate(r.dev.ID))

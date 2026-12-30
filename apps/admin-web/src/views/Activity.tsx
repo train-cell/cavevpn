@@ -72,6 +72,7 @@ export const AUDIT = {
   "device.joined": ["Συσκευή επιβεβαίωσε", "Device confirmed"],
   "device.key": ["Νέο κλειδί συσκευής", "New key of a device"],
   "device.revoked": ["Ανάκληση συσκευής", "Device revoked"],
+  "device.ended": ["Τέλος πρόσβασης επισκέπτη", "Access of a guest ended"],
   "change.applied": ["Εφαρμογή αλλαγής", "Change applied"],
   "change.confirmed": ["Η αλλαγή κρατήθηκε", "Change kept"],
   "change.undone": ["Η αλλαγή αναιρέθηκε", "Change undone"],

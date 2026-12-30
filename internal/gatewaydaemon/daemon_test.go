@@ -1332,7 +1332,7 @@ func TestEveryRouteAnswersAsDescribed(t *testing.T) {
 	next := nettest.Key(12)
 	s.do("POST", "/v1/devices/"+id+"/rotate-key", map[string]string{"publicKey": next, "fingerprint": netstate.KeyCode(next)}).is(200, "")
 	var e struct{ Device struct{ ID string } }
-	s.do("POST", "/v1/enrollments", map[string]string{"name": "Phone", "groupId": "home"}).is(201, "").into(&e)
+	s.do("POST", "/v1/enrollments", map[string]any{"name": "Phone", "groupId": "home", "stayMinutes": 60}).is(201, "").into(&e)
 	s.do("GET", "/v1/enrollments/"+e.Device.ID, nil).is(200, "")
 	s.do("DELETE", "/v1/enrollments/"+e.Device.ID, nil).is(200, "")
 	s.do("POST", "/v1/devices/"+id+"/revoke", nil).is(200, "")

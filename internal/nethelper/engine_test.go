@@ -351,6 +351,26 @@ func TestWaitingDeviceHasNoPathAndExpires(t *testing.T) {
 	r.must(r.PutPeer(bg, PeerArgs{Peer: d}))
 }
 
+// The end of a guest does not depend on the program that knows its name.
+func TestAGuestLeavesAlsoWhenNobodyAsks(t *testing.T) {
+	r := fresh(t)
+	d := device(1, "home")
+	end := r.c.Now().Add(time.Hour)
+	d.ExpiresAt = &end
+	r.must(r.PutPeer(bg, PeerArgs{Peer: d}))
+	if got := r.m.path("d2"); got != "HOME_GATEWAY" {
+		t.Fatalf("a guest uses %s", got)
+	}
+	r.c.advance(time.Hour)
+	if _, there := r.m.peers["d2"]; there {
+		t.Fatal("the guest is still there")
+	}
+	d.ExpiresAt = nil
+	if err := r.PutPeer(bg, PeerArgs{Peer: d}); Code(err) != "PERMISSION_DENIED" {
+		t.Fatalf("the key of the guest came back: %v", err)
+	}
+}
+
 func TestSmallChangesDoNotReloadRules(t *testing.T) {
 	r := fresh(t)
 	r.m.forget()

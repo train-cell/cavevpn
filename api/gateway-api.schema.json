@@ -169,6 +169,7 @@
         "createdAt",
         "expiresAt",
         "endedAt",
+        "accessEndsAt",
         "connected",
         "lastHandshake",
         "receivedBytes",
@@ -185,6 +186,7 @@
         "createdAt": {"type": "string", "format": "date-time"},
         "expiresAt": {"type": ["string", "null"], "format": "date-time"},
         "endedAt": {"type": ["string", "null"], "format": "date-time"},
+        "accessEndsAt": {"description": "When the access of a guest ends by itself. Null for everybody else.", "type": ["string", "null"], "format": "date-time"},
         "connected": {"type": ["boolean", "null"]},
         "lastHandshake": {"type": ["string", "null"], "format": "date-time"},
         "receivedBytes": {"type": ["integer", "null"], "minimum": 0},
@@ -330,7 +332,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["name", "groupId"],
-      "properties": {"name": {"type": "string"}, "groupId": {"type": "string"}}
+      "properties": {
+        "name": {"type": "string"},
+        "groupId": {"type": "string"},
+        "stayMinutes": {"description": "Makes the device a guest, whose access ends by itself after so many minutes.", "type": "integer", "minimum": 1, "maximum": 43200}
+      }
     },
     "Enrollment": {
       "type": "object",
@@ -762,12 +768,13 @@
     "DeviceFact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "group", "address"],
+      "required": ["id", "name", "group", "address", "ends"],
       "properties": {
         "id": {"type": "string"},
         "name": {"type": "string"},
         "group": {"description": "The name the group has now, when it exists now.", "type": "string"},
-        "address": {"type": "string"}
+        "address": {"type": "string"},
+        "ends": {"description": "When the access of a guest ends, else empty.", "type": "string"}
       }
     },
     "SelfCode": {"type": "object", "additionalProperties": false, "required": ["code"], "properties": {"code": {"type": "string"}}},

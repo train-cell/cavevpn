@@ -369,14 +369,14 @@ func (e *Engine) Probe(ctx context.Context, profile string) (Health, error) {
 	return h, nil
 }
 
-// schedule sets the timers for the next expiry of a rule and an invitation.
+// schedule sets the timers for the next expiry of a rule and of a device.
 func (e *Engine) schedule() {
 	now := e.now()
 	e.mu.RLock()
 	next, ok := e.running.NextExpiry()
 	var peer time.Time
 	for _, p := range e.peers {
-		if p.State == netstate.PeerPending && p.ExpiresAt != nil && (peer.IsZero() || p.ExpiresAt.Before(peer)) {
+		if p.ExpiresAt != nil && (peer.IsZero() || p.ExpiresAt.Before(peer)) {
 			peer = *p.ExpiresAt
 		}
 	}

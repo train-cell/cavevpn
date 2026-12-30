@@ -99,6 +99,7 @@ export type Device = {
   createdAt: string;
   expiresAt: string | null;
   endedAt: string | null;
+  accessEndsAt: string | null;
   connected: boolean | null;
   lastHandshake: string | null;
   receivedBytes: number | null;
@@ -180,6 +181,7 @@ export type DeviceKey = {
 export type NewDevice = {
   name: string;
   groupId: string;
+  stayMinutes?: number;
 };
 
 export type Enrollment = {
@@ -450,6 +452,7 @@ export type DeviceFact = {
   name: string;
   group: string;
   address: string;
+  ends: string;
 };
 
 export type SelfCode = {

@@ -37,6 +37,16 @@ const text = {
   nameHint: ["Για παράδειγμα «Κινητό της Άννας».", "For example “Anna's phone”."],
   group: ["Ομάδα", "Group"],
   groupHint: ["Η ομάδα ορίζει από πού βγαίνει στο Internet.", "The group decides where it goes out to the Internet."],
+  stay: ["Πόσο θα μείνει", "How long it stays"],
+  stayHint: ["Για επισκέπτη διάλεξε χρόνο. Μετά η πρόσβαση σταματά μόνη της και δεν παρατείνεται.", "Choose a time for a guest. Access then ends by itself and cannot be extended."],
+  always: ["Χωρίς λήξη", "No end"],
+  day: ["Μία ημέρα", "One day"],
+  threeDays: ["Τρεις ημέρες", "Three days"],
+  week: ["Μία εβδομάδα", "One week"],
+  month: ["Τριάντα ημέρες", "Thirty days"],
+  leaves: ["Η πρόσβαση λήγει", "Access ends"],
+  guestUntil: ["επισκέπτης έως {when}", "guest until {when}"],
+  left: ["Η πρόσβαση έληξε {when}", "Access ended {when}"],
   make: ["Φτιάξε πρόσκληση", "Create the invitation"],
   making: ["Φτιάχνεται", "Creating"],
   how: ["Ποια εφαρμογή έχει η συσκευή", "Which app the device uses"],
@@ -112,7 +122,7 @@ function describe(d: Device, say: Say, f: ReturnType<typeof useFormat>, now: num
       return { tone: "wait", words: `${say(d.status)}${time ? `, ${say("ends", { time })}` : ""}` };
     }
     case "revoked":
-      return { tone: "neutral", words: say("revoked", { when: d.endedAt ? f.away(d.endedAt, now) : "" }).trim() };
+      return { tone: "neutral", words: say(d.accessEndsAt && d.endedAt && d.endedAt >= d.accessEndsAt ? "left" : "revoked", { when: d.endedAt ? f.away(d.endedAt, now) : "" }).trim() };
     case "expired":
       return { tone: "neutral", words: say("expired") };
     default:
@@ -141,6 +151,7 @@ function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: st
                 <span>
                   {names.group(d.groupId)}
                   {isSelf(d, self) ? `, ${say("thisOne")}` : null}
+                  {d.accessEndsAt && d.endedAt === null ? `, ${say("guestUntil", { when: f.moment(d.accessEndsAt) })}` : null}
                 </span>
               </span>
               <Badge tone={tone}>{words}</Badge>
@@ -214,6 +225,15 @@ function KeyAndCode({ action, plain, busy, onAccept }: { action?: string; plain?
 
 type Kind = "cave" | "other";
 
+/** In minutes. The gateway counts from the invitation. */
+const STAYS = [
+  ["0", "always"],
+  ["1440", "day"],
+  ["4320", "threeDays"],
+  ["10080", "week"],
+  ["43200", "month"],
+] as const;
+
 function Invite({ groups, started, onClose }: { groups: readonly Group[]; started: Enrollment | null; onClose: () => void }): ReactElement {
   const { live, changes } = useTools();
   const say = useText(text);
@@ -222,6 +242,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   const { data } = useThing("devices");
   const [name, setName] = useState("");
   const [groupId, setGroup] = useState(groups[0]?.id ?? "");
+  const [stay, setStay] = useState("0");
   const [made, setMade] = useState<Enrollment | null>(started);
   const [kind, setKind] = useState<Kind>("cave");
   const { busy, error, run } = useCall();
@@ -234,7 +255,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   const make = (event: FormEvent): void => {
     event.preventDefault();
     void run("make", async () => {
-      setMade(await changes.critical(() => live.client.write<Enrollment>("POST", "/v1/enrollments", { name: name.trim(), groupId })));
+      setMade(await changes.critical(() => live.client.write<Enrollment>("POST", "/v1/enrollments", { name: name.trim(), groupId, ...(stay === "0" ? {} : { stayMinutes: Number(stay) }) })));
       await live.refresh("devices", "status");
     });
   };
@@ -285,6 +306,13 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {names.group(g.id)}: {names.profile(g.profileId)}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField label={say("stay")} hint={say("stayHint")} value={stay} onChange={(event) => setStay(event.target.value)}>
+              {STAYS.map(([minutes, key]) => (
+                <option key={minutes} value={minutes}>
+                  {say(key)}
                 </option>
               ))}
             </SelectField>
@@ -391,6 +419,7 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
             group !== undefined && [say("path"), names.profile(group.profileId)],
             [say("addresses"), device.addresses.join(", ")],
             [say("added"), f.moment(device.createdAt)],
+            device.accessEndsAt !== null && !ended && [say("leaves"), f.moment(device.accessEndsAt)],
             device.receivedBytes !== null && !ended && [say("received"), <span className="cv-num">{f.bytes(device.receivedBytes)}</span>],
             device.sentBytes !== null && !ended && [say("sent"), <span className="cv-num">{f.bytes(device.sentBytes)}</span>],
           ]}

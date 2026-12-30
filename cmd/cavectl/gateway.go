@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -349,6 +350,7 @@ func (c *cli) doubts(f api.BackupFinding) {
 			{c.tr("group", "ομάδα"), d.Now.Group, d.File.Group},
 			{c.tr("address", "διεύθυνση"), d.Now.Address, d.File.Address},
 			{c.tr("entry", "εγγραφή"), d.Now.ID, d.File.ID},
+			{c.tr("end of access", "λήξη πρόσβασης"), cmp.Or(d.Now.Ends, "-"), cmp.Or(d.File.Ends, "-")},
 		} {
 			if x.now != x.file {
 				fmt.Fprintf(c.out, "      %s: %s -> %s\n", x.what, printable(x.now), printable(x.file))
