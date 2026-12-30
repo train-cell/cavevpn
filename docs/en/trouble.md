@@ -124,22 +124,15 @@ This concerns the DNS provider, the service that checks your address, and the so
 
 ## The settings cannot be read
 
-*The settings cannot be read. The file was left as it is.* Disconnecting still works. The service makes a copy once a day, and you put it back by hand. On Linux:
+*The settings cannot be read. The file was left as it is.* Disconnecting still works. The service makes a copy once a day, and one command puts it back. It needs a stopped service, says from when the copy is, and asks first:
 
 ```bash
-sudo systemctl stop cavevpn-agent
-sudo sh -c 'cd /var/lib/cavevpn/agent && mkdir damaged && mv agent.db* damaged/ && cp -p damaged/agent.db.backup agent.db'
-sudo systemctl start cavevpn-agent
+sudo cavevpn restore-settings
 ```
 
-The damaged files are then in the folder `damaged`. To go back, stop the service, move them out of there and start it again. If there is no copy, the service starts with empty settings, and you add your exits again.
+While the service runs, the command changes nothing and prints how to stop and start it on your system. What you changed after the copy is not in it. The damaged file is not deleted: it stays in the same folder under a name with `damaged`. If there is no copy, the command says so and leaves everything as it was.
 
-The other systems have the same files in another folder, and nobody has tried this there:
-
-| System | Folder | Stop and start, as administrator |
-|---|---|---|
-| macOS | `/Library/Application Support/Cave VPN/agent` | `launchctl bootout system/io.github.train-cell.cavevpn.agent`, then restart the Mac |
-| Windows | `C:\ProgramData\Cave VPN\agent` | `Stop-Service CaveVPNAgent`, `Start-Service CaveVPNAgent` |
+On Windows, in a terminal with administrator rights: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" restore-settings`. Nobody has tried it on macOS and Windows yet.
 
 ## Still stuck
 
