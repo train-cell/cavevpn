@@ -38,7 +38,8 @@
       "proof": [
         "tests/ui/places.spec.ts::finds places in Greek and English, with and without accents",
         "tests/ui/globe.spec.ts::a click on an exit selects it and does not connect",
-        "tests/ui/globe.spec.ts::a computer without 3D graphics gets the flat map and every place"
+        "tests/ui/globe.spec.ts::a computer without 3D graphics gets the flat map and every place",
+        "tests/ui/globe.spec.ts::exits in close cities share signs, and none is lost or hidden at any scale"
       ],
       "also": [
         "Mullvad"
@@ -306,12 +307,12 @@
       "url": "https://windscribe.com/features",
       "checkedAt": "2026-12-28",
       "what": {
-        "en": "Says why a name is blocked without asking anybody. Keeps working when the path takes only smaller packets.",
-        "el": "Λέει γιατί αποκλείεται ένα όνομα χωρίς να ρωτά κανέναν. Συνεχίζει να δουλεύει όταν η διαδρομή δέχεται μόνο μικρότερα πακέτα."
+        "en": "Says why a name is blocked without asking anybody. Keeps working when the path takes only smaller packets. Finds the largest packet that gets to the exit.",
+        "el": "Λέει γιατί αποκλείεται ένα όνομα χωρίς να ρωτά κανέναν. Συνεχίζει να δουλεύει όταν η διαδρομή δέχεται μόνο μικρότερα πακέτα. Βρίσκει το μεγαλύτερο πακέτο που φτάνει στην έξοδο."
       },
       "limit": {
-        "en": "The packet size has no page of its own.",
-        "el": "Το μέγεθος πακέτου δεν έχει δική του σελίδα."
+        "en": "The packet size is checked only when you ask, and many exits do not answer.",
+        "el": "Το μέγεθος πακέτου ελέγχεται μόνο όταν το ζητήσεις, και πολλές έξοδοι δεν απαντούν."
       },
       "privacy": {
         "en": "The name that you type is not stored.",
@@ -337,7 +338,8 @@
         "internal/dns/dns_test.go::TestDecide",
         "tools/lab/run_lab_tests.py::smaller_mtu",
         "tools/lab/run_lab_tests.py::smaller_path_behind_exit",
-        "tests/ui/pages.spec.ts::says why a domain is blocked and offers an exception that ends"
+        "tests/ui/pages.spec.ts::says why a domain is blocked and offers an exception that ends",
+        "internal/engine/enginetest/pathsize_test.go::TestPathSize"
       ]
     },
     {
@@ -403,8 +405,8 @@
       "url": "https://support.cyberghostvpn.com/hc/en-us/articles/360021003560-How-to-Use-the-Advanced-Features-from-CyberGhost-VPN-on-macOS",
       "checkedAt": "2026-12-28",
       "what": {
-        "en": "A change is shown before it counts, with what it opens, and is undone if you do not confirm it.",
-        "el": "Κάθε αλλαγή φαίνεται πριν ισχύσει, με το τι ανοίγει, και αναιρείται αν δεν την επιβεβαιώσεις."
+        "en": "A change is shown before it counts, with what it opens, and is undone if you do not confirm it. The preview says what the profile does on the present network.",
+        "el": "Κάθε αλλαγή φαίνεται πριν ισχύσει, με το τι ανοίγει, και αναιρείται αν δεν την επιβεβαιώσεις. Η προεπισκόπηση λέει τι κάνει το προφίλ στο τωρινό δίκτυο."
       },
       "limit": {
         "en": "A sign-in page of a network is never passed by itself, and only Linux with NetworkManager recognizes one.",
@@ -434,7 +436,8 @@
         "internal/engine/enginetest/policy_test.go::TestPreviewsAreExact",
         "tools/lab-engine/agent_lab.py::change_is_undone",
         "internal/engine/enginetest/policy_test.go::TestSignInPageDoesNotOpenAStrictProfile",
-        "tools/lab-engine/agent_lab.py::a_hotel_wants_a_sign_in"
+        "tools/lab-engine/agent_lab.py::a_hotel_wants_a_sign_in",
+        "internal/engine/enginetest/here_test.go::TestWhatAProfileDoesOnThisNetwork"
       ]
     },
     {
@@ -2157,6 +2160,41 @@
         "internal/engine/enginetest/speed_test.go::TestSpeedThatTheTunnelDidNotCarry",
         "internal/engine/enginetest/speed_console_test.go::TestSpeedInATerminal",
         "tests/ui/speed.spec.ts::asks first, shows its steps and ends connected with both results"
+      ]
+    },
+    {
+      "id": "F-EXIT-BY-HAND",
+      "what": {
+        "en": "An exit can be typed by hand, without a file. New details show what they change, and the exit in use is exchanged with a way back.",
+        "el": "Μια έξοδος γράφεται και με το χέρι, χωρίς αρχείο. Τα νέα στοιχεία δείχνουν τι αλλάζουν, και η έξοδος που χρησιμοποιείται αλλάζει με δρόμο επιστροφής."
+      },
+      "limit": {
+        "en": "The exchange of the exit in use has been tried with a simulated system and not over a real tunnel.",
+        "el": "Η αλλαγή της εξόδου που χρησιμοποιείται δοκιμάστηκε με προσομοίωση του συστήματος και όχι σε πραγματική σήραγγα."
+      },
+      "privacy": {
+        "en": "The private key goes to the service on this computer and is not shown again.",
+        "el": "Το ιδιωτικό κλειδί πηγαίνει στην υπηρεσία αυτού του υπολογιστή και δεν εμφανίζεται ξανά."
+      },
+      "needs": {
+        "en": "The address and the public key of a WireGuard server.",
+        "el": "Τη διεύθυνση και το δημόσιο κλειδί ενός server WireGuard."
+      },
+      "stage": "M3",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T18"
+      ],
+      "proof": [
+        "tests/ui/exits.spec.ts::goes through the same check as a file, and the page keeps no key",
+        "tests/ui/exits.spec.ts::are kept only when a person says that they work",
+        "internal/engine/enginetest/exchange_test.go::TestExitInUseIsExchanged",
+        "internal/engine/enginetest/exchange_test.go::TestUnconfirmedExitIsNotKept"
       ]
     },
     {

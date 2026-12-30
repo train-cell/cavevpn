@@ -68,7 +68,7 @@ The new interface beside the first prototype, on an Apple M5 Max that also did o
 | First useful screen, median | 28 ms | 51 ms | 300 ms |
 | Globe visible, median | 61 ms | 52 ms | 800 ms |
 | Answer of the search, p95 | 3.8 ms | 2.2 ms | 16 ms |
-| Turning the globe | 60 frames each second | 60 | 60 |
+| Turning the globe, also close up | 60 frames each second | 60 | 60 |
 | Frames drawn while nothing happens | 0 | 0 | 0 |
 | Processor while nothing happens | 0.5 ms each second | 0.1 ms | 5 ms |
 | Memory of the page, at first and after 200 changes of view | 83 and 98 MB | 60 and 62 MB | |
