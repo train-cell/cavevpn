@@ -2,7 +2,7 @@
 
 Ελληνικά: [docs/el/build-matrix.md](el/build-matrix.md)
 
-Last check: 2026-12-29, on macOS 26.6 arm64 with OrbStack (Linux kernel 7.2.9).
+Last check: 2026-12-30, on macOS 26.6 arm64 with OrbStack (Linux kernel 7.2.9).
 
 A successful build does not mean that the program works on that system. What has really run is in [adapter-conformance.md](adapter-conformance.md).
 

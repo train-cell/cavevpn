@@ -10,8 +10,8 @@ English: [docs/adapter-conformance.md](../adapter-conformance.md)
 |---|---|---|---|
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Επαληθευμένο στο εργαστήριο** με Ubuntu 24.04 και Fedora 44 | Πραγματικός υπολογιστής με Wi-Fi, αναστολή, μπαταρία |
 | Linux x86_64 | ο ίδιος | **Επαληθευμένο στο εργαστήριο** σε μηχάνημα του GitHub, με τα ίδια σενάρια | Πραγματικός υπολογιστής, όπως πάνω |
-| macOS | `internal/platform/darwin` | Έχει τρέξει σε εικονικά Mac του GitHub με macOS 26 και macOS 15, ποτέ σε κανονικό | Mac για δοκιμές |
-| Windows | `internal/platform/windows`, `native/windows` | Η φραγή, η σήραγγα και τα φίλτρα, σε Windows Server 2025 του GitHub | Windows 11 x64, αναστολή και Wi-Fi |
+| macOS | `internal/platform/darwin` | Έχει τρέξει σε Mac του GitHub με Apple silicon (macOS 26 και macOS 15) και με Intel (macOS 15), ποτέ σε κανονικό | Mac για δοκιμές |
+| Windows | `internal/platform/windows`, `native/windows` | Η εγκατάσταση μαζί με το παράθυρο, η φραγή, η σήραγγα και τα φίλτρα, σε Windows Server 2025 του GitHub | Windows 11 x64, αναστολή και Wi-Fi |
 
 ## Δυνατότητες
 
@@ -133,7 +133,7 @@ PASS remove_everything (1.6s): 57 lines of system state identical before and aft
 
 ## Σενάρια σε macOS και Windows
 
-Τρέχουν σε μηχανήματα του GitHub που μετά πετιούνται: εικονικά Mac με macOS 26 και macOS 15, και Windows Server 2025. Η έξοδος είναι δικός μας υπολογιστής δίπλα τους. Πώς δουλεύουν το λέει το [lab-topology.md](lab-topology.md). Τελευταία πλήρης εκτέλεση: 2026-12-30. Κάθε σενάριο του πίνακα πέρασε, και κανένα δεν είδε πακέτο δίπλα από τη σήραγγα.
+Τρέχουν σε μηχανήματα του GitHub που μετά πετιούνται: εικονικά Mac με macOS 26 και macOS 15, ένα Mac με Intel και macOS 15, και Windows Server 2025. Η έξοδος είναι δικός μας υπολογιστής δίπλα τους. Πώς δουλεύουν το λέει το [lab-topology.md](lab-topology.md). Τελευταία πλήρης εκτέλεση: 2026-12-30. Κάθε σενάριο του πίνακα πέρασε, και κανένα δεν είδε πακέτο δίπλα από τη σήραγγα.
 
 | Περίπτωση | macOS | Windows |
 |---|---|---|
