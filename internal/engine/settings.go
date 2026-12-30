@@ -134,16 +134,21 @@ func (e *Engine) showExit(x *exit, places map[string]exits.Place, usedBy []strin
 	return o
 }
 
+// Entries of one answer at most, so that it stays below ipc.MaxResponse.
+const (
+	pageSize  = 200   // for exits and profiles
+	pageRules = 2_000 // for rules, which are short
+)
+
 // page cuts a list that is sorted by a stable key. The cursor is the last key
 // seen, so entries that come or go in between do not shift the rest.
-func page[T any](all []T, key func(T) string, cursor *string, limit *int64) ([]T, *string) {
+func page[T any](all []T, key func(T) string, cursor *string, limit *int64, n int) ([]T, *string) {
 	from := 0
 	if cursor != nil {
 		for from < len(all) && key(all[from]) <= *cursor {
 			from++
 		}
 	}
-	n := 200
 	if limit != nil && *limit < int64(n) {
 		n = int(*limit)
 	}
@@ -170,7 +175,7 @@ func (e *Engine) exitsList(c *call) (any, *agentapi.Error) {
 	}
 	key := func(x *exit) string { return order(x.CreatedAt, x.ExitID) }
 	slices.SortFunc(all, func(a, b *exit) int { return cmp.Compare(key(a), key(b)) })
-	cut, next := page(all, key, req.Cursor, req.Limit)
+	cut, next := page(all, key, req.Cursor, req.Limit, pageSize)
 	out := contracts.ExitsListResponse{Items: []contracts.Exit{}, NextCursor: next}
 	for _, x := range cut {
 		out.Items = append(out.Items, e.showExit(x, places, e.m.usedBy(x.ExitID)))
@@ -191,7 +196,7 @@ func (e *Engine) profilesList(c *call) (any, *agentapi.Error) {
 	}
 	key := func(p *storage.Profile) string { return order(p.CreatedAt, p.ProfileID) }
 	slices.SortFunc(all, func(a, b *storage.Profile) int { return cmp.Compare(key(a), key(b)) })
-	cut, next := page(all, key, req.Cursor, req.Limit)
+	cut, next := page(all, key, req.Cursor, req.Limit, pageSize)
 	out := contracts.ProfilesListResponse{Items: []contracts.Profile{}, NextCursor: next}
 	for _, p := range cut {
 		out.Items = append(out.Items, p.Profile)
@@ -737,17 +742,21 @@ func (e *Engine) switchFilters(on map[string]bool) *change {
 
 const maxException = 24 * 60 // minutes
 
-func (e *Engine) exceptionsList(*call) (any, *agentapi.Error) {
+func (e *Engine) exceptionsList(c *call) (any, *agentapi.Error) {
+	var req contracts.ExceptionsListRequest
+	_ = json.Unmarshal(c.raw, &req)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := contracts.ExceptionsListResponse{Items: []contracts.Exception{}}
+	all := []contracts.Exception{}
 	for _, l := range e.m.leases {
 		if d, ok := readException(l); ok && leaseLeft(l, e.now(), e.mono()) > 0 {
-			out.Items = append(out.Items, showException(l, d))
+			all = append(all, showException(l, d))
 		}
 	}
-	slices.SortFunc(out.Items, func(a, b contracts.Exception) int { return cmp.Compare(a.CreatedAt+a.ID, b.CreatedAt+b.ID) })
-	return out, nil
+	key := func(x contracts.Exception) string { return x.CreatedAt + " " + x.ID }
+	slices.SortFunc(all, func(a, b contracts.Exception) int { return cmp.Compare(key(a), key(b)) })
+	items, next := page(all, key, req.Cursor, req.Limit, pageRules)
+	return contracts.ExceptionsListResponse{Items: items, NextCursor: next}, nil
 }
 
 func showException(l storage.Lease, d exceptionDoc) contracts.Exception {
@@ -817,13 +826,17 @@ func (e *Engine) exceptionsRemove(c *call) (*change, *agentapi.Error) {
 	return ch, nil
 }
 
-func (e *Engine) personalRulesList(*call) (any, *agentapi.Error) {
-	out := contracts.PersonalRulesListResponse{Items: []contracts.PersonalRulesListResponseItemsItem{}}
+func (e *Engine) personalRulesList(c *call) (any, *agentapi.Error) {
+	var req contracts.PersonalRulesListRequest
+	_ = json.Unmarshal(c.raw, &req)
+	all := []contracts.PersonalRulesListResponseItemsItem{}
 	for _, r := range e.personal() {
-		out.Items = append(out.Items, contracts.PersonalRulesListResponseItemsItem{ID: r.ID, Domain: r.Domain, IncludeSubdomains: r.IncludeSubdomains, CreatedAt: stamp(r.CreatedAt)})
+		all = append(all, contracts.PersonalRulesListResponseItemsItem{ID: r.ID, Domain: r.Domain, IncludeSubdomains: r.IncludeSubdomains, CreatedAt: stamp(r.CreatedAt)})
 	}
-	slices.SortFunc(out.Items, func(a, b contracts.PersonalRulesListResponseItemsItem) int { return cmp.Compare(a.Domain, b.Domain) })
-	return out, nil
+	key := func(r contracts.PersonalRulesListResponseItemsItem) string { return r.Domain }
+	slices.SortFunc(all, func(a, b contracts.PersonalRulesListResponseItemsItem) int { return cmp.Compare(key(a), key(b)) })
+	items, next := page(all, key, req.Cursor, req.Limit, pageRules)
+	return contracts.PersonalRulesListResponse{Items: items, NextCursor: next}, nil
 }
 
 const maxPersonal = 10_000

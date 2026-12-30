@@ -15,6 +15,7 @@ The message shapes live in [`packages/contracts/v1`](../packages/contracts/v1). 
 - `CAVEVPN_AGENT_SOCKET` overrides the address in development builds and in the lab. Release builds of the desktop app ignore it.
 - Messages are UTF-8 JSON, one object per line. A connection stays open and can carry several requests at once. Match answers by `requestId`.
 - A request line may be up to 64 KiB. `exits.inspect` may be up to 2 MiB on the wire, for 1 MiB of profile text. A response line may be up to 1 MiB.
+- Lists that can get long come in pages: `exits.list`, `profiles.list`, `exceptions.list`, `personalRules.list` and `audit.list`. Ask again with `nextCursor` as `cursor` until it is null or missing. A page never has more than fits into one line, also when `limit` asks for more.
 - The agent answers within 2 seconds. Longer work returns an operation immediately and continues through events.
 
 ## Who may connect

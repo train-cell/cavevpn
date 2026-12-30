@@ -963,7 +963,18 @@
       "request": {
         "type": "object",
         "required": [],
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
         "additionalProperties": false
       },
       "response": {
@@ -977,6 +988,13 @@
             "items": {
               "$ref": "exception.schema.json"
             }
+          },
+          "nextCursor": {
+            "description": "Ask again with it for the rest. It is missing or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -995,7 +1013,8 @@
               "createdAt": "2026-12-29T10:00:00Z",
               "expiresAt": "2026-12-29T10:15:00Z"
             }
-          ]
+          ],
+          "nextCursor": null
         }
       }
     },
@@ -1102,7 +1121,18 @@
       "request": {
         "type": "object",
         "required": [],
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
         "additionalProperties": false
       },
       "response": {
@@ -1140,6 +1170,13 @@
               },
               "additionalProperties": false
             }
+          },
+          "nextCursor": {
+            "description": "Ask again with it for the rest. It is missing or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -1154,7 +1191,8 @@
               "includeSubdomains": true,
               "createdAt": "2026-12-29T10:00:00Z"
             }
-          ]
+          ],
+          "nextCursor": null
         }
       }
     },

@@ -290,10 +290,13 @@ type ExceptionsAddRequest struct {
 }
 
 type ExceptionsListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int64  `json:"limit,omitempty"`
 }
 
 type ExceptionsListResponse struct {
-	Items []Exception `json:"items"`
+	Items      []Exception `json:"items"`
+	NextCursor *string     `json:"nextCursor,omitempty"`
 }
 
 type ExceptionsRemoveRequest struct {
@@ -712,10 +715,13 @@ type PersonalRulesAddResponse struct {
 }
 
 type PersonalRulesListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int64  `json:"limit,omitempty"`
 }
 
 type PersonalRulesListResponse struct {
-	Items []PersonalRulesListResponseItemsItem `json:"items"`
+	Items      []PersonalRulesListResponseItemsItem `json:"items"`
+	NextCursor *string                              `json:"nextCursor,omitempty"`
 }
 
 type PersonalRulesListResponseItemsItem struct {

@@ -586,9 +586,13 @@ export interface CommandMap {
   };
   "exceptions.list": {
     kind: "read";
-    request: Record<string, never>;
+    request: {
+      cursor?: string | null;
+      limit?: number;
+    };
     response: {
       items: Array<Exception>;
+      nextCursor?: string | null;
     };
   };
   "exceptions.add": {
@@ -612,7 +616,10 @@ export interface CommandMap {
   };
   "personalRules.list": {
     kind: "read";
-    request: Record<string, never>;
+    request: {
+      cursor?: string | null;
+      limit?: number;
+    };
     response: {
       items: Array<{
         id: string;
@@ -620,6 +627,7 @@ export interface CommandMap {
         includeSubdomains: boolean;
         createdAt: string;
       }>;
+      nextCursor?: string | null;
     };
   };
   "personalRules.add": {
