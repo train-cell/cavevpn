@@ -815,6 +815,12 @@ test.describe("settings and help", () => {
 
   // Each of these once promised more than the service does.
   const honest: Record<string, { topic: [string, string]; en: string[]; el: string[]; never?: RegExp }> = {
+    "what the provider of an exit sees": {
+      topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
+      en: ["sees the connections that leave it: to which addresses, often with the name of the site, when, and how much data. It also knows who pays."],
+      el: ["βλέπει τις συνδέσεις που βγαίνουν από αυτόν: προς ποιες διευθύνσεις, συχνά με το όνομα της σελίδας, πότε και πόσα δεδομένα. Ξέρει και ποιος πληρώνει."],
+      never: /can see that there is traffic|βλέπει ότι υπάρχει κίνηση/,
+    },
     "which filters need a list first": {
       topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
       en: ["For phishing and malicious domains you first have to download a list, on the Filters page."],
