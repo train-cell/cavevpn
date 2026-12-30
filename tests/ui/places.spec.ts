@@ -1,4 +1,4 @@
-import { expect, test } from "../../apps/desktop/e2e/harness";
+import { expect, test, type Locator } from "../../apps/desktop/e2e/harness";
 
 const first = ".places [data-row]";
 
@@ -39,6 +39,72 @@ test("an exit that is known not to answer says so in its row, and is not among t
   await cave.page.getByRole("button", { name: "All exits" }).click();
   await expect(cave.row("Tokyo")).toContainText("Does not answer");
   expect(await cave.commands()).toEqual([]);
+});
+
+test("an empty search leads back to the current choice", async ({ cave }) => {
+  await cave.open({ exits: 1000, lang: "en", scene: "OFF" });
+  await cave.mapReady();
+  const list = (await cave.page.locator(".places__scroll").boundingBox())!;
+  const seen = async (row: Locator): Promise<boolean> => {
+    const box = await row.boundingBox();
+    return box !== null && box.y >= list.y && box.y + box.height <= list.y + list.height + 1;
+  };
+  // An exit deep in the list. Its country is closed, so its row does not even exist.
+  const label = await cave.page.evaluate(async () => {
+    const { index, agent } = window.caveDemo!;
+    const all = (await agent.call("exits.list", {})).items;
+    return all.filter((e) => index.countryOf(e.locationId)?.code === "ZA" && !e.favorite && e.rank === null)[0]!.label;
+  });
+  const row = cave.page.locator('.places [data-row][aria-current="true"]');
+  // The groups are there again when the results are gone.
+  const groups = cave.page.locator("#group-available");
+  await cave.find(label);
+  await cave.row(label).first().click();
+  await cave.search.fill("");
+  await expect(groups).toBeAttached();
+  await expect(row).toContainText(label);
+  await expect.poll(() => seen(row)).toBe(true);
+
+  // Looking for something else and giving up changes nothing. Neither does the button beside the field.
+  for (const clear of [() => cave.search.press("Escape"), () => cave.page.getByRole("button", { name: "Clear the search" }).click()]) {
+    await cave.find("Portugal");
+    await expect(cave.page.locator(first).first()).toContainText("Portugal");
+    await clear();
+    await expect(cave.search).toBeFocused();
+    await expect(groups).toBeAttached();
+    await expect(row).toContainText(label);
+    await expect.poll(() => seen(row)).toBe(true);
+  }
+
+  expect(await cave.commands()).toEqual([]);
+});
+
+test("an empty search leads back to a place without an exit, or at least to its country", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  const groups = cave.page.locator("#group-countries");
+  await cave.find("Lisbon");
+  await cave.row("Lisbon").first().click();
+  await cave.search.fill("");
+  await expect(groups).toBeAttached();
+  await expect(cave.page.locator('.places [data-row][aria-current="true"]')).toContainText("Lisbon");
+  await expect(cave.row("Lisbon")).toBeInViewport();
+  // An open country with exits lists those and not its other cities.
+  await cave.find("Munich");
+  await cave.row("Munich").first().click();
+  await cave.search.fill("");
+  await expect(groups).toBeAttached();
+  await expect(cave.row("Germany").filter({ hasText: "1 exit" })).toBeInViewport();
+});
+
+test("without a choice an empty search leads back to the exit in use", async ({ cave }) => {
+  // In a low window, in the last country, and neither recommended nor a favorite, it is not among the first rows.
+  await cave.page.setViewportSize({ width: 1440, height: 560 });
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.page.evaluate(() => window.caveDemo!.agent.setExits((all) => all.map((e) => ({ ...e, favorite: false, rank: null, locationId: e.exitId === "exit-fra" ? "city-us-new-york" : e.locationId }))));
+  await expect(cave.row("In use now")).not.toBeInViewport();
+  await cave.find("Zimbabwe");
+  await cave.search.press("Escape");
+  await expect(cave.row("In use now")).toBeInViewport();
 });
 
 test("Control or Command and K reaches the field from every page, and Enter only previews", async ({ cave, browserName }) => {

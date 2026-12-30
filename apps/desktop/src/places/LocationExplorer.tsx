@@ -1,4 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { flushSync } from "react-dom";
 import { ChevronRight, CircleX, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
@@ -266,17 +267,32 @@ export function LocationExplorer(): ReactElement {
     [app, exitId, placeId, chosenGateway, activeId, lang, toggle],
   );
 
-  // A choice made on the map shows in the list too. The card below the list has taken its room by then.
+  // A choice made on the map shows in the list too, and an empty search field leads back to it,
+  // or to what is in use. The card below the list has taken its room by then.
   const rows = useRef(sections);
   rows.current = sections;
+  const searching = wanted.trim() !== "";
+  const before = useRef<{ choice: string | null; searching: boolean }>({ choice: null, searching: false });
   useEffect(() => {
-    const target = exitId ?? placeId;
+    const choice = exitId ?? placeId;
+    const cleared = before.current.searching && !searching;
+    const target = cleared ? (choice ?? activeId) : choice === before.current.choice ? null : choice;
+    before.current = { choice, searching };
     if (target === null) return undefined;
     const frame = requestAnimationFrame(() => {
-      list.current?.reveal(rows.current.flatMap((s) => s.rows.filter((r) => rowTarget(r) === target).map((r) => r.key)));
+      const keysOf = (id: string): string[] => rows.current.flatMap((s) => s.rows.filter((r) => rowTarget(r) === id).map((r) => r.key));
+      let keys = keysOf(target);
+      const country = geoIndex.countryOf(exits.data?.find((e) => e.exitId === target)?.locationId ?? target);
+      if (keys.length === 0 && country && keysOf(country.id).length > 0) {
+        // Its row exists only while its country is open.
+        flushSync(() => setOpened((old) => new Map(old).set(country.id, true)));
+        keys = keysOf(target);
+        if (keys.length === 0) keys = keysOf(country.id);
+      }
+      list.current?.reveal(keys);
     });
     return () => cancelAnimationFrame(frame);
-  }, [exitId, placeId]);
+  }, [exitId, placeId, searching]);
 
   const total = sections.reduce((sum, s) => sum + s.count, 0);
   const empty = sections.length === 0;
