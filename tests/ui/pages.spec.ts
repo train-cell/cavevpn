@@ -112,6 +112,44 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview", "policy.apply"]);
   });
 
+  test("a change that was undone without the person says so until it is read", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    const pending = (changeId: string): Promise<void> =>
+      cave.page.evaluate((id) => {
+        const { agent } = window.caveDemo!;
+        agent.emit("policy.pending", { changeId: id, expiresAt: new Date(Date.now() + 60_000).toISOString(), remainingSeconds: 60 });
+      }, changeId);
+    const settle = (changeId: string, outcome: "confirmed" | "rolled-back"): Promise<void> => cave.page.evaluate(([id, how]) => window.caveDemo!.agent.emit("policy.settled", { changeId: id, outcome: how }), [changeId, outcome] as const);
+    const undone = cave.page.getByRole("alert").filter({ hasText: "The change was undone" });
+    await pending("change-1");
+    await expect(button(cave, "Keep the change")).toBeVisible();
+    await settle("change-1", "rolled-back");
+    await expect(undone).toContainText("the earlier settings are in force again");
+    // Somebody who was away for an hour, or on another page, reads it as well.
+    await cave.advance(3_600_000);
+    await cave.page.evaluate(() => (location.hash = "#/filters"));
+    await expect(cave.page.getByRole("heading", { level: 1 })).toHaveText("Filters");
+    await expect(undone).toBeVisible();
+    await undone.getByRole("button", { name: "Dismiss" }).click();
+    await expect(undone).toHaveCount(0);
+    await expect(cave.page.locator("#main")).toBeFocused();
+
+    // A new question takes the place of an old answer.
+    await pending("change-2");
+    await settle("change-2", "rolled-back");
+    await expect(undone).toBeVisible();
+    await pending("change-3");
+    await expect(undone).toHaveCount(0);
+    // Who takes it back knows it, and who keeps it too.
+    await button(cave, "Go back now").click();
+    await expect(cave.page.getByText("The earlier settings are back.")).toBeVisible();
+    await expect(undone).toHaveCount(0);
+    await pending("change-4");
+    await settle("change-4", "confirmed");
+    await expect(cave.page.getByText("The change was kept.")).toBeVisible();
+    await expect(undone).toHaveCount(0);
+  });
+
   test("a rule that was given for another network does not read as if it opened something here", async ({ cave }) => {
     await cave.open({ scene: "EXIT_ACTIVE", lang: "en", moved: true }, "firewall");
     const rules = cave.page.getByRole("region", { name: "Rules", exact: true }).first();

@@ -59,6 +59,7 @@ export interface AgentState extends Lists {
    * the person picked it. Kept in memory only, because it is a history.
    */
   last: { exitId: string; picked: boolean } | null;
+  /** How the last change that waited for the person ended, until the window has told it. */
   settled: { changeId: string; outcome: "confirmed" | "rolled-back" } | null;
   ticks: readonly Tick[];
   /** What the model of the person wrote, by the question it belongs to. */
@@ -288,7 +289,7 @@ export function createAgent(bridge: Bridge): Agent {
     if (link !== "ready") {
       // What was true before the break proves nothing after it. Only a new
       // snapshot can confirm a state again, even if the link comes back first.
-      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], settled: null, soFar: null, speed: { ...speed, data: speed.data && { ...speed.data, running: null } }, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
+      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], soFar: null, speed: { ...speed, data: speed.data && { ...speed.data, running: null } }, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
       return;
     }
     store.set({ link, accessCommand: null });

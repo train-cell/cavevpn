@@ -1,4 +1,5 @@
-import { useEffect, type ReactElement } from "react";
+import { useEffect, useRef, type ReactElement } from "react";
+import { X } from "lucide-react";
 import { Button, Alert, errorText, reasonText, useToast } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePending, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
@@ -15,6 +16,9 @@ const T = texts({
   sending: ["Αποστολή…", "Sending…"],
   confirmed: ["Η αλλαγή κρατήθηκε.", "The change was kept."],
   rolledBack: ["Οι προηγούμενες ρυθμίσεις επέστρεψαν.", "The earlier settings are back."],
+  undone: ["Η αλλαγή αναιρέθηκε", "The change was undone"],
+  undoneText: ["Δεν επιβεβαιώθηκε, οπότε ισχύουν ξανά οι προηγούμενες ρυθμίσεις. Αν τη θέλεις ακόμη, κάνε την ξανά και μετά πάτησε «Κράτησε την αλλαγή».", "It was not confirmed, so the earlier settings are in force again. If you still want it, make it again and then press “Keep the change”."],
+  dismiss: ["Κλείσιμο μηνύματος", "Dismiss"],
   recovery: ["Μια αλλαγή δικτύου δεν ολοκληρώθηκε", "A network change did not finish"],
   recoveryText: ["Δες τι άλλαξε και επανάφερέ το με ασφάλεια.", "See what changed and restore it safely."],
   open: ["Άνοιγμα ανάκτησης", "Open recovery"],
@@ -36,11 +40,42 @@ export function PendingChange(): ReactElement | null {
   const failure = useFailure("policy-confirm");
   const failureBack = useFailure("policy-rollback");
   useTicker(pending !== null);
+  /** The change that the person took back here. */
+  const taken = useRef<string | null>(null);
+  const forget = (): void => app.agent.store.set({ settled: null });
   useEffect(() => {
-    if (settled) toast(t(settled.outcome === "confirmed" ? "confirmed" : "rolledBack"));
+    // One that was undone without the person stays on the page until it is read.
+    if (!settled || (settled.outcome === "rolled-back" && settled.changeId !== taken.current)) return;
+    toast(t(settled.outcome === "confirmed" ? "confirmed" : "rolledBack"));
+    forget();
     // Only a new outcome speaks, not a new language.
   }, [settled]);
-  if (!pending) return null;
+  if (!pending) {
+    if (settled?.outcome !== "rolled-back" || settled.changeId === taken.current) return null;
+    return (
+      <Alert
+        className="notice"
+        tone="wait"
+        live="alert"
+        title={t("undone")}
+        actions={
+          <Button
+            variant="quiet"
+            icon={<X size={16} aria-hidden="true" />}
+            onClick={() => {
+              forget();
+              // The button goes away, and the keyboard goes on at the page behind it.
+              document.getElementById("main")?.focus({ preventScroll: true });
+            }}
+          >
+            {t("dismiss")}
+          </Button>
+        }
+      >
+        {t("undoneText")}
+      </Alert>
+    );
+  }
   const left = pending.remainingSeconds * 1000 - (clock().mono() - since);
   const error = failure ?? failureBack;
   return (
@@ -54,7 +89,14 @@ export function PendingChange(): ReactElement | null {
           <Button variant="primary" disabled={left <= 0 || leaving} pending={confirming ? t("sending") : null} onClick={() => void app.actions.call("policy-confirm", "policy.confirm", { changeId: pending.changeId })}>
             {t("keep")}
           </Button>
-          <Button disabled={confirming} pending={leaving ? t("sending") : null} onClick={() => void app.actions.call("policy-rollback", "policy.rollback", { changeId: pending.changeId })}>
+          <Button
+            disabled={confirming}
+            pending={leaving ? t("sending") : null}
+            onClick={() => {
+              taken.current = pending.changeId;
+              void app.actions.call("policy-rollback", "policy.rollback", { changeId: pending.changeId });
+            }}
+          >
             {t("back")}
           </Button>
         </>
