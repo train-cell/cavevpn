@@ -24,6 +24,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/engine"
 	"github.com/train-cell/cavevpn/internal/filters"
+	"github.com/train-cell/cavevpn/internal/ipc/schema"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/telemetry"
 	"github.com/train-cell/cavevpn/internal/updates"
@@ -205,7 +206,13 @@ func everywhere(t *testing.T, plant func(w *world, m *module)) *canary.Search {
 
 		// What a person gives away to somebody who helps.
 		report := a.ask("diagnostics.preview", set{"includeRecentCodes": true})
-		search.Look("report", []byte(a.ask("diagnostics.save", set{"previewId": report["previewId"]})["content"].(string)))
+		saved := []byte(a.ask("diagnostics.save", set{"previewId": report["previewId"]})["content"].(string))
+		search.Look("report", saved)
+		if b, err := os.ReadFile("../../../packages/contracts/files/diagnostics-report.schema.json"); err != nil {
+			t.Error(err)
+		} else if form, err := schema.Compile(b); err != nil || form.ValidateJSON(saved) != nil {
+			t.Errorf("the report does not fit its schema: %v\n%s", err, saved)
+		}
 		for _, who := range []*app{a, b} {
 			who.ask("service.status", set{})
 			who.ask("core.snapshot", set{})
