@@ -677,6 +677,10 @@ pub enum MetricLabelsCheck {
     Egress,
     #[serde(rename = "block")]
     Block,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "exit-address")]
+    ExitAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -867,6 +871,10 @@ pub enum MetricSummarySeriesItemLabelsCheck {
     Egress,
     #[serde(rename = "block")]
     Block,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "exit-address")]
+    ExitAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

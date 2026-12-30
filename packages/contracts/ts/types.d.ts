@@ -200,7 +200,7 @@ export interface MetricSummary {
       leg?: "local" | "exit";
       family?: "v4" | "v6";
       outcome?: "ok" | "error" | "timeout";
-      check?: "tunnel" | "dns" | "egress" | "block";
+      check?: "tunnel" | "dns" | "egress" | "block" | "route" | "exit-address";
       cause?: "dns" | "exit" | "other";
       process?: "agent";
     };
@@ -242,7 +242,7 @@ export interface Metric {
     leg?: "local" | "exit";
     family?: "v4" | "v6";
     outcome?: "ok" | "error" | "timeout";
-    check?: "tunnel" | "dns" | "egress" | "block";
+    check?: "tunnel" | "dns" | "egress" | "block" | "route" | "exit-address";
     cause?: "dns" | "exit" | "other";
     process?: "agent";
   };
