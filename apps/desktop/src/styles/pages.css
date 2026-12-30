@@ -727,6 +727,25 @@ kbd {
   gap: 8px;
 }
 
+.command [role="status"] {
+  grid-column: 1 / -1;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+.command [role="status"]:empty {
+  /* It has to be there before it speaks, and until then it takes no room. */
+  position: absolute;
+}
+
+.command [role="status"]:not(:empty) {
+  padding: 0 10px 6px 0;
+}
+
+.command .command__failed {
+  color: var(--cv-bad);
+}
+
 .command code {
   padding: 6px 0;
   font: 500 0.8125rem/1.25rem var(--cv-mono);

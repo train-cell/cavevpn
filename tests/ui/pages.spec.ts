@@ -725,6 +725,33 @@ test.describe("adding an exit", () => {
     await expect(dialog.locator(".guide code").first()).toContainText("sudo cavectl exit add --device-key");
   });
 
+  test("a copy that fails is told beside the command, also inside a dialog, and stays until the next try", async ({ cave }) => {
+    await cave.open({ lang: "en" });
+    // A clipboard of the test, so that the one of this computer stays as it is.
+    await cave.page.evaluate(() => {
+      const clip = { works: false, text: "", writeText: (text: string) => (clip.works ? Promise.resolve(void (clip.text = text)) : Promise.reject(new Error("no"))) };
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: clip });
+    });
+    await button(cave, "Add exit").first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.locator('input[value="server"]').check({ force: true });
+    const command = dialog.locator(".command").first();
+    const told = command.getByRole("status");
+    await expect(told).toBeEmpty();
+    await command.getByRole("button", { name: "Copy" }).click();
+    await expect(told).toHaveText("Nothing was copied. Select the text and copy it.");
+    await cave.advance(60_000);
+    await expect(told).toBeVisible();
+    // Only the one that failed speaks.
+    await expect(dialog.locator(".command").last().getByRole("status")).toBeEmpty();
+    await cave.page.evaluate(() => Object.assign(navigator.clipboard, { works: true }));
+    await command.getByRole("button", { name: "Copy" }).click();
+    await expect(told).toHaveText("Copied.");
+    expect(await cave.page.evaluate(() => (navigator.clipboard as unknown as { text: string }).text)).toContain("sudo apt install");
+    await cave.advance(6000);
+    await expect(told).toBeEmpty();
+  });
+
   test("removing an exit names the profiles that lose it", async ({ cave }) => {
     await cave.open({ lang: "en" });
     await cave.pick("Φρανκφούρτη 1");
