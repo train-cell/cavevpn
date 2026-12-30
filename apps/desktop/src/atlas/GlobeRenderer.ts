@@ -78,7 +78,7 @@ void main() {
 }`;
 
 const landFragment = /* glsl */ `${HEAD}
-uniform sampler2D uStates, uRelief; uniform float uReliefOn; uniform vec3 uLand[4]; uniform vec3 uSea, uSeaEdge, uHalo;
+uniform sampler2D uStates, uRelief; uniform float uReliefOn, uLevel; uniform vec3 uLand[4]; uniform vec3 uSea, uSeaEdge, uHalo;
 in vec3 vView; in vec2 vMap; flat in int vSlot; out vec4 colour;
 ${LIGHT}
 void main() {
@@ -89,7 +89,7 @@ void main() {
   else {
     int state = int(texelFetch(uStates, ivec2(vSlot, 0), 0).r * 255.0 + 0.5);
     base = uLand[state];
-    float shade = texture(uRelief, vMap).r - 0.5;
+    float shade = texture(uRelief, vMap).r - uLevel;
     base *= 1.0 + shade * 0.85 * uReliefOn;
   }
   colour = vec4(mix(base * light(n), uHalo, air(n)), 1.0);
@@ -124,6 +124,9 @@ void main() {
   a *= vClass == 0 ? 0.72 : 0.8;
   colour = vec4((vClass == 0 ? uCoast : uBorder) * a, a);
 }`;
+
+/** The grey of level ground in the relief. Counted from here, the plains have just the colour of the palette. */
+const LEVEL = 200 / 255;
 
 const paint = (hex: string): Color => new Color().setStyle(hex, SRGBColorSpace).convertLinearToSRGB();
 
@@ -172,6 +175,7 @@ export class GlobeRenderer {
       uStates: { value: this.states },
       uRelief: { value: this.relief },
       uReliefOn: { value: 0 },
+      uLevel: { value: LEVEL },
       uWidths: { value: [1, 0.8, 0.8, 0] },
     };
     this.setPalette(palette);
@@ -204,6 +208,8 @@ export class GlobeRenderer {
     [palette.land, palette.landWithExit, palette.landHover, palette.landSelected].forEach((hex, i) => u.uLand.value[i]!.copy(paint(hex)));
     // Flat areas for people who asked for more contrast. Pale colours turn grey in a deep shade.
     u.uLight.value = palette.sea === "#000000" ? 0 : u.uSea.value.g > 0.5 ? 0.6 : 1;
+    // In the dark the land may shine a little. Pale land has no room for that: every country would turn white.
+    u.uLevel.value = u.uLight.value === 1 ? LEVEL - 0.13 : LEVEL;
   }
 
   /** Shows new geometry and frees the one before it. */
