@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Makes the pictures of the README from the demo, so that anybody can make them
- * again after a change of the interface.
+ * Makes the pictures of the README and of the guides from the demo, so that
+ * anybody can make them again after a change of the interface.
  *
  *     pnpm --filter @cavevpn/desktop build:demo && node scripts/pictures.mjs [NAME ...]
  *
- * Names: window, filters, metrics, connect, social. It needs `cwebp` and
- * `img2webp` of libwebp. Time stands still between two frames, so a slow computer makes
+ * Names: window, filters, metrics, connect, social, blocked, details. The last
+ * two are made in both languages. It needs `cwebp` and `img2webp` of libwebp. Time stands still between two frames, so a slow computer makes
  * the same pictures as a fast one.
  */
 import { execFileSync } from "node:child_process";
@@ -30,14 +30,14 @@ const server = createServer((request, response) => {
   response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
-const address = (query, page = "map") => `http://127.0.0.1:${server.address().port}/index.html?gateway=active&history&stored&names=en&lang=en&${query}#/${page}`;
+const address = (query, page = "map", lang = "en") => `http://127.0.0.1:${server.address().port}/index.html?gateway=active&history&stored&names=${lang}&lang=${lang}&${query}#/${page}`;
 
 const browser = await webkit.launch();
 const settled = (page) => page.waitForFunction(() => window.caveDemo.index.hasCities && window.caveDemo.maps.size > 0 && [...window.caveDemo.maps].every((map) => map.settled));
 
-async function still(page, name) {
+async function still(page, name, clip) {
   const file = join(tmpdir(), `cave-${process.pid}.png`);
-  await page.screenshot({ path: file });
+  await page.screenshot({ path: file, clip });
   execFileSync("cwebp", ["-quiet", "-q", "86", "-m", "6", file, "-o", join(out, `${name}.webp`)]);
   rmSync(file);
 }
@@ -122,6 +122,28 @@ const pictures = {
       p { margin: 0; color: #b6c6d8 }
     </style><img src="data:image/png;base64,${earth}"><main>${icon}<h1>Cave VPN</h1><p>Your own WireGuard VPN.<br>No account. No central server.<br>Open source.</p></main>`);
     await card.screenshot({ path: join(out, "social.png") });
+  },
+  async blocked() {
+    for (const lang of ["en", "el"]) {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 832 }, deviceScaleFactor: 2 });
+      await page.goto(address("scene=lost", "map", lang));
+      await settled(page);
+      await page.mouse.move(700, 60);
+      await page.waitForTimeout(400);
+      await still(page, `blocked-${lang}`, { x: 432, y: 32, width: 848, height: 800 });
+    }
+  },
+  async details() {
+    for (const lang of ["en", "el"]) {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 832 }, deviceScaleFactor: 2 });
+      await page.goto(address("scene=EXIT_ACTIVE", "map", lang));
+      await settled(page);
+      await page.getByRole("button", { name: { en: "Details", el: "Λεπτομέρειες" }[lang], exact: true }).click();
+      const drawer = page.getByRole("dialog");
+      await drawer.waitFor();
+      await page.waitForTimeout(600);
+      await still(page, `details-${lang}`, await drawer.boundingBox());
+    }
   },
 };
 

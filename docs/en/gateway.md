@@ -155,7 +155,28 @@ sudo cavectl rollback    # undo the change that waits
 sudo cavectl recover     # a one-time code for a new password
 ```
 
+| You are here | Way back |
+|---|---|
+| The package is installed (step 1) | `sudo apt purge cavevpn-gateway`. Nothing else has changed yet |
+| It is set up, not confirmed (step 3) | Do nothing. After five minutes the machine is as before |
+| It is confirmed | `sudo cavectl uninstall`. The firewall and the settings of the machine return to what they were |
+| A device has joined (step 5) | **Leave the gateway** in its app, and **Revoke access** in the panel |
+
+When a device has no Internet: [when it does not work](trouble.md#the-home-gateway).
+
 A lost device: **Devices**, the device, **Revoke access**. Its key stops at once and is not accepted again, also after a restart or a restored backup.
+
+## Your own name server
+
+If you run a name server that answers over TLS, describe it in a file, for example `names.json`:
+
+```json
+{ "providerId": "own", "servers": ["192.0.2.53:853"], "tlsName": "dns.example" }
+```
+
+`tlsName` is the name in its certificate. If the certificate comes from your own authority, add `"caFile"` with the path of that certificate. Then use the file in both commands: `sudo cavectl setup --resolver-file names.json`. An exit server takes the same option in `exit init`. The app on a computer has no such choice yet.
+
+**Way back:** run the setup again with `--resolver quad9-secured`.
 
 ## Backup
 
