@@ -1431,12 +1431,13 @@
 
   .panel,
   .map__tools,
+  .map__card,
   .group-list {
     border: 1px solid CanvasText;
   }
 
-  .rail__item[aria-current="page"]::before,
-  .needs__item > span {
+  .needs__item > span,
+  .card-place__cities button {
     border: 1px solid ButtonBorder;
   }
 
@@ -1446,6 +1447,7 @@
     forced-color-adjust: none;
   }
 
+  .rail__item[aria-current="page"]::before,
   .place--selected::before {
     background: Highlight;
   }

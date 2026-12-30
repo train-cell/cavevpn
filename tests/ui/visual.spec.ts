@@ -273,6 +273,13 @@ test("forced colours", async ({ cave, browserName }) => {
   await ready(cave, "");
   await cave.withoutGlobe();
   await cave.picture(cave.page, "forced-colors-blocked");
+  await cave.open({ scene: "OFF", lang: "en" });
+  await ready(cave, "");
+  await cave.page.getByRole("button", { name: "Exit abilities" }).click();
+  await cave.page.getByRole("checkbox", { name: "IPv6" }).check({ force: true });
+  await cave.row("United States").first().click();
+  await cave.page.mouse.move(0, 0);
+  await cave.picture(cave.page.locator(".column"), "forced-colors-country");
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en", speedserver: "cloudflare", speedpast: "both", motion: "on" }, "metrics");
   await ready(cave, "metrics");
   await cave.picture(cave.page.locator(".speed"), "forced-colors-speed");
