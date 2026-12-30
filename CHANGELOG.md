@@ -110,6 +110,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Windows: when the driver of WireGuard is missing, the app says where to put it. It said to install Cave VPN again, which does not bring the driver.
 - Windows: local filters no longer ask for the driver of WireGuard. They use no tunnel, but without the driver they were refused.
 - When the home gateway closed the path of a device behind an exit, it answered the website that was still sending with a reset. That packet left over the line of the house, so the provider could see the address of the website. Such answers are dropped now without a word.
 - On macOS 15 the service ended as soon as somebody connected, because the system gives a wrong length for a packet that its firewall stops.
