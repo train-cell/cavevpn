@@ -49,7 +49,7 @@ The app asks at its first start. You can change your mind later, and you can lea
 
 ### I only want filters
 
-You need nothing else, and your address does not change. This works on Linux only for now: the packages for macOS and Windows do not contain the program that answers the names.
+You need nothing else, and your address does not change.
 
 1. Choose **Local filters** in the guide, or open **Filters** later.
 2. Choose who answers the DNS queries that are not blocked. The filters cannot run before you do.

@@ -669,8 +669,8 @@
         "el": "Φίλτρα χωρίς VPN, πάντα με τη φράση ότι το VPN είναι κλειστό."
       },
       "limit": {
-        "en": "The packages for macOS and Windows do not contain the resolver yet. Your address does not change and other traffic is not encrypted.",
-        "el": "Τα πακέτα για macOS και Windows δεν έχουν ακόμη μέσα τον resolver. Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται."
+        "en": "Your address does not change and other traffic is not encrypted. On macOS and Windows it has run only on hosted machines.",
+        "el": "Η διεύθυνσή σου δεν αλλάζει και η υπόλοιπη κίνηση δεν κρυπτογραφείται. Σε macOS και Windows έχει τρέξει μόνο σε μηχανήματα του GitHub."
       },
       "privacy": {
         "en": "No server of ours is needed.",
@@ -684,8 +684,8 @@
       "platforms": {
         "linux-arm64": "verified",
         "linux-x64": "implemented_unverified",
-        "macos-arm64": "implemented_unverified",
-        "windows-x64": "implemented_unverified"
+        "macos-arm64": "verified",
+        "windows-x64": "verified"
       },
       "tests": [
         "T07"
@@ -693,6 +693,8 @@
       "proof": [
         "tools/lab/run_lab_tests.py::local_filters_only",
         "tools/lab-engine/agent_lab.py::local_filters",
+        "tools/real-systems/macos.py::filters",
+        "tools/real-systems/windows.py::filters",
         "tests/ui/states.spec.ts::nothing looks protected in a state that protects nothing"
       ]
     },

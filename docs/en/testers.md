@@ -17,11 +17,11 @@ Cave VPN is not ready on these two systems, and a test on a real computer helps 
 | macOS 14 or later, Apple silicon | The installer, the service and its tunnel, on hosted virtual Macs with macOS 26 and macOS 15 | macOS 14, a Mac on a desk, Wi-Fi, sleep, and the window together with the service |
 | Windows 11, Intel or AMD | The setup and the guard, on a hosted Windows Server 2025 | A tunnel, Windows 11, Wi-Fi, sleep, and the window together with the service |
 
-The faults that are open are in [what these checks do not show](verify.md#what-these-checks-do-not-show). Filters without a VPN do not work on either system yet.
+The faults that are open are in [what these checks do not show](verify.md#what-these-checks-do-not-show).
 
 ## macOS
 
-You need the tools of the [quick start](quickstart.md#look-first), Go, Rust, and the command line tools of Apple (`xcode-select --install`). Docker is not needed.
+You need the tools of the [quick start](quickstart.md#look-first), Go, Rust, and the command line tools of Apple (`xcode-select --install`). Docker is only needed for the filters: the resolver is built from sources that come through it. Without Docker you get a package that has no filters.
 
 ```bash
 git clone https://github.com/train-cell/cavevpn.git

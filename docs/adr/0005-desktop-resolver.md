@@ -54,7 +54,7 @@ CAVEVPN_BENCH=1 tools/lab-engine/run.sh go test -v -timeout 20m -run CompareFilt
 ## How the relay stays safe
 
 - **Without rights.** The agent takes port 53 and hands the sockets to a separate process with an account of its own (`cavevpn-dns` on Linux, `_cavevpndns` on macOS, Local Service on Windows). That process has no capabilities, no core dumps, no environment of the agent, no secrets, and no access to the channel of the agent. It gets the rules through a pipe and ends when the pipe closes. On Linux and macOS it stops at once if it is started as root.
-- **Windows.** Handing sockets to a process of another account is not simply supported there. So the relay takes port 53 by itself, which needs no special right. The price is that the port is free for a moment when the relay restarts. This has not been tested on Windows yet.
+- **Windows.** Handing sockets to a process of another account is not simply supported there. So the relay takes port 53 by itself, which needs no special right. The price is that the port is free for a moment when the relay restarts. The relay has run this way on a hosted Windows Server 2025. Nobody has tried yet what happens when another program takes the port in that moment.
 - **A maintained parser.** `golang.org/x/net/dns/dnsmessage` (BSD-3-Clause), with fuzz tests for messages, the control channel and lists.
 - **It invents no answers.** What it cannot read, it neither passes on nor answers. Without Unbound behind it, it stays silent.
 - **It checks where an answer leads.** CNAME, DNAME, HTTPS and SVCB.
@@ -95,7 +95,7 @@ tools/lab-engine/run.sh go test -v -run 'PolicyZones|ServiceRecords' ./internal/
 
 ## Packaging
 
-The package needs Unbound and the account without rights. On Linux the service first uses `/usr/libexec/cavevpn/unbound` of the package and then `/usr/sbin/unbound` of the system, and only if nobody but the administrator can change it. The status of the service and `cavevpn doctor` say which of the two it is, and its version. If Unbound or the account is missing, local filters show as unavailable with the reason.
+The package needs Unbound and the account without rights. `scripts/desktop/unbound` builds the program for all three systems from the same sources of Debian, with their security fixes. The one for Windows is built on Linux. The one for macOS needs the compiler of Apple, so it is built on a Mac from an archive with those sources. Both contain OpenSSL and need nothing else beside the system. On macOS and Windows the service uses only the program of the package. On Linux it first uses `/usr/libexec/cavevpn/unbound` of the package and then `/usr/sbin/unbound` of the system, and only if nobody but the administrator can change it. The status of the service and `cavevpn doctor` say which of the two it is, and its version. If Unbound or the account is missing, local filters show as unavailable with the reason.
 
 ## What is still open
 
@@ -103,7 +103,7 @@ The package needs Unbound and the account without rights. On Linux the service f
 |---|---|---|
 | Linux arm64 | The package with its own Unbound on Ubuntu and Fedora, with port 53, the filters of the relay, DNSSEC and DNS over TLS | |
 | Linux x86_64 | The package with its own Unbound on Ubuntu and Fedora, on a hosted computer | |
-| macOS | The relay in the tests of the code | With a real Unbound. The package does not contain it yet, so local filters show as unavailable. |
-| Windows | The code builds | Everything: port 53, the restart of the relay, and `unbound.exe`, which the package does not contain |
+| macOS arm64 | The package with its own Unbound on hosted virtual Macs with macOS 26 and macOS 15: filters without a VPN, port 53, a violent end of Unbound | Filters together with an exit |
+| Windows x64 | The package with its own Unbound on a hosted Windows Server 2025: filters without a VPN, port 53, a violent end of Unbound | Filters together with an exit, Windows 11 |
 
-If Unbound cannot be packaged for macOS or Windows, that needs a new decision with the same tests.
+Each of these runs looks up a name on the list for ads and one that is on no list, and captures at the network card what leaves. No question may leave without encryption, and everything has to be as before when the filters are off again.
