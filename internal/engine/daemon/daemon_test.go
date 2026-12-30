@@ -70,7 +70,8 @@ func TestHandshake(t *testing.T) {
 	at := server(t, theirs, minePublic)
 	for range 3 {
 		time.Sleep(50 * time.Millisecond) // a server drops handshakes that follow too closely
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		// A busy machine may lose a datagram. The library asks again after a little more than 5 s.
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		d, err := Handshake(ctx, exits.Spec{PrivateKey: mine, PublicKey: theirsPublic}, at)
 		cancel()
 		if err != nil || d <= 0 || d > time.Second {
