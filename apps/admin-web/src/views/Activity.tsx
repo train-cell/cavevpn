@@ -90,14 +90,29 @@ const total = (m: Metrics, name: string, direction?: string): number | null => {
   const known = (s?.points ?? []).flatMap((p) => (p.value === null ? [] : [p.value]));
   return s?.available && known.length > 0 ? known.reduce((a, b) => a + b, 0) : null;
 };
+/**
+ * How much of one processor core the gateway used. A stored step has the length
+ * of its table. In the last hour a step is as long as the time since the one
+ * before, because the gateway looks more often while the panel is open.
+ */
+export function coreShare(m: Pick<Metrics, "window" | "resolutionSeconds" | "series">): number | null {
+  const points = m.series.find((s) => s.name === "vpn_process_cpu_seconds_total")?.points ?? [];
+  let [used, time] = [0, 0];
+  points.forEach(({ at, value }, i) => {
+    const before = points[i - 1];
+    if (value === null || (m.window === "session" && !before)) return;
+    used += value;
+    time += m.window === "session" ? (Date.parse(at) - Date.parse(before!.at)) / 1000 : m.resolutionSeconds;
+  });
+  return time > 0 ? used / time : null;
+}
 const newest = (m: Metrics, name: string): number | null => m.series.find((x) => x.name === name)?.points.filter((p) => p.value !== null).at(-1)?.value ?? null;
 
 function Numbers({ m }: { m: Metrics }): ReactElement {
   const say = useText(text);
   const f = useFormat();
   const show = (value: number | null, format: (n: number) => string): string => (value === null ? say("none") : format(value));
-  const cpu = total(m, "vpn_process_cpu_seconds_total");
-  const span = (m.series.find((s) => s.name === "vpn_process_cpu_seconds_total")?.points.filter((p) => p.value !== null).length ?? 0) * m.resolutionSeconds;
+  const cpu = coreShare(m);
   const facts: readonly (readonly [label: string, value: string, more?: string])[] = [
     [say("received"), show(total(m, "vpn_transfer_bytes_total", "rx"), f.bytes)],
     [say("sent"), show(total(m, "vpn_transfer_bytes_total", "tx"), f.bytes)],
@@ -106,7 +121,7 @@ function Numbers({ m }: { m: Metrics }): ReactElement {
     [say("drops"), show(total(m, "vpn_firewall_drops_total"), f.number)],
     [say("latency"), m.latency.enough && m.latency.p50Ms !== null && m.latency.p95Ms !== null ? say("ms", { p50: f.number(Math.round(m.latency.p50Ms)), p95: f.number(Math.round(m.latency.p95Ms)) }) : say("few")],
     [say("memory"), show(newest(m, "vpn_memory_bytes"), f.bytes)],
-    [say("cpu"), cpu === null || span === 0 ? say("none") : say("cpuOf", { p: f.percent(cpu / span) })],
+    [say("cpu"), cpu === null ? say("none") : say("cpuOf", { p: f.percent(cpu) })],
   ].map(([a, b, c]) => [a!, b!, c] as const);
   return (
     <dl className="gw-facts">

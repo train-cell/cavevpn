@@ -25,9 +25,11 @@ import (
 )
 
 const (
-	// Step is the distance between two samples in memory.
+	// Step is the shortest distance between two samples in memory. While nobody
+	// has the panel open, it is a minute.
 	Step      = 10 * time.Second
-	keep      = 360 // one hour
+	recent    = time.Hour
+	keep      = int(recent / Step)
 	maxGap    = 3 * time.Minute
 	enough    = 20
 	minuteFor = 24 * time.Hour
@@ -393,7 +395,11 @@ func (r *Recorder) Summary(ctx context.Context, window string) (Summary, error) 
 	list := r.ring
 	switch window {
 	case "session":
-		out.ResolutionSeconds = int(Step / time.Second)
+		// By time and not by number, because the distance changes with the panel.
+		for first := r.now().Add(-recent); len(list) > 0 && list[0].at.Before(first); {
+			list = list[1:]
+		}
+		out.ResolutionSeconds = distance(list)
 	case "24h", "7d":
 		if r.db == nil {
 			return out, ErrOff
@@ -444,6 +450,19 @@ func (r *Recorder) Summary(ctx context.Context, window string) (Summary, error) 
 	out.DNS = lookups(list)
 	out.Latency = r.latencies()
 	return out, nil
+}
+
+// distance is the usual one between two samples, in seconds.
+func distance(list []sample) int {
+	var gaps []time.Duration
+	for i := 1; i < len(list); i++ {
+		gaps = append(gaps, list[i].at.Sub(list[i-1].at))
+	}
+	if len(gaps) == 0 {
+		return int(Step / time.Second)
+	}
+	slices.Sort(gaps)
+	return int(gaps[len(gaps)/2].Round(time.Second) / time.Second)
 }
 
 // lookups adds only steps in which both numbers are known, or the share would

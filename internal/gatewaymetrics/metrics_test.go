@@ -76,6 +76,38 @@ func TestUnknownIsNotZero(t *testing.T) {
 	}
 }
 
+// While nobody looks, a sample comes once a minute. An hour is an hour then, too.
+func TestTheLastHourIsOneHour(t *testing.T) {
+	now := 0
+	r, _ := New(t.TempDir(), false, func() time.Time { return at(now) })
+	add := func(step int) {
+		now += step
+		if err := r.Add(status(now, "one", uint64(now), 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hour := func(samples, seconds int) {
+		t.Helper()
+		s, err := r.Summary(bg, "session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list := s.Series[0].Points; len(list) != samples || s.ResolutionSeconds != seconds || at(now).Sub(list[0].At) > time.Hour {
+			t.Fatalf("%d samples of %d s since %v, want %d of %d s", len(list), s.ResolutionSeconds, list[0].At, samples, seconds)
+		}
+	}
+	add(60)
+	hour(1, 10)
+	for range 300 { // five hours
+		add(60)
+	}
+	hour(61, 60)
+	for range 60 { // somebody looks for ten minutes
+		add(10)
+	}
+	hour(50+1+60, 10)
+}
+
 func TestHistoryExistsOnlyWhenAsked(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the gateway runs only on Linux, and Windows does not delete a database in use")
