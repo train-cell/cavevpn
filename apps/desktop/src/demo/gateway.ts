@@ -317,6 +317,7 @@ export class DemoGateway {
       lines: plan.lines,
       warnings: plan.warnings,
       affectedDevices: moved.length,
+      ...(moved.length > 0 ? { affected: moved.map((d) => d.id) } : {}),
       expiresAt: this.time(FRESH_MS),
       needsConfirmation: moved.length > 0,
     };

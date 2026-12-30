@@ -567,6 +567,7 @@
         "lines": {"type": "array", "items": {"$ref": "#/$defs/Line"}},
         "warnings": {"type": "array", "items": {"type": "string"}},
         "affectedDevices": {"type": "integer", "minimum": 0},
+        "affected": {"description": "The same devices by their identifiers. A change from before an update has only the number.", "type": "array", "items": {"type": "string"}},
         "expiresAt": {"type": "string", "format": "date-time"},
         "needsConfirmation": {"type": "boolean"}
       }

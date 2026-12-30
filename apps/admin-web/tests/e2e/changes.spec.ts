@@ -29,7 +29,7 @@ test("a change shows its effect, waits for a confirmation and stays", async ({ o
   const dialog = owner.getByRole("dialog");
   await expect(dialog).toContainText(/Before\s*Home\s*After\s*Away/);
   await expect(dialog).toContainText("Interrupts connections");
-  await expect(dialog).toContainText("1 active device.");
+  await expect(dialog).toContainText(/1 active device\.\s*Laptop/);
   await expect(dialog).toContainText("They never go through the house instead.");
   await noBarriers(owner);
   await apply(owner);

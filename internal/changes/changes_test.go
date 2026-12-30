@@ -262,7 +262,7 @@ func TestProfileChangeFromPreviewToConfirmation(t *testing.T) {
 	r := setup(t)
 	away := r.away()
 	p := r.preview(changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: away})
-	if p.AffectedDevices != 1 || !p.NeedsConfirmation || p.Critical() || len(p.Lines) != 1 || *p.Lines[0].Before != "home" || *p.Lines[0].After != away {
+	if p.AffectedDevices != 1 || len(p.Affected) != 1 || !p.NeedsConfirmation || p.Critical() || len(p.Lines) != 1 || *p.Lines[0].Before != "home" || *p.Lines[0].After != away {
 		t.Fatalf("%+v", p)
 	}
 	for _, w := range []string{"offline-when-exit-is-down", "open-connections-end", "returns-by-itself-without-confirmation"} {

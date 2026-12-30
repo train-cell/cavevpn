@@ -352,6 +352,8 @@ export type Preview = {
   lines: Line[];
   warnings: string[];
   affectedDevices: number;
+  /** The same devices by their identifiers. A change from before an update has only the number. */
+  affected?: string[];
   expiresAt: string;
   needsConfirmation: boolean;
 };

@@ -7,7 +7,7 @@ import type { ChangeState } from "../state/change";
 import { useStore } from "../state/store";
 import { useNames } from "../text/names";
 import { useText } from "../text/text";
-import { Problem, useTools } from "./context";
+import { Problem, useThing, useTools } from "./context";
 
 const text = {
   close: ["Κλείσιμο", "Close"],
@@ -21,6 +21,7 @@ const text = {
   who: ["Ποιες συσκευές επηρεάζονται", "Which devices are affected"],
   devices: ["{n} {n|ενεργή συσκευή|ενεργές συσκευές}.", "{n} active {n|device|devices}."],
   nobody: ["Καμία ενεργή συσκευή.", "No active device."],
+  more: ["και {n} ακόμη", "and {n} more"],
   back: ["Πώς γυρίζει πίσω", "How it goes back"],
   backAuto: [
     "Αφού εφαρμοστεί, έχεις ένα λεπτό για να την κρατήσεις. Αλλιώς η πύλη γυρίζει μόνη της στην προηγούμενη ρύθμιση, ακόμη κι αν κλείσει αυτό το παράθυρο ή χαθεί η σύνδεση.",
@@ -90,6 +91,31 @@ function Lines({ preview }: { preview: Preview }): ReactElement {
   );
 }
 
+/** More names than this say less than the number. */
+const NAMED = 8;
+
+function Affected({ preview }: { preview: Preview }): ReactElement {
+  const say = useText(text);
+  const { data } = useThing("devices");
+  const n = preview.affectedDevices;
+  if (n === 0) return <p>{say("nobody")}</p>;
+  const known = (preview.affected ?? []).flatMap((id) => data?.devices.find((d) => d.id === id)?.name ?? []);
+  const shown = known.slice(0, NAMED);
+  return (
+    <>
+      <p>{say("devices", { n })}</p>
+      {shown.length > 0 ? (
+        <ul className="gw-bullets">
+          {shown.map((name, i) => (
+            <li key={`${name} ${i}`}>{name}</li>
+          ))}
+          {n > shown.length ? <li>{say("more", { n: n - shown.length })}</li> : null}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 function Review({ state }: { state: NonNullable<ChangeState["proposal"]> }): ReactElement {
   const { changes } = useTools();
   const say = useText(text);
@@ -132,7 +158,7 @@ function Review({ state }: { state: NonNullable<ChangeState["proposal"]> }): Rea
             </section>
             <section className="gw-stack gw-stack--tight">
               <h3>{say("who")}</h3>
-              <p>{preview.affectedDevices > 0 ? say("devices", { n: preview.affectedDevices }) : say("nobody")}</p>
+              <Affected preview={preview} />
               {warnings.length > 0 ? (
                 <ul className="gw-bullets">
                   {warnings.map((w) => (

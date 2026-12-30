@@ -332,6 +332,7 @@ export type Preview = {
   lines: Line[];
   warnings: string[];
   affectedDevices: number;
+  affected?: string[];
   expiresAt: string;
   needsConfirmation: boolean;
 };
