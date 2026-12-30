@@ -5,7 +5,7 @@ Usage: python3 tools/task.py <action> [args]
 
 Actions:
   doctor          Read-only check of toolchains, OS support, and isolated lab
-  bootstrap       Reproducible workspace prep and locked asset verification
+  bootstrap       Check that the folder is complete, with its lock files, and write the generated types
   demo            The finished app with made-up data: no service, no traffic, always marked as a demo
   demo-app        The same demo as a program with an icon of its own, in dist/ or the given folder
   dev             The app with live reload and the real service, which runs only in a lab
@@ -17,9 +17,9 @@ Actions:
   lab-up          Start disposable isolated Docker/OrbStack lab (host guarded)
   lab-test        Run real networking lab verification suite
   lab-down        Tear down only this run's lab containers/networks/volumes
-  build           Clean release build across Rust, Go, and Web/UI packages
+  build           Compile everything as for a release, from the locked versions. It packs nothing
   package         Produce local packages with hashes and honest signing status
-  verify          Full verification report -> reports/verification.{json,md}
+  verify          Every check above that needs no lab -> reports/verification.{json,md}. It builds no package
 
 A file .project/actions.py on your own computer can add actions and checks. Git ignores that folder.
 """
@@ -121,7 +121,9 @@ def cmd_doctor(_args):
 
 
 def cmd_bootstrap(_args):
+    """Installs nothing. The libraries come with `pnpm install --frozen-lockfile`, and Go and Rust fetch their own."""
     required = [
+        "go.sum", "Cargo.lock", "pnpm-lock.yaml",
         "go.mod", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
         "packages/contracts/v1/commands.json",
         "tools/contract_check.py", "tests/lab/host_guard.py",
@@ -135,7 +137,7 @@ def cmd_bootstrap(_args):
     if r.returncode != 0:
         print("bootstrap FAIL — gen_types:", r.stderr)
         return 1
-    print("bootstrap ok: workspace verified, zero system services installed")
+    print("bootstrap ok: nothing is missing, the generated types are written, nothing was installed")
     return 0
 
 
@@ -183,7 +185,7 @@ def cmd_test_ui(_args):
     pages = ["pnpm", "--filter", "@cavevpn/desktop", "test:e2e"]
     if platform.system() != "Darwin":
         print("  the recorded pictures belong to macOS, so visual.spec.ts stays out here")
-        pages += ["access", "advice", "choices", "connection", "globe", "pages", "places", "release", "states"]
+        pages += sorted(spec.name.split(".")[0] for spec in (ROOT / "tests" / "ui").glob("*.spec.ts") if spec.name != "visual.spec.ts")
     rc = run(["pnpm", "-r", "test"]).returncode
     for name, r, dt in run_parallel([
         ("desktop pages", pages),
@@ -197,13 +199,13 @@ def cmd_test_ui(_args):
 
 
 def cmd_build(_args):
-    r1 = run(["cargo", "build", "--workspace", "--quiet"])
-    r2 = run(["go", "build", "./..."])
-    rc = r1.returncode or r2.returncode
-    if (ROOT / "apps" / "desktop" / "package.json").exists():
-        r3 = run(["pnpm", "-r", "build"])
-        rc = rc or r3.returncode
-    return rc
+    # The pages come first, because the window holds them.
+    steps = [
+        ["pnpm", "-r", "build"],
+        ["cargo", "build", "--workspace", "--release", "--locked", "--quiet"],
+        ["go", "build", "-trimpath", "-mod=readonly", "./..."],
+    ]
+    return next((rc for rc in (run(step).returncode for step in steps) if rc), 0)
 
 
 def cmd_test(_args):
@@ -216,6 +218,7 @@ def cmd_test(_args):
         ("documents", [sys.executable, "tools/docs_check.py"]),
         ("workflows", [sys.executable, "tools/ci_check.py"]),
         ("workflow rules", [sys.executable, "tests/ci_check_test.py"]),
+        ("feature rules", [sys.executable, "tests/feature_matrix_test.py"]),
         ("release rules", [sys.executable, "tests/release_check_test.py"]),
         ("secret rules", [sys.executable, "tests/secret_scan_test.py"]),
         ("tests of real systems", [sys.executable, "tests/real_systems_test.py"]),
