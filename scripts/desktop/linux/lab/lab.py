@@ -873,12 +873,21 @@ def a_new_person(pc, line):
     d.press("Continue")
     d.press("Add exit")
     d.press("Choose file")
-    until("the dialog for the file", lambda: d.x("search --onlyvisible --name '^Add an exit from a file$'", ok=False).stdout.strip(), 20)
-    time.sleep(1)
-    d.x("key ctrl+l type --delay 15 /tmp/Zurich.conf")
-    time.sleep(0.5)
-    d.x("key Return")
-    until("the summary of the file", lambda: d.finds("This is what the file holds"), 20)
+    dialog = lambda: d.x("search --onlyvisible --name '^Add an exit from a file$'", ok=False).stdout.strip()
+    until("the dialog for the file", dialog, 20)
+
+    def summary():
+        # A busy computer loses a key now and then. Then the dialog is still there.
+        if dialog():
+            d.x("key ctrl+l")
+            time.sleep(1)
+            d.x("key ctrl+a type --delay 15 /tmp/Zurich.conf")
+            time.sleep(0.5)
+            d.x("key Return")
+            time.sleep(2)
+        return d.finds("This is what the file holds")
+
+    until("the summary of the file", summary, 30)
     d.press("Continue")
     d.press("Save")
     until("the exit", lambda: lab.ask("exits.list")["items"], 20)
