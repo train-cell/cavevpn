@@ -211,6 +211,124 @@ func TestFullDiskRefusesTheWriteAndKeepsTheState(t *testing.T) {
 	}
 }
 
+// steps gives the database other steps to its present form for one test.
+func steps(t *testing.T, more ...string) {
+	was := agentMigrations
+	agentMigrations = append(slices.Clone(was), more...)
+	t.Cleanup(func() { agentMigrations = was })
+}
+
+// filled is a database with something in it that a person would miss.
+func filled(t *testing.T) (path string) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "agent.db")
+	a := openAgent(t, path, AgentOptions{})
+	update(t, a, func(tx *Tx) {
+		tx.CreateInstallation("inst", []byte{1}, t0)
+		tx.PutExit(anExit("x1"))
+		tx.PutProfile(aProfile("p1", "x1"))
+	})
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func whole(t *testing.T, path string) {
+	t.Helper()
+	a := openAgent(t, path, AgentOptions{})
+	if s := load(t, a); s.InstallationID != "inst" || len(s.Exits) != 1 || len(s.Profiles) != 1 {
+		t.Errorf("%s lost something: %+v", filepath.Base(path), s)
+	}
+	a.Close()
+}
+
+func TestOpeningAgainChangesNothing(t *testing.T) {
+	path := filled(t)
+	before := hash(t, path)
+	whole(t, path)
+	if hash(t, path) != before {
+		t.Error("the file is different")
+	}
+	if _, err := os.Stat(path + ".before-update"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a copy was made without a reason: %v", err)
+	}
+}
+
+func TestNewFormKeepsEverythingAndACopy(t *testing.T) {
+	path := filled(t)
+	was := len(agentMigrations)
+	steps(t, `CREATE TABLE later (x TEXT)`)
+	whole(t, path)
+	if v, err := inspectAgent(path); err != nil || v != was+1 {
+		t.Fatalf("form %d, %v", v, err)
+	}
+	if v, err := inspectAgent(path + ".before-update"); err != nil || v != was {
+		t.Fatalf("the copy has the form %d, %v", v, err)
+	}
+	whole(t, path+".before-update")
+}
+
+// A step to a new form that fails in the middle leaves the file as it was, and a
+// copy next to it that was checked. The version before can go on with either.
+func TestFailedStepLeavesTheDatabaseAndACopy(t *testing.T) {
+	big := fmt.Sprintf(`CREATE TABLE later (x BLOB); INSERT INTO later VALUES (zeroblob(%d));`, 1<<20)
+	for name, c := range map[string]struct {
+		step  string
+		pages int
+		want  error
+	}{
+		"broken":    {`CREATE TABLE later (x TEXT); INSERT INTO nowhere VALUES (1);`, 0, ErrMigration},
+		"full disk": {big, 60, ErrStorageFull},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filled(t)
+			was := len(agentMigrations)
+			t.Run("fails", func(t *testing.T) {
+				steps(t, c.step)
+				for range 2 { // the service is started again and tries again
+					_, err := OpenAgent(path, AgentOptions{MaxPages: c.pages})
+					if !errors.Is(err, ErrMigration) || !errors.Is(err, c.want) {
+						t.Fatalf("got %v", err)
+					}
+				}
+			})
+			for _, file := range []string{path, path + ".before-update"} {
+				if v, err := inspectAgent(file); err != nil || v != was {
+					t.Errorf("%s has the form %d, %v", filepath.Base(file), v, err)
+				}
+				whole(t, file)
+			}
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var n int
+			if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='later'`).Scan(&n); err != nil || n != 0 {
+				t.Errorf("half of the step is there: %d, %v", n, err)
+			}
+		})
+	}
+}
+
+// Without a copy the step is not even tried.
+func TestNoStepWithoutACopy(t *testing.T) {
+	path := filled(t)
+	was := len(agentMigrations)
+	inTheWay := filepath.Join(path+".before-update.new", "x")
+	if err := os.MkdirAll(inTheWay, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	steps(t, `CREATE TABLE later (x TEXT)`)
+	if _, err := OpenAgent(path, AgentOptions{}); !errors.Is(err, ErrMigration) {
+		t.Fatalf("got %v", err)
+	}
+	if v, err := inspectAgent(path); err != nil || v != was {
+		t.Errorf("form %d, %v", v, err)
+	}
+}
+
 func TestPruneKeepsWhatIsStillNeeded(t *testing.T) {
 	a := openAgent(t, filepath.Join(t.TempDir(), "agent.db"), AgentOptions{})
 	now := t0.Add(8 * 24 * time.Hour)

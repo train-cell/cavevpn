@@ -1,3 +1,6 @@
+// Package storage keeps the settings of the desktop agent in SQLite. Nothing
+// secret is in there: a row has only the name under which the secret store keeps
+// a key.
 package storage
 
 import (
@@ -8,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,8 +20,21 @@ import (
 	sqlitelib "modernc.org/sqlite/lib"
 )
 
-// ErrReadOnly means the database or its disk refuses writes.
-var ErrReadOnly = errors.New("READ_ONLY: database cannot be written")
+var (
+	// ErrReadOnly means the database or its disk refuses writes.
+	ErrReadOnly = errors.New("the database cannot be written")
+	// ErrStorageFull means there is no room for a write.
+	ErrStorageFull = errors.New("there is no room for the database")
+	// ErrCorruptDB means the file is damaged or not ours. It stays as it is.
+	ErrCorruptDB = errors.New("the database is damaged")
+	// ErrNewerSchema means a newer version wrote the file. It stays as it is.
+	ErrNewerSchema = errors.New("the database belongs to a newer version")
+	// ErrMigration means the file could not be given the form that this version
+	// needs. It has the form it had, and CopyBeforeUpdate is a checked copy.
+	ErrMigration = errors.New("the database could not be brought up to date")
+	// ErrSecretLeaked means somebody tried to store a key instead of its name.
+	ErrSecretLeaked = errors.New("a key does not belong in the database")
+)
 
 // agentApplicationID marks the file, so the agent never opens the database of
 // the gateway or of another program by mistake. It spells "CVAG".
@@ -151,11 +168,14 @@ func OpenAgent(path string, o AgentOptions) (*Agent, error) {
 		// The step that could go wrong is the one after this line.
 		if err := a.Backup(a.CopyBeforeUpdate()); err != nil {
 			db.Close()
-			return nil, err
+			return nil, errors.Join(ErrMigration, err)
 		}
 	}
 	if err := a.migrate(version); err != nil {
 		db.Close()
+		if version > 0 {
+			err = errors.Join(ErrMigration, err)
+		}
 		return nil, err
 	}
 	_ = os.Chmod(path, 0o600)
@@ -372,6 +392,16 @@ type AgentState struct {
 	LastPolicy     PolicyRevision
 }
 
+// aKey is what a key of WireGuard looks like.
+var aKey = regexp.MustCompile(`^[A-Za-z0-9+/]{42,43}=$`)
+
+func validRef(ref string) error {
+	if aKey.MatchString(ref) {
+		return ErrSecretLeaked
+	}
+	return nil
+}
+
 const stamp = "2006-01-02T15:04:05.000000000Z"
 
 func ts(t time.Time) string { return t.UTC().Format(stamp) }
@@ -583,7 +613,7 @@ func (t *Tx) PutSetting(key string, v any) {
 
 // PutExit stores an exit without anything secret.
 func (t *Tx) PutExit(e Exit) {
-	if err := errors.Join(ValidateSecretRef(e.SecretRef), ValidateSecretRef(e.AddressRef)); err != nil && t.err == nil {
+	if err := errors.Join(validRef(e.SecretRef), validRef(e.AddressRef)); err != nil && t.err == nil {
 		t.err = err
 	}
 	// These describe the present, not the exit, so they are not stored.
