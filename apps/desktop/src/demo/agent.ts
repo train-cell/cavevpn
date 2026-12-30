@@ -1,4 +1,4 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type ServiceStatus, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type ChangePreview, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type ServiceStatus, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, MOVING_STATES, isBroken, mismatches, needsIp } from "../state/connection";
@@ -10,7 +10,7 @@ import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
 import { DemoSpeed, SERVERS, type SpeedChoice, type SpeedEnd, type SpeedPast } from "./speed";
 import { wayNow, whyNotNow } from "../state/speed";
-import { SCENES, at, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoActions, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, oldFilters, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -42,6 +42,8 @@ export interface DemoOptions {
   storage: ServiceStatus["storage"];
   /** The computer left the network that its rules were given for. */
   moved: boolean;
+  /** Nobody has updated the filter lists for weeks. */
+  oldLists: boolean;
   /** Milliseconds between two measurements of a running connection. */
   pace: number;
   /** The administrator has put a profile in place. */
@@ -65,10 +67,11 @@ const refusal = (reasonCode: ApiError["reasonCode"], safeParams?: NonNullable<Ap
 
 const onOff = (on: boolean): string => (on ? "on" : "off");
 
+type PathSize = NonNullable<ResponseOf<"health.run">["pathSize"]>;
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 /** What the service answers without asking which version of the settings the window has seen. */
-const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
+const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "audit.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
 
 /** What works without room on the disk: nothing of it is written down, and the way back to the network does not wait for that. */
 const UNWRITTEN: ReadonlySet<Command> = new Set(["connection.disconnect", "exits.inspect", "exits.deviceKey", "health.run", "advice.ask", "diagnostics.save", "speed.cancel", "updates.check", "updates.verify", "gatewayAdmin.open", "gatewayAdmin.close", "gatewayAdmin.request"]);
@@ -99,6 +102,7 @@ export class DemoAgent implements Bridge {
   private preferences: Preferences;
   private rules: ReturnType<typeof demoRules>;
   private updates: UpdateStatus[];
+  private actions = demoActions();
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
   private binding: ResponseOf<"gateway.inspect">["binding"];
@@ -108,6 +112,8 @@ export class DemoAgent implements Bridge {
   private script: (() => void)[] = [];
   private nextEnd: (() => void) | null = null;
   private thinking: (() => void) | null = null;
+  /** The answers about the packet size, one after the other. The last one stays. */
+  sizes: PathSize[] = [{ status: "pending" }, { status: "pass", reasonCode: "PATH_SIZE_FITS", largest: 1420, tunnel: 1420 }];
   readonly gateway: DemoGateway;
   readonly speed: DemoSpeed;
   private approved = false;
@@ -134,6 +140,7 @@ export class DemoAgent implements Bridge {
       [this.profiles, this.exceptions, this.personal] = [[], [], []];
       this.filters = freshFilters();
     }
+    if (options.oldLists) this.filters = oldFilters();
     if (options.managed) this.profiles = [...this.profiles, managedProfile()];
     this.rules = demoRules(options.moved).filter((rule) => rule.builtin || !options.fresh);
     this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, speedServer: SERVERS[options.speedServer], historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null, exitIpVerifierUrl: null } : {}) };
@@ -382,6 +389,14 @@ export class DemoAgent implements Bridge {
   private play(steps: (() => void)[]): void {
     this.stop();
     this.script = steps.map((step, i) => this.clock.after(350 * (i + 1), step));
+  }
+
+  /** What a profile does on the network of now. */
+  private here({ autoConnect, lanAccess, preset, routingMode }: Profile): NonNullable<ChangePreview["here"]> {
+    const trusted = autoConnect.trustedNetworkIds.includes(this.network);
+    const notes = [autoConnect.onUntrustedWifi ? (trusted ? "HERE_TRUSTED" : "HERE_BY_ITSELF") : autoConnect.onLogin ? "HERE_WHEN_YOU_SIGN_IN" : "HERE_ONLY_BY_HAND"];
+    if (routingMode !== "LOCAL_FILTER") notes.push(preset === "combined" ? "HERE_LAN_NEVER" : lanAccess && trusted ? "HERE_LAN_OPEN" : "HERE_LAN_CLOSED");
+    return { notes, ...(preset === "combined" && !this.preferences.exitIpVerifierUrl ? { missing: ["exit-ip-verifier"] } : {}) };
   }
 
   /** While the administrator has a profile here, one that protects less is refused, with the field that is in the way. */
@@ -828,7 +843,9 @@ export class DemoAgent implements Bridge {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];
       const warnings: string[] = [];
+      let here: ChangePreview["here"];
       if (profile) {
+        here = this.here(profile);
         this.checkProfile(profile);
         const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
         const label = (id: string | null): string => this.exits.find((e) => e.exitId === id)?.label ?? "";
@@ -871,7 +888,7 @@ export class DemoAgent implements Bridge {
         lines.push({ path: "resolver", before: name(this.filters.resolverId), after: name(resolverId), risk: "none" });
         this.changes.set(changeId, () => (this.filters = { ...this.filters, resolverId }));
       }
-      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
+      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, ...(here ? { here } : {}), affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
     },
     "policy.apply": ({ changeId }) => {
       const change = this.changes.get(changeId);
@@ -896,7 +913,12 @@ export class DemoAgent implements Bridge {
       this.emit("policy.settled", { changeId, outcome: "rolled-back" });
       return this.done("policy-rollback");
     },
-    "health.run": ({ revealExitIp }) => ({ snapshot: this.snapshot, exitIpV4: revealExitIp ? "203.0.113.24" : null, exitIpV6: revealExitIp ? "2001:db8::24" : null }),
+    "health.run": ({ checks, revealExitIp }) => ({
+      snapshot: this.snapshot,
+      exitIpV4: revealExitIp ? "203.0.113.24" : null,
+      exitIpV6: revealExitIp ? "2001:db8::24" : null,
+      ...(checks.includes("pathSize") ? { pathSize: this.sizes.length > 1 ? this.sizes.shift()! : this.sizes[0]! } : {}),
+    }),
     "metrics.summary": ({ window }) => this.summary(window),
     "speed.run": () => this.speed.run(),
     "speed.cancel": () => {
@@ -904,8 +926,14 @@ export class DemoAgent implements Bridge {
       return {};
     },
     "speed.results": () => this.speed.read(),
+    "audit.list": ({ cursor, limit }) => {
+      const from = Number(cursor ?? 0);
+      const to = from + (limit ?? 100);
+      return { items: this.actions.slice(from, to), nextCursor: to < this.actions.length ? String(to) : null };
+    },
     // Deleting and storing are two separate things, as in the product.
     "history.clear": ({ scope }) => {
+      if (scope !== "metrics") this.actions = [];
       if (scope !== "audit") {
         this.stored = false;
         this.speed.clear();

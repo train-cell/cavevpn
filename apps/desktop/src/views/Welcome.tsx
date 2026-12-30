@@ -12,7 +12,7 @@ import { usesTunnel } from "../state/connection";
 import { takesExit } from "../state/route";
 import { Answers, NobodyAnswers } from "./Filters";
 import { AccessNeeded, Loaded } from "./parts";
-import { Look } from "./Settings";
+import { LocalRecords, Look } from "./Settings";
 
 const T = texts({
   step1: ["Γλώσσα και εμφάνιση", "Language and appearance"],
@@ -29,18 +29,18 @@ const T = texts({
   choose: ["Από πού ξεκινάς;", "Where do you start?"],
   chooseText: ["Μπορείς να προσθέσεις τα υπόλοιπα αργότερα.", "You can add the rest later."],
   filters: ["Τοπικά φίλτρα", "Local filters"],
-  filtersText: ["Μπλοκάρει διαφημίσεις, ιχνηλάτες και επικίνδυνα domains σε αυτόν τον υπολογιστή. Η IP σου δεν αλλάζει. Δεν χρειάζεσαι τίποτα άλλο. Τα ερωτήματα DNS που δεν μπλοκάρονται πάνε κρυπτογραφημένα στον πάροχο που διαλέγεις.", "Blocks ads, trackers and dangerous domains on this computer. Your IP does not change. You need nothing else. DNS queries that are not blocked go encrypted to the provider you choose."],
+  filtersText: ["Μπλοκάρει τις πιο γνωστές υπηρεσίες διαφημίσεων και ιχνηλατών σε αυτόν τον υπολογιστή. Για phishing και κακόβουλα domains κατεβάζεις μετά μια λίστα, στη σελίδα Φίλτρα. Η IP σου δεν αλλάζει και δεν χρειάζεσαι server. Τα ερωτήματα DNS που δεν μπλοκάρονται πάνε κρυπτογραφημένα στον πάροχο που διαλέγεις.", "Blocks the best-known ad and tracker services on this computer. For phishing and malicious domains you download a list afterwards, on the Filters page. Your IP does not change, and you need no server. DNS queries that are not blocked go encrypted to the provider you choose."],
   filtersMissing: ["Δεν λειτουργούν σε αυτόν τον υπολογιστή. Η σελίδα Φίλτρα λέει τι λείπει.", "They do not work on this computer. The Filters page says what is missing."],
   wireguard: ["Έχω σύνδεση WireGuard", "I have a WireGuard connection"],
-  wireguardText: ["Η IP σου αλλάζει σε αυτή του server. Χρειάζεσαι το αρχείο .conf. Όλη η κίνηση πηγαίνει κρυπτογραφημένη στον server που σου το έδωσε.", "Your IP changes to that of the server. You need the .conf file. All traffic goes encrypted to the server that gave it to you."],
+  wireguardText: ["Η IP σου αλλάζει σε αυτή του server. Χρειάζεσαι το αρχείο .conf. Όλη η κίνηση πηγαίνει κρυπτογραφημένη στον server που σου το έδωσε. Όποιος τον διαχειρίζεται βλέπει τις συνδέσεις που βγαίνουν από εκεί.", "Your IP changes to that of the server. You need the .conf file. All traffic goes encrypted to the server that gave it to you. Whoever runs it sees the connections that leave from there."],
   own: ["Έχω δική μου πύλη ή server εξόδου", "I have my own gateway or exit server"],
   ownText: ["Με server σε άλλο δίκτυο η IP σου αλλάζει. Μια πύλη στο σπίτι δουλεύει μόνο μέσα στο δίκτυο του σπιτιού και οι σελίδες βλέπουν την οικιακή IP. Χρειάζεσαι ένα Linux με το cavectl. Η κίνηση πηγαίνει μόνο στα δικά σου μηχανήματα.", "With a server on another network your IP changes. A gateway at home works only inside your home network, and sites see your home IP. You need a Linux machine with cavectl. Traffic goes only to your own machines."],
   check: ["Μπορεί αυτός ο υπολογιστής;", "Can this computer do it?"],
   checkText: ["Αυτά βρήκε η υπηρεσία.", "This is what the service found."],
   yes: ["Υποστηρίζεται", "Supported"],
   no: ["Δεν υποστηρίζεται", "Not supported"],
-  permission: ["Τι άδεια θα ζητηθεί", "Which permission you will be asked for"],
-  permissionText: ["Όταν ενεργοποιήσεις την προστασία, το λειτουργικό θα ζητήσει άδεια να αλλάξει το DNS, τις διαδρομές και το firewall αυτού του υπολογιστή. Αν αρνηθείς, δεν αλλάζει τίποτα και μπορείς να δοκιμάσεις ξανά όποτε θέλεις.", "When you turn protection on, the operating system will ask for permission to change the DNS, the routes and the firewall of this computer. If you refuse, nothing changes and you can try again whenever you like."],
+  permission: ["Τι θα αλλάξει στον υπολογιστή", "What will change on this computer"],
+  permissionText: ["Όταν ενεργοποιείς την προστασία, η υπηρεσία του Cave VPN αλλάζει το DNS, τις διαδρομές και το firewall αυτού του υπολογιστή. Όταν αποσυνδέεσαι, τα επαναφέρει. Την άδεια γι' αυτό την έδωσε στην εγκατάσταση ένας διαχειριστής, οπότε το λειτουργικό δεν θα σε ρωτήσει ξανά.", "When you turn protection on, the Cave VPN service changes the DNS, the routes and the firewall of this computer. When you disconnect, it puts them back. An administrator gave permission for this at the installation, so the operating system will not ask you again."],
   test: ["Δοκίμασέ το τώρα ή αργότερα", "Try it now or later"],
   testFilters: ["Θα ενεργοποιηθούν τα τοπικά φίλτρα και θα ελεγχθεί ότι απαντούν.", "The local filters will turn on, and a check will show that they answer."],
   testProvider: ["Διάλεξε πρώτα ποιος απαντά στα ερωτήματα DNS που δεν μπλοκάρονται.", "First choose who answers the DNS queries that are not blocked."],
@@ -116,6 +116,7 @@ export default function Welcome(): ReactElement {
             <>
               <p>{t("helloText")}</p>
               <Look />
+              <LocalRecords />
             </>
           ) : null}
           {step === 2 ? (

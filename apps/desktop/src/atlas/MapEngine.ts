@@ -1,4 +1,4 @@
-import { RAD, angularDistance, greatCircle, type LonLat } from "@cavevpn/atlas";
+import { RAD, angularDistance, greatCircle, type LonLat, type MapName } from "@cavevpn/atlas";
 import { MAP_PALETTE, PALETTE, globeDiameter, type ThemeName } from "@cavevpn/ui";
 import { loadCoarse, loadFine, loadPicker, loadRelief } from "./assets";
 import { CameraController, DRAG_THRESHOLD, MAX_ZOOM, type Projection } from "./CameraController";
@@ -6,6 +6,7 @@ import { FlatRenderer } from "./FlatRenderer";
 import type { GlobeRenderer } from "./GlobeRenderer";
 import { keepGlobe, takeGlobe } from "./globeShelf";
 import { MarkerLayer, type MarkerHit, type MarkerScene } from "./MarkerLayer";
+import type { Box } from "./NameLayer";
 
 /** `lost` means that the graphics card gave up. The list works on, and the flat map follows. */
 export type MapStatus = "loading" | "globe" | "flat" | "lost" | "none";
@@ -56,13 +57,15 @@ export class MapEngine {
   private readonly off = new AbortController();
   private readonly sizes: ResizeObserver;
   private box: DOMRect | null = null;
+  /** What stands above the map, in its own pixels. */
+  private above: Box[] = [];
 
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private held: LonLat | null = null;
   private pressed: { x: number; y: number; dragged: boolean } | null = null;
   /** Something draws itself, such as a new route. */
   private drawing = false;
-  private pinch: { distance: number; zoom: number } | null = null;
+  private pinch: { distance: number; zoom: number; held: LonLat | null } | null = null;
   private trail: { t: number; lon: number; lat: number }[] = [];
   private gestureZoom = 1;
 
@@ -89,7 +92,15 @@ export class MapEngine {
     this.measure();
     this.listen();
     running.add(this);
-    void document.fonts?.ready.then(() => this.invalidate());
+    // A weight that only the map uses arrives after its first picture.
+    document.fonts?.addEventListener(
+      "loadingdone",
+      () => {
+        this.signs.fontsChanged();
+        this.invalidate();
+      },
+      { signal: this.off.signal },
+    );
   }
 
   // Drawing ---------------------------------------------------------------
@@ -121,6 +132,7 @@ export class MapEngine {
     this.box = box;
     const [width, height] = [Math.max(1, Math.round(box.width)), Math.max(1, Math.round(box.height))];
     this.camera.frame = { width, height, diameter: globeDiameter(width, height) };
+    this.lookAbove();
     this.invalidate();
   }
 
@@ -137,7 +149,24 @@ export class MapEngine {
 
   setScene(scene: MarkerScene): void {
     this.signs.setScene(scene, performance.now());
+    this.lookAbove();
     this.invalidate();
+  }
+
+  setNames(names: readonly MapName[]): void {
+    this.signs.setNames(names);
+    this.lookAbove();
+    this.invalidate();
+  }
+
+  /** Finds what the page has put above the map. It changes with the scene and with the size, and not while the map moves. */
+  private lookAbove(): void {
+    const { left, top } = this.box ?? this.root.getBoundingClientRect();
+    this.above = [...(this.root.parentElement?.querySelectorAll("[data-above-map]") ?? [])].map((element) => {
+      const box = element.getBoundingClientRect();
+      return [box.left - left, box.top - top, box.right - left, box.bottom - top];
+    });
+    this.signs.setCovered(this.above);
   }
 
   setLand(land: ReadonlyMap<string, number>): void {
@@ -287,6 +316,12 @@ export class MapEngine {
     this.camera.moveTo([lon, lat - (lat < 0 ? -aside : aside)], zoom, performance.now());
   }
 
+  /** Turns to a place when something of the page stands above it. */
+  uncover(point: LonLat): void {
+    const { x, y } = this.camera.project(point);
+    if (this.above.some((box) => x > box[0] - 12 && x < box[2] + 12 && y > box[1] - 12 && y < box[3] + 12)) this.camera.moveTo(point, this.camera.zoom, performance.now());
+  }
+
   centre(point: LonLat): void {
     this.camera.moveTo(point, 1, performance.now());
   }
@@ -322,7 +357,8 @@ export class MapEngine {
       this.pointers.set(event.pointerId, at);
       this.camera.stop();
       if (this.pointers.size === 2) {
-        this.pinch = { distance: this.spread(), zoom: this.camera.zoom };
+        const middle = this.middle();
+        this.pinch = { distance: this.spread(), zoom: this.camera.zoom, held: this.camera.unproject(middle.x, middle.y) };
         this.held = null;
         if (this.pressed) this.pressed.dragged = true;
         return;
@@ -340,8 +376,9 @@ export class MapEngine {
       }
       this.pointers.set(event.pointerId, at);
       if (this.pinch && this.pointers.size === 2) {
-        const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
-        this.camera.zoomAt((this.pinch.zoom * (this.spread() / this.pinch.distance)) / this.camera.zoom, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        // Each finger has an event of its own, so the middle jumps between them. What was held at the start does not.
+        const middle = this.middle();
+        this.camera.zoomAt((this.pinch.zoom * (this.spread() / this.pinch.distance)) / this.camera.zoom, middle.x, middle.y, this.pinch.held);
         return;
       }
       const { pressed } = this;
@@ -435,6 +472,11 @@ export class MapEngine {
     );
   }
 
+  private middle(): { x: number; y: number } {
+    const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+
   private spread(): number {
     const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
     return Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
@@ -474,6 +516,11 @@ export class MapEngine {
   /** Pixel position of a place, for tests that click on it. */
   locate(point: LonLat): { x: number; y: number; facing: number } {
     return this.camera.project(point);
+  }
+
+  /** The exits that have a sign now and the names on the ground, for tests that count them. */
+  get shown(): MarkerLayer["shown"] {
+    return this.signs.shown;
   }
 
   /** Everything has arrived and is drawn, and nothing moves. */

@@ -42,7 +42,7 @@ async function ask<T>(name: string, args: Record<string, unknown>, limit = ANSWE
 }
 
 /** Subscribes at once and still unsubscribes when that is asked before the answer. */
-function on<T>(name: string, handle: (payload: T) => void): () => void {
+export function on<T>(name: string, handle: (payload: T) => void): () => void {
   if (!isTauri()) return () => undefined;
   let active = true;
   const stop = listen<T>(name, (event) => {

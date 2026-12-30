@@ -51,6 +51,8 @@ const T = texts({
   lastAt: ["Μέτρηση στις {when}", "Measured {when}"],
   notStopped: ["Η μέτρηση συνεχίζει, γιατί δεν σταμάτησε. {why}. {next}", "The measurement goes on, because it could not be stopped. {why}. {next}"],
   cost: ["Διαρκεί περίπου μισό λεπτό και χρησιμοποιεί έως 1 GB δεδομένων.", "It takes about half a minute and uses up to 1 GB of data."],
+  movie: ["Το ενεργό προφίλ είναι τύπου Ταινία", "The active profile is of the type Movie"],
+  movieText: ["Το τεστ γεμίζει τη γραμμή για περίπου μισό λεπτό, οπότε η ταινία μπορεί να κολλήσει.", "The test fills the line for about half a minute, so the movie may freeze."],
   offline: ["Χωρίς σύνδεση με την υπηρεσία δεν μετριέται τίποτα.", "Without a link to the service nothing is measured."],
   progress: ["Πορεία της μέτρησης", "Progress of the measurement"],
   progressText: ["{phase}, {p}%", "{phase}, {p}%"],
@@ -157,6 +159,7 @@ const C = texts({
   "do.pause": ["Παύση του VPN", "Pause the VPN"],
   "do.direct": ["Μέτρηση χωρίς VPN", "Measure without the VPN"],
   "do.resume": ["Συνέχεια του VPN όπως πριν, με το προφίλ {profile}", "Resume the VPN as before, with the profile {profile}"],
+  movie: ["Το ενεργό προφίλ είναι τύπου Ταινία. Η ταινία μπορεί να κολλήσει, και στη μέση η υπηρεσία της βλέπει τη δική σου IP.", "The active profile is of the type Movie. The movie may freeze, and in between its service sees your own IP."],
   bothSeen: ["Ο server {host} βλέπει μέσα σε ένα λεπτό και τη δική σου IP και την IP της εξόδου. Μπορεί λοιπόν να καταλάβει ότι ανήκουν στο ίδιο άτομο.", "Within a minute the server {host} sees both your own IP and that of the exit. So it can tell that they belong to the same person."],
   cost: ["Διαρκεί περίπου ένα λεπτό και χρησιμοποιεί έως 2 GB δεδομένων.", "It takes about a minute and uses up to 2 GB of data."],
   begin: ["Έναρξη σύγκρισης", "Start the comparison"],
@@ -259,6 +262,9 @@ export function SpeedTest(): ReactElement {
 
 const PHASES = ["latency", "download", "upload"] as const;
 
+/** Somebody may be watching right now, and a test takes the whole line. */
+const useMovie = (): boolean => useAgent((s) => s.profiles.data?.find((p) => p.profileId === wayNow(s)?.profileId)?.preset === "movie");
+
 /** The dial, what it measures now and the one button. */
 function Stage({ server, choosing, change, onChange }: { server: SpeedServer | null; choosing: boolean; change: React.RefObject<HTMLButtonElement | null>; onChange: () => void }): ReactElement {
   const app = useApp();
@@ -271,6 +277,7 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
   const { not, running, begun } = useAgent((s) => ({ not: whyNotNow(s), running: runningTest(s), begun: s.link === "ready" && newestTest(s)?.result === "pending" }));
   const results = useAgent((s) => s.speed.data?.results ?? []);
   const paused = useAgent((s) => s.snapshot?.state === "PAUSED");
+  const movie = useMovie();
   const cancelled = useAgent((s) => newestTest(s)?.result === "cancelled");
   const comparison = useUi((s) => s.compare);
   const starting = usePending(TEST);
@@ -390,6 +397,12 @@ function Stage({ server, choosing, change, onChange }: { server: SpeedServer | n
           </Button>
         ) : null}
       </div>
+      {/* It stays while the test runs, because nothing may move under the button that cancels. */}
+      {server && movie ? (
+        <Alert tone="wait" title={t("movie")}>
+          {t("movieText")}
+        </Alert>
+      ) : null}
       {problem ? (
         <Alert
           tone="bad"
@@ -837,6 +850,7 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
   const names = useNames();
   const way = useAgent(wayNow);
   const host = useAgent((s) => (s.service.data?.preferences.speedServer ? hostOf(s.service.data.preferences.speedServer) : null));
+  const movie = useMovie();
   if (!way) return null;
   const words: Partial<Record<Step, Record<string, string>>> = { tunnel: { way: names.way(way) }, resume: { profile: names.profile(way.profileId) ?? "…" } };
   return (
@@ -865,6 +879,7 @@ function CompareQuestion({ onClose, onStart }: { onClose: () => void; onStart: (
         </ol>
         {/* Through the house websites see the same address as without the VPN. */}
         {host && way.mode !== "HOME_GATEWAY" ? <p>{t("bothSeen", { host })}</p> : null}
+        {movie ? <p>{t("movie")}</p> : null}
         <p className="cv-muted">{t("cost")}</p>
       </div>
     </Modal>

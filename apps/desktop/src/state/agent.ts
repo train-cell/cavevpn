@@ -59,6 +59,7 @@ export interface AgentState extends Lists {
    * the person picked it. Kept in memory only, because it is a history.
    */
   last: { exitId: string; picked: boolean } | null;
+  /** How the last change that waited for the person ended, until the window has told it. */
   settled: { changeId: string; outcome: "confirmed" | "rolled-back" } | null;
   ticks: readonly Tick[];
   /** What the model of the person wrote, by the question it belongs to. */
@@ -86,11 +87,11 @@ const KEEP_TICKS = 120;
 const KEEP_OPERATIONS = 30;
 const KEEP_ANSWERS = 4;
 
-async function allPages<T>(page: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+async function allPages<T>(page: (cursor: string | null) => Promise<{ items: T[]; nextCursor?: string | null }>): Promise<T[]> {
   const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < 100; i++) {
-    const answer: { items: T[]; nextCursor: string | null } = await page(cursor);
+    const answer: { items: T[]; nextCursor?: string | null } = await page(cursor);
     items.push(...answer.items);
     if (!answer.nextCursor || answer.nextCursor === cursor) return items;
     cursor = answer.nextCursor;
@@ -152,8 +153,8 @@ export function createAgent(bridge: Bridge): Agent {
     exits: async () => tellApart(await allPages((cursor) => bridge.call("exits.list", { cursor }))),
     profiles: () => allPages((cursor) => bridge.call("profiles.list", { cursor })),
     filters: () => bridge.call("filters.list", {}),
-    exceptions: async () => (await bridge.call("exceptions.list", {})).items,
-    personalRules: async () => (await bridge.call("personalRules.list", {})).items,
+    exceptions: () => allPages((cursor) => bridge.call("exceptions.list", { cursor })),
+    personalRules: () => allPages((cursor) => bridge.call("personalRules.list", { cursor })),
     service: () => bridge.call("service.status", {}),
     capabilities: () => bridge.call("capabilities.get", {}),
     networks: async () => (await bridge.call("networks.list", {})).items,
@@ -288,7 +289,7 @@ export function createAgent(bridge: Bridge): Agent {
     if (link !== "ready") {
       // What was true before the break proves nothing after it. Only a new
       // snapshot can confirm a state again, even if the link comes back first.
-      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], settled: null, soFar: null, speed: { ...speed, data: speed.data && { ...speed.data, running: null } }, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
+      store.set({ link, accessCommand: link === "denied" ? command : null, ticks: [], soFar: null, speed: { ...speed, data: speed.data && { ...speed.data, running: null } }, snapshot: snapshot && { ...snapshot, streamId: LAST_KNOWN_STREAM, sequence: 0 } });
       return;
     }
     store.set({ link, accessCommand: null });

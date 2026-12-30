@@ -5,6 +5,7 @@ import { Button, EmptyState, TextField } from "@cavevpn/ui";
 import { normalizeName } from "@cavevpn/atlas";
 import { useApp, useLang, useText, useUi } from "../app";
 import { EXIT_SERVER } from "../lib/commands";
+import { COMMAND } from "../lib/keys";
 import { HOW_TO_ADD, SPEED_NUMBERS } from "../lib/topics";
 import { texts, type Texts } from "../lib/text";
 import { FailureOf, Group } from "./parts";
@@ -22,6 +23,7 @@ const T = texts({
   "k.search": ["Αναζήτηση τοποθεσίας ή εξόδου", "Search for a place or an exit"],
   "k.pages": ["Σελίδες με τη σειρά της πλοήγησης", "Pages in the order of the navigation"],
   "k.settings": ["Ρυθμίσεις", "Settings"],
+  "k.size": ["Μεγαλύτερο, μικρότερο ή κανονικό κείμενο", "Larger, smaller or normal text"],
   "k.arrows": ["Μετακίνηση στη λίστα και περιστροφή του χάρτη", "Move in the list and turn the map"],
   "k.open": ["Άνοιγμα και κλείσιμο χώρας", "Open and close a country"],
   "k.enter": ["Προβολή στον χάρτη, χωρίς σύνδεση", "Show on the map, without connecting"],
@@ -38,9 +40,10 @@ const T = texts({
 const TOPICS: Texts[] = [
   {
     title: ["Τι προστατεύει και τι όχι", "What it protects and what it does not"],
-    a: ["Τα τοπικά φίλτρα μπλοκάρουν ονόματα διαφημίσεων, ιχνηλατών και επικίνδυνων σελίδων. Δεν κρύβουν την IP σου και δεν κρυπτογραφούν την υπόλοιπη κίνηση.", "Local filters block the names of ads, trackers and dangerous sites. They do not hide your IP and they do not encrypt the rest of your traffic."],
-    b: ["Με εξωτερική έξοδο η κίνηση πηγαίνει κρυπτογραφημένη μέχρι τον server σου. Από εκεί και πέρα βγαίνει στο Internet με τη δική του IP. Ο πάροχος του server βλέπει ότι υπάρχει κίνηση.", "With an external exit, traffic goes encrypted as far as your server. From there it goes to the Internet with the server's IP. The provider of the server can see that there is traffic."],
-    c: ["Κανένα VPN δεν σε κάνει ανώνυμο. Σελίδες όπου έχεις λογαριασμό σε αναγνωρίζουν.", "No VPN makes you anonymous. Sites where you have an account still recognise you."],
+    a: ["Τα τοπικά φίλτρα μπλοκάρουν ονόματα διαφημίσεων και ιχνηλατών. Για phishing και κακόβουλα domains πρέπει πρώτα να κατεβάσεις μια λίστα, στη σελίδα Φίλτρα. Δεν κρύβουν την IP σου και δεν κρυπτογραφούν την υπόλοιπη κίνηση.", "Local filters block the names of ads and trackers. For phishing and malicious domains you first have to download a list, on the Filters page. They do not hide your IP and they do not encrypt the rest of your traffic."],
+    b: ["Με εξωτερική έξοδο η κίνηση πηγαίνει κρυπτογραφημένη μέχρι τον server σου. Από εκεί και πέρα βγαίνει στο Internet με τη δική του IP. Ο πάροχος του server βλέπει τις συνδέσεις που βγαίνουν από αυτόν: προς ποιες διευθύνσεις, συχνά με το όνομα της σελίδας, πότε και πόσα δεδομένα. Ξέρει και ποιος πληρώνει. Δεν διαβάζει ό,τι κρυπτογραφεί η ίδια η σελίδα (https).", "With an external exit, traffic goes encrypted as far as your server. From there it goes to the Internet with the server's IP. The provider of the server sees the connections that leave it: to which addresses, often with the name of the site, when, and how much data. It also knows who pays. It cannot read what the site itself encrypts (https)."],
+    c: ["Στα Windows ο αποκλεισμός δεν κρατά όσα τρέχουν στο Hyper-V, και ίσως ούτε το WSL 2 και το Windows Sandbox. Μπορούν να βγουν στο Internet και όταν έχει κοπεί για τα υπόλοιπα προγράμματα.", "On Windows the block does not hold what runs in Hyper-V, and perhaps not WSL 2 and Windows Sandbox either. They can reach the Internet even while it is cut for every other program."],
+    d: ["Κανένα VPN δεν σε κάνει ανώνυμο. Σελίδες όπου έχεις λογαριασμό σε αναγνωρίζουν.", "No VPN makes you anonymous. Sites where you have an account still recognise you."],
   },
   {
     title: ["Τι σημαίνει κάθε κατάσταση", "What each state means"],
@@ -72,7 +75,7 @@ const TOPICS: Texts[] = [
   },
   {
     title: ["Ταινίες και υπηρεσίες streaming", "Movies and streaming services"],
-    a: ["Το προφίλ Ταινία κρατά σταθερή την έξοδο και σταματά τις βαριές μετρήσεις. Δεν χαλαρώνει κανέναν κανόνα ασφάλειας.", "The Movie profile keeps the exit fixed and stops heavy measurements. It relaxes no safety rule."],
+    a: ["Το προφίλ Ταινία κρατά την έξοδο που χρησιμοποιείς. Αν έχεις ορίσει υπηρεσία ελέγχου της δημόσιας IP, τη ρωτά κάθε 30 λεπτά αντί για κάθε 5. Δεν χαλαρώνει κανέναν κανόνα ασφάλειας. Το τεστ ταχύτητας δεν το σταματά: αν το τρέξεις όσο βλέπεις, η ταινία μπορεί να κολλήσει.", "The Movie profile keeps the exit that is in use. If you have set a service that checks your public IP, it is asked every 30 minutes instead of every 5. It relaxes no safety rule. It does not stop a speed test: if you run one while you watch, the movie may freeze."],
     b: ["Μια υπηρεσία μπορεί να αρνείται συνδέσεις VPN ή να δείχνει άλλο κατάλογο. Το Cave VPN δεν παρακάμπτει τέτοιους περιορισμούς και δεν επιστρέφει κρυφά στην οικιακή IP.", "A service may refuse VPN connections or show another catalogue. Cave VPN does not go around such limits and never goes back to the home IP in secret."],
     c: ["Αν δεις τέτοιο μήνυμα, διάλεξε άλλη έξοδό σου ή αποσυνδέσου και δες την ταινία με την οικιακή IP. Το αποφασίζεις εσύ. Μέχρι τότε η έξοδος, η χώρα, το DNS και το προφίλ μένουν όπως είναι.", "If you see such a message, choose another exit of yours, or disconnect and watch with the home IP. That is your decision. Until then the exit, the country, the DNS and the profile stay as they are."],
   },
@@ -98,12 +101,14 @@ const TOPICS: Texts[] = [
   },
   {
     title: ["Παύση και αυτόματη σύνδεση", "Pause and automatic connection"],
-    a: ["Παύση για 5, 15 ή 30 λεπτά υπάρχει μόνο σε προφίλ όπου έχεις επιλέξει «Απόφαση δική μου». Όσο διαρκεί, η κίνηση βγαίνει χωρίς VPN. Μετά από ύπνο ή επανεκκίνηση η παύση ακυρώνεται.", "A pause of 5, 15 or 30 minutes exists only in profiles where you have chosen “I decide”. While it lasts, traffic leaves without the VPN. After sleep or a restart the pause is cancelled."],
-    b: ["Η αυτόματη σύνδεση σε άγνωστο Wi-Fi ρυθμίζεται σε κάθε προφίλ. Μέχρι να την ανοίξεις δεν γίνεται τίποτα μόνο του. Η σύνδεση μένει και όταν γυρίσεις σε δίκτυο που εμπιστεύεσαι, μέχρι να αποσυνδεθείς. Αν πριν είχες μόνο φίλτρα, μετά την αποσύνδεση τα ανοίγεις ξανά εσύ.", "Automatic connection on unknown Wi-Fi is set in each profile. Until you turn it on, nothing happens by itself. The connection stays when you are back on a network you trust, until you disconnect. If you had only filters before, you turn them on again yourself after that."],
+    a: ["Παύση για 5, 15 ή 30 λεπτά υπάρχει μόνο σε προφίλ όπου έχεις επιλέξει «Απόφαση δική μου». Όσο διαρκεί, η κίνηση βγαίνει χωρίς VPN.", "A pause of 5, 15 or 30 minutes exists only in profiles where you have chosen “I decide”. While it lasts, traffic leaves without the VPN."],
+    b: ["Ο χρόνος της παύσης μετρά και όσο ο υπολογιστής κοιμάται. Αν ξυπνήσει νωρίτερα, η παύση συνεχίζεται και η κίνηση βγαίνει χωρίς VPN μέχρι την ώρα που γράφει η κατάσταση. Αν ξυπνήσει αργότερα, το VPN συνδέεται ξανά μόνο του.", "The time of a pause also counts while the computer sleeps. If it wakes up earlier, the pause goes on and traffic leaves without the VPN until the time that the state shows. If it wakes up later, the VPN connects again by itself."],
+    c: ["Μετά από επανεκκίνηση του υπολογιστή δεν υπάρχει πια παύση, αλλά το VPN είναι κλειστό. Η κίνηση βγαίνει χωρίς αυτό μέχρι να συνδεθείς εσύ ή η αυτόματη σύνδεση.", "After a restart of the computer there is no pause any more, but the VPN is off. Traffic leaves without it until you connect, or until the automatic connection does."],
+    d: ["Η αυτόματη σύνδεση σε άγνωστο Wi-Fi ρυθμίζεται σε κάθε προφίλ. Μέχρι να την ανοίξεις δεν γίνεται τίποτα μόνο του. Η σύνδεση μένει και όταν γυρίσεις σε δίκτυο που εμπιστεύεσαι, μέχρι να αποσυνδεθείς. Αν πριν είχες μόνο φίλτρα, μετά την αποσύνδεση τα ανοίγεις ξανά εσύ.", "Automatic connection on unknown Wi-Fi is set in each profile. Until you turn it on, nothing happens by itself. The connection stays when you are back on a network you trust, until you disconnect. If you had only filters before, you turn them on again yourself after that."],
   },
   {
     title: ["Τι αποθηκεύεται", "What is stored"],
-    a: ["Προφίλ και ρυθμίσεις μένουν σε αυτόν τον υπολογιστή. Τα κλειδιά βρίσκονται στην ασφαλή αποθήκη του λειτουργικού. Δεν υπάρχει καταγραφή των σελίδων που ανοίγεις.", "Profiles and settings stay on this computer. Keys are in the secure storage of the operating system. The pages you open are not recorded."],
+    a: ["Προφίλ και ρυθμίσεις μένουν σε αυτόν τον υπολογιστή. Τα κλειδιά είναι κρυπτογραφημένα αρχεία, και αυτό που τα ανοίγει το φυλάει το λειτουργικό. Δεν υπάρχει καταγραφή των σελίδων που ανοίγεις.", "Profiles and settings stay on this computer. Keys are encrypted files, and what opens them is kept by the operating system. The pages you open are not recorded."],
     b: ["Το ιστορικό μετρήσεων είναι κλειστό μέχρι να το ανοίξεις και έχει μόνο αριθμούς. Τα αποτελέσματα του τεστ ταχύτητας κρατούν και ποιος server και ποια έξοδος μετρήθηκε.", "The history of measurements is off until you turn it on, and it holds numbers only. The results of the speed test also keep which server and which exit was measured."],
   },
   {
@@ -113,8 +118,6 @@ const TOPICS: Texts[] = [
 ];
 
 const GUIDES: readonly HelpTopic[] = ["getting-started", "exit-server", "gateway", "recovery", "privacy", "wireguard-apps"];
-const mac = /Mac/.test(navigator.userAgent);
-const COMMAND = mac ? "⌘" : "Ctrl";
 
 export default function Help(): ReactElement {
   const app = useApp();
@@ -138,6 +141,7 @@ export default function Help(): ReactElement {
     ["k.search", <Keys key="1" all={[COMMAND, "K"]} />],
     ["k.pages", <Keys key="2" all={[COMMAND, "1–6"]} />],
     ["k.settings", <Keys key="3" all={[COMMAND, ","]} />],
+    ["k.size", <Keys key="8" all={[COMMAND, "+", "−", "0"]} />],
     ["k.arrows", <Keys key="4" all={["↑", "↓", "←", "→"]} />],
     ["k.open", <Keys key="5" all={["→", "←"]} />],
     ["k.enter", <Keys key="6" all={["Enter"]} />],

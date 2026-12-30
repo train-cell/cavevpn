@@ -15,9 +15,8 @@ import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
 import { AddressKindField, type AddressKind } from "./AddressKind";
 import { CheckService } from "./CheckService";
-import { Copyable } from "./Copyable";
 import { ExitByHand, NOTHING_TYPED, type Typed } from "./ExitByHand";
-import { FailureOf } from "./parts";
+import { CommandLine, FailureOf } from "./parts";
 
 const T = texts({
   add: ["Προσθήκη εξόδου", "Add exit"],
@@ -38,7 +37,7 @@ const T = texts({
   step3: ["Αποθήκευση", "Save"],
   source: ["Τι έχεις;", "What do you have?"],
   wireguard: ["Αρχείο WireGuard", "WireGuard file"],
-  wireguardText: ["Ένα αρχείο .conf από server ή υπηρεσία που ήδη έχεις. Το κλειδί του πηγαίνει στην ασφαλή αποθήκη του υπολογιστή.", "A .conf file from a server or a service you already have. Its key goes to the secure storage of this computer."],
+  wireguardText: ["Ένα αρχείο .conf από server ή υπηρεσία που ήδη έχεις. Το κλειδί του φυλάσσεται κρυπτογραφημένο σε αυτόν τον υπολογιστή.", "A .conf file from a server or a service you already have. Its key is kept encrypted on this computer."],
   server: ["Δικός μου server", "My own server"],
   serverText: ["Ένα Linux σε άλλο δίκτυο με το cavectl. Το ιδιωτικό κλειδί δεν φεύγει ποτέ από αυτόν τον υπολογιστή.", "A Linux machine on another network with cavectl. The private key never leaves this computer."],
   hand: ["Στοιχεία με το χέρι", "Details by hand"],
@@ -410,13 +409,13 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("installTitle")}</h3>
             <p className="cv-muted">{t("installText")}</p>
-            <Copyable text={EXIT_SERVER.install} />
+            <CommandLine text={EXIT_SERVER.install} />
           </li>
         ) : null}
         <li>
           <h3>{t("keyTitle")}</h3>
           <p className="cv-muted">{t("keyText")}</p>
-          <Copyable text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
+          <CommandLine text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
           <p className="cv-muted">{t("compare")}</p>
           <Fingerprint value={key.fingerprint} label={t("print")} />
         </li>
@@ -424,7 +423,7 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("confirmTitle")}</h3>
             <p className="cv-muted">{t("confirmText")}</p>
-            <Copyable text={EXIT_SERVER.confirm} />
+            <CommandLine text={EXIT_SERVER.confirm} />
           </li>
         ) : null}
         <li>

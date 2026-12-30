@@ -1,4 +1,5 @@
 import { BANNER, PAGES, STATES, expect, test, type Cave } from "../../apps/desktop/e2e/harness";
+import { antipodes, closeCities } from "./arrangements";
 
 const LOOKS = [
   { theme: "dark", lang: "el" },
@@ -7,8 +8,11 @@ const LOOKS = [
   { theme: "light", lang: "el" },
 ] as const;
 
-/** Graphics cards round differently, so the drawn Earth has pictures of its own, with more room. */
-const EARTH = { maxDiffPixels: undefined, maxDiffPixelRatio: 0.02 };
+/**
+ * Graphics cards round edges differently, so the drawn Earth has pictures of its
+ * own, with a little more room. The smallest sign on it is larger than this room.
+ */
+const EARTH = { maxDiffPixels: 60 };
 
 const ready = async (cave: Cave, view: string): Promise<void> => {
   if (!view) return cave.mapReady();
@@ -86,6 +90,21 @@ for (const { theme, lang } of LOOKS.slice(0, 2)) {
       await cave.picture(cave.page, `map-${width}-${look}`);
     });
   }
+  test(`a country, beside the list and on the map ${look}`, async ({ cave }) => {
+    const usa = lang === "el" ? "Ηνωμένες Πολιτείες" : "United States";
+    await cave.open({ theme, lang });
+    await ready(cave, "");
+    await cave.page.getByRole("button", { name: lang === "el" ? "Δυνατότητες εξόδου" : "Exit abilities" }).click();
+    await cave.page.getByRole("checkbox", { name: "IPv6" }).check({ force: true });
+    await cave.row(usa).first().click();
+    await cave.page.mouse.move(0, 0);
+    await cave.picture(cave.page.locator(".column"), `country-${look}`);
+    await cave.page.setViewportSize({ width: 960, height: 640 + BANNER });
+    await expect(cave.page.locator(".map__card")).toBeVisible();
+    await ready(cave, "");
+    await cave.withoutGlobe();
+    await cave.picture(cave.page, `country-960-${look}`);
+  });
   test(`details, search and dialogs ${look}`, async ({ cave }) => {
     await cave.open({ scene: "EXIT_ACTIVE", theme, lang });
     await ready(cave, "");
@@ -212,6 +231,27 @@ test("close up, with two routes", async ({ cave }) => {
   await cave.picture(cave.page.getByTestId("map"), "earth-close", EARTH);
 });
 
+test("opposite places and close cities", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", theme: "dark", lang: "el" });
+  await ready(cave, "");
+  await antipodes(cave);
+  await cave.picture(cave.page.getByTestId("map"), "earth-opposite", EARTH);
+  await cave.page.locator(".map__tools button").last().click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  await ready(cave, "");
+  await cave.picture(cave.page.getByTestId("map"), "earth-opposite-flat", EARTH);
+
+  // The window keeps this choice, so it is taken back before the next picture.
+  await cave.page.locator(".map__tools button").last().click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+  await cave.open({ scene: "OFF", theme: "light", lang: "en" });
+  await ready(cave, "");
+  await closeCities(cave);
+  await cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.set([4.7, 51.6], 12));
+  await ready(cave, "");
+  await cave.picture(cave.page.getByTestId("map"), "earth-close-cities", EARTH);
+});
+
 test("high contrast", async ({ cave }) => {
   await cave.open({ scene: "DEGRADED", theme: "high-contrast", lang: "el" });
   await ready(cave, "");
@@ -233,6 +273,13 @@ test("forced colours", async ({ cave, browserName }) => {
   await ready(cave, "");
   await cave.withoutGlobe();
   await cave.picture(cave.page, "forced-colors-blocked");
+  await cave.open({ scene: "OFF", lang: "en" });
+  await ready(cave, "");
+  await cave.page.getByRole("button", { name: "Exit abilities" }).click();
+  await cave.page.getByRole("checkbox", { name: "IPv6" }).check({ force: true });
+  await cave.row("United States").first().click();
+  await cave.page.mouse.move(0, 0);
+  await cave.picture(cave.page.locator(".column"), "forced-colors-country");
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en", speedserver: "cloudflare", speedpast: "both", motion: "on" }, "metrics");
   await ready(cave, "metrics");
   await cave.picture(cave.page.locator(".speed"), "forced-colors-speed");
@@ -282,6 +329,26 @@ test.describe("the comparison notices", () => {
       await cave.picture(cave.panel, "panel-blocked-dark-el");
       await cave.page.evaluate(spoil);
       await expect(cave.picture(cave.panel, "panel-blocked-dark-el", { timeout: 1500 })).rejects.toThrow(/pixels|ratio/);
+    });
+  }
+
+  // Each of these is one sign among many on a large picture, and nothing else of the page changes the view.
+  const lost = {
+    "an exit that is gone from the map": () => window.caveDemo!.agent.setExits((all) => all.filter((e) => e.exitId !== "exit-sto")),
+    "an exit that lost the sign of not answering": () => window.caveDemo!.agent.setExits((all) => all.map((e) => (e.exitId === "exit-new" ? { ...e, health: "up" as const } : e))),
+  };
+  for (const [name, spoil] of Object.entries(lost)) {
+    test(name, async ({ cave }) => {
+      await cave.open({ scene: "EXIT_ACTIVE", theme: "dark", lang: "el" });
+      await cave.mapReady();
+      const map = cave.page.getByTestId("map");
+      await cave.picture(map, "earth-dark", EARTH);
+      const centre = (): Promise<unknown> => cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.camera.centre);
+      const before = await centre();
+      await cave.page.evaluate(spoil);
+      await cave.mapReady();
+      expect(await centre()).toEqual(before);
+      await expect(cave.picture(map, "earth-dark", { ...EARTH, timeout: 1500 })).rejects.toThrow(/pixels|ratio/);
     });
   }
 });

@@ -57,28 +57,32 @@ function find(code: string, lang: Lang): ReasonText | null {
 
 export const hasReason = (code: string): boolean => find(code, "en") !== null;
 
-/** An unknown code still gives a sentence and shows the code, so it can be looked up. */
+/** Only a newer service uses a code that is unknown here. The code itself is shown, so that a report can name it. */
 export function reasonText(code: string, lang: Lang): ReasonText {
   return (
     find(code, lang) ??
     (lang === "el"
-      ? { title: "Η υπηρεσία ανέφερε έναν λόγο που δεν γνωρίζω", next: `Κωδικός ${code}. Ενημέρωσε την εφαρμογή ή αναζήτησε τον κωδικό στη βοήθεια.` }
-      : { title: "The service gave a reason this app does not know", next: `Code ${code}. Update the app, or look the code up in Help.` })
+      ? { title: "Η υπηρεσία ανέφερε έναν λόγο που δεν γνωρίζω", next: `Κωδικός ${code}. Μάλλον η εφαρμογή είναι παλιότερη από την υπηρεσία. Ενημέρωσέ την και, αν το ξαναδείς, ανέφερε τον κωδικό στη δημόσια σελίδα του έργου.` }
+      : { title: "The service gave a reason this app does not know", next: `Code ${code}. The app is probably older than the service. Update it, and if you see this again, report the code on the public page of the project.` })
   );
 }
 
 /**
  * Sentences about what a computer or an exit lacks, by the names the service
- * uses. The same sentence is said once. A name without words is shown as it is,
- * so it can be looked up.
+ * uses. The same sentence is said once, and advice that several have in common
+ * comes after the last of them. A name without words is shown as it is, so it
+ * can be looked up.
  */
 export function lackText(names: readonly string[], lang: Lang): string {
-  const say = (name: string): string => {
-    if (!Object.hasOwn(LACKING, name)) return lang === "el" ? `Λείπει κάτι που δεν γνωρίζω: ${name}.` : `Something is missing that this app does not know: ${name}.`;
-    const { title, next } = inLang(LACKING[name]!, lang);
-    return next ? `${title}. ${next}` : `${title}.`;
-  };
-  return [...new Set(names.map(say))].join(" ");
+  const byAdvice = new Map<string, Set<string>>();
+  for (const name of names) {
+    const known = Object.hasOwn(LACKING, name) ? inLang(LACKING[name]!, lang) : null;
+    const { title, next } = known ?? { title: lang === "el" ? `Λείπει κάτι που δεν γνωρίζω: ${name}` : `Something is missing that this app does not know: ${name}`, next: "" };
+    // Without advice each one stays where it is.
+    const key = next || title;
+    byAdvice.set(key, (byAdvice.get(key) ?? new Set()).add(`${title}.`));
+  }
+  return [...byAdvice].map(([next, titles]) => [...titles, ...(titles.has(`${next}.`) ? [] : [next])].join(" ")).join(" ");
 }
 
 /** Only names of things pass. Anything else could be text of an operating system. */

@@ -54,20 +54,6 @@ test.describe("a name that is missing", () => {
   });
 });
 
-test("a copy that did not work is told beside the command, inside the dialog", async ({ cave }) => {
-  const dialog = await add(cave);
-  await dialog.locator('input[value="server"]').check({ force: true });
-  const step = dialog.locator(".guide li").first();
-  for (const [works, text] of [[false, "Nothing was copied. Select the text and copy it."], [true, "The command was copied."]] as const) {
-    await cave.page.evaluate((ok) => {
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => (ok ? Promise.resolve() : Promise.reject(new Error("no"))) } });
-    }, works);
-    await step.getByRole("button", { name: "Copy command" }).click();
-    await expect(step.getByRole("status")).toHaveText(text);
-  }
-  await expect(cave.page.locator(".cv-toast")).toHaveCount(0);
-});
-
 /** Not real keys. They only have the length of one. */
 const PRIVATE = `${"s3cretPrivate".repeat(3)}abc=`;
 const SHARED = `${"s3cretShared0".repeat(3)}abc=`;

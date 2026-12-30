@@ -343,6 +343,21 @@ test("every target is at least 24 pixels, or has that much room", async ({ cave 
   }
 });
 
+/** What sticks out at a side, and words that stand in a column of single letters. */
+const cutOff = (cave: Cave): Promise<unknown> =>
+  cave.page.evaluate(() => {
+    const wide = document.documentElement.scrollWidth - innerWidth;
+    const out = [...document.querySelectorAll<HTMLElement>("button, input:not([type=radio]):not([type=checkbox]), select, h1, h2, h3, p, dd, dt")]
+      .filter((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || el.closest(".cv-hidden, .skip, .cv-table")) return false;
+        return box.right > innerWidth + 1 || box.left < -1 || (box.width < 40 && box.height > 80);
+      })
+      .map((el) => el.outerHTML.slice(0, 100));
+    return { wide, out };
+  });
+const WHOLE = { wide: 0, out: [] };
+
 /** Zoom in a web view makes the page narrower, so it is tested as a narrower page. */
 for (const [zoom, width, height] of [["200%", 720, 466], ["400%", 360, 233]] as const) {
   test(`at ${zoom} nothing is cut off and nothing scrolls sideways`, async ({ cave }) => {
@@ -351,18 +366,7 @@ for (const [zoom, width, height] of [["200%", 720, 466], ["400%", 360, 233]] as 
     for (const view of ["", ...PAGES]) {
       await cave.open({ scene: "EXIT_ACTIVE", lang: "el", gateway: "active", recovery: true, history: true, storage: "read-only" }, view);
       if (view) await expect(cave.page.locator("main .page > *").first()).toBeVisible();
-      const cut = await cave.page.evaluate(() => {
-        const wide = document.documentElement.scrollWidth - innerWidth;
-        const out = [...document.querySelectorAll<HTMLElement>("button, input:not([type=radio]):not([type=checkbox]), select, h1, h2, h3, p, dd, dt")]
-          .filter((el) => {
-            const box = el.getBoundingClientRect();
-            if (box.width === 0 || el.closest(".cv-hidden, .skip, .cv-table")) return false;
-            return box.right > innerWidth + 1 || box.left < -1;
-          })
-          .map((el) => el.outerHTML.slice(0, 100));
-        return { wide, out };
-      });
-      expect(cut, view || "map").toEqual({ wide: 0, out: [] });
+      expect(await cutOff(cave), view || "map").toEqual(WHOLE);
     }
     // The main action can still be reached.
     await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
@@ -370,6 +374,41 @@ for (const [zoom, width, height] of [["200%", 720, 466], ["400%", 360, 233]] as 
     await expect(cave.main).toBeInViewport();
     await cave.main.click();
     expect(await cave.commands()).toEqual(["connection.disconnect"]);
+  });
+}
+
+/** The sizes that the settings offer, in the smallest window that the app allows. */
+for (const percent of [125, 150, 175, 200]) {
+  test(`with text at ${percent}% the smallest window still shows everything`, async ({ cave }) => {
+    test.setTimeout(2 * test.info().project.timeout);
+    await cave.page.setViewportSize({ width: Math.floor((880 * 100) / percent), height: Math.floor((600 * 100) / percent) });
+    for (const view of ["", ...PAGES]) {
+      await cave.open({ scene: "EXIT_ACTIVE", lang: "el", gateway: "active", history: true }, view);
+      if (view) await expect(cave.page.locator("main .page > *").first()).toBeVisible();
+      expect(await cutOff(cave), view || "map").toEqual(WHOLE);
+    }
+    // The guide, where somebody chooses this size, up to its last step.
+    await cave.open({ lang: "el", fresh: true });
+    for (const step of [1, 2, 3, 4]) {
+      await expect(cave.page.getByText(`Βήμα ${step} από 4`)).toBeVisible();
+      expect(await cutOff(cave), `step ${step}`).toEqual(WHOLE);
+      const on = cave.page.getByRole("button", { name: step < 4 ? "Συνέχεια" : "Άνοιγμα χάρτη" });
+      await on.click();
+    }
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "el" });
+    await cave.page.getByRole("button", { name: "Λεπτομέρειες" }).click();
+    await expect(cave.page.locator(".details")).toBeVisible();
+    // It slides in, so it is measured where it comes to rest.
+    await expect.poll(() => cutOff(cave), "details").toEqual(WHOLE);
+    // A dialog, with the longest text that one has, can be used to its end.
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "el" }, "profiles");
+    await cave.page.locator("main").getByRole("button", { name: /Νέο προφίλ|Προσθήκη/ }).first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => cutOff(cave), "dialog").toEqual(WHOLE);
+    const last = dialog.getByRole("button").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
   });
 }
 

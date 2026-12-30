@@ -128,6 +128,7 @@ test("a model is off until the person names one on this computer", async ({ cave
   await url.fill("http://127.0.0.1:11434");
   await model.getByRole("button", { name: "Turn on" }).click();
   await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toBeFocused();
   expect(await cave.commands()).toEqual([]);
 
   await name.fill("small-local-model");
@@ -135,6 +136,8 @@ test("a model is off until the person names one on this computer", async ({ cave
     await url.fill(elsewhere);
     await model.getByRole("button", { name: "Turn on" }).click();
     await expect(url, elsewhere).toHaveAttribute("aria-invalid", "true");
+    // This answer comes from the service, and the keyboard goes to the field that it names.
+    await expect(url, elsewhere).toBeFocused();
     await expect(model).toContainText("The name localhost is not accepted.");
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
     await expect(model).toContainText("Off");

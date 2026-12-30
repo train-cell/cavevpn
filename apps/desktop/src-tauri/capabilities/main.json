@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "All the main window may do: six commands of the app and listening to its events. No shell, files, network or window control.",
+  "description": "All the main window may do: six commands of the app, listening to its events and setting its own zoom. No shell, files, network or other window control.",
   "local": true,
   "windows": ["main"],
   "permissions": [
@@ -12,6 +12,7 @@
     "allow-open-help",
     "allow-set-tray-text",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "core:webview:allow-set-webview-zoom"
   ]
 }

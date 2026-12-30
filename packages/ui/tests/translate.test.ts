@@ -26,6 +26,10 @@ describe("texts", () => {
     for (const code of schema.properties.reasonCode.enum as string[]) expect(hasReason(code), code).toBe(true);
     expect(reasonText("SOMETHING_NEW", "en").next).toContain("SOMETHING_NEW");
     expect(reasonText("SOMETHING_NEW", "el").title).not.toContain("SOMETHING_NEW");
+    // The help lists no codes, so nobody is sent there.
+    expect(reasonText("SOMETHING_NEW", "en").next).toMatch(/Update it.*report the code/);
+    expect(reasonText("SOMETHING_NEW", "en").next).not.toMatch(/Help/);
+    expect(reasonText("SOMETHING_NEW", "el").next).not.toMatch(/βοήθεια/i);
   });
   it("say what the service says, word for word", async () => {
     const [fs, { TARGET, readTables, reasonsSource, titleAndNext }] = [await import("node:fs"), await import("../scripts/reasons")];
@@ -52,6 +56,10 @@ describe("texts", () => {
     // Two accounts with the same sentence are one sentence.
     expect(lackText(["cavevpn-dns-account", "_cavevpndns-account"], "en")).toBe(lackText(["cavevpn-dns-account"], "en"));
     expect(lackText(["something-new"], "en")).toContain("something-new");
+    // What to do about several of them is said once, after the last one.
+    const filters = lackText(["filter-malware", "dns-provider", "filter-phishing"], "en");
+    expect(filters).toMatch(/malware.*phishing.*Filters are turned on.*/);
+    expect(filters.match(/Filters are turned on/g)).toHaveLength(1);
     for (const [name, texts] of Object.entries(LACKING)) for (const text of [texts[0], texts[2]]) expect(text, name).not.toBe("");
   });
   it("never show text of a system that came in place of a name", () => {

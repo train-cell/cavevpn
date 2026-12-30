@@ -1,5 +1,6 @@
 import { KeyIndex, MATCH, type City, type Country, type Lang, type MatchClass, type Place, type PlaceTable } from "./catalog";
 import type { LonLat } from "./geo";
+import { mapNames, type MapName } from "./names";
 import { normalizeName } from "./normalize";
 
 /** What the index needs to know about an exit. It never sees addresses or keys. */
@@ -29,6 +30,7 @@ export class GeoIndex {
   private exitsAt = new Map<string, string[]>();
   private readonly sorted = new Map<Lang, readonly Country[]>();
   private readonly collators = new Map<Lang, Intl.Collator>();
+  private readonly written = new Map<Lang, readonly MapName[]>();
 
   constructor(private readonly countryTable: PlaceTable<Country>) {
     for (const country of countryTable.places) this.byId.set(country.id, country);
@@ -41,6 +43,7 @@ export class GeoIndex {
   /** Cities arrive after the first screen. Everything works without them. */
   addCities(table: PlaceTable<City>): void {
     this.cityTable = table;
+    this.written.clear();
     for (const city of table.places) {
       this.byId.set(city.id, city);
       const list = this.cities.get(city.countryId);
@@ -104,6 +107,13 @@ export class GeoIndex {
       this.sorted.set(lang, list);
     }
     return list;
+  }
+
+  /** What the map can write, countries alone until the cities are there. */
+  names(lang: Lang): readonly MapName[] {
+    let names = this.written.get(lang);
+    if (!names) this.written.set(lang, (names = mapNames(this.countryTable.places, this.cityTable?.places ?? [], lang)));
+    return names;
   }
 
   private keysOfExits(): KeyIndex {

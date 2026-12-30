@@ -130,6 +130,55 @@ test("without a service the window cannot confirm anything and offers a way on",
   expect(await cave.commands()).toEqual([]);
 });
 
+test("what combined protection lacks is named beside the state and in the details", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ state: "DEGRADED", reasonCode: "FILTERS_INCOMPLETE", missing: ["filter-malware"] }));
+  const panel = cave.page.getByTestId("panel");
+  await expect(panel).toContainText(/malware/i);
+  await expect(panel).not.toContainText("does not know");
+  await cave.page.getByRole("button", { name: "Details" }).click();
+  await expect(cave.page.locator(".details")).toContainText("Missing from combined protection");
+  await expect(cave.page.locator(".details")).toContainText(/malware/i);
+});
+
+test("the connection of another account is named before somebody presses a button", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  const panel = cave.page.getByTestId("panel");
+  await expect(panel).not.toContainText("account");
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ controlledBy: "other" }));
+  await expect(panel).toContainText("Another account that is signed in on this computer controls the connection");
+  await cave.page.getByRole("button", { name: "Details" }).click();
+  await expect(cave.page.getByTestId("controlled-by")).toHaveText("Another account controls the connection.");
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ controlledBy: "administrator" }));
+  await expect(cave.page.getByTestId("controlled-by")).toHaveText("An administrator started the connection.");
+  await expect(panel).not.toContainText("Another account");
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ controlledBy: "you" }));
+  await expect(cave.page.getByTestId("controlled-by")).toHaveCount(0);
+});
+
+test("the packet size is looked for only when somebody asks, until there is a result", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.page.getByRole("button", { name: "Details" }).click();
+  const size = cave.page.getByRole("region", { name: "Packet size" });
+  await expect(size).toContainText("The check asks only the exit.");
+  const asked = async (): Promise<number> => (await cave.sent()).filter((x) => x.command === "health.run").length;
+  expect(await asked()).toBe(0);
+  await cave.page.evaluate(() => {
+    window.caveDemo!.agent.sizes = [{ status: "pending" }, { status: "pending" }, { status: "fail", reasonCode: "PATH_SIZE_TOO_LARGE", largest: 1280, tunnel: 1420 }];
+  });
+  await size.getByRole("button", { name: "Check the size" }).click();
+  await expect.poll(asked).toBe(1);
+  await cave.advance(1000);
+  await expect.poll(asked).toBe(2);
+  await cave.advance(1000);
+  await expect(size.getByTestId("path-size")).toContainText("Large packets get lost on the way to the exit");
+  await expect(size).toContainText("Up to 1280 bytes get through, and the tunnel sends up to 1420");
+  await cave.advance(5000);
+  expect(await asked()).toBe(3);
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ state: "OFF", activeExitId: null }));
+  await expect(size).toHaveCount(0);
+});
+
 test("a check that passed with a note is not green, and the details say why", async ({ cave }) => {
   await cave.open({ scene: "quiet", lang: "en" });
   await expect(cave.status).toHaveAttribute("data-tone", "ok");

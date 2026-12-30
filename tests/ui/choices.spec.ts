@@ -52,6 +52,23 @@ test.describe("two exits with one name", () => {
   });
 });
 
+test("recent places are a matter of this window only, and what an earlier version stored goes away", async ({ cave }) => {
+  const recent = cave.page.locator(".places").getByText("Recent", { exact: true });
+  await cave.open({ lang: "en", exits: 40 });
+  await cave.page.evaluate(() => localStorage.setItem("cavevpn.recents", '["exit-0039","exit-0038"]'));
+  await cave.open({ lang: "en", exits: 40 });
+  await expect(cave.page.locator(".places [data-row]").first()).toBeVisible();
+  await expect(recent).toHaveCount(0);
+  expect(await cave.page.evaluate(() => localStorage.getItem("cavevpn.recents"))).toBeNull();
+
+  await cave.pick("Server 0040");
+  await expect(recent).toHaveCount(1);
+  expect(await cave.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("exit-0039");
+  await cave.open({ lang: "en", exits: 40 });
+  await expect(cave.page.locator(".places [data-row]").first()).toBeVisible();
+  await expect(recent).toHaveCount(0);
+});
+
 test.describe("an exit that another window removes", () => {
   for (const [act, name] of [["Edit", "Save"], ["Remove", "Remove exit"]] as const) {
     test(`while its dialog is open (${act}): the old version is refused, the list is new, and no neighbour takes its place`, async ({ cave }) => {

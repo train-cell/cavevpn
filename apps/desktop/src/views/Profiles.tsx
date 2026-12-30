@@ -33,7 +33,7 @@ const T = texts({
   "preset.none": ["Κανονικό", "Standard"],
   "preset.movie": ["Ταινία", "Movie"],
   "preset.combined": ["Συνδυασμένη προστασία", "Combined protection"],
-  movieText: ["Κρατά την ίδια έξοδο και σταματά τις βαριές μετρήσεις όσο παίζει η ταινία. Οι κανόνες ασφάλειας μένουν όπως είναι. Αν μια υπηρεσία αρνείται συνδέσεις VPN, τίποτα δεν αλλάζει μόνο του: διάλεξε άλλη έξοδό σου ή αποσυνδέσου.", "Keeps the same exit and stops heavy measurements while the movie plays. The safety rules stay as they are. If a service refuses VPN connections, nothing changes by itself: choose another exit of yours, or disconnect."],
+  movieText: ["Κρατά την έξοδο που χρησιμοποιείς. Αν έχεις ορίσει υπηρεσία ελέγχου της δημόσιας IP, τη ρωτά κάθε 30 λεπτά αντί για κάθε 5. Οι κανόνες ασφάλειας μένουν όπως είναι. Αν μια υπηρεσία αρνείται συνδέσεις VPN, τίποτα δεν αλλάζει μόνο του: διάλεξε άλλη έξοδό σου ή αποσυνδέσου.", "Keeps the exit that is in use. If you have set a service that checks your public IP, it is asked every 30 minutes instead of every 5. The safety rules stay as they are. If a service refuses VPN connections, nothing changes by itself: choose another exit of yours, or disconnect."],
   combinedText: ["Φίλτρα και εξωτερική έξοδος μαζί. Ο αποκλεισμός διαρροών και ο έλεγχος IP μένουν πάντα ενεργοί και δεν επιτρέπονται εξαιρέσεις τοπικού δικτύου.", "Filters and an external exit together. The leak block and the IP check always stay on, and no exceptions for the local network are allowed."],
   route: ["Διαδρομή", "Route"],
   routeText: ["Από πού βγαίνει η κίνηση στο Internet.", "Where traffic leaves for the Internet."],
@@ -65,6 +65,8 @@ const T = texts({
   noCombined: ["Η Συνδυασμένη προστασία είναι πάντα αυστηρή και αυτός ο υπολογιστής δεν μπορεί να την κρατήσει.", "Combined protection is always strict, and this computer cannot keep that."],
   notSaid: ["Η υπηρεσία δεν έχει πει ακόμη αν αυτός ο υπολογιστής μπορεί αυστηρή προστασία.", "The service has not said yet whether this computer can do strict protection."],
   manualText: ["Αν πέσει η σήραγγα, το Internet κόβεται μέχρι να επιστρέψει ή μέχρι να αποσυνδεθείς. Χωρίς VPN βγαίνει η κίνηση στη διάρκεια μιας παύσης, μετά από επανεκκίνηση του υπολογιστή και όταν αποτύχει η πρώτη σύνδεση.", "If the tunnel drops, the Internet is cut until it is back or you disconnect. Traffic leaves without the VPN during a pause, after a restart of the computer and when the first connection fails."],
+  vm: ["Στα Windows ο αποκλεισμός δεν κρατά τις εικονικές μηχανές", "On Windows the block does not hold virtual machines"],
+  vmText: ["Ό,τι τρέχει στο Hyper-V, και ίσως στο WSL 2 ή στο Windows Sandbox, μπορεί να βγει στο Internet και όταν το Internet έχει κοπεί για τα υπόλοιπα προγράμματα. Κλείσε τα πριν βασιστείς στον αποκλεισμό.", "What runs in Hyper-V, and perhaps in WSL 2 or Windows Sandbox, can reach the Internet even while it is cut for every other program. Close them before you rely on the block."],
   filtersText: ["Αυτό το προφίλ δεν ανοίγει σήραγγα. Η κίνηση βγαίνει χωρίς VPN και επιτρέπεται παύση.", "This profile opens no tunnel. Traffic leaves without the VPN, and a pause is allowed."],
   lan: ["Πρόσβαση στο τοπικό δίκτυο", "Access to the local network"],
   lanHint: ["Για εκτυπωτές και συσκευές στο ίδιο δίκτυο. Ανοίγει και την αντίστροφη κατεύθυνση μόνο με κανόνα στο Firewall.", "For printers and devices on the same network. The other direction needs a rule in Firewall."],
@@ -238,6 +240,7 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
   // Strict protection is offered only after the service has said that it exists here.
   const lacks = useAgent((s) => strictLacks(s.capabilities.data));
   const canStrict = lacks?.length === 0;
+  const windows = useAgent((s) => s.capabilities.data?.platform === "windows-x64");
   const gap = gapOf(draft, gateway);
   const issues = profileIssues(draft, exits, gap, lacks);
   const otherGateway = viaGateway(draft) && draft.gatewayId !== (saved.gatewayId ?? null) ? [{ path: "gatewayId", before: saved.gatewayId ? t("earlierGateway") : null, after: binding?.label ?? null, risk: "none" as const }] : [];
@@ -350,6 +353,11 @@ function ProfileForm({ saved, active, onRemoved }: { saved: Profile; active: boo
               <p className="cv-muted">
                 {ifLost} {locked ? t("locked") : ""}
               </p>
+              {windows && tunnel ? (
+                <Alert tone="wait" title={t("vm")}>
+                  {t("vmText")}
+                </Alert>
+              ) : null}
               {issue("failureMode") ? (
                 <Alert tone="bad" title={issue("failureMode")}>
                   {issues.failureMode === "strict" && lacks ? lackText(lacks, lang) : null}

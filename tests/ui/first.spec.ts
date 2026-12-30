@@ -8,7 +8,7 @@ async function toLastStep(cave: Cave, way: "filters" | "wireguard" | "own"): Pro
   await cave.page.locator(`input[value="${way}"]`).check({ force: true });
   await button(cave, "Continue").click();
   await expect(cave.page.getByText("Step 3 of 4")).toBeVisible();
-  await expect(cave.page.locator("main")).toContainText("Which permission you will be asked for");
+  await expect(cave.page.locator("main")).toContainText("What will change on this computer");
   await button(cave, "Continue").click();
 }
 async function addFile(cave: Cave): Promise<void> {
@@ -101,6 +101,19 @@ test.describe("the first run", () => {
     expect((await cave.sent()).filter((s) => s.command === "profiles.save")).toHaveLength(1);
   });
 
+  for (const [lang, next, later, never] of [
+    ["en", "Continue", "For phishing and malicious domains you download a list afterwards, on the Filters page.", /dangerous|need nothing else/],
+    ["el", "Συνέχεια", "Για phishing και κακόβουλα domains κατεβάζεις μετά μια λίστα, στη σελίδα Φίλτρα.", /επικίνδυνα|τίποτα άλλο/],
+  ] as const) {
+    test(`the guide promises only the blocking that is there before any download (${lang})`, async ({ cave }) => {
+      await cave.open({ lang, fresh: true });
+      await button(cave, next).click();
+      const way = cave.page.locator("label").filter({ has: cave.page.locator('input[value="filters"]') });
+      await expect(way).toContainText(later);
+      await expect(way).not.toContainText(never);
+    });
+  }
+
   test("the names of the first profiles are in the language that the person chose", async ({ cave }) => {
     await cave.open({ lang: "en", fresh: true });
     await cave.page.getByRole("radio", { name: "Ελληνικά" }).check({ force: true });
@@ -110,13 +123,29 @@ test.describe("the first run", () => {
     await expect.poll(async () => JSON.stringify((await cave.sent()).filter((s) => s.command === "profiles.save"))).toContain("Τοπικά φίλτρα");
   });
 
+  for (const [lang, next, text, never] of [
+    ["en", "Continue", "so the operating system will not ask you again", /will ask for permission|If you refuse/],
+    ["el", "Συνέχεια", "οπότε το λειτουργικό δεν θα σε ρωτήσει ξανά", /θα ζητήσει άδεια|Αν αρνηθείς/],
+  ] as const) {
+    test(`the guide announces no question of the system, because none comes (${lang})`, async ({ cave }) => {
+      await cave.open({ lang, fresh: true });
+      for (let step = 1; step < 3; step++) await button(cave, next).click();
+      await expect(cave.page.locator("main")).toContainText(text);
+      await expect(cave.page.locator("main")).not.toContainText(never);
+    });
+  }
+
   test("a refused permission in the last step is explained, and the app stays usable", async ({ cave }) => {
     await cave.open({ lang: "en", fresh: true, fail: "connection.connect:PERMISSION_DENIED" });
     await toLastStep(cave, "filters");
     await chooseProvider(cave);
     await button(cave, "Turn filters on").click();
     await expect.poll(() => cave.commands()).toContain("connection.connect");
-    await expect(cave.page.locator("main").getByRole("alert")).toContainText(/permission/i);
+    const problem = cave.page.locator("main").getByRole("alert");
+    await expect(problem).toContainText("Network permission was not given");
+    // The rights are given once, at the installation. There is nothing to approve now.
+    await expect(problem).toContainText("The permission comes with the installation");
+    await expect(problem).not.toContainText(/approve/);
     await button(cave, "Look around without turning anything on").click();
     await expect(cave.search).toBeVisible();
     await expect(cave.status).toContainText("VPN is off");
@@ -136,6 +165,34 @@ test.describe("the first run", () => {
     await cave.open({ lang: "en" });
     await expect(cave.search).toBeVisible();
     await expect(cave.page.getByText("Step 1 of 4")).toHaveCount(0);
+  });
+
+  test("the first step asks what this computer may keep, and the answer is a real setting", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    const kept = cave.page.getByRole("region", { name: "What this computer keeps" });
+    const history = kept.getByRole("switch", { name: "Local history of measurements" });
+    const log = kept.getByRole("switch", { name: "Action log" });
+    await expect(kept).toContainText("None of it leaves this computer.");
+    // What holds now is shown, not a choice that the guide made up.
+    const held = await cave.page.evaluate(async () => (await window.caveDemo!.agent.call("service.status", {})).preferences);
+    await expect(history).toHaveAttribute("aria-checked", String(held.historyEnabled));
+    await expect(log).toHaveAttribute("aria-checked", String(held.auditLog));
+    await history.click();
+    await expect(history).toHaveAttribute("aria-checked", String(!held.historyEnabled));
+    await log.click();
+    await expect(log).toHaveAttribute("aria-checked", String(!held.auditLog));
+    expect((await cave.sent()).filter((s) => s.command === "preferences.patch").map((s) => s.payload)).toEqual([{ historyEnabled: !held.historyEnabled }, { auditLog: !held.auditLog }]);
+    // It is the setting itself, and not a copy for the guide.
+    await button(cave, "Look around without turning anything on").click();
+    await cave.page.evaluate(() => (location.hash = "#/settings"));
+    await expect(cave.page.getByRole("switch", { name: "Local history of measurements" })).toHaveAttribute("aria-checked", String(!held.historyEnabled));
+    await expect(cave.page.getByRole("switch", { name: "Action log" })).toHaveAttribute("aria-checked", String(!held.auditLog));
+  });
+
+  test("without the service the guide offers no choice that nobody could keep", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, link: "unreachable" }, "welcome");
+    await expect(cave.page.getByText("Step 1 of 4")).toBeVisible();
+    await expect(cave.page.getByRole("switch")).toHaveCount(0);
   });
 
   test("profiles that cannot be stored are a problem with a way on, and not a silent button", async ({ cave }) => {

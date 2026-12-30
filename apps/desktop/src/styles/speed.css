@@ -149,7 +149,7 @@
 .dial__what {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font: 600 0.9375rem/1.375rem var(--cv-font);
 }
 
@@ -201,7 +201,7 @@
 /* The drawing shrinks with its box, the numbers of its scale should not, and the button needs its place. */
 @container dial (max-width: 310px) {
   .dial {
-    margin-bottom: 22px;
+    margin-bottom: 24px;
   }
 
   .dial__scale text {
@@ -249,7 +249,7 @@
 .speed__bar {
   height: 6px;
   margin-top: 4px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--cv-selected);
   overflow: hidden;
 }
@@ -257,7 +257,7 @@
 .speed__bar > i {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--cv-accent);
   transform-origin: left;
   transition: transform 220ms linear;
@@ -267,7 +267,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 2px 8px;
+  gap: 4px 8px;
 }
 
 .speed__phases {
@@ -276,7 +276,7 @@
 
 .speed__phases li + li::before {
   content: "›";
-  margin-inline: 5px;
+  margin-inline: 4px;
   font-weight: 400;
   color: var(--cv-text-2);
 }
@@ -324,7 +324,7 @@
 /* Its word ends where the bar above ends, also while the button waits. */
 .speed__server > .cv-button {
   flex: none;
-  margin-right: -15px;
+  margin-right: -16px;
   border-color: transparent;
 }
 
@@ -349,7 +349,7 @@
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-  padding: 18px 16px;
+  padding: 20px 16px;
   border-radius: var(--cv-radius-dialog);
   background: var(--cv-list);
   box-shadow: 0 0 0 1px var(--cv-line);
@@ -358,7 +358,7 @@
 .speed__card > header {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 12px;
   /* One line of a name and one of a profile, so that the numbers of two cards stand on the same height. */
   min-height: 2.625rem;
 }
@@ -385,7 +385,7 @@
   position: absolute;
   top: -0.6875rem;
   right: 14px;
-  padding: 1px 9px;
+  padding: 0 8px;
   border-radius: 1rem;
   background: var(--cv-selected);
   box-shadow: 0 0 0 1px var(--cv-line);
@@ -394,13 +394,13 @@
 
 .speed__speeds {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .speed__meter > dt {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font: var(--cv-type-label);
   color: var(--cv-text-2);
 }
@@ -420,12 +420,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 5px;
+  gap: 0 4px;
   min-height: 2.125rem;
 }
 
 .speed__off {
-  margin-left: 5px;
+  margin-left: 4px;
   font: 500 0.8125rem/1.25rem var(--cv-font);
   color: var(--cv-text-2);
   white-space: nowrap;
@@ -436,14 +436,14 @@
   overflow: hidden;
   height: 6px;
   margin-top: 4px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--cv-hover);
 }
 
 .speed__track > i {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--cv-rx);
   transform-origin: left;
   transition: transform 420ms var(--cv-ease);
@@ -455,9 +455,9 @@
 
 .speed__more {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   margin-top: auto;
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: 1px solid var(--cv-line);
   font: 400 0.8125rem/1.1875rem var(--cv-font);
 }
@@ -500,7 +500,7 @@
 
 .speed__yet {
   margin-top: auto;
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: 1px solid var(--cv-line);
 }
 
@@ -520,9 +520,9 @@
 .speed__compare,
 .speed__choice {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   align-content: start;
-  padding: 18px;
+  padding: 20px;
   border-radius: var(--cv-radius-dialog);
   background: var(--cv-list);
   box-shadow: 0 0 0 1px var(--cv-line);
@@ -585,13 +585,13 @@
 .speed__state {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--cv-text);
 }
 
 .speed__plan {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   padding-left: 1.5rem;
   list-style: decimal;
 }

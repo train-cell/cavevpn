@@ -7,7 +7,7 @@
 //   node bench/run.mjs new=build/demo --minutes 10 --only memory
 //
 // Options: --starts 10  --quiet 10  --drag 3  --minutes 0  --changes 50,100,200  --rest 30
-//          --only start,search,drag,idle,hidden,memory,refresh
+//          --only start,search,drag,close,idle,hidden,memory,refresh
 //          --query "scene=EXIT_ACTIVE&lang=el"  --headed  --json file
 import { writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";

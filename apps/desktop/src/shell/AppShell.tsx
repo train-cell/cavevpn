@@ -15,6 +15,7 @@ import { MapView } from "./MapView";
 import { NothingIsSaved, PendingChange, RecoveryNeeded } from "./PendingChange";
 import { Rail } from "./Rail";
 import { StatusStrip } from "./StatusStrip";
+import { useTextSize } from "./textSize";
 import { useTray } from "./tray";
 
 /** A page of the rail. Once its code is here it opens in the same frame, without the grey lines. */
@@ -87,6 +88,7 @@ export function AppShell({ banner }: { banner: ReactNode }): ReactElement {
   const firstRun = useAgent((s) => (s.link === "ready" ? s.service.data?.preferences.onboardingDone === false : s.link === "denied" && s.service.data === null));
   const known = useAgent((s) => s.link === "ready" && s.service.data?.preferences.onboardingDone === true);
   useDocumentLook();
+  useTextSize();
   useTray();
   useEffect(() => watchLaterInstall(app), [app]);
   useEffect(() => watchFirstProfiles(app), [app]);

@@ -127,6 +127,27 @@ test.describe("a speed test", () => {
     expect(await cave.commands()).toEqual(["speed.run"]);
   });
 
+  test("warns first while a movie may be playing, also before the comparison", async ({ cave }) => {
+    const warning = stage(cave).locator(".cv-alert").filter({ hasText: "The active profile is of the type Movie" });
+    await cave.open(READY, "metrics");
+    await expect(main(cave)).toHaveText("Measure");
+    await expect(warning).toHaveCount(0);
+    // The profile in use becomes one for movies. It is not strict, because only such a one can be compared.
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      agent.elsewhere({ profiles: (all) => all.map((p) => (p.profileId === "prof-exit" ? { ...p, preset: "movie" as const } : p)) });
+    });
+    await expect(warning).toContainText("so the movie may freeze");
+    await pressCompare(cave);
+    await expect(cave.page.getByRole("dialog")).toContainText("The movie may freeze, and in between its service sees your own IP.");
+    await cave.page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    // It is a warning and no lock.
+    expect(await cave.commands()).toEqual([]);
+    await main(cave).click();
+    await expect.poll(() => cave.commands()).toEqual(["speed.run"]);
+    await expect(warning).toBeVisible();
+  });
+
   test("moves nothing on the page when it starts, runs and ends", async ({ cave }) => {
     for (const width of [1440, 960]) {
       await cave.page.setViewportSize({ width, height: 932 });

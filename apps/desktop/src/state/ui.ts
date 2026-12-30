@@ -2,12 +2,14 @@ import type { Comparison } from "./comparison";
 import type { LaterInstall } from "./updates";
 import type { Preferences } from "@cavevpn/contracts";
 import type { Lang, ThemeName } from "@cavevpn/ui";
-import { isRecord, isString, keep, kept } from "../lib/keep";
+import { isRecord, keep, kept } from "../lib/keep";
 import { createStore, type Store } from "../lib/store";
 
 export const VIEWS = ["map", "profiles", "filters", "firewall", "devices", "metrics", "settings", "help", "recovery", "welcome"] as const;
 export type View = (typeof VIEWS)[number];
 export type PlaceTab = "all" | "available" | "favorites";
+/** What somebody can ask of an exit, as far as the service has told of it: a family, names inside the tunnel, a confirmed address. */
+export type ExitNeed = "ipv6" | "dns" | "address";
 
 export type Dialog =
   | { kind: "exit-add"; source?: "wireguard" | "server" | "gateway"; locationId?: string | null }
@@ -24,6 +26,7 @@ export interface UiState {
   exitId: string | null;
   profileId: string | null;
   tab: PlaceTab;
+  needs: readonly ExitNeed[];
   query: string;
   details: boolean;
   /** The details were opened to read an explanation, so it is asked for at once. */
@@ -38,6 +41,9 @@ export interface UiState {
   mapMode: "globe" | "flat";
   /** Last known preferences, so the window looks right before the agent answers. */
   look: Look;
+  /** How large the window draws everything, in per cent. It belongs to this screen, so the service does not know it. */
+  textSize: TextSize;
+  /** Exits that were looked at last. A history, so it stays in memory and ends with the window. */
   recents: readonly string[];
   /** The person is past the first step of the guide, where the language is chosen. */
   welcomed: boolean;
@@ -53,24 +59,38 @@ export interface Look {
   reducedMotion: Preferences["reducedMotion"];
 }
 
+export const TEXT_SIZES = [100, 125, 150, 175, 200] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
+const isTextSize = (v: unknown): v is TextSize => (TEXT_SIZES as readonly unknown[]).includes(v);
+
 const LANGUAGES: readonly string[] = ["el", "en", "system"];
 const THEMES: readonly string[] = ["dark", "light", "system", "high-contrast"];
 const MOTIONS: readonly string[] = ["system", "on", "off"];
 const isLook = (v: unknown): v is Look => isRecord(v) && LANGUAGES.includes(v["language"] as string) && THEMES.includes(v["theme"] as string) && MOTIONS.includes(v["reducedMotion"] as string);
-const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 8 && v.every(isString);
 
 export function viewFromHash(hash: string): View {
   const name = hash.replace(/^#\/?/, "");
   return (VIEWS as readonly string[]).includes(name) ? (name as View) : "map";
 }
 
+/**
+ * The globe takes some 110 MB more than the flat map, in Chromium on a sharp
+ * screen. Only Chromium, and so the window on Windows, tells how much memory the
+ * computer has, in steps. On other systems there is no such number, and the flat
+ * map comes when the graphics card gives up.
+ */
+const littleMemory = (): boolean => ((navigator as { deviceMemory?: number }).deviceMemory ?? Infinity) <= 2;
+
 export function createUi(): Store<UiState> {
+  // Earlier versions stored them.
+  keep("recents", null);
   const store = createStore<UiState>({
     view: viewFromHash(window.location.hash),
     placeId: null,
     exitId: null,
     profileId: null,
     tab: "all",
+    needs: [],
     query: "",
     details: false,
     explain: false,
@@ -78,9 +98,10 @@ export function createUi(): Store<UiState> {
     places: false,
     dialog: null,
     focus: null,
-    mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
+    mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? (littleMemory() ? "flat" : "globe"),
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
-    recents: kept("recents", isIdList) ?? [],
+    textSize: kept("size", isTextSize) ?? 100,
+    recents: [],
     welcomed: false,
     later: null,
     compare: null,
@@ -89,8 +110,8 @@ export function createUi(): Store<UiState> {
   store.subscribe(() => {
     const now = store.get();
     if (now.look !== before.look) keep("look", now.look);
+    if (now.textSize !== before.textSize) keep("size", now.textSize);
     if (now.mapMode !== before.mapMode) keep("map", now.mapMode);
-    if (now.recents !== before.recents) keep("recents", now.recents);
     before = now;
   });
   return store;

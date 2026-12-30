@@ -32,6 +32,20 @@ test.describe("filters", () => {
     await expect(cave.page.getByRole("rowheader", { name: "ads.example.org" })).toBeVisible();
   });
 
+  test("says that a list is old, and leaves it on", async ({ cave }) => {
+    await cave.open({ lang: "en", oldlists: "" }, "filters");
+    const ads = cave.page.getByTestId("category-ads");
+    await expect(ads).toContainText("Old list");
+    await expect(ads).toContainText("This list was last updated: ");
+    await expect(ads.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    await expect(ads.getByRole("button", { name: "Update" })).toBeEnabled();
+    // It came with the app, so there is no day of a download to name.
+    await expect(cave.page.getByTestId("category-trackers")).toContainText("The list that came with the app has become old.");
+    await expect(cave.page.getByTestId("category-phishing")).not.toContainText("Old list");
+    // Nothing is downloaded before somebody asks for it.
+    expect((await cave.sent()).filter((x) => x.command === "filters.update")).toEqual([]);
+  });
+
   test("an exception that ends leaves the page by itself, and so does the answer it gave", async ({ cave }) => {
     await cave.open({ lang: "en" }, "filters");
     const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
@@ -110,6 +124,44 @@ test.describe("changes with a preview", () => {
     expect((await cave.sent())[0]!.payload).toMatchObject({ rule: { source: "this-device", action: "allow" } });
     await cave.page.getByRole("dialog").getByRole("button", { name: /Apply/ }).click();
     await expect.poll(() => cave.commands()).toEqual(["policy.preview", "policy.apply"]);
+  });
+
+  test("a change that was undone without the person says so until it is read", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" }, "firewall");
+    const pending = (changeId: string): Promise<void> =>
+      cave.page.evaluate((id) => {
+        const { agent } = window.caveDemo!;
+        agent.emit("policy.pending", { changeId: id, expiresAt: new Date(Date.now() + 60_000).toISOString(), remainingSeconds: 60 });
+      }, changeId);
+    const settle = (changeId: string, outcome: "confirmed" | "rolled-back"): Promise<void> => cave.page.evaluate(([id, how]) => window.caveDemo!.agent.emit("policy.settled", { changeId: id, outcome: how }), [changeId, outcome] as const);
+    const undone = cave.page.getByRole("alert").filter({ hasText: "The change was undone" });
+    await pending("change-1");
+    await expect(button(cave, "Keep the change")).toBeVisible();
+    await settle("change-1", "rolled-back");
+    await expect(undone).toContainText("the earlier settings are in force again");
+    // Somebody who was away for an hour, or on another page, reads it as well.
+    await cave.advance(3_600_000);
+    await cave.page.evaluate(() => (location.hash = "#/filters"));
+    await expect(cave.page.getByRole("heading", { level: 1 })).toHaveText("Filters");
+    await expect(undone).toBeVisible();
+    await undone.getByRole("button", { name: "Dismiss" }).click();
+    await expect(undone).toHaveCount(0);
+    await expect(cave.page.locator("#main")).toBeFocused();
+
+    // A new question takes the place of an old answer.
+    await pending("change-2");
+    await settle("change-2", "rolled-back");
+    await expect(undone).toBeVisible();
+    await pending("change-3");
+    await expect(undone).toHaveCount(0);
+    // Who takes it back knows it, and who keeps it too.
+    await button(cave, "Go back now").click();
+    await expect(cave.page.getByText("The earlier settings are back.")).toBeVisible();
+    await expect(undone).toHaveCount(0);
+    await pending("change-4");
+    await settle("change-4", "confirmed");
+    await expect(cave.page.getByText("The change was kept.")).toBeVisible();
+    await expect(undone).toHaveCount(0);
   });
 
   test("a rule that was given for another network does not read as if it opened something here", async ({ cave }) => {
@@ -229,6 +281,15 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
   });
 
+  test("the check of a profile says what it does on the network of now", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    await cave.page.getByLabel("Name").fill("Travel");
+    await button(cave, "Check").click();
+    const here = cave.page.getByRole("dialog").getByRole("region", { name: "On this network" });
+    await expect(here.getByRole("listitem")).toHaveText(["On this network it connects only when you ask for it.", /^While you are connected, you do not reach the other devices of this network/]);
+    await expect(cave.page.getByRole("dialog")).not.toContainText("cannot connect yet");
+  });
+
   test("a profile says what it stops when the protection is lost, and what stays open", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     const main = cave.page.locator("main");
@@ -241,6 +302,32 @@ test.describe("changes with a preview", () => {
       await main.locator("nav button").filter({ hasText: name }).click();
       // Beside the choice, and once more in the summary.
       await expect(main.getByText(text)).toHaveCount(2);
+    }
+  });
+
+  for (const [lang, title, text, block, decide] of [
+    ["en", "On Windows the block does not hold virtual machines", "What runs in Hyper-V, and perhaps in WSL 2 or Windows Sandbox, can reach the Internet even while it is cut for every other program.", "Block", "I decide"],
+    ["el", "Στα Windows ο αποκλεισμός δεν κρατά τις εικονικές μηχανές", "Ό,τι τρέχει στο Hyper-V, και ίσως στο WSL 2 ή στο Windows Sandbox, μπορεί να βγει στο Internet", "Αποκλεισμός", "Απόφαση δική μου"],
+  ] as const) {
+    test(`on Windows the choice of a block says that virtual machines are not held (${lang})`, async ({ cave }) => {
+      await cave.open({ scene: "OFF", lang, platform: "windows-x64" }, "profiles");
+      const main = cave.page.locator("main");
+      const note = main.locator(".cv-alert").filter({ hasText: title });
+      for (const choice of [block, decide]) {
+        await main.getByRole("radio", { name: choice, exact: true }).check({ force: true });
+        await expect(note, choice).toContainText(text);
+      }
+      // Without a tunnel there is no block that could promise too much.
+      await main.locator('input[value="LOCAL_FILTER"]').check({ force: true });
+      await expect(note).toHaveCount(0);
+    });
+  }
+
+  test("no other system speaks of virtual machines that are not held", async ({ cave }) => {
+    for (const platform of ["linux-x64", "macos-arm64"]) {
+      await cave.open({ scene: "OFF", lang: "en", platform }, "profiles");
+      await expect(cave.page.getByRole("radio", { name: "I decide" })).toBeAttached();
+      await expect(cave.page.locator("main")).not.toContainText("Hyper-V");
     }
   });
 
@@ -661,6 +748,33 @@ test.describe("adding an exit", () => {
     await expect(dialog.locator(".guide code").first()).toContainText("sudo cavectl exit add --device-key");
   });
 
+  test("a copy that fails is told beside the command, also inside a dialog, and stays until the next try", async ({ cave }) => {
+    await cave.open({ lang: "en" });
+    // A clipboard of the test, so that the one of this computer stays as it is.
+    await cave.page.evaluate(() => {
+      const clip = { works: false, text: "", writeText: (text: string) => (clip.works ? Promise.resolve(void (clip.text = text)) : Promise.reject(new Error("no"))) };
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: clip });
+    });
+    await button(cave, "Add exit").first().click();
+    const dialog = cave.page.getByRole("dialog");
+    await dialog.locator('input[value="server"]').check({ force: true });
+    const command = dialog.locator(".command").first();
+    const told = command.getByRole("status");
+    await expect(told).toBeEmpty();
+    await command.getByRole("button", { name: "Copy" }).click();
+    await expect(told).toHaveText("Nothing was copied. Select the text and copy it.");
+    await cave.advance(60_000);
+    await expect(told).toBeVisible();
+    // Only the one that failed speaks.
+    await expect(dialog.locator(".command").last().getByRole("status")).toBeEmpty();
+    await cave.page.evaluate(() => Object.assign(navigator.clipboard, { works: true }));
+    await command.getByRole("button", { name: "Copy" }).click();
+    await expect(told).toHaveText("Copied.");
+    expect(await cave.page.evaluate(() => (navigator.clipboard as unknown as { text: string }).text)).toContain("sudo apt install");
+    await cave.advance(6000);
+    await expect(told).toBeEmpty();
+  });
+
   test("removing an exit names the profiles that lose it", async ({ cave }) => {
     await cave.open({ lang: "en" });
     await cave.pick("Φρανκφούρτη 1");
@@ -762,6 +876,19 @@ test.describe("settings and help", () => {
     expect(await cave.page.evaluate(() => localStorage.getItem("cavevpn.look"))).toContain('"light"');
   });
 
+  test("closing without a tray is told as it happens", async ({ cave }) => {
+    // What the shell does is in window.rs, and it says the same the first time somebody closes the window.
+    for (const [lang, name, text, never] of [
+      ["en", "Closing the window keeps the app in the tray", "or if this computer has no tray, the app closes completely and protection goes on without it.", /minimi/],
+      ["el", "Το κλείσιμο του παραθύρου κρατά την εφαρμογή στη γραμμή συστήματος", "ή αν ο υπολογιστής δεν έχει γραμμή συστήματος, η εφαρμογή κλείνει εντελώς και η προστασία συνεχίζει χωρίς αυτήν.", /ελαχιστοποι/],
+    ] as const) {
+      await cave.open({ lang }, "settings");
+      const choice = cave.page.getByRole("switch", { name });
+      await expect(choice).toHaveAccessibleDescription(new RegExp(text));
+      await expect(choice).not.toHaveAccessibleDescription(never);
+    }
+  });
+
   test("a refused setting goes back to what the service holds", async ({ cave }) => {
     await cave.open({ lang: "en", fail: "preferences.patch:PERMISSION_DENIED" }, "settings");
     const toggle = cave.page.getByRole("switch", { name: "Notifications" });
@@ -774,7 +901,8 @@ test.describe("settings and help", () => {
     await cave.open({ lang: "en" }, "settings");
     const field = cave.page.getByLabel("Public IP check service");
     await field.fill("http://example.org");
-    await field.press("Enter");
+    await button(cave, "Save").click();
+    await expect(field).toBeFocused();
     await expect(cave.page.getByText("Write a full address that starts with https://.")).toBeVisible();
     expect(await cave.commands()).toEqual([]);
   });
@@ -786,6 +914,56 @@ test.describe("settings and help", () => {
     await cave.page.getByLabel("Search help").fill("qqqq");
     await expect(cave.page.locator("main")).toContainText("No topic for");
   });
+
+  // Each of these once promised more than the service does.
+  const honest: Record<string, { topic: [string, string]; en: string[]; el: string[]; never?: RegExp }> = {
+    "what the profile for movies does and what it does not": {
+      topic: ["Movies and streaming services", "Ταινίες και υπηρεσίες streaming"],
+      en: ["it is asked every 30 minutes instead of every 5", "It does not stop a speed test"],
+      el: ["τη ρωτά κάθε 30 λεπτά αντί για κάθε 5", "Το τεστ ταχύτητας δεν το σταματά"],
+      never: /heavy measurements|βαριές μετρήσεις/,
+    },
+    "where the keys are": {
+      topic: ["What is stored", "Τι αποθηκεύεται"],
+      en: ["Keys are encrypted files, and what opens them is kept by the operating system."],
+      el: ["Τα κλειδιά είναι κρυπτογραφημένα αρχεία, και αυτό που τα ανοίγει το φυλάει το λειτουργικό."],
+      never: /secure storage|ασφαλή αποθήκη/,
+    },
+    "what the provider of an exit sees": {
+      topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
+      en: ["sees the connections that leave it: to which addresses, often with the name of the site, when, and how much data. It also knows who pays."],
+      el: ["βλέπει τις συνδέσεις που βγαίνουν από αυτόν: προς ποιες διευθύνσεις, συχνά με το όνομα της σελίδας, πότε και πόσα δεδομένα. Ξέρει και ποιος πληρώνει."],
+      never: /can see that there is traffic|βλέπει ότι υπάρχει κίνηση/,
+    },
+    "which filters need a list first": {
+      topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
+      en: ["For phishing and malicious domains you first have to download a list, on the Filters page."],
+      el: ["Για phishing και κακόβουλα domains πρέπει πρώτα να κατεβάσεις μια λίστα, στη σελίδα Φίλτρα."],
+      never: /dangerous sites|επικίνδυν/,
+    },
+    "that the block on Windows does not hold virtual machines": {
+      topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
+      en: ["On Windows the block does not hold what runs in Hyper-V, and perhaps not WSL 2 and Windows Sandbox either."],
+      el: ["Στα Windows ο αποκλεισμός δεν κρατά όσα τρέχουν στο Hyper-V, και ίσως ούτε το WSL 2 και το Windows Sandbox."],
+    },
+    "what becomes of a pause during sleep and after a restart": {
+      topic: ["Pause and automatic connection", "Παύση και αυτόματη σύνδεση"],
+      en: ["the pause goes on and traffic leaves without the VPN until the time that the state shows", "If it wakes up later, the VPN connects again by itself", "After a restart of the computer there is no pause any more, but the VPN is off"],
+      el: ["η παύση συνεχίζεται και η κίνηση βγαίνει χωρίς VPN μέχρι την ώρα που γράφει η κατάσταση", "Αν ξυπνήσει αργότερα, το VPN συνδέεται ξανά μόνο του", "δεν υπάρχει πια παύση, αλλά το VPN είναι κλειστό"],
+      never: /pause is cancelled|παύση ακυρώνεται/,
+    },
+  };
+  for (const [what, { topic: [english, greek], en, el, never }] of Object.entries(honest)) {
+    test(`help says ${what}`, async ({ cave }) => {
+      for (const [lang, title, texts] of [["en", english, en], ["el", greek, el]] as const) {
+        await cave.open({ lang }, "help");
+        const topic = cave.page.locator("details").filter({ hasText: title });
+        await topic.locator("summary").click();
+        for (const text of texts) await expect(topic, lang).toContainText(text);
+        if (never) await expect(topic, lang).not.toContainText(never);
+      }
+    });
+  }
 });
 
 test("every page says honestly that the service is away", async ({ cave }) => {
@@ -796,7 +974,63 @@ test("every page says honestly that the service is away", async ({ cave }) => {
   }
 });
 
+test.describe("the action log", () => {
+  test("shows what changed, how it ended and by whom, and nothing that names a server", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    expect(await cave.commands()).not.toContain("audit.list");
+    await cave.page.getByRole("button", { name: "Show the action log" }).click();
+    const dialog = cave.page.getByRole("dialog", { name: "Action log" });
+    const row = (name: string) => dialog.getByRole("row").filter({ hasText: name });
+    await expect(row("Change of rules or of a profile")).toContainText("Taken back");
+    await expect(row("Network given back")).toContainText("Administrator");
+    await expect(row("Disconnection")).toContainText("Done");
+    // The reason of a failure stands below its row.
+    await expect(dialog).toContainText("The exit did not answer");
+    await expect(dialog).not.toContainText("Frankfurt");
+  });
+
+  test("is deleted only after a second question, and then it is empty", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const show = cave.page.getByRole("button", { name: "Show the action log" });
+    await show.click();
+    const dialog = cave.page.getByRole("dialog", { name: "Action log" });
+    await dialog.getByRole("button", { name: "Delete the log" }).click();
+    await expect(dialog).toContainText("This cannot be undone.");
+    expect(await cave.commands()).not.toContain("history.clear");
+    await dialog.getByRole("button", { name: "Yes, delete it" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await cave.sent()).at(-1)).toMatchObject({ command: "history.clear", payload: { scope: "audit" } });
+    await show.click();
+    await expect(dialog).toContainText("There is no action");
+    await expect(dialog.getByRole("button", { name: "Delete the log" })).toHaveCount(0);
+  });
+
+  test("loads older entries one page at a time", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    await cave.page.evaluate(() => {
+      const agent = window.caveDemo!.agent;
+      const call = agent.call.bind(agent);
+      agent.call = ((command: "audit.list", payload: object) => call(command, command === "audit.list" ? { ...payload, limit: 5 } : payload)) as typeof agent.call;
+    });
+    await cave.page.getByRole("button", { name: "Show the action log" }).click();
+    const dialog = cave.page.getByRole("dialog", { name: "Action log" });
+    await expect(dialog.getByRole("row")).toHaveCount(1 + 5 + 1);
+    await dialog.getByRole("button", { name: "Older ones" }).click();
+    await expect(dialog.getByRole("row", { name: "Network given back" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Older ones" })).toHaveCount(0);
+  });
+});
+
 test.describe("updates", () => {
+  test("names the version of the window and of the map itself, because the service cannot see them", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const updates = cave.page.getByRole("region", { name: "Updates" });
+    await expect(updates).toContainText(/App\s*Version \d+\.\d+\.\d+/);
+    await expect(updates).toContainText(/Map\s*Version \d{4}\.\d+\.\d+/);
+    await expect(updates).toContainText(/Lists that came with the app\s*Version \d{4}/);
+    await expect(updates).not.toContainText("unknown");
+  });
+
   const service = (cave: import("../../apps/desktop/e2e/harness").Cave) => cave.page.getByTestId("update-service");
 
   test("an installation that would interrupt the connection is a choice, and waiting changes nothing now", async ({ cave }) => {
@@ -953,6 +1187,8 @@ test.describe("a video service that refuses VPN connections", () => {
     await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
     await cave.page.getByRole("button", { name: /^Ταινία/ }).click();
     await expect(cave.page.getByRole("main")).toContainText("If a service refuses VPN connections, nothing changes by itself");
+    await expect(cave.page.getByRole("main")).toContainText("Keeps the exit that is in use.");
+    await expect(cave.page.getByRole("main")).not.toContainText("heavy measurements");
     for (let minute = 0; minute < 10; minute++) await cave.advance(60_000);
     expect(await inForce(cave)).toEqual(before);
     expect(await cave.commands()).toEqual(sent);

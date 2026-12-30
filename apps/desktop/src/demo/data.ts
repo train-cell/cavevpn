@@ -143,10 +143,26 @@ export const demoRules = (moved: boolean): ResponseOf<"service.status">["rules"]
   ...(moved ? [{ ruleId: "rule-2", source: "this-device", destination: "192.168.1.60/32", service: "cast", action: "allow" as const, expiresAt: null, reason: "Τηλεόραση", builtin: false, networkId: null, inactiveReason: "RULE_NAMES_NO_NETWORK" }] : []),
 ];
 
+type Action = ResponseOf<"audit.list">["items"][number];
+/** Newest first, as the service sends them. */
+export const demoActions = (): Action[] =>
+  (
+    [
+      [4, "connect", "ok"],
+      [6, "profile-saved", "ok"],
+      [58, "disconnect", "ok"],
+      [190, "connect", "error", "NO_HANDSHAKE"],
+      [1500, "policy-applied", "taken-back"],
+      [1502, "exit-saved", "ok"],
+      [2900, "filter-updated", "ok"],
+      [4300, "recovery", "ok", null, "administrator"],
+    ] as const satisfies readonly (readonly [minutes: number, kind: Action["kind"], result: Action["result"], reasonCode?: string | null, role?: Action["role"]])[]
+  ).map(([minutes, kind, result, reasonCode, role], n): Action => ({ at: at(-60 * minutes), kind, role: role ?? "user", result, reasonCode: reasonCode ?? null, revision: 19 - n }));
+
 export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
 export const demoUpdates = (mode: UpdateMode): UpdateStatus[] =>
   (["app", "service", "atlas", "filters"] as const).map((channel) => {
-    const base: UpdateStatus = { channel, currentVersion: channel === "atlas" ? "5.1.2" : "0.1.0", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: "CONSENT_REQUIRED", sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" };
+    const base: UpdateStatus = { channel, currentVersion: channel === "service" ? "0.1.0" : channel === "filters" ? "2026.12.28" : "unknown", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: "CONSENT_REQUIRED", sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" };
     if (mode === "nokey") return { ...base, reasonCode: "SIGNING_KEY_MISSING" };
     if (mode === "system") return { ...base, reasonCode: "NOT_MANAGED_HERE" };
     if (mode === "ready" && channel === "service") return { ...base, state: "ready", availableVersion: "0.2.0", signatureOk: true, reasonCode: null, lastCheckedAt: at(-60) };
@@ -179,6 +195,11 @@ export const demoFilters = (): ResponseOf<"filters.list"> => ({
 });
 
 /** The lists that come with the service, before anybody has chosen who answers the rest. */
+/** Lists that nobody has updated for weeks: one that was downloaded and one that came with the app. */
+export const oldFilters = (): ResponseOf<"filters.list"> => {
+  const filters = demoFilters();
+  return { ...filters, categories: filters.categories.map((c) => (c.category === "ads" ? { ...c, lastGoodFetch: at(-45 * 86_400), oldSince: at(-15 * 86_400) } : c.category === "trackers" ? { ...c, lastGoodFetch: null, oldSince: at(-3 * 86_400) } : c)) };
+};
 export const freshFilters = (): ResponseOf<"filters.list"> => ({ ...demoFilters(), resolverId: null, answeredBy: "system" });
 
 const ability = (name: string, verified: boolean, requirements: string[] = [], reasonCode: string | null = requirements.length ? "MISSING_REQUIREMENT" : null): Capabilities["items"][number] => ({

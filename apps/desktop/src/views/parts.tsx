@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowRight, Copy } from "lucide-react";
 import type { ApiError, ChangePreview, Exit, Profile, RequestOf } from "@cavevpn/contracts";
-import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, reasonText, useToast, type Lang, type ReasonText } from "@cavevpn/ui";
+import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, lackText, reasonText, useToast, type Lang, type ReasonText } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatTime } from "../lib/format";
@@ -37,6 +37,8 @@ const T = texts({
   until: ["Ο έλεγχος ισχύει έως τις {time}.", "This review is valid until {time}."],
   expired: ["Ο έλεγχος έληξε. Κάνε νέο πριν από την εφαρμογή.", "The review has expired. Make a new one before you apply."],
   applied: ["Η αλλαγή στάλθηκε στην υπηρεσία.", "The change was sent to the service."],
+  here: ["Σε αυτό το δίκτυο", "On this network"],
+  lacks: ["Αυτό το προφίλ δεν μπορεί να συνδεθεί ακόμη", "This profile cannot connect yet"],
 });
 
 /** A list from the agent in every state it can be in. */
@@ -258,6 +260,17 @@ export function Diff({ preview }: { preview: ChangePreview }): ReactElement {
           </li>
         ))}
       </ul>
+      {preview.here?.notes.length ? (
+        <section className="here" aria-labelledby="here-title">
+          <h3 id="here-title">{t("here")}</h3>
+          <ul>
+            {preview.here.notes.map((code) => (
+              <li key={code}>{reasonText(code, lang).title}.</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {preview.here?.missing?.length ? <Alert tone="wait" title={t("lacks")}>{lackText(preview.here.missing, lang)}</Alert> : null}
       {notes.map(({ code, title, next }) => (
         <Alert key={code} tone="wait" title={title}>
           {next || null}
@@ -367,18 +380,39 @@ export function ReviewDialog({ change, also = [], onApplied }: { change: PolicyC
 
 const C = texts({
   copy: ["Αντιγραφή εντολής", "Copy command"],
-  copied: ["Η εντολή αντιγράφηκε.", "The command was copied."],
+  copyKey: ["Αντιγραφή δημόσιου κλειδιού", "Copy public key"],
+  copied: ["Αντιγράφηκε.", "Copied."],
   notCopied: ["Η αντιγραφή δεν έγινε. Επίλεξε το κείμενο και αντέγραψέ το.", "Nothing was copied. Select the text and copy it."],
 });
 
-/** A command for a terminal. It reaches the clipboard only when the person presses the button. */
-export function CommandLine({ text }: { text: string }): ReactElement {
+/** After a refused form the keyboard goes on at the first field that needs another answer, unless the person has left meanwhile. */
+export function toFirstError(form: HTMLElement): void {
+  requestAnimationFrame(() => {
+    const now = document.activeElement;
+    // Safari gives a pressed button no focus. It is then on something around the form.
+    if (!now || form.contains(now) || now.contains(form)) form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+  });
+}
+
+/** A command for a terminal, or a public key. It reaches the clipboard only when the person presses the button. */
+export function CommandLine({ text, isKey = false }: { text: string; isKey?: boolean }): ReactElement {
   const t = useText(C);
-  const toast = useToast();
+  const [told, tell] = useState<"copied" | "notCopied" | null>(null);
+  // That it worked is soon old news. That it did not stays until the next try.
+  useEffect(() => (told === "copied" ? clock().after(5000, () => tell(null)) : undefined), [told]);
+  const copy = (): void => {
+    tell(null);
+    // Without a clipboard there is not even a promise.
+    void (async () => navigator.clipboard.writeText(text))().then(() => tell("copied"), () => tell("notCopied"));
+  };
   return (
     <div className="command">
       <code>{text}</code>
-      <IconButton label={t("copy")} icon={<Copy size={18} aria-hidden="true" />} onClick={() => void navigator.clipboard.writeText(text).then(() => toast(t("copied")), () => toast(t("notCopied")))} />
+      <IconButton label={t(isKey ? "copyKey" : "copy")} icon={<Copy size={18} aria-hidden="true" />} onClick={copy} />
+      {/* Here and not in a toast, because a dialog covers those, also for a screen reader. */}
+      <p role="status" className={told === "notCopied" ? "command__failed" : undefined}>
+        {told ? t(told) : null}
+      </p>
     </div>
   );
 }

@@ -219,11 +219,11 @@ export class CameraController {
     this.set([lon, lat * DEG]);
   }
 
-  /** Zooms and keeps the place under the pointer where it is. */
-  zoomAt(factor: number, x: number, y: number): void {
+  /** Zooms and keeps the place under the pointer where it is, or brings the one that is held there. */
+  zoomAt(factor: number, x: number, y: number, held: LonLat | null = null): void {
     const next = clamp(this.zoom * factor, MIN_ZOOM, MAX_ZOOM);
-    if (next === this.zoom) return;
-    const under = this.unproject(x, y);
+    if (next === this.zoom && !held) return;
+    const under = held ?? this.unproject(x, y);
     this.stop();
     this.zoom = next;
     if (under) this.drag(under, x, y);

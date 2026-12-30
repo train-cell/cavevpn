@@ -1,6 +1,8 @@
 import { useState, type ReactElement } from "react";
 import type { UpdateStatus } from "@cavevpn/contracts";
 import { Badge, Button, ChoiceCards, Modal, reasonText, type Tone } from "@cavevpn/ui";
+import atlas from "@cavevpn/atlas/pack/manifest.json";
+import { version as app } from "../../package.json";
 import { useAgent, useApp, useFailure, useLang, usePending, useReady, useText, useUi } from "../app";
 import { formatDateTime } from "../lib/format";
 import { texts } from "../lib/text";
@@ -19,7 +21,7 @@ const T = texts({
   "ch.app": ["Εφαρμογή", "App"],
   "ch.service": ["Υπηρεσία δικτύου", "Network service"],
   "ch.atlas": ["Χάρτης", "Map"],
-  "ch.filters": ["Λίστες φίλτρων", "Filter lists"],
+  "ch.filters": ["Λίστες που ήρθαν με την εφαρμογή", "Lists that came with the app"],
   version: ["Έκδοση {v}", "Version {v}"],
   bySystem: ["Ενημερώνεται από το σύστημα", "Updated by the system"],
   bySystemText: ["Το εγκατέστησε ο διαχειριστής πακέτων του υπολογιστή σου και αυτός φέρνει τις νέες εκδόσεις.", "The package manager of your computer installed it and brings the new versions."],
@@ -54,6 +56,8 @@ const T = texts({
 });
 
 const ORDER = ["app", "service", "atlas", "filters"] as const;
+/** The service cannot see which window and which map a person runs. Both are part of this build. */
+const OWN: Partial<Record<UpdateStatus["channel"], string>> = { app, atlas: atlas.version };
 
 export function Updates({ updates, toggle }: { updates: readonly UpdateStatus[]; toggle: ReactElement }): ReactElement {
   const t = useText(T);
@@ -126,7 +130,7 @@ function UpdateLine({ update, quiet }: { update: UpdateStatus; quiet: boolean })
       <div className="row row--between">
         <div>
           <p>
-            <strong>{t(`ch.${channel}`)}</strong> <span className="cv-muted">{t("version", { v: update.currentVersion })}</span>
+            <strong>{t(`ch.${channel}`)}</strong> <span className="cv-muted">{t("version", { v: update.currentVersion === "unknown" ? (OWN[channel] ?? "—") : update.currentVersion })}</span>
           </p>
           {quiet ? null : (
             <div role="status">

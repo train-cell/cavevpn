@@ -53,6 +53,9 @@ const T = texts({
   about: ["Περίπου {n} κανόνες", "About {n} rules"],
   noSources: ["Δεν υπάρχει διαθέσιμη πηγή.", "No source is available."],
   on: ["Φίλτρο: {name}", "Filter: {name}"],
+  old: ["Παλιά λίστα", "Old list"],
+  oldText: ["Η λίστα δεν έχει ανανεωθεί από: {when}. Φιλτράρει κανονικά, αλλά δεν ξέρει ό,τι εμφανίστηκε μετά. Πάτησε «Ενημέρωση» όποτε θέλεις.", "This list was last updated: {when}. It filters as before, but it does not know what has appeared after that. Press “Update” whenever you like."],
+  oldShipped: ["Η λίστα που ήρθε με την εφαρμογή έχει παλιώσει. Φιλτράρει κανονικά, αλλά δεν ξέρει ό,τι εμφανίστηκε μετά. Πάτησε «Ενημέρωση» όποτε θέλεις.", "The list that came with the app has become old. It filters as before, but it does not know what has appeared after that. Press “Update” whenever you like."],
   why: ["Γιατί μπλοκάρεται;", "Why is it blocked?"],
   whyText: ["Ρωτά την ίδια μηχανή που αποφασίζει για τα ερωτήματα. Δεν αποθηκεύεται τίποτα από όσα γράφεις.", "Asks the same engine that decides on queries. Nothing you type is stored."],
   domain: ["Domain", "Domain"],
@@ -216,6 +219,8 @@ function CategoryLine({ category, onDownload }: { category: FilterCategory; onDo
   const pending = usePending(key);
   const valid = hasList(category);
   const now = clock().now();
+  // The service decides when. A list that came with the app has no download, so its age counts from the day it was made.
+  const old = valid && category.enabled && category.oldSince ? category : null;
   return (
     <div className="category" data-testid={`category-${name}`}>
       <Switch
@@ -243,6 +248,7 @@ function CategoryLine({ category, onDownload }: { category: FilterCategory; onDo
           ) : (
             <Badge tone={category.listState === "failed" ? "bad" : "wait"}>{t(`state.${category.listState as "failed"}`)}</Badge>
           )}
+          {old ? <Badge tone="wait">{t("old")}</Badge> : null}
           {category.listState === "failed" && category.reasonCode ? <span className="cv-muted"> {reasonText(category.reasonCode, lang).title}</span> : null}
         </p>
         {category.availableSources?.length || !valid ? (
@@ -251,6 +257,7 @@ function CategoryLine({ category, onDownload }: { category: FilterCategory; onDo
           </Button>
         ) : null}
       </div>
+      {old ? <p className="cv-muted">{old.lastGoodFetch ? t("oldText", { when: formatMoment(old.lastGoodFetch, now, lang) }) : t("oldShipped")}</p> : null}
       <FailureOf name={key} />
     </div>
   );
