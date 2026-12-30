@@ -1345,12 +1345,13 @@ def key_in_sight(m):
     key = m.sh(*item, secret=True).stdout.strip()
     check(re.fullmatch(r"[0-9a-f]{64}", key), "the key of the store is not in the system keychain, not even for an administrator")
     got, how = m.person(*item)
-    if got:
-        wrong.append(f"the person at this Mac asks the system keychain for the key of the store and gets {'it' if got == key else f'{len(got)} characters'}, {how}")
+    # A known limit, see T-03 in docs/adr/0001-architecture.md. That key protects a copy of the folder, and here nobody else gets into the folder.
+    limit = "gets the key of the store from the system keychain, which opens nothing without a copy of that folder: a limit that is written down" if got == key else f"does not get the key of the store from the system keychain: {how}"
+    if got not in ("", key):
+        wrong.append(f"the person at this Mac asks the system keychain for the key of the store and gets {len(got)} other characters, {how}")
     m.disconnect()
-    check(not wrong, f"FAULT: {'; '.join(wrong)}. Apart from that: {said}")
-    return (f"{said}; it is in {len(secret)} encrypted files that only root can open, and the key to them is in the system keychain; the person at this Mac cannot list the folder, "
-            f"cannot read a file, and gets from the keychain: {how}")
+    check(not wrong, f"FAULT: {'; '.join(wrong)}. That person {limit}. Apart from that: {said}")
+    return f"{said}; it is in {len(secret)} encrypted files that only root can open; the person at this Mac cannot list the folder and cannot read a file, and {limit}"
 
 
 @phase("PF stays on while somebody needs it. Does the service keep a place of its own there, and give it back?", 60, ("import_exit",))

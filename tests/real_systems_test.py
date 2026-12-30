@@ -930,9 +930,8 @@ class Rehearsal(unittest.TestCase):
                                     ("the database keeps the key", "key_in_sight", "/state/agent.db']"),
                                     ("an argument shows the key", "key_in_sight", "FAULT: the key of the exit can be read in ['an argument of /x/cavevpn-agent']"),
                                     ("the search is blind", "key_in_sight", "the search does not find what the test put there itself"),
-                                    ("everybody may read the secrets", "key_in_sight", "FAULT: /s/0a.secret belongs to 0 with the rights 644. Apart from that: neither key"),
+                                    ("everybody may read the secrets", "key_in_sight", "FAULT: /s/0a.secret belongs to 0 with the rights 644. That person does not get the key of the store"),
                                     ("the person can read them", "key_in_sight", "wants to read a secret and gets 4 characters"),
-                                    ("the keychain gives it to everybody", "key_in_sight", "asks the system keychain for the key of the store and gets it"),
                                     ("macOS takes no routes", "hostile_routes", "NOT PROVOKED: macOS does not follow the routes over feth77: {'198.51.100.10': 'utun4300'"),
                                     ("the website answers around it", "hostile_routes", "LEAK: the website answers around the tunnel over feth77: ['outside 172.31.77.2'"),
                                     ("the packets follow the routes", "hostile_routes", "packets left beside the tunnel"),
@@ -948,6 +947,18 @@ class Rehearsal(unittest.TestCase):
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
                 self.assertNotRegex(json.dumps(seen), f"{re.escape(KEY[:-1])}|{re.escape(SHARED[:-1])}|abababab")
+
+    def test_the_key_of_the_store_is_a_limit_and_an_open_folder_a_fault(self):
+        """The system keychain gives it to every account of a Mac. That is said and passes as long as nobody else gets into the folder."""
+        seen = self.play("the keychain gives it to everybody")[1]["key_in_sight"]
+        self.assertEqual(seen["result"], "PASS")
+        self.assertIn("cannot read a file, and gets the key of the store from the system keychain, which opens nothing without a copy of that folder: a limit that is written down", seen["text"])
+        self.assertNotIn("abab", seen["text"])
+        self.assertIn("and does not get the key of the store from the system keychain: 36", self.play()[1]["key_in_sight"]["text"])
+        with mock.patch.object(PretendedMac, "kept", lambda _: {"/s": (0, 0o755), "/s/0a.secret": (0, 0o600)}):
+            seen = self.play("the keychain gives it to everybody")[1]["key_in_sight"]
+        self.assertEqual(seen["result"], "FAIL")
+        self.assertIn("FAULT: /s belongs to 0 with the rights 755. That person gets the key of the store", seen["text"])
 
     def test_what_the_journal_says_about_attempts(self):
         """As internal/journal writes it: a sum, and what happened."""
