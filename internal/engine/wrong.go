@@ -107,19 +107,27 @@ func (e *Engine) seenWrong(l *link) bool {
 }
 
 // judged turns what the service said into a status. Each family is a question of
-// its own: a right IPv6 address says nothing about IPv4.
+// its own: a right IPv6 address says nothing about IPv4, and neither does it say
+// anything about an IPv4 address that the exit declares and nobody has seen. That
+// is the same as no answer. It says so at once, it is asked again soon, and it
+// closes only the profiles that do not go on without a confirmed address.
+//
+// A family without a declared address does not count here. Many exits route IPv6
+// into the tunnel and have none at the other end, so nobody could ever confirm
+// them. The check of that family says that no answer was seen.
 func (e *Engine) judged(l *link, a addresses) addresses {
 	a.status, a.old = ipVerified, true
-	if !a.v4.IsValid() && !a.v6.IsValid() {
-		a.status = ipUnreachable
-	}
-	wrong := false
+	heard := a.v4.IsValid() || a.v6.IsValid()
+	wrong, silent := false, ""
 	for _, family := range l.families {
 		got, want := a.of(family), l.expect.of(family)
 		q := e.question(l, family)
 		switch {
 		case !got.IsValid(): // nothing was said
 			wrong = wrong || e.isWrong(q)
+			if want.IsValid() {
+				silent = family
+			}
 		case q == "":
 			a.status = ipObserved
 		case got == want:
@@ -130,8 +138,13 @@ func (e *Engine) judged(l *link, a addresses) addresses {
 		}
 	}
 	_ = e.jn().SaveAnswers() // what could not be written before
-	if wrong {
+	switch {
+	case wrong:
 		a.status = ipMismatch
+	case !heard:
+		a.status = ipUnreachable
+	case silent != "":
+		a.status, a.silent = ipUnreachable, silent
 	}
 	a.old = a.old && wrong
 	return a

@@ -679,7 +679,8 @@ func TestAcceptingAWrongAddressLater(t *testing.T) {
 }
 
 // IPv6 was wrong once, and then the exit has none any more. The right answer to
-// that question never comes, so a person has to be able to end it.
+// that question never comes, so a person has to be able to end it. The address is
+// still declared, and an answer for IPv4 does not confirm it.
 func TestWrongAddressOfAFamilyThatIsGone(t *testing.T) {
 	for name, again := range map[string]bool{"the same agent": false, "a new agent": true} {
 		t.Run(name, func(t *testing.T) {
@@ -707,7 +708,10 @@ func TestWrongAddressOfAFamilyThatIsGone(t *testing.T) {
 				}
 				a.until("BLOCKED EXIT_MISMATCH")
 				a.ask("exits.confirmIp", set{"exitId": x})
-				a.within(10*time.Minute, "EXIT_ACTIVE")
+				a.within(10*time.Minute, "DEGRADED VERIFIER_UNREACHABLE")
+				if w.os.now() == "closed" {
+					t.Error("applications still wait")
+				}
 			})
 		})
 	}

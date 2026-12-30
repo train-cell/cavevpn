@@ -360,8 +360,11 @@ func (s *scene) play(c change) []string {
 	s.mu.Unlock()
 	s.become(outcomes[0])
 	patience := 3 * time.Minute
-	if quiet := func(o outcome) bool { return o.address == "" && o.address6 == "" }; quiet(c.first) && quiet(c.second) {
-		patience = 6 * time.Minute // a service that never answers is asked less and less often
+	quiet := func(o outcome) bool {
+		return (o.address == "" || o.address6 == "") && o.address != ofSomebody && o.address6 != ofSomebody6
+	}
+	if quiet(c.first) && quiet(c.second) {
+		patience = 6 * time.Minute // a service that never answers for both families is asked less and less often
 	}
 	for end := time.Now().Add(patience); ; {
 		s.watch(time.Second, strict)

@@ -349,6 +349,9 @@ func (e *Engine) holdBack(l *link, reason string, a addresses) {
 		guard(m)
 		m.f.phase, m.f.reason, m.f.exitIP = phaseBlocked, reason, a.status
 		m.saw(l.exit, a)
+		if p, ok := e.addressProof(l, a); ok {
+			m.f.set(CheckExitIP, p) // what was proven before is not true any more
+		}
 		if x := m.exits[l.exit]; x != nil {
 			x.ip = orElse(map[string]string{ipMismatch: ipMismatch}[a.status], x.ip)
 		}

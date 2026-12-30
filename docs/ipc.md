@@ -348,6 +348,8 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `NOT_APPLICABLE` | Αυτός ο έλεγχος δεν αφορά το προφίλ. | This check does not concern the profile. |
 | `SYSTEM_SILENT` | Το σύστημα δεν απάντησε εγκαίρως, οπότε δεν είναι γνωστό αν υπάρχουν όλα όσα χρειάζονται. Περίμενε λίγο και δοκίμασε ξανά. | The system did not answer in time, so it is not known whether everything needed is there. Wait a moment and try again. |
 | `MISSING_REQUIREMENT` | Λείπει κάτι από το σύστημα. Δες τη λίστα με όσα χρειάζονται. | The system lacks something. See the list of what is needed. |
+| `IPV4_NOT_CONFIRMED` | Κανείς δεν επιβεβαίωσε τη διεύθυνση IPv4 της εξόδου. Η απάντηση για το IPv6 δεν αρκεί. Αν μείνει έτσι, διάλεξε υπηρεσία ελέγχου που απαντά και με IPv4 ή έλεγξε τον διακομιστή. | Nobody confirmed the IPv4 address of the exit. The answer for IPv6 is not enough. If it stays like this, choose an address service that also answers over IPv4, or check the server. |
+| `IPV6_NOT_CONFIRMED` | Κανείς δεν επιβεβαίωσε τη διεύθυνση IPv6 της εξόδου. Η απάντηση για το IPv4 δεν αρκεί. Αν μείνει έτσι, διάλεξε υπηρεσία ελέγχου που απαντά και με IPv6 ή έλεγξε τον διακομιστή. | Nobody confirmed the IPv6 address of the exit. The answer for IPv4 is not enough. If it stays like this, choose an address service that also answers over IPv6, or check the server. |
 
 ### Details of an error
 

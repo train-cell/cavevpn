@@ -600,14 +600,7 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 	} else {
 		m.f.exitIP = f.ip.status
 		m.saw(l.exit, f.ip)
-		if f.ip.status != ipNotConfigured {
-			p := proof{status: failed, detail: map[string]string{ipMismatch: ReasonMismatch, ipUnreachable: ReasonVerifier, ipObserved: ReasonUnconfirmed}[f.ip.status], wall: e.now(), at: e.mono(), ttl: 2*e.addressEvery(l) + time.Minute}
-			switch f.ip.status {
-			case ipVerified:
-				p.status = pass
-			case ipObserved:
-				p.status = unknown
-			}
+		if p, ok := e.addressProof(l, f.ip); ok {
 			proofs[CheckExitIP] = p
 		}
 	}
@@ -630,6 +623,11 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 	}
 }
 
+func (e *Engine) addressProof(l *link, a addresses) (proof, bool) {
+	status, detail, ok := a.proven()
+	return proof{status: status, detail: detail, wall: e.now(), at: e.mono(), ttl: 2*e.addressEvery(l) + time.Minute}, ok
+}
+
 // learned shows what an attempt found even when it did not work out.
 func (e *Engine) learned(l *link, f findings) {
 	e.update(func(m *model) { e.learn(m, l, f) })
@@ -650,6 +648,9 @@ func (e *Engine) learn(m *model, l *link, f findings) {
 	if f.ip.status != "" {
 		m.f.exitIP = f.ip.status
 		m.saw(l.exit, f.ip)
+		if p, ok := e.addressProof(l, f.ip); ok {
+			m.f.set(CheckExitIP, p)
+		}
 	}
 	if x := m.exits[l.exit]; x != nil && f.proofs[CheckTunnel].status == failed {
 		x.health, x.checkedAt = "down", e.now()

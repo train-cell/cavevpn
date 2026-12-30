@@ -17,6 +17,12 @@ import (
 // the tunnel, and nobody has seen an answer to them.
 const detailNoAnswer = "FAMILY_NOT_ANSWERED"
 
+// These come with the public address when only one of two families is confirmed.
+const (
+	detailNoV4 = "IPV4_NOT_CONFIRMED"
+	detailNoV6 = "IPV6_NOT_CONFIRMED"
+)
+
 const (
 	probeLimit = 5 * time.Second
 	localTTL   = 90 * time.Second
@@ -43,7 +49,23 @@ type findings struct {
 type addresses struct {
 	status string
 	v4, v6 netip.Addr
-	old    bool // nobody said it now: the last answer was wrong and still counts
+	old    bool   // nobody said it now: the last answer was wrong and still counts
+	silent string // the family without an answer, when the other one got its own
+}
+
+// proven is how the evidence shows it. ok is false when nobody was asked.
+func (a addresses) proven() (status, detail string, ok bool) {
+	switch a.status {
+	case ipVerified:
+		return pass, "", true
+	case ipObserved:
+		return unknown, ReasonUnconfirmed, true
+	case ipMismatch:
+		return failed, ReasonMismatch, true
+	case ipUnreachable:
+		return failed, orElse(map[string]string{"ipv4": detailNoV4, "ipv6": detailNoV6}[a.silent], ReasonVerifier), true
+	}
+	return "", "", false
 }
 
 // check proves everything about a link at the same time. Nothing here depends
