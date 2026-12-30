@@ -1768,6 +1768,70 @@ def crash_tells_nothing(w: World) -> None:
     note("the services came back by themselves, and the devices are online")
 
 
+@test("E08-03 new keys and guests")
+def keys_and_guests(w: World) -> None:
+    """A device changes its key without losing its access. A guest loses it in
+    time, also when the service that knows its name does not run."""
+    p, gw = w.panel, w.lab.gw
+    peers = lambda: gw.run("wg show cavevpn0 peers").split()
+    use = lambda c: c.connect(c.invite["endpoints"][0], c.invite["gatewayKey"], c.invite["addresses"], c.invite["dns"], c.invite["mtu"])
+
+    def invited(c: Client, wish: dict) -> str:
+        """The gateway confirms the key. The device still has to answer."""
+        e = p.ask("POST", "/v1/enrollments", wish)
+        c.id, c.invite = e["device"]["id"], read_invite(e["invite"])
+        p.ask("POST", f"/v1/enrollments/{c.id}/confirm", {"publicKey": c.public, "fingerprint": c.code()})
+        return e["gatewayCode"]
+
+    m = start("phone", {"lan": 15}, "")
+    try:
+        w.fresh()
+        old, new, guest = Client(m), Client(m), Client(m)
+        old.join(p, "Phone")
+        check(old.sees() == HOME4, "a new device is online")
+        code = invited(new, {"replaces": old.id})
+        until(lambda: new.public in peers(), "the helper knows the new key")
+        check(old.public in peers() and old.sees() == HOME4, "while its new key waits, the device goes on with the old one")
+        use(new)
+        until(lambda: "latest handshake" in m.run("wg show wg0"), "a handshake with the new key")
+        check(new.sees() == "-" and old.public in peers(), "before the device has answered with it the new key opens nothing, and the old one is still there")
+        new.confirm(code)
+        until(lambda: old.public not in peers(), "the old key leaves the kernel", 5)
+        check(new.sees() == HOME4, "with the new key the device is online, and the old one is gone from the kernel")
+        check([d["status"] for d in p.ask("GET", "/v1/devices")["devices"] if d["name"] == "Phone" and d["id"] != old.id] == ["active"], "the device kept its name")
+        use(old)
+        check(old.sees() == "-", "whoever still has the old key reaches nothing")
+
+        w.fresh()
+        begin = time.monotonic()
+        code = invited(guest, {"name": "Guest", "groupId": "home", "stayMinutes": 2})
+        use(guest)
+        guest.confirm(code)
+        m.run(f"rm -f /tmp/guest; systemd-run -q --unit=lab-flow-guest sh -c 'curl -s -N http://{WEB4}/stream > /tmp/guest'")
+        size = lambda: int(m.run("stat -c %s /tmp/guest"))
+        after = lambda seconds: time.sleep(max(0, seconds - (time.monotonic() - begin)))
+        gw.run("systemctl stop cavevpn-gatewayd")
+        after(105)
+        a = size()
+        after(110)
+        check(guest.sees() == HOME4 and size() > a, "until ten seconds before the end of two minutes the guest is online, and its download goes on")
+        after(125)
+        a = size()
+        after(128)
+        check(guest.public not in peers() and guest.sees() == "-" and size() == a, "after two minutes its key is gone and its download stands still, although the service of the panel did not run")
+        gw.run("systemctl start cavevpn-gatewayd")
+        p.p.kill()
+        w.panel = p = w.sign_in(gw)
+        look = lambda: next(d for d in p.ask("GET", "/v1/devices")["devices"] if d["id"] == guest.id)
+        until(lambda: look()["status"] == "revoked", "the panel says that the access of the guest is over", 30)
+        check(look()["accessEndsAt"] is not None, "the panel says that the access of the guest is over, and when it ended")
+        w.fresh()
+        p.ask("POST", f"/v1/devices/{new.id}/revoke")
+    finally:
+        gw.run("systemctl start cavevpn-gatewayd", check=False)
+        docker("rm", "-f", PREFIX + "phone", check=False)
+
+
 @test("backup")
 def foreign_backup(w: World) -> None:
     """Somebody who can write to the backup file adds a device of their own, or
@@ -2397,7 +2461,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "keys_and_guests", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
