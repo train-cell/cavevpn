@@ -179,6 +179,11 @@ export const demoFilters = (): ResponseOf<"filters.list"> => ({
 });
 
 /** The lists that come with the service, before anybody has chosen who answers the rest. */
+/** Lists that nobody has updated for weeks: one that was downloaded and one that came with the app. */
+export const oldFilters = (): ResponseOf<"filters.list"> => {
+  const filters = demoFilters();
+  return { ...filters, categories: filters.categories.map((c) => (c.category === "ads" ? { ...c, lastGoodFetch: at(-45 * 86_400), oldSince: at(-15 * 86_400) } : c.category === "trackers" ? { ...c, lastGoodFetch: null, oldSince: at(-3 * 86_400) } : c)) };
+};
 export const freshFilters = (): ResponseOf<"filters.list"> => ({ ...demoFilters(), resolverId: null, answeredBy: "system" });
 
 const ability = (name: string, verified: boolean, requirements: string[] = [], reasonCode: string | null = requirements.length ? "MISSING_REQUIREMENT" : null): Capabilities["items"][number] => ({

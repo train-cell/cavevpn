@@ -50,6 +50,7 @@ export function readOptions(query: URLSearchParams): DemoOptions {
     resolver: (query.get("resolver") as DemoOptions["resolver"] | null) ?? "bundled",
     storage: (query.get("storage") as DemoOptions["storage"] | null) ?? "ok",
     moved: query.has("moved"),
+    oldLists: query.has("oldlists"),
     pace: Math.max(20, Number(query.get("pace") ?? 5000)),
     managed: query.has("managed"),
     model: (query.get("model") as DemoOptions["model"] | null) ?? "off",

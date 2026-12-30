@@ -32,6 +32,20 @@ test.describe("filters", () => {
     await expect(cave.page.getByRole("rowheader", { name: "ads.example.org" })).toBeVisible();
   });
 
+  test("says that a list is old, and leaves it on", async ({ cave }) => {
+    await cave.open({ lang: "en", oldlists: "" }, "filters");
+    const ads = cave.page.getByTestId("category-ads");
+    await expect(ads).toContainText("Old list");
+    await expect(ads).toContainText("This list was last updated: ");
+    await expect(ads.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    await expect(ads.getByRole("button", { name: "Update" })).toBeEnabled();
+    // It came with the app, so there is no day of a download to name.
+    await expect(cave.page.getByTestId("category-trackers")).toContainText("The list that came with the app has become old.");
+    await expect(cave.page.getByTestId("category-phishing")).not.toContainText("Old list");
+    // Nothing is downloaded before somebody asks for it.
+    expect((await cave.sent()).filter((x) => x.command === "filters.update")).toEqual([]);
+  });
+
   test("an exception that ends leaves the page by itself, and so does the answer it gave", async ({ cave }) => {
     await cave.open({ lang: "en" }, "filters");
     const section = cave.page.getByRole("region", { name: "Why is it blocked?" });

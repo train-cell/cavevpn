@@ -10,7 +10,7 @@ import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
 import { DemoSpeed, SERVERS, type SpeedChoice, type SpeedEnd, type SpeedPast } from "./speed";
 import { wayNow, whyNotNow } from "../state/speed";
-import { SCENES, at, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, oldFilters, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -42,6 +42,8 @@ export interface DemoOptions {
   storage: ServiceStatus["storage"];
   /** The computer left the network that its rules were given for. */
   moved: boolean;
+  /** Nobody has updated the filter lists for weeks. */
+  oldLists: boolean;
   /** Milliseconds between two measurements of a running connection. */
   pace: number;
   /** The administrator has put a profile in place. */
@@ -134,6 +136,7 @@ export class DemoAgent implements Bridge {
       [this.profiles, this.exceptions, this.personal] = [[], [], []];
       this.filters = freshFilters();
     }
+    if (options.oldLists) this.filters = oldFilters();
     if (options.managed) this.profiles = [...this.profiles, managedProfile()];
     this.rules = demoRules(options.moved).filter((rule) => rule.builtin || !options.fresh);
     this.preferences = { ...demoPreferences(), ...(options.model === "off" ? {} : { localModelUrl: "http://127.0.0.1:11434", localModelName: "small-local-model" }), ...options.look, speedServer: SERVERS[options.speedServer], historyEnabled: options.history, onboardingDone: !options.onboarding && !options.fresh, homeLocationId: options.home, ...(options.fresh ? { homeLocationId: null, resolverId: null, exitIpVerifierUrl: null } : {}) };
