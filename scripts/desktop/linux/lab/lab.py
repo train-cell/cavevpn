@@ -35,7 +35,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-NEXT = "0.1.1"
+VERSION = json.loads((ROOT / "package.json").read_text())["version"]
+NEXT = "{}.{}.{}".format(*VERSION.split(".")[:2], int(VERSION.split(".")[2]) + 1)
 sys.path.insert(0, str(ROOT / "tools"))
 import release_check  # noqa: E402 - needs the path above
 
@@ -165,7 +166,7 @@ def up(packages):
     for s in SYSTEMS:
         for target in ("",) if s is Computer else ("", "-ready"):
             how = ["-f", str(pc / "Dockerfile.vm")] if s is Computer else ["--target", s.name + target]
-            subprocess.run(["docker", "build", "-q", "-t", s.box + target, *how, str(pc)], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["docker", "build", "-q", "-t", s.box + target, "--build-arg", f"VERSION={VERSION}", *how, str(pc)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([*COMPOSE, "up", "-d", "--build", "inet", "isp", "exit1", "exit2", "pc-ubuntu"], check=True)
     online(Ubuntu)
     lab.PC = Ubuntu.box
@@ -214,7 +215,7 @@ def trust(pc):
 # --------------------------------------------------------------- the person
 
 
-def install(pc, version="0.1.0", person="1000", ok=True):
+def install(pc, version=VERSION, person="1000", ok=True):
     env = f"SUDO_UID={person} " if person else ""
     # sudo sets this for whoever types it. A shell of the administrator has none.
     return sh(pc.box, "export " + env + "; " + pc.install.format(file=file_of(pc, version)) if env else pc.install.format(file=file_of(pc, version)), ok=ok, timeout=300)
@@ -268,7 +269,7 @@ def anything_left(pc, but_settings=False):
                       "command -v nft >/dev/null && nft list tables | grep cavevpn; ip link show cavevpn0 2>/dev/null; ip rule | grep 17238; true", ok=False).stdout.strip()
 
 
-def connected(pc, line, version="0.1.0", profile="strict"):
+def connected(pc, line, version=VERSION, profile="strict"):
     """Installed, two exits saved, and all traffic through the first one."""
     install(pc, version)
     lab.prepare()
@@ -484,9 +485,9 @@ def the_version_before_again(pc, line):
     connected(pc, line)
     install(pc, NEXT)
     active_again()
-    sh(pc.box, pc.back.format(file=file_of(pc, "0.1.0")), timeout=200)
+    sh(pc.box, pc.back.format(file=file_of(pc, VERSION)), timeout=200)
     active_again()
-    check(lab.ask("service.status")["service"]["agentVersion"] == "0.1.0", "the newer version is still running")
+    check(lab.ask("service.status")["service"]["agentVersion"] == VERSION, "the newer version is still running")
     check(units(pc) == WORKING, f"{units(pc)}")
     r = line.no_leak()
     return f"0 of {r['Frames']} frames leaked, both exits still there, connected again without anybody"
@@ -1112,7 +1113,7 @@ def test(only, systems, record=None):
                 bad += 1
                 print(f"FAIL  {name}: {type(e).__name__} {e}", flush=True)
         if record and not only:  # a part of the scenarios is no trial of the package
-            digest = sh(pc.box, f"sha256sum {file_of(pc, '0.1.0')}").stdout.split()[0]
+            digest = sh(pc.box, f"sha256sum {file_of(pc, VERSION)}").stdout.split()[0]
             release_check.record(record, digest, "ubuntu" if pc is Computer else pc.name, "lab", good, bad - before)
     print(f"{bad} failed")
     return bad

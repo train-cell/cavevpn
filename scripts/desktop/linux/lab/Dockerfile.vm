@@ -16,7 +16,8 @@ COPY images/ /opt/images/
 COPY deb/ /packages/
 # The libraries are there already: under emulation they alone take half an hour.
 # The Unbound of Ubuntu only waits in the cache, to show what its profile does.
-RUN dpkg-deb -f /packages/*0.1.0*.deb Depends | sed 's/([^)]*)//g; s/,/ /g' | xargs apt-get install -y --no-install-recommends \
+ARG VERSION
+RUN dpkg-deb -f /packages/*_${VERSION}*.deb Depends | sed 's/([^)]*)//g; s/,/ /g' | xargs apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends --download-only unbound
 
 FROM ubuntu:24.04
