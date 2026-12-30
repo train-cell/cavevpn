@@ -88,11 +88,18 @@ func (b box) exists(name string) bool {
 // run runs one of the scripts inside the box.
 func (b box) run(script string, args ...string) (out string, calls []string, err error) {
 	b.t.Helper()
+	return b.runAs("arm64", script, args...)
+}
+
+// runAs is run for a package that was built for this processor.
+func (b box) runAs(processor, script string, args ...string) (out string, calls []string, err error) {
+	b.t.Helper()
 	raw, err := os.ReadFile("../../../native/macos/" + script)
 	if err != nil {
 		b.t.Fatal(err)
 	}
 	s := strings.NewReplacer(
+		"@ARCH@", processor,
 		"/usr/bin:/bin:/usr/sbin:/sbin", filepath.Join(b.root, "path"),
 		"/Library/Application Support/Cave VPN", filepath.Join(b.root, "Cave VPN"),
 		"/Library/LaunchDaemons", filepath.Join(b.root, "daemons"),
@@ -164,6 +171,32 @@ func TestInstallAllowsThePersonAtTheScreen(t *testing.T) {
 			}
 			if !b.exists("links/cavevpn") || !b.exists("Cave VPN/bin/cavevpn") {
 				t.Error("the console tool has no name to call it by")
+			}
+		})
+	}
+}
+
+// A Mac with Apple silicon also runs scripts as if it had an Intel processor, so
+// the script must not ask what it runs as.
+func TestInstallRefusesThePackageForTheOtherProcessor(t *testing.T) {
+	for name, c := range map[string]struct {
+		wanted, sysctl string
+		ok             bool
+	}{
+		"Apple silicon":                  {"arm64", "echo 1", true},
+		"Intel, which has no such value": {"x86_64", "exit 1", true},
+		"Intel for Apple silicon":        {"arm64", "exit 1", false},
+		"Apple silicon for Intel":        {"x86_64", "echo 1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			b.program("path/sysctl", c.sysctl)
+			out, calls, err := b.runAs(c.wanted, "preinstall")
+			if (err == nil) != c.ok || c.ok == strings.Contains(out, "PLATFORM_UNSUPPORTED") {
+				t.Errorf("%v: %s", err, out)
+			}
+			if len(calls) != 1 || !strings.HasPrefix(calls[0], "sysctl ") {
+				t.Errorf("it did more than ask: %q", calls)
 			}
 		})
 	}
