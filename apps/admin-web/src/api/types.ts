@@ -401,6 +401,7 @@ export type Settings = {
   label: string;
   auditEnabled: boolean;
   historyEnabled: boolean;
+  historyKept: boolean;
 };
 
 export type NewSettings = {

@@ -447,6 +447,8 @@ type Settings struct {
 	Label   string `json:"label"`
 	Audit   bool   `json:"auditEnabled"`
 	History bool   `json:"historyEnabled"`
+	// Kept says that numbers of the past are on the disk, also when history is off.
+	Kept bool `json:"historyKept"`
 }
 
 var onOff = map[bool]string{true: "on", false: "off"}
@@ -463,7 +465,7 @@ func (s *Server) settings(c *call) (any, error) {
 			return err
 		}
 		h, err := t.Setting("history", "off")
-		out = Settings{Label: i.Label, Audit: a == "on", History: h == "on"}
+		out = Settings{Label: i.Label, Audit: a == "on", History: h == "on", Kept: s.Metrics.Kept()}
 		return err
 	})
 	return out, err
@@ -482,7 +484,7 @@ func (s *Server) saveSettings(c *call) (any, error) {
 		return nil, refuse("INVALID_REQUEST", "name")
 	}
 	if q.History != nil {
-		// The file first: "off" in the settings has to mean that it is gone.
+		// The file first: "off" in the settings has to mean that nothing is written.
 		if err := s.Metrics.History(*q.History); err != nil {
 			return nil, err
 		}

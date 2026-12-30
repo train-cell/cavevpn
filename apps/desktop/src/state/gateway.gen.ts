@@ -370,6 +370,7 @@ export type CurrentChange = {
 
 export type Metrics = {
   window: "session" | "24h" | "7d";
+  /** The usual distance between two samples. */
   resolutionSeconds: number;
   historyEnabled: boolean;
   sessionStartedAt: string | null;
@@ -422,6 +423,8 @@ export type Settings = {
   label: string;
   auditEnabled: boolean;
   historyEnabled: boolean;
+  /** Whether numbers of the past are on the disk, also when history is off. */
+  historyKept: boolean;
 };
 
 export type NewSettings = {

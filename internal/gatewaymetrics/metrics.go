@@ -2,8 +2,9 @@
 // lookups, refused packets and its own use of the machine. It never learns
 // which device, address or website a number belongs to.
 //
-// Recent samples live in memory. Longer history is a separate file that exists
-// only when the owner asked for it, so deleting it is deleting a file.
+// Recent samples live in memory. Longer history is a separate file that is made
+// only when the owner asks for it. Switching history off writes nothing more to
+// it. Deleting it is a decision of its own, and that deletes the file.
 package gatewaymetrics
 
 import (
@@ -56,6 +57,7 @@ type Recorder struct {
 	now     func() time.Time
 	dir     string
 	db      *sql.DB
+	left    time.Time // when a file that nobody writes to any more was closed
 	since   time.Time
 	ring    []sample
 	last    *reading
@@ -94,22 +96,43 @@ func New(dir string, history bool, now func() time.Time) (*Recorder, error) {
 	if history {
 		return r, r.History(true)
 	}
-	return r, nil
+	if f, err := os.Stat(r.file()); err == nil {
+		r.left = f.ModTime()
+	}
+	return r, nil // the first sample deletes it, if it is too old
 }
 
 func (r *Recorder) file() string { return filepath.Join(r.dir, "history.db") }
 
-// History turns the file on or off. Off also deletes what was kept.
+// History turns the writing on or off. What was kept stays for the owner to
+// delete, and goes by itself when it is older than any window.
 func (r *Recorder) History(on bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if on == (r.db != nil) {
+	switch {
+	case on == (r.db != nil):
+		return nil
+	case on:
+		return r.open()
+	}
+	err := errors.Join(r.write("minutes", r.minute), r.write("hours", r.hour), r.db.Close())
+	r.db, r.minute, r.hour, r.left = nil, nil, nil, r.now()
+	return err
+}
+
+// Kept says whether numbers of the past are still on the disk.
+func (r *Recorder) Kept() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.db != nil || !r.left.IsZero()
+}
+
+// expire deletes a file that was left behind, once all of it is too old to show.
+func (r *Recorder) expire(now time.Time) error {
+	if r.db != nil || r.left.IsZero() || now.Sub(r.left) < hourFor {
 		return nil
 	}
-	if !on {
-		return r.erase()
-	}
-	return r.open()
+	return r.erase()
 }
 
 func (r *Recorder) open() error {
@@ -127,7 +150,7 @@ func (r *Recorder) open() error {
 	if err := os.Chmod(r.file(), 0o600); err != nil {
 		return errors.Join(err, db.Close())
 	}
-	r.db, r.minute, r.hour = db, nil, nil
+	r.db, r.minute, r.hour, r.left = db, nil, nil, time.Time{}
 	return nil
 }
 
@@ -142,6 +165,9 @@ func (r *Recorder) erase() error {
 		if e := os.Remove(f); e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, e)
 		}
+	}
+	if err == nil {
+		r.left = time.Time{}
 	}
 	return err
 }
@@ -257,7 +283,7 @@ func (r *Recorder) Add(st nethelper.Status) error {
 		r.ring = slices.Delete(r.ring, 0, len(r.ring)-keep)
 	}
 	if r.db == nil {
-		return nil
+		return r.expire(now.at)
 	}
 	return errors.Join(r.collect(&r.minute, "minutes", time.Minute, minuteFor, s), r.collect(&r.hour, "hours", time.Hour, hourFor, s))
 }

@@ -121,3 +121,20 @@ test("an address that only one family confirmed is not called confirmed, and the
   // The page goes on asking until the gateway of this test is gone.
   await owner.unrouteAll({ behavior: "ignoreErrors" });
 });
+
+test("switching the history off deletes nothing, and deleting it is a button of its own", async ({ owner }) => {
+  await owner.getByRole("link", { name: "Settings" }).click();
+  const history = owner.getByRole("switch", { name: "History of measurements" });
+  const forget = owner.getByRole("button", { name: "Delete the history" });
+  await expect(history).not.toBeChecked();
+  await expect(forget).toHaveCount(0);
+  await history.click();
+  await expect(history).toBeChecked();
+  await history.click();
+  await expect(history).not.toBeChecked();
+  await expect(owner.getByText("Nothing new is written.")).toBeVisible();
+  await noBarriers(owner);
+  await forget.click();
+  await expect(forget).toHaveCount(0);
+  await expect(owner.getByText("Nothing new is written.")).toHaveCount(0);
+});

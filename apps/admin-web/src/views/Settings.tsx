@@ -18,7 +18,11 @@ const text = {
   records: ["Τι κρατά η πύλη", "What the gateway keeps"],
   recordsAbout: ["Ποτέ ιστότοπους ή ποια συσκευή έκανε τι.", "Never websites, nor which device did what."],
   history: ["Ιστορικό μετρήσεων", "History of measurements"],
-  historyHint: ["Συνολικά νούμερα για επτά ημέρες. Αν το κλείσεις, διαγράφεται.", "Totals for seven days. Turning it off deletes it."],
+  historyHint: ["Συνολικά νούμερα για επτά ημέρες.", "Totals for seven days."],
+  historyLeft: ["Δεν γράφεται τίποτα νέο. Όσα έχουν κρατηθεί διαγράφονται μόνα τους επτά ημέρες αφού το έκλεισες, ή τώρα αν το ζητήσεις.", "Nothing new is written. What was kept is deleted by itself seven days after you turned it off, or now if you ask for it."],
+  historyDelete: ["Διάγραψε το ιστορικό", "Delete the history"],
+  historyDeleted: ["Το ιστορικό διαγράφηκε", "The history was deleted"],
+  deleting: ["Διαγράφεται", "Deleting"],
   audit: ["Ημερολόγιο διαχείρισης", "Administration log"],
   auditHint: ["Ποια αλλαγή έγινε και πότε, για επτά ημέρες.", "Which change happened and when, for seven days."],
   password: ["Κωδικός διαχειριστή", "Administrator password"],
@@ -91,6 +95,11 @@ function Stored({ settings }: { settings: Stored }): ReactElement {
     toast(say("saved"));
     await live.refresh("settings", "status");
   };
+  const forget = async (): Promise<void> => {
+    if (!(await run("forget", () => live.client.write("DELETE", "/v1/metrics/history")))) return;
+    toast(say("historyDeleted"));
+    await live.refresh("settings");
+  };
   const problem = (of: string): ReactElement | null => (error?.of === of ? <Problem error={error.why} /> : null);
   return (
     <>
@@ -112,7 +121,15 @@ function Stored({ settings }: { settings: Stored }): ReactElement {
       <Section title={say("records")} about={say("recordsAbout")}>
         {problem("historyEnabled")}
         {problem("auditEnabled")}
-        <Switch label={say("history")} hint={say("historyHint")} checked={settings.historyEnabled} pending={busy === "historyEnabled"} onChange={(on) => void put("historyEnabled", { historyEnabled: on })} />
+        <Switch label={say("history")} hint={say(settings.historyKept && !settings.historyEnabled ? "historyLeft" : "historyHint")} checked={settings.historyEnabled} pending={busy === "historyEnabled"} onChange={(on) => void put("historyEnabled", { historyEnabled: on })} />
+        {settings.historyKept ? (
+          <div>
+            <Button pending={busy === "forget" && say("deleting")} onClick={() => void forget()}>
+              {say("historyDelete")}
+            </Button>
+          </div>
+        ) : null}
+        {problem("forget")}
         <Switch label={say("audit")} hint={say("auditHint")} checked={settings.auditEnabled} pending={busy === "auditEnabled"} onChange={(on) => void put("auditEnabled", { auditEnabled: on })} />
       </Section>
     </>

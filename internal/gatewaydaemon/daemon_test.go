@@ -1275,9 +1275,18 @@ func TestAuditAndHistoryAreTheOwnersChoice(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	s.do("PUT", "/v1/settings", map[string]any{"historyEnabled": false, "auditEnabled": false}).is(200, "")
-	if _, err := os.Stat(filepath.Join(g.dir, "history.db")); err == nil {
-		t.Fatal("history is off and still there")
+	// Off and deleted are two decisions.
+	kept := func(want bool) {
+		t.Helper()
+		var st struct{ HistoryKept bool }
+		s.do("GET", "/v1/settings", nil).is(200, "").into(&st)
+		if _, err := os.Stat(filepath.Join(g.dir, "history.db")); st.HistoryKept != want || (err == nil) != want {
+			t.Fatalf("kept %v, file %v, want %v", st.HistoryKept, err == nil, want)
+		}
 	}
+	kept(true)
+	s.do("DELETE", "/v1/metrics/history", nil).is(200, "")
+	kept(false)
 }
 
 // The remaining routes, so that each one has answered at least once and was

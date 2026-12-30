@@ -595,7 +595,7 @@
       "required": ["window", "resolutionSeconds", "historyEnabled", "sessionStartedAt", "lastSampleAt", "series", "latency", "dns", "events"],
       "properties": {
         "window": {"enum": ["session", "24h", "7d"]},
-        "resolutionSeconds": {"type": "integer", "minimum": 0},
+        "resolutionSeconds": {"type": "integer", "minimum": 0, "description": "The usual distance between two samples."},
         "historyEnabled": {"type": "boolean"},
         "sessionStartedAt": {"type": ["string", "null"], "format": "date-time"},
         "lastSampleAt": {"type": ["string", "null"], "format": "date-time"},
@@ -691,8 +691,8 @@
     "Settings": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["label", "auditEnabled", "historyEnabled"],
-      "properties": {"label": {"type": "string"}, "auditEnabled": {"type": "boolean"}, "historyEnabled": {"type": "boolean"}}
+      "required": ["label", "auditEnabled", "historyEnabled", "historyKept"],
+      "properties": {"label": {"type": "string"}, "auditEnabled": {"type": "boolean"}, "historyEnabled": {"type": "boolean"}, "historyKept": {"type": "boolean", "description": "Whether numbers of the past are on the disk, also when history is off."}}
     },
     "NewSettings": {
       "type": "object",

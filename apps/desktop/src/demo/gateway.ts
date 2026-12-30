@@ -58,7 +58,7 @@ export class DemoGateway {
   private blocked = ["casino.example.com"];
   private resolver = "quad9-secured";
   private verifier = "";
-  private settings: Api.Settings = { label: "Σπίτι", auditEnabled: true, historyEnabled: true };
+  private settings: Api.Settings = { label: "Σπίτι", auditEnabled: true, historyEnabled: true, historyKept: true };
   private revision = 7;
   private made = 0;
   private draft: { change: Api.Change; until: number; apply: () => unknown } | null = null;
@@ -142,7 +142,9 @@ export class DemoGateway {
         this.record("audit.deleted", this.time());
         return done({} satisfies Api.Empty);
       case "DELETE /v1/metrics/history":
+        this.settings = { ...this.settings, historyKept: this.settings.historyEnabled };
         this.record("history.deleted", this.time());
+        this.tell("settings");
         return done({} satisfies Api.Empty);
       case "POST /v1/enrollments":
         return this.invite(body as unknown as Api.NewDevice);
