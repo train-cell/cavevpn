@@ -167,7 +167,9 @@ func TestOlderConnectionThatGoesAroundTheGuard(t *testing.T) {
 				a.connect("p1")
 				began := time.Now()
 				a.within(over+40*time.Second, "EXIT_ACTIVE")
-				if d := time.Since(began); mode == "manual" && over < time.Minute && d > over+12*time.Second {
+				// The looks are at most 12 s apart at first. One can come in the same moment
+				// in which the connection ends, and then the next one sees it.
+				if d := time.Since(began); mode == "manual" && over < time.Minute && d > over+13*time.Second {
 					t.Errorf("over after %v, and said after %v", over, d)
 				}
 				if s := a.states(); slices.ContainsFunc(s, func(s string) bool { return strings.HasSuffix(s, "NO_NETWORK") }) ||
