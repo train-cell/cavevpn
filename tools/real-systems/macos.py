@@ -295,6 +295,16 @@ class Mac:
         """Connections that go to a card without passing PF, because the program has a network stack of its own: program, own port, other side."""
         return own_ways(subprocess.run(["skywalkctl", "flow", "-n"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout)
 
+    def end_ways(self):
+        """Ends the programs that still have such a connection, as a restart of the computer does. macOS starts them again when it needs them."""
+        for sign in ("-TERM", "-KILL"):
+            for name in sorted({w[0] for w in self.ways()}):
+                self.sh("killall", sign, name, ok=False)
+            with contextlib.suppress(Failed):
+                until("the end of the connections from before", lambda: not self.ways(), 20)
+                return
+        raise Failed(f"these still go around PF, and their programs were ended: {self.ways()}")
+
     def names_ways(self):
         return {w[1] for w in self.ways() if w[0] == NAMES}
 
@@ -911,7 +921,7 @@ def import_exit(m):
     return f"{len(m.ask('exits.list')['items'])} exit, and its key is in the store of the service"
 
 
-@phase("A program still has a connection from before the installation. What does the VPN say then, and does that end by itself?", 210, ("import_exit",))
+@phase("A program still has a connection from before the installation. What does the VPN say then, and does that end by itself?", 240, ("import_exit",))
 def left_over(m):
     """Such a connection goes around PF, and only its program can end it. Which programs keep one is chance, so there may be none to see it with."""
     old = m.ways()
@@ -939,7 +949,8 @@ def left_over(m):
     late = [t for now, t in said if now.startswith("EXIT_ACTIVE")]
     if not ended:
         check(not late, f"{who} still has a connection around PF, and the service says {said}")
-        return f"{who} kept theirs for more than {LEFT} s, and all that time it said {said[-1][0]}; the tunnel worked, 0 packets of others beside it"
+        m.end_ways()  # the phases after this one ask for a guard that is confirmed
+        return f"{who} kept theirs for more than {LEFT} s, and all that time it said {said[-1][0]}; the tunnel worked, 0 packets of others beside it. Then their programs were ended, as by a restart"
     check(late, f"the last of them ended after {ended[0]} s, and the service still says {said}")
     check(late[0] > ended[0] - 1.5, f"the last of them ended after {ended[0]} s, and the service said before that all is well: {said}")
     check(late[0] - ended[0] < LOOKS, f"the last of them ended after {ended[0]} s, and the service said so only after {late[0]} s: {said}")

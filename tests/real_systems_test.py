@@ -489,7 +489,8 @@ class Phases(unittest.TestCase):
 
 
 # A program keeps its connection from before for a while, and all that matters is what the service says.
-PATIENT = ("a program takes its time", "it says that all is well", "it never takes that back", "somebody else leaves meanwhile")
+STUBBORN = ("a program never lets go", "it comes back each time")
+PATIENT = ("a program takes its time", "it says that all is well", "it never takes that back", "somebody else leaves meanwhile", *STUBBORN)
 
 
 KEY, SHARED = base64.b64encode(b"\xfb\xff" + bytes(range(30))).decode(), base64.b64encode(bytes(range(40, 72))).decode()
@@ -601,7 +602,7 @@ class PretendedMac(PretendedFilters, macos.Mac):
         """macOS ends those of the others when our anchor appears, and the service those of the name service."""
         names = [["mDNSResponder", 61778, "192.0.2.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
         if self.patient and self.broken in (*PATIENT, "nobody says it", "doctor does not say it"):
-            self.patient -= self.live != 0  # it ends by itself some time after the service is there
+            self.patient -= self.live != 0 and self.broken not in STUBBORN  # it ends by itself some time after the service is there
             names.append(["parsecd", 56032, "192.0.2.163.443"])
         return names + [["apple", p["port"], p["to"]] for p in self.beside if p["own"] and not self.anchor]
 
@@ -821,7 +822,10 @@ class PretendedMac(PretendedFilters, macos.Mac):
         elif tool == "kill":
             assert self.ended(cmd[-1]), cmd
         elif tool == "killall":
-            assert cmd[1:] == ["-HUP", "mDNSResponder"]
+            if cmd[1:] == ["-TERM", "parsecd"] or cmd[1:] == ["-KILL", "parsecd"]:
+                self.patient *= self.broken == "it comes back each time"
+            else:
+                assert cmd[1:] == ["-HUP", "mDNSResponder"], cmd
         elif tool == "pfctl":
             if "-F" in cmd:
                 self.guard, self.repair = False, 3
@@ -947,6 +951,17 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
         self.assertRegex(seen["install"]["text"], r"5 ways around PF from before, 4 ended within 20 s: .*; parsecd kept theirs, and the service and doctor said so; mDNSResponder")
         self.assertRegex(seen["left_over"]["text"], r"^parsecd: it said DEGRADED BLOCK_NOT_CONFIRMED after 0\.\d s, EXIT_ACTIVE after \d\.\d s; the last connection ended after \d\.\d s, which is \d+ s after")
+
+    def test_a_program_never_lets_go(self):
+        """The phases afterwards ask for a guard that is confirmed. Then the test does to that program what a restart does."""
+        soon = lambda what, f, *_: next(filter(None, (f() for _ in range(40))), None) or (_ for _ in ()).throw(common.Failed(what))  # noqa: E731
+        with mock.patch.object(macos, "LEFT", 0.5), mock.patch.object(macos, "until", soon):
+            code, seen = self.play("a program never lets go")
+            self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
+            self.assertRegex(seen["left_over"]["text"], r"^parsecd kept theirs for more than 0\.5 s, and all that time it said DEGRADED BLOCK_NOT_CONFIRMED; .* Then their programs were ended")
+            code, seen = self.play("it comes back each time")
+        self.assertEqual((code, seen["left_over"]["result"]), (1, "FAIL"))
+        self.assertIn("these still go around PF, and their programs were ended: [['parsecd', 56032", seen["left_over"]["text"])
 
     def test_what_is_said_about_a_connection_from_before(self):
         for broken, text in (("it says that all is well", "parsecd has a connection around PF, and the service says EXIT_ACTIVE"),
