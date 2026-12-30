@@ -46,6 +46,18 @@ test.describe("filters", () => {
     expect((await cave.sent()).filter((x) => x.command === "filters.update")).toEqual([]);
   });
 
+  test("names your own rule when that one blocks", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "filters");
+    await cave.page.evaluate(() => window.caveDemo!.agent.call("personalRules.add", { domain: "example.net", includeSubdomains: true }));
+    const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
+    await section.getByLabel("Domain").fill("shop.example.net");
+    await section.getByRole("button", { name: "Check" }).click();
+    const answer = cave.page.getByTestId("why-answer");
+    await expect(answer).toContainText("*.example.net");
+    await expect(answer).not.toContainText("Cave VPN baseline");
+    await expect(answer.getByRole("button", { name: "Temporary exception" })).toHaveCount(0);
+  });
+
   test("an exception that ends leaves the page by itself, and so does the answer it gave", async ({ cave }) => {
     await cave.open({ lang: "en" }, "filters");
     const section = cave.page.getByRole("region", { name: "Why is it blocked?" });
