@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 
 import type { Refusal } from "../api/client";
 import { deviceFile, isKey, keyCode, readInvite, type Invitation } from "../api/invite";
 import type { Device, Enrollment, Group } from "../api/types";
-import { Problem, Shown, useNow, useThing, useTools } from "../shell/context";
+import { Problem, Shown, useNow, useThing, useTools, type OwnKey } from "../shell/context";
 import { CopyText, Pairs, QrCode, Section } from "../shell/parts";
 import { Cancelled } from "../state/change";
 import { useNames } from "../text/names";
@@ -100,9 +100,18 @@ const text = {
   move: ["Μετακίνησε τη συσκευή «{name}»", "Move “{name}”"],
   moveDo: ["Δες τη μετακίνηση", "See the move"],
   newKey: ["Νέο κλειδί", "New key"],
-  newKeyWhy: ["Φτιάξε νέο κλειδί στη συσκευή και φέρε εδώ το δημόσιο μέρος του. Το παλιό σταματά αμέσως και για πάντα, και η συσκευή επιβεβαιώνει ξανά.", "Make a new key on the device and bring its public part here. The old one stops at once and for good, and the device confirms again."],
-  rotate: ["Βάλε το νέο κλειδί", "Use the new key"],
-  rotated: ["Το νέο κλειδί περιμένει την επιβεβαίωση της συσκευής", "The new key waits for the device to confirm"],
+  newKeyFor: ["Νέο κλειδί για «{name}»", "New key for “{name}”"],
+  newKeyWhy: ["Η συσκευή παίρνει νέα πρόσκληση και φτιάχνει άλλο κλειδί. Το παλιό δουλεύει μέχρι να επιβεβαιώσει με το νέο, και τότε σταματά για πάντα. Αν κάτι δεν πάει καλά, δεν χάνεται τίποτα.", "The device gets a new invitation and makes another key. The old one works until the device has confirmed with the new one, and then stops for good. If something goes wrong, nothing is lost."],
+  newKeyStolen: ["Αν το παλιό κλειδί μπορεί να το έχει κάποιος άλλος, ανακάλεσε καλύτερα την πρόσβαση. Αυτό ισχύει αμέσως.", "If somebody else may have the old key, revoke access instead. That works at once."],
+  newKeyDone: ["Η συσκευή «{name}» έχει νέο κλειδί", "“{name}” has a new key"],
+  newKeyDoneWhy: ["Το παλιό δεν γίνεται πια δεκτό. Στην ομάδα και στα δικαιώματά της δεν άλλαξε τίποτα.", "The old one is no longer accepted. Its group and what it may do did not change."],
+  oldTunnel: ["Στην εφαρμογή WireGuard διάγραψε τώρα την παλιά σήραγγα.", "In the WireGuard app you can now delete the old tunnel."],
+  oldKeyStays: ["Το νέο κλειδί δεν χρησιμοποιήθηκε, ισχύει το παλιό", "The new key was not used, the old one is in force"],
+  step1Again: ["Στην εφαρμογή Cave VPN της συσκευής άνοιξε «Συσκευές», πάτησε «Νέο κλειδί» και επικόλλησέ την.", "In the Cave VPN app on the device open “Devices”, press “New key” and paste it."],
+  changeNow: ["Άλλαξε το κλειδί τώρα", "Change the key now"],
+  changing: ["Αλλάζει", "Changing"],
+  changeNowWhy: ["Αυτός είναι ο υπολογιστής που χρησιμοποιείς, οπότε η εφαρμογή τα κάνει όλα μόνη της.", "This is the computer you are using, so the app does all of it by itself."],
+  disconnectFirst: ["Αυτός ο υπολογιστής είναι συνδεδεμένος μέσω της πύλης. Αποσυνδέσου πρώτα, γιατί η σύνδεση στηρίζεται στο παλιό κλειδί.", "This computer is connected through the gateway. Disconnect first, because the connection stands on the old key."],
   revoke: ["Ανακάλεσε την πρόσβαση", "Revoke access"],
   revokeTitle: ["Ανάκληση της συσκευής «{name}»", "Revoke “{name}”"],
   revokeWhat: ["Οι ανοιχτές συνδέσεις της κλείνουν αμέσως και το κλειδί της δεν γίνεται ποτέ ξανά δεκτό. Για να επιστρέψει χρειάζεται νέα πρόσκληση και νέο κλειδί.", "Its open connections end at once and its key is never accepted again. To come back it needs a new invitation and a new key."],
@@ -132,7 +141,7 @@ function describe(d: Device, say: Say, f: ReturnType<typeof useFormat>, now: num
     case "revoked":
       return { tone: "neutral", words: say(d.accessEndsAt && d.endedAt && d.endedAt >= d.accessEndsAt ? "left" : "revoked", { when: d.endedAt ? f.away(d.endedAt, now) : "" }).trim() };
     case "expired":
-      return { tone: "neutral", words: say("expired") };
+      return { tone: "neutral", words: say(d.replaces ? "oldKeyStays" : "expired") };
     default:
       if (d.inForce === false) return { tone: "bad", words: say("notInForce") };
       if (d.connected === null) return { tone: "neutral", words: say("unknown") };
@@ -158,6 +167,7 @@ function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: st
                 <strong>{d.name}</strong>
                 <span>
                   {names.group(d.groupId)}
+                  {d.replaces && d.status !== "active" ? `, ${say("newKey")}` : null}
                   {isSelf(d, self) ? `, ${say("thisOne")}` : null}
                   {d.accessEndsAt && d.endedAt === null ? `, ${say("guestUntil", { when: f.moment(d.accessEndsAt) })}` : null}
                 </span>
@@ -201,7 +211,7 @@ function useCall(): { busy: string; error: Refusal | null; run: (name: string, c
 }
 
 /** Takes a key and shows its code. The answer has to come from a person who looks at both screens. */
-function KeyAndCode({ action, plain, busy, onAccept }: { action?: string; plain?: boolean; busy: boolean; onAccept: (key: string, code: string) => void }): ReactElement {
+function KeyAndCode({ plain, busy, onAccept }: { plain?: boolean; busy: boolean; onAccept: (key: string, code: string) => void }): ReactElement {
   const say = useText(text);
   const [key, setKey] = useState("");
   const [code, setCode] = useState("");
@@ -225,7 +235,7 @@ function KeyAndCode({ action, plain, busy, onAccept }: { action?: string; plain?
         ) : null}
       </div>
       <Button variant="primary" disabled={!code} pending={busy && say("accepting")} onClick={() => onAccept(trimmed, code)}>
-        {action ?? say(plain ? "sameKeyYes" : "same")}
+        {say(plain ? "sameKeyYes" : "same")}
       </Button>
     </div>
   );
@@ -282,7 +292,7 @@ function ForOtherApps({ invite }: { invite: Invitation }): ReactElement {
   );
 }
 
-function Invite({ groups, started, onClose }: { groups: readonly Group[]; started: Enrollment | null; onClose: () => void }): ReactElement {
+function Invite({ groups, started, renew, onClose }: { groups: readonly Group[]; started: Enrollment | null; /** Gets a new key, and is no new device. */ renew?: Device; onClose: () => void }): ReactElement {
   const { live, changes } = useTools();
   const say = useText(text);
   const names = useNames();
@@ -296,6 +306,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   const { busy, error, run } = useCall();
   const invite = useMemo(() => (made ? readInvite(made.invite) : null), [made]);
   const device = made ? (data?.devices.find((d) => d.id === made.device.id) ?? made.device) : null;
+  const again = renew !== undefined || device?.replaces !== undefined;
   const status = device?.status;
   const late = status === "expired";
   const left = countdown(device?.expiresAt ?? null, now);
@@ -303,7 +314,8 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   const make = (event: FormEvent): void => {
     event.preventDefault();
     void run("make", async () => {
-      setMade(await changes.critical(() => live.client.write<Enrollment>("POST", "/v1/enrollments", { name: name.trim(), groupId, ...(stay === "0" ? {} : { stayMinutes: Number(stay) }) })));
+      const wish = renew ? { replaces: renew.id } : { name: name.trim(), groupId, ...(stay === "0" ? {} : { stayMinutes: Number(stay) }) };
+      setMade(await changes.critical(() => live.client.write<Enrollment>("POST", "/v1/enrollments", wish)));
       await live.refresh("devices", "status");
     });
   };
@@ -344,34 +356,45 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   );
 
   return (
-    <Modal open title={device ? device.name : say("invite")} closeLabel={say("close")} onClose={onClose} footer={footer} className="gw-modal--wide">
+    <Modal open title={renew || device?.replaces ? say("newKeyFor", { name: (device ?? renew)!.name }) : device ? device.name : say("invite")} closeLabel={say("close")} onClose={onClose} footer={footer} className="gw-modal--wide">
       <div className="gw-stack">
         <Problem error={error} />
         {!made ? (
           <form id="invite" className="gw-stack" onSubmit={make}>
-            <TextField label={say("name")} hint={say("nameHint")} name="device-name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
-            <SelectField label={say("group")} hint={say("groupHint")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {names.group(g.id)}: {names.profile(g.profileId)}
-                </option>
-              ))}
-            </SelectField>
-            <SelectField label={say("stay")} hint={say("stayHint")} value={stay} onChange={(event) => setStay(event.target.value)}>
-              {STAYS.map(([minutes, key]) => (
-                <option key={minutes} value={minutes}>
-                  {say(key)}
-                </option>
-              ))}
-            </SelectField>
+            {renew ? (
+              <>
+                <p>{say("newKeyWhy")}</p>
+                <p className="cv-muted">{say("newKeyStolen")}</p>
+              </>
+            ) : (
+              <>
+                <TextField label={say("name")} hint={say("nameHint")} name="device-name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
+                <SelectField label={say("group")} hint={say("groupHint")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {names.group(g.id)}: {names.profile(g.profileId)}
+                    </option>
+                  ))}
+                </SelectField>
+                <SelectField label={say("stay")} hint={say("stayHint")} value={stay} onChange={(event) => setStay(event.target.value)}>
+                  {STAYS.map(([minutes, key]) => (
+                    <option key={minutes} value={minutes}>
+                      {say(key)}
+                    </option>
+                  ))}
+                </SelectField>
+              </>
+            )}
           </form>
         ) : status === "active" ? (
-          <Alert tone="ok" live="status" title={say("done", { name: device!.name })}>
-            <p>{say("doneWhy", { group: names.group(device!.groupId) })}</p>
+          <Alert tone="ok" live="status" title={say(again ? "newKeyDone" : "done", { name: device!.name })}>
+            <p>{again ? say("newKeyDoneWhy") : say("doneWhy", { group: names.group(device!.groupId) })}</p>
+            {again && kind === "other" ? <p>{say("oldTunnel")}</p> : null}
           </Alert>
         ) : late ? (
           <Alert tone="wait" live="status" title={say("late")}>
             <p>{say("lateWhy")}</p>
+            {again ? <p>{say("oldKeyStays")}</p> : null}
           </Alert>
         ) : (
           <>
@@ -394,7 +417,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
                   <h3>{say("step1")}</h3>
                   {kind === "cave" || !invite ? (
                     <>
-                      <p>{say("step1Cave")}</p>
+                      <p>{say(again ? "step1Again" : "step1Cave")}</p>
                       <CopyText tall value={made.invite} label={say("invitation")} />
                     </>
                   ) : (
@@ -427,7 +450,78 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
   );
 }
 
-function Details({ device, groups, onClose }: { device: Device; groups: readonly Group[]; onClose: () => void }): ReactElement {
+/** The app changes the key of its own computer in one go. */
+function OwnNewKey({ device, own, onClose }: { device: Device; own: OwnKey; onClose: () => void }): ReactElement {
+  const { live, changes } = useTools();
+  const say = useText(text);
+  const { busy, error, run } = useCall();
+  const [failed, setFailed] = useState<{ title: string; next: string } | null>(null);
+  const [done, setDone] = useState(false);
+  const change = (): void =>
+    void run("change", async () => {
+      setFailed(null);
+      const made = await changes.critical(() => live.client.write<Enrollment>("POST", "/v1/enrollments", { replaces: device.id }));
+      const at = `/v1/enrollments/${made.device.id}`;
+      let why: Awaited<ReturnType<OwnKey["change"]>>;
+      try {
+        why = await own.change(made.invite, async (publicKey, fingerprint) => void (await live.client.write("POST", `${at}/confirm`, { publicKey, fingerprint })));
+      } catch (cause) {
+        await live.client.write("DELETE", at).catch(() => undefined);
+        throw cause;
+      }
+      // The gateway refuses this when it took the key and only its answer was lost.
+      if (why) await live.client.write("DELETE", at).catch(() => undefined);
+      setFailed(why);
+      setDone(why === null);
+      await live.refresh("devices", "status");
+    });
+  return (
+    <Modal
+      open
+      title={say("newKeyFor", { name: device.name })}
+      closeLabel={say("close")}
+      onClose={onClose}
+      footer={
+        done ? (
+          <Button variant="primary" onClick={onClose}>
+            {say("finished")}
+          </Button>
+        ) : (
+          <>
+            <Button onClick={onClose}>{say("cancel")}</Button>
+            <Button variant="primary" disabled={own.inUse} pending={busy !== "" && say("changing")} onClick={change}>
+              {say("changeNow")}
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="gw-stack">
+        <Problem error={error} />
+        {failed ? (
+          <Alert tone="bad" live="alert" title={failed.title}>
+            <p>{failed.next}</p>
+          </Alert>
+        ) : null}
+        {done ? (
+          <Alert tone="ok" live="status" title={say("newKeyDone", { name: device.name })}>
+            <p>{say("newKeyDoneWhy")}</p>
+          </Alert>
+        ) : (
+          <>
+            <p>
+              {say("newKeyWhy")} {say("changeNowWhy")}
+            </p>
+            <p className="cv-muted">{say("newKeyStolen")}</p>
+            {own.inUse ? <Alert tone="wait" title={say("disconnectFirst")} /> : null}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Details({ device, groups, onRenew, onClose }: { device: Device; groups: readonly Group[]; onRenew: () => void; onClose: () => void }): ReactElement {
   const { live, changes, self } = useTools();
   const say = useText(text);
   const names = useNames();
@@ -438,7 +532,6 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
   const [name, setName] = useState(device.name);
   const [groupId, setGroup] = useState(device.groupId);
   const [asking, setAsking] = useState(false);
-  const [rotating, setRotating] = useState(false);
   useEffect(() => setGroup(device.groupId), [device.groupId]);
   const { words, tone } = describe(device, say, f, now);
   const ended = device.status === "revoked" || device.status === "expired";
@@ -517,28 +610,7 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
                 {groupId !== device.groupId ? <Button onClick={() => void changes.propose(say("move", { name: device.name }), { kind: "device.group", deviceId: device.id, groupId })}>{say("moveDo")}</Button> : null}
               </div>
             ) : null}
-            {device.status === "active" ? (
-              rotating ? (
-                <section className="gw-stack gw-stack--tight">
-                  <h3>{say("newKey")}</h3>
-                  <p>{say("newKeyWhy")}</p>
-                  <KeyAndCode
-                    action={say("rotate")}
-                    busy={busy === "rotate"}
-                    onAccept={(publicKey, fingerprint) =>
-                      void run("rotate", async () => {
-                        await changes.critical(() => live.client.write("POST", `/v1/devices/${device.id}/rotate-key`, { publicKey, fingerprint }));
-                        setRotating(false);
-                        toast(say("rotated"));
-                        await after();
-                      })
-                    }
-                  />
-                </section>
-              ) : (
-                <Button onClick={() => setRotating(true)}>{say("newKey")}</Button>
-              )
-            ) : null}
+            {device.status === "active" ? <Button onClick={onRenew}>{say("newKey")}</Button> : null}
             <Button variant="danger" onClick={() => setAsking(true)}>
               {say("revoke")}
             </Button>
@@ -576,10 +648,11 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
 }
 
 export default function Devices(): ReactElement {
-  const { live } = useTools();
+  const { live, self, own } = useTools();
   const say = useText(text);
   const { data: status } = useThing("status");
-  const [inviting, setInviting] = useState<{ started: Enrollment | null } | null>(null);
+  const [inviting, setInviting] = useState<{ started: Enrollment | null; renew?: Device } | null>(null);
+  const [changing, setChanging] = useState<Device | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const { error, run } = useCall();
   /** An invitation can be continued from any window. */
@@ -623,12 +696,23 @@ export default function Devices(): ReactElement {
                   <List devices={over} onOpen={setOpen} />
                 </Section>
               ) : null}
-              {chosen ? <Details key={chosen.id} device={chosen} groups={groups} onClose={() => setOpen(null)} /> : null}
+              {chosen ? <Details
+                  key={chosen.id}
+                  device={chosen}
+                  groups={groups}
+                  onRenew={() => {
+                    setOpen(null);
+                    if (own && isSelf(chosen, self)) setChanging(chosen);
+                    else setInviting({ started: null, renew: chosen });
+                  }}
+                  onClose={() => setOpen(null)}
+                /> : null}
             </>
           );
         }}
       </Shown>
-      {inviting ? <Invite groups={groups} started={inviting.started} onClose={() => setInviting(null)} /> : null}
+      {inviting ? <Invite groups={groups} started={inviting.started} {...(inviting.renew ? { renew: inviting.renew } : {})} onClose={() => setInviting(null)} /> : null}
+      {changing && own ? <OwnNewKey device={changing} own={own} onClose={() => setChanging(null)} /> : null}
     </div>
   );
 }

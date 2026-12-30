@@ -110,10 +110,16 @@ type Wish struct {
 	// StayMinutes makes the device a guest. Its access ends by itself so long
 	// after the invitation.
 	StayMinutes int `json:"stayMinutes"`
+	// Replaces is a device that gets another key. It keeps its name, its group
+	// and its end, so nothing else may be given.
+	Replaces string `json:"replaces"`
 }
 
 // Invite reserves an address and returns the public package for the device.
 func (s *Service) Invite(ctx context.Context, w Wish) (d gatewaystore.Device, text string, err error) {
+	if w.Replaces != "" {
+		return s.renew(ctx, w)
+	}
 	if !invite.ValidName(w.Name) {
 		return d, "", refuse("INVALID_REQUEST", "name")
 	}
@@ -145,6 +151,31 @@ func (s *Service) Invite(ctx context.Context, w Wish) (d gatewaystore.Device, te
 	}
 	s.changed()
 	text, err = s.text(d, groupName)
+	return d, text, err
+}
+
+// renew invites a device to come back with another key. The old key works until
+// the new one has proved itself, so nobody is locked out by a mistake.
+func (s *Service) renew(ctx context.Context, w Wish) (d gatewaystore.Device, text string, err error) {
+	if w != (Wish{Replaces: w.Replaces}) {
+		return d, "", refuse("INVALID_REQUEST", "body")
+	}
+	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) (err error) {
+		if _, err := t.Successor(w.Replaces); err == nil {
+			return refuse("CONFLICT", "key-change-open")
+		} else if !errors.Is(err, gatewaystore.ErrNotFound) {
+			return err
+		}
+		d, err = t.InviteAgain(w.Replaces, s.Host.DeviceSlots(), Life)
+		return err
+	}); err != nil {
+		if errors.Is(err, gatewaystore.ErrFull) {
+			return d, "", refuse("CONFLICT", "no-free-address")
+		}
+		return d, "", translate(err, "device-not-active")
+	}
+	s.changed()
+	text, err = s.Text(ctx, d.ID)
 	return d, text, err
 }
 
@@ -295,7 +326,11 @@ func (s *Service) Arrived(ctx context.Context, from netip.Addr, code string) (ga
 			if err := t.Activate(d.ID); err != nil {
 				return err
 			}
-			if err := t.Audit(gatewaystore.Event{Type: "device.joined", Role: "device", Result: "ok"}); err != nil {
+			kind := "device.joined"
+			if d.Replaces != "" {
+				kind = "device.key"
+			}
+			if err := t.Audit(gatewaystore.Event{Type: kind, Role: "device", Result: "ok"}); err != nil {
 				return err
 			}
 			d, err = t.Device(d.ID)
@@ -310,12 +345,18 @@ func (s *Service) Arrived(ctx context.Context, from netip.Addr, code string) (ga
 	if err := s.Helper.PutPeer(ctx, nethelper.PeerArgs{Peer: p}); err != nil {
 		return d, err
 	}
+	if d.Replaces != "" {
+		if err := s.Helper.RevokePeer(ctx, d.Replaces); err != nil {
+			return d, err
+		}
+	}
 	s.changed()
 	return d, nil
 }
 
 // Rotate gives a device a new key. The old one stops at once and for good, and
-// the device has to answer with the new one like at the beginning.
+// the device has to answer with the new one like at the beginning. A device
+// that nobody waits for is better served by Wish.Replaces.
 func (s *Service) Rotate(ctx context.Context, id, key, code string) (gatewaystore.Device, error) {
 	var d gatewaystore.Device
 	if err := s.checkKey(key, code); err != nil {
@@ -350,11 +391,22 @@ func (s *Service) Rotate(ctx context.Context, id, key, code string) (gatewaystor
 // be reached the caller learns that it is not in force yet, and it is carried
 // out as soon as the helper is back.
 func (s *Service) Revoke(ctx context.Context, id string) error {
-	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) error { return t.Revoke(id) }); err != nil {
+	var next gatewaystore.Device // the same device, on the way to another key
+	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) (err error) {
+		if next, err = t.Successor(id); err != nil && !errors.Is(err, gatewaystore.ErrNotFound) {
+			return err
+		}
+		return t.Revoke(id)
+	}); err != nil {
 		return translate(err, "device")
 	}
 	s.changed()
-	return s.Helper.RevokePeer(context.WithoutCancel(ctx), id)
+	ctx = context.WithoutCancel(ctx)
+	err := s.Helper.RevokePeer(ctx, id)
+	if next.ID != "" {
+		err = errors.Join(err, s.Helper.RemovePeer(ctx, next.ID))
+	}
+	return err
 }
 
 // Expire ends invitations and guests whose time is over.
@@ -408,8 +460,12 @@ func (s *Service) Reconcile(ctx context.Context, retiredThere []string) error {
 				if err := t.Revoke(d.ID); err != nil {
 					return err
 				}
-				continue
 			}
+		}
+		if list, err = t.Devices(); err != nil { // one that ends may take an invitation with it
+			return err
+		}
+		for _, d := range list {
 			if p, ok := PeerOf(s.Host, d); ok {
 				want = append(want, p)
 			}

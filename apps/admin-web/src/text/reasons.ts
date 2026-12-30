@@ -22,6 +22,7 @@ export const DETAILS: Record<string, Entry> = {
   "key-revoked": [["Αυτό το κλειδί έχει ανακληθεί και δεν επιστρέφει.", "This key was revoked and cannot come back."], ["Φτιάξε νέο κλειδί στη συσκευή.", "Make a new key on the device."]],
   "key-used": [["Αυτό το κλειδί ανήκει ήδη σε άλλη συσκευή.", "This key already belongs to another device."], ["Κάθε συσκευή χρειάζεται δικό της.", "Every device needs its own."]],
   "device-not-active": [["Η συσκευή δεν είναι ενεργή.", "The device is not active."], null],
+  "key-change-open": [["Η συσκευή έχει ήδη μια πρόσκληση για νέο κλειδί.", "The device already has an invitation for a new key."], ["Άνοιξέ την από τη λίστα ή ακύρωσέ την.", "Open it from the list, or cancel it."]],
   "no-free-address": [["Δεν υπάρχουν άλλες ελεύθερες διευθύνσεις.", "There are no free addresses left."], ["Αφαίρεσε συσκευές που δεν χρησιμοποιείς.", "Remove devices you do not use."]],
   name: [["Το όνομα δεν γίνεται δεκτό.", "This name is not accepted."], ["Έως 64 χαρακτήρες, χωρίς κενά στην αρχή ή στο τέλος.", "Up to 64 characters, without spaces at the start or the end."]],
   reason: [["Γράψε μια σύντομη αιτιολογία.", "Give a short reason."], null],

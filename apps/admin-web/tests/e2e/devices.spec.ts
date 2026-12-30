@@ -122,3 +122,30 @@ test("a guest is told apart from the others, with the time when its access ends"
   await expect(owner.getByRole("dialog", { name: "Anna" })).toContainText(/Access ends\s*\d+ \w+/);
   await noBarriers(owner);
 });
+
+test("a device changes its key, and the old one works until the new one has answered", async ({ owner, gateway }) => {
+  await join(owner, gateway, "Laptop");
+  const lines = owner.getByRole("button", { name: /Laptop/ });
+  await lines.click();
+  await owner.getByRole("button", { name: "New key" }).click();
+  const dialog = owner.getByRole("dialog", { name: "New key for “Laptop”" });
+  await expect(dialog).toContainText("If somebody else may have the old key, revoke access instead.");
+  await noBarriers(owner);
+  await dialog.getByRole("button", { name: "Create the invitation" }).click();
+  await expect(dialog).toContainText("press “New key” and paste it");
+  const invite = (await dialog.getByRole("group", { name: "Invitation" }).textContent())!;
+  const { key } = await gateway.ask({ do: "key", id: "another" });
+  await dialog.getByLabel("The device's public key").fill(key!);
+  await dialog.getByRole("button", { name: "It matches, accept the device" }).click();
+  await expect(dialog.getByRole("heading", { name: "3. Confirm on the device" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  // Both are there: the one that works, and the one that waits.
+  await expect(lines).toHaveCount(2);
+  await expect(owner.getByRole("region", { name: "Active" })).toContainText("Laptop");
+  await expect(owner.getByRole("region", { name: "Waiting for confirmation" })).toContainText("Home, New key");
+  await gateway.ask({ do: "join", invite });
+  await expect(lines).toHaveCount(1);
+  await expect(owner.getByRole("region", { name: "Active" })).toContainText("Laptop");
+  await expect(owner.getByRole("region", { name: "Ended" })).toHaveCount(0);
+  await noBarriers(owner);
+});

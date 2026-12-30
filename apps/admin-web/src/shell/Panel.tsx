@@ -9,7 +9,7 @@ import { useStore, type Store } from "../state/store";
 import { explain } from "../text/reasons";
 import { LangContext, useLang, useText, type Pair } from "../text/text";
 import { ChangeBand, ChangeDialogs } from "./ChangeFlow";
-import { Problem, ToolsContext, useThing, useTools } from "./context";
+import { Problem, ToolsContext, useThing, useTools, type OwnKey } from "./context";
 import { Gate } from "./Gate";
 
 interface View {
@@ -115,7 +115,7 @@ function LookButtons({ look }: { look: Store<Look> }): ReactElement {
 
 function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }): ReactElement {
   const say = useText(text);
-  const { live, changes, self } = useTools();
+  const { live, changes, self, own: ownKey } = useTools();
   const [view, go] = useView(own);
   const { data: status } = useThing("status");
   const main = useRef<HTMLElement>(null);
@@ -140,7 +140,7 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
   }, [view]);
 
   return (
-    <ToolsContext value={useMemo(() => ({ live, changes, go, self }), [live, changes, go, self])}>
+    <ToolsContext value={useMemo(() => ({ live, changes, go, self, own: ownKey }), [live, changes, go, self, ownKey])}>
       <a className="gw-skip" href="#gw-main" onClick={(event) => (event.preventDefault(), main.current?.focus())}>
         {say("skip")}
       </a>
@@ -264,15 +264,18 @@ export interface AdminPanelProps {
   now?: () => number;
   /** The code of this computer, when it is a device of this gateway itself. */
   self?: string;
+  /** How the app gives this computer a new key. */
+  own?: OwnKey;
   /** The session is over. The app asks for the password itself, so the panel shows no page for it. */
   onEnd?: (how: "ended" | "left") => void;
 }
 
-export function AdminPanel({ transport, look, lang, now, self, onEnd }: AdminPanelProps): ReactElement {
+export function AdminPanel({ transport, look, lang, now, self, own, onEnd }: AdminPanelProps): ReactElement {
   const [tools] = useState(() => {
     const live = new Live(transport, now);
-    return { live, changes: new Changes(live), go: () => undefined, self };
+    return { live, changes: new Changes(live), go: () => undefined };
   });
+  const context = useMemo(() => ({ ...tools, self, own }), [tools, self, own]);
   const state = useStore(tools.live.store, (s) => s);
   const chosen = useSyncExternalStore(look?.subscribe ?? nothing, () => look?.get().lang ?? lang ?? "el");
   useEffect(() => {
@@ -286,7 +289,7 @@ export function AdminPanel({ transport, look, lang, now, self, onEnd }: AdminPan
   }, [gone, how, onEnd]);
   return (
     <LangContext value={chosen}>
-      <ToolsContext value={tools}>
+      <ToolsContext value={context}>
         <ToastProvider>
           <div className="gw-panel">{state.phase === "signed-in" ? <Inside look={look} own={Boolean(look)} /> : gone ? null : <Outside look={look} state={state} />}</div>
         </ToastProvider>

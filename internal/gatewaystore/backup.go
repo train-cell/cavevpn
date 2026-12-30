@@ -249,7 +249,7 @@ func (t *Tx) Import(b Backup, sameGateway bool, admit []string) (expired int, er
 			status, key, ended = Expired, nil, t.now.UnixMilli()
 			expired++
 		}
-		if _, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+		if _, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)",
 			d.ID, d.Name, d.GroupID, status, key, d.AddressIndex, d.CreatedAt.UnixMilli(), d.CreatedAt.UnixMilli(), ended, access); err != nil {
 			return 0, err
 		}

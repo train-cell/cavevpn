@@ -5,3 +5,4 @@
 export { AdminPanel, type AdminPanelProps } from "./shell/Panel";
 export { appTransport, type AppRequest } from "./api/app";
 export type { Transport } from "./api/client";
+export type { OwnKey } from "./shell/context";

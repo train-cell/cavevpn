@@ -28,17 +28,18 @@ type Device struct {
 	ActiveAt     *time.Time
 	EndedAt      *time.Time
 	AccessEndsAt *time.Time // of a guest, set with the invitation
+	Replaces     string     // the device that this one is, with its old key
 }
 
-const deviceColumns = "id, name, group_id, status, public_key, address_index, created_at, expires_at, active_at, ended_at, access_ends_at"
+const deviceColumns = "id, name, group_id, status, public_key, address_index, created_at, expires_at, active_at, ended_at, access_ends_at, replaces"
 
 func scanDevice(scan func(...any) error) (Device, error) {
 	var d Device
-	var key sql.NullString
+	var key, replaces sql.NullString
 	var created int64
 	var expires, active, ended, access sql.NullInt64
-	err := scan(&d.ID, &d.Name, &d.GroupID, &d.Status, &key, &d.AddressIndex, &created, &expires, &active, &ended, &access)
-	d.PublicKey, d.CreatedAt = key.String, fromMilli(created)
+	err := scan(&d.ID, &d.Name, &d.GroupID, &d.Status, &key, &d.AddressIndex, &created, &expires, &active, &ended, &access, &replaces)
+	d.PublicKey, d.CreatedAt, d.Replaces = key.String, fromMilli(created), replaces.String
 	d.ExpiresAt, d.ActiveAt, d.EndedAt, d.AccessEndsAt = pointer(expires), pointer(active), pointer(ended), pointer(access)
 	return d, err
 }
@@ -96,9 +97,36 @@ func (t *Tx) Invite(name, group string, slots int, life, stay time.Duration) (De
 		at := t.now.Add(stay)
 		d.AccessEndsAt, access = &at, at.UnixMilli()
 	}
-	_, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?)",
+	_, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, NULL)",
 		d.ID, d.Name, d.GroupID, d.Status, d.AddressIndex, d.CreatedAt.UnixMilli(), end.UnixMilli(), access)
 	return d, err
+}
+
+// InviteAgain invites a device that is active to come back with another key. It
+// stays as it is until then, so an attempt that fails costs nothing.
+func (t *Tx) InviteAgain(id string, slots int, life time.Duration) (Device, error) {
+	old, err := t.Device(id)
+	if err != nil {
+		return old, err
+	}
+	if old.Status != Active {
+		return old, ErrConflict
+	}
+	d, err := t.Invite(old.Name, old.GroupID, slots, life, 0)
+	if err != nil {
+		return d, err
+	}
+	if _, err := t.exec("UPDATE device_bindings SET replaces = ?1, access_ends_at = (SELECT access_ends_at FROM device_bindings WHERE id = ?1) WHERE id = ?2", id, d.ID); err != nil {
+		return d, err
+	}
+	return t.Device(d.ID)
+}
+
+// Successor is the open invitation that would replace a device.
+func (t *Tx) Successor(id string) (Device, error) {
+	return scanDevice(func(into ...any) error {
+		return t.one("SELECT "+deviceColumns+" FROM device_bindings WHERE replaces = ? AND status IN ('invited', 'pending')", []any{id}, into...)
+	})
 }
 
 // KeyUsed reports whether a key belongs to a device or was retired.
@@ -145,8 +173,30 @@ func (t *Tx) BindKey(id, key string) error {
 	return t.step("UPDATE device_bindings SET public_key = ?, status = 'pending' WHERE id = ? AND status = 'invited' AND expires_at > ?", key, id, t.now.UnixMilli())
 }
 
-// Activate ends the waiting of a device that answered from inside.
+// Activate ends the waiting of a device that answered from inside. When it
+// replaces another one it becomes what that one is now, and the old key ends.
 func (t *Tx) Activate(id string) error {
+	d, err := t.Device(id)
+	if err != nil {
+		return err
+	}
+	if d.Replaces != "" {
+		old, err := t.Device(d.Replaces)
+		if err != nil || old.Status != Active {
+			return errors.Join(err, ErrConflict)
+		}
+		if err := t.step("UPDATE device_bindings SET (name, group_id, access_ends_at) = (SELECT name, group_id, access_ends_at FROM device_bindings WHERE id = ?) WHERE id = ?", old.ID, id); err != nil {
+			return err
+		}
+		if err := t.activate(id); err != nil {
+			return err
+		}
+		return errors.Join(t.Revoke(old.ID), t.Forget(old.ID))
+	}
+	return t.activate(id)
+}
+
+func (t *Tx) activate(id string) error {
 	return t.step("UPDATE device_bindings SET status = 'active', active_at = coalesce(active_at, ?1), expires_at = NULL WHERE id = ?2 AND status = 'pending' AND expires_at > ?1 AND coalesce(access_ends_at > ?1, true)", t.now.UnixMilli(), id)
 }
 
@@ -166,7 +216,8 @@ func (t *Tx) ReplaceKey(id, key string, life time.Duration) error {
 	return t.step("UPDATE device_bindings SET public_key = ?, status = 'pending', expires_at = ? WHERE id = ? AND status = 'active'", key, t.now.Add(life).UnixMilli(), id)
 }
 
-// Revoke ends a device for good.
+// Revoke ends a device for good, and with it the invitation to come back with
+// another key.
 func (t *Tx) Revoke(id string) error {
 	d, err := t.Device(id)
 	if err != nil {
@@ -174,6 +225,14 @@ func (t *Tx) Revoke(id string) error {
 	}
 	if d.Status == Revoked {
 		return nil
+	}
+	if next, err := t.Successor(id); err == nil {
+		err = t.end(next)
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
 	}
 	if err := t.RetireKey(d.PublicKey); err != nil {
 		return err
@@ -191,7 +250,7 @@ func (t *Tx) Forget(id string) error {
 // one of a guest may not.
 func (t *Tx) Expire() ([]Device, error) {
 	var list []Device
-	if err := t.many("SELECT "+deviceColumns+" FROM device_bindings WHERE status IN ('invited', 'pending') AND expires_at <= ?1 OR status IN ('invited', 'pending', 'active') AND access_ends_at <= ?1", []any{t.now.UnixMilli()}, func(scan func(...any) error) error {
+	if err := t.many("SELECT "+deviceColumns+" FROM device_bindings WHERE status IN ('invited', 'pending') AND expires_at <= ?1 OR status IN ('invited', 'pending', 'active') AND access_ends_at <= ?1 ORDER BY status = 'active'", []any{t.now.UnixMilli()}, func(scan func(...any) error) error {
 		d, err := scanDevice(scan)
 		list = append(list, d)
 		return err

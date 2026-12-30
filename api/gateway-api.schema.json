@@ -186,6 +186,7 @@
         "createdAt": {"type": "string", "format": "date-time"},
         "expiresAt": {"type": ["string", "null"], "format": "date-time"},
         "endedAt": {"type": ["string", "null"], "format": "date-time"},
+        "replaces": {"description": "The device that this invitation gives a new key.", "type": "string"},
         "accessEndsAt": {"description": "When the access of a guest ends by itself. Null for everybody else.", "type": ["string", "null"], "format": "date-time"},
         "connected": {"type": ["boolean", "null"]},
         "lastHandshake": {"type": ["string", "null"], "format": "date-time"},
@@ -331,11 +332,13 @@
     "NewDevice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "groupId"],
+      "description": "Either a name and a group for a new device, or the device that gets a new key.",
+      "required": [],
       "properties": {
         "name": {"type": "string"},
         "groupId": {"type": "string"},
-        "stayMinutes": {"description": "Makes the device a guest, whose access ends by itself after so many minutes.", "type": "integer", "minimum": 1, "maximum": 43200}
+        "stayMinutes": {"description": "Makes the device a guest, whose access ends by itself after so many minutes.", "type": "integer", "minimum": 1, "maximum": 43200},
+        "replaces": {"description": "The identifier of an active device. Its old key works until it has answered with the new one, and then ends for good.", "type": "string"}
       }
     },
     "Enrollment": {

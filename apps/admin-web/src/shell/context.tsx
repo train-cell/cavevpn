@@ -13,6 +13,19 @@ export interface Tools {
   go: (view: string) => void;
   /** The code of this computer, when it is a device of this gateway itself. */
   self?: string;
+  own?: OwnKey;
+}
+
+/** The app can change the key of its own computer without anybody carrying a text from one screen to the other. */
+export interface OwnKey {
+  /** The computer is connected through this gateway now, on the key that would end. */
+  inUse: boolean;
+  /**
+   * Makes a key for the invitation, has it approved and takes it into use. The
+   * answer says why it did not work, in words for the person. The old key then
+   * goes on working.
+   */
+  change: (invite: string, approve: (publicKey: string, fingerprint: string) => Promise<void>) => Promise<{ title: string; next: string } | null>;
 }
 export const ToolsContext = createContext<Tools | null>(null);
 export const useTools = (): Tools => useContext(ToolsContext)!;
