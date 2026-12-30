@@ -1836,6 +1836,9 @@
           },
           "fileName": {
             "type": "string"
+          },
+          "replaceExitId": {
+            "type": "string"
           }
         },
         "additionalProperties": false

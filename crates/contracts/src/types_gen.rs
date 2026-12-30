@@ -365,6 +365,40 @@ pub struct ExitDraft {
     pub duplicate_of_exit_id: Option<String>,
     #[serde(rename = "expectedExitIpDeclared")]
     pub expected_exit_ip_declared: bool,
+    #[serde(rename = "changes", default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<ExitDraftChangesItem>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExitDraftChangesItem {
+    #[serde(rename = "field")]
+    pub field: ExitDraftChangesItemField,
+    #[serde(rename = "same")]
+    pub same: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExitDraftChangesItemField {
+    #[serde(rename = "server")]
+    Server,
+    #[serde(rename = "serverKey")]
+    ServerKey,
+    #[serde(rename = "ownKey")]
+    OwnKey,
+    #[serde(rename = "presharedKey")]
+    PresharedKey,
+    #[serde(rename = "addresses")]
+    Addresses,
+    #[serde(rename = "dns")]
+    Dns,
+    #[serde(rename = "networks")]
+    Networks,
+    #[serde(rename = "mtu")]
+    Mtu,
+    #[serde(rename = "keepalive")]
+    Keepalive,
+    #[serde(rename = "expectedIp")]
+    ExpectedIp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -342,6 +342,12 @@ type ExitDraft struct {
 	Problems               []ExitDraftProblemsItem `json:"problems"`
 	DuplicateOfExitID      *string                 `json:"duplicateOfExitId"`
 	ExpectedExitIPDeclared bool                    `json:"expectedExitIpDeclared"`
+	Changes                []ExitDraftChangesItem  `json:"changes,omitempty"`
+}
+
+type ExitDraftChangesItem struct {
+	Field string `json:"field"`
+	Same  bool   `json:"same"`
 }
 
 type ExitDraftProblemsItem struct {
@@ -385,9 +391,10 @@ type ExitsDeviceKeyResponse struct {
 }
 
 type ExitsInspectRequest struct {
-	Format   string  `json:"format"`
-	Content  string  `json:"content"`
-	FileName *string `json:"fileName,omitempty"`
+	Format        string  `json:"format"`
+	Content       string  `json:"content"`
+	FileName      *string `json:"fileName,omitempty"`
+	ReplaceExitID *string `json:"replaceExitId,omitempty"`
 }
 
 type ExitsListRequest struct {

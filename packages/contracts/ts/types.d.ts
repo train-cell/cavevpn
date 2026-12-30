@@ -113,6 +113,10 @@ export interface ExitDraft {
   }>;
   duplicateOfExitId: string | null;
   expectedExitIpDeclared: boolean;
+  changes?: Array<{
+    field: "server" | "serverKey" | "ownKey" | "presharedKey" | "addresses" | "dns" | "networks" | "mtu" | "keepalive" | "expectedIp";
+    same: boolean;
+  }>;
 }
 
 export interface ExitFile {
@@ -760,6 +764,7 @@ export interface CommandMap {
       format: "wireguard" | "cavevpn-exit" | "gateway-invite";
       content: string;
       fileName?: string;
+      replaceExitId?: string;
     };
     response: ExitDraft;
   };

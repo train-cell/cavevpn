@@ -104,6 +104,37 @@
     },
     "expectedExitIpDeclared": {
       "type": "boolean"
+    },
+    "changes": {
+      "description": "Only for a file that may replace an exit: what is the same there and what is not. Never a value, because the app must not see keys and addresses.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "same"
+        ],
+        "properties": {
+          "field": {
+            "enum": [
+              "server",
+              "serverKey",
+              "ownKey",
+              "presharedKey",
+              "addresses",
+              "dns",
+              "networks",
+              "mtu",
+              "keepalive",
+              "expectedIp"
+            ]
+          },
+          "same": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false

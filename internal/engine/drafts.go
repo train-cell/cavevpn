@@ -3,8 +3,11 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"errors"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -212,6 +215,10 @@ func (e *Engine) exitsInspect(c *call) (*change, *agentapi.Error) {
 	}
 	content := []byte(req.Content)
 	defer clear(content)
+	old, aerr := e.ownExit(c, val(req.ReplaceExitID))
+	if req.ReplaceExitID != nil && aerr != nil {
+		return nil, aerr
+	}
 	cand := exits.Inspect(req.Format, content, val(req.FileName), e.now(), func(pub wgconf.Key) (wgconf.Key, bool) {
 		return e.deviceKey(c.ctx, c.who.UID, pub)
 	})
@@ -229,10 +236,39 @@ func (e *Engine) exitsInspect(c *call) (*change, *agentapi.Error) {
 		e.mu.Unlock()
 	}
 	out := cand.Draft(handle, e.now().Add(draftTime), twin)
+	if old != nil && cand.Usable() && cand.Format != exits.GatewayInvite {
+		// Without the old one there is no comparison, and the app says so.
+		if s, f := e.spec(c.ctx, old.SecretRef); f == nil {
+			out.Changes = compare(s, cand.Spec)
+		}
+	}
 	if cand.Usable() {
 		e.drafts.add(handle, &draft{Candidate: cand, uid: c.who.UID, until: until}, e.mono())
 	}
 	return &change{result: out}, nil
+}
+
+// compare says field by field whether two versions of an exit are the same. It
+// never says what is in them.
+func compare(old, n exits.Spec) []contracts.ExitDraftChangesItem {
+	key := func(a, b *wgconf.Key) bool {
+		return a == b || a != nil && b != nil && subtle.ConstantTimeCompare(a[:], b[:]) == 1
+	}
+	networks := func(a, b []netip.Prefix) bool {
+		return slices.Equal(slices.SortedFunc(slices.Values(a), netip.Prefix.Compare), slices.SortedFunc(slices.Values(b), netip.Prefix.Compare))
+	}
+	return []contracts.ExitDraftChangesItem{
+		{Field: "server", Same: strings.EqualFold(old.Endpoint, n.Endpoint)},
+		{Field: "serverKey", Same: old.PublicKey == n.PublicKey},
+		{Field: "ownKey", Same: key(&old.PrivateKey, &n.PrivateKey)},
+		{Field: "presharedKey", Same: key(old.PresharedKey, n.PresharedKey)},
+		{Field: "addresses", Same: networks(old.Addresses, n.Addresses)},
+		{Field: "dns", Same: slices.Equal(old.DNS, n.DNS)},
+		{Field: "networks", Same: networks(old.AllowedIPs, n.AllowedIPs)},
+		{Field: "mtu", Same: old.MTU == n.MTU},
+		{Field: "keepalive", Same: old.Keepalive == n.Keepalive},
+		{Field: "expectedIp", Same: old.ExpectedV4 == n.ExpectedV4 && old.ExpectedV6 == n.ExpectedV6},
+	}
 }
 
 // A key this computer made for a server that does not know it yet. It is a
