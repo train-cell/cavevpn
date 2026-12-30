@@ -142,6 +142,9 @@ jobs:
           sudo modprobe -a wireguard nf_tables nft_ct nft_fib_inet sch_netem br_netfilter
           # As above: the frames of the lab must not pass Docker's own firewall.
           sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0
+          # Docker may turn this on during the run, and the lab compares the machine
+          # before and after.
+          sudo sysctl -w net.ipv6.conf.all.forwarding=1
           python3 deploy/build_deb.py --version 0.0.9 --arch amd64 --out "$RUNNER_TEMP/old"
           python3 deploy/build_deb.py --version 0.1.0 --arch amd64 --out "$RUNNER_TEMP/new"
       - name: Set up, use, break and remove
