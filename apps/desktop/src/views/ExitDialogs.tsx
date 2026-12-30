@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
-import { FileUp } from "lucide-react";
+import { Copy, FileUp } from "lucide-react";
 import type { ApiError, Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
-import { Alert, Button, ChoiceCards, Fingerprint, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
+import { Alert, Button, ChoiceCards, Fingerprint, IconButton, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { EXIT_SERVER } from "../lib/commands";
@@ -12,7 +12,7 @@ import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
-import { CommandLine, FailureOf } from "./parts";
+import { FailureOf } from "./parts";
 
 const T = texts({
   add: ["Προσθήκη εξόδου", "Add exit"],
@@ -52,6 +52,9 @@ const T = texts({
   print: ["Αποτύπωμα κλειδιού", "Key fingerprint"],
   fileTitle: ["Φέρε εδώ το αρχείο που έφτιαξε ο server", "Bring the file that the server made"],
   fileText: ["Η εντολή γράφει το cavevpn-exit.json στον φάκελο όπου την έτρεξες. Αντέγραψέ το σε αυτόν τον υπολογιστή και άνοιξέ το με την «Επιλογή αρχείου». Περιέχει μόνο δημόσια στοιχεία.", "The command writes cavevpn-exit.json in the folder where you ran it. Copy it to this computer and open it with “Choose file”. It holds public details only."],
+  copy: ["Αντιγραφή εντολής", "Copy command"],
+  copied: ["Η εντολή αντιγράφηκε.", "The command was copied."],
+  notCopied: ["Η αντιγραφή δεν έγινε. Επίλεξε το κείμενο και αντέγραψέ το.", "Nothing was copied. Select the text and copy it."],
   choose: ["Επιλογή αρχείου", "Choose file"],
   reading: ["Έλεγχος αρχείου…", "Checking the file…"],
   preparing: ["Δημιουργία κλειδιού", "Making a key"],
@@ -313,6 +316,23 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
   );
 }
 
+/** How the copy went is told beside the command. A toast would be behind the dialog, where nobody sees or hears it. */
+function Command({ text }: { text: string }): ReactElement {
+  const t = useText(T);
+  const [end, setEnd] = useState<"copied" | "notCopied" | null>(null);
+  return (
+    <div>
+      <div className="command">
+        <code>{text}</code>
+        <IconButton label={t("copy")} icon={<Copy size={18} aria-hidden="true" />} onClick={() => void navigator.clipboard.writeText(text).then(() => setEnd("copied"), () => setEnd("notCopied"))} />
+      </div>
+      <p role="status" className="cv-field__hint">
+        {end ? t(end) : null}
+      </p>
+    </div>
+  );
+}
+
 /** The key is made on this computer, and only its public half is shown. */
 function ServerSteps(): ReactElement {
   const app = useApp();
@@ -339,13 +359,13 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("installTitle")}</h3>
             <p className="cv-muted">{t("installText")}</p>
-            <CommandLine text={EXIT_SERVER.install} />
+            <Command text={EXIT_SERVER.install} />
           </li>
         ) : null}
         <li>
           <h3>{t("keyTitle")}</h3>
           <p className="cv-muted">{t("keyText")}</p>
-          <CommandLine text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
+          <Command text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
           <p className="cv-muted">{t("compare")}</p>
           <Fingerprint value={key.fingerprint} label={t("print")} />
         </li>
@@ -353,7 +373,7 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("confirmTitle")}</h3>
             <p className="cv-muted">{t("confirmText")}</p>
-            <CommandLine text={EXIT_SERVER.confirm} />
+            <Command text={EXIT_SERVER.confirm} />
           </li>
         ) : null}
         <li>
