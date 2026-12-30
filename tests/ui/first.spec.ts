@@ -8,7 +8,7 @@ async function toLastStep(cave: Cave, way: "filters" | "wireguard" | "own"): Pro
   await cave.page.locator(`input[value="${way}"]`).check({ force: true });
   await button(cave, "Continue").click();
   await expect(cave.page.getByText("Step 3 of 4")).toBeVisible();
-  await expect(cave.page.locator("main")).toContainText("Which permission you will be asked for");
+  await expect(cave.page.locator("main")).toContainText("What will change on this computer");
   await button(cave, "Continue").click();
 }
 async function addFile(cave: Cave): Promise<void> {
@@ -123,13 +123,29 @@ test.describe("the first run", () => {
     await expect.poll(async () => JSON.stringify((await cave.sent()).filter((s) => s.command === "profiles.save"))).toContain("Τοπικά φίλτρα");
   });
 
+  for (const [lang, next, text, never] of [
+    ["en", "Continue", "so the operating system will not ask you again", /will ask for permission|If you refuse/],
+    ["el", "Συνέχεια", "οπότε το λειτουργικό δεν θα σε ρωτήσει ξανά", /θα ζητήσει άδεια|Αν αρνηθείς/],
+  ] as const) {
+    test(`the guide announces no question of the system, because none comes (${lang})`, async ({ cave }) => {
+      await cave.open({ lang, fresh: true });
+      for (let step = 1; step < 3; step++) await button(cave, next).click();
+      await expect(cave.page.locator("main")).toContainText(text);
+      await expect(cave.page.locator("main")).not.toContainText(never);
+    });
+  }
+
   test("a refused permission in the last step is explained, and the app stays usable", async ({ cave }) => {
     await cave.open({ lang: "en", fresh: true, fail: "connection.connect:PERMISSION_DENIED" });
     await toLastStep(cave, "filters");
     await chooseProvider(cave);
     await button(cave, "Turn filters on").click();
     await expect.poll(() => cave.commands()).toContain("connection.connect");
-    await expect(cave.page.locator("main").getByRole("alert")).toContainText(/permission/i);
+    const problem = cave.page.locator("main").getByRole("alert");
+    await expect(problem).toContainText("Network permission was not given");
+    // The rights are given once, at the installation. There is nothing to approve now.
+    await expect(problem).toContainText("The permission comes with the installation");
+    await expect(problem).not.toContainText(/approve/);
     await button(cave, "Look around without turning anything on").click();
     await expect(cave.search).toBeVisible();
     await expect(cave.status).toContainText("VPN is off");
