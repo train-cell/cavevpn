@@ -28,6 +28,9 @@ func TestKernelAcceptsRules(t *testing.T) {
 	shared := testView()
 	shared.Host.Dedicated = false
 	views["shared"] = shared
+	card := testView()
+	card.Host.LANIface = card.Host.WANIface
+	views["one card"] = card
 	empty := testView()
 	empty.Peers, empty.Policy.Rules = nil, nil
 	views["no devices"] = empty

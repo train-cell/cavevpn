@@ -231,8 +231,8 @@ func TestGatewayAnnouncesLocalAddressesOnly(t *testing.T) {
 	if err != nil || !slices.Equal(p.Host.Endpoints, []netip.Addr{addr("192.168.1.10"), addr("fd12:3456::10")}) {
 		t.Fatalf("%+v %v", p.Host.Endpoints, err)
 	}
-	if !slices.Contains(p.Notes, "one-interface") {
-		t.Error(p.Notes)
+	if !slices.Contains(p.Notes, "one-interface") || p.Host.LANIface != "eth0" || p.Host.WANIface != "eth0" || !slices.Contains(p.Host.Management, port("tcp", 22)) {
+		t.Errorf("%+v %v", p.Host, p.Notes)
 	}
 }
 
