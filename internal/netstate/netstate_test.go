@@ -192,7 +192,7 @@ func TestAClosedPathAnswersNobodyOutside(t *testing.T) {
 			t.Errorf("%q answers a website:\n%s", bad, in)
 		}
 	}
-	closed, open := strings.Index(in, "meta mark @closed counter name drop_closed drop\n"), strings.Index(in, "vmap")
+	closed, open := strings.Index(in, "meta mark @closed counter name drop_closed drop comment "), strings.Index(in, "vmap")
 	if closed < 0 || open < closed {
 		t.Errorf("a closed path lets answers in:\n%s", in)
 	}
@@ -204,8 +204,8 @@ func TestAPauseIsSilent(t *testing.T) {
 	v := testView()
 	v.Closed = []int{1}
 	text := v.Pause().Main()
-	i := strings.Index(text, "meta mark @paused counter name drop_closed drop\n")
-	j := strings.Index(text, "meta mark @closed counter name drop_closed goto refuse\n")
+	i := strings.Index(text, "meta mark @paused counter name drop_closed drop comment ")
+	j := strings.Index(text, "meta mark @closed counter name drop_closed goto refuse comment ")
 	if i < 0 || j < i {
 		t.Fatalf("the pause has to come first: %d, %d", i, j)
 	}
