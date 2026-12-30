@@ -105,8 +105,17 @@ func TestStrictProfileThatConnectsByItself(t *testing.T) {
 							}
 						}
 						time.Sleep(time.Minute)
-						// "or" stands for one more attempt that is on its way.
-						if s := say(a.snap()); !slices.ContainsFunc(strings.Split(c.want, " or "), func(w string) bool { return s == w || w == "ERROR" && strings.HasPrefix(s, "ERROR ") }) {
+						// "or" stands for one more attempt that is on its way. While it lasts, a
+						// system that cannot hold lets applications into the tunnel, and only
+						// there. For those milliseconds it says so.
+						fits := func(s string) bool {
+							return slices.ContainsFunc(strings.Split(c.want, " or "), func(w string) bool { return s == w || w == "ERROR" && strings.HasPrefix(s, "ERROR ") })
+						}
+						s := say(a.snap())
+						for began := time.Now(); !fits(s) && time.Since(began) < time.Second; s = say(a.snap()) {
+							time.Sleep(10 * time.Millisecond)
+						}
+						if !fits(s) {
 							t.Errorf("it says %s", s)
 						}
 						if c.want == "EXIT_ACTIVE" {
