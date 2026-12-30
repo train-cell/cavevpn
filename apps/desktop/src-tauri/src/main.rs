@@ -99,6 +99,7 @@ fn main() -> ExitCode {
         .invoke_handler(tauri::generate_handler![
             commands::agent_call,
             commands::import_exit_file,
+            commands::inspect_exit_text,
             commands::save_diagnostics,
             commands::open_help,
             commands::set_tray_text,

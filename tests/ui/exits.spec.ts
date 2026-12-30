@@ -1,4 +1,4 @@
-import { expect, test, type Cave, type Locator } from "../../apps/desktop/e2e/harness";
+import { AxeBuilder, expect, test, type Cave, type Locator } from "../../apps/desktop/e2e/harness";
 
 const button = (cave: Cave, name: string | RegExp): Locator => cave.page.getByRole("button", { name });
 const dialogOf = (cave: Cave): Locator => cave.page.getByRole("dialog");
@@ -66,6 +66,156 @@ test("a copy that did not work is told beside the command, inside the dialog", a
     await expect(step.getByRole("status")).toHaveText(text);
   }
   await expect(cave.page.locator(".cv-toast")).toHaveCount(0);
+});
+
+/** Not real keys. They only have the length of one. */
+const PRIVATE = `${"s3cretPrivate".repeat(3)}abc=`;
+const SHARED = `${"s3cretShared0".repeat(3)}abc=`;
+const PUBLIC = `${"publicServer1".repeat(3)}abc=`;
+
+test.describe("an exit that is typed by hand", () => {
+  const form = async (cave: Cave, query: Parameters<Cave["open"]>[0] = {}): Promise<Locator> => {
+    const dialog = await add(cave, query);
+    await dialog.locator('input[value="hand"]').check({ force: true });
+    // What the program under the window gets, which the page itself may not keep.
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      const inspect = agent.inspectExitText.bind(agent);
+      const got: unknown[] = [];
+      Object.assign(window, { got: () => got.splice(0) });
+      agent.inspectExitText = (...all) => (got.push(all), inspect(...all));
+    });
+    return dialog;
+  };
+  const got = (cave: Cave): Promise<[string, string, string?][]> => cave.page.evaluate(() => (window as unknown as { got: () => [string, string, string?][] }).got());
+  const check = (dialog: Locator): Locator => dialog.getByRole("button", { name: "Check" });
+  const fill = async (dialog: Locator): Promise<void> => {
+    await dialog.getByLabel("Server and port").fill("vpn.example.org:51820");
+    await dialog.getByLabel("Public key of the server").fill(PUBLIC);
+    await dialog.getByLabel("Addresses inside the tunnel").fill("10.8.0.2/32");
+    await dialog.getByLabel("DNS (optional)").fill("10.8.0.1");
+  };
+  const everywhere = (cave: Cave): Promise<string> =>
+    cave.page.evaluate(() => {
+      const fields = [...document.querySelectorAll("input")].map((input) => `${input.value} ${input.defaultValue}`);
+      return JSON.stringify([document.documentElement.outerHTML, fields, { ...localStorage }, { ...sessionStorage }, window.location.href, window.caveDemo!.agent.log]);
+    });
+
+  test("goes through the same check as a file, and the page keeps no key", async ({ cave }) => {
+    const dialog = await form(cave);
+    await fill(dialog);
+    const key = dialog.getByLabel("Private key", { exact: true });
+    await expect(key).toHaveAttribute("type", "password");
+    await expect(key).toHaveAttribute("autocomplete", "off");
+    await expect(key).toHaveAttribute("spellcheck", "false");
+    await key.fill(PRIVATE);
+    await dialog.getByText("More values").click();
+    await dialog.getByLabel("Extra shared key").fill(SHARED);
+    await check(dialog).click();
+    await expect(dialog).toContainText("This is how your values were read");
+    await expect(dialog).toContainText("Extra shared keyYes");
+    expect(await got(cave)).toEqual([["wireguard", `[Interface]\nPrivateKey = ${PRIVATE}\nAddress = 10.8.0.2/32\nDNS = 10.8.0.1\n[Peer]\nPublicKey = ${PUBLIC}\nPresharedKey = ${SHARED}\nEndpoint = vpn.example.org:51820\nAllowedIPs = 0.0.0.0/0, ::/0\n`]]);
+    expect(await everywhere(cave)).not.toContain("s3cret");
+
+    // On the way back everything is there but the keys, and it says so.
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await expect(dialog.getByLabel("Server and port")).toHaveValue("vpn.example.org:51820");
+    for (const name of ["Private key", "Extra shared key (optional)"]) {
+      const field = dialog.getByLabel(name, { exact: true });
+      await expect(field).toHaveValue("");
+      await expect(field).toHaveAccessibleDescription(/For safety it was cleared here/);
+    }
+    await key.fill(PRIVATE);
+    await check(dialog).click();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByLabel("Exit name")).toHaveValue("");
+    await dialog.getByLabel("Exit name").fill("Athens");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await cave.commands()).toEqual(["exits.save"]);
+    expect(await everywhere(cave)).not.toContain("s3cret");
+  });
+
+  test("asks for what is missing before anything is sent, and takes the keyboard there", async ({ cave }) => {
+    const dialog = await form(cave);
+    const key = dialog.getByLabel("Private key", { exact: true });
+    await key.fill(PRIVATE);
+    await dialog.getByLabel("Server and port").press("Enter");
+    await expect(dialog.getByLabel("Server and port")).toBeFocused();
+    await expect(dialog.getByLabel("Server and port")).toHaveAccessibleDescription(/It is missing/);
+    await expect(dialog.locator("[aria-invalid=true]")).toHaveCount(3);
+    await fill(dialog);
+    await dialog.getByLabel("Server and port").fill("vpn.example.org:51820 # mine");
+    await check(dialog).click();
+    await expect(dialog.getByLabel("Server and port")).toHaveAccessibleDescription(/does not have the right form/);
+    expect(await got(cave)).toEqual([]);
+    await expect(key).toHaveValue(PRIVATE); // nothing was sent, so nobody has to type it again
+  });
+
+  test("shows what the service says at the fields, also at one that was closed", async ({ cave }) => {
+    const dialog = await form(cave, { file: "problems" });
+    await fill(dialog);
+    await dialog.getByLabel("Private key", { exact: true }).fill(PRIVATE);
+    await check(dialog).click();
+    const server = dialog.getByLabel("Server and port");
+    await expect(server).toBeFocused();
+    await expect(server).toHaveAccessibleDescription(/not a valid server address with a port/);
+    await expect(dialog.getByLabel("Keepalive in seconds")).toBeVisible();
+    await expect(dialog.getByLabel("Keepalive in seconds")).toHaveAccessibleDescription(/out of range/);
+    await expect(dialog.getByLabel("Private key", { exact: true })).toHaveValue("");
+    await expect(dialog.getByLabel("Private key", { exact: true })).toHaveAccessibleDescription(/For safety it was cleared here/);
+    expect(await everywhere(cave)).not.toContain("s3cret");
+    expect((await new AxeBuilder({ page: cave.page }).include("dialog").analyze()).violations).toEqual([]);
+  });
+
+  test("an error of the service repeats no key and leaves none", async ({ cave }) => {
+    const dialog = await form(cave, { fail: "exits.inspect:TIMEOUT" });
+    await fill(dialog);
+    await dialog.getByLabel("Private key", { exact: true }).fill(PRIVATE);
+    await check(dialog).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    expect(await everywhere(cave)).not.toContain("s3cret");
+  });
+
+  test("can use a key that never leaves the service", async ({ cave }) => {
+    const dialog = await form(cave);
+    await fill(dialog);
+    await dialog.getByLabel("Private key", { exact: true }).fill(PRIVATE);
+    await dialog.locator('input[value="made"]').check({ force: true });
+    await expect(dialog.getByLabel("Private key", { exact: true })).toHaveCount(0);
+    await expect(dialog.getByLabel("Extra shared key")).toHaveCount(0);
+    const mine = await dialog.locator(".command code").innerText();
+    await expect(dialog.getByRole("button", { name: "Copy public key" })).toBeVisible();
+    await check(dialog).click();
+    await expect(dialog).toContainText("This is how your values were read");
+    const [[format, text] = ["", ""]] = await got(cave);
+    expect(format).toBe("cavevpn-exit");
+    expect(JSON.parse(text)).toMatchObject({ role: "exit", endpoint: "vpn.example.org:51820", exitPublicKey: PUBLIC, devicePublicKey: mine });
+    expect(text).not.toContain("s3cret");
+  });
+
+  test("a problem that belongs to no field is told above them", async ({ cave }) => {
+    const dialog = await form(cave, { file: "problems" });
+    await fill(dialog);
+    await dialog.locator('input[value="made"]').check({ force: true });
+    await expect(dialog.locator(".command code")).toBeVisible();
+    await check(dialog).click();
+    await expect(dialog.getByRole("alert").filter({ hasText: "The values cannot be used" })).toContainText("does not have the right form");
+    await expect(dialog.getByLabel("Server and port")).toBeFocused();
+  });
+
+  for (const leave of ["Cancel", "Close", "another source"]) {
+    test(`leaves no key in the field: ${leave}`, async ({ cave }) => {
+      const dialog = await form(cave);
+      const key = dialog.getByLabel("Private key", { exact: true });
+      await key.fill(PRIVATE);
+      const field = await key.elementHandle();
+      if (leave === "another source") await dialog.locator('input[value="wireguard"]').check({ force: true });
+      else await dialog.getByRole("button", { name: leave }).click();
+      await expect(key).toHaveCount(0);
+      expect(await field!.evaluate((input) => (input as HTMLInputElement).value)).toBe("");
+    });
+  }
 });
 
 test.describe("the public address of an exit", () => {

@@ -184,9 +184,17 @@ export class DemoAgent implements Bridge {
     return () => this.links.delete(listener);
   }
   async importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite"): Promise<ExitDraft | null> {
+    return this.options.file === "cancel" && !this.options.fail["exits.inspect"] ? null : this.inspect(format);
+  }
+  /** The text holds a key, so it is not written down here either. */
+  async inspectExitText(format: "wireguard" | "cavevpn-exit", text: string): Promise<ExitDraft> {
+    const draft = this.inspect(format);
+    const problems = format === "wireguard" ? [{ field: "Endpoint", code: "INVALID_ENDPOINT", line: 7 }, { field: "PersistentKeepalive", code: "INVALID_NUMBER", line: 9 }] : [{ field: "endpoint", code: "INVALID_ENDPOINT", line: null }, { field: "role", code: "MALFORMED_LINE", line: null }];
+    return { ...draft, suggestedLabel: "", hasPresharedKey: text.includes("PresharedKey"), problems: draft.problems.length ? problems : [] };
+  }
+  private inspect(format: "wireguard" | "cavevpn-exit" | "gateway-invite"): ExitDraft {
     const code = this.options.fail["exits.inspect"];
     if (code) throw new AgentError(apiError(code));
-    if (this.options.file === "cancel") return null;
     const bad = this.options.file === "problems";
     return {
       handle: "draft-demo",

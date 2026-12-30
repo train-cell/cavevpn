@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
-import { Copy, FileUp } from "lucide-react";
+import { FileUp, ListChecks } from "lucide-react";
 import type { ApiError, Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
-import { Alert, Button, ChoiceCards, Fingerprint, IconButton, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
+import { Alert, Button, ChoiceCards, Fingerprint, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText } from "../app";
 import { geoIndex } from "../atlas/assets";
 import { EXIT_SERVER } from "../lib/commands";
@@ -13,6 +13,8 @@ import { isConfirmed } from "../state/agent";
 import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
 import { CheckService } from "./CheckService";
+import { Copyable } from "./Copyable";
+import { ExitByHand, NOTHING_TYPED, type Typed } from "./ExitByHand";
 import { FailureOf } from "./parts";
 
 const T = texts({
@@ -37,6 +39,8 @@ const T = texts({
   wireguardText: ["Ένα αρχείο .conf από server ή υπηρεσία που ήδη έχεις. Το κλειδί του πηγαίνει στην ασφαλή αποθήκη του υπολογιστή.", "A .conf file from a server or a service you already have. Its key goes to the secure storage of this computer."],
   server: ["Δικός μου server", "My own server"],
   serverText: ["Ένα Linux σε άλλο δίκτυο με το cavectl. Το ιδιωτικό κλειδί δεν φεύγει ποτέ από αυτόν τον υπολογιστή.", "A Linux machine on another network with cavectl. The private key never leaves this computer."],
+  hand: ["Στοιχεία με το χέρι", "Details by hand"],
+  handText: ["Γράφεις εσύ τη διεύθυνση και τα κλειδιά ενός server WireGuard, χωρίς αρχείο.", "You type the address and the keys of a WireGuard server, without a file."],
   gateway: ["Πύλη στο σπίτι μου", "Gateway in my home"],
   gatewayText: ["Κρατά την οικιακή IP. Ρυθμίζεται από τις Συσκευές.", "Keeps the home IP. It is set up in Devices."],
   whichPc: ["Ποιος υπολογιστής είναι αυτός για τον server;", "Which computer is this for the server?"],
@@ -53,13 +57,13 @@ const T = texts({
   print: ["Αποτύπωμα κλειδιού", "Key fingerprint"],
   fileTitle: ["Φέρε εδώ το αρχείο που έφτιαξε ο server", "Bring the file that the server made"],
   fileText: ["Η εντολή γράφει το cavevpn-exit.json στον φάκελο όπου την έτρεξες. Αντέγραψέ το σε αυτόν τον υπολογιστή και άνοιξέ το με την «Επιλογή αρχείου». Περιέχει μόνο δημόσια στοιχεία.", "The command writes cavevpn-exit.json in the folder where you ran it. Copy it to this computer and open it with “Choose file”. It holds public details only."],
-  copy: ["Αντιγραφή εντολής", "Copy command"],
-  copied: ["Η εντολή αντιγράφηκε.", "The command was copied."],
-  notCopied: ["Η αντιγραφή δεν έγινε. Επίλεξε το κείμενο και αντέγραψέ το.", "Nothing was copied. Select the text and copy it."],
   choose: ["Επιλογή αρχείου", "Choose file"],
   reading: ["Έλεγχος αρχείου…", "Checking the file…"],
+  check: ["Έλεγχος", "Check"],
+  checking: ["Έλεγχος…", "Checking…"],
   preparing: ["Δημιουργία κλειδιού", "Making a key"],
   found: ["Αυτά βρέθηκαν στο αρχείο. Κλειδιά και διευθύνσεις δεν εμφανίζονται.", "This is what the file holds. Keys and addresses are not shown."],
+  foundTyped: ["Έτσι διαβάστηκαν όσα έγραψες. Κλειδιά και διευθύνσεις δεν εμφανίζονται.", "This is how your values were read. Keys and addresses are not shown."],
   name: ["Όνομα", "Name"],
   kind: ["Τύπος", "Type"],
   families: ["Οικογένειες IP", "IP families"],
@@ -115,9 +119,9 @@ const T = texts({
   // Warnings of the import
   IPV4_BLOCKED: ["Η έξοδος δεν δίνει IPv4. Το IPv4 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv4. IPv4 stays off while you are connected."],
   IPV6_BLOCKED: ["Η έξοδος δεν δίνει IPv6. Το IPv6 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv6. IPv6 stays off while you are connected."],
-  NO_DNS: ["Το αρχείο δεν ορίζει DNS. Δουλεύει μόνο με προφίλ όπου στα ερωτήματα DNS απαντούν τα τοπικά φίλτρα.", "The file sets no DNS. It works only with a profile where the local filters answer DNS queries."],
+  NO_DNS: ["Δεν ορίζεται DNS. Δουλεύει μόνο με προφίλ όπου στα ερωτήματα DNS απαντούν τα τοπικά φίλτρα.", "No DNS is set. It works only with a profile where the local filters answer DNS queries."],
   ENDPOINT_BY_NAME: ["Ο server έχει όνομα και όχι διεύθυνση IP. Για να τον βρει, ο υπολογιστής ρωτά το DNS πριν ανοίξει η σήραγγα.", "The server has a name and not an IP address. To find it, this computer asks DNS before the tunnel opens."],
-  SEARCH_DOMAIN_IGNORED: ["Το αρχείο ορίζει domain αναζήτησης. Δεν χρησιμοποιείται.", "The file sets a search domain. It is not used."],
+  SEARCH_DOMAIN_IGNORED: ["Ορίζεται domain αναζήτησης. Δεν χρησιμοποιείται.", "A search domain is set. It is not used."],
   LISTEN_PORT_IGNORED: ["Το αρχείο ορίζει τοπική θύρα. Δεν χρησιμοποιείται.", "The file sets a local port. It is not used."],
   // Problems of the import
   EMPTY: ["Το αρχείο είναι κενό", "The file is empty"],
@@ -142,7 +146,7 @@ const T = texts({
 });
 
 type Key = keyof typeof T;
-type Source = "wireguard" | "server" | "gateway";
+type Source = "wireguard" | "server" | "hand" | "gateway";
 
 export default function ExitDialogs({ dialog }: { dialog: Dialog }): ReactElement {
   const app = useApp();
@@ -182,6 +186,13 @@ function SaveFailure({ name }: { name: string }): ReactElement | null {
   return <FailureOf name={name} />;
 }
 
+/** What a code of the service means, in the words of these dialogs where they have some. */
+function useWord(): (code: string) => string {
+  const t = useText(T);
+  const lang = useLang();
+  return (code) => (Object.hasOwn(T, code) ? t(code as Key) : reasonText(code, lang).title);
+}
+
 /** After the messages are there, the keyboard goes to the first field that has one. */
 const toFirstError = (part: RefObject<HTMLElement | null>): void => void requestAnimationFrame(() => part.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
 
@@ -198,20 +209,23 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
   const [draft, setDraft] = useState<ExitDraft | null>(null);
   const [replace, setReplace] = useState<string | null>(null);
   const [details, setDetails] = useState<Details>({ label: "", locationId: dialog.locationId ?? null, locationKind: "declared", costNote: "" });
+  const [typed, setTyped] = useState<Typed>(NOTHING_TYPED);
   const [tried, setTried] = useState(false);
+  const word = useWord();
   const reading = usePending("exit:file");
   const saving = usePending("exit:save");
   const fields = useRef<HTMLDivElement>(null);
   useEffect(() => () => app.actions.forget("exit:file", "exit:save", "exit:key"), [app]);
 
-  const pick = async (): Promise<void> => {
-    const result = await app.actions.run("exit:file", () => app.agent.bridge.importExitFile(source === "server" ? "cavevpn-exit" : "wireguard"));
-    if (!result.ok || !result.value) return;
-    const found = result.value;
+  const show = (found: ExitDraft): void => {
     setDraft(found);
     setReplace(null);
     setDetails((d) => ({ ...d, label: d.label || found.suggestedLabel }));
     setStep(2);
+  };
+  const pick = async (): Promise<void> => {
+    const result = await app.actions.run("exit:file", () => app.agent.bridge.importExitFile(source === "server" ? "cavevpn-exit" : "wireguard"));
+    if (result.ok && result.value) show(result.value);
   };
   const save = async (): Promise<void> => {
     setTried(true);
@@ -243,6 +257,10 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
             }}
           >
             {t("next")}
+          </Button>
+        ) : source === "hand" ? (
+          <Button type="submit" form="exit-by-hand" variant="primary" icon={<ListChecks size={16} aria-hidden="true" />} pending={reading ? t("checking") : null}>
+            {t("check")}
           </Button>
         ) : (
           <Button variant="primary" icon={<FileUp size={16} aria-hidden="true" />} pending={reading ? t("reading") : null} onClick={() => void pick()}>
@@ -289,16 +307,19 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
             choices={[
               { value: "wireguard", label: t("wireguard"), detail: t("wireguardText") },
               { value: "server", label: t("server"), detail: t("serverText") },
+              { value: "hand", label: t("hand"), detail: t("handText") },
               { value: "gateway", label: t("gateway"), detail: t("gatewayText") },
             ]}
           />
           {source === "server" ? <ServerSteps /> : null}
+          {source === "hand" ? <ExitByHand id="exit-by-hand" typed={typed} onChange={setTyped} word={word} onDraft={show} /> : null}
+          {source === "hand" ? <SaveFailure name="exit:key" /> : null}
           <SaveFailure name="exit:file" />
         </div>
       ) : null}
       {step === 2 && draft ? (
         <div className="stack stack--tight">
-          <DraftFacts draft={draft} />
+          <DraftFacts draft={draft} found={source === "hand" ? "foundTyped" : "found"} />
           {twin ? (
             <Alert tone="wait" title={t("duplicate", { name: twin.label })} actions={replace ? null : <Button onClick={() => (setReplace(twin.exitId), setDetails(fromExit(twin)))}>{t("update")}</Button>}>
               {t("duplicateText")}
@@ -314,23 +335,6 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
         </div>
       ) : null}
     </Modal>
-  );
-}
-
-/** How the copy went is told beside the command. A toast would be behind the dialog, where nobody sees or hears it. */
-function Command({ text }: { text: string }): ReactElement {
-  const t = useText(T);
-  const [end, setEnd] = useState<"copied" | "notCopied" | null>(null);
-  return (
-    <div>
-      <div className="command">
-        <code>{text}</code>
-        <IconButton label={t("copy")} icon={<Copy size={18} aria-hidden="true" />} onClick={() => void navigator.clipboard.writeText(text).then(() => setEnd("copied"), () => setEnd("notCopied"))} />
-      </div>
-      <p role="status" className="cv-field__hint">
-        {end ? t(end) : null}
-      </p>
-    </div>
   );
 }
 
@@ -360,13 +364,13 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("installTitle")}</h3>
             <p className="cv-muted">{t("installText")}</p>
-            <Command text={EXIT_SERVER.install} />
+            <Copyable text={EXIT_SERVER.install} />
           </li>
         ) : null}
         <li>
           <h3>{t("keyTitle")}</h3>
           <p className="cv-muted">{t("keyText")}</p>
-          <Command text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
+          <Copyable text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
           <p className="cv-muted">{t("compare")}</p>
           <Fingerprint value={key.fingerprint} label={t("print")} />
         </li>
@@ -374,7 +378,7 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("confirmTitle")}</h3>
             <p className="cv-muted">{t("confirmText")}</p>
-            <Command text={EXIT_SERVER.confirm} />
+            <Copyable text={EXIT_SERVER.confirm} />
           </li>
         ) : null}
         <li>
@@ -386,12 +390,12 @@ function ServerSteps(): ReactElement {
   );
 }
 
-function DraftFacts({ draft }: { draft: ExitDraft }): ReactElement {
+function DraftFacts({ draft, found }: { draft: ExitDraft; found?: "found" | "foundTyped" }): ReactElement {
   const t = useText(T);
   const lang = useLang();
-  const word = (code: string): string => (Object.hasOwn(T, code) ? t(code as Key) : reasonText(code, lang).title);
+  const word = useWord();
   const rows: [string, string][] = [
-    [t("name"), draft.suggestedLabel],
+    ...(draft.suggestedLabel ? ([[t("name"), draft.suggestedLabel]] as [string, string][]) : []),
     [t("kind"), exitKind(draft, lang)],
     [t("families"), t(draft.families.length > 1 ? "both" : (draft.families[0] ?? "ipv4"))],
     [t("dns"), t(draft.providesDns ? "dnsYes" : "dnsNo")],
@@ -412,9 +416,9 @@ function DraftFacts({ draft }: { draft: ExitDraft }): ReactElement {
             ))}
           </ul>
         </Alert>
-      ) : (
-        <p className="cv-muted">{t("found")}</p>
-      )}
+      ) : found ? (
+        <p className="cv-muted">{t(found)}</p>
+      ) : null}
       <dl className="pairs">
         {rows.map(([label, value]) => (
           <div key={label}>

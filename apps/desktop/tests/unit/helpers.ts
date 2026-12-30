@@ -64,6 +64,7 @@ export class HandBridge implements Bridge {
     this.link(state, command);
   }
   importExitFile = async (): Promise<null> => null;
+  inspectExitText = async (): Promise<never> => Promise.reject(new AgentError(apiError("NOT_IMPLEMENTED", false)));
   saveDiagnostics = async (): Promise<boolean> => false;
   openHelp = async (): Promise<void> => undefined;
   setTrayText = async (): Promise<void> => undefined;

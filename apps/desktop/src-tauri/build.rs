@@ -7,6 +7,7 @@ fn main() {
     let commands = &[
         "agent_call",
         "import_exit_file",
+        "inspect_exit_text",
         "save_diagnostics",
         "open_help",
         "set_tray_text",
