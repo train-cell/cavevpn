@@ -395,7 +395,10 @@ func (v View) forward(w *writer, used []Profile, outer []string) {
 		w.line(2, "meta mark set 0x0")
 		w.line(2, "meta mark set ip daddr map @peer4")
 		w.line(2, "meta mark set ip6 daddr map @peer6")
-		w.line(2, "jump gate")
+		// Not the gate of device_out. A reset goes to whoever sent the packet, so
+		// here it would go to the website, and over the line of the house.
+		w.line(2, "meta mark @paused counter name drop_closed drop")
+		w.line(2, "meta mark @closed counter name drop_closed drop")
 		if len(used) > 0 {
 			w.line(2, "meta mark vmap { %s }", verdicts("return"))
 		}

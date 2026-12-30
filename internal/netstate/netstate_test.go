@@ -177,6 +177,27 @@ func TestMainRulesSeparateProfiles(t *testing.T) {
 	}
 }
 
+// Only a device hears that its path is closed. What still comes for it from
+// outside gets no answer, because an answer to a website leaves through the house.
+func TestAClosedPathAnswersNobodyOutside(t *testing.T) {
+	v := testView()
+	v.Closed = []int{2}
+	text := v.Main()
+	if out := chain(t, text, "device_out"); !strings.Contains(out, "jump gate\n") {
+		t.Errorf("a device is not told:\n%s", out)
+	}
+	in := chain(t, text, "device_in")
+	for _, bad := range []string{"gate", "refuse", "reject"} {
+		if strings.Contains(in, bad) {
+			t.Errorf("%q answers a website:\n%s", bad, in)
+		}
+	}
+	closed, open := strings.Index(in, "meta mark @closed counter name drop_closed drop\n"), strings.Index(in, "vmap")
+	if closed < 0 || open < closed {
+		t.Errorf("a closed path lets answers in:\n%s", in)
+	}
+}
+
 // Building the machine takes a moment. A reset would end every connection that
 // is open, so a pause drops without a word, and only a closed path answers.
 func TestAPauseIsSilent(t *testing.T) {
