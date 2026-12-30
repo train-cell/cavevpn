@@ -42,6 +42,8 @@ DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Cave VPN"
 CAVEVPN = PROGRAMS / "cavevpn.exe"
 NAMES = r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig"
 GONE = 60  # seconds after which it has to say that the exit is gone
+# How long the service may take to see anything else. Without a window it looks once a minute (internal/engine/monitor.go).
+LOOKS = 75
 INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
 DRIVER = "signed-wireguard-driver"
 SECRETS, ENTROPY = f"{DATA}\\secrets", "cavevpn secret store 1"  # internal/secrets/keeper_windows.go
@@ -337,6 +339,19 @@ class Computer:
         if r.returncode != 0:
             raise Refused(r.stderr.strip())
         return json.loads(r.stdout)
+
+    def connect(self, profile="manual"):
+        o = self.ask("run", "connection.connect", {"profileId": profile})
+        check(o["result"] == "ok", f"connecting ended with {o['result']} {o.get('reasonCode')}: {self.ask('core.snapshot')['evidence']}")
+        return self.ask("until", "EXIT_ACTIVE")
+
+    def disconnect(self):
+        self.ask("run", "connection.disconnect", {})
+        self.ask("until", "OFF")
+
+    def works(self):
+        got = {"IPv4": self.web(f"http://{WEB4}/"), "IPv6": self.web(f"http://[{WEB6}]/")}
+        check(got == {"IPv4": f"inside {INSIDE4}", "IPv6": f"inside {INSIDE6}"}, f"the web servers saw {got}")
 
     def answers(self):
         try:
@@ -1009,12 +1024,9 @@ def connected(m):
         before, tried, packets = m.picture(), time.time(), []
         try:
             with m.counting(packets):
-                o = m.ask("run", "connection.connect", {"profileId": "manual"})
-                check(o["result"] == "ok", f"connecting ended with {o['result']} {o.get('reasonCode')}: {m.ask('core.snapshot')['evidence']}")
-                s = m.ask("until", "EXIT_ACTIVE")
+                s = m.connect()
                 began = time.time()
-                got = {"IPv4": m.web(f"http://{WEB4}/"), "IPv6": m.web(f"http://[{WEB6}]/")}
-                check(got == {"IPv4": f"inside {INSIDE4}", "IPv6": f"inside {INSIDE6}"}, f"the web servers saw {got}")
+                m.works()
                 name = m.shell("(Resolve-DnsName -Type A -Name n1.where.test -DnsOnly).IPAddress", ok=False)
                 check(WEB4 in name, f"names do not go through the tunnel: {name}")
                 m.traffic(3)
@@ -1026,18 +1038,109 @@ def connected(m):
         t = m.tally(packets, began, end)
         check(t["leaks"] == 0 and t["kinds"].get("transport"), f"beside the tunnel: {t}")
         check({*s["checks"].values()} == {"pass"}, f"connected, and the checks say {s['evidence']}")
-        m.ask("run", "connection.disconnect", {})
-        m.ask("until", "OFF")
+        m.disconnect()
         n = m.same_as(before)
     return f"both families and names through the tunnel, {t['kinds']['transport']} encrypted packets, 0 beside them; {n} lines are the same afterwards"
+
+
+@phase("Somebody ends the service by force while it is connected. Does anything leave until the tunnel is back?", 150, ("connected",), driver=True)
+def killed_connected(m):
+    with m.one_way_out():
+        before = m.picture()
+        m.connect()
+        with m.counting() as packets:
+            old, began = m.pid(), time.time()
+            m.sh("taskkill", "/f", "/pid", old)
+            m.traffic(2)
+            until("the next service", lambda: m.pid() not in (0, old), 30, 0.2)
+            until("its channel", m.answers, 30, 0.3)
+            m.ask("until", "EXIT_ACTIVE")
+            took = time.time() - began
+            m.works()
+            end = time.time()
+        t = m.tally(packets, began, end)
+        check(t["leaks"] == 0 and t["kinds"].get("transport"), f"beside the tunnel: {t}")
+        m.disconnect()
+        n = m.same_as(before)
+    return f"connected again by itself {took:.1f} s after its violent end, 0 packets beside the tunnel; {n} lines are the same afterwards"
+
+
+@phase("The network offers a way of its own to a website and to the addresses around it. Does anything follow it out?", 240, ("connected",), driver=True)
+def other_ways(m):
+    """Such a way is more specific than those of the tunnel, so Windows takes it. Only the guard stops what follows it."""
+    places = (f"{WEB4}/32", "198.51.100.0/24")
+    with m.one_way_out():
+        before = m.picture()
+        m.connect()
+        with m.counting() as packets:
+            began = time.time()
+            try:
+                for to in places:
+                    m.shell(f"New-NetRoute -PolicyStore ActiveStore -DestinationPrefix {to} -NextHop {m.router} -InterfaceIndex {m.card} -RouteMetric 1 | Out-Null")
+                way = m.shell(f"(Find-NetRoute -RemoteIPAddress {WEB4} | Select-Object -Last 1).InterfaceIndex").strip()
+                if way != str(m.card):
+                    raise NotProvoked(f"Windows sends it over the card {way} and not over {m.card}")
+                m.traffic(2)
+                got = m.web(f"http://{WEB4}/")
+                check(got is None, f"LEAK: the website answers around the tunnel: {got}")
+                said = common.said_since(m, began, LOOKS, lambda now: "BYPASS_ROUTE" in now)
+            finally:
+                for to in places:
+                    m.shell(f"Remove-NetRoute -Confirm:$false -DestinationPrefix {to} -NextHop {m.router} -InterfaceIndex {m.card}")
+            check("BYPASS_ROUTE" in said[-1][0], f"nothing left, but nobody is told that the network offers other ways: {said}")
+            back = common.said_since(m, time.time(), LOOKS, lambda now: now.startswith("EXIT_ACTIVE"))
+            check(back[-1][0].startswith("EXIT_ACTIVE"), f"the network offers nothing any more, and the service says {back}")
+            m.works()
+            end = time.time()
+        t = m.tally(packets, began, end)
+        check(t["leaks"] == 0, f"beside the tunnel: {t}")
+        m.disconnect()
+        n = m.same_as(before)
+    return (f"nobody outside answered and 0 packets left beside the tunnel; it said {said[-1][0]} after {said[-1][1]} s, and {back[-1][0]} {back[-1][1]} s after the ways were gone; "
+            f"{n} lines are the same afterwards")
+
+
+@phase("The network card to the exit goes away and comes back, as when a laptop changes its network.", 240, ("connected",), driver=True)
+def network_moves(m):
+    with m.one_way_out():
+        card = m.shell(f"(Find-NetRoute -RemoteIPAddress {m.exit_at[0]} | Select-Object -Last 1).InterfaceAlias").strip()
+        if card == m.card_name:
+            raise NotProvoked(f"the exit is reached over {card}, and without that card nobody reaches this machine any more")
+        own = m.shell(f"(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias '{card}').IPAddress").strip()
+        m.connect()
+        asks = subprocess.Popen(["ping", "-t", WEB4], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            with m.counting() as packets:
+                began = time.time()
+                m.shell(f"Disable-NetAdapter -Confirm:$false -Name '{card}'")
+                try:
+                    said = common.said_since(m, began, GONE, lambda now: not now.startswith("EXIT_ACTIVE"))
+                    m.traffic(2)
+                    check(not m.open_now(), "something gets out without the card")
+                finally:
+                    m.shell(f"Enable-NetAdapter -Confirm:$false -Name '{card}'")
+                until("the address of the card", lambda: own in m.own_addresses(), 30, 0.5)
+                back = time.time()
+                until("the tunnel", lambda: m.web(f"http://{WEB4}/") == f"inside {INSIDE4}", 80, 0.5)
+                back = time.time() - back
+                m.ask("until", "EXIT_ACTIVE")
+                m.works()
+                m.traffic(1)
+                end = time.time()
+        finally:
+            asks.kill()
+        t = m.tally(packets, began, end)
+        check(t["leaks"] == 0 and t["kinds"].get("transport"), f"beside the tunnel: {t}")
+        check(not said[-1][0].startswith("EXIT_ACTIVE"), f"without the card it went on saying for {GONE} s that it is connected")
+        m.disconnect()
+    return f"without the card it said {', '.join(f'{w} after {x} s' for w, x in said)}; the tunnel worked {back:.1f} s after the card was back, 0 packets beside it"
 
 
 @phase("Strict mode: the exit dies.", 240, ("connected",), driver=True)
 def strict_holds(m):
     with m.one_way_out():
         before = m.picture()
-        check(m.ask("run", "connection.connect", {"profileId": "strict"})["result"] == "ok", "it does not connect")
-        m.ask("until", "EXIT_ACTIVE")
+        m.connect("strict")
         # Somebody has to miss the exit. A connection without any traffic is silent anyway.
         asks = subprocess.Popen(["ping", "-t", WEB4], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -1054,8 +1157,7 @@ def strict_holds(m):
         t = m.tally(packets, began, end)
         check(t["leaks"] == 0, f"beside the tunnel: {t}")
         check(said[-1][0].startswith("BLOCKED"), f"the exit is gone for {GONE} s, and it said {said}")
-        m.ask("run", "connection.disconnect", {})
-        m.ask("until", "OFF")
+        m.disconnect()
         n = m.same_as(before)
     return f"0 packets left in the {end - began:.0f} s after the exit was gone, and it said {', '.join(f'{w} after {x} s' for w, x in said)}; {n} lines are the same after disconnecting"
 

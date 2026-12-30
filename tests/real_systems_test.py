@@ -1108,6 +1108,7 @@ class PretendedPC(PretendedFilters, windows.Computer):
         self.wrong, self.account = args.trouble, "LOCAL SERVICE"
         self.refused = []  # when Windows refused something of the container
         self.detours, self.gone = [DETOUR], 0  # how often somebody asked since the exit went away
+        self.away = False  # the card to the exit
         self.docker, self.asked = "STOPPED" if "docker" in (args.trouble or "") else "RUNNING", []
 
     def send(self, *packets):
@@ -1165,6 +1166,10 @@ class PretendedPC(PretendedFilters, windows.Computer):
     def web(self, url="http://github.com/", *more):
         if "github" in url:
             return "000" if self.guard or self.on else "200"
+        if self.away:
+            return None
+        if self.detours and "[" not in url:
+            return "outside 192.0.2.1" if self.trouble == "the website answers around it" else None
         return f"inside {windows.INSIDE6 if '[' in url else windows.INSIDE4}" if self.on else None
 
     def mark(self, state, at=None, **more):
@@ -1229,7 +1234,14 @@ class PretendedPC(PretendedFilters, windows.Computer):
         elif "Get-NetRoute" in text:
             return json.dumps(self.detours)
         elif text.startswith("Remove-NetRoute"):
-            self.detours = [x for x in self.detours if x not in text]
+            self.detours = [x for x in self.detours if x.split(" -NextHop")[0] not in text]
+        elif "NetAdapter" in text:
+            self.away = text.startswith("Disable-NetAdapter")
+            self.leaky = self.leaky or self.away and self.trouble == "the other card takes over"
+        elif "InterfaceAlias" in text:
+            return self.card_name if self.trouble == "the exit is behind the only card" else "vEthernet (nat)" if "Find-NetRoute" in text else "172.20.0.1"
+        elif "Find-NetRoute" in text:
+            return "9" if self.trouble == "Windows does not take that way" else self.card
         elif text.startswith("New-NetRoute"):
             self.detours.append(re.search("-DestinationPrefix [^|]*[0-9]", text)[0])
         if "Win32_Process" in text:
@@ -1293,6 +1305,7 @@ class PretendedPC(PretendedFilters, windows.Computer):
                 (self.work / "cavevpn-look.txt").write_text(f"nt authority\\local service\ncontrol {no or 'yes'}\nfolder {no or 'no'}\nsecret {no or 'no'}\nstore {no or 'no'}\n")
         elif tool == "taskkill":
             if not self.ended(cmd[-1]):
+                self.leaky = self.leaky or self.on and self.trouble == "nobody holds the network meanwhile"
                 self.start()
         elif tool == "real.exe" and "Dies" in cmd[1]:
             self.guard = self.half = self.trouble != "it does not die"
@@ -1350,7 +1363,11 @@ class PretendedPC(PretendedFilters, windows.Computer):
             return 0, json.dumps({"result": "ok"})
         can = [{"name": n, "supported": n != "wireguard" or self.driver, "requirements": [] if self.driver else [windows.DRIVER]} for n in ("wireguard", "firewall-guard", "strict-killswitch")]
         can.append({"name": "local-filters", "supported": True})
-        state, why = ("DEGRADED" if self.detours else "EXIT_ACTIVE") if self.on else "OFF", None
+        state, why = "EXIT_ACTIVE" if self.on else "OFF", None
+        if self.on and self.detours and self.trouble != "it says nothing about other ways":
+            state, why = "DEGRADED", "BYPASS_ROUTE"
+        if self.on and self.away and self.trouble != "it says nothing about the card":
+            state, why = "CHECKING", "NETWORK_CHANGED"
         if self.on and self.gone and self.trouble != "it goes on saying that it is connected":
             self.gone += 1
             state, why = [(state, why), ("CHECKING", "TUNNEL_SILENT"), ("BLOCKED", "NO_HANDSHAKE")][min(self.gone // 2 - 1, 2)]
@@ -1407,7 +1424,7 @@ class RehearsalOnWindows(unittest.TestCase):
         code, seen = self.play()
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] == "FAIL"}, {})
         self.assertEqual((code, [*seen]), (0, [p[0] for p in windows.PHASES]))
-        self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["connected", "strict_holds"])
+        self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["connected", "killed_connected", "other_ways", "network_moves", "strict_holds"])
         self.assertIn("1 packets without data", seen["guard"]["text"])
         self.assertIn("1 datagrams were stopped and 1 left as they should; for datagrams Windows names a filter of ours 1 times", seen["guard"]["text"])
         self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
@@ -1451,6 +1468,16 @@ class RehearsalOnWindows(unittest.TestCase):
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] == "FAIL"}, {})
         self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["refused"])
         self.assertRegex(seen["strict_holds"]["text"], r"it said EXIT_ACTIVE after .*, CHECKING TUNNEL_SILENT after .*, BLOCKED NO_HANDSHAKE after")
+
+    def test_trouble_while_it_is_connected(self):
+        for trouble, where, text in (("nobody holds the network meanwhile", "killed_connected", "beside the tunnel: {'kinds'"), ("the website answers around it", "other_ways", "LEAK: the website answers"),
+                                     ("Windows does not take that way", "other_ways", "NOT PROVOKED"), ("it says nothing about other ways", "other_ways", "nobody is told"),
+                                     ("the other card takes over", "network_moves", "beside the tunnel: {'kinds'"), ("the exit is behind the only card", "network_moves", "NOT PROVOKED"),
+                                     ("it says nothing about the card", "network_moves", "it went on saying")):
+            with self.subTest(trouble), mock.patch.multiple(windows, GONE=0.3, LOOKS=0.3):
+                code, seen = self.play(driver=True, trouble=trouble)
+                self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen[where]["text"])
 
     def test_it_has_to_say_that_the_exit_is_gone(self):
         with mock.patch.object(windows, "GONE", 0.3):
