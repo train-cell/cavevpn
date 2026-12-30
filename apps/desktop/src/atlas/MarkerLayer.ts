@@ -1,6 +1,7 @@
-import { RAD, angularDistance, clusterPoints, greatCircle, splitAtAntimeridian, type Cluster, type ClusterPoint, type LonLat } from "@cavevpn/atlas";
+import { RAD, angularDistance, clusterPoints, greatCircle, splitAtAntimeridian, type Cluster, type ClusterPoint, type LonLat, type MapName } from "@cavevpn/atlas";
 import { MOTION, type MapPalette, type Palette } from "@cavevpn/ui";
 import type { CameraController } from "./CameraController";
+import { NameLayer, meet, type Box } from "./NameLayer";
 
 export type PinState = "active" | "selected" | "plain";
 
@@ -63,11 +64,19 @@ interface Drawn {
   x: number;
   y: number;
   cluster: Cluster;
-  /** The words beside it, or null when they had no room. */
-  words: string | null;
+  /** The words beside it and their room, or null when there was none for them. */
+  words: { text: string; box: Box } | null;
 }
 
-/** Pins, groups, labels and the route, over either map. */
+/** Words that have found their place. A note stands under the name, in smaller letters. */
+interface Words {
+  text: string;
+  note: string | null;
+  x: number;
+  y: number;
+}
+
+/** Names, pins, groups, labels and the route, over either map. */
 export class MarkerLayer {
   private scene: MarkerScene = { pins: [], routes: [], home: null, place: null };
   private byId = new Map<string, Pin>();
@@ -79,17 +88,39 @@ export class MarkerLayer {
   private opened = false;
   private drawn: Drawn[] = [];
   private hover: string | null = null;
+  private readonly names: NameLayer;
+  /** What stands above the map, such as the legend. A name under it would be cut. */
+  private covered: readonly Box[] = [];
+  /** The room of the routes in the last picture. */
+  private way: readonly Box[] = [];
   private readonly context: CanvasRenderingContext2D;
+  private readonly large: string;
+  private readonly small: string;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private palette: Palette,
     private map: MapPalette,
-    private font: string,
+    private readonly font: string,
   ) {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("no canvas");
     this.context = context;
+    this.names = new NameLayer(font);
+    this.large = `500 13px ${font}`;
+    this.small = `400 11px ${font}`;
+  }
+
+  setNames(names: readonly MapName[]): void {
+    this.names.set(names);
+  }
+
+  setCovered(covered: readonly Box[]): void {
+    this.covered = covered;
+  }
+
+  fontsChanged(): void {
+    this.names.forget();
   }
 
   setPalette(palette: Palette, map: MapPalette): void {
@@ -140,6 +171,10 @@ export class MarkerLayer {
     c.setTransform(ratio, 0, 0, ratio, 0, 0);
     c.clearRect(0, 0, width, height);
     this.group(camera);
+    this.find(camera, width, height);
+    const { words, taken } = this.arrange(c, camera, width, height);
+    this.way = this.paths.flatMap((path) => this.along(camera, path));
+    this.names.render(c, camera, [...this.covered, ...taken, ...this.way], this.map);
     let more = false;
     for (const path of this.paths) {
       const age = camera.still ? Infinity : now - path.since;
@@ -148,7 +183,12 @@ export class MarkerLayer {
       if (path.kind === "active") this.drawRing(c, camera, path.to, (age - DRAW.active) / RING);
       more ||= age < DRAW[path.kind] + (path.kind === "active" ? RING : 0);
     }
-    this.drawPins(c, camera, width, height);
+    this.drawPins(c);
+    for (const kind of ["home", "place"] as const) {
+      const at = this.spot(camera, kind);
+      if (at) this.sign(c, at.x, at.y, kind);
+    }
+    this.write(c, words);
     return more;
   }
 
@@ -215,14 +255,17 @@ export class MarkerLayer {
     c.globalAlpha = 1;
   }
 
-  private drawPins(c: CanvasRenderingContext2D, camera: CameraController, width: number, height: number): void {
-    const { palette, map } = this;
+  private find(camera: CameraController, width: number, height: number): void {
     this.drawn = [];
     for (const cluster of this.clusters) {
       const at = camera.project(cluster.lead.point);
       if (at.facing < 0.04 || at.x < -20 || at.y < -20 || at.x > width + 20 || at.y > height + 20) continue;
       this.drawn.push({ x: at.x, y: at.y, cluster, words: null });
     }
+  }
+
+  private drawPins(c: CanvasRenderingContext2D): void {
+    const { palette, map } = this;
     // The most important sign is painted last, on top of its neighbours.
     for (let i = this.drawn.length - 1; i >= 0; i--) {
       const { x, y, cluster } = this.drawn[i]!;
@@ -275,62 +318,65 @@ export class MarkerLayer {
         c.stroke();
       }
     }
-    this.drawLabels(c, camera, width, height);
+  }
+
+  /** The home region or the chosen place, while it can be seen. */
+  private spot(camera: CameraController, kind: "home" | "place"): { x: number; y: number; label: string } | null {
+    const one = this.scene[kind];
+    if (!one) return null;
+    const { x, y, facing } = camera.project(one.point);
+    return facing > 0.04 ? { x, y, label: one.label } : null;
+  }
+
+  /** The room that a route takes, as small steps along its line. */
+  private along(camera: CameraController, path: Path): Box[] {
+    const out: Box[] = [];
+    for (const part of path.parts) {
+      let before: { x: number; y: number; seen: boolean } | null = null;
+      for (const { point, lift } of part) {
+        const at = camera.projectAbove(point, lift);
+        const steps = before?.seen && at.seen ? Math.ceil(Math.hypot(at.x - before.x, at.y - before.y) / 6) : 0;
+        for (let i = 0; i < Math.min(steps, 400); i++) {
+          const [x, y] = [at.x + ((before!.x - at.x) * i) / steps, at.y + ((before!.y - at.y) * i) / steps];
+          out.push([x - 3, y - 3, x + 3, y + 3]);
+        }
+        before = at;
+      }
+    }
+    return out;
   }
 
   /**
    * Labels try right, left, above and below, always in this order, and are left
    * out when none is free. The active and the chosen one are never left out.
    */
-  private drawLabels(c: CanvasRenderingContext2D, camera: CameraController, width: number, height: number): void {
-    const taken: [number, number, number, number][] = this.drawn.map(({ x, y }) => [x - 12, y - 12, x + 12, y + 12]);
-    c.textBaseline = "middle";
-    c.lineJoin = "round";
-    const [large, small] = [`500 13px ${this.font}`, `400 11px ${this.font}`];
+  private arrange(c: CanvasRenderingContext2D, camera: CameraController, width: number, height: number): { words: Words[]; taken: Box[] } {
+    const words: Words[] = [];
+    const taken: Box[] = this.drawn.map(({ x, y }) => [x - 12, y - 12, x + 12, y + 12]);
     const measure = (text: string, font: string): number => {
       c.font = font;
       return c.measureText(text).width;
     };
-    const line = (text: string, font: string, x: number, y: number): void => {
-      c.font = font;
-      c.strokeText(text, x, y);
-      c.fillText(text, x, y);
-    };
-    /** A note stands under the name, in smaller letters. */
-    const write = (text: string, x: number, y: number, gap: number, must: boolean, note: string | null = null): boolean => {
-      const w = Math.max(measure(text, large), note === null ? 0 : measure(note, small));
+    const place = (text: string, x: number, y: number, gap: number, must: boolean, note: string | null = null): Box | null => {
+      const w = Math.max(measure(text, this.large), note === null ? 0 : measure(note, this.small));
       const half = note === null ? 9 : 16;
       const places: [number, number][] = [[x + gap, y], [x - gap - w, y], [x - w / 2, y - gap + 2 - half], [x - w / 2, y + gap - 2 + half]];
       const free = places.find(([px, py]) => {
         if (px < 4 || px + w > width - 4 || py < half + 1 || py > height - half - 1) return false;
-        return !taken.some((t) => px < t[2] && px + w > t[0] && py - half < t[3] && py + half > t[1] && !(x >= t[0] && x <= t[2] && y >= t[1] && y <= t[3]));
+        return !taken.some((t) => meet([px, py - half, px + w, py + half], t) && !(x >= t[0] && x <= t[2] && y >= t[1] && y <= t[3]));
       });
-      const spot = free ?? (must ? places[0]! : null);
-      if (!spot) return false;
-      const [px, py] = spot;
+      const found = free ?? (must ? places[0]! : null);
+      if (!found) return null;
+      const [px, py] = found;
       taken.push([px - 4, py - half, px + w + 4, py + half]);
-      c.textAlign = "left";
-      c.strokeStyle = this.map.labelHalo;
-      c.lineWidth = 4;
-      c.fillStyle = this.map.label;
-      line(text, large, px, note === null ? py : py - 7);
-      if (note !== null) line(note, small, px, py + 8);
-      return true;
+      words.push({ text, note, x: px, y: py });
+      return [px, py - half, px + w, py + half];
     };
-    const { home, place } = this.scene;
-    if (home) {
-      const at = camera.project(home.point);
-      if (at.facing > 0.04) {
-        this.sign(c, at.x, at.y, "home");
-        write(home.label, at.x, at.y, 12, true);
-      }
-    }
-    if (place) {
-      const at = camera.project(place.point);
-      if (at.facing > 0.04) {
-        this.sign(c, at.x, at.y, "place");
-        write(place.label, at.x, at.y, 12, true);
-      }
+    for (const kind of ["home", "place"] as const) {
+      const at = this.spot(camera, kind);
+      if (!at) continue;
+      taken.push([at.x - 9, at.y - 9, at.x + 9, at.y + 9]);
+      place(at.label, at.x, at.y, 12, true);
     }
     let written = 0;
     for (const drawn of this.drawn) {
@@ -338,8 +384,28 @@ export class MarkerLayer {
       const pin = this.byId.get(cluster.lead.id)!;
       const must = pin.state === "active" || pin.state === "selected" || cluster.members.some((m) => m.id === this.hover);
       if (!must && (written >= 14 || cluster.members.length > 1)) continue;
-      if (write(pin.label, x, y, cluster.members.length > 1 ? 16 : 13, must, pin.trouble)) drawn.words = [pin.label, pin.trouble].filter((one) => one !== null).join(", ");
+      const box = place(pin.label, x, y, cluster.members.length > 1 ? 16 : 13, must, pin.trouble);
+      if (box) drawn.words = { text: [pin.label, pin.trouble].filter((one) => one !== null).join(", "), box };
       written++;
+    }
+    return { words, taken };
+  }
+
+  private write(c: CanvasRenderingContext2D, words: readonly Words[]): void {
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    c.lineJoin = "round";
+    c.strokeStyle = this.map.labelHalo;
+    c.lineWidth = 4;
+    c.fillStyle = this.map.label;
+    const line = (text: string, font: string, x: number, y: number): void => {
+      c.font = font;
+      c.strokeText(text, x, y);
+      c.fillText(text, x, y);
+    };
+    for (const { text, note, x, y } of words) {
+      line(text, this.large, x, note === null ? y : y - 7);
+      if (note !== null) line(note, this.small, x, y + 8);
     }
   }
 
@@ -361,8 +427,8 @@ export class MarkerLayer {
   }
 
   /** What the last picture shows, for tests that count it. No tolerance of a picture can hide a sign from them. */
-  get shown(): { exits: string[]; words: string | null }[] {
-    return this.drawn.map(({ cluster, words }) => ({ exits: cluster.members.map((m) => m.id), words }));
+  get shown(): { exits: { ids: string[]; x: number; y: number; words: string | null; box: Box | null }[]; names: readonly { text: string; box: Box }[]; way: readonly Box[] } {
+    return { exits: this.drawn.map(({ x, y, cluster, words }) => ({ ids: cluster.members.map((m) => m.id), x, y, words: words?.text ?? null, box: words?.box ?? null })), names: this.names.shown, way: this.way };
   }
 
   /** Positions are logical pixels of the canvas. The nearest sign wins. */

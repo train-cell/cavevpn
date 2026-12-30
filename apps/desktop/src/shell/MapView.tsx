@@ -94,6 +94,8 @@ export function MapView(): ReactElement {
     };
   }, [pins, exits, activeId, exitId, placeId, homeId, lang, cities]);
 
+  const names = useMemo(() => (void cities, geoIndex.names(lang)), [lang, cities]);
+
   const land = useMemo(() => {
     void cities;
     const paint = new Map<string, number>();
@@ -149,6 +151,7 @@ export function MapView(): ReactElement {
           still={still}
           start={middle ?? NEUTRAL_VIEW}
           scene={scene}
+          names={names}
           land={land}
           label={t("label")}
           onStatus={setStatus}
@@ -171,7 +174,7 @@ export function MapView(): ReactElement {
             </EmptyState>
           </div>
         ) : null}
-        <div className="map__tools" role="group" aria-label={t("tools")}>
+        <div className="map__tools" data-above-map role="group" aria-label={t("tools")}>
           <IconButton side="left" label={t("zoomIn")} disabled={noMap} icon={<Plus size={20} aria-hidden="true" />} onClick={() => engine.current?.zoomBy(1.7)} />
           <IconButton side="left" label={t("zoomOut")} disabled={noMap} icon={<Minus size={20} aria-hidden="true" />} onClick={() => engine.current?.zoomBy(1 / 1.7)} />
           <IconButton side="left" label={t("centre")} disabled={noMap} icon={<LocateFixed size={20} aria-hidden="true" />} onClick={() => engine.current?.centre(middle ?? NEUTRAL_VIEW)} />
@@ -187,7 +190,7 @@ export function MapView(): ReactElement {
           />
         </div>
         {scene.routes.length ? (
-          <ul className="legend" aria-label={t("legend")}>
+          <ul className="legend" data-above-map aria-label={t("legend")}>
             {scene.routes.map((route) => (
               <li key={route.kind} data-kind={route.kind}>
                 <svg width="28" height="6" aria-hidden="true">
@@ -198,7 +201,7 @@ export function MapView(): ReactElement {
             ))}
           </ul>
         ) : homeId === null && (exitId || activeId) ? (
-          <button type="button" className="legend legend--hint" onClick={() => go(app, "settings")}>
+          <button type="button" className="legend legend--hint" data-above-map onClick={() => go(app, "settings")}>
             {t("noHome")}
           </button>
         ) : null}

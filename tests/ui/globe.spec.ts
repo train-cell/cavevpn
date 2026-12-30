@@ -258,8 +258,9 @@ for (const theme of ["dark", "light", "high-contrast"] as const) {
   });
 }
 
-/** What every sign on the map stands for, with the words beside it. */
-const signs = (cave: Cave): Promise<{ exits: string[]; words: string | null }[]> => cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.shown);
+/** What the map shows, as it knows it itself: a sign for each exit or group, and the names on the ground. */
+const shown = (cave: Cave) => cave.page.evaluate(() => [...window.caveDemo!.maps][0]!.shown);
+const words = async (cave: Cave): Promise<(string | null)[]> => (await shown(cave)).exits.map((sign) => sign.words);
 
 /** How much the middle of a sign stands out from the place between its arms, seen without colours. A full sign gives 1. */
 const crossed = (cave: Cave, point: Point): Promise<number> =>
@@ -285,11 +286,10 @@ for (const theme of ["dark", "light", "high-contrast"] as const) {
     await cave.open({ scene: "OFF", theme, lang: "en" });
     await cave.mapReady();
     // Both signs beside it are of exits that can be used. On the flat map Stockholm shares its sign.
-    const look = async (map: string, other: Point, words: string): Promise<void> => {
+    const look = async (map: string, other: Point, name: string): Promise<void> => {
       expect(await crossed(cave, REYKJAVIK), `silent, ${map}`).toBeGreaterThan(3);
       expect(await crossed(cave, other), `not silent, ${map}`).toBeLessThan(1.1);
-      const shown = (await signs(cave)).map((sign) => sign.words);
-      expect(shown).toEqual(expect.arrayContaining(["Reykjavík, Does not answer", words]));
+      expect(await words(cave)).toEqual(expect.arrayContaining(["Reykjavík, Does not answer", name]));
     };
     await look("globe", STOCKHOLM, "Στοκχόλμη");
     await cave.page.getByRole("button", { name: /flat map/i }).click();
@@ -300,9 +300,78 @@ for (const theme of ["dark", "light", "high-contrast"] as const) {
     await cave.page.evaluate(() => window.caveDemo!.agent.setExits((all) => all.map((e) => (e.exitId === "exit-new" ? { ...e, health: "up" as const } : e))));
     await cave.mapReady();
     expect(await crossed(cave, REYKJAVIK)).toBeLessThan(1.1);
-    expect((await signs(cave)).map((sign) => sign.words)).toContain("Reykjavík");
+    expect(await words(cave)).toContain("Reykjavík");
   });
 }
+
+/** Goes to a place at once. */
+const go = async (cave: Cave, point: Point, zoom: number): Promise<void> => {
+  await cave.page.evaluate(([p, z]) => [...window.caveDemo!.maps][0]!.camera.set(p as [number, number], z), [point, zoom] as const);
+  await cave.mapReady();
+};
+
+test("the ground has few names from far away and more from near, in the language of the window", async ({ cave }) => {
+  await cave.open({ scene: "OFF", lang: "el", motion: "on" });
+  await cave.mapReady();
+  const names = async (): Promise<string[]> => (await shown(cave)).names.map((name) => name.text);
+  const far = await names();
+  expect(far).toEqual(expect.arrayContaining(["Ρωσία", "Καναδάς"]));
+  expect(far.length).toBeLessThan(16);
+  await go(cave, [15, 48], 3);
+  const near = await names();
+  expect(near.length).toBeGreaterThan(far.length + 8);
+  expect(near).toEqual(expect.arrayContaining(["Ισπανία", "Παρίσι"]));
+  // Rome is not lost behind the Vatican, which has the same place.
+  expect(near).toContain("Ρώμη");
+  expect(near).not.toContain("Βατικανό");
+  expect(near).not.toContain("Πάτρα");
+  await go(cave, [23, 39], 11);
+  expect(await names()).toEqual(expect.arrayContaining(["Πάτρα", "Θεσσαλονίκη"]));
+
+  // Another language changes the words at once.
+  await cave.page.evaluate(async () => {
+    const { agent } = window.caveDemo!;
+    agent.emit("preferences.changed", { ...(await agent.call("service.status", {})).preferences, language: "en" });
+  });
+  await expect.poll(names).toEqual(expect.arrayContaining(["Patras", "Thessaloniki"]));
+});
+
+test("no name on the ground touches an exit, the route, another name or what stands above the map", async ({ cave }) => {
+  type Box = readonly [number, number, number, number];
+  const meet = (a: Box, b: Box): boolean => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "el", motion: "on" });
+  await cave.mapReady();
+  const map = (await cave.page.getByTestId("map").boundingBox())!;
+  const look = async (): Promise<number> => {
+    const { exits, names, way } = await shown(cave);
+    expect(way.length, "the route is there").toBeGreaterThan(3);
+    const above = await cave.page.locator("[data-above-map]").evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map((b) => [b.left, b.top, b.right, b.bottom]));
+    const others: Box[] = [
+      ...way,
+      ...exits.flatMap(({ x, y, box }): Box[] => [[x - 10, y - 10, x + 10, y + 10], ...(box ? [box] : [])]),
+      ...above.map(([left, top, right, bottom]): Box => [left! - map.x, top! - map.y, right! - map.x, bottom! - map.y]),
+    ];
+    for (const [i, name] of names.entries()) {
+      const [left, top, right, bottom] = name.box;
+      expect(left >= 0 && top >= 0 && right <= map.width && bottom <= map.height, name.text).toBe(true);
+      expect(others.filter((other) => meet(name.box, other)), name.text).toEqual([]);
+      expect(names.slice(i + 1).filter((other) => meet(name.box, other.box)).map((other) => other.text), name.text).toEqual([]);
+    }
+    return names.length;
+  };
+  let seen = 0;
+  for (const zoom of [1, 1.7, 3, 6, 12]) {
+    await go(cave, [12, 48], zoom);
+    seen += await look();
+  }
+  await cave.page.getByRole("button", { name: "Επίπεδος χάρτης" }).click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  for (const zoom of [1, 3, 9]) {
+    await go(cave, [12, 48], zoom);
+    seen += await look();
+  }
+  expect(seen, "there was something to look at").toBeGreaterThan(150);
+});
 
 test("the system setting for reduced motion counts too", async ({ cave }) => {
   await cave.page.emulateMedia({ reducedMotion: "reduce" });

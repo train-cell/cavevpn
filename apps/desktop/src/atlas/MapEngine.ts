@@ -1,4 +1,4 @@
-import { RAD, angularDistance, greatCircle, type LonLat } from "@cavevpn/atlas";
+import { RAD, angularDistance, greatCircle, type LonLat, type MapName } from "@cavevpn/atlas";
 import { MAP_PALETTE, PALETTE, globeDiameter, type ThemeName } from "@cavevpn/ui";
 import { loadCoarse, loadFine, loadPicker, loadRelief } from "./assets";
 import { CameraController, DRAG_THRESHOLD, MAX_ZOOM, type Projection } from "./CameraController";
@@ -89,7 +89,15 @@ export class MapEngine {
     this.measure();
     this.listen();
     running.add(this);
-    void document.fonts?.ready.then(() => this.invalidate());
+    // A weight that only the map uses arrives after its first picture.
+    document.fonts?.addEventListener(
+      "loadingdone",
+      () => {
+        this.signs.fontsChanged();
+        this.invalidate();
+      },
+      { signal: this.off.signal },
+    );
   }
 
   // Drawing ---------------------------------------------------------------
@@ -121,6 +129,7 @@ export class MapEngine {
     this.box = box;
     const [width, height] = [Math.max(1, Math.round(box.width)), Math.max(1, Math.round(box.height))];
     this.camera.frame = { width, height, diameter: globeDiameter(width, height) };
+    this.lookAbove();
     this.invalidate();
   }
 
@@ -137,7 +146,25 @@ export class MapEngine {
 
   setScene(scene: MarkerScene): void {
     this.signs.setScene(scene, performance.now());
+    this.lookAbove();
     this.invalidate();
+  }
+
+  setNames(names: readonly MapName[]): void {
+    this.signs.setNames(names);
+    this.lookAbove();
+    this.invalidate();
+  }
+
+  /** Finds what the page has put above the map. It changes with the scene and with the size, and not while the map moves. */
+  private lookAbove(): void {
+    const { left, top } = this.box ?? this.root.getBoundingClientRect();
+    this.signs.setCovered(
+      [...(this.root.parentElement?.querySelectorAll("[data-above-map]") ?? [])].map((element) => {
+        const box = element.getBoundingClientRect();
+        return [box.left - left, box.top - top, box.right - left, box.bottom - top];
+      }),
+    );
   }
 
   setLand(land: ReadonlyMap<string, number>): void {
@@ -476,7 +503,7 @@ export class MapEngine {
     return this.camera.project(point);
   }
 
-  /** The exits that have a sign now, with the words beside it, for tests that count them. */
+  /** The exits that have a sign now and the names on the ground, for tests that count them. */
   get shown(): MarkerLayer["shown"] {
     return this.signs.shown;
   }

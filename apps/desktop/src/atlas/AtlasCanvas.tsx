@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
-import { formatCoordinates, type LonLat } from "@cavevpn/atlas";
+import { formatCoordinates, type LonLat, type MapName } from "@cavevpn/atlas";
 import type { ThemeName } from "@cavevpn/ui";
 import type { Projection } from "./CameraController";
 import { MapEngine, type MapEvents, type MapStatus } from "./MapEngine";
@@ -13,6 +13,7 @@ interface Props {
   still: boolean;
   start: LonLat;
   scene: MarkerScene;
+  names: readonly MapName[];
   land: ReadonlyMap<string, number>;
   label: string;
   onStatus: (status: MapStatus) => void;
@@ -24,7 +25,7 @@ interface Props {
 
 /** The map as one element. Everything that moves happens outside React. */
 export function AtlasCanvas(props: Props): ReactElement {
-  const { engine, projection, theme, lang, still, scene, land, label } = props;
+  const { engine, projection, theme, lang, still, scene, names, land, label } = props;
   const root = useRef<HTMLDivElement>(null);
   const readout = useRef<HTMLOutputElement>(null);
   const latest = useRef(props);
@@ -64,6 +65,7 @@ export function AtlasCanvas(props: Props): ReactElement {
   useEffect(() => void engine.current?.show(projection), [engine, projection]);
   useEffect(() => engine.current?.setTheme(theme), [engine, theme]);
   useEffect(() => engine.current?.setScene(scene), [engine, scene]);
+  useEffect(() => engine.current?.setNames(names), [engine, names]);
   useEffect(() => engine.current?.setLand(land), [engine, land]);
   useEffect(() => {
     if (engine.current) engine.current.camera.still = still;
@@ -91,7 +93,7 @@ export function AtlasCanvas(props: Props): ReactElement {
           event.preventDefault();
         }}
       />
-      <output ref={readout} className="map__readout cv-num" aria-hidden="true" />
+      <output ref={readout} className="map__readout cv-num" data-above-map aria-hidden="true" />
     </>
   );
 }

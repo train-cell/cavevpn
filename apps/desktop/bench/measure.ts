@@ -14,6 +14,8 @@ export interface Numbers {
   /** With the exits a build starts with, and with a thousand of them where it can have those. */
   search: { ms: number[]; manyMs: number[] };
   drag: { frameMs: number[]; workMs: number[]; longTasksMs: number[]; seconds: number };
+  /** The same close up, where the map writes the most names. */
+  close: Numbers["drag"];
   idle: Quiet;
   hidden: Quiet;
   /** A file that is loaded after every page has been open once is loaded for nothing. */
@@ -422,6 +424,15 @@ export async function measure(browser: Browser, options: Options): Promise<Parti
     out.drag = await drag(main.page, dragSeconds);
     await settle(main.page);
   }
+  if (wants("close")) {
+    const box = (await main.page.locator("canvas").last().boundingBox())!;
+    await main.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let turn = 0; turn < 8; turn++) await main.page.mouse.wheel(0, -120);
+    await settle(main.page);
+    out.close = await drag(main.page, dragSeconds);
+    for (let turn = 0; turn < 12; turn++) await main.page.mouse.wheel(0, 120);
+    await settle(main.page);
+  }
   if (wants("hidden")) {
     const hide = (hidden: boolean): Promise<void> =>
       main.page.evaluate((next) => {
@@ -466,10 +477,11 @@ export function broken(n: Partial<Numbers>): string[] {
     most("globe visible in ms", quantile(n.start.globeMs, 0.5), 800);
   }
   if (n.search) most("search answer p95 in ms", quantile(n.search.manyMs, 0.95), 16);
-  if (n.drag) {
+  for (const [name, one] of [["dragging", n.drag], ["dragging close up", n.close]] as const) {
+    if (!one) continue;
     // Every frame of a 60 Hz display, with a little room for the clock.
-    most("dragging, p95 between frames in ms", quantile(n.drag.frameMs, 0.95), 18);
-    most("dragging, longest task in ms", Math.max(0, ...n.drag.longTasksMs), 50);
+    most(`${name}, p95 between frames in ms`, quantile(one.frameMs, 0.95), 18);
+    most(`${name}, longest task in ms`, Math.max(0, ...one.longTasksMs), 50);
   }
   for (const [name, quiet] of [["idle", n.idle], ["hidden", n.hidden]] as const) {
     if (!quiet) continue;
@@ -508,9 +520,10 @@ export function lines(n: Partial<Numbers>): [name: string, value: string][] {
   if (n.search) {
     for (const [name, all] of [["", n.search.ms], [", 1,000 exits if the build can", n.search.manyMs]] as const) out.push([`search answer${name}, median`, ms(quantile(all, 0.5))], [`search answer${name}, p95`, ms(quantile(all, 0.95))]);
   }
-  if (n.drag) {
-    out.push(["dragging, frames each second", (n.drag.frameMs.length / (n.drag.frameMs.reduce((a, b) => a + b, 0) / 1000)).toFixed(1)]);
-    out.push(["dragging, time between frames p95", ms(quantile(n.drag.frameMs, 0.95))], ["dragging, own work in a frame p95", ms(quantile(n.drag.workMs, 0.95))], ["dragging, long tasks", `${n.drag.longTasksMs.length}${n.drag.longTasksMs.length ? `, worst ${ms(Math.max(...n.drag.longTasksMs))}` : ""}`]);
+  for (const [name, one] of [["dragging", n.drag], ["dragging close up", n.close]] as const) {
+    if (!one) continue;
+    out.push([`${name}, frames each second`, (one.frameMs.length / (one.frameMs.reduce((a, b) => a + b, 0) / 1000)).toFixed(1)]);
+    out.push([`${name}, time between frames p95`, ms(quantile(one.frameMs, 0.95))], [`${name}, own work in a frame p95`, ms(quantile(one.workMs, 0.95))], [`${name}, long tasks`, `${one.longTasksMs.length}${one.longTasksMs.length ? `, worst ${ms(Math.max(...one.longTasksMs))}` : ""}`]);
   }
   for (const [name, q] of [["idle", n.idle], ["hidden", n.hidden]] as const) if (q) out.push([`${name} ${q.seconds} s, frames / draws`, `${q.frames} / ${q.draws}`], [`${name}, processor each second`, ms(q.busyMs)]);
   if (n.memory) {

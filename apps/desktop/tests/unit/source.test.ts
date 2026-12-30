@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MAP_PALETTE, PALETTE, contrastRatio } from "@cavevpn/ui";
+import { nameColour } from "../../src/atlas/NameLayer";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const files = (dir: string, types: RegExp): string[] =>
@@ -25,6 +26,9 @@ describe("the styles", () => {
       expect(contrastRatio(ui.ok, map.sea), `${theme} active route`).toBeGreaterThanOrEqual(3);
       expect(contrastRatio(ui.accent, map.sea), `${theme} preview route`).toBeGreaterThanOrEqual(3);
       expect(contrastRatio(ui.text, map.sea), `${theme} names`).toBeGreaterThanOrEqual(4.5);
+      // The names on the ground have an outline of their own, which also holds on a bright country.
+      expect(contrastRatio(nameColour(map), map.labelHalo), `${theme} names on the ground`).toBeGreaterThanOrEqual(7);
+      for (const ground of [map.sea, map.land]) expect(contrastRatio(nameColour(map), ground), `${theme} names on the ground`).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
