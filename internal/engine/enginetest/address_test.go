@@ -233,6 +233,34 @@ func TestConsentWithdrawnDuringTheQuestion(t *testing.T) {
 	})
 }
 
+// The answer for IPv6 is there and wrong, the one for IPv4 is still on its way,
+// and in this moment the person switches the service off. What was heard counts.
+func TestConsentWithdrawnBetweenTwoAnswers(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.both(nil)
+		a.addProfile("p2", set{"failureMode": "strict"})
+		a.wantOp(a.connect("p2"), "ok", "")
+		a.until("EXIT_ACTIVE")
+		w.mu.Lock()
+		w.address[false] = addr("2001:db8:99::99")
+		w.addrSlow = map[bool]time.Duration{true: time.Second}
+		w.mu.Unlock()
+		check := make(chan struct{})
+		b := w.app(ann)
+		go func() {
+			b.ask("health.run", set{"checks": []string{"exitIp"}, "revealExitIp": false})
+			close(check)
+		}()
+		time.Sleep(200 * time.Millisecond)
+		a.ask("preferences.patch", set{"exitIpVerifierUrl": nil})
+		<-check
+		a.within(secondQuestion, "BLOCKED EXIT_MISMATCH")
+		if w.os.now() != "closed" {
+			t.Errorf("applications reach %q", w.os.now())
+		}
+	})
+}
+
 func TestConsentWithdrawnFromAProfileThatNeedsIt(t *testing.T) {
 	in(t, func(w *world) {
 		a, x := w.ready(nil)

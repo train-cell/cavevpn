@@ -256,6 +256,8 @@ func (e *Engine) askAddress(ctx context.Context, l *link) addresses {
 	same := val(e.m.prefs.ExitIPVerifierURL) == url
 	e.mu.Unlock()
 	if !same {
+		// One family may have got its answer before that. A wrong one still counts.
+		e.judged(l, a)
 		return e.notAsked(l)
 	}
 	e.tellProbe(agentapi.Probe{Check: CheckExitIP, Outcome: outcome(a.v4.IsValid() || a.v6.IsValid(), context.Cause(ctx)), Duration: time.Since(begin)})

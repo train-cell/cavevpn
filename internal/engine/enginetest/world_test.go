@@ -79,6 +79,8 @@ type world struct {
 	srv     *ipc.Server
 	line    *pipes
 	served  chan struct{}
+
+	addrSlow map[bool]time.Duration // how much longer the answer for one family takes
 }
 
 // contract is read once. That takes longer than many a test.
@@ -127,10 +129,10 @@ func (w *world) options() engine.Options {
 		Address: func(ctx context.Context, _ string, v4 bool, names []netip.Addr) (netip.Addr, error) {
 			w.mu.Lock()
 			w.asked++
-			a, err := w.address[v4], w.addrErr
+			a, err, slow := w.address[v4], w.addrErr, w.addrSlow[v4]
 			w.mu.Unlock()
 			select {
-			case <-time.After(40 * time.Millisecond):
+			case <-time.After(40*time.Millisecond + slow):
 			case <-ctx.Done():
 				return netip.Addr{}, ctx.Err()
 			}
