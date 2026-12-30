@@ -2308,26 +2308,34 @@
     {
       "id": "F-INTEL-MACS",
       "what": {
-        "en": "Macs with an Intel processor.",
-        "el": "Mac με επεξεργαστή Intel."
+        "en": "Macs with an Intel processor, with a package of their own.",
+        "el": "Mac με επεξεργαστή Intel, με δικό τους πακέτο."
       },
-      "needs": {
-        "en": "Such a Mac to test with. The package holds only the version for Apple silicon.",
-        "el": "Ένα τέτοιο Mac για δοκιμές. Το πακέτο έχει μόνο την έκδοση για Apple silicon."
+      "limit": {
+        "en": "It has run only on a hosted Mac with macOS 15.",
+        "el": "Έχει τρέξει μόνο σε Mac του GitHub με macOS 15."
       },
       "privacy": {
         "en": "The same rules as on other Macs.",
         "el": "Οι ίδιοι κανόνες με τα άλλα Mac."
       },
-      "stage": "ROADMAP",
+      "needs": {
+        "en": "macOS 14 or later. The package for Intel is built apart from the one for Apple silicon.",
+        "el": "macOS 14 ή νεότερο. Το πακέτο για Intel χτίζεται χωριστά από αυτό για Apple silicon."
+      },
+      "stage": "M5",
       "platforms": {
-        "linux-arm64": "planned",
-        "linux-x64": "planned",
-        "macos-arm64": "planned",
-        "windows-x64": "planned"
+        "linux-arm64": "not_applicable",
+        "linux-x64": "not_applicable",
+        "macos-arm64": "hosted",
+        "windows-x64": "not_applicable"
       },
       "tests": [],
-      "proof": []
+      "proof": [
+        "tools/real-systems/macos.py::install",
+        "tools/real-systems/macos.py::connected",
+        "tools/real-systems/macos.py::every_packet"
+      ]
     }
   ],
   "suites": [

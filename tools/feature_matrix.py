@@ -43,7 +43,7 @@ WORDS = {
         "how": "**Nothing on this page was proven on a computer that somebody uses every day.** The status says where the proof ran:",
         "places": (
             ("lab", "real Linux with the real WireGuard, in containers on one computer. For arm64 that is a Mac, for x86_64 a hosted machine."),
-            ("hosted", "a virtual Mac or a Windows Server 2025 of GitHub, thrown away after the run."),
+            ("hosted", "a hosted Mac or a Windows Server 2025 of GitHub, thrown away after the run."),
             ("tests", "tests of the code with a stand-in for the system, or of the pages in a browser. No real network was changed."),
             ("implemented_unverified", "it is built for this system, and nothing here proves it there.")),
         "made": "`python3 tools/feature_matrix.py` writes this page from `features.json` and refuses a claim whose test does not exist.",
@@ -57,7 +57,7 @@ WORDS = {
         "desktop": "verified in daily use", "hosted": "verified on a hosted machine", "lab": "verified in the lab", "tests": "verified by tests only",
         "implemented_unverified": "built, not verified", "not_applicable": "does not apply",
         "none": "none yet",
-        "linux-arm64": "Linux arm64", "linux-x64": "Linux x86_64", "macos-arm64": "macOS arm64", "windows-x64": "Windows x64",
+        "linux-arm64": "Linux arm64", "linux-x64": "Linux x86_64", "macos-arm64": "macOS", "windows-x64": "Windows x64",
     },
     "el": {
         "title": "Πίνακας λειτουργιών",
@@ -67,7 +67,7 @@ WORDS = {
         "how": "**Τίποτα εδώ δεν αποδείχθηκε σε υπολογιστή που κάποιος χρησιμοποιεί κάθε μέρα.** Η κατάσταση λέει πού έτρεξε η απόδειξη:",
         "places": (
             ("lab", "πραγματικό Linux με το πραγματικό WireGuard, σε containers μέσα σε έναν υπολογιστή. Για arm64 είναι ένα Mac, για x86_64 ένα μηχάνημα του GitHub."),
-            ("hosted", "εικονικό Mac ή Windows Server 2025 του GitHub, που πετιέται μετά την εκτέλεση."),
+            ("hosted", "Mac ή Windows Server 2025 του GitHub, που πετιέται μετά την εκτέλεση."),
             ("tests", "τεστ του κώδικα με αντικαταστάτη του συστήματος, ή των σελίδων σε browser. Κανένα πραγματικό δίκτυο δεν άλλαξε."),
             ("implemented_unverified", "έχει χτιστεί για αυτό το σύστημα, και τίποτα εδώ δεν το αποδεικνύει εκεί.")),
         "made": "Τη σελίδα τη γράφει το `python3 tools/feature_matrix.py` από το `features.json` και αρνείται έναν ισχυρισμό όταν το τεστ του δεν υπάρχει.",
@@ -81,7 +81,7 @@ WORDS = {
         "desktop": "επαληθευμένο στην καθημερινή χρήση", "hosted": "επαληθευμένο σε μηχάνημα του GitHub", "lab": "επαληθευμένο στο εργαστήριο", "tests": "επαληθευμένο μόνο με τεστ",
         "implemented_unverified": "υπάρχει, δεν έχει επαληθευτεί", "not_applicable": "δεν αφορά",
         "none": "καμία ακόμη",
-        "linux-arm64": "Linux arm64", "linux-x64": "Linux x86_64", "macos-arm64": "macOS arm64", "windows-x64": "Windows x64",
+        "linux-arm64": "Linux arm64", "linux-x64": "Linux x86_64", "macos-arm64": "macOS", "windows-x64": "Windows x64",
     },
 }
 
