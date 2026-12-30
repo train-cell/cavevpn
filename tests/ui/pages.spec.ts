@@ -786,6 +786,27 @@ test.describe("settings and help", () => {
     await cave.page.getByLabel("Search help").fill("qqqq");
     await expect(cave.page.locator("main")).toContainText("No topic for");
   });
+
+  // Each of these once promised more than the service does.
+  const honest = {
+    "what becomes of a pause during sleep and after a restart": {
+      topic: ["Pause and automatic connection", "Παύση και αυτόματη σύνδεση"],
+      en: ["the pause goes on and traffic leaves without the VPN until the time that the state shows", "If it wakes up later, the VPN connects again by itself", "After a restart of the computer there is no pause any more, but the VPN is off"],
+      el: ["η παύση συνεχίζεται και η κίνηση βγαίνει χωρίς VPN μέχρι την ώρα που γράφει η κατάσταση", "Αν ξυπνήσει αργότερα, το VPN συνδέεται ξανά μόνο του", "δεν υπάρχει πια παύση, αλλά το VPN είναι κλειστό"],
+      never: /pause is cancelled|παύση ακυρώνεται/,
+    },
+  };
+  for (const [what, { topic: [english, greek], en, el, never }] of Object.entries(honest)) {
+    test(`help says ${what}`, async ({ cave }) => {
+      for (const [lang, title, texts] of [["en", english, en], ["el", greek, el]] as const) {
+        await cave.open({ lang }, "help");
+        const topic = cave.page.locator("details").filter({ hasText: title! });
+        await topic.locator("summary").click();
+        for (const text of texts) await expect(topic, lang).toContainText(text);
+        await expect(topic, lang).not.toContainText(never);
+      }
+    });
+  }
 });
 
 test("every page says honestly that the service is away", async ({ cave }) => {
