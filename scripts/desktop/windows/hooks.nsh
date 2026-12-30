@@ -8,6 +8,8 @@
 !define SERVICE "${TAURIDIR}\..\..\..\target\windows-service"
 ; Only administrators can change this folder, and the service runs from no other.
 !define CAVE_HOME "$PROGRAMFILES64\Cave VPN"
+; Who may change it: programAccess in internal/platform/windows/protected.go.
+!define CAVE_ACCESS "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
 
 !define MUI_CUSTOMFUNCTION_GUIINIT ProposeAnUpdate
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "$(whatGoes)"
@@ -62,6 +64,28 @@ Var SetupSaid
   DetailPrint "cavevpn-setup ${what}: $SetupCode $SetupSaid"
 !macroend
 
+; A folder that NSIS makes in Program Files can belong to the person who
+; installs, and then every program of that person could exchange the service. So
+; it gets its rights in the moment in which it is made, before anything is in
+; it. Tauri has already made one here: it is empty after a first start and goes
+; away. One with programs in it stays, and cavevpn-setup looks at its rights.
+!macro MakeHome
+  SetOutPath "$PLUGINSDIR" ; the folder in which a program stands cannot go away
+  RMDir "${CAVE_HOME}"
+  StrCpy $0 "${CAVE_ACCESS}"
+  StrCpy $3 "${CAVE_HOME}"
+  System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w r0, i 1, *p .r1, p 0) i .r4'
+  ${If} $4 <> 0
+    System::Call '*(&l4, p r1, i 0) p .r2'
+    System::Call 'kernel32::CreateDirectoryW(w r3, p r2) i .r4'
+    System::Free $2
+    System::Call 'kernel32::LocalFree(p r1)'
+  ${EndIf}
+  ${IfNot} ${FileExists} "${CAVE_HOME}\*.*"
+    !insertmacro StopWith "$(noService)"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ${If} $INSTDIR != "${CAVE_HOME}" ; /D= on the command line
     !insertmacro StopWith "$(onlyThere)"
@@ -70,6 +94,7 @@ Var SetupSaid
 
   ; The service first. If that fails there is no window without a service, and
   ; cavevpn-setup has put the version before back.
+  !insertmacro MakeHome
   SetOutPath "${CAVE_HOME}\new"
   File "${SERVICE}\cavevpn-agent.exe"
   File "${SERVICE}\cavevpn.exe"

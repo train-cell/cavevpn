@@ -1,7 +1,9 @@
 package windows
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +106,16 @@ func TestProtected(t *testing.T) {
 		if err := protected(way); err != nil {
 			t.Errorf("%s: refused", name)
 		}
+	}
+}
+
+// The installer with the window makes the folder before a program of ours runs.
+func TestInstallerGivesTheSameRights(t *testing.T) {
+	b, err := os.ReadFile("../../../scripts/desktop/windows/hooks.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `!define CAVE_ACCESS "`+programAccess+`"`) {
+		t.Error("the installer makes the folder of the programs with other rights than cavevpn-setup")
 	}
 }
