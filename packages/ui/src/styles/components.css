@@ -492,6 +492,10 @@
   align-items: center;
   gap: 5px;
   font: 500 0.75rem/1.125rem var(--cv-font);
+}
+
+/* Not in the rule above: it comes after the tones and would take their colour. */
+.cv-badge--neutral {
   color: var(--cv-text-2);
 }
 
