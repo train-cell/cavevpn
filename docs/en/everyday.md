@@ -65,10 +65,12 @@ A new key makes sense when a computer was lost, sold or in the hands of others. 
 | Key | How |
 |---|---|
 | Of this computer, at your exit server | **Add exit**, **My own server**, **One more**. Run the shown command on the server and bring the new file back, as in [the guide](exit.md#5-bring-the-file-home). Connect with it. Then remove the old one there: `sudo cavectl exit list` and `sudo cavectl exit remove --device <fingerprint>` |
-| Of a phone at the home gateway | Make a new key in the WireGuard app. In the panel open the device and press **New key**. The old one stops at once |
-| Of a computer with Cave VPN at the home gateway | **Leave the gateway** in the app, join again with a new invitation, then revoke the old device in the panel |
+| Of a phone at the home gateway | In the panel open the device, press **New key** and follow the steps. The phone scans a code and makes another key in the WireGuard app. The old one works until the phone has answered with the new one |
+| Of a computer with Cave VPN at the home gateway | The same **New key** in the panel. On the computer that you are using the app then does the rest. If it is connected through the gateway, disconnect first |
 | Of the exit server itself | `sudo cavectl uninstall` there, then set it up again. Every computer needs a new file |
-| In a file of a provider | Get a new file from the provider. Then **Edit exit**, **New configuration file** |
+| In a file of a provider | Get a new file from the provider. Then **Edit exit**, and under **New connection details** press **Choose file** |
+
+At a home gateway, **Revoke access** is the better choice when somebody else could have the old key. It works at once.
 
 **Way back:** none for a removed key. It is never accepted again. Until then, choose the old exit and connect.
 

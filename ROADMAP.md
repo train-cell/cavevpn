@@ -11,7 +11,7 @@ None of this is in the first version, and the app does not show or promise it. W
 
 ## Later
 
-- **Phones.** Android and iOS need apps of their own on top of the VPN service of each system. Until then the app of WireGuard works with a gateway, and a picture code would save typing.
+- **Phones.** Android and iOS need apps of their own on top of the VPN service of each system. Until then the app of WireGuard works with a gateway. It scans a QR code, and nobody types a key.
 - **Split tunneling.** Chosen programs outside the tunnel, or only chosen ones inside. It needs leak tests of its own, because every exception is a way out.
 - **Virtual machines on Windows.** The block does not hold them yet. Windows 11 has a firewall of its own for Hyper-V and WSL 2 that could.
 - **Windows on ARM and more Linux distributions.** Only after tests on real computers with them.
