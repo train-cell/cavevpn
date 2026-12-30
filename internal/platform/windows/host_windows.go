@@ -62,7 +62,7 @@ func (s *system) missing() []string {
 		miss = append(miss, "programs-that-only-administrators-can-change")
 	}
 	if driverOnce() != nil {
-		miss = append(miss, "signed-wireguard-driver")
+		miss = append(miss, missingDriver)
 	}
 	if groupPolicyNames() {
 		// Windows then ignores every rule that did not come from the policy.
