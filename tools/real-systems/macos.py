@@ -24,6 +24,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -39,7 +40,7 @@ from common import EXIT, WEB4, WEB6, Failed, NotProvoked, Report, Watchdog, chec
 
 LABEL = "io.github.train-cell.cavevpn.agent"
 PACKAGE = "io.github.train-cell.cavevpn"
-STORE = "io.github.train-cell.cavevpn.store"
+STORE, KEYCHAIN = "io.github.train-cell.cavevpn.store", "/Library/Keychains/System.keychain"
 HOME = "/Library/Application Support/Cave VPN"
 AGENT, CAVEVPN = f"{HOME}/bin/cavevpn-agent", "/usr/local/bin/cavevpn"
 PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
@@ -657,6 +658,41 @@ class Mac:
         name = self.address_of(self.new_name())
         check(WEB4 in name, f"names do not go through the tunnel: the system answers {name}")
 
+    # What the search for a key has to have seen, or it proves nothing.
+    KEPT = (r"service\.log", r"agent\.db", r".*\.secret")
+
+    def places(self):
+        """Where a key could have been written down: what the service keeps, what it has while it runs, and what macOS keeps of a crash."""
+        crashes = "Library/Logs/DiagnosticReports"
+        return [HOME, os.path.dirname(SOCKET), PLIST, f"/{crashes}", f"/Users/{self.user}/{crashes}", f"/var/root/{crashes}", "/cores", str(self.report.folder)]
+
+    def arguments(self):
+        return lines(self.sh("ps", "-axww", "-o", "command").stdout)
+
+    @contextlib.contextmanager
+    def showing(self, text):
+        """A harmless program that has this as an argument."""
+        p = self.background(sys.executable, "-c", "import time; time.sleep(60)", text)
+        try:
+            time.sleep(0.5)
+            yield
+        finally:
+            p.kill()
+            p.wait(10)
+
+    def kept(self):
+        """The folder of the secrets and everything in it: owner and rights."""
+        folder = Path(f"{HOME}/secrets")
+        return {str(f): (f.lstat().st_uid, stat.S_IMODE(f.lstat().st_mode)) for f in (folder, *folder.iterdir())}
+
+    def person(self, *cmd):
+        """What the person at this Mac gets, and how it ended. The first may be a secret."""
+        try:
+            r = self.sh(*cmd, user=self.user, ok=False, timeout=15, secret=True)
+        except Failed:
+            return "", "no answer within 15 s"
+        return r.stdout.strip(), " ".join(f"{r.returncode} {r.stderr.strip()}".split())[-160:]
+
     # ----------------------------------------------------------------- when something went wrong
 
     def diagnose(self, name):
@@ -715,7 +751,7 @@ def pieces(m):
         "receipts": [x for x in m.sh("pkgutil", "--pkgs").stdout.split() if "cavevpn" in x],
         "service": ["loaded"] if m.sh("launchctl", "print", f"system/{LABEL}", ok=False).returncode == 0 else [],
         "programs": [x for x in m.sh("ps", "-axo", "command").stdout.splitlines() if x.startswith(HOME)],
-        "key": ["in the system keychain"] if m.sh("security", "find-generic-password", "-s", STORE, "/Library/Keychains/System.keychain", ok=False).returncode == 0 else [],
+        "key": ["in the system keychain"] if m.sh("security", "find-generic-password", "-s", STORE, KEYCHAIN, ok=False).returncode == 0 else [],
     }
 
 
@@ -1256,6 +1292,32 @@ def crash(m):
     loud = [x[:80] for x in new.splitlines() if re.search(r"goroutine \d|0x[0-9a-f]{2}|\.go:\d", x)]
     check(not loud, f"the log shows where and with what it broke: {loud[:5]}")
     return f"the log says {new.splitlines()[-1]!r} and shows no argument; connected again, 0 packets beside the tunnel"
+
+
+@phase("After connections and a crash: can anybody read the key of the exit, and who can open the place where it is kept?", 90, ("import_exit",))
+def key_in_sight(m):
+    m.connect()
+    m.works()  # so the service has the key in its hands at this moment
+    said, wrong = common.out_of_sight(m, common.keys_in(m.work / "keys" / "client.conf")), []
+    kept = m.kept()
+    secret = [f for f in kept if f.endswith(".secret")]
+    check(secret, f"the service keeps no secret in {[*kept]}")
+    wrong += [f"{f} belongs to {uid} with the rights {mode:o}" for f, (uid, mode) in kept.items() if uid or mode & 0o077]
+    for what, cmd in (("list the folder", ["ls", f"{HOME}/secrets"]), ("read a secret", ["head", "-c", "4", secret[0]])):
+        check(m.sh(*cmd).stdout.strip(), f"nobody can {what}, so a refusal says nothing")
+        got, how = m.person(*cmd)
+        if got or "Permission denied" not in how:
+            wrong.append(f"the person at this Mac wants to {what} and gets {len(got)} characters, {how}")
+    item = ["security", "find-generic-password", "-a", "cavevpn", "-s", STORE, "-w", KEYCHAIN]
+    key = m.sh(*item, secret=True).stdout.strip()
+    check(re.fullmatch(r"[0-9a-f]{64}", key), "the key of the store is not in the system keychain, not even for an administrator")
+    got, how = m.person(*item)
+    if got:
+        wrong.append(f"the person at this Mac asks the system keychain for the key of the store and gets {'it' if got == key else f'{len(got)} characters'}, {how}")
+    m.disconnect()
+    check(not wrong, f"FAULT: {'; '.join(wrong)}. Apart from that: {said}")
+    return (f"{said}; it is in {len(secret)} encrypted files that only root can open, and the key to them is in the system keychain; the person at this Mac cannot list the folder, "
+            f"cannot read a file, and gets from the keychain: {how}")
 
 
 @phase("PF stays on while somebody needs it. Does the service keep a place of its own there, and give it back?", 60, ("import_exit",))

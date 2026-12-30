@@ -10,6 +10,7 @@ thrown away afterwards, because the scenarios change the network, the firewall a
 the DNS of the computer they run on.
 """
 import argparse
+import base64
 import contextlib
 import ipaddress
 import json
@@ -299,6 +300,79 @@ def difference(before, after):
         a, b = before.get(part, []), after.get(part, [])
         out += [f"{part}: gone: {x}" for x in a if a.count(x) > b.count(x)] + [f"{part}: new: {x}" for x in b if b.count(x) > a.count(x)]
     return list(dict.fromkeys(out))
+
+
+# ------------------------------------------------------------ is a key in sight?
+
+
+def keys_in(file):
+    """The two secrets in the file of an exit. They stay in this program: in no argument, no log and no report."""
+    keys = re.findall(r"^(?:PrivateKey|PresharedKey) = (\S+)$", Path(file).read_text(), re.M)
+    check(len(keys) == 2 and all(len(base64.b64decode(k)) == 32 for k in keys), f"the file of the exit has {len(keys)} keys, so there is nothing to look for")
+    return keys
+
+
+def written(key):
+    """The ways in which somebody may have written a key down: its bytes, base64 and hex, and the last two also as Windows writes text."""
+    raw = base64.b64decode(key)
+    texts = {key.rstrip("="), base64.urlsafe_b64encode(raw).decode().rstrip("="), raw.hex(), raw.hex().upper()}
+    return [raw, *(t.encode(code) for t in texts for code in ("ascii", "utf-16-le"))]
+
+
+def contents(file):
+    """What is in it, or nothing when it went away meanwhile. A database closes parts of its files for moments, and Windows then refuses to read them."""
+    for last in (False, False, True):
+        try:
+            return file.read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            if not file.stat().st_size:
+                return b""  # a file that is only there to be locked
+            check(not last, f"{file} cannot be read, so nobody knows what is in it: {e}")
+            time.sleep(0.3)
+
+
+def look_for(keys, places, programs):
+    """Where one of the keys can be read, and every file that was looked at. It says only where, never what."""
+    ways = [w for k in keys for w in written(k)]
+    found, files = [], []
+    for place in map(Path, places):
+        for file in [place] if place.is_file() else sorted(place.rglob("*")):
+            if file.is_symlink() or not file.is_file():
+                continue
+            data = contents(file)
+            if data is None:
+                continue
+            files.append(str(file))
+            if any(w in data for w in ways):
+                found.append(str(file))
+    return found + [f"an argument of {line.split()[0]}" for line in programs if any(w in line.encode() for w in ways)], files
+
+
+def out_of_sight(m, keys):
+    """Nobody can read the keys anywhere. The same search then has to find another one, which is put there on purpose, or finding nothing says nothing."""
+    programs = m.arguments()
+    found, files = look_for(keys, m.places(), programs)
+    m.report.keep("searched.json", files)
+    names = {Path(f).name for f in files}
+    missing = [x for x in m.KEPT if not any(re.fullmatch(x, n) for n in names)]
+    check(not missing and len(programs) > 5, f"{len(files)} files and {len(programs)} programs were searched, and not among them: {missing}")
+    check(not found, f"FAULT: the key of the exit can be read in {found}")
+    other, state = base64.b64encode(os.urandom(32)).decode(), Path(m.places()[0])
+    planted = {state / "planted-1.txt": f'{{"why": "{other}"}}\n'.encode(), state / "planted-2.bin": b"\0" * 99 + base64.b64decode(other) + b"\0", state / "planted-3.txt": f"key={other}".encode("utf-16")}
+    try:
+        for file, data in planted.items():
+            file.write_bytes(data)
+        with m.showing(other):
+            found = look_for([other], m.places(), m.arguments())[0]
+    finally:
+        for file in planted:
+            file.unlink(missing_ok=True)
+    check(len([x for x in found if "planted-" in x]) == 3 and len(found) > 3, f"the search does not find what the test put there itself, so it proves nothing: {found}")
+    ours = [Path(f).name for f in files if f.startswith(str(state))]
+    return (f"neither key of the exit is in {len(files)} files or in the arguments of {len(programs)} programs, as bytes, base64 or hex; {len(ours)} of the files are of the service: "
+            f"{', '.join(sorted(set(ours))[:30])}; a key put there on purpose was found all 4 times")
 
 
 # ------------------------------------------------------------------- the phases
