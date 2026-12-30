@@ -127,14 +127,30 @@ var samples = []netip.Addr{netip.MustParseAddr("1.0.0.1"), netip.MustParseAddr("
 	netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("2600::1")}
 
 func (a *Adapter) checkRoute(p platform.Plan, link uint64) platform.Finding {
-	for _, s := range samples {
-		if policy.CoversFamily(p.Tunnel.AllowedIPs, s.Is6()) && !a.sys.routesTo(link, s) {
+	others := a.sys.bypass(link)
+	for _, v6 := range []bool{false, true} {
+		if !policy.CoversFamily(p.Tunnel.AllowedIPs, v6) {
+			continue
+		}
+		// An address that another route takes says nothing about ours. With none
+		// left to ask about, nothing of this family goes into the tunnel.
+		asked := false
+		for _, s := range samples {
+			if s.Is6() != v6 || slices.ContainsFunc(others, func(o netip.Prefix) bool { return o.Contains(s) }) {
+				continue
+			}
+			if !a.sys.routesTo(link, s) {
+				return finding("fail", reasonRouteMissing)
+			}
+			asked = true
+		}
+		if !asked {
 			return finding("fail", reasonRouteMissing)
 		}
 	}
 	// Windows has one routing table. Traffic to these places does not leave in
 	// the open, because the guard blocks it, but it does not work either.
-	if len(a.sys.bypass(link)) > 0 {
+	if len(others) > 0 {
 		return finding("unknown", reasonBypassRoute)
 	}
 	return finding("pass", "")

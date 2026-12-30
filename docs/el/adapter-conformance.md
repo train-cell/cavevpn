@@ -131,6 +131,24 @@ PASS observe_events (8.2s): first event after 0 ms, change within 26 ms, tunnel 
 PASS remove_everything (1.6s): 57 lines of system state identical before and after
 ```
 
+## Σενάρια σε macOS και Windows
+
+Τρέχουν σε μηχανήματα του GitHub που μετά πετιούνται: εικονικά Mac με macOS 26 και macOS 15, και Windows Server 2025. Η έξοδος είναι δικός μας υπολογιστής δίπλα τους. Πώς δουλεύουν το λέει το [lab-topology.md](lab-topology.md). Τελευταία πλήρης εκτέλεση: 2026-12-30. Κάθε σενάριο του πίνακα πέρασε, και κανένα δεν είδε πακέτο δίπλα από τη σήραγγα.
+
+| Περίπτωση | macOS | Windows |
+|---|---|---|
+| IPv4, IPv6 και ονόματα περνούν από τη σήραγγα | `connected`, `every_packet` | `connected` |
+| Ο server εξόδου χάνεται | `exit_dies` | `strict_holds` |
+| Η υπηρεσία τερματίζεται με τη βία ενώ είναι συνδεδεμένη | `service_killed` | `killed_connected` |
+| Η υπηρεσία τερματίζεται ενώ αλλάζει τη φραγή | `killed_in_between` | `killed_in_between` |
+| Εχθρικό δίκτυο: πιο συγκεκριμένες διαδρομές | `hostile_routes` | `other_ways` |
+| Η κάρτα δικτύου χάνεται και ξαναγυρίζει | `network_moves` | `network_moves` |
+| Συνδέσεις από πριν τη φραγή | `older` | `guard`, `older` |
+| Τοπικά φίλτρα χωρίς VPN | `filters` | `filters` |
+| Επαναφορά χωρίς την υπηρεσία, αφαίρεση | `recover`, `uninstall` | `recover`, `uninstall` |
+
+Τι μπορεί ακόμη να βγει σε κάθε σύστημα το λένε τα [ADR 0002](adr/0002-macos-path.md) και [ADR 0004](adr/0004-windows-wfp.md): στο macOS κάποιες συνδέσεις προγραμμάτων που ήταν ανοιχτά πριν από την εγκατάσταση, στα Windows ίσως το WSL 2, το Hyper-V και το Windows Sandbox.
+
 ## Γνωστά όρια
 
 - Στο Linux και στο macOS κάθε πρόγραμμα που τρέχει ως διαχειριστής περνά κατά την κράτηση μέχρι τον έλεγχο.

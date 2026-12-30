@@ -126,9 +126,11 @@ func (m *pc) uplink(v6 bool) (uplink, error) {
 	}
 	return uplink{index: 5, mtu: 1500, gateway: addr("192.168.1.1")}, nil
 }
-func (m *pc) nets() []policy.LocalNet          { return nil }
-func (m *pc) routesTo(uint64, netip.Addr) bool { return m.link != nil }
-func (m *pc) bypass(uint64) []netip.Prefix     { return m.detour }
+func (m *pc) nets() []policy.LocalNet { return nil }
+func (m *pc) routesTo(_ uint64, to netip.Addr) bool {
+	return m.link != nil && !slices.ContainsFunc(m.detour, func(d netip.Prefix) bool { return d.Contains(to) })
+}
+func (m *pc) bypass(uint64) []netip.Prefix { return m.detour }
 func (m *pc) ask(ctx context.Context, s netip.Addr) bool {
 	if m.silent[s] {
 		<-ctx.Done()
@@ -485,6 +487,10 @@ func TestVerifyLooksAtTraffic(t *testing.T) {
 	m.detour = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/25")}
 	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonBypassRoute || v.Block.Status != "pass" {
 		t.Errorf("%+v", v)
+	}
+	m.detour = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1")}
+	if v, _ := a.Verify(context.Background(), testPlan()); v.Route.ReasonCode != reasonRouteMissing {
+		t.Errorf("everything goes elsewhere, and it says %+v", v.Route)
 	}
 }
 
