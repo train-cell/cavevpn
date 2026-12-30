@@ -186,6 +186,36 @@ func TestDamagedNewerOrForeignFilesStayUntouched(t *testing.T) {
 	}
 }
 
+// Something is in the way of the last step. Everything goes back to its place.
+func TestRestoreThatFailsChangesNothing(t *testing.T) {
+	path := filled(t)
+	backup, wal := path+".backup", path+"-wal"
+	a := openAgent(t, path, AgentOptions{})
+	if err := a.Backup(backup); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	for file, text := range map[string]string{path: "damaged", wal: "of the damaged one"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(path+".damaged-"+t0.UTC().Format("20060102T150405Z")+"/in/the/way", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreAgent(backup, path, t0); err == nil {
+		t.Fatal("it says that it worked")
+	}
+	for file, text := range map[string]string{path: "damaged", wal: "of the damaged one"} {
+		if b, _ := os.ReadFile(file); string(b) != text {
+			t.Errorf("%s is %q", filepath.Base(file), b)
+		}
+	}
+	if _, err := os.Stat(path + ".restore"); err == nil {
+		t.Error("half of the work is left behind")
+	}
+}
+
 func TestFullDiskRefusesTheWriteAndKeepsTheState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.db")
 	openAgent(t, path, AgentOptions{}).Close()

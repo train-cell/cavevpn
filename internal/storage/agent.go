@@ -318,29 +318,66 @@ func withoutRecord(path string) error {
 	return errors.Join(err, db.Close())
 }
 
-// RestoreAgent puts a backup in place of the database and keeps the replaced
-// file next to it. Only a person may ask for this.
-func RestoreAgent(backup, path string, now time.Time) (kept string, err error) {
+// CheckCopy says when a backup was made. It fails with os.ErrNotExist when
+// there is none, and with another error when this program cannot read it.
+func CheckCopy(backup string) (made time.Time, err error) {
 	if v, err := inspectAgent(backup); err != nil {
-		return "", err
+		return made, err
 	} else if v == 0 {
-		return "", os.ErrNotExist
+		return made, os.ErrNotExist
 	}
-	b, err := os.ReadFile(backup)
+	st, err := os.Stat(backup)
 	if err != nil {
+		return made, err
+	}
+	return st.ModTime(), nil
+}
+
+// RestoreAgent puts a backup in place of the database and keeps the replaced
+// file next to it, if there was one. After an error everything is as it was.
+// Only a person may ask for this.
+func RestoreAgent(backup, path string, now time.Time) (kept string, err error) {
+	if _, err := CheckCopy(backup); err != nil {
 		return "", err
 	}
 	tmp := path + ".restore"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if err := copyFile(backup, tmp); err != nil {
+		os.Remove(tmp)
 		return "", err
 	}
-	kept = path + ".damaged-" + now.UTC().Format("20060102T150405Z")
+	aside := path + ".damaged-" + now.UTC().Format("20060102T150405Z")
+	var moved []string
+	defer func() {
+		if err != nil {
+			os.Remove(tmp)
+			for _, suffix := range moved {
+				_ = os.Rename(aside+suffix, path+suffix)
+			}
+		}
+	}()
 	for _, suffix := range []string{"-wal", "-shm", ""} {
-		if err := os.Rename(path+suffix, kept+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+		switch err := os.Rename(path+suffix, aside+suffix); {
+		case err == nil:
+			moved, kept = append(moved, suffix), aside
+		case !errors.Is(err, os.ErrNotExist):
 			return "", err
 		}
 	}
 	return kept, os.Rename(tmp, path)
+}
+
+// copyFile returns after the new file is on the disk.
+func copyFile(from, to string) error {
+	b, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Sync(), f.Close())
 }
 
 // Exit is a stored exit. Its key, endpoint and expected address are in the

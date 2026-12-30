@@ -54,7 +54,7 @@ func TestVersionsAreToldApart(t *testing.T) {
 func TestConsoleArguments(t *testing.T) {
 	for _, args := range [][]string{{}, {"run"}, {"dns-relay"}, {"allow", "1000"}, {"manage", "office.json"}, {"unmanage"}, {"doctor", "recover"}, {"doctor", "--yes"}, {"status", "--yes"}, {"status", "doctor"}, {"recover", "--json"},
 		{"doctor", "--lang", "fr"}, {"doctor", "--lang"}, {"--yes"}, {"speed", "--yes"}, {"speed", "--server"}, {"speed", "--server", "http://speed.example.net"}, {"speed", "--server", "somebody"}, {"speed", "--json", "--server", "cloudflare"},
-		{"status", "--server", "cloudflare"}, {"recover", "--yes", "--server", "cloudflare"}, {"recover", "--force"}, {"--help"}} {
+		{"status", "--server", "cloudflare"}, {"recover", "--yes", "--server", "cloudflare"}, {"recover", "--force"}, {"--help"}, {"restore-settings", "--json"}, {"restore-settings", "agent.db"}} {
 		var out bytes.Buffer
 		if code := console(args, strings.NewReader("y\n"), &out); code != rescue.Usage || !strings.Contains(out.String(), "cavevpn doctor") {
 			t.Errorf("%v ends with %d\n%s", args, code, &out)
