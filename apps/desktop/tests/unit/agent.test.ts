@@ -176,6 +176,23 @@ describe("the picture of the agent", () => {
     expect(agent.store.get().last).toEqual({ exitId: "exit-sto", picked: false });
   });
 
+  it("reads every page of the exceptions and of the rules of a person", async () => {
+    const page = <T>(all: readonly T[]) => ({ cursor }: { cursor?: string | null }) => {
+      const from = Number(cursor ?? 0);
+      return { items: all.slice(from, from + 2), nextCursor: from + 2 < all.length ? String(from + 2) : null };
+    };
+    const rules = ["a", "b", "c", "d", "e"].map((id) => ({ id, domain: `${id}.example.org`, includeSubdomains: false, createdAt: "2026-12-30T09:00:00Z" }));
+    const exceptions = rules.map(({ id, domain }) => ({ id, domain, includeSubdomains: false, categories: ["ads" as const], createdAt: "2026-12-30T09:00:00Z", expiresAt: "2026-12-30T10:00:00Z" }));
+    bridge.answers["personalRules.list"] = page(rules);
+    bridge.answers["exceptions.list"] = page(exceptions);
+    const agent = createAgent(bridge);
+    agent.start();
+    await settle();
+    await agent.load("personalRules", "exceptions");
+    expect(agent.store.get().personalRules.data).toHaveLength(5);
+    expect(agent.store.get().exceptions.data?.map((e) => e.id)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
   it("reads every page of a long list", async () => {
     const all = Array.from({ length: 450 }, (_, i) => ({ ...demoExits()[0]!, exitId: `e${i}` }));
     bridge.answers["exits.list"] = ({ cursor }) => {

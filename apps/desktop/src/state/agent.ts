@@ -87,11 +87,11 @@ const KEEP_TICKS = 120;
 const KEEP_OPERATIONS = 30;
 const KEEP_ANSWERS = 4;
 
-async function allPages<T>(page: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+async function allPages<T>(page: (cursor: string | null) => Promise<{ items: T[]; nextCursor?: string | null }>): Promise<T[]> {
   const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < 100; i++) {
-    const answer: { items: T[]; nextCursor: string | null } = await page(cursor);
+    const answer: { items: T[]; nextCursor?: string | null } = await page(cursor);
     items.push(...answer.items);
     if (!answer.nextCursor || answer.nextCursor === cursor) return items;
     cursor = answer.nextCursor;
@@ -153,8 +153,8 @@ export function createAgent(bridge: Bridge): Agent {
     exits: async () => tellApart(await allPages((cursor) => bridge.call("exits.list", { cursor }))),
     profiles: () => allPages((cursor) => bridge.call("profiles.list", { cursor })),
     filters: () => bridge.call("filters.list", {}),
-    exceptions: async () => (await bridge.call("exceptions.list", {})).items,
-    personalRules: async () => (await bridge.call("personalRules.list", {})).items,
+    exceptions: () => allPages((cursor) => bridge.call("exceptions.list", { cursor })),
+    personalRules: () => allPages((cursor) => bridge.call("personalRules.list", { cursor })),
     service: () => bridge.call("service.status", {}),
     capabilities: () => bridge.call("capabilities.get", {}),
     networks: async () => (await bridge.call("networks.list", {})).items,
