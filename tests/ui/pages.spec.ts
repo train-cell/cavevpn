@@ -788,6 +788,19 @@ test.describe("settings and help", () => {
     expect(await cave.page.evaluate(() => localStorage.getItem("cavevpn.look"))).toContain('"light"');
   });
 
+  test("closing without a tray is told as it happens", async ({ cave }) => {
+    // What the shell does is in window.rs, and it says the same the first time somebody closes the window.
+    for (const [lang, name, text, never] of [
+      ["en", "Closing the window keeps the app in the tray", "or if this computer has no tray, the app closes completely and protection goes on without it.", /minimi/],
+      ["el", "Το κλείσιμο του παραθύρου κρατά την εφαρμογή στη γραμμή συστήματος", "ή αν ο υπολογιστής δεν έχει γραμμή συστήματος, η εφαρμογή κλείνει εντελώς και η προστασία συνεχίζει χωρίς αυτήν.", /ελαχιστοποι/],
+    ] as const) {
+      await cave.open({ lang }, "settings");
+      const choice = cave.page.getByRole("switch", { name });
+      await expect(choice).toHaveAccessibleDescription(new RegExp(text));
+      await expect(choice).not.toHaveAccessibleDescription(never);
+    }
+  });
+
   test("a refused setting goes back to what the service holds", async ({ cave }) => {
     await cave.open({ lang: "en", fail: "preferences.patch:PERMISSION_DENIED" }, "settings");
     const toggle = cave.page.getByRole("switch", { name: "Notifications" });

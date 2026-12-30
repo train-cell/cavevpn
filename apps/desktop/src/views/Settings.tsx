@@ -28,7 +28,7 @@ const T = texts({
   login: ["Άνοιγμα όταν μπαίνω στον υπολογιστή", "Open when I log in"],
   loginHint: ["Ανοίγει μόνο η εφαρμογή. Για αυτόματη σύνδεση δες τα Προφίλ.", "It opens the app only. For automatic connection see Profiles."],
   tray: ["Το κλείσιμο του παραθύρου κρατά την εφαρμογή στη γραμμή συστήματος", "Closing the window keeps the app in the tray"],
-  trayHint: ["Το κλείσιμο του παραθύρου δεν αποσυνδέει. Για αποσύνδεση πάτησε Αποσύνδεση. Αν ο υπολογιστής δεν έχει γραμμή συστήματος, το παράθυρο απλώς ελαχιστοποιείται.", "Closing the window does not disconnect. To disconnect, press Disconnect. If this computer has no tray, the window is minimised instead."],
+  trayHint: ["Το κλείσιμο του παραθύρου δεν αποσυνδέει. Για αποσύνδεση πάτησε Αποσύνδεση. Αν κλείσεις αυτή την επιλογή, ή αν ο υπολογιστής δεν έχει γραμμή συστήματος, η εφαρμογή κλείνει εντελώς και η προστασία συνεχίζει χωρίς αυτήν.", "Closing the window does not disconnect. To disconnect, press Disconnect. If you turn this off, or if this computer has no tray, the app closes completely and protection goes on without it."],
   notify: ["Ειδοποιήσεις", "Notifications"],
   notifyHint: ["Μία ειδοποίηση για κάθε πρόβλημα προστασίας, χωρίς διευθύνσεις, τοποθεσίες ή domains.", "One notification for each protection problem, without addresses, locations or domains."],
   privacy: ["Ιδιωτικότητα", "Privacy"],
