@@ -51,7 +51,9 @@ The code builds for x64 and ARM64. The filters are compared with the shared poli
 
 On 2026-12-29 the package ran for the first time on a real Windows, a hosted machine with Windows Server 2025. There the setup installed, updated and removed the service, and nothing was left. The guard was set without a tunnel, and a capture on the network card counted: none of 36 datagrams that had to be stopped left, and all 38 that may leave did. It held for ordinary programs, for the system and for Local Service. After a violent end the network stayed closed, and `cavevpn recover` opened it.
 
-**The tunnel has never run on a real Windows.** That needs the signed `wireguard.dll`. Windows 11, sleep, Wi-Fi and WSL 2 are not tried either.
+On 2026-12-30 the tunnel ran there for the first time, with the signed `wireguard.dll` of wireguard-nt 1.1. The exit was a computer of its own: a container of Hyper-V, because an ordinary container shares the filtering platform and the guard stops its answers as well. IPv4, IPv6 and names went through the tunnel, and the capture saw nothing beside it. In strict mode the exit was then switched off, and again nothing left. Afterwards every route, address and rule was as before.
+
+Windows 11, sleep, Wi-Fi and WSL 2 are not tried yet.
 
 ## Sources
 

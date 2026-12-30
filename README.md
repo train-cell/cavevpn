@@ -34,7 +34,7 @@ Cave VPN is for the place between. You bring the exit: a small server that you r
 | **One button** | Connect, disconnect or pause. The map and the list offer the same places, in English and Greek. |
 | **A block that holds** | On Linux, strict mode lets nothing out before the tunnel is up, when it drops, after a crash or while the computer starts. It is offered only [where a system can hold it](docs/adapter-conformance.md), which leaves out macOS. Two small gaps are known, and the [quick start](docs/en/quickstart.md#two-ways-to-be-protected) names them. |
 | **Proof instead of promises** | Tunnel, DNS, IPv6, address and block are checked one by one. A check that runs out stops being green by itself. |
-| **Filters on your computer** | On Linux, ads and trackers are stopped by name, also without a VPN. The packages for macOS and Windows cannot do that yet. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
+| **Filters on your computer** | Ads and trackers are stopped by name, also without a VPN. On macOS and Windows this has run only on hosted machines. For phishing and malware you first choose a list to download. "Why is it blocked?" names the list and the rule. |
 | **Speed with and without the VPN** | Download, upload and response time through each exit, beside the ones of your line without a VPN. You choose the server, and nothing is measured until you press the button. |
 | **A gateway at home, if you want one** | Groups for family, guests and TV, each with its own rules. A device joins with a key that never leaves it. |
 | **A way back** | A change to a running connection shows its effect first and is undone if you do not confirm it. `cavevpn recover` works without the app and without the Internet. |
@@ -89,7 +89,7 @@ It is not an anonymity network, not a tool against censorship, and it does not g
 | Linux on ARM | Real tunnels, firewall, DNS and packages are tested in a lab of containers |
 | Linux on Intel and AMD | The same labs pass on a hosted computer: the network, the service, the home gateway, and the installed packages on Ubuntu and Fedora |
 | macOS on Apple silicon | Early. The tunnel has run on hosted virtual Macs with macOS 26 and macOS 15. In the last nine runs on macOS 26 and in the one on macOS 15 nothing left beside it, also when the exit died. Nobody has tried macOS 14, an ordinary Mac, sleep or Wi-Fi yet, so do not use it on a Mac that you need |
-| Windows | Early. The setup and the guard have run on a hosted Windows Server 2025. A tunnel has never run there, and Windows 11 has not been tried |
+| Windows | Early. The setup, the guard and the tunnel have run on a hosted Windows Server 2025, and nothing left beside the tunnel, also when the exit died. You add the driver of the WireGuard project yourself. Nobody has tried Windows 11, sleep or Wi-Fi yet |
 
 The [feature matrix](docs/feature-matrix.md) names, for each feature, the test that proves it and the system it ran on.
 

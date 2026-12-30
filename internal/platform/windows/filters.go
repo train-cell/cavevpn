@@ -5,9 +5,8 @@
 // our own. Names go to our resolver through a name resolution policy and
 // through the settings of the tunnel link.
 //
-// The guard and the rule for names have run on a real Windows, see
-// tools/real-systems/windows.py. The tunnel has not, because the signed driver is
-// not part of the package yet.
+// All three have run on a real Windows, see tools/real-systems/windows.py. The
+// signed driver is not part of the package yet.
 package windows
 
 import (

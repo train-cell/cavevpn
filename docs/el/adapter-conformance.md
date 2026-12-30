@@ -11,7 +11,7 @@ English: [docs/adapter-conformance.md](../adapter-conformance.md)
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Επαληθευμένο στο εργαστήριο** με Ubuntu 24.04 και Fedora 44 | Πραγματικός υπολογιστής με Wi-Fi, αναστολή, μπαταρία |
 | Linux x86_64 | ο ίδιος | **Επαληθευμένο στο εργαστήριο** σε μηχάνημα του GitHub, με τα ίδια σενάρια | Πραγματικός υπολογιστής, όπως πάνω |
 | macOS | `internal/platform/darwin` | Έχει τρέξει σε εικονικά Mac του GitHub με macOS 26 και macOS 15, ποτέ σε κανονικό | Mac για δοκιμές |
-| Windows | `internal/platform/windows`, `native/windows` | Η φραγή έχει τρέξει σε Windows Server 2025 του GitHub, η σήραγγα ποτέ | Windows 11 x64 και το υπογεγραμμένο `wireguard.dll` |
+| Windows | `internal/platform/windows`, `native/windows` | Η φραγή, η σήραγγα και τα φίλτρα, σε Windows Server 2025 του GitHub | Windows 11 x64, αναστολή και Wi-Fi |
 
 ## Δυνατότητες
 

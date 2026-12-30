@@ -149,13 +149,13 @@ Profiles and keys stay.
 Nothing here is signed yet. The setup cannot tell whether somebody changed a
 file in this folder before you ran it, so compare the checksum of the archive
 and unpack it only when you install.
-The setup and the guard have run on a hosted Windows Server 2025. A tunnel has
-never run on Windows, and nobody has tried Windows 11.
+The setup, the guard and the tunnel have run on a hosted Windows Server 2025.
+Nobody has tried Windows 11.
 EOF
 
   write_manifest "$pkgroot" "$label" "windows" "x86_64" \
     "windows-x64-go-service" "unsigned" "implemented_unverified" \
-    "The setup and the guard have run on a hosted Windows Server 2025, a tunnel never. MISSING.txt names what is not included."
+    "It has run on a hosted Windows Server 2025, never on Windows 11. MISSING.txt names what is not included."
 
   tar -czf "$DIST/${label}.tar.gz" -C "$stage" "$label"
 }

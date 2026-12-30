@@ -4,7 +4,7 @@
 
 Every program asks for a name before it opens a page. With local filters on, Cave VPN answers these questions on your computer. Names on a list you turned on get no address. All others go encrypted to the DNS provider you chose.
 
-For now this works on Linux only. The packages for macOS and Windows do not contain the resolver yet, and the app says there that local filters are not available. The page also says how it is meant to work there. That has not been tried yet.
+This works on Linux, macOS and Windows. On macOS and Windows it has run only on hosted machines, and only without a VPN. Filters together with an exit have been tried on Linux only.
 
 ## What you decide
 
@@ -54,7 +54,7 @@ Without local filters, names work in both kinds of network while the VPN is on.
 | What the app says | What it means |
 |---|---|
 | The DNS port is in use | Another DNS program holds the address. Stop one of the two. |
-| Unbound is missing, or does not work | Local filters need the program Unbound. On Linux, install Cave VPN again. The packages for macOS and Windows do not contain it yet, so there is nothing you can repair there. |
+| Unbound is missing, or does not work | Local filters need the program Unbound. It comes with the packages, so install Cave VPN again. A package that somebody built without Docker does not contain it. |
 | Protected DNS could not be confirmed | The provider does not answer from this network. Some networks block encrypted DNS. Try another provider or another network. |
 | No answer to a DNS question came in time, or the DNS provider does not answer, while the VPN is on | Pages may not open, because names are answered late or not at all. The VPN itself works and stays on. It goes back to normal by itself when names are answered again. If that takes long, choose another provider. |
 
