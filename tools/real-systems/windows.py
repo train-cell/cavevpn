@@ -287,12 +287,15 @@ class Computer:
     def tally(self, packets, start=0.0, end=float("inf"), exit_at=None):
         """The same packet can be seen at more than one place of a card. That changes a count, but never one of zero."""
         all_ = [common.tally(packets, mac, start, end, exit_at or self.exit_at) for mac in self.macs]
-        kinds = {}
+        kinds, encrypted = {}, {}
         for t in all_:
             for k, n in t["kinds"].items():
                 kinds[k] = kinds.get(k, 0) + n
+            for k, n in t["encrypted"].items():
+                encrypted[k] = encrypted.get(k, 0) + n
         goodbye = kinds.get("goodbye4", 0) + kinds.get("goodbye6", 0)
-        return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]]}
+        return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]],
+                "plain": [x for t in all_ for x in t["plain"]], "encrypted": encrypted}
 
     @contextlib.contextmanager
     def one_way_out(self):
@@ -602,9 +605,10 @@ def filters(m):
     check(len(who) == 1 and {*who.values()} == {"LOCAL SERVICE"}, f"Unbound runs as {who}")
     with m.counting() as packets:
         common.names_are_filtered(m)
+        check(m.address_of(common.NEW_NAME), f"{common.NEW_NAME} has no address")
         m.traffic(2)
     s = m.tally(packets)
-    check("dns" not in s["kinds"], f"questions left without encryption: {s['kinds']}")
+    asked = common.only_encrypted([s])
     check(s["kinds"].get("tcp4"), f"without a VPN ordinary traffic should pass: {s['kinds']}")
     old = [*who]
     m.sh("taskkill", "/f", "/pid", old[0])
@@ -612,7 +616,7 @@ def filters(m):
     common.filters_off(m, "unbound.exe", "cavevpn-agent.exe")
     n = m.same_as(m.usual)
     check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
-    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
+    return f"{said}; Unbound runs as {[*who.values()][0]}, {asked}, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
 
 
 @phase("The guard in the real filtering platform: does it hold, for whom, and does it go?", 240, ("baseline",))

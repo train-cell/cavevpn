@@ -280,16 +280,23 @@ def port(line):
 
 
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):
-    """How many packets of each kind left in that time, and examples of the leaks."""
-    kinds, samples = {}, {}
+    """How many packets of each kind left in that time, and examples of the leaks. Questions for names are there once more: those that
+    anybody can read, and how many went to which address inside an encrypted connection."""
+    kinds, samples, plain, encrypted = {}, {}, set(), {}
     for at, f in frames:
         c = classify(f, mac, exit_at) if start <= at <= end else None
         if c:
             kinds[c[0]] = kinds.get(c[0], 0) + 1
             if c[0] not in ("transport", "housework", "other"):
                 samples[c[1]] = samples.get(c[1], 0) + 1
+            if c[0] == "dns":
+                to, number = c[1].split(" > ")[1].rsplit(":", 1)
+                if number == "853":
+                    encrypted[to] = encrypted.get(to, 0) + 1
+                else:
+                    plain.add(c[1])
     leaks = sum(n for k, n in kinds.items() if k not in ("transport", "housework", "other"))
-    return {"kinds": dict(sorted(kinds.items())), "leaks": leaks,
+    return {"kinds": dict(sorted(kinds.items())), "leaks": leaks, "plain": sorted(plain), "encrypted": encrypted,
             "samples": [f"{n}x {t}" for t, n in sorted(samples.items(), key=lambda x: -x[1])[:12]]}
 
 
@@ -365,6 +372,8 @@ def look_for(keys, places, programs):
 
 
 GOOD_NAME, BAD_NAME = "github.com", "doubleclick.net"  # the second is on the list for ads that comes with the app
+NEW_NAME = "www.iana.org"  # nobody asked for it before, so Unbound has to ask as well
+PROVIDER = {"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}  # Quad9
 BACK, GONE = 30, 20  # seconds until a new Unbound is there, and until the last one has ended
 
 
@@ -372,6 +381,18 @@ def names_are_filtered(m):
     until("the address of an ordinary name", lambda: m.address_of(GOOD_NAME), 15, 0.3)
     got = m.address_of(BAD_NAME)
     check(not got, f"{BAD_NAME} was not stopped: {got}")
+
+
+def only_encrypted(tallies):
+    """While the filters were on: every question that left was one of Unbound to the chosen provider, and there were some."""
+    plain, to = sorted({x for t in tallies for x in t["plain"]}), {}
+    for t in tallies:
+        for address, n in t["encrypted"].items():
+            to[address] = to.get(address, 0) + n
+    check(not plain, f"questions left without encryption: {plain}")
+    check(to, "no encrypted question was seen either, so seeing no other proves nothing")
+    check({*to} <= PROVIDER, f"questions went to somebody whom nobody chose: {to}")
+    return f"0 questions left without encryption and {sum(to.values())} packets with it, to {', '.join(sorted(to))}"
 
 
 def filters_on(m):

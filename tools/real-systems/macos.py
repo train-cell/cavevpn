@@ -974,11 +974,11 @@ def filters(m):
     check(len(who) == 1 and {*who.values()} == {"_cavevpndns"}, f"Unbound runs as {who}")
     began = time.time()
     common.names_are_filtered(m)
+    check(m.address_of(common.NEW_NAME), f"{common.NEW_NAME} has no address")
     m.traffic(2)
     s = m.sent(began)
-    kinds = {c: t["kinds"] for c, t in s.items()}
-    check(not any("dns" in k for k in kinds.values()), f"questions left without encryption: {kinds}")
-    check(kinds[m.card].get("tcp4"), f"without a VPN ordinary traffic should pass: {kinds}")
+    asked = common.only_encrypted(s.values())
+    check(s[m.card]["kinds"].get("tcp4"), f"without a VPN ordinary traffic should pass: {s}")
     old = [*who]
     m.sh("kill", "-9", old[0])
     took = common.back_again(m, lambda: [p for p in m.processes("unbound") if p not in old])
@@ -986,7 +986,7 @@ def filters(m):
     check(not m.rules(), f"the filters are off, and the anchor is not empty: {m.rules()}")
     n = m.same_as(before)
     check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
-    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
+    return f"{said}; Unbound runs as {[*who.values()][0]}, {asked}, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
 
 
 @phase("How does this macOS choose among name servers? Without the program under test.", 100, ("baseline",))

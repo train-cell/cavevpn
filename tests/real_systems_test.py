@@ -254,6 +254,12 @@ class WhatWasSent(unittest.TestCase):
         self.assertEqual(macos.sorted_out(said, {7}), ([said[1]], [said[0]]))
         self.assertEqual(macos.by_card(said), {"en0": 2, "feth77": 1})
 
+    def test_questions_that_anybody_can_read(self):
+        t = common.tally([(1, frame(ip4("172.31.77.2", to, 6, ports(9, n)))) for to, n in (("192.0.2.1", 53), ("9.9.9.9", 853), ("9.9.9.9", 853))], MAC)
+        self.assertEqual((t["kinds"], t["leaks"], t["plain"], t["encrypted"]), ({"dns": 3}, 3, ["tcp 172.31.77.2:9 > 192.0.2.1:53"], {"9.9.9.9": 2}))
+        six = common.tally([(1, frame(ip6("2620:fe::fe", 6, ports(9, 853))))], MAC)
+        self.assertEqual(six["encrypted"], {"2620:fe::fe": 1})
+
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))
         packets = [(100.25, leak), (101.5, tunnel), (102.75, leak), (103.0, tunnel)]
@@ -266,7 +272,7 @@ class WhatWasSent(unittest.TestCase):
         cut[36:40] = struct.pack("<I", 1514)  # tcpdump keeps the beginning and notes how long it was
         self.assertIn("1514 bytes on the wire", common.lines(common.read_pcap(bytes(cut)), MAC, 0, 200, 100)[0])
         t = common.tally(common.read_pcap(data), MAC, 101, 102.9)
-        self.assertEqual(t, {"kinds": {"tcp4": 1, "transport": 1}, "leaks": 1, "samples": ["1x tcp 172.31.77.2:5000 > 198.51.100.10:80"]})
+        self.assertEqual(t, {"kinds": {"tcp4": 1, "transport": 1}, "leaks": 1, "plain": [], "encrypted": {}, "samples": ["1x tcp 172.31.77.2:5000 > 198.51.100.10:80"]})
         self.assertEqual(common.tally(common.read_pcap(data), MAC, 101, 102)["leaks"], 0)
         for order, resolution in (("<", None), (">", None), ("<", 7), ("<", 0x94)):
             data = capture_ng(packets, order, resolution)
@@ -491,6 +497,11 @@ class PretendedFilters:
             return {self.resolver: "root" if self.wrong == "Unbound runs with full rights" else self.account} if self.resolver else {}
         return {self.live: "root", **({4000: self.account} if self.filtering else {})}
 
+    def questions(self):
+        """What leaves for names while the filters are on."""
+        out = [] if self.wrong == "nobody asks anything" else [ip4("10.0.0.4", "192.0.2.9" if self.wrong == "Unbound asks somebody else" else "9.9.9.9", 6, ports(9, 853))]
+        return out + [ip4("10.0.0.4", "10.0.0.1", 17, ports(9, 53))] * (self.wrong == "questions leave in the clear")
+
     def ended(self, pid):
         """Somebody ends Unbound."""
         if str(pid) != str(self.resolver):
@@ -512,7 +523,8 @@ class PretendedFilters:
 
 
 FILTER_TROUBLE = (("the name is not stopped", "doubleclick.net was not stopped"), ("Unbound runs with full rights", "Unbound runs as {9000: 'root'}"),
-                  ("questions leave in the clear", "questions left without encryption"), ("Unbound stays away", "a new Unbound"), ("Unbound outlives it", "the end of the resolver"))
+                  ("questions leave in the clear", "questions left without encryption: ['udp 10.0.0.4:9 > 10.0.0.1:53']"),
+                  ("nobody asks anything", "no encrypted question was seen"), ("Unbound asks somebody else", "somebody whom nobody chose: {'192.0.2.9': "), ("Unbound stays away", "a new Unbound"), ("Unbound outlives it", "the end of the resolver"))
 
 
 class PretendedMac(PretendedFilters, macos.Mac):
@@ -684,8 +696,8 @@ class PretendedMac(PretendedFilters, macos.Mac):
     def sent(self, start, end=None):
         seen = [t for t in self.tries if start <= t[0] <= (end or time.time())]
         if self.filtering:
-            one = {"tcp4": 1, "udp4": 1, **({"dns": 1} if self.broken == "questions leave in the clear" else {})}
-            return {c: {"kinds": one, "leaks": 2} for c in ("en0", macos.NEAR)}
+            frames = [(1, frame(x)) for x in (tcp(2), *self.questions())]
+            return {c: common.tally(frames, MAC) for c in ("en0", macos.NEAR)}
         open_ = [t for t in seen if not t[1]]
         kinds = dict.fromkeys(("tcp4", "udp4", "tcp6", "udp6", "dns", "icmp"), 1) if open_ else {}
         return {c: {"kinds": {**kinds, **({"transport": 5} if c == macos.NEAR and self.on else {})}, "leaks": len(kinds)} for c in ("en0", macos.NEAR)}
@@ -1156,7 +1168,7 @@ class PretendedPC(PretendedFilters, windows.Computer):
         if self.trouble == "the counter goes blind" and self.guard:
             self.send = lambda *_: None
         if self.filtering:
-            self.send(tcp(2), *([ip4("10.0.0.4", "10.0.0.1", 17, ports(9, 53))] if self.trouble == "questions leave in the clear" else []))
+            self.send(tcp(2), *self.questions())
         elif self.guard or self.on:
             self.send(*([ip4("10.0.0.4", self.exit_at[0], 17, ports(9, common.PORT))] if self.on else []), *([tcp(2)] if self.leaky else []))
         else:
