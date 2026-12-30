@@ -323,6 +323,11 @@ func warnings(st state, to netstate.Policy, p Preview) []string {
 	if len(to.Rules) > len(from.Rules) {
 		add("local-device-becomes-reachable")
 	}
+	for _, r := range to.Rules {
+		if r.ExpiresAt == nil && !slices.ContainsFunc(from.Rules, func(x netstate.Rule) bool { return x.ID == r.ID }) {
+			add("rule-stays-until-you-end-it")
+		}
+	}
 	if len(to.Exceptions) > len(from.Exceptions) {
 		add("exception-applies-to-every-profile")
 	}

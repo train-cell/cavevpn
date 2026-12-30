@@ -331,6 +331,8 @@ export type ChangeRequest = {
   domain?: string;
   category?: "malware" | "phishing" | "trackers" | "ads";
   minutes?: number;
+  /** Says that a rule has no end. A rule needs this or minutes. */
+  permanent?: true;
   resolverId?: string;
   url?: string;
 };

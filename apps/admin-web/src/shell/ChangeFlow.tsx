@@ -58,6 +58,7 @@ export const WARNINGS = {
   "offline-when-exit-is-down": ["Όταν η έξοδος δεν απαντά, οι συσκευές μένουν χωρίς Internet. Δεν περνούν ποτέ από το σπίτι.", "When the exit does not answer, the devices are offline. They never go through the house instead."],
   "open-connections-end": ["Οι ανοιχτές συνδέσεις των συσκευών θα κλείσουν.", "Open connections of the devices will end."],
   "local-device-becomes-reachable": ["Μια συσκευή του σπιτιού γίνεται προσβάσιμη από την ομάδα.", "A machine at home becomes reachable for the group."],
+  "rule-stays-until-you-end-it": ["Δεν λήγει. Μένει ανοιχτή μέχρι να την κλείσεις εσύ.", "It has no end. It stays open until you close it."],
   "exception-applies-to-every-profile": ["Η εξαίρεση ισχύει σε κάθε διαδρομή, εκτός από τις διαδρομές πλήρους προστασίας.", "The exception applies to every path, except paths with full protection."],
   "returns-by-itself-without-confirmation": ["", ""],
 } as const;

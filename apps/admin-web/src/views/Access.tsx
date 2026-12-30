@@ -69,11 +69,13 @@ const text = {
   drop_other: ["Άλλο", "Other"],
 } as const;
 
+/** The first one that a form offers has an end. Without an end is a choice that somebody makes. */
+const DAY = "1440";
 const TIMES = [
-  ["0", "always"],
   ["60", "hour"],
-  ["1440", "day"],
+  [DAY, "day"],
   ["10080", "week"],
+  ["0", "always"],
 ] as const;
 
 const target = (r: Rule): string => `${r.destination.includes(":") ? `[${r.destination}]` : r.destination}:${r.service.port}`;
@@ -123,7 +125,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
   const [protocol, setProtocol] = useState<"tcp" | "udp">("tcp");
   const [port, setPort] = useState("");
   const [reason, setReason] = useState("");
-  const [minutes, setMinutes] = useState("0");
+  const [minutes, setMinutes] = useState<string>(DAY);
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     const to = destination.trim();
@@ -134,7 +136,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
       destination: to,
       service: { protocol, port: Number(port) },
       reason: reason.trim(),
-      ...(minutes === "0" ? {} : { minutes: Number(minutes) }),
+      ...(minutes === "0" ? { permanent: true as const } : { minutes: Number(minutes) }),
     });
   };
   return (

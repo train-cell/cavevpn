@@ -312,6 +312,7 @@ export type ChangeRequest = {
   domain?: string;
   category?: "malware" | "phishing" | "trackers" | "ads";
   minutes?: number;
+  permanent?: true;
   resolverId?: string;
   url?: string;
 };

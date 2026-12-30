@@ -157,3 +157,26 @@ test("without a line the last picture stays, is called old, and comes back by it
   await owner.unroute("**/v1/**");
   await expect(owner.getByText(/^Old data, from/)).toHaveCount(0, { timeout: 15_000 });
 });
+
+test("what is opened at home has an end, or somebody chooses that it has none, and both are said before", async ({ owner }) => {
+  await owner.getByRole("link", { name: "Local access" }).click();
+  const review = async (choose?: string): Promise<ReturnType<typeof owner.getByRole>> => {
+    await owner.getByRole("button", { name: "Open a service" }).click();
+    await owner.getByLabel("Address at home").fill("192.168.1.40");
+    await owner.getByLabel("Port").fill("631");
+    await owner.getByLabel("Why you need it").fill("Printer");
+    const time = owner.getByLabel("For how long");
+    await expect(time).toHaveValue("1440");
+    if (choose) await time.selectOption(choose);
+    await owner.getByRole("button", { name: "See the change" }).click();
+    return owner.getByRole("dialog", { name: "Access to 192.168.1.40:631" });
+  };
+  const day = await review();
+  await expect(day).toContainText(/Home: 192\.168\.1\.40 tcp\/631, until \d+ \w+,? \d\d:\d\d/);
+  await expect(day).not.toContainText("It has no end");
+  await day.getByRole("button", { name: "Cancel" }).click();
+  const open = await review("Until you close it");
+  await expect(open).toContainText("Home: 192.168.1.40 tcp/631, without an end");
+  await expect(open).toContainText("It has no end. It stays open until you close it.");
+  await noBarriers(owner);
+});

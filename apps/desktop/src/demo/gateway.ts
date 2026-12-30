@@ -359,8 +359,9 @@ export class DemoGateway {
         return plan([line(`profiles/${q.profileId}/path`, this.profiles.find((p) => p.id === q.profileId)!.mode, null)], () => (this.profiles = this.profiles.filter((p) => p.id !== q.profileId)));
       case "rule.add": {
         if (!/^192\.168\.1\.\d{1,3}$/.test(q.destination ?? "")) return refused(422, "INVALID_REQUEST", "destination");
+        if (Boolean(q.minutes) === Boolean(q.permanent)) return refused(422, "INVALID_REQUEST", "minutes");
         const rule: Api.Rule = { id, groupId: q.groupId!, destination: q.destination!, service: q.service!, reason: q.reason!, expiresAt: q.minutes ? this.time(q.minutes * 60_000) : null };
-        return plan([line(`rules/${id}`, null, ruleText(rule), "reduces-protection")], () => (this.rules = [...this.rules, rule]), (d) => d.groupId === q.groupId, "local-device-becomes-reachable");
+        return plan([line(`rules/${id}`, null, ruleText(rule), "reduces-protection")], () => (this.rules = [...this.rules, rule]), (d) => d.groupId === q.groupId, "local-device-becomes-reachable", ...(q.minutes ? [] : ["rule-stays-until-you-end-it"]));
       }
       case "rule.remove": {
         const rule = this.rules.find((r) => r.id === q.ruleId)!;
@@ -368,11 +369,11 @@ export class DemoGateway {
       }
       case "exception.add": {
         const next: Api.Exception = { id, domain: q.domain!, category: q.category!, expiresAt: this.time(q.minutes! * 60_000) };
-        return plan([line(`exceptions/${id}`, null, `${next.category} ${next.domain}`, "reduces-protection")], () => (this.exceptions = [...this.exceptions, next]), undefined, "exception-applies-to-every-profile");
+        return plan([line(`exceptions/${id}`, null, exceptionText(next), "reduces-protection")], () => (this.exceptions = [...this.exceptions, next]), undefined, "exception-applies-to-every-profile");
       }
       case "exception.remove": {
         const old = this.exceptions.find((e) => e.id === q.exceptionId)!;
-        return plan([line(`exceptions/${old.id}`, `${old.category} ${old.domain}`, null)], () => (this.exceptions = this.exceptions.filter((e) => e !== old)));
+        return plan([line(`exceptions/${old.id}`, exceptionText(old), null)], () => (this.exceptions = this.exceptions.filter((e) => e !== old)));
       }
       case "block.add":
         return plan([line(`blocked/${q.domain}`, null, q.domain!)], () => (this.blocked = [...this.blocked, q.domain!].sort()));
@@ -438,7 +439,8 @@ export class DemoGateway {
 const done = (body: object, status = 200): Answer => ({ status, body });
 const refused = (status: number, reasonCode: Api.Problem["reasonCode"], detail: string): Answer => ({ status, body: { schemaVersion: 1, reasonCode, safeParams: { detail }, retryable: reasonCode === "BUSY", nextAction: detail === "password-again" ? "give-password" : null } satisfies Api.Problem });
 
-const ruleText = (r: Api.Rule): string => `${r.groupId} ${r.destination} ${r.service.protocol}/${r.service.port}`;
+const ruleText = (r: Api.Rule): string => `${r.groupId} ${r.destination} ${r.service.protocol}/${r.service.port} ${r.expiresAt ?? "open-ended"}`;
+const exceptionText = (e: Api.Exception): string => `${e.category} ${e.domain} ${e.expiresAt}`;
 
 /** Only public values, in the form that the real gateway gives. The key belongs to nobody, and nobody checks the sum. */
 function inviteFor(d: Api.Device, label: string): string {

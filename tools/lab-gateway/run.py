@@ -374,7 +374,7 @@ def boundaries(w: World) -> None:
 @test("T08 P11-03")
 def local_access(w: World) -> None:
     p, c = w.panel, w.c1
-    bad = p.raw("POST", "/v1/changes/preview", {"kind": "rule.add", "groupId": "home", "destination": "8.8.8.8", "service": {"protocol": "tcp", "port": 9100}, "reason": "x"}, head={"If-Match": str(p.ask("GET", "/v1/policy")["revision"])})
+    bad = p.raw("POST", "/v1/changes/preview", {"kind": "rule.add", "groupId": "home", "destination": "8.8.8.8", "service": {"protocol": "tcp", "port": 9100}, "reason": "x", "minutes": 60}, head={"If-Match": str(p.ask("GET", "/v1/policy")["revision"])})
     check(bad["status"] == 422, "a public address is refused as a local one")
     w.fresh()
     p.change({"kind": "rule.add", "groupId": "home", "destination": "10.83.10.50", "service": {"protocol": "tcp", "port": 9100}, "reason": "Printer", "minutes": 60})

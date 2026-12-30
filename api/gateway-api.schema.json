@@ -539,6 +539,7 @@
         "domain": {"type": "string"},
         "category": {"enum": ["malware", "phishing", "trackers", "ads"]},
         "minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+        "permanent": {"description": "Says that a rule has no end. A rule needs this or minutes.", "const": true},
         "resolverId": {"type": "string"},
         "url": {"type": "string"}
       }

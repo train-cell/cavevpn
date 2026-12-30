@@ -401,20 +401,57 @@ func TestGroupsFollowTheirDevices(t *testing.T) {
 func TestLocalAccessIsNarrow(t *testing.T) {
 	r := setup(t)
 	ask := func(dest string) error {
-		_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "rule.add", GroupID: "home", Destination: dest, Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting"})
+		_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "rule.add", GroupID: "home", Destination: dest, Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting", Minutes: 60})
 		return err
 	}
 	for _, bad := range []string{"8.8.8.8", "192.168.1.0/24", "0.0.0.0", "10.83.100.1", "router.lan", "fe80::1%eth0", "::ffff:192.168.1.4"} {
 		code(t, ask(bad), "INVALID_REQUEST", "destination")
 	}
 	r.must(ask("192.168.1.40"))
-	r.run(changes.Request{Kind: "rule.add", GroupID: "home", Destination: "192.168.1.40", Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting"})
+	r.run(changes.Request{Kind: "rule.add", GroupID: "home", Destination: "192.168.1.40", Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting", Permanent: true})
 	_, err := r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: r.away()})
 	if nethelper.Code(err) == "STALE_REVISION" { // away() made a new version
 		p := r.policy()
 		_, err = r.Preview(bg, me, p.Revision, changes.Request{Kind: "group.profile", GroupID: "home", ProfileID: p.Profiles[1].ID})
 	}
 	code(t, err, "CONFLICT", "local-access-needs-home-profile")
+}
+
+// What is opened has an end, or somebody said that it has none. Either way the
+// preview tells it before anything changes.
+func TestWhatIsOpenedHasAnEndThatSomebodySaw(t *testing.T) {
+	r := setup(t)
+	rule := func(minutes int, permanent bool) (changes.Preview, error) {
+		return r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "rule.add", GroupID: "home", Destination: "192.168.1.40", Service: &netstate.Port{Protocol: "tcp", Port: 8009}, Reason: "Casting", Minutes: minutes, Permanent: permanent})
+	}
+	for _, bad := range []struct {
+		minutes   int
+		permanent bool
+	}{{0, false}, {60, true}, {-1, true}} {
+		_, err := rule(bad.minutes, bad.permanent)
+		code(t, err, "INVALID_REQUEST", "minutes")
+	}
+	const forEver = "rule-stays-until-you-end-it"
+	after := func(p changes.Preview, err error) string {
+		t.Helper()
+		r.must(err)
+		return *p.Lines[0].After
+	}
+	in := func(p changes.Preview, minutes int) string {
+		return p.ExpiresAt.Add(time.Duration(minutes)*time.Minute - changes.PreviewLife).UTC().Format(time.RFC3339)
+	}
+	p, err := rule(60, false)
+	if got := after(p, err); got != "home 192.168.1.40 tcp/8009 "+in(p, 60) || slices.Contains(p.Warnings, forEver) {
+		t.Errorf("%q %v", got, p.Warnings)
+	}
+	p, err = rule(0, true)
+	if got := after(p, err); got != "home 192.168.1.40 tcp/8009 open-ended" || !slices.Contains(p.Warnings, forEver) {
+		t.Errorf("%q %v", got, p.Warnings)
+	}
+	p, err = r.Preview(bg, me, r.policy().Revision, changes.Request{Kind: "exception.add", Domain: "shop.example.com", Category: "ads", Minutes: 30})
+	if got := after(p, err); got != "ads shop.example.com "+in(p, 30) {
+		t.Errorf("%q", got)
+	}
 }
 
 func TestOnlyTheFieldsOfAKindAreAccepted(t *testing.T) {
@@ -425,6 +462,7 @@ func TestOnlyTheFieldsOfAKindAreAccepted(t *testing.T) {
 		"extra field":       {Kind: "block.add", Domain: "a.example.com", Combined: &yes},
 		"missing field":     {Kind: "exception.add", Domain: "a.example.com", Category: "ads"},
 		"malware exception": {Kind: "exception.add", Domain: "a.example.com", Category: "malware", Minutes: 5},
+		"open exception":    {Kind: "exception.add", Domain: "a.example.com", Category: "ads", Minutes: 5, Permanent: true},
 		"endless exception": {Kind: "exception.add", Domain: "a.example.com", Category: "ads", Minutes: 1 << 30},
 		"terminal control":  {Kind: "group.create", Name: "a\x1b[0m", ProfileID: "home"},
 		"line in a name":    {Kind: "block.add", Domain: "a.example.com\nlocal-zone: x"},
