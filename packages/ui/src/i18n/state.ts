@@ -57,13 +57,13 @@ function find(code: string, lang: Lang): ReasonText | null {
 
 export const hasReason = (code: string): boolean => find(code, "en") !== null;
 
-/** An unknown code still gives a sentence and shows the code, so it can be looked up. */
+/** Only a newer service uses a code that is unknown here. The code itself is shown, so that a report can name it. */
 export function reasonText(code: string, lang: Lang): ReasonText {
   return (
     find(code, lang) ??
     (lang === "el"
-      ? { title: "Η υπηρεσία ανέφερε έναν λόγο που δεν γνωρίζω", next: `Κωδικός ${code}. Ενημέρωσε την εφαρμογή ή αναζήτησε τον κωδικό στη βοήθεια.` }
-      : { title: "The service gave a reason this app does not know", next: `Code ${code}. Update the app, or look the code up in Help.` })
+      ? { title: "Η υπηρεσία ανέφερε έναν λόγο που δεν γνωρίζω", next: `Κωδικός ${code}. Μάλλον η εφαρμογή είναι παλιότερη από την υπηρεσία. Ενημέρωσέ την και, αν το ξαναδείς, ανέφερε τον κωδικό στη δημόσια σελίδα του έργου.` }
+      : { title: "The service gave a reason this app does not know", next: `Code ${code}. The app is probably older than the service. Update it, and if you see this again, report the code on the public page of the project.` })
   );
 }
 

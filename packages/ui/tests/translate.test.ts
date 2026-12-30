@@ -26,6 +26,10 @@ describe("texts", () => {
     for (const code of schema.properties.reasonCode.enum as string[]) expect(hasReason(code), code).toBe(true);
     expect(reasonText("SOMETHING_NEW", "en").next).toContain("SOMETHING_NEW");
     expect(reasonText("SOMETHING_NEW", "el").title).not.toContain("SOMETHING_NEW");
+    // The help lists no codes, so nobody is sent there.
+    expect(reasonText("SOMETHING_NEW", "en").next).toMatch(/Update it.*report the code/);
+    expect(reasonText("SOMETHING_NEW", "en").next).not.toMatch(/Help/);
+    expect(reasonText("SOMETHING_NEW", "el").next).not.toMatch(/βοήθεια/i);
   });
   it("say what the service says, word for word", async () => {
     const [fs, { TARGET, readTables, reasonsSource, titleAndNext }] = [await import("node:fs"), await import("../scripts/reasons")];
