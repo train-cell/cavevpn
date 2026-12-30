@@ -38,6 +38,7 @@ type pc struct {
 	link      *fakeWire
 	otherLink bool // another running copy has our link
 	orphan    bool // a crashed process left our link behind
+	going     int  // so often our link is still there after its process has ended
 	lacks     []string
 	leaky     bool          // the filters are listed but do not decide
 	hole      string        // the filters miss this protocol
@@ -117,7 +118,10 @@ func (m *pc) openTunnel() (wire, error) {
 	m.link = &fakeWire{m: m}
 	return m.link, nil
 }
-func (m *pc) linkExists() bool            { return m.link != nil || m.otherLink || m.orphan }
+func (m *pc) linkExists() bool {
+	m.going--
+	return m.link != nil || m.otherLink || m.orphan || m.going >= 0
+}
 func (m *pc) dns() ([]netip.Addr, bool)   { return m.servers, m.servers != nil }
 func (m *pc) setDNS(s []netip.Addr) error { m.servers = s; return m.step("dns") }
 func (m *pc) clearDNS() error             { m.servers = nil; return m.step("clear dns") }
@@ -536,6 +540,8 @@ func TestFiltersWorkWithoutTheDriver(t *testing.T) {
 
 func TestLinkLeftBehind(t *testing.T) {
 	ctx := context.Background()
+	defer func(d time.Duration) { linkGoes = d }(linkGoes)
+	linkGoes = 0
 	m := &pc{orphan: true}
 	a := newAdapter(t.TempDir(), m)
 	if s, _ := a.Inspect(ctx, nil); len(s) != 1 || s[0].Resource.ID != resLink || s[0].State != owned {
@@ -559,6 +565,19 @@ func TestLinkLeftBehind(t *testing.T) {
 	}
 	if err := b.RemoveOwned(ctx); code(err) != "RESTORE_CONFLICT" {
 		t.Errorf("another running copy: %v", err)
+	}
+}
+
+// The setup removes the app right after the service has stopped. Windows then
+// still takes its link away, and a setup in a folder of downloads may not load
+// the driver to do it itself.
+func TestLinkThatIsStillGoing(t *testing.T) {
+	m := &pc{going: 3, failOn: "open"}
+	if err := newAdapter(t.TempDir(), m).RemoveOwned(context.Background()); err != nil {
+		t.Errorf("it did not wait for the link: %v", err)
+	}
+	if slices.Contains(m.log, "open") {
+		t.Error("it opened a link that went by itself")
 	}
 }
 
