@@ -2043,6 +2043,9 @@ def moved_away(w: World, pc: Desktop, device: str, profile, seen, state) -> None
     w.fresh()
     move("home")
     profile("mine", "HOME_GATEWAY", "manual")
+    # The service does not ask the gateway again so soon after its last word. A
+    # connection before that is refused with GATEWAY_OTHER_ROUTE.
+    time.sleep(21)
     o = pc.ask("run", "connection.connect", {"profileId": "mine"})
     check(o["result"] == "ok", f"a profile that is not strict connects: {o.get('reasonCode')}")
     until(lambda: state()["state"] == "HOME_ACTIVE", "the app says that it goes out through the house", 40)
