@@ -10,7 +10,7 @@ The lab counts as a lab. It shares one kernel and has no screen, no Wi-Fi and no
 
 ## Steps
 
-1. Give the version in `package.json`, `Cargo.toml` and `apps/desktop/src-tauri/tauri.conf.json`, and turn "Unreleased" in `CHANGELOG.md` into a section with that version and the date.
+1. Give the version in `package.json`, `Cargo.toml` and `apps/desktop/src-tauri/tauri.conf.json`. Run `cargo update --workspace --offline`, so that `Cargo.lock` has it too: the builds refuse a lock file that does not fit. Then turn "Unreleased" in `CHANGELOG.md` into a section with that version and the date.
 2. Run everything from a clean clone:
    ```bash
    python3 tools/task.py verify
@@ -22,7 +22,7 @@ The lab counts as a lab. It shares one kernel and has no screen, no Wi-Fi and no
    scripts/package.sh linux-arm64
    scripts/package.sh linux-x64
    ```
-   The package for macOS is built on macOS, with `scripts/package.sh macos-arm64`. The Windows service is built anywhere, with `scripts/package.sh windows-x64`. Only its window needs Windows, with `scripts/desktop/bundle.sh`.
+   The packages for macOS are built on macOS, each on a Mac with that processor: `scripts/package.sh macos-arm64` and `scripts/package.sh macos-x64`. The service for Windows is built anywhere, with `scripts/package.sh windows-x64`. The installer with the window is then made from it on Windows, with `scripts/desktop/windows/installer.sh`. The head of that script shows the two commands.
 4. Try the Linux packages in the lab and write the result down:
    ```bash
    python3 scripts/desktop/linux/lab/lab.py up dist
