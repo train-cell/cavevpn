@@ -22,6 +22,7 @@ import (
 	"github.com/google/nftables/binaryutil"
 	"github.com/vishvananda/netlink"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -334,6 +335,7 @@ func (l *Linux) Changes(ctx context.Context) (<-chan string, error) {
 		return nil, err
 	}
 	go func() {
+		defer crash.Report()
 		for u := range addrs {
 			if link, err := netlink.LinkByIndex(u.LinkIndex); err == nil && !strings.HasPrefix(link.Attrs().Name, "cavevpn") {
 				tell("network")
@@ -357,6 +359,7 @@ func (l *Linux) Changes(ctx context.Context) (<-chan string, error) {
 	own := uint32(os.Getpid())
 	go func() {
 		defer func() { _ = c.CloseLasting() }()
+		defer crash.Report()
 		var settle <-chan time.Time
 		for {
 			select {

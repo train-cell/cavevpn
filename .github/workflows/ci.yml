@@ -164,11 +164,13 @@ jobs:
       - name: No build tool may end up in the pages
         run: python3 tools/shipped_check.py apps/admin-web/dist
       - name: Install the test browser
-        run: pnpm --filter @cavevpn/desktop exec playwright install --with-deps chromium
+        run: pnpm --filter @cavevpn/desktop exec playwright install --with-deps chromium firefox
       # The recorded pictures belong to macOS, so visual.spec.ts stays out here.
       - name: Use the finished pages in a browser
         run: |
           pnpm --filter @cavevpn/admin-web exec playwright test --project=chromium
+          # One at a time: three of these browsers at once are more than the machine has room for.
+          pnpm --filter @cavevpn/admin-web exec playwright test --project=firefox --workers=1
           pnpm --filter @cavevpn/desktop run build:demo
           pnpm --filter @cavevpn/desktop exec playwright test --project=chromium access advice choices connection exits first globe pages places release speed states
 

@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +65,7 @@ func member(t *testing.T, s *Store, name, key string) Device {
 	var d Device
 	do(t, s, func(tx *Tx) error {
 		var err error
-		if d, err = tx.Invite(name, "home", 200, 5*time.Minute); err != nil {
+		if d, err = tx.Invite(name, "home", 200, 5*time.Minute, 0); err != nil {
 			return err
 		}
 		return errors.Join(tx.BindKey(d.ID, key), tx.Activate(d.ID))
@@ -123,7 +125,7 @@ func TestKeysAndAddressesBelongToOneDevice(t *testing.T) {
 	s, c := fresh(t)
 	a := member(t, s, "Phone", "key-a")
 	want(t, s.Do(bg, func(tx *Tx) error {
-		d, err := tx.Invite("Laptop", "home", 200, time.Minute)
+		d, err := tx.Invite("Laptop", "home", 200, time.Minute, 0)
 		if err != nil {
 			return err
 		}
@@ -135,7 +137,7 @@ func TestKeysAndAddressesBelongToOneDevice(t *testing.T) {
 	do(t, s, func(tx *Tx) error { return tx.Revoke(a.ID) })
 	// The address is free again, the key never is.
 	do(t, s, func(tx *Tx) error {
-		d, err := tx.Invite("Tablet", "home", 200, time.Minute)
+		d, err := tx.Invite("Tablet", "home", 200, time.Minute, 0)
 		if d.AddressIndex != a.AddressIndex {
 			t.Errorf("index %d", d.AddressIndex)
 		}
@@ -162,7 +164,7 @@ func TestInvitationsEndAfterTheirTime(t *testing.T) {
 	s, c := fresh(t)
 	var d Device
 	do(t, s, func(tx *Tx) (err error) {
-		d, err = tx.Invite("Phone", "home", 200, 5*time.Minute)
+		d, err = tx.Invite("Phone", "home", 200, 5*time.Minute, 0)
 		return errors.Join(err, tx.BindKey(d.ID, "key-a"))
 	})
 	c.t = c.t.Add(5 * time.Minute)
@@ -177,6 +179,82 @@ func TestInvitationsEndAfterTheirTime(t *testing.T) {
 		}
 		return err
 	})
+}
+
+func TestGuestsEndByThemselvesAndForEver(t *testing.T) {
+	s, c := fresh(t)
+	stays := member(t, s, "Laptop", "key-a")
+	var guest Device
+	do(t, s, func(tx *Tx) (err error) {
+		if guest, err = tx.Invite("Guest", "home", 200, 5*time.Minute, time.Hour); err != nil {
+			return err
+		}
+		return errors.Join(tx.BindKey(guest.ID, "key-b"), tx.Activate(guest.ID))
+	})
+	end := c.t.Add(time.Hour)
+	do(t, s, func(tx *Tx) error {
+		at, ok, err := tx.NextExpiry()
+		if !ok || at.UnixMilli() != end.UnixMilli() {
+			t.Errorf("the next deadline is %v %v, want %v", at, ok, end)
+		}
+		list, e := tx.Expire()
+		if len(list) != 0 {
+			t.Errorf("ended early: %v", list)
+		}
+		return errors.Join(err, e)
+	})
+	c.t = end
+	do(t, s, func(tx *Tx) error {
+		list, err := tx.Expire()
+		if len(list) != 1 || list[0].ID != guest.ID || list[0].Status != Active {
+			t.Errorf("%+v", list)
+		}
+		d, e := tx.Device(guest.ID)
+		if d.Status != Revoked || d.AccessEndsAt == nil {
+			t.Errorf("%+v", d)
+		}
+		if used, _ := tx.KeyUsed("key-b"); !used {
+			t.Error("the key of the guest may come back")
+		}
+		if d, err := tx.Device(stays.ID); err != nil || d.Status != Active {
+			t.Errorf("somebody else ended too: %+v %v", d, err)
+		}
+		if _, ok, _ := tx.NextExpiry(); ok {
+			t.Error("a deadline is left")
+		}
+		return errors.Join(err, e)
+	})
+}
+
+// A gateway that runs since the first version keeps its devices.
+func TestUpgradeFromTheFirstVersion(t *testing.T) {
+	c := &clock{time.Now()}
+	dir := t.TempDir()
+	all := migrations
+	t.Cleanup(func() { migrations = all })
+	migrations = all[:1]
+	s := open(t, dir, c)
+	do(t, s, func(tx *Tx) error {
+		_, err := tx.exec("INSERT INTO device_groups VALUES ('home', 'Home', 1)")
+		_, e := tx.exec("INSERT INTO device_bindings VALUES ('dev-1', 'Laptop', 'home', 'active', 'key-a', 0, 1, NULL, 1, NULL)")
+		return errors.Join(err, e)
+	})
+	s.Close()
+	migrations = all
+	s = open(t, dir, c)
+	do(t, s, func(tx *Tx) error {
+		d, err := tx.Device("dev-1")
+		if d.Status != Active || d.PublicKey != "key-a" || d.AccessEndsAt != nil {
+			t.Errorf("%+v", d)
+		}
+		if list, _ := tx.Expire(); len(list) != 0 {
+			t.Errorf("the upgrade ended %v", list)
+		}
+		return err
+	})
+	if _, err := os.Stat(filepath.Join(dir, "gateway.db.v1")); err != nil {
+		t.Error("there is no copy of the old file:", err)
+	}
 }
 
 func TestClockThatJumpsBackRevivesNothing(t *testing.T) {
@@ -440,6 +518,39 @@ func TestBackupHasNoSecretsAndRevivesNobody(t *testing.T) {
 	want(t, err, ErrDamaged)
 }
 
+// A backup file that somebody edited cannot turn a guest into a member unseen.
+func TestBackupKeepsTheEndOfAGuest(t *testing.T) {
+	s, c := fresh(t)
+	guest := member(t, s, "Guest", "key-guest")
+	end := c.t.Add(time.Hour)
+	do(t, s, func(tx *Tx) error {
+		return tx.step("UPDATE device_bindings SET access_ends_at = ? WHERE id = ?", end.UnixMilli(), guest.ID)
+	})
+	var b Backup
+	do(t, s, func(tx *Tx) (err error) { b, err = tx.Export("gateway-key"); return err })
+	doubts := func(b Backup) (n int) {
+		do(t, s, func(tx *Tx) error { list, err := tx.Doubts(b); n = len(list); return err })
+		return n
+	}
+	if n := doubts(b); n != 0 {
+		t.Fatalf("%d doubts about the own backup", n)
+	}
+	edited := b
+	edited.Devices = slices.Clone(b.Devices)
+	edited.Devices[0].AccessEndsAt = nil
+	if n := doubts(edited); n != 1 {
+		t.Fatal("nobody is told that the guest would stay for ever")
+	}
+	do(t, s, func(tx *Tx) error { _, err := tx.Import(b, true, nil); return err })
+	c.t = end
+	do(t, s, func(tx *Tx) error {
+		if list, err := tx.Expire(); err != nil || len(list) != 1 {
+			t.Errorf("the guest stays after the restore: %v %v", list, err)
+		}
+		return nil
+	})
+}
+
 func TestUpgradeKeepsTheOldFileAndRefusesNewerOnes(t *testing.T) {
 	c := &clock{time.Now()}
 	dir := t.TempDir()
@@ -458,7 +569,7 @@ func TestUpgradeKeepsTheOldFileAndRefusesNewerOnes(t *testing.T) {
 	want(t, err, ErrNewer)
 
 	// Going back means using the copy.
-	if err := os.Rename(filepath.Join(dir, "gateway.db.v1"), filepath.Join(dir, "gateway.db")); err != nil {
+	if err := os.Rename(filepath.Join(dir, fmt.Sprintf("gateway.db.v%d", len(saved))), filepath.Join(dir, "gateway.db")); err != nil {
 		t.Fatal(err)
 	}
 	s = open(t, dir, c)

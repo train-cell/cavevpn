@@ -215,6 +215,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@cavevpn/admin-web':
+        specifier: workspace:*
+        version: link:../admin-web
       '@cavevpn/atlas':
         specifier: workspace:*
         version: link:../../packages/atlas

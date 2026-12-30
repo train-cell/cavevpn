@@ -235,6 +235,9 @@ type Finding struct {
 	Status string    `json:"status"` // pass | fail | unknown | unsupported
 	Code   string    `json:"code,omitempty"`
 	At     time.Time `json:"at,omitzero"`
+	// Missing names the families, "ipv4" or "ipv6", that still have no right
+	// answer of their own while the other one has.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // Health is what the helper saw for one profile.

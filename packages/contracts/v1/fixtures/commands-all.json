@@ -284,17 +284,19 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0029",
-    "command": "updates.check",
+    "command": "gatewayAdmin.read",
     "payload": {
-      "channel": "app"
-    },
-    "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0029"
+      "sessionId": "adm-1",
+      "path": "/v1/devices",
+      "query": {
+        "background": "1"
+      }
+    }
   },
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0030",
-    "command": "updates.verify",
+    "command": "updates.check",
     "payload": {
       "channel": "app"
     },
@@ -304,11 +306,9 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0031",
-    "command": "updates.install",
+    "command": "updates.verify",
     "payload": {
-      "channel": "app",
-      "version": "0.1.1",
-      "allowDisconnect": false
+      "channel": "app"
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0031"
@@ -316,10 +316,11 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0032",
-    "command": "exits.inspect",
+    "command": "updates.install",
     "payload": {
-      "format": "wireguard",
-      "content": "synthetic-content"
+      "channel": "app",
+      "version": "0.1.1",
+      "allowDisconnect": false
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0032"
@@ -327,14 +328,25 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0033",
-    "command": "exits.deviceKey",
-    "payload": {},
+    "command": "exits.inspect",
+    "payload": {
+      "format": "wireguard",
+      "content": "synthetic-content"
+    },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0033"
   },
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0034",
+    "command": "exits.deviceKey",
+    "payload": {},
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0034"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0035",
     "command": "exits.save",
     "payload": {
       "handle": "draft-one-time",
@@ -343,26 +355,14 @@
       "locationKind": "unknown"
     },
     "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0034"
-  },
-  {
-    "schemaVersion": 1,
-    "requestId": "req-be03-0035",
-    "command": "exits.confirmIp",
-    "payload": {
-      "exitId": "exit-example"
-    },
-    "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0035"
   },
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0036",
-    "command": "exits.measure",
+    "command": "exits.confirmIp",
     "payload": {
-      "exitIds": [
-        "exit-example"
-      ]
+      "exitId": "exit-example"
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0036"
@@ -370,10 +370,11 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0037",
-    "command": "exits.remove",
+    "command": "exits.measure",
     "payload": {
-      "exitId": "exit-example",
-      "dryRun": true
+      "exitIds": [
+        "exit-example"
+      ]
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0037"
@@ -381,10 +382,10 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0038",
-    "command": "connection.connect",
+    "command": "exits.remove",
     "payload": {
-      "profileId": "prof-example",
-      "exitId": "exit-example"
+      "exitId": "exit-example",
+      "dryRun": true
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0038"
@@ -392,8 +393,9 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0039",
-    "command": "connection.switch",
+    "command": "connection.connect",
     "payload": {
+      "profileId": "prof-example",
       "exitId": "exit-example"
     },
     "expectedRevision": 1,
@@ -402,9 +404,9 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0040",
-    "command": "connection.cancel",
+    "command": "connection.switch",
     "payload": {
-      "operationId": "op-test-0007"
+      "exitId": "exit-example"
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0040"
@@ -412,9 +414,9 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0041",
-    "command": "connection.disconnect",
+    "command": "connection.cancel",
     "payload": {
-      "keepFilters": true
+      "operationId": "op-test-0007"
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0041"
@@ -422,9 +424,9 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0042",
-    "command": "connection.pause",
+    "command": "connection.disconnect",
     "payload": {
-      "minutes": 5
+      "keepFilters": true
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0042"
@@ -432,14 +434,24 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0043",
-    "command": "connection.resume",
-    "payload": {},
+    "command": "connection.pause",
+    "payload": {
+      "minutes": 5
+    },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0043"
   },
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0044",
+    "command": "connection.resume",
+    "payload": {},
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0044"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0045",
     "command": "policy.preview",
     "payload": {
       "kind": "profile",
@@ -470,21 +482,11 @@
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0045",
+    "requestId": "req-be03-0046",
     "command": "policy.apply",
     "payload": {
       "changeId": "chg-1",
       "draftHash": "example-hash"
-    },
-    "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0045"
-  },
-  {
-    "schemaVersion": 1,
-    "requestId": "req-be03-0046",
-    "command": "policy.confirm",
-    "payload": {
-      "changeId": "chg-1"
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0046"
@@ -492,7 +494,7 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0047",
-    "command": "policy.rollback",
+    "command": "policy.confirm",
     "payload": {
       "changeId": "chg-1"
     },
@@ -502,11 +504,9 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0048",
-    "command": "health.run",
+    "command": "policy.rollback",
     "payload": {
-      "checks": [
-        "dns"
-      ]
+      "changeId": "chg-1"
     },
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0048"
@@ -514,6 +514,18 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0049",
+    "command": "health.run",
+    "payload": {
+      "checks": [
+        "dns"
+      ]
+    },
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0049"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0050",
     "command": "dns.explain",
     "payload": {
       "name": "ads.example"
@@ -521,18 +533,18 @@
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0050",
+    "requestId": "req-be03-0051",
     "command": "advice.ask",
     "payload": {
       "topic": "state",
       "language": "en"
     },
     "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0050"
+    "idempotencyKey": "idem-be03-0051"
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0051",
+    "requestId": "req-be03-0052",
     "command": "metrics.summary",
     "payload": {
       "window": "session"
@@ -540,16 +552,8 @@
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0052",
-    "command": "speed.run",
-    "payload": {},
-    "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0052"
-  },
-  {
-    "schemaVersion": 1,
     "requestId": "req-be03-0053",
-    "command": "speed.cancel",
+    "command": "speed.run",
     "payload": {},
     "expectedRevision": 1,
     "idempotencyKey": "idem-be03-0053"
@@ -557,22 +561,30 @@
   {
     "schemaVersion": 1,
     "requestId": "req-be03-0054",
+    "command": "speed.cancel",
+    "payload": {},
+    "expectedRevision": 1,
+    "idempotencyKey": "idem-be03-0054"
+  },
+  {
+    "schemaVersion": 1,
+    "requestId": "req-be03-0055",
     "command": "speed.results",
     "payload": {}
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0055",
+    "requestId": "req-be03-0056",
     "command": "history.clear",
     "payload": {
       "scope": "metrics"
     },
     "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0055"
+    "idempotencyKey": "idem-be03-0056"
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0056",
+    "requestId": "req-be03-0057",
     "command": "audit.list",
     "payload": {
       "limit": 50
@@ -580,29 +592,29 @@
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0057",
+    "requestId": "req-be03-0058",
     "command": "diagnostics.preview",
     "payload": {}
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0058",
+    "requestId": "req-be03-0059",
     "command": "diagnostics.save",
     "payload": {
       "previewId": "diag-1"
     },
     "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0058"
+    "idempotencyKey": "idem-be03-0059"
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0059",
+    "requestId": "req-be03-0060",
     "command": "recovery.inspect",
     "payload": {}
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0060",
+    "requestId": "req-be03-0061",
     "command": "recovery.restore",
     "payload": {
       "resourceIds": [
@@ -611,11 +623,11 @@
       "overrideConflicts": false
     },
     "expectedRevision": 1,
-    "idempotencyKey": "idem-be03-0060"
+    "idempotencyKey": "idem-be03-0061"
   },
   {
     "schemaVersion": 1,
-    "requestId": "req-be03-0061",
+    "requestId": "req-be03-0062",
     "command": "service.status",
     "payload": {}
   }

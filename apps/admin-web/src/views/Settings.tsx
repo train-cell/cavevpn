@@ -18,7 +18,11 @@ const text = {
   records: ["Τι κρατά η πύλη", "What the gateway keeps"],
   recordsAbout: ["Ποτέ ιστότοπους ή ποια συσκευή έκανε τι.", "Never websites, nor which device did what."],
   history: ["Ιστορικό μετρήσεων", "History of measurements"],
-  historyHint: ["Συνολικά νούμερα για επτά ημέρες. Αν το κλείσεις, διαγράφεται.", "Totals for seven days. Turning it off deletes it."],
+  historyHint: ["Συνολικά νούμερα για επτά ημέρες.", "Totals for seven days."],
+  historyLeft: ["Δεν γράφεται τίποτα νέο. Όσα έχουν κρατηθεί διαγράφονται μόνα τους επτά ημέρες αφού το έκλεισες, ή τώρα αν το ζητήσεις.", "Nothing new is written. What was kept is deleted by itself seven days after you turned it off, or now if you ask for it."],
+  historyDelete: ["Διάγραψε το ιστορικό", "Delete the history"],
+  historyDeleted: ["Το ιστορικό διαγράφηκε", "The history was deleted"],
+  deleting: ["Διαγράφεται", "Deleting"],
   audit: ["Ημερολόγιο διαχείρισης", "Administration log"],
   auditHint: ["Ποια αλλαγή έγινε και πότε, για επτά ημέρες.", "Which change happened and when, for seven days."],
   password: ["Κωδικός διαχειριστή", "Administrator password"],
@@ -91,12 +95,17 @@ function Stored({ settings }: { settings: Stored }): ReactElement {
     toast(say("saved"));
     await live.refresh("settings", "status");
   };
+  const forget = async (): Promise<void> => {
+    if (!(await run("forget", () => live.client.write("DELETE", "/v1/metrics/history")))) return;
+    toast(say("historyDeleted"));
+    await live.refresh("settings");
+  };
   const problem = (of: string): ReactElement | null => (error?.of === of ? <Problem error={error.why} /> : null);
   return (
     <>
       <Section title={say("name")} about={say("nameAbout")}>
         <form
-          className="stack stack--tight"
+          className="gw-stack gw-stack--tight"
           onSubmit={(event) => {
             event.preventDefault();
             void put("label", { label: label.trim() });
@@ -112,7 +121,15 @@ function Stored({ settings }: { settings: Stored }): ReactElement {
       <Section title={say("records")} about={say("recordsAbout")}>
         {problem("historyEnabled")}
         {problem("auditEnabled")}
-        <Switch label={say("history")} hint={say("historyHint")} checked={settings.historyEnabled} pending={busy === "historyEnabled"} onChange={(on) => void put("historyEnabled", { historyEnabled: on })} />
+        <Switch label={say("history")} hint={say(settings.historyKept && !settings.historyEnabled ? "historyLeft" : "historyHint")} checked={settings.historyEnabled} pending={busy === "historyEnabled"} onChange={(on) => void put("historyEnabled", { historyEnabled: on })} />
+        {settings.historyKept ? (
+          <div>
+            <Button pending={busy === "forget" && say("deleting")} onClick={() => void forget()}>
+              {say("historyDelete")}
+            </Button>
+          </div>
+        ) : null}
+        {problem("forget")}
         <Switch label={say("audit")} hint={say("auditHint")} checked={settings.auditEnabled} pending={busy === "auditEnabled"} onChange={(on) => void put("auditEnabled", { auditEnabled: on })} />
       </Section>
     </>
@@ -134,7 +151,7 @@ function Password(): ReactElement {
     toast(say("changed"));
   };
   return (
-    <form className="stack stack--tight" onSubmit={(event) => void submit(event)}>
+    <form className="gw-stack gw-stack--tight" onSubmit={(event) => void submit(event)}>
       <Problem error={error?.why} />
       <TextField label={say("current")} type="password" name="current" autoComplete="current-password" required value={current} onChange={(event) => setCurrent(event.target.value)} />
       <TextField label={say("next")} hint={say("rule")} type="password" name="next" autoComplete="new-password" required minLength={12} maxLength={256} value={next} onChange={(event) => setNext(event.target.value)} />
@@ -151,7 +168,7 @@ function Verifier({ url }: { url: string }): ReactElement {
   const [value, setValue] = useState(url);
   return (
     <form
-      className="stack stack--tight"
+      className="gw-stack gw-stack--tight"
       onSubmit={(event) => {
         event.preventDefault();
         void changes.propose(say("titleVerifier"), { kind: "verifier.set", url: value.trim() });
@@ -181,7 +198,7 @@ function Backup(): ReactElement {
       toast(say("made"));
     });
   return (
-    <div className="stack stack--tight">
+    <div className="gw-stack gw-stack--tight">
       <Problem error={error?.why} />
       {live.transport.kind === "browser" ? (
         <Button icon={<Download size={16} aria-hidden="true" />} pending={busy !== "" && say("making")} onClick={() => void make()}>
@@ -203,8 +220,8 @@ export default function Settings(): ReactElement {
   const say = useText(text);
   const { data: status } = useThing("status");
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
       </header>
       <Shown thing="settings" rows={4}>
@@ -220,7 +237,7 @@ export default function Settings(): ReactElement {
         <Backup />
       </Section>
       <Section title={say("console")} about={say("consoleAbout")}>
-        <div className="stack stack--tight">
+        <div className="gw-stack gw-stack--tight">
           <p>{say("doctor")}</p>
           <CopyText value="sudo cavectl doctor" label="cavectl doctor" />
           <p>{say("recover")}</p>
@@ -230,7 +247,7 @@ export default function Settings(): ReactElement {
         </div>
       </Section>
       <Section title={say("version")}>
-        <div className="stack stack--tight">
+        <div className="gw-stack gw-stack--tight">
           {status ? <p>{say("versionNow", { version: status.version })}</p> : null}
           <p>{say("upgrade")}</p>
           <CopyText value="sudo apt install ./cavevpn-gateway_*.deb" label="apt install" />

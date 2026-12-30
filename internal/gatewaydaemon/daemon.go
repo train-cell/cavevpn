@@ -19,6 +19,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/api"
 	"github.com/train-cell/cavevpn/internal/changes"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/enrollment"
 	"github.com/train-cell/cavevpn/internal/gatewaymetrics"
 	"github.com/train-cell/cavevpn/internal/gatewaystore"
@@ -176,13 +177,18 @@ func (d *Daemon) Run(ctx context.Context, l Listeners) error {
 	}
 	for _, c := range l.Inside {
 		wg.Go(func() {
+			defer crash.Report()
 			if err := d.api.ServeInside(run, c); err != nil {
 				failed <- err
 			}
 		})
 	}
-	wg.Go(func() { d.follow(run) })
-	wg.Go(func() { d.clock(run) })
+	for _, work := range []func(context.Context){d.follow, d.clock} {
+		wg.Go(func() {
+			defer crash.Report()
+			work(run)
+		})
+	}
 	var err error
 	select {
 	case <-ctx.Done():

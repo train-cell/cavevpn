@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"html/template"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/combined"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/gatewaystore"
 	"github.com/train-cell/cavevpn/internal/invite"
 	"github.com/train-cell/cavevpn/internal/nethelper"
@@ -107,6 +109,7 @@ func (s *Server) ServeInside(ctx context.Context, c net.PacketConn) error {
 			defer func() { <-running }()
 			ctx, cancel := context.WithTimeout(ctx, requestTime)
 			defer cancel()
+			defer crash.Report()
 			if out, err := invite.Seal(s.Key, s.inside(ctx, from.Addr().Unmap(), q)); err == nil {
 				_, _ = c.WriteTo(out, to)
 			}
@@ -132,6 +135,7 @@ func (s *Server) inside(ctx context.Context, from netip.Addr, q invite.Ask) invi
 		return a
 	}
 	a.Status, a.Mode, a.Group, a.Gate, a.ExpiresAt = v.Status, v.Mode, v.Group, v.Gate, v.ExpiresAt
+	a.Filters = append([]string{}, v.Filters...)
 	if v.exit != "" {
 		if h, err := s.Helper.Hello(ctx); err == nil {
 			for _, e := range h.Exits {
@@ -177,7 +181,7 @@ func (s *Server) self(ctx context.Context, from netip.Addr) (Self, error) {
 		return Self{}, err
 	}
 	who := s.Devices.Who()
-	v := Self{SchemaVersion: 1, Gateway: who.Label, Code: who.Code(), Device: d.Name, DeviceCode: netstate.KeyCode(d.PublicKey), Status: d.Status, ExpiresAt: d.ExpiresAt, Filters: []string{}, Gate: "unknown", At: time.Now().UTC()}
+	v := Self{SchemaVersion: 1, Gateway: who.Label, Code: who.Code(), Device: d.Name, DeviceCode: netstate.KeyCode(d.PublicKey), Status: d.Status, ExpiresAt: cmp.Or(d.ExpiresAt, d.AccessEndsAt), Filters: []string{}, Gate: "unknown", At: time.Now().UTC()}
 	var p netstate.Policy
 	if err := s.Store.Do(ctx, func(t *gatewaystore.Tx) (err error) {
 		if p, err = t.ActivePolicy(); err != nil {

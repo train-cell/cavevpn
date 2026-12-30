@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -315,7 +316,10 @@ func (e *Engine) probeAll(ctx context.Context, v netstate.View) []Health {
 	out := make([]Health, len(used))
 	var wg sync.WaitGroup
 	for i, p := range used {
-		wg.Go(func() { out[i] = e.probe(ctx, v, p) })
+		wg.Go(func() {
+			defer crash.Report()
+			out[i] = e.probe(ctx, v, p)
+		})
 	}
 	wg.Wait()
 	return out
@@ -339,7 +343,9 @@ func (e *Engine) keepHealth(h Health) {
 }
 
 func sameHealth(a, b Health) bool {
-	eq := func(x, y Finding) bool { return x.Status == y.Status && x.Code == y.Code }
+	eq := func(x, y Finding) bool {
+		return x.Status == y.Status && x.Code == y.Code && slices.Equal(x.Missing, y.Missing)
+	}
 	return a.Gate == b.Gate && eq(a.Resolver, b.Resolver) && eq(a.Filters, b.Filters) && eq(a.Upstream, b.Upstream) &&
 		eq(a.Tunnel, b.Tunnel) && eq(a.Route, b.Route) && eq(a.IPv4, b.IPv4) && eq(a.IPv6, b.IPv6) && eq(a.Address, b.Address)
 }
@@ -363,14 +369,14 @@ func (e *Engine) Probe(ctx context.Context, profile string) (Health, error) {
 	return h, nil
 }
 
-// schedule sets the timers for the next expiry of a rule and an invitation.
+// schedule sets the timers for the next expiry of a rule and of a device.
 func (e *Engine) schedule() {
 	now := e.now()
 	e.mu.RLock()
 	next, ok := e.running.NextExpiry()
 	var peer time.Time
 	for _, p := range e.peers {
-		if p.State == netstate.PeerPending && p.ExpiresAt != nil && (peer.IsZero() || p.ExpiresAt.Before(peer)) {
+		if p.ExpiresAt != nil && (peer.IsZero() || p.ExpiresAt.Before(peer)) {
 			peer = *p.ExpiresAt
 		}
 	}

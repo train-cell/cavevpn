@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,66 @@ func TestAnAddressResultBelongsToOneExit(t *testing.T) {
 			t.Fatalf("%s %v", b, err)
 		}
 	})
+}
+
+// Websites can see either family. A right IPv4 address says nothing about IPv6.
+func TestEveryDeclaredFamilyNeedsItsOwnAnswer(t *testing.T) {
+	missing := func(f *full, want ...string) {
+		t.Helper()
+		if a := f.health["away"].Address; !slices.Equal(a.Missing, want) {
+			t.Fatalf("missing %v, want %v", a.Missing, want)
+		}
+	}
+	none := netip.Addr{}
+	f := fullProtection(t)
+	f.says(right4["ex-1"], none)
+	f.later()
+	f.want(open, "unknown") // and the path goes on: silence never closes it
+	missing(f, "ipv6")
+	f.says(none, right6["ex-1"])
+	f.later()
+	f.want(open, "pass") // each on its own, in two answers
+	missing(f)
+	// One of them falls silent. Its last answer counts for a while and not for ever.
+	f.later()
+	f.want(open, "pass")
+	for range 2 {
+		f.later()
+	}
+	f.want(open, "unknown")
+	missing(f, "ipv4")
+	f.says(other4, right6["ex-1"])
+	f.later()
+	f.want(shut, "fail")
+	missing(f)
+	f.says(right4["ex-1"], none)
+	f.later()
+	f.want(open, "pass")
+	f.silent()
+	for range 3 {
+		f.later()
+	}
+	f.want(open, "unknown")
+	missing(f) // nobody answers at all, and that is the reason
+	if code := f.health["away"].Address.Code; code != "VERIFIER_UNREACHABLE" {
+		t.Errorf("code %q", code)
+	}
+
+	// An address that nobody declared is shown and proves nothing. One that was
+	// declared alone is enough.
+	f = fullProtection(t)
+	x := f.st.Exits["ex-2"]
+	x.Expected4 = none
+	_, err := f.SaveExit(ExitSaveArgs{Exit: x})
+	f.must(err)
+	f.says(right4["ex-2"], none)
+	f.use("ex-2")
+	f.checkAll(bg)
+	f.want(open, "unknown")
+	missing(f, "ipv6")
+	f.says(none, right6["ex-2"])
+	f.later()
+	f.want(open, "pass")
 }
 
 // A service can be gone for good. Then the owner switches the check off or

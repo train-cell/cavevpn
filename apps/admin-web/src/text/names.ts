@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { Devices, Exits, Profile, Status } from "../api/types";
 import { useTools } from "../shell/context";
 import { useStore } from "../state/store";
-import { pick, useLang, type Pair } from "./text";
+import { pick, useFormat, useLang, type Pair } from "./text";
 
 export const MODES: Record<Profile["mode"], Pair> = {
   HOME_GATEWAY: ["Μέσω του σπιτιού", "Through the house"],
@@ -31,6 +31,8 @@ const words = {
   blocked: ["Δικός σου αποκλεισμός", "Your own block"],
   resolver: ["Πάροχος ονομάτων", "Name service"],
   verifier: ["Υπηρεσία ελέγχου διεύθυνσης", "Address check service"],
+  until: ["έως {when}", "until {when}"],
+  open: ["χωρίς λήξη", "without an end"],
 } as const satisfies Record<string, Pair>;
 
 export interface Names {
@@ -53,6 +55,7 @@ export function useNames(): Names {
   const status = useStore(live.store, (s) => s.status.data) as Status | null;
   const exits = useStore(live.store, (s) => s.exits.data) as Exits | null;
   const devices = useStore(live.store, (s) => s.devices.data) as Devices | null;
+  const { moment } = useFormat();
   return useMemo(() => {
     const w = (key: keyof typeof words): string => pick(words[key], lang);
     // The first group and path carry the name "home" until somebody renames them.
@@ -80,9 +83,12 @@ export function useNames(): Names {
         const id = rest.find((x) => x !== "combined");
         return [mode(m) + (id ? `: ${exit(id)}` : ""), full ? w("full") : ""].filter(Boolean).join(", ");
       }
-      const [first = "", ...rest] = v.split(" ");
-      if (kind === "rules") return `${group(first)}: ${rest.join(" ")}`;
-      if (kind === "exceptions") return `${rest.join(" ")} (${filter(first)})`;
+      const [first = "", what = "", ...rest] = v.split(" ");
+      // The last word is the end. A preview from an earlier version has none.
+      const end = rest.at(kind === "rules" ? 1 : 0);
+      const time = end === undefined ? "" : `, ${end === "open-ended" ? w("open") : w("until").replace("{when}", moment(end))}`;
+      if (kind === "rules") return `${group(first)}: ${what} ${rest[0] ?? ""}${time}`;
+      if (kind === "exceptions") return `${what} (${filter(first)})${time}`;
       return v;
     };
     const quoted = (name: string): string => (lang === "el" ? `«${name}»` : `“${name}”`);
@@ -114,5 +120,5 @@ export function useNames(): Names {
       }
     };
     return { profile, group, exit, device, mode, filter, filters, path, value };
-  }, [lang, status, exits, devices]);
+  }, [lang, status, exits, devices, moment]);
 }

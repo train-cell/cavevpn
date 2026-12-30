@@ -31,7 +31,8 @@ func TestOnlyTheGatewayAnswers(t *testing.T) {
 	q := Ask{SchemaVersion: 1, ID: "one-question"}
 	end := time.Now().UTC()
 	a := Answer{SchemaVersion: 1, ID: q.ID, Device: own[0], Status: "active", Mode: "GATEWAY_EXIT", Gate: "open", ExpiresAt: &end,
-		Group: strings.Repeat("Ω", 64), Expected: []netip.Addr{netip.MustParseAddr("203.0.113.254"), netip.MustParseAddr("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff")}}
+		Group: strings.Repeat("Ω", 64), Expected: []netip.Addr{netip.MustParseAddr("203.0.113.254"), netip.MustParseAddr("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff")},
+		Filters: []string{"malware", "phishing", "trackers", "ads"}}
 	b, err := Seal(k, a)
 	if err != nil {
 		t.Fatal(err)

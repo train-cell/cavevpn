@@ -22,6 +22,7 @@ const text = {
   reason: ["Αιτιολογία", "Reason"],
   always: ["Μέχρι να την κλείσεις", "Until you close it"],
   until: ["Έως {when}", "Until {when}"],
+  ending: ["Τέλος", "End"],
   end: ["Κλείσε", "Close"],
   endOf: ["Κλείσε την πρόσβαση στο {to}", "Close access to {to}"],
   titleAdd: ["Πρόσβαση στο {to}", "Access to {to}"],
@@ -68,11 +69,13 @@ const text = {
   drop_other: ["Άλλο", "Other"],
 } as const;
 
+/** The first one that a form offers has an end. Without an end is a choice that somebody makes. */
+const DAY = "1440";
 const TIMES = [
-  ["0", "always"],
   ["60", "hour"],
-  ["1440", "day"],
+  [DAY, "day"],
   ["10080", "week"],
+  ["0", "always"],
 ] as const;
 
 const target = (r: Rule): string => `${r.destination.includes(":") ? `[${r.destination}]` : r.destination}:${r.service.port}`;
@@ -98,7 +101,7 @@ function Rules({ policy }: { policy: Policy }): ReactElement {
         { key: "reason", title: say("reason"), cell: (r) => r.reason },
         {
           key: "end",
-          title: "",
+          title: say("ending"),
           cell: (r) => (
             <Button aria-label={say("endOf", { to: target(r) })} onClick={() => void changes.propose(say("titleEnd", { to: target(r) }), { kind: "rule.remove", ruleId: r.id })}>
               {say("end")}
@@ -122,7 +125,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
   const [protocol, setProtocol] = useState<"tcp" | "udp">("tcp");
   const [port, setPort] = useState("");
   const [reason, setReason] = useState("");
-  const [minutes, setMinutes] = useState("0");
+  const [minutes, setMinutes] = useState<string>(DAY);
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     const to = destination.trim();
@@ -133,7 +136,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
       destination: to,
       service: { protocol, port: Number(port) },
       reason: reason.trim(),
-      ...(minutes === "0" ? {} : { minutes: Number(minutes) }),
+      ...(minutes === "0" ? { permanent: true as const } : { minutes: Number(minutes) }),
     });
   };
   return (
@@ -151,7 +154,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
         </>
       }
     >
-      <form id="rule" className="stack" onSubmit={submit}>
+      <form id="rule" className="gw-stack" onSubmit={submit}>
         <SelectField label={say("group")} hint={say("homeOnly")} value={groupId} onChange={(event) => setGroup(event.target.value)}>
           {groups.map((g) => (
             <option key={g.id} value={g.id}>
@@ -160,7 +163,7 @@ function RuleForm({ status, onClose }: { status: Status; onClose: () => void }):
           ))}
         </SelectField>
         <TextField label={say("address")} hint={say("addressHint")} name="address" required value={destination} onChange={(event) => setDestination(event.target.value)} />
-        <div className="inline">
+        <div className="gw-inline">
           <div className="cv-field">
             <span className="cv-field__label" aria-hidden="true">
               {say("protocol")}
@@ -199,8 +202,8 @@ export default function Access(): ReactElement {
   const [adding, setAdding] = useState(false);
   const can = status !== null && homeGroups(status).length > 0;
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
         <Button variant="primary" icon={<Plus size={18} aria-hidden="true" />} disabled={!can} onClick={() => setAdding(true)}>
@@ -215,19 +218,19 @@ export default function Access(): ReactElement {
               <Rules policy={policy} />
             </Section>
             <Section title={say("base")} about={say("baseAbout")}>
-              <ul className="lines">
+              <ul className="gw-lines">
                 {(["g1", "g2", "g3", "g4"] as const).map((g) => (
-                  <li key={g} className="sure">
+                  <li key={g} className="gw-sure">
                     <Lock size={16} aria-hidden="true" />
-                    <span className="line__text">
+                    <span className="gw-line__text">
                       <strong>{say(g)}</strong>
                       <span>{say(`${g}Why`)}</span>
                     </span>
                   </li>
                 ))}
-                <li className="sure">
+                <li className="gw-sure">
                   <Lock size={16} aria-hidden="true" />
-                  <span className="line__text">
+                  <span className="gw-line__text">
                     <strong>{say("management")}</strong>
                     <span className="cv-num">{policy.management.length > 0 ? say("managementPorts", { ports: policy.management.map((m) => `${m.protocol.toUpperCase()} ${m.port}`).join(", ") }) : say("noPorts")}</span>
                   </span>

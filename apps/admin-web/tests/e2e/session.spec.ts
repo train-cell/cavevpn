@@ -46,7 +46,7 @@ test("another port of this computer gets the cookie and can do nothing with it",
     const visitor = await context.newPage();
     await visitor.goto(other.url);
     await visitor.waitForLoadState("networkidle");
-    if (browserName === "chromium") expect(signedIn).toBe(true);
+    if (browserName !== "webkit") expect(signedIn).toBe(true);
     // A browser that drops the cookie has nothing to give away. The other port
     // then tries it with nothing.
     if (signedIn) expect(other.cookie()).toContain("cavevpn-session=");

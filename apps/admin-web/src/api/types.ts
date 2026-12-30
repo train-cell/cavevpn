@@ -52,6 +52,7 @@ export type Finding = {
   status: "pass" | "fail" | "unknown" | "unsupported";
   code?: string;
   at?: string;
+  missing?: ("ipv4" | "ipv6")[];
 };
 
 export type Check = {
@@ -98,6 +99,8 @@ export type Device = {
   createdAt: string;
   expiresAt: string | null;
   endedAt: string | null;
+  replaces?: string;
+  accessEndsAt: string | null;
   connected: boolean | null;
   lastHandshake: string | null;
   receivedBytes: number | null;
@@ -177,8 +180,10 @@ export type DeviceKey = {
 };
 
 export type NewDevice = {
-  name: string;
-  groupId: string;
+  name?: string;
+  groupId?: string;
+  stayMinutes?: number;
+  replaces?: string;
 };
 
 export type Enrollment = {
@@ -311,6 +316,7 @@ export type ChangeRequest = {
   domain?: string;
   category?: "malware" | "phishing" | "trackers" | "ads";
   minutes?: number;
+  permanent?: true;
   resolverId?: string;
   url?: string;
 };
@@ -330,6 +336,7 @@ export type Preview = {
   lines: Line[];
   warnings: string[];
   affectedDevices: number;
+  affected?: string[];
   expiresAt: string;
   needsConfirmation: boolean;
 };
@@ -400,6 +407,7 @@ export type Settings = {
   label: string;
   auditEnabled: boolean;
   historyEnabled: boolean;
+  historyKept: boolean;
 };
 
 export type NewSettings = {
@@ -446,6 +454,7 @@ export type DeviceFact = {
   name: string;
   group: string;
   address: string;
+  ends: string;
 };
 
 export type SelfCode = {

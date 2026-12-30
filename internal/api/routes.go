@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/changes"
+	"github.com/train-cell/cavevpn/internal/enrollment"
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
 	"github.com/train-cell/cavevpn/internal/gatewaymetrics"
 	"github.com/train-cell/cavevpn/internal/gatewaystore"
@@ -216,14 +217,11 @@ type EnrollmentView struct {
 }
 
 func (s *Server) invite(c *call) (any, error) {
-	var q struct {
-		Name    string `json:"name"`
-		GroupID string `json:"groupId"`
-	}
+	var q enrollment.Wish
 	if err := c.into(&q); err != nil {
 		return nil, err
 	}
-	d, text, err := s.Devices.Invite(c.Context(), q.Name, q.GroupID)
+	d, text, err := s.Devices.Invite(c.Context(), q)
 	if err != nil {
 		return nil, err
 	}
@@ -447,6 +445,8 @@ type Settings struct {
 	Label   string `json:"label"`
 	Audit   bool   `json:"auditEnabled"`
 	History bool   `json:"historyEnabled"`
+	// Kept says that numbers of the past are on the disk, also when history is off.
+	Kept bool `json:"historyKept"`
 }
 
 var onOff = map[bool]string{true: "on", false: "off"}
@@ -463,7 +463,7 @@ func (s *Server) settings(c *call) (any, error) {
 			return err
 		}
 		h, err := t.Setting("history", "off")
-		out = Settings{Label: i.Label, Audit: a == "on", History: h == "on"}
+		out = Settings{Label: i.Label, Audit: a == "on", History: h == "on", Kept: s.Metrics.Kept()}
 		return err
 	})
 	return out, err
@@ -482,7 +482,7 @@ func (s *Server) saveSettings(c *call) (any, error) {
 		return nil, refuse("INVALID_REQUEST", "name")
 	}
 	if q.History != nil {
-		// The file first: "off" in the settings has to mean that it is gone.
+		// The file first: "off" in the settings has to mean that nothing is written.
 		if err := s.Metrics.History(*q.History); err != nil {
 			return nil, err
 		}
@@ -567,6 +567,7 @@ type DeviceFact struct {
 	Name    string `json:"name"`
 	Group   string `json:"group"`
 	Address string `json:"address"`
+	Ends    string `json:"ends"` // of a guest, else empty
 }
 
 type Renamed struct {
@@ -611,18 +612,21 @@ func (s *Server) checkBackup(c *call) (any, error) {
 				out.Renamed = append(out.Renamed, Renamed{"profile", profiles[id], file})
 			}
 		}
-		fact := func(id, name, group string, index int) DeviceFact {
-			at := "-"
+		fact := func(id, name, group string, index int, end *time.Time) DeviceFact {
+			at, ends := "-", ""
 			if v4, _, ok := s.Host.Device(index); ok {
 				at = v4.Addr().String()
 			}
-			return DeviceFact{id, name, names[group], at}
+			if end != nil {
+				ends = end.UTC().Format(time.RFC3339)
+			}
+			return DeviceFact{id, name, names[group], at, ends}
 		}
 		list, err := t.Doubts(b)
 		for _, d := range list {
-			x := DeviceDoubt{Code: netstate.KeyCode(d.Device.PublicKey), File: fact(d.Device.ID, d.Device.Name, d.Device.GroupID, d.Device.AddressIndex)}
+			x := DeviceDoubt{Code: netstate.KeyCode(d.Device.PublicKey), File: fact(d.Device.ID, d.Device.Name, d.Device.GroupID, d.Device.AddressIndex, d.Device.AccessEndsAt)}
 			if n := d.Now; n != nil {
-				now := fact(n.ID, n.Name, n.GroupID, n.AddressIndex)
+				now := fact(n.ID, n.Name, n.GroupID, n.AddressIndex, n.AccessEndsAt)
 				x.Now = &now
 			}
 			out.Doubts = append(out.Doubts, x)

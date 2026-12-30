@@ -7,7 +7,7 @@ import type { ChangeState } from "../state/change";
 import { useStore } from "../state/store";
 import { useNames } from "../text/names";
 import { useText } from "../text/text";
-import { Problem, useTools } from "./context";
+import { Problem, useThing, useTools } from "./context";
 
 const text = {
   close: ["Κλείσιμο", "Close"],
@@ -21,6 +21,7 @@ const text = {
   who: ["Ποιες συσκευές επηρεάζονται", "Which devices are affected"],
   devices: ["{n} {n|ενεργή συσκευή|ενεργές συσκευές}.", "{n} active {n|device|devices}."],
   nobody: ["Καμία ενεργή συσκευή.", "No active device."],
+  more: ["και {n} ακόμη", "and {n} more"],
   back: ["Πώς γυρίζει πίσω", "How it goes back"],
   backAuto: [
     "Αφού εφαρμοστεί, έχεις ένα λεπτό για να την κρατήσεις. Αλλιώς η πύλη γυρίζει μόνη της στην προηγούμενη ρύθμιση, ακόμη κι αν κλείσει αυτό το παράθυρο ή χαθεί η σύνδεση.",
@@ -58,6 +59,7 @@ export const WARNINGS = {
   "offline-when-exit-is-down": ["Όταν η έξοδος δεν απαντά, οι συσκευές μένουν χωρίς Internet. Δεν περνούν ποτέ από το σπίτι.", "When the exit does not answer, the devices are offline. They never go through the house instead."],
   "open-connections-end": ["Οι ανοιχτές συνδέσεις των συσκευών θα κλείσουν.", "Open connections of the devices will end."],
   "local-device-becomes-reachable": ["Μια συσκευή του σπιτιού γίνεται προσβάσιμη από την ομάδα.", "A machine at home becomes reachable for the group."],
+  "rule-stays-until-you-end-it": ["Δεν λήγει. Μένει ανοιχτή μέχρι να την κλείσεις εσύ.", "It has no end. It stays open until you close it."],
   "exception-applies-to-every-profile": ["Η εξαίρεση ισχύει σε κάθε διαδρομή, εκτός από τις διαδρομές πλήρους προστασίας.", "The exception applies to every path, except paths with full protection."],
   "returns-by-itself-without-confirmation": ["", ""],
 } as const;
@@ -67,10 +69,10 @@ function Lines({ preview }: { preview: Preview }): ReactElement {
   const names = useNames();
   if (preview.lines.length === 0) return <p>{say("nothing")}</p>;
   return (
-    <ul className="diff">
+    <ul className="gw-diff">
       {preview.lines.map((line) => (
         <li key={line.path}>
-          <p className="diff__name">{names.path(line.path)}</p>
+          <p className="gw-diff__name">{names.path(line.path)}</p>
           <dl>
             <div>
               <dt>{say("before")}</dt>
@@ -82,10 +84,35 @@ function Lines({ preview }: { preview: Preview }): ReactElement {
               <dd>{names.value(line.path, line.after)}</dd>
             </div>
           </dl>
-          {line.risk === "none" ? null : <p className={`diff__risk diff__risk--${line.risk}`}>{say(line.risk === "reduces-protection" ? "less" : "cuts")}</p>}
+          {line.risk === "none" ? null : <p className={`gw-diff__risk gw-diff__risk--${line.risk}`}>{say(line.risk === "reduces-protection" ? "less" : "cuts")}</p>}
         </li>
       ))}
     </ul>
+  );
+}
+
+/** More names than this say less than the number. */
+const NAMED = 8;
+
+function Affected({ preview }: { preview: Preview }): ReactElement {
+  const say = useText(text);
+  const { data } = useThing("devices");
+  const n = preview.affectedDevices;
+  if (n === 0) return <p>{say("nobody")}</p>;
+  const known = (preview.affected ?? []).flatMap((id) => data?.devices.find((d) => d.id === id)?.name ?? []);
+  const shown = known.slice(0, NAMED);
+  return (
+    <>
+      <p>{say("devices", { n })}</p>
+      {shown.length > 0 ? (
+        <ul className="gw-bullets">
+          {shown.map((name, i) => (
+            <li key={`${name} ${i}`}>{name}</li>
+          ))}
+          {n > shown.length ? <li>{say("more", { n: n - shown.length })}</li> : null}
+        </ul>
+      ) : null}
+    </>
   );
 }
 
@@ -120,27 +147,27 @@ function Review({ state }: { state: NonNullable<ChangeState["proposal"]> }): Rea
         </>
       }
     >
-      <div className="stack">
+      <div className="gw-stack">
         <Problem error={error} />
         {step === "asking" ? <Skeleton rows={3} label={say("asking")} /> : null}
         {preview ? (
           <>
-            <section className="stack stack--tight">
+            <section className="gw-stack gw-stack--tight">
               <h3>{say("what")}</h3>
               <Lines preview={preview} />
             </section>
-            <section className="stack stack--tight">
+            <section className="gw-stack gw-stack--tight">
               <h3>{say("who")}</h3>
-              <p>{preview.affectedDevices > 0 ? say("devices", { n: preview.affectedDevices }) : say("nobody")}</p>
+              <Affected preview={preview} />
               {warnings.length > 0 ? (
-                <ul className="bullets">
+                <ul className="gw-bullets">
                   {warnings.map((w) => (
                     <li key={w}>{warn(w)}</li>
                   ))}
                 </ul>
               ) : null}
             </section>
-            <section className="stack stack--tight">
+            <section className="gw-stack gw-stack--tight">
               <h3>{say("back")}</h3>
               <p>{say(preview.needsConfirmation ? "backAuto" : "backPlain")}</p>
             </section>
@@ -177,19 +204,19 @@ function Waiting({ state }: { state: ChangeState & { waiting: NonNullable<Change
   const said = useRef("");
   if (spoken !== null) said.current = spoken > 0 ? say("left", { n: spoken }) : say("soon");
   return (
-    <section className="trial" aria-label={say("waiting")}>
-      <p className="trial__clock" aria-hidden="true">
+    <section className="gw-trial" aria-label={say("waiting")}>
+      <p className="gw-trial__clock" aria-hidden="true">
         <strong className="cv-num">{left}</strong>
       </p>
-      <div className="trial__text">
-        <p className="trial__title">{say("waiting")}</p>
+      <div className="gw-trial__text">
+        <p className="gw-trial__title">{say("waiting")}</p>
         <p>{say("check")}</p>
         <p className="cv-hidden" role="status">
           {said.current}
         </p>
         <Problem error={state.error} />
       </div>
-      <div className="trial__actions">
+      <div className="gw-trial__actions">
         <Button icon={<Undo2 size={16} aria-hidden="true" />} pending={state.settling === "undo" && say("undoing")} disabled={state.settling === "keep"} onClick={() => void changes.settle("undo")}>
           {say("undo")}
         </Button>
@@ -241,7 +268,7 @@ function Password(): ReactElement {
         </>
       }
     >
-      <form id="password-again" className="stack" onSubmit={(event) => void submit(event)}>
+      <form id="password-again" className="gw-stack" onSubmit={(event) => void submit(event)}>
         <p>{say("passwordWhy")}</p>
         <Problem error={error} />
         <TextField ref={field} label={say("passwordLabel")} type="password" name="password" autoComplete="current-password" required value={value} onChange={(event) => setValue(event.target.value)} />

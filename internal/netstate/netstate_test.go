@@ -192,7 +192,7 @@ func TestAClosedPathAnswersNobodyOutside(t *testing.T) {
 			t.Errorf("%q answers a website:\n%s", bad, in)
 		}
 	}
-	closed, open := strings.Index(in, "meta mark @closed counter name drop_closed drop\n"), strings.Index(in, "vmap")
+	closed, open := strings.Index(in, "meta mark @closed counter name drop_closed drop comment "), strings.Index(in, "vmap")
 	if closed < 0 || open < closed {
 		t.Errorf("a closed path lets answers in:\n%s", in)
 	}
@@ -204,8 +204,8 @@ func TestAPauseIsSilent(t *testing.T) {
 	v := testView()
 	v.Closed = []int{1}
 	text := v.Pause().Main()
-	i := strings.Index(text, "meta mark @paused counter name drop_closed drop\n")
-	j := strings.Index(text, "meta mark @closed counter name drop_closed goto refuse\n")
+	i := strings.Index(text, "meta mark @paused counter name drop_closed drop comment ")
+	j := strings.Index(text, "meta mark @closed counter name drop_closed goto refuse comment ")
 	if i < 0 || j < i {
 		t.Fatalf("the pause has to come first: %d, %d", i, j)
 	}
@@ -235,6 +235,50 @@ func TestWireGuardPortFacesTheRightWay(t *testing.T) {
 	in := chain(t, v.Main(), "reach_machine")
 	if !strings.Contains(in, "tcp dport 22 accept") || !strings.Contains(in, "policy drop") || strings.Contains(in, "dport 53 accept") {
 		t.Errorf("exit:\n%s", in)
+	}
+}
+
+// Most machines at home have one cable. The house and the Internet arrive on the
+// same card then, and only the address says who is asking.
+func TestOneCardIsTheHouseAndTheInternet(t *testing.T) {
+	two, one := testView(), testView()
+	one.Host.LANIface = one.Host.WANIface
+	two.OnLink = prefixes("198.51.100.0/24", "2001:db8:5::/64")
+	one.OnLink = two.OnLink
+	if err := one.Host.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r := one.Main()
+	// The rules are the ones of two cards with one name instead of two. What is
+	// true there is true here, unless a rule leaned on the name of the card.
+	if want := strings.NewReplacer(`{ "wan0", "lan0" }`, `{ "wan0" }`, `"lan0"`, `"wan0"`).Replace(two.Main()); r != want {
+		t.Errorf("one card has rules of its own:\n%s\nwanted\n%s", r, want)
+	}
+	local := regexp.MustCompile(`^\s*iifname "wan0" ip6? saddr \{ (10\.0\.0\.0/8|fc00::/7), `)
+	for _, name := range []string{"wireguard", "reach_machine"} {
+		for _, l := range strings.Split(chain(t, r, name), "\n") {
+			if strings.Contains(l, "wan0") && !local.MatchString(l) {
+				t.Errorf("%s lets the Internet in: %s", name, l)
+			}
+		}
+	}
+	// The way out is the card on which the neighbours are, so they have to be
+	// refused before anything may leave.
+	leave := chain(t, r, "leave_1")
+	out := strings.Index(leave, `oifname "wan0" accept`)
+	for _, set := range []string{"@private4", "@private6", "@onlink4", "@onlink6"} {
+		if i := strings.Index(leave, "daddr "+set+" counter name drop_private goto refuse"); i < 0 || i > out {
+			t.Errorf("a device reaches %s:\n%s", set, leave)
+		}
+	}
+	// What the owner opened still answers, so its packets need the address of the machine.
+	if nat := chain(t, r, "share_address"); strings.Count(nat, `oifname { "wan0" } meta mark { 0xca7e0001 }`) != 2 {
+		t.Errorf("a machine at home would answer an address that it does not know:\n%s", nat)
+	}
+	// The machine is no router for the house: nothing goes in and out of the same card.
+	through := chain(t, r, "pass_through")
+	if !strings.Contains(through, "policy drop") || strings.Contains(through, "accept") || strings.Contains(through, "wan0") {
+		t.Errorf("neighbours pass through:\n%s", through)
 	}
 }
 

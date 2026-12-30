@@ -32,6 +32,7 @@ var CommandKind = map[string]string{
 	"gatewayAdmin.open":     "mutate",
 	"gatewayAdmin.close":    "mutate",
 	"gatewayAdmin.request":  "mutate",
+	"gatewayAdmin.read":     "read",
 	"updates.check":         "mutate",
 	"updates.verify":        "mutate",
 	"updates.install":       "operation",
@@ -522,6 +523,17 @@ type GatewayAdminOpenResponse struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 
+type GatewayAdminReadRequest struct {
+	SessionID string         `json:"sessionId"`
+	Path      string         `json:"path"`
+	Query     map[string]any `json:"query,omitempty"`
+}
+
+type GatewayAdminReadResponse struct {
+	Status int64          `json:"status"`
+	Body   map[string]any `json:"body"`
+}
+
 type GatewayAdminRequestRequest struct {
 	SessionID      string         `json:"sessionId"`
 	Method         string         `json:"method"`
@@ -564,6 +576,7 @@ type GatewayInspectRequest struct {
 
 type GatewayInspectResponse struct {
 	Binding *GatewayBinding              `json:"binding"`
+	Next    *GatewayBinding              `json:"next,omitempty"`
 	Offer   *GatewayInspectResponseOffer `json:"offer"`
 }
 

@@ -665,6 +665,7 @@ export interface CommandMap {
     };
     response: {
       binding: GatewayBinding | null;
+      next?: GatewayBinding | null;
       offer: {
         gatewayId: string;
         label: string;
@@ -726,6 +727,18 @@ export interface CommandMap {
       body?: Record<string, unknown>;
       ifMatch?: number;
       idempotencyKey?: string;
+    };
+    response: {
+      status: number;
+      body: Record<string, unknown>;
+    };
+  };
+  "gatewayAdmin.read": {
+    kind: "read";
+    request: {
+      sessionId: string;
+      path: string;
+      query?: Record<string, unknown>;
     };
     response: {
       status: number;

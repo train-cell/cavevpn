@@ -96,7 +96,7 @@ function Why({ status }: { status: Status }): ReactElement {
   };
   return (
     <>
-      <form className="inline" onSubmit={(event) => void ask(event)}>
+      <form className="gw-inline" onSubmit={(event) => void ask(event)}>
         <TextField label={say("domain")} name="domain" inputMode="url" autoCapitalize="none" required placeholder="example.com" value={domain} onChange={(event) => setDomain(event.target.value)} />
         <SelectField label={say("path")} value={profileId} onChange={(event) => setProfile(event.target.value)}>
           {list.map((p) => (
@@ -122,7 +122,7 @@ function Why({ status }: { status: Status }): ReactElement {
           title={say("stopped", { domain: answer.domain })}
           actions={
             answer.canExcept ? (
-              <div className="inline">
+              <div className="gw-inline">
                 <SelectField label={say("allowFor")} value={minutes} onChange={(event) => setMinutes(event.target.value)}>
                   {TIMES.map(([m, key]) => (
                     <option key={m} value={m}>
@@ -150,10 +150,10 @@ function Exceptions({ policy }: { policy: Policy }): ReactElement {
   const f = useFormat();
   if (policy.exceptions.length === 0) return <p>{say("noExceptions")}</p>;
   return (
-    <ul className="lines">
+    <ul className="gw-lines">
       {policy.exceptions.map((e) => (
-        <li key={e.id} className="row row--between">
-          <span className="line__text">
+        <li key={e.id} className="gw-row gw-row--between">
+          <span className="gw-line__text">
             <strong>{e.domain}</strong>
             <span>{say("until", { category: names.filter(e.category), when: f.moment(e.expiresAt) })}</span>
           </span>
@@ -171,10 +171,10 @@ function Blocked({ policy }: { policy: Policy }): ReactElement {
   const say = useText(text);
   if (policy.blocked.length === 0) return <p>{say("noBlocked")}</p>;
   return (
-    <ul className="lines">
+    <ul className="gw-lines">
       {policy.blocked.map((domain) => (
-        <li key={domain} className="row row--between">
-          <strong className="line__text">{domain}</strong>
+        <li key={domain} className="gw-row gw-row--between">
+          <strong className="gw-line__text">{domain}</strong>
           <Button aria-label={say("unblockOf", { domain })} onClick={() => void changes.propose(say("titleUnblock", { domain }), { kind: "block.remove", domain })}>
             {say("unblock")}
           </Button>
@@ -224,8 +224,8 @@ function Resolver({ policy, list }: { policy: Policy; list: Resolvers["resolvers
   const [id, setId] = useState(policy.resolver);
   const chosen = list.find((r) => r.id === id);
   return (
-    <div className="stack stack--tight">
-      <div className="inline">
+    <div className="gw-stack gw-stack--tight">
+      <div className="gw-inline">
         <SelectField label={say("resolver")} value={id} onChange={(event) => setId(event.target.value)}>
           {list.some((r) => r.id === policy.resolver) ? null : <option value={policy.resolver}>{policy.resolver}</option>}
           {list.map((r) => (
@@ -240,7 +240,7 @@ function Resolver({ policy, list }: { policy: Policy; list: Resolvers["resolvers
           </Button>
         ) : null}
       </div>
-      {chosen ? <p className="cv-muted wrap">{say("policy", { url: chosen.policy })}</p> : null}
+      {chosen ? <p className="cv-muted gw-wrap">{say("policy", { url: chosen.policy })}</p> : null}
     </div>
   );
 }
@@ -253,8 +253,8 @@ export default function Filters(): ReactElement {
   const { data: policy } = useThing("policy");
   const [blocking, setBlocking] = useState(false);
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
       </header>
@@ -270,15 +270,15 @@ export default function Filters(): ReactElement {
       <Section title={say("lists")} about={say("listsAbout")}>
         <Shown thing="filters" rows={4}>
           {(data) => (
-            <ul className="lines">
+            <ul className="gw-lines">
               {data.filters.map((x) => (
-                <li key={x.category} className="row row--between">
-                  <span className="line__text">
+                <li key={x.category} className="gw-row gw-row--between">
+                  <span className="gw-line__text">
                     <strong>{names.filter(x.category)}</strong>
                     {x.state === "ready" ? (
                       <>
                         <span className="cv-num">{say("rules", { n: x.rules })}</span>
-                        {x.source ? <span className="wrap">{say("from", { source: x.source, license: x.license || "?" })}</span> : null}
+                        {x.source ? <span className="gw-wrap">{say("from", { source: x.source, license: x.license || "?" })}</span> : null}
                         {x.updatedAt ? <span>{say("updated", { when: f.moment(x.updatedAt) })}</span> : null}
                       </>
                     ) : null}
@@ -289,7 +289,7 @@ export default function Filters(): ReactElement {
             </ul>
           )}
         </Shown>
-        <div className="stack stack--tight">
+        <div className="gw-stack gw-stack--tight">
           <p>{say("bring")}</p>
           <CopyText value="sudo cavectl filters import ads list.txt" label="cavectl filters import" />
         </div>

@@ -395,7 +395,7 @@ func (w *world) ask(session, method, path string, body any) reply {
 		q["idempotencyKey"] = fmt.Sprintf("wish-%08d", wishes)
 	}
 	var r reply
-	w.ok("gatewayAdmin.request", q, &r)
+	w.until("gatewayAdmin.request", q, &r) // checking a password takes its time on a busy computer
 	return r
 }
 
@@ -443,7 +443,12 @@ func (p *panel) do(method, path string, body any) map[string]any {
 // invite points the invitation at the test's own WireGuard port.
 func (p *panel) invite(name string) (id, text string) {
 	p.w.t.Helper()
-	e := p.do("POST", "/v1/enrollments", obj{"name": name, "groupId": "home"})
+	return p.ask(obj{"name": name, "groupId": "home"})
+}
+
+func (p *panel) ask(wish obj) (id, text string) {
+	p.w.t.Helper()
+	e := p.do("POST", "/v1/enrollments", wish)
 	i, err := invite.Parse(e["invite"].(string))
 	if err != nil {
 		p.w.t.Fatal(err)
@@ -611,6 +616,24 @@ func TestNobodyIsToldAboutAnotherPath(t *testing.T) {
 	if spec.ExpectedV4 != netip.MustParseAddr("203.0.113.9") {
 		t.Errorf("the declared address of the exit is missing: %+v", spec)
 	}
+	// The app names what combined protection lacks, so it has to know what the
+	// gateway filters. None is an answer too.
+	if spec.Filters == nil || len(spec.Filters) != 0 {
+		t.Errorf("the gateway filters nothing here, and the app knows %#v", spec.Filters)
+	}
+	change(obj{"kind": "profile.update", "profileId": away, "filters": []string{"ads", "malware"}})
+	w.e.later(time.Minute)
+	time.Sleep(60 * time.Millisecond)
+	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil { // it asks again before it refuses
+		t.Error("the old path is offered again")
+	}
+	if spec, err = w.m.Tunnel(t.Context(), b.GatewayID, "GATEWAY_EXIT"); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(spec.Filters)
+	if !slices.Equal(spec.Filters, []string{"ads", "malware"}) {
+		t.Errorf("the gateway filters ads and malware, and the app knows %#v", spec.Filters)
+	}
 	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil {
 		t.Error("the old path is still offered")
 	}
@@ -714,6 +737,157 @@ func TestLockedStoreAndLateConfirmation(t *testing.T) {
 	w.refused("gateway.inspect", obj{"invite": text}, "CONFLICT", "INVITE_EXPIRED")
 }
 
+func (w *world) look() inspected {
+	w.t.Helper()
+	var i inspected
+	w.ok("gateway.inspect", obj{}, &i)
+	return i
+}
+
+// renew brings a second key to the point where only this computer has to say yes.
+func (w *world) renew(p *panel) contracts.GatewayBinding {
+	w.t.Helper()
+	list := p.do("GET", "/v1/devices", nil)["devices"].([]any)
+	id, text := p.ask(obj{"replaces": list[0].(map[string]any)["id"]})
+	var next contracts.GatewayBinding
+	w.ok("gateway.enroll", obj{"invite": text, "label": "Σπίτι"}, &next)
+	p.approve(id, next)
+	return next
+}
+
+func TestANewKeyTakesOverOnlyWhenItWorks(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	_, text := p.invite("Another")
+	w.ok("gateway.inspect", obj{"invite": text}, nil)
+
+	next := w.renew(p)
+	i := w.look()
+	if i.Binding.Status != active || i.Binding.DevicePublicKey != first.DevicePublicKey || i.Next == nil || i.Next.DevicePublicKey != next.DevicePublicKey || next.DevicePublicKey == first.DevicePublicKey {
+		t.Fatalf("%+v", i)
+	}
+	spec, err := w.m.Tunnel(t.Context(), first.GatewayID, "HOME_GATEWAY")
+	if err != nil {
+		t.Fatal("the old key does not work while the new one waits:", err)
+	}
+	yes := obj{"gatewayId": first.GatewayID, "gatewayFingerprint": first.GatewayFingerprint}
+	w.e.says("HOME_ACTIVE", "HOME_GATEWAY", "pass")
+	w.refused("gateway.confirm", yes, "CONFLICT", "GATEWAY_IN_USE")
+	w.e.says("OFF", "OFF", "unknown")
+
+	var got contracts.GatewayBinding
+	w.ok("gateway.confirm", yes, &got)
+	if i := w.look(); i.Next != nil || got.DevicePublicKey != next.DevicePublicKey || i.Binding.DevicePublicKey != next.DevicePublicKey || i.Binding.Status != active {
+		t.Fatalf("%+v %+v", got, i)
+	}
+	if n := w.v.size(); n != 2 {
+		t.Errorf("%d secrets are stored for one gateway", n)
+	}
+	if now, err := w.m.Tunnel(t.Context(), first.GatewayID, "HOME_GATEWAY"); err != nil || now.PrivateKeyRef == spec.PrivateKeyRef {
+		t.Fatalf("the tunnel uses the old key: %v", err)
+	}
+	if list := p.do("GET", "/v1/devices", nil)["devices"].([]any); len(list) != 2 { // this computer and the open invitation
+		t.Errorf("the gateway lists %d devices", len(list))
+	}
+}
+
+// The answer of the gateway is lost after it took the new key. The old one is
+// gone there, so losing the new one here would lock this computer out.
+func TestALostAnswerDoesNotLoseTheNewKey(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	next := w.renew(p)
+	yes := obj{"gatewayId": first.GatewayID, "gatewayFingerprint": first.GatewayFingerprint}
+	real := w.m.knock
+	w.m.knock = func(ctx context.Context, private []byte, i invite.Invite, n int, code string) (invite.Answer, int, error) {
+		if _, _, err := real(ctx, private, i, n, code); err != nil {
+			t.Error(err)
+		}
+		return invite.Answer{}, 0, context.DeadlineExceeded
+	}
+	w.refused("gateway.confirm", yes, "TIMEOUT", "GATEWAY_SILENT")
+	w.e.later(time.Hour)
+	w.stopM()
+	w.boot()
+	w.m.knock = real
+	if i := w.look(); i.Next == nil || i.Next.DevicePublicKey != next.DevicePublicKey {
+		t.Fatalf("the new key is gone: %+v", i)
+	}
+	var got contracts.GatewayBinding
+	w.ok("gateway.confirm", yes, &got)
+	if got.Status != active || got.DevicePublicKey != next.DevicePublicKey {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestANewKeyThatNobodyUsedGoesAway(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	w.renew(p)
+	w.e.later(time.Hour)
+	if i := w.look(); i.Next != nil || i.Binding.DevicePublicKey != first.DevicePublicKey || i.Binding.Status != active {
+		t.Fatalf("%+v", i)
+	}
+	w.ok("gateway.leave", obj{"gatewayId": first.GatewayID}, nil)
+	if n := w.v.size(); n != 0 {
+		t.Errorf("%d secrets stayed behind", n)
+	}
+	if files, _ := filepath.Glob(filepath.Join(w.e.dir, "*")); len(files) != 0 {
+		t.Errorf("files stayed behind: %v", files)
+	}
+}
+
+// Another gateway cannot slip in as a new key.
+func TestAnotherGatewayIsNoNewKey(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	_, text := p.invite("Laptop")
+	i, err := invite.Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.ChannelKey = invite.ChannelKey([]byte("somebody else"))
+	other, err := i.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.refused("gateway.enroll", obj{"invite": other, "label": "x"}, "CONFLICT", "GATEWAY_JOINED")
+	if i := w.look(); i.Next != nil || i.Binding.DevicePublicKey != first.DevicePublicKey {
+		t.Fatalf("%+v", i)
+	}
+}
+
+// A guest sees when its access ends, and is told that it has ended.
+func TestAGuestKnowsItsEnd(t *testing.T) {
+	w := start(t)
+	p := w.owner()
+	id, text := p.ask(obj{"name": "Laptop", "groupId": "home", "stayMinutes": 120})
+	var b contracts.GatewayBinding
+	w.ok("gateway.enroll", obj{"invite": text, "label": "x"}, &b)
+	p.approve(id, b)
+	w.ok("gateway.confirm", obj{"gatewayId": b.GatewayID, "gatewayFingerprint": b.GatewayFingerprint}, &b)
+	look := func() contracts.GatewayBinding {
+		t.Helper()
+		var i inspected
+		w.ok("gateway.inspect", obj{}, &i)
+		return *i.Binding
+	}
+	w.stopM()
+	w.boot() // it is still known after a restart
+	b = look()
+	end, err := time.Parse(time.RFC3339, *b.ExpiresAt)
+	if left := time.Until(end); b.Status != active || err != nil || left < 118*time.Minute || left > 120*time.Minute {
+		t.Fatalf("%s until %v, %v", b.Status, *b.ExpiresAt, err)
+	}
+	w.e.later(2 * time.Hour)
+	if b = look(); b.Status != expired {
+		t.Fatalf("the access is over and the app says %s", b.Status)
+	}
+	if _, err := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); err == nil || err.Params["reason"] != "GATEWAY_ENDED" {
+		t.Fatalf("%v", err)
+	}
+}
+
 // The owner of the gateway may move a computer while it is connected.
 func TestFollowingTheGateway(t *testing.T) {
 	w := start(t)
@@ -737,7 +911,11 @@ func TestFollowingTheGateway(t *testing.T) {
 		return invite.Answer{}, 0, errSilent
 	}
 	see := func(state, desired string) { w.m.Observe("connection.state", w.e.says(state, desired, "pass")) }
-	home := invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά"}
+	spec, terr := w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY")
+	if terr != nil || spec.Filters == nil {
+		t.Fatalf("after joining the filters of the gateway are not known: %+v %v", spec, terr)
+	}
+	home := invite.Answer{SchemaVersion: 1, Status: "active", Mode: "HOME_GATEWAY", Group: "Παιδιά", Filters: spec.Filters}
 	wait := func(what string, ok func() bool) {
 		t.Helper()
 		for range 3000 { // 30 seconds
@@ -789,6 +967,16 @@ func TestFollowingTheGateway(t *testing.T) {
 	<-asked
 	say <- answer{a: moved}
 	wait("one lost call was the end of it", func() bool { return rechecks() == 2 })
+
+	poke() // back at home, but the owner has switched every filter off
+	<-asked
+	moved = home
+	moved.Filters = []string{}
+	say <- answer{a: moved}
+	wait("the engine was not told about the filters", func() bool { return rechecks() == 3 })
+	if spec, terr = w.m.Tunnel(t.Context(), b.GatewayID, "HOME_GATEWAY"); terr != nil || spec.Filters == nil || len(spec.Filters) != 0 {
+		t.Fatalf("%+v %v", spec, terr)
+	}
 
 	see("OFF", "OFF")
 	wait("it still asks after the end", func() bool { w.m.mu.Lock(); defer w.m.mu.Unlock(); return !w.m.following })

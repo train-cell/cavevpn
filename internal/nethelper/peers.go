@@ -171,6 +171,8 @@ func (e *Engine) SyncPeers(ctx context.Context, list []netstate.Peer) error {
 	return nil
 }
 
+func sameTime(a, b *time.Time) bool { return a == b || a != nil && b != nil && a.Equal(*b) }
+
 func samePeers(a, b []netstate.Peer) bool {
 	if len(a) != len(b) {
 		return false
@@ -181,7 +183,7 @@ func samePeers(a, b []netstate.Peer) bool {
 	}
 	for _, p := range a {
 		o, ok := have[p.ID]
-		if !ok || o.PublicKey != p.PublicKey || o.Address4 != p.Address4 || o.Address6 != p.Address6 || o.GroupID != p.GroupID || o.State != p.State {
+		if !ok || o.PublicKey != p.PublicKey || o.Address4 != p.Address4 || o.Address6 != p.Address6 || o.GroupID != p.GroupID || o.State != p.State || !sameTime(o.ExpiresAt, p.ExpiresAt) {
 			return false
 		}
 	}
@@ -231,7 +233,9 @@ func (e *Engine) bury(key string) error {
 	return nil
 }
 
-// dropExpired forgets invitations that nobody confirmed in time.
+// dropExpired forgets invitations that nobody confirmed in time, and ends the
+// access of guests also when nobody else is there to do it. The key of a guest
+// never comes back.
 func (e *Engine) dropExpired(ctx context.Context) {
 	if e.take() != nil {
 		return
@@ -239,9 +243,9 @@ func (e *Engine) dropExpired(ctx context.Context) {
 	defer e.change.Unlock()
 	now := e.now()
 	for _, p := range e.Peers() {
-		if p.State == netstate.PeerPending && p.ExpiresAt != nil && !now.Before(*p.ExpiresAt) {
-			if err := e.dropPeerLocked(ctx, p.ID, false); err != nil {
-				e.log.Error("an expired invitation is still there", "cause", cause(err))
+		if p.ExpiresAt != nil && !now.Before(*p.ExpiresAt) {
+			if err := e.dropPeerLocked(ctx, p.ID, p.State == netstate.PeerActive); err != nil {
+				e.log.Error("a device whose time is over is still there", "cause", cause(err))
 				e.after("peers", 5*time.Second, func() { e.dropExpired(ctx) })
 				return
 			}

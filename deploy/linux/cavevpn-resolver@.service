@@ -24,6 +24,8 @@ RuntimeDirectoryMode=0750
 StateDirectory=cavevpn-dns/%i
 StateDirectoryMode=0750
 UMask=0027
+# Its memory holds the names that somebody asked for.
+LimitCORE=0
 
 # The distribution's profile lets unbound read only its own folders. This one
 # lets it read only ours. When it is not loaded the distribution's applies,

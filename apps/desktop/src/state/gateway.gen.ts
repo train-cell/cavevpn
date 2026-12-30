@@ -59,6 +59,8 @@ export type Finding = {
   status: "pass" | "fail" | "unknown" | "unsupported";
   code?: string;
   at?: string;
+  /** The families that still have no right answer of their own. */
+  missing?: Array<"ipv4" | "ipv6">;
 };
 
 export type Check = {
@@ -108,6 +110,10 @@ export type Device = {
   createdAt: string;
   expiresAt: string | null;
   endedAt: string | null;
+  /** The device that this invitation gives a new key. */
+  replaces?: string;
+  /** When the access of a guest ends by itself. Null for everybody else. */
+  accessEndsAt: string | null;
   connected: boolean | null;
   lastHandshake: string | null;
   receivedBytes: number | null;
@@ -189,9 +195,14 @@ export type DeviceKey = {
   fingerprint: string;
 };
 
+/** Either a name and a group for a new device, or the device that gets a new key. */
 export type NewDevice = {
-  name: string;
-  groupId: string;
+  name?: string;
+  groupId?: string;
+  /** Makes the device a guest, whose access ends by itself after so many minutes. */
+  stayMinutes?: number;
+  /** The identifier of an active device. Its old key works until it has answered with the new one, and then ends for good. */
+  replaces?: string;
 };
 
 export type Enrollment = {
@@ -266,7 +277,7 @@ export type Policy = {
   verifier: string;
   dedicated: boolean;
   management: Service[];
-  drops: Record<string, never> | null;
+  drops: Record<string, number> | null;
 };
 
 export type Filter = {
@@ -329,6 +340,8 @@ export type ChangeRequest = {
   domain?: string;
   category?: "malware" | "phishing" | "trackers" | "ads";
   minutes?: number;
+  /** Says that a rule has no end. A rule needs this or minutes. */
+  permanent?: true;
   resolverId?: string;
   url?: string;
 };
@@ -348,6 +361,8 @@ export type Preview = {
   lines: Line[];
   warnings: string[];
   affectedDevices: number;
+  /** The same devices by their identifiers. A change from before an update has only the number. */
+  affected?: string[];
   expiresAt: string;
   needsConfirmation: boolean;
 };
@@ -368,6 +383,7 @@ export type CurrentChange = {
 
 export type Metrics = {
   window: "session" | "24h" | "7d";
+  /** The usual distance between two samples. */
   resolutionSeconds: number;
   historyEnabled: boolean;
   sessionStartedAt: string | null;
@@ -375,7 +391,7 @@ export type Metrics = {
   series: Array<{
     name: string;
     unit: string;
-    labels: Record<string, never>;
+    labels: Record<string, string>;
     points: Array<{
       at: string;
       /** null is a gap, not zero */
@@ -420,6 +436,8 @@ export type Settings = {
   label: string;
   auditEnabled: boolean;
   historyEnabled: boolean;
+  /** Whether numbers of the past are on the disk, also when history is off. */
+  historyKept: boolean;
 };
 
 export type NewSettings = {
@@ -431,7 +449,7 @@ export type NewSettings = {
 /** A file for cavectl restore. It holds no private key and no password. */
 export type Backup = {
   sha256: string;
-  backup: Record<string, never>;
+  backup: Record<string, unknown>;
 };
 
 export type Code = {
@@ -472,6 +490,8 @@ export type DeviceFact = {
   /** The name the group has now, when it exists now. */
   group: string;
   address: string;
+  /** When the access of a guest ends, else empty. */
+  ends: string;
 };
 
 export type SelfCode = {

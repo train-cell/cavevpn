@@ -46,7 +46,7 @@ func questionOf(x netstate.Exit) question {
 type verdict struct {
 	question
 	wrong4, wrong6 bool
-	right          bool          // the last answer was right, and it still counts
+	right4, right6 time.Duration // when a right answer came, zero for none that counts
 	code           string        // why nothing is known
 	at             time.Time     // of the last answer, or of the last try without one
 	heard          time.Duration // the same for answers only, and no clock change moves it
@@ -56,29 +56,57 @@ type verdict struct {
 
 func (a verdict) wrong() bool { return a.wrong4 || a.wrong6 }
 
+// missing lists the families that still need a right answer of their own. An
+// address that nothing was declared for is only shown.
+func (a verdict) missing() (out []string) {
+	if a.Want4.IsValid() && a.right4 == 0 {
+		out = append(out, "ipv4")
+	}
+	if a.Want6.IsValid() && a.right6 == 0 {
+		out = append(out, "ipv6")
+	}
+	return out
+}
+
 func (a verdict) finding() Finding {
+	declared := a.Want4.IsValid() || a.Want6.IsValid()
+	missing := a.missing()
 	switch {
 	case a.wrong():
 		return Finding{Status: "fail", Code: "EXIT_MISMATCH", At: a.at}
-	case a.right:
+	case declared && len(missing) == 0:
 		return Finding{Status: "pass", At: a.at}
+	case a.at.IsZero() || a.code != "":
+		missing = nil // nobody has answered yet, so there is none to single out
 	}
-	return Finding{Status: "unknown", Code: a.code, At: a.at}
+	return Finding{Status: "unknown", Code: a.code, At: a.at, Missing: missing}
 }
 
 // take compares an answer with what the exit declared.
-func (a *verdict) take(got ExitIP) {
-	compared := false
+func (a *verdict) take(got ExitIP, mono time.Duration) {
 	for _, f := range []struct {
 		want, got netip.Addr
 		wrong     *bool
-	}{{a.Want4, got.V4, &a.wrong4}, {a.Want6, got.V6, &a.wrong6}} {
-		if f.want.IsValid() && f.got.IsValid() {
-			compared, *f.wrong = true, f.want != f.got
+		right     *time.Duration
+	}{{a.Want4, got.V4, &a.wrong4, &a.right4}, {a.Want6, got.V6, &a.wrong6, &a.right6}} {
+		if !f.want.IsValid() || !f.got.IsValid() {
+			continue
+		}
+		if *f.wrong, *f.right = f.want != f.got, 0; !*f.wrong {
+			*f.right = max(mono, 1)
 		}
 	}
-	// An address that nothing was declared for is only shown.
-	a.right, a.code = compared && !a.wrong(), ""
+	a.code = ""
+}
+
+// age forgets right answers that are too old. A family can be silent for a long
+// time while the other one answers every time.
+func (a *verdict) age(mono time.Duration) {
+	for _, right := range []*time.Duration{&a.right4, &a.right6} {
+		if *right > 0 && mono-*right >= addressStale {
+			*right = 0
+		}
+	}
 }
 
 // verdictLocked is what is known about an exit, as it is now.
@@ -138,9 +166,10 @@ func (e *Engine) address(ctx context.Context, v netstate.View, p netstate.Profil
 		return e.addressLocked(p)
 	}
 	before := a
+	a.age(mono)
 	switch {
 	case err == nil && (got.V4.IsValid() || got.V6.IsValid()):
-		a.take(got)
+		a.take(got, mono)
 		a.at, a.heard = at, mono
 		// A wrong address stays on show for as long as it counts, also when
 		// only the other family answers. Else nobody could see what is wrong.
@@ -150,13 +179,14 @@ func (e *Engine) address(ctx context.Context, v netstate.View, p netstate.Profil
 			got.V6 = last.V6
 		}
 		e.seen[x.ID] = got
-	case a.wrong() || a.right && mono-a.heard < addressStale:
+	case a.wrong() || a.right4 > 0 || a.right6 > 0:
 		// The last real answer still counts.
 	default:
-		a.right, a.code, a.at = false, "VERIFIER_UNREACHABLE", at
+		a.code, a.at = "VERIFIER_UNREACHABLE", at
 	}
 	a.service, a.next = service, mono+addressRetry
-	if a.finding().Status == "pass" {
+	if !a.wrong() && (a.right4 > 0 || a.right6 > 0) {
+		// Asking more often would not make a silent family speak.
 		a.next = mono + addressEvery
 	}
 	e.verdicts[x.ID] = a
@@ -170,8 +200,8 @@ func (e *Engine) address(ctx context.Context, v netstate.View, p netstate.Profil
 // was right some time ago is worth nothing then, that it was wrong still is.
 func (e *Engine) askAgainLocked(exit string) {
 	if a, ok := e.verdicts[exit]; ok {
-		if a.right {
-			a.right, a.at = false, time.Time{}
+		if a.right4 > 0 || a.right6 > 0 {
+			a.right4, a.right6, a.at = 0, 0, time.Time{}
 		}
 		a.next = 0
 		e.verdicts[exit] = a

@@ -125,4 +125,12 @@ CREATE TABLE audit_events (
 ) STRICT;
 CREATE INDEX audit_age ON audit_events (at);
 `,
+	// A guest has an end from the beginning. Everybody else has none.
+	"ALTER TABLE device_bindings ADD COLUMN access_ends_at INTEGER;",
+	// A device changes its key with an invitation that takes the place of its
+	// line once it is used.
+	`
+ALTER TABLE device_bindings ADD COLUMN replaces TEXT;
+CREATE UNIQUE INDEX device_replacement ON device_bindings (replaces) WHERE replaces IS NOT NULL AND status IN ('invited', 'pending');
+`,
 }

@@ -2,8 +2,11 @@ package enrollment_test
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -71,7 +74,7 @@ func code(t *testing.T, err error, want, detail string) {
 // join brings one device in the way a person does.
 func (r *rig) join(name string, key string) (gatewaystore.Device, netip.Addr) {
 	r.t.Helper()
-	d, text, err := r.Invite(bg, name, "home")
+	d, text, err := r.Invite(bg, enrollment.Wish{Name: name, GroupID: "home"})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -91,7 +94,7 @@ func (r *rig) join(name string, key string) (gatewaystore.Device, netip.Addr) {
 func TestJoiningNeedsBothSides(t *testing.T) {
 	r := setup(t)
 	key := nettest.Key(10)
-	d, text, err := r.Invite(bg, "Laptop", "home")
+	d, text, err := r.Invite(bg, enrollment.Wish{Name: "Laptop", GroupID: "home"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +131,7 @@ func TestJoiningNeedsBothSides(t *testing.T) {
 func TestSecondUseOfAKeyIsRefused(t *testing.T) {
 	r := setup(t)
 	a, _ := r.join("A", nettest.Key(10))
-	b, _, err := r.Invite(bg, "B", "home")
+	b, _, err := r.Invite(bg, enrollment.Wish{Name: "B", GroupID: "home"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +148,27 @@ func TestSecondUseOfAKeyIsRefused(t *testing.T) {
 	}
 }
 
+// Everybody knows the private half of the key that the picture for phones holds
+// in the place of a real one.
+func TestTheKeyOfThePictureIsRefused(t *testing.T) {
+	r := setup(t)
+	zeros, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := base64.StdEncoding.EncodeToString(zeros.PublicKey().Bytes())
+	d, _, _ := r.Invite(bg, enrollment.Wish{Name: "Phone", GroupID: "home"})
+	_, err = r.Confirm(bg, d.ID, known, netstate.KeyCode(known))
+	code(t, err, "INVALID_REQUEST", "key-of-the-picture")
+	if _, err := r.Confirm(bg, d.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10))); err != nil {
+		t.Fatal("the invitation ended with the mistake:", err)
+	}
+}
+
 func TestExpiredInvitationLeavesNothing(t *testing.T) {
 	r := setup(t)
 	key := nettest.Key(10)
-	d, text, _ := r.Invite(bg, "Late", "home")
+	d, text, _ := r.Invite(bg, enrollment.Wish{Name: "Late", GroupID: "home"})
 	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +185,41 @@ func TestExpiredInvitationLeavesNothing(t *testing.T) {
 	r.join("Again", key) // nothing was burnt
 }
 
+func TestAGuestLeavesWhenTheTimeIsOver(t *testing.T) {
+	r := setup(t)
+	for _, minutes := range []int{-1, 30*24*60 + 1} {
+		_, _, err := r.Invite(bg, enrollment.Wish{Name: "Guest", GroupID: "home", StayMinutes: minutes})
+		code(t, err, "INVALID_REQUEST", "minutes")
+	}
+	stays, _ := r.join("Laptop", nettest.Key(11))
+	d, text, err := r.Invite(bg, enrollment.Wish{Name: "Guest", GroupID: "home", StayMinutes: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, _ := invite.Parse(text)
+	if _, err := r.Confirm(bg, d.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err != nil {
+		t.Fatal(err)
+	}
+	there, _ := r.h.Peers(bg)
+	n := slices.IndexFunc(there, func(p netstate.Peer) bool { return p.ID == d.ID })
+	if there[n].ExpiresAt == nil || there[n].ExpiresAt.UnixMilli() != d.AccessEndsAt.UnixMilli() {
+		t.Fatal("the part that holds the tunnel does not know the end")
+	}
+	r.advance(time.Hour)
+	if err := r.Expire(bg); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Kernel.Has(d.ID) || !r.h.Kernel.Has(stays.ID) {
+		t.Fatal("the wrong device is out")
+	}
+	back, _, _ := r.Invite(bg, enrollment.Wish{Name: "Again", GroupID: "home"})
+	_, err = r.Confirm(bg, back.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
+	code(t, err, "CONFLICT", "key-used")
+}
+
 func TestRevocationHitsOneDeviceForEver(t *testing.T) {
 	r := setup(t)
 	lost, addr := r.join("Lost", nettest.Key(10))
@@ -178,7 +233,7 @@ func TestRevocationHitsOneDeviceForEver(t *testing.T) {
 	if _, err := r.At(bg, addr); err == nil {
 		t.Fatal("the address still belongs to it")
 	}
-	n, _, _ := r.Invite(bg, "Back", "home")
+	n, _, _ := r.Invite(bg, enrollment.Wish{Name: "Back", GroupID: "home"})
 	_, err := r.Confirm(bg, n.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
 	code(t, err, "CONFLICT", "key-used")
 }
@@ -210,7 +265,7 @@ func TestOldDatabaseCannotReviveADevice(t *testing.T) {
 	// Somebody puts an older database back, in which the device is active.
 	old := service(t, t.TempDir(), r.h, r.clock)
 	if err := old.Store.Do(bg, func(tx *gatewaystore.Tx) error {
-		x, err := tx.Invite("Lost", "home", 100, time.Minute)
+		x, err := tx.Invite("Lost", "home", 100, time.Minute, 0)
 		return errors.Join(err, tx.BindKey(x.ID, nettest.Key(10)), tx.Activate(x.ID))
 	}); err != nil {
 		t.Fatal(err)
@@ -237,6 +292,137 @@ func TestOldDatabaseCannotReviveADevice(t *testing.T) {
 	}
 }
 
+// renew takes a device to the point where only its own answer is missing.
+func (r *rig) renew(id, key string) (gatewaystore.Device, invite.Invite) {
+	r.t.Helper()
+	d, text, err := r.Invite(bg, enrollment.Wish{Replaces: id})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err != nil {
+		r.t.Fatal(err)
+	}
+	i, err := invite.Parse(text)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return d, i
+}
+
+func (r *rig) devices() []gatewaystore.Device {
+	r.t.Helper()
+	var list []gatewaystore.Device
+	if err := r.Store.Do(bg, func(tx *gatewaystore.Tx) (err error) { list, err = tx.Devices(); return err }); err != nil {
+		r.t.Fatal(err)
+	}
+	return list
+}
+
+func TestTheOldKeyWorksUntilTheNewOneHasAnswered(t *testing.T) {
+	r := setup(t)
+	old, _ := r.join("Laptop", nettest.Key(10))
+	next, i := r.renew(old.ID, nettest.Key(11))
+	if r.h.Kernel.Path(old.ID) != "HOME_GATEWAY" || r.h.Kernel.Path(next.ID) != "none" {
+		t.Fatalf("before the answer the old key uses %s and the new one %s", r.h.Kernel.Path(old.ID), r.h.Kernel.Path(next.ID))
+	}
+	// What the owner changes in between counts.
+	if err := r.Store.Do(bg, func(tx *gatewaystore.Tx) error { return tx.Rename(old.ID, "Work laptop") }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the first answer may get lost
+		if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.h.Kernel.Has(old.ID) || r.h.Kernel.Path(next.ID) != "HOME_GATEWAY" {
+		t.Fatal("the new key did not take over")
+	}
+	list := r.devices()
+	if len(list) != 1 || list[0].Name != "Work laptop" || list[0].PublicKey != nettest.Key(11) || list[0].Status != gatewaystore.Active {
+		t.Fatalf("%+v", list)
+	}
+	d, _, _ := r.Invite(bg, enrollment.Wish{Name: "Back", GroupID: "home"})
+	_, err := r.Confirm(bg, d.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10)))
+	code(t, err, "CONFLICT", "key-used")
+}
+
+func TestAKeyChangeThatFailsCostsNothing(t *testing.T) {
+	r := setup(t)
+	old, _ := r.join("Laptop", nettest.Key(10))
+	_, i := r.renew(old.ID, nettest.Key(11))
+	_, _, err := r.Invite(bg, enrollment.Wish{Replaces: old.ID})
+	code(t, err, "CONFLICT", "key-change-open")
+	r.advance(enrollment.Life)
+	if err := r.Expire(bg); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Arrived(bg, i.Addresses[0], i.Code())
+	code(t, err, "NOT_FOUND", "device")
+	if r.h.Kernel.Path(old.ID) != "HOME_GATEWAY" {
+		t.Fatal("the device lost its access")
+	}
+	// It can be tried again, also with the same new key.
+	next, i := r.renew(old.ID, nettest.Key(11))
+	if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.Kernel.Has(next.ID) {
+		t.Fatal("the second try did not work")
+	}
+}
+
+func TestRevocationEndsAlsoTheWayBack(t *testing.T) {
+	r := setup(t)
+	old, _ := r.join("Lost", nettest.Key(10))
+	next, i := r.renew(old.ID, nettest.Key(11))
+	if err := r.Revoke(bg, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Kernel.Has(old.ID) || r.h.Kernel.Has(next.ID) {
+		t.Fatal("somebody can still get in")
+	}
+	if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err == nil {
+		t.Fatal("a revoked device came back with its new key")
+	}
+	for _, w := range []enrollment.Wish{{Replaces: old.ID}, {Replaces: next.ID}} {
+		_, _, err := r.Invite(bg, w)
+		code(t, err, "CONFLICT", "device-not-active")
+	}
+	_, _, err := r.Invite(bg, enrollment.Wish{Replaces: "dev-none"})
+	code(t, err, "NOT_FOUND", "device")
+	kept, _ := r.join("Kept", nettest.Key(12))
+	_, _, err = r.Invite(bg, enrollment.Wish{Replaces: kept.ID, Name: "Else"})
+	code(t, err, "INVALID_REQUEST", "body")
+}
+
+// A guest does not win time with another key.
+func TestANewKeyKeepsTheEndOfAGuest(t *testing.T) {
+	r := setup(t)
+	d, text, err := r.Invite(bg, enrollment.Wish{Name: "Guest", GroupID: "home", StayMinutes: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, _ := invite.Parse(text)
+	if _, err := r.Confirm(bg, d.ID, nettest.Key(10), netstate.KeyCode(nettest.Key(10))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(58 * time.Minute)
+	next, i := r.renew(d.ID, nettest.Key(11))
+	if _, err := r.Arrived(bg, i.Addresses[0], i.Code()); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(2 * time.Minute)
+	if err := r.Expire(bg); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.Kernel.Has(next.ID) {
+		t.Fatal("the guest is still there")
+	}
+}
+
 func TestNewKeyStartsFromTheBeginning(t *testing.T) {
 	r := setup(t)
 	d, addr := r.join("Laptop", nettest.Key(10))
@@ -259,7 +445,7 @@ func TestNewKeyStartsFromTheBeginning(t *testing.T) {
 
 func TestConfirmationThatCannotBeAppliedEnds(t *testing.T) {
 	r := setup(t)
-	d, _, _ := r.Invite(bg, "Laptop", "home")
+	d, _, _ := r.Invite(bg, enrollment.Wish{Name: "Laptop", GroupID: "home"})
 	r.h.Kernel.Fail("put", true)
 	key := nettest.Key(10)
 	if _, err := r.Confirm(bg, d.ID, key, netstate.KeyCode(key)); err == nil {

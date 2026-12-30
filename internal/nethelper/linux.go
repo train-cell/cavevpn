@@ -26,6 +26,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -587,6 +588,7 @@ func openNamespace(slot int) (netns.NsHandle, error) {
 func inNamespace(slot int, f func() error) error {
 	done := make(chan error, 1)
 	go func() {
+		defer crash.Report()
 		runtime.LockOSThread()
 		home, err := netns.Get()
 		if err != nil {

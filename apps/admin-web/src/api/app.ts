@@ -1,7 +1,7 @@
 import { pause, type Method, type Transport } from "./client";
 import type { Notices } from "./types";
 
-/** One request of the desktop app's `gatewayAdmin.request`, without the session. */
+/** One request to the service of the desktop app, without the session. A read has its values in `body`. */
 export interface AppRequest {
   method: Method;
   path: string;
@@ -11,8 +11,9 @@ export interface AppRequest {
 }
 
 /**
- * The desktop app holds the pinned channel, the session and the request token.
- * It has no stream, so this one asks and waits.
+ * The service of the desktop app holds the pinned channel, the session and the
+ * request token. It has no stream, so this one asks again and again. A window
+ * that nobody sees asks nothing.
  */
 export function appTransport(request: (ask: AppRequest) => Promise<{ status: number; body: unknown }>): Transport {
   return {
@@ -26,6 +27,8 @@ export function appTransport(request: (ask: AppRequest) => Promise<{ status: num
       const run = async (): Promise<void> => {
         let after = "";
         while (!over) {
+          if (document.visibilityState === "hidden") await seen();
+          if (over) return;
           try {
             const { status, body } = await request({ method: "GET", path: "/v1/events/next", ...(after ? { body: { after } } : {}) });
             if (over) return;
@@ -47,3 +50,13 @@ export function appTransport(request: (ask: AppRequest) => Promise<{ status: num
     },
   };
 }
+
+const seen = (): Promise<void> =>
+  new Promise((done) => {
+    const look = (): void => {
+      if (document.visibilityState === "hidden") return;
+      document.removeEventListener("visibilitychange", look);
+      done();
+    };
+    document.addEventListener("visibilitychange", look);
+  });

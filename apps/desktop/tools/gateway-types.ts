@@ -18,6 +18,7 @@ export interface Schema {
   required?: string[];
   additionalProperties?: boolean | Schema;
   minimum?: number;
+  maximum?: number;
   format?: string;
   description?: string;
 }
@@ -44,7 +45,9 @@ function typeOf(schema: Schema, depth: number): string {
       const note = field.description ? `${pad}/** ${field.description} */\n` : "";
       return `${note}${pad}${name}${schema.required?.includes(name) ? "" : "?"}: ${typeOf(field, depth + 1)};\n`;
     });
-    return fields.length ? `{\n${fields.join("")}${"  ".repeat(depth)}}` : "Record<string, never>";
+    if (fields.length) return `{\n${fields.join("")}${"  ".repeat(depth)}}`;
+    const { additionalProperties: more } = schema;
+    return `Record<string, ${typeof more === "object" ? typeOf(more, depth) : more === false ? "never" : "unknown"}>`;
   }
   const simple = SIMPLE[schema.type ?? ""];
   if (!simple) throw new Error(`a kind of schema that this script does not know: ${JSON.stringify(schema).slice(0, 200)}`);

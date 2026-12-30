@@ -11,6 +11,21 @@ export interface Tools {
   live: Live;
   changes: Changes;
   go: (view: string) => void;
+  /** The code of this computer, when it is a device of this gateway itself. */
+  self?: string;
+  own?: OwnKey;
+}
+
+/** The app can change the key of its own computer without anybody carrying a text from one screen to the other. */
+export interface OwnKey {
+  /** The computer is connected through this gateway now, on the key that would end. */
+  inUse: boolean;
+  /**
+   * Makes a key for the invitation, has it approved and takes it into use. The
+   * answer says why it did not work, in words for the person. The old key then
+   * goes on working.
+   */
+  change: (invite: string, approve: (publicKey: string, fingerprint: string) => Promise<void>) => Promise<{ title: string; next: string } | null>;
 }
 export const ToolsContext = createContext<Tools | null>(null);
 export const useTools = (): Tools => useContext(ToolsContext)!;
@@ -24,11 +39,12 @@ export function useThing<K extends Thing>(thing: K): Read<Things[K]> {
 
 /** The time, for texts such as "3 minutes ago". Stands still while nobody looks. */
 export function useNow(every = 1000): number {
-  const [now, set] = useState(Date.now);
+  const { live } = useTools();
+  const [now, set] = useState(live.now);
   useEffect(() => {
-    const timer = setInterval(() => document.visibilityState === "visible" && set(Date.now()), every);
+    const timer = setInterval(() => document.visibilityState === "visible" && set(live.now()), every);
     return () => clearInterval(timer);
-  }, [every]);
+  }, [every, live]);
   return now;
 }
 

@@ -98,7 +98,8 @@
       "properties": {
         "status": {"enum": ["pass", "fail", "unknown", "unsupported"]},
         "code": {"type": "string"},
-        "at": {"type": "string", "format": "date-time"}
+        "at": {"type": "string", "format": "date-time"},
+        "missing": {"type": "array", "description": "The families that still have no right answer of their own.", "items": {"enum": ["ipv4", "ipv6"]}}
       }
     },
     "Check": {
@@ -168,6 +169,7 @@
         "createdAt",
         "expiresAt",
         "endedAt",
+        "accessEndsAt",
         "connected",
         "lastHandshake",
         "receivedBytes",
@@ -184,6 +186,8 @@
         "createdAt": {"type": "string", "format": "date-time"},
         "expiresAt": {"type": ["string", "null"], "format": "date-time"},
         "endedAt": {"type": ["string", "null"], "format": "date-time"},
+        "replaces": {"description": "The device that this invitation gives a new key.", "type": "string"},
+        "accessEndsAt": {"description": "When the access of a guest ends by itself. Null for everybody else.", "type": ["string", "null"], "format": "date-time"},
         "connected": {"type": ["boolean", "null"]},
         "lastHandshake": {"type": ["string", "null"], "format": "date-time"},
         "receivedBytes": {"type": ["integer", "null"], "minimum": 0},
@@ -328,8 +332,14 @@
     "NewDevice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "groupId"],
-      "properties": {"name": {"type": "string"}, "groupId": {"type": "string"}}
+      "description": "Either a name and a group for a new device, or the device that gets a new key.",
+      "required": [],
+      "properties": {
+        "name": {"type": "string"},
+        "groupId": {"type": "string"},
+        "stayMinutes": {"description": "Makes the device a guest, whose access ends by itself after so many minutes.", "type": "integer", "minimum": 1, "maximum": 43200},
+        "replaces": {"description": "The identifier of an active device. Its old key works until it has answered with the new one, and then ends for good.", "type": "string"}
+      }
     },
     "Enrollment": {
       "type": "object",
@@ -538,6 +548,7 @@
         "domain": {"type": "string"},
         "category": {"enum": ["malware", "phishing", "trackers", "ads"]},
         "minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+        "permanent": {"description": "Says that a rule has no end. A rule needs this or minutes.", "const": true},
         "resolverId": {"type": "string"},
         "url": {"type": "string"}
       }
@@ -565,6 +576,7 @@
         "lines": {"type": "array", "items": {"$ref": "#/$defs/Line"}},
         "warnings": {"type": "array", "items": {"type": "string"}},
         "affectedDevices": {"type": "integer", "minimum": 0},
+        "affected": {"description": "The same devices by their identifiers. A change from before an update has only the number.", "type": "array", "items": {"type": "string"}},
         "expiresAt": {"type": "string", "format": "date-time"},
         "needsConfirmation": {"type": "boolean"}
       }
@@ -594,7 +606,7 @@
       "required": ["window", "resolutionSeconds", "historyEnabled", "sessionStartedAt", "lastSampleAt", "series", "latency", "dns", "events"],
       "properties": {
         "window": {"enum": ["session", "24h", "7d"]},
-        "resolutionSeconds": {"type": "integer", "minimum": 0},
+        "resolutionSeconds": {"type": "integer", "minimum": 0, "description": "The usual distance between two samples."},
         "historyEnabled": {"type": "boolean"},
         "sessionStartedAt": {"type": ["string", "null"], "format": "date-time"},
         "lastSampleAt": {"type": ["string", "null"], "format": "date-time"},
@@ -690,8 +702,8 @@
     "Settings": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["label", "auditEnabled", "historyEnabled"],
-      "properties": {"label": {"type": "string"}, "auditEnabled": {"type": "boolean"}, "historyEnabled": {"type": "boolean"}}
+      "required": ["label", "auditEnabled", "historyEnabled", "historyKept"],
+      "properties": {"label": {"type": "string"}, "auditEnabled": {"type": "boolean"}, "historyEnabled": {"type": "boolean"}, "historyKept": {"type": "boolean", "description": "Whether numbers of the past are on the disk, also when history is off."}}
     },
     "NewSettings": {
       "type": "object",
@@ -759,12 +771,13 @@
     "DeviceFact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "group", "address"],
+      "required": ["id", "name", "group", "address", "ends"],
       "properties": {
         "id": {"type": "string"},
         "name": {"type": "string"},
         "group": {"description": "The name the group has now, when it exists now.", "type": "string"},
-        "address": {"type": "string"}
+        "address": {"type": "string"},
+        "ends": {"description": "When the access of a guest ends, else empty.", "type": "string"}
       }
     },
     "SelfCode": {"type": "object", "additionalProperties": false, "required": ["code"], "properties": {"code": {"type": "string"}}},

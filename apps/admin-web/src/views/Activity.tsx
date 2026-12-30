@@ -72,6 +72,7 @@ export const AUDIT = {
   "device.joined": ["Συσκευή επιβεβαίωσε", "Device confirmed"],
   "device.key": ["Νέο κλειδί συσκευής", "New key of a device"],
   "device.revoked": ["Ανάκληση συσκευής", "Device revoked"],
+  "device.ended": ["Τέλος πρόσβασης επισκέπτη", "Access of a guest ended"],
   "change.applied": ["Εφαρμογή αλλαγής", "Change applied"],
   "change.confirmed": ["Η αλλαγή κρατήθηκε", "Change kept"],
   "change.undone": ["Η αλλαγή αναιρέθηκε", "Change undone"],
@@ -90,14 +91,29 @@ const total = (m: Metrics, name: string, direction?: string): number | null => {
   const known = (s?.points ?? []).flatMap((p) => (p.value === null ? [] : [p.value]));
   return s?.available && known.length > 0 ? known.reduce((a, b) => a + b, 0) : null;
 };
-const newest = (m: Metrics, name: string): number | null => m.series.find((x) => x.name === name)?.points.findLast((p) => p.value !== null)?.value ?? null;
+/**
+ * How much of one processor core the gateway used. A stored step has the length
+ * of its table. In the last hour a step is as long as the time since the one
+ * before, because the gateway looks more often while the panel is open.
+ */
+export function coreShare(m: Pick<Metrics, "window" | "resolutionSeconds" | "series">): number | null {
+  const points = m.series.find((s) => s.name === "vpn_process_cpu_seconds_total")?.points ?? [];
+  let [used, time] = [0, 0];
+  points.forEach(({ at, value }, i) => {
+    const before = points[i - 1];
+    if (value === null || (m.window === "session" && !before)) return;
+    used += value;
+    time += m.window === "session" ? (Date.parse(at) - Date.parse(before!.at)) / 1000 : m.resolutionSeconds;
+  });
+  return time > 0 ? used / time : null;
+}
+const newest = (m: Metrics, name: string): number | null => m.series.find((x) => x.name === name)?.points.filter((p) => p.value !== null).at(-1)?.value ?? null;
 
 function Numbers({ m }: { m: Metrics }): ReactElement {
   const say = useText(text);
   const f = useFormat();
   const show = (value: number | null, format: (n: number) => string): string => (value === null ? say("none") : format(value));
-  const cpu = total(m, "vpn_process_cpu_seconds_total");
-  const span = (m.series.find((s) => s.name === "vpn_process_cpu_seconds_total")?.points.filter((p) => p.value !== null).length ?? 0) * m.resolutionSeconds;
+  const cpu = coreShare(m);
   const facts: readonly (readonly [label: string, value: string, more?: string])[] = [
     [say("received"), show(total(m, "vpn_transfer_bytes_total", "rx"), f.bytes)],
     [say("sent"), show(total(m, "vpn_transfer_bytes_total", "tx"), f.bytes)],
@@ -106,10 +122,10 @@ function Numbers({ m }: { m: Metrics }): ReactElement {
     [say("drops"), show(total(m, "vpn_firewall_drops_total"), f.number)],
     [say("latency"), m.latency.enough && m.latency.p50Ms !== null && m.latency.p95Ms !== null ? say("ms", { p50: f.number(Math.round(m.latency.p50Ms)), p95: f.number(Math.round(m.latency.p95Ms)) }) : say("few")],
     [say("memory"), show(newest(m, "vpn_memory_bytes"), f.bytes)],
-    [say("cpu"), cpu === null || span === 0 ? say("none") : say("cpuOf", { p: f.percent(cpu / span) })],
+    [say("cpu"), cpu === null ? say("none") : say("cpuOf", { p: f.percent(cpu) })],
   ].map(([a, b, c]) => [a!, b!, c] as const);
   return (
-    <dl className="facts">
+    <dl className="gw-facts">
       {facts.map(([label, value, more]) => (
         <div key={label}>
           <dt>{label}</dt>
@@ -224,8 +240,8 @@ export default function Activity(): ReactElement {
   const { data, error, load } = useMetrics(window);
   const off = error?.detail === "history-off";
   return (
-    <div className="page">
-      <header className="page__head">
+    <div className="gw-page">
+      <header className="gw-page__head">
         <h1>{say("title")}</h1>
         <p>{say("about")}</p>
         <Segmented<Window> label={say("window")} name="window" value={window} onChange={setWindow} choices={(["session", "24h", "7d"] as const).map((value) => ({ value, label: say(value) }))} />
@@ -245,9 +261,9 @@ export default function Activity(): ReactElement {
       </Section>
       <Section title={say("events")}>
         {data && data.events.length > 0 ? (
-          <ul className="lines">
+          <ul className="gw-lines">
             {data.events.map((e) => (
-              <li key={`${e.at} ${e.code}`} className="row row--between">
+              <li key={`${e.at} ${e.code}`} className="gw-row gw-row--between">
                 <span>{e.code in text ? say(e.code as "CHANGE_UNDONE") : say("other", { code: e.code })}</span>
                 <span className="cv-muted cv-num">{f.moment(e.at)}</span>
               </li>

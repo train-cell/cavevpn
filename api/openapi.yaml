@@ -289,7 +289,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Devices"}
-              example: {"devices": [{"id": "dev-4f10f24ec76b15fe15c8", "name": "Laptop", "groupId": "home", "status": "active", "code": "339B-7A86-E2A3-4477-FC07-961F", "addresses": ["10.83.100.32", "fd83:100::20"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": null, "endedAt": null, "connected": true, "lastHandshake": "2026-12-29T10:00:00Z", "receivedBytes": 100, "sentBytes": 50, "inForce": true}], "observedAt": "2026-12-29T10:00:00Z"}
+              example: {"devices": [{"id": "dev-4f10f24ec76b15fe15c8", "name": "Laptop", "groupId": "home", "status": "active", "code": "339B-7A86-E2A3-4477-FC07-961F", "addresses": ["10.83.100.32", "fd83:100::20"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": null, "endedAt": null, "accessEndsAt": null, "connected": true, "lastHandshake": "2026-12-29T10:00:00Z", "receivedBytes": 100, "sentBytes": 50, "inForce": true}], "observedAt": "2026-12-29T10:00:00Z"}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "429": {$ref: "#/components/responses/429"}
@@ -310,7 +310,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Device"}
-              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
+              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "accessEndsAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "404": {$ref: "#/components/responses/404"}
@@ -354,7 +354,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Device"}
-              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
+              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "accessEndsAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "404": {$ref: "#/components/responses/404"}
@@ -375,7 +375,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Device"}
-              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
+              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "accessEndsAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "404": {$ref: "#/components/responses/404"}
@@ -398,7 +398,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Enrollment"}
-              example: {"device": {"id": "dev-71dc0055ee6411b288f9", "name": "Phone", "groupId": "home", "status": "invited", "code": "", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "connected": false, "lastHandshake": null, "receivedBytes": null, "sentBytes": null, "inForce": true}, "invite": "cavevpn-invite:example", "gatewayCode": "25A9-2C0B-01EE-E4D6-4F15-1D2D"}
+              example: {"device": {"id": "dev-71dc0055ee6411b288f9", "name": "Phone", "groupId": "home", "status": "invited", "code": "", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "accessEndsAt": null, "connected": false, "lastHandshake": null, "receivedBytes": null, "sentBytes": null, "inForce": true}, "invite": "cavevpn-invite:example", "gatewayCode": "25A9-2C0B-01EE-E4D6-4F15-1D2D"}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "409": {$ref: "#/components/responses/409"}
@@ -418,7 +418,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Enrollment"}
-              example: {"device": {"id": "dev-71dc0055ee6411b288f9", "name": "Phone", "groupId": "home", "status": "invited", "code": "", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "connected": false, "lastHandshake": null, "receivedBytes": null, "sentBytes": null, "inForce": true}, "invite": "cavevpn-invite:example", "gatewayCode": "25A9-2C0B-01EE-E4D6-4F15-1D2D"}
+              example: {"device": {"id": "dev-71dc0055ee6411b288f9", "name": "Phone", "groupId": "home", "status": "invited", "code": "", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "accessEndsAt": null, "connected": false, "lastHandshake": null, "receivedBytes": null, "sentBytes": null, "inForce": true}, "invite": "cavevpn-invite:example", "gatewayCode": "25A9-2C0B-01EE-E4D6-4F15-1D2D"}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "404": {$ref: "#/components/responses/404"}
@@ -460,7 +460,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Device"}
-              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
+              example: {"id": "dev-7c4ad7affeb92d4385ab", "name": "Added later", "groupId": "home", "status": "pending", "code": "DFDA-AF70-FE75-389F-DDA6-76AD", "addresses": ["10.83.100.33", "fd83:100::21"], "createdAt": "2026-12-29T10:00:00Z", "expiresAt": "2026-12-29T10:00:00Z", "endedAt": null, "accessEndsAt": null, "connected": false, "lastHandshake": null, "receivedBytes": 0, "sentBytes": 0, "inForce": true}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "404": {$ref: "#/components/responses/404"}
@@ -855,7 +855,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Settings"}
-              example: {"label": "Σπίτι", "auditEnabled": false, "historyEnabled": false}
+              example: {"label": "Σπίτι", "auditEnabled": false, "historyEnabled": false, "historyKept": false}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "429": {$ref: "#/components/responses/429"}
@@ -874,7 +874,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/Settings"}
-              example: {"label": "Σπίτι", "auditEnabled": false, "historyEnabled": false}
+              example: {"label": "Σπίτι", "auditEnabled": false, "historyEnabled": false, "historyKept": false}
         "401": {$ref: "#/components/responses/401"}
         "403": {$ref: "#/components/responses/403"}
         "409": {$ref: "#/components/responses/409"}
@@ -923,7 +923,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "gateway-api.schema.json#/$defs/BackupCheck"}
-              example: {"sameGateway": true, "devices": 2, "doubts": [{"code": "0556-9078-D078-32B5-58DC-054F", "file": {"id": "dv-1f0c", "name": "Laptop", "group": "Home", "address": "10.66.168.3"}, "now": {"id": "dv-1f0c", "name": "Guest phone", "group": "Guests", "address": "10.66.168.3"}}], "renamed": []}
+              example: {"sameGateway": true, "devices": 2, "doubts": [{"code": "0556-9078-D078-32B5-58DC-054F", "file": {"id": "dv-1f0c", "name": "Laptop", "group": "Home", "address": "10.66.168.3", "ends": ""}, "now": {"id": "dv-1f0c", "name": "Guest phone", "group": "Guests", "address": "10.66.168.3", "ends": ""}}], "renamed": []}
         "403": {$ref: "#/components/responses/403"}
         "422": {$ref: "#/components/responses/422"}
         "429": {$ref: "#/components/responses/429"}

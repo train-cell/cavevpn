@@ -71,12 +71,14 @@ type PathSize = NonNullable<ResponseOf<"health.run">["pathSize"]>;
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 /** What the service answers without asking which version of the settings the window has seen. */
-const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "audit.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
+const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "audit.list", "gateway.inspect", "gatewayAdmin.read", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
 
 /** What works without room on the disk: nothing of it is written down, and the way back to the network does not wait for that. */
 const UNWRITTEN: ReadonlySet<Command> = new Set(["connection.disconnect", "exits.inspect", "exits.deviceKey", "health.run", "advice.ask", "diagnostics.save", "speed.cancel", "updates.check", "updates.verify", "gatewayAdmin.open", "gatewayAdmin.close", "gatewayAdmin.request"]);
 
 const { gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE } = demoBinding("active");
+const KEY_NEXT = KEY_DEVICE.replace("DEMO", "NEXT");
+const PRINT_NEXT = "5C08-E1F4-27BD-903A-6E51-D7C2";
 
 /**
  * Plays the part of the agent in a demo build. It changes nothing on any
@@ -106,6 +108,7 @@ export class DemoAgent implements Bridge {
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
   private binding: ResponseOf<"gateway.inspect">["binding"];
+  private nextKey: ResponseOf<"gateway.inspect">["binding"] = null;
   private count = 100;
   private unheard = false;
   private stored: boolean;
@@ -731,13 +734,25 @@ export class DemoAgent implements Bridge {
       const blocked = !exception && /^(ads?|track)/.test(name);
       return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? "ads" : null, matchedRule: blocked ? name : null, listSource: blocked ? "Cave VPN baseline" : null, listVersion: blocked ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
     },
-    "gateway.inspect": ({ invite }) => ({ binding: this.binding, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
-    "gateway.enroll": ({ label }) => {
-      if (this.binding?.status === "active") throw refusal("CONFLICT", { reason: "GATEWAY_JOINED" });
+    "gateway.inspect": ({ invite }) => ({ binding: this.binding, next: this.nextKey, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
+    "gateway.enroll": ({ label, invite }) => {
+      if (this.binding?.status === "active") {
+        if (!invite.startsWith("cavevpn-invite:") || invite.length < 100) throw refusal("CONFLICT", { reason: "GATEWAY_JOINED" }); // none of this gateway
+        this.approved = false;
+        return (this.nextKey = { ...this.binding, label, status: "pending", devicePublicKey: KEY_NEXT, deviceFingerprint: PRINT_NEXT, expiresAt: at(300) });
+      }
       return this.join({ gatewayId: "gw-1", label, status: "pending", gatewayFingerprint: PRINT, devicePublicKey: KEY_DEVICE, deviceFingerprint: PRINT_DEVICE, peerAddresses: [], expiresAt: at(300), group: "Οικογένεια" });
     },
     "gateway.confirm": () => {
       if (!this.binding) throw refusal("NOT_FOUND");
+      if (this.nextKey) {
+        if (this.snapshot.desired === "HOME_GATEWAY" || this.snapshot.desired === "GATEWAY_EXIT") throw refusal("CONFLICT", { reason: "GATEWAY_IN_USE" });
+        const { deviceFingerprint, devicePublicKey } = this.nextKey;
+        if (this.gateway.arrived(deviceFingerprint) || this.approved) {
+          this.nextKey = null;
+          return this.join({ ...this.binding, deviceFingerprint, devicePublicKey });
+        }
+      }
       if (this.approved) return this.join({ ...this.binding, status: "active", expiresAt: at(30 * 86_400) });
       // A gateway says nothing to a key that it does not know. By the next try the owner has approved it.
       this.approved = true;
@@ -752,6 +767,10 @@ export class DemoAgent implements Bridge {
     },
     "gatewayAdmin.open": () => ({ sessionId: "adm-1", expiresAt: at(1800) }),
     "gatewayAdmin.close": () => ({}),
+    "gatewayAdmin.read": async ({ sessionId, path, query }) => {
+      const { status, body } = path === "/v1/events/next" ? await this.gateway.news(query?.["after"]) : this.gateway.answer({ sessionId, method: "GET", path, ...(query ? { body: query } : {}) });
+      return { status, body: body as Record<string, unknown> };
+    },
     "gatewayAdmin.request": (request) => {
       if (request.method !== "GET" && !request.idempotencyKey) throw new AgentError({ ...apiError("INVALID_REQUEST"), safeParams: { reason: "WISH_KEY_MISSING" } });
       const { status, body } = this.gateway.answer(request);

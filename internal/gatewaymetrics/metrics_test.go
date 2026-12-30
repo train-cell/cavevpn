@@ -33,7 +33,7 @@ func points(t *testing.T, r *Recorder, window string, i int) []Point {
 }
 
 func TestGapsInsteadOfInventedNumbers(t *testing.T) {
-	r, _ := New(t.TempDir(), false, nil)
+	r, _ := New(t.TempDir(), false, func() time.Time { return at(1000) })
 	for _, s := range []nethelper.Status{
 		status(0, "one", 1000, 10, 1), status(10, "one", 1500, 20, 2), // normal
 		status(20, "one", 100, 30, 3),   // counter went back
@@ -62,7 +62,7 @@ func TestGapsInsteadOfInventedNumbers(t *testing.T) {
 }
 
 func TestUnknownIsNotZero(t *testing.T) {
-	r, _ := New(t.TempDir(), false, nil)
+	r, _ := New(t.TempDir(), false, func() time.Time { return at(30) })
 	for i := range 3 {
 		st := status(i*10, "one", 0, 0, 0)
 		st.Resolvers[0].Queries = nil
@@ -74,6 +74,38 @@ func TestUnknownIsNotZero(t *testing.T) {
 	if s.DNS.Available || s.DNS.Queries != nil || s.Series[2].Available || s.Series[2].ReasonCode == nil {
 		t.Fatalf("%+v", s.DNS)
 	}
+}
+
+// While nobody looks, a sample comes once a minute. An hour is an hour then, too.
+func TestTheLastHourIsOneHour(t *testing.T) {
+	now := 0
+	r, _ := New(t.TempDir(), false, func() time.Time { return at(now) })
+	add := func(step int) {
+		now += step
+		if err := r.Add(status(now, "one", uint64(now), 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hour := func(samples, seconds int) {
+		t.Helper()
+		s, err := r.Summary(bg, "session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list := s.Series[0].Points; len(list) != samples || s.ResolutionSeconds != seconds || at(now).Sub(list[0].At) > time.Hour {
+			t.Fatalf("%d samples of %d s since %v, want %d of %d s", len(list), s.ResolutionSeconds, list[0].At, samples, seconds)
+		}
+	}
+	add(60)
+	hour(1, 10)
+	for range 300 { // five hours
+		add(60)
+	}
+	hour(61, 60)
+	for range 60 { // somebody looks for ten minutes
+		add(10)
+	}
+	hour(50+1+60, 10)
 }
 
 func TestHistoryExistsOnlyWhenAsked(t *testing.T) {
@@ -124,13 +156,79 @@ func TestHistoryExistsOnlyWhenAsked(t *testing.T) {
 	if n := len(points(t, r, "24h", 0)); n != 0 {
 		t.Fatalf("%d points after deleting", n)
 	}
-	if err := r.History(false); err != nil || exists() {
-		t.Fatal("the file stayed", err)
+}
+
+// Switching off writes nothing more. What was kept is deleted when the owner
+// says so, or when all of it is older than the longest window.
+func TestOffIsNotDeleted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway runs only on Linux, and Windows does not delete a database in use")
+	}
+	dir, now := t.TempDir(), 0
+	file := filepath.Join(dir, "history.db")
+	exists := func() bool { _, err := os.Stat(file); return err == nil }
+	begin := func(on bool) *Recorder {
+		r, err := New(dir, on, func() time.Time { return at(now) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	feed := func(r *Recorder, n int) {
+		for range n {
+			now += 10
+			if err := r.Add(status(now, "one", uint64(now*10), 0, 0)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	total := func(r *Recorder) (sum float64) {
+		for _, p := range points(t, r, "24h", 0) {
+			if p.Value != nil {
+				sum += *p.Value
+			}
+		}
+		return sum
+	}
+	r := begin(true)
+	feed(r, 13)
+	if err := r.History(false); err != nil || !exists() || !r.Kept() {
+		t.Fatal("switching off has deleted", err)
+	}
+	feed(r, 60) // and nothing of this is written
+	if _, err := r.Summary(bg, "24h"); !errors.Is(err, ErrOff) {
+		t.Fatal(err)
+	}
+	if err := r.History(true); err != nil || total(r) != 1200 {
+		t.Fatalf("%v of 1200 bytes, %v", total(r), err)
+	}
+	if err := r.History(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Clear(); err != nil || exists() || r.Kept() {
+		t.Fatal("deleting while it is off left the file", err)
+	}
+
+	// The same after a restart, and without anybody who presses a button.
+	r = begin(true)
+	feed(r, 3)
+	if err := errors.Join(r.History(false), os.Chtimes(file, at(now), at(now))); err != nil {
+		t.Fatal(err)
+	}
+	r = begin(false)
+	now += 7*24*3600 - 20
+	feed(r, 1)
+	if !exists() || !r.Kept() {
+		t.Fatal("gone too early")
+	}
+	feed(r, 1)
+	if exists() || r.Kept() {
+		t.Fatal("it stays for ever")
 	}
 }
 
 func TestMemoryIsBounded(t *testing.T) {
-	r, _ := New(t.TempDir(), false, nil)
+	r, _ := New(t.TempDir(), false, func() time.Time { return at(20000) })
 	for i := range 2000 {
 		st := status(i*10, "one", uint64(i), 0, 0)
 		st.Health = []nethelper.Health{{UpstreamMs: float64(i%100 + 1)}}

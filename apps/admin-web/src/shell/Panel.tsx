@@ -9,7 +9,7 @@ import { useStore, type Store } from "../state/store";
 import { explain } from "../text/reasons";
 import { LangContext, useLang, useText, type Pair } from "../text/text";
 import { ChangeBand, ChangeDialogs } from "./ChangeFlow";
-import { Problem, ToolsContext, useThing, useTools } from "./context";
+import { Problem, ToolsContext, useThing, useTools, type OwnKey } from "./context";
 import { Gate } from "./Gate";
 
 interface View {
@@ -86,14 +86,14 @@ function Tail({ look }: { look: Store<Look> | undefined }): ReactElement {
     live.leave("left");
   };
   return (
-    <div className="nav__tail">
+    <div className="gw-nav__tail">
       <Badge tone={on ? "ok" : "wait"}>
-        <span className={cx("pulse", on && "pulse--on")} aria-hidden="true" />
+        <span className={cx("gw-pulse", on && "gw-pulse--on")} aria-hidden="true" />
         {say(on ? "live" : "notLive")}
       </Badge>
-      <div className="row row--tight">
+      <div className="gw-row gw-row--tight">
         {look ? <LookButtons look={look} /> : null}
-        {live.transport.kind === "browser" ? <IconButton side="top" label={say("out")} icon={<LogOut size={18} aria-hidden="true" />} onClick={() => void signOut()} /> : null}
+        <IconButton side="top" label={say("out")} icon={<LogOut size={18} aria-hidden="true" />} onClick={() => void signOut()} />
       </div>
     </div>
   );
@@ -106,7 +106,7 @@ function LookButtons({ look }: { look: Store<Look> }): ReactElement {
   return (
     <>
       <IconButton side="top" label={say("theme", { now: say(theme) })} icon={<Icon size={18} aria-hidden="true" />} onClick={() => look.set({ theme: THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]! })} />
-      <Button variant="quiet" className="lang" lang={lang === "el" ? "en" : "el"} onClick={() => look.set({ lang: lang === "el" ? "en" : "el" })}>
+      <Button variant="quiet" className="gw-lang" lang={lang === "el" ? "en" : "el"} onClick={() => look.set({ lang: lang === "el" ? "en" : "el" })}>
         {say("lang")}
       </Button>
     </>
@@ -115,10 +115,12 @@ function LookButtons({ look }: { look: Store<Look> }): ReactElement {
 
 function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }): ReactElement {
   const say = useText(text);
-  const { live, changes } = useTools();
+  const { live, changes, self, own: ownKey } = useTools();
   const [view, go] = useView(own);
   const { data: status } = useThing("status");
   const main = useRef<HTMLElement>(null);
+  // Inside the app there is a main part already, and this is a region of its window.
+  const Main = own ? "main" : "section";
   const first = useRef(true);
   const current = VIEWS.find((v) => v.id === view)!;
   const name = status?.label && status.label !== "home" ? status.label : "";
@@ -138,13 +140,13 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
   }, [view]);
 
   return (
-    <ToolsContext value={useMemo(() => ({ live, changes, go }), [live, changes, go])}>
-      <a className="skip" href="#main" onClick={(event) => (event.preventDefault(), main.current?.focus())}>
+    <ToolsContext value={useMemo(() => ({ live, changes, go, self, own: ownKey }), [live, changes, go, self, ownKey])}>
+      <a className="gw-skip" href="#gw-main" onClick={(event) => (event.preventDefault(), main.current?.focus())}>
         {say("skip")}
       </a>
-      <div className="frame">
-        <header className="nav">
-          <p className="nav__brand">
+      <div className="gw-frame">
+        <header className="gw-nav">
+          <p className="gw-nav__brand">
             <Mark size={26} />
             <span>
               Cave VPN
@@ -162,12 +164,13 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
           </nav>
           <Tail look={look} />
         </header>
-        <main id="main" ref={main} className="main" tabIndex={-1}>
-          <div className="main__band">
+        {/* A page without any control still has to scroll with the keyboard. */}
+        <Main id="gw-main" ref={main} className="gw-main" tabIndex={0} aria-label={own ? undefined : title}>
+          <div className="gw-main__band">
             <ChangeBand />
           </div>
           <Page key={view} view={current} own={own} />
-        </main>
+        </Main>
       </div>
       <ChangeDialogs />
     </ToolsContext>
@@ -209,7 +212,7 @@ function Page({ view: { id, name, load }, own }: { view: View; own: boolean }): 
   if (Shown) return <Shown />;
   if (!failed) return <Skeleton rows={5} label={say("opening")} />;
   return (
-    <div className="stack">
+    <div className="gw-stack">
       <h1>{say("name")}</h1>
       <Problem error={new Refusal(UNREACHABLE, "", 0)} />
       {own ? (
@@ -232,7 +235,7 @@ function NavLink({ id, label, icon, current, own, go, count }: { id: string; lab
     <a
       ref={link}
       href={`#/${id}`}
-      className="nav__link"
+      className="gw-nav__link"
       aria-current={current ? "page" : undefined}
       onClick={(event) => {
         if (own) return;
@@ -243,7 +246,7 @@ function NavLink({ id, label, icon, current, own, go, count }: { id: string; lab
       {icon}
       <span>{say("label")}</span>
       {count > 0 ? (
-        <span className="nav__count">
+        <span className="gw-nav__count">
           <span aria-hidden="true">{count}</span>
           <span className="cv-hidden">{say("waiting", { n: count })}</span>
         </span>
@@ -257,24 +260,38 @@ export interface AdminPanelProps {
   /** The browser's own settings. The desktop app gives its language instead. */
   look?: Store<Look>;
   lang?: Lang;
+  /** The clock of the app, when it has one of its own. */
+  now?: () => number;
+  /** The code of this computer, when it is a device of this gateway itself. */
+  self?: string;
+  /** How the app gives this computer a new key. */
+  own?: OwnKey;
+  /** The session is over. The app asks for the password itself, so the panel shows no page for it. */
+  onEnd?: (how: "ended" | "left") => void;
 }
 
-export function AdminPanel({ transport, look, lang }: AdminPanelProps): ReactElement {
+export function AdminPanel({ transport, look, lang, now, self, own, onEnd }: AdminPanelProps): ReactElement {
   const [tools] = useState(() => {
-    const live = new Live(transport);
+    const live = new Live(transport, now);
     return { live, changes: new Changes(live), go: () => undefined };
   });
+  const context = useMemo(() => ({ ...tools, self, own }), [tools, self, own]);
   const state = useStore(tools.live.store, (s) => s);
   const chosen = useSyncExternalStore(look?.subscribe ?? nothing, () => look?.get().lang ?? lang ?? "el");
   useEffect(() => {
     void tools.live.open();
     return () => tools.live.stop();
   }, [tools]);
+  const gone = onEnd !== undefined && (state.phase === "signed-out" || state.phase === "setup");
+  const how = state.farewell === "left" ? "left" : "ended";
+  useEffect(() => {
+    if (gone) onEnd(how);
+  }, [gone, how, onEnd]);
   return (
     <LangContext value={chosen}>
-      <ToolsContext value={tools}>
+      <ToolsContext value={context}>
         <ToastProvider>
-          <div className="panel">{state.phase === "signed-in" ? <Inside look={look} own={Boolean(look)} /> : <Outside look={look} state={state} />}</div>
+          <div className="gw-panel">{state.phase === "signed-in" ? <Inside look={look} own={Boolean(look)} /> : gone ? null : <Outside look={look} state={state} />}</div>
         </ToastProvider>
       </ToolsContext>
     </LangContext>
@@ -287,7 +304,7 @@ function Outside({ look, state }: { look: Store<Look> | undefined; state: Parame
     <>
       <Gate state={state} />
       {look ? (
-        <div className="gate__look">
+        <div className="gw-gate__look">
           <LookButtons look={look} />
         </div>
       ) : null}

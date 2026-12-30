@@ -70,7 +70,11 @@ export class Live {
   private timer = 0;
   private closed = false;
 
-  constructor(readonly transport: Transport) {
+  constructor(
+    readonly transport: Transport,
+    /** The time that a screen compares the gateway's times with. */
+    readonly now: () => number = Date.now,
+  ) {
     this.client = new Client(transport, () => this.close({ phase: "other-version", farewell: "" }));
     this.store = createStore<LiveState>({
       phase: "opening",
@@ -172,7 +176,7 @@ export class Live {
         this.stale.delete(thing);
         this.tried.set(thing, performance.now());
         try {
-          this.put(thing, { data: await this.client.read<never>(PATHS[thing]), error: null, at: Date.now() });
+          this.put(thing, { data: await this.client.read<never>(PATHS[thing]), error: null, at: this.now() });
         } catch (error) {
           if (!(error instanceof Refusal)) throw error;
           if (this.over(error)) return;

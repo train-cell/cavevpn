@@ -38,6 +38,8 @@ type Request struct {
 	Domain      string `json:"domain,omitempty"`
 	Category    string `json:"category,omitempty"`
 	Minutes     int    `json:"minutes,omitempty"`
+	// Permanent says aloud that a rule has no end. Without it a rule needs minutes.
+	Permanent bool `json:"permanent,omitempty"`
 
 	ResolverID string  `json:"resolverId,omitempty"`
 	URL        *string `json:"url,omitempty"`
@@ -63,7 +65,7 @@ var fields = map[string]struct{ need, may string }{
 	"group.delete":     {"groupId", ""},
 	"group.profile":    {"groupId profileId", ""},
 	"device.group":     {"deviceId groupId", ""},
-	"rule.add":         {"groupId destination service reason", "minutes"},
+	"rule.add":         {"groupId destination service reason", "minutes permanent"},
 	"rule.remove":      {"ruleId", ""},
 	"exception.add":    {"domain category minutes", ""},
 	"exception.remove": {"exceptionId", ""},
@@ -79,7 +81,7 @@ func (r Request) present() []string {
 		"profileId": r.ProfileID != "", "groupId": r.GroupID != "", "deviceId": r.DeviceID != "", "name": r.Name != "", "mode": r.Mode != "",
 		"exitId": r.ExitID != "", "filters": r.Filters != nil, "combined": r.Combined != nil, "ruleId": r.RuleID != "", "destination": r.Destination != "",
 		"service": r.Service != nil, "reason": r.Reason != "", "exceptionId": r.ExceptionID != "", "domain": r.Domain != "", "category": r.Category != "",
-		"minutes": r.Minutes != 0, "resolverId": r.ResolverID != "", "url": r.URL != nil,
+		"minutes": r.Minutes != 0, "permanent": r.Permanent, "resolverId": r.ResolverID != "", "url": r.URL != nil,
 	} {
 		if on {
 			out = append(out, name)
@@ -113,7 +115,7 @@ func (r Request) check() error {
 	if r.Reason != "" && !invite.ValidName(r.Reason) {
 		return refuse("INVALID_REQUEST", "reason")
 	}
-	if r.Minutes < 0 || r.Minutes > maxMinutes {
+	if r.Minutes < 0 || r.Minutes > maxMinutes || r.Kind == "rule.add" && (r.Minutes > 0) == r.Permanent {
 		return refuse("INVALID_REQUEST", "minutes")
 	}
 	return nil
@@ -459,12 +461,12 @@ func compare(from, to netstate.Policy) []Line {
 	}
 	for _, b := range to.Exceptions {
 		if !slices.ContainsFunc(from.Exceptions, func(x netstate.Exception) bool { return x.ID == b.ID }) {
-			add("exceptions/"+b.ID, nil, text(b.Category+" "+b.Domain), riskLess)
+			add("exceptions/"+b.ID, nil, text(exceptionText(b)), riskLess)
 		}
 	}
 	for _, a := range from.Exceptions {
 		if !slices.ContainsFunc(to.Exceptions, func(x netstate.Exception) bool { return x.ID == a.ID }) {
-			add("exceptions/"+a.ID, text(a.Category+" "+a.Domain), nil, riskNone)
+			add("exceptions/"+a.ID, text(exceptionText(a)), nil, riskNone)
 		}
 	}
 	for _, d := range to.Blocked {
@@ -480,6 +482,17 @@ func compare(from, to netstate.Policy) []Line {
 	return lines
 }
 
+// openEnded stands where a rule would have the time of its end.
+const openEnded = "open-ended"
+
 func ruleText(r netstate.Rule) string {
-	return fmt.Sprintf("%s %s %s/%d", r.GroupID, r.Destination, r.Service.Protocol, r.Service.Port)
+	end := openEnded
+	if r.ExpiresAt != nil {
+		end = r.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("%s %s %s/%d %s", r.GroupID, r.Destination, r.Service.Protocol, r.Service.Port, end)
+}
+
+func exceptionText(x netstate.Exception) string {
+	return x.Category + " " + x.Domain + " " + x.ExpiresAt.UTC().Format(time.RFC3339)
 }

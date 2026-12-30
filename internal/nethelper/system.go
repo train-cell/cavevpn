@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -91,5 +92,8 @@ type realClock struct{}
 func (realClock) Now() time.Time      { return time.Now() }
 func (realClock) Mono() time.Duration { return time.Since(started) }
 func (realClock) AfterFunc(d time.Duration, f func()) func() bool {
-	return time.AfterFunc(d, f).Stop
+	return time.AfterFunc(d, func() {
+		defer crash.Report()
+		f()
+	}).Stop
 }

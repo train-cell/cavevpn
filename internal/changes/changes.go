@@ -49,6 +49,7 @@ type Preview struct {
 	Lines             []Line    `json:"lines"`
 	Warnings          []string  `json:"warnings"`
 	AffectedDevices   int       `json:"affectedDevices"`
+	Affected          []string  `json:"affected,omitempty"` // the same devices, so that a screen can name them
 	ExpiresAt         time.Time `json:"expiresAt"`
 	NeedsConfirmation bool      `json:"needsConfirmation"`
 }
@@ -236,6 +237,7 @@ func (s *Service) keep(ctx context.Context, by By, st state, kind string, next n
 			peers = append(peers, peer)
 			if peer.State == netstate.PeerActive && touched(st.policy, next, peer) {
 				p.AffectedDevices++
+				p.Affected = append(p.Affected, d.ID)
 			}
 		}
 	}
@@ -322,6 +324,11 @@ func warnings(st state, to netstate.Policy, p Preview) []string {
 	}
 	if len(to.Rules) > len(from.Rules) {
 		add("local-device-becomes-reachable")
+	}
+	for _, r := range to.Rules {
+		if r.ExpiresAt == nil && !slices.ContainsFunc(from.Rules, func(x netstate.Rule) bool { return x.ID == r.ID }) {
+			add("rule-stays-until-you-end-it")
+		}
 	}
 	if len(to.Exceptions) > len(from.Exceptions) {
 		add("exception-applies-to-every-profile")

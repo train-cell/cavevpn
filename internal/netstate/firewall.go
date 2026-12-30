@@ -75,17 +75,13 @@ func ExitLink(slot int) string  { return fmt.Sprintf("cavevpnx%d", slot) }
 func OuterLink(slot int) string { return fmt.Sprintf("cavevpnr%d", slot) } // machine side
 func InnerLink(slot int) string { return fmt.Sprintf("cavevpnn%d", slot) } // namespace side
 
-// Counters that exist in every ruleset. They count refused packets, which are
-// mostly ordinary background noise and never "attacks".
-var Counters = []string{"drop_spoofed", "drop_neighbour", "drop_private", "drop_dns", "drop_closed", "drop_input", "drop_other"}
-
 type writer struct{ strings.Builder }
 
 func (w *writer) line(depth int, format string, a ...any) {
 	for range depth {
 		w.WriteString("  ")
 	}
-	fmt.Fprintf(w, format, a...)
+	w.WriteString(explained(fmt.Sprintf(format, a...)))
 	w.WriteByte('\n')
 }
 

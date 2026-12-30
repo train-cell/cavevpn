@@ -26,7 +26,7 @@ import traceback
 from collections.abc import Iterator
 
 import player
-from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, refusals, ssh_server, start
+from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, borrowed, copy, docker, refusals, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -374,7 +374,7 @@ def boundaries(w: World) -> None:
 @test("T08 P11-03")
 def local_access(w: World) -> None:
     p, c = w.panel, w.c1
-    bad = p.raw("POST", "/v1/changes/preview", {"kind": "rule.add", "groupId": "home", "destination": "8.8.8.8", "service": {"protocol": "tcp", "port": 9100}, "reason": "x"}, head={"If-Match": str(p.ask("GET", "/v1/policy")["revision"])})
+    bad = p.raw("POST", "/v1/changes/preview", {"kind": "rule.add", "groupId": "home", "destination": "8.8.8.8", "service": {"protocol": "tcp", "port": 9100}, "reason": "x", "minutes": 60}, head={"If-Match": str(p.ask("GET", "/v1/policy")["revision"])})
     check(bad["status"] == 422, "a public address is refused as a local one")
     w.fresh()
     p.change({"kind": "rule.add", "groupId": "home", "destination": "10.83.10.50", "service": {"protocol": "tcp", "port": 9100}, "reason": "Printer", "minutes": 60})
@@ -571,14 +571,30 @@ def two_paths(w: World) -> None:
     check(clean.stop() == [], "the provider sees no connection of this device to the website")
 
 
+# How a QUIC connection begins (RFC 9000, 17.2.2): the long header of an Initial
+# of version 1, in one datagram of 1200 bytes. Nobody here speaks QUIC, so what
+# follows the header is noise. It goes on whatever the network answers.
+QUIC = r"""
+import os, socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+while True:
+    try:
+        s.sendto(b"\xc3\x00\x00\x00\x01\x08" + os.urandom(8) + b"\x00\x00\x44\x9e" + os.urandom(1182), (sys.argv[1], int(sys.argv[2])))
+    except OSError:
+        pass
+    time.sleep(0.1)
+"""
+
+
 def busy(m: Machine) -> None:
-    """Running TCP, UDP and QUIC-like flows, and a program that keeps asking."""
+    """Running TCP and UDP flows, first packets of QUIC, and a program that keeps asking."""
     calm(m)
+    m.write("/lab/quic.py", QUIC)
     m.run(f"""systemctl reset-failed 2>/dev/null
 systemd-run -q --unit=lab-flow-tcp sh -c 'while :; do curl -s -N http://{WEB4}/stream > /dev/null; sleep 0.2; done'
 systemd-run -q --unit=lab-flow-tcp6 sh -c 'while :; do curl -s -6 -N http://[{WEB6}]/stream > /dev/null; sleep 0.2; done'
 systemd-run -q --unit=lab-flow-udp sh -c 'while :; do echo x; sleep 0.1; done | nc -u {WEB4} 7000 > /dev/null'
-systemd-run -q --unit=lab-flow-quic sh -c 'while :; do echo x; sleep 0.1; done | nc -u {WEB4} 443 > /dev/null'
+systemd-run -q --unit=lab-flow-quic python3 /lab/quic.py {WEB4} 443
 systemd-run -q --unit=lab-flow-dns sh -c 'while :; do dig +time=1 +tries=1 web.example > /dev/null; dig +time=1 +tries=1 $(date +%N).example > /dev/null; sleep 0.2; done'""")
     time.sleep(1.5)
 
@@ -597,7 +613,7 @@ LEAK = f"(host {WEB4} or host {WEB6} or port 53 or (udp port 7000) or (udp port 
 def exit_fails(w: World) -> None:
     lab, c, p = w.lab, w.c1, w.panel
     busy(c.m)
-    check("ESTAB" in c.m.run(f"ss -tn dst {WEB4}"), "TCP, UDP, QUIC and names are running")
+    check("ESTAB" in c.m.run(f"ss -tn dst {WEB4}"), "TCP, UDP, first packets of QUIC and names are running")
     cap = Capture(lab.isp, "wan0", LEAK)
     lab.exit.run("ip link set core0 down")
     time.sleep(12)
@@ -1628,6 +1644,194 @@ def two_homes(w: World) -> None:
         docker("rm", "-f", PREFIX + "gw2", check=False)
 
 
+@test("T03 T05 one network card")
+def one_card(w: World) -> None:
+    """A gateway beside the router, on one cable, as most of them stand. What
+    comes from a device and what goes to the Internet share one card."""
+    lab, home = w.lab, w.lab.neighbour
+    printer = "10.83.10.50"
+    try:
+        house_router(lab)
+        gw = start("card", {"lan": 5}, "ip route replace default via 10.83.10.1 dev lan0; ip -6 route replace default via fd83:10::1 dev lan0")
+        a, b = (Client(start(name, {"lan": n}, "")) for name, n in (("phone", 15), ("phone2", 16)))
+        # At the router of the house, where everything for the Internet passes.
+        router = lambda what: Capture(lab.isp, "lan0", f"(host 10.83.10.5 or host fd83:10::5) and ({what})")
+        w.install(gw)
+        p = w.sign_in(gw, w.setup_gateway(gw, ""))
+        fresh = lambda: p.ask("POST", "/v1/session/password", {"password": PASSWORD})
+        h = json.loads(gw.run("cat /etc/cavevpn/host.json"))
+        check(h["wanInterface"] == h["lanInterface"] == "lan0", "the setup finds the only card by itself and uses it for both sides")
+        until(lambda: p.ask("GET", "/v1/status")["state"] == "ready", "the gateway is ready", 40)
+        cap = Capture(lab.isp, "lan0", f"net {h['tunnel4']} or net {h['tunnel6']} or ((host 10.83.10.5 or host fd83:10::5) and port 53)")
+        a.join(p, "Phone")
+        b.join(p, "Phone 2")
+        check(a.sees() == LINE4 and b.sees() == LINE4, f"two devices go out through the house: {LINE4}")
+        # The router of this house translates only IPv4.
+        check(a.sees(6) == b.sees(6) == "fd83:10::5", "over IPv6 as well, both with the address of the gateway")
+        check(a.address("web.example") == WEB4, "names come from the gateway")
+        nothing(cap, "the router of the house sees no address of the tunnel and no question for a name that it could read")
+
+        gate, other = a.invite["dns"][0], b.invite["addresses"][0].split("/")[0]
+        b.m.run("systemd-run -q --unit=share sh -c 'while :; do echo secret | nc -l -N -p 8000; done'; sleep 0.3")
+        check(not a.m.ok(f"nc -z -w2 {other} 8000") and not a.m.ok(f"ping -c1 -W1 {other}"), "devices cannot reach each other")
+        answers = lambda port: a.m.ok(f"nc -z -w2 {printer} {port}")
+        check(answers(9100) and answers(8080), "beside the tunnel two services at home answer, so a refusal means something")
+        a.m.run(f"ip route add {printer}/32 dev wg0")
+        check(not answers(9100) and not answers(8080), "through the tunnel they do not, although the gateway stands on the same wire")
+        fresh()
+        p.change({"kind": "rule.add", "groupId": "home", "destination": printer, "service": {"protocol": "tcp", "port": 9100}, "reason": "Printer", "minutes": 60})
+        check(answers(9100) and not answers(8080), "with a rule for one of them only that one answers")
+        p.change({"kind": "rule.remove", "ruleId": p.ask("GET", "/v1/policy")["rules"][0]["id"]})
+        check(not answers(9100), "without the rule it is closed again")
+        a.m.run(f"ip route del {printer}/32 dev wg0")
+
+        check(ports(home, "10.83.10.5", "53 80 443 853 5335 7443 7879 7880 8953") == [], "at home no service of the gateway answers")
+        home.run(f"ip route add {gate}/32 via 10.83.10.5; ip route add {other}/32 via 10.83.10.5")
+        try:
+            check(ports(home, gate, "53 7880") == [] and ports(home, other, "8000") == [], "a machine at home that sends straight to the addresses of the tunnel reaches neither the gateway nor a device")
+        finally:
+            home.run(f"ip route del {gate}/32; ip route del {other}/32", check=False)
+
+        # Through an exit that then disappears. The way through the house is the
+        # same card, so a mistake would show here.
+        key = re.search(r"--device-key (\S+)", gw.run("cavectl exits prepare")).group(1)
+        w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label Card --yes --expect-fingerprint {code_of(key)} --out card.json")
+        gw.write("/tmp/card.json", lab.exit.run("cat /srv/owner/card.json"))
+        gw.run(f"cavectl exits import /tmp/card.json --label Server --yes --expect-fingerprint {code_of(w.exit_file['exitPublicKey'])}")
+        fresh()
+        p.change({"kind": "profile.create", "name": "Away", "mode": "GATEWAY_EXIT", "exitId": p.ask("GET", "/v1/exits")["exits"][0]["id"], "filters": []})
+        away = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "Away")["id"]
+        p.change({"kind": "group.create", "name": "Away", "profileId": away})
+        group = next(x for x in p.ask("GET", "/v1/groups")["groups"] if x["name"] == "Away")["id"]
+        p.change({"kind": "device.group", "deviceId": a.id, "groupId": group})
+        until(lambda: a.sees() == EXIT4, "the first device leaves through the exit", 30)
+        check(a.sees(6) == EXIT6 and b.sees() == LINE4 and b.sees(6) == "fd83:10::5", "with both families, and at the same time the second one leaves through the house")
+        busy(a.m)
+        cap = router(LEAK)
+        lab.exit.run("ip link set core0 down")
+        time.sleep(12)
+        nothing(cap, "for 12 s after the exit disappeared not one packet of the device left through the house")
+        caps = [router(f"({LEAK}) and {family}") for family in ("ip", "ip6")]
+        check(a.sees() == a.sees(6) == "-" and b.sees() == LINE4 and b.sees(6) == "fd83:10::5", "it has no Internet, and the other device keeps working")
+        check(all([cap.stop() for cap in caps]), "the same capture sees the packets of the device whose way is the house, of both families")
+        lab.exit.run("ip link set core0 up; /lab/net.sh")
+        until(lambda: a.sees() == EXIT4, "the device is back when the exit is back", 60)
+        calm(a.m)
+        gw.restart()
+        took = until(lambda: a.sees() == EXIT4 and b.sees() == LINE4, "after a restart both are online, each on its own way", 90)
+        note(f"after a restart of the machine both are online again, each on its own way ({took:.0f} s)")
+        p.p.kill()
+    finally:
+        lab.exit.run("ip link set core0 up; /lab/net.sh", check=False)
+        for name in ("card", "phone", "phone2"):
+            docker("rm", "-f", PREFIX + name, check=False)
+        no_house_router(lab)
+
+
+@test("P08 crash")
+def crash_tells_nothing(w: World) -> None:
+    """The services of the gateway end by the signals of a crash while they hold
+    keys. What gets to the journal and to files? A fault inside a function that
+    has a key in its hands is tried in tools/lab-engine/agent_lab.py. Both use
+    the same internal/crash."""
+    import base64
+    gw = w.lab.gw
+    keys = [gw.run("wg show cavevpn0 private-key").strip()]
+    for n in gw.run("ip netns | awk '/^cavevpn-x/ {print $1}'").split():
+        keys += gw.run(f"ip netns exec {n} wg show all private-key | awk '{{print $2}}'").split()
+    raw = [base64.b64decode(k) for k in keys]
+    check(len(raw) > 1 and all(len(k) == 32 for k in raw), f"{len(raw)} private keys are in use, and this test looks for them")
+    began = gw.run("date +%s").strip()
+    pid = lambda unit: gw.run(f"systemctl show -p MainPID --value {unit}").strip()
+    for unit in ("cavevpn-net-helper", "cavevpn-gatewayd"):
+        check(re.search(r"Max core file size\s+0\s+0", gw.run(f"cat /proc/{pid(unit)}/limits")), f"{unit} may not write its memory to the disk")
+        for signal in ("QUIT", "ABRT", "SEGV"):
+            old = pid(unit)
+            gw.run(f"kill -{signal} {old}")
+            until(lambda: pid(unit) not in ("0", old) and gw.ok(f"systemctl is-active -q {unit}"), f"{unit} runs again", 30)
+        gw.run(f"systemctl reset-failed {unit}")
+    until(lambda: gw.ok("cavectl doctor"), "healthy again", 60)
+    log = gw.run(f"journalctl -b --no-pager -o cat --since @{began} -u 'cavevpn*'")
+    check(all(log.count(f"ended by a signal: {s}") == 2 for s in ("quit", "aborted", "segmentation fault")), "the journal says each time what ended the service")
+    # As text, as hexadecimal digits, and as Go prints the bytes of an argument.
+    forms = [*keys, *(k.hex() for k in raw)]
+    printed = [", ".join(f"0x{b:x}" for b in k[i:i + 3]) for k in raw for i in range(30)]
+    check(not any(x in log for x in [*forms, *printed]) and "goroutine " not in log, "it holds no key and no arguments of functions")
+    gw.write("/run/lab-keys", "\n".join(forms), "600")
+    found = gw.run("grep -rlaF -f /run/lab-keys /var /etc /tmp /srv /root 2>/dev/null; rm /run/lab-keys", check=False).split()
+    check(found and all(f.startswith("/var/lib/cavevpn-net/") for f in found), f"on the disk the keys are only where the helper keeps them: {', '.join(found)}")
+    left = gw.run(r"find / -xdev \( -name core -o -name 'core.*' -o -name '*cavevpn*crash*' \) -type f -size +100k 2>/dev/null", check=False).split()
+    check(not left, f"nobody wrote the memory of a service to the disk {left or ''}".strip())
+    w.panel.p.kill()
+    w.panel = w.sign_in(gw)
+    until(lambda: w.c1.sees() == EXIT4 and w.c2.sees() == HOME4, "the devices are online", 60)
+    note("the services came back by themselves, and the devices are online")
+
+
+@test("E08-03 new keys and guests")
+def keys_and_guests(w: World) -> None:
+    """A device changes its key without losing its access. A guest loses it in
+    time, also when the service that knows its name does not run."""
+    p, gw = w.panel, w.lab.gw
+    peers = lambda: gw.run("wg show cavevpn0 peers").split()
+    use = lambda c: c.connect(c.invite["endpoints"][0], c.invite["gatewayKey"], c.invite["addresses"], c.invite["dns"], c.invite["mtu"])
+
+    def invited(c: Client, wish: dict) -> str:
+        """The gateway confirms the key. The device still has to answer."""
+        e = p.ask("POST", "/v1/enrollments", wish)
+        c.id, c.invite = e["device"]["id"], read_invite(e["invite"])
+        p.ask("POST", f"/v1/enrollments/{c.id}/confirm", {"publicKey": c.public, "fingerprint": c.code()})
+        return e["gatewayCode"]
+
+    m = start("phone", {"lan": 15}, "")
+    try:
+        w.fresh()
+        old, new, guest = Client(m), Client(m), Client(m)
+        old.join(p, "Phone")
+        check(old.sees() == HOME4, "a new device is online")
+        code = invited(new, {"replaces": old.id})
+        until(lambda: new.public in peers(), "the helper knows the new key")
+        check(old.public in peers() and old.sees() == HOME4, "while its new key waits, the device goes on with the old one")
+        use(new)
+        until(lambda: "latest handshake" in m.run("wg show wg0"), "a handshake with the new key")
+        check(new.sees() == "-" and old.public in peers(), "before the device has answered with it the new key opens nothing, and the old one is still there")
+        new.confirm(code)
+        until(lambda: old.public not in peers(), "the old key leaves the kernel", 5)
+        check(new.sees() == HOME4, "with the new key the device is online, and the old one is gone from the kernel")
+        check([d["status"] for d in p.ask("GET", "/v1/devices")["devices"] if d["name"] == "Phone" and d["id"] != old.id] == ["active"], "the device kept its name")
+        use(old)
+        check(old.sees() == "-", "whoever still has the old key reaches nothing")
+
+        w.fresh()
+        begin = time.monotonic()
+        code = invited(guest, {"name": "Guest", "groupId": "home", "stayMinutes": 2})
+        use(guest)
+        guest.confirm(code)
+        m.run(f"rm -f /tmp/guest; systemd-run -q --unit=lab-flow-guest sh -c 'curl -s -N http://{WEB4}/stream > /tmp/guest'")
+        size = lambda: int(m.run("stat -c %s /tmp/guest"))
+        after = lambda seconds: time.sleep(max(0, seconds - (time.monotonic() - begin)))
+        gw.run("systemctl stop cavevpn-gatewayd")
+        after(105)
+        a = size()
+        after(110)
+        check(guest.sees() == HOME4 and size() > a, "until ten seconds before the end of two minutes the guest is online, and its download goes on")
+        after(125)
+        a = size()
+        after(128)
+        check(guest.public not in peers() and guest.sees() == "-" and size() == a, "after two minutes its key is gone and its download stands still, although the service of the panel did not run")
+        gw.run("systemctl start cavevpn-gatewayd")
+        p.p.kill()
+        w.panel = p = w.sign_in(gw)
+        look = lambda: next(d for d in p.ask("GET", "/v1/devices")["devices"] if d["id"] == guest.id)
+        until(lambda: look()["status"] == "revoked", "the panel says that the access of the guest is over", 30)
+        check(look()["accessEndsAt"] is not None, "the panel says that the access of the guest is over, and when it ended")
+        w.fresh()
+        p.ask("POST", f"/v1/devices/{new.id}/revoke")
+    finally:
+        gw.run("systemctl start cavevpn-gatewayd", check=False)
+        docker("rm", "-f", PREFIX + "phone", check=False)
+
+
 @test("backup")
 def foreign_backup(w: World) -> None:
     """Somebody who can write to the backup file adds a device of their own, or
@@ -2153,6 +2357,115 @@ def window_connects(w: World) -> None:
         docker("rm", "-f", PREFIX + "pc", check=False)
 
 
+def joined(w: World, name: str) -> tuple[Desktop, dict]:
+    """A computer with the app's service that is a device of the gateway."""
+    pc = Desktop(w.lab.internet.run("ldns-key2ds -n -2 /lab/root.key").strip().replace("\t", " "))
+    w.fresh()
+    e = w.panel.ask("POST", "/v1/enrollments", {"name": name, "groupId": "home"})
+    b = pc.ask("gateway.enroll", {"invite": e["invite"], "label": "Home"})
+    gateway = {"gatewayId": b["gatewayId"], "gatewayFingerprint": e["gatewayCode"]}
+    w.panel.ask("POST", f"/v1/enrollments/{e['device']['id']}/confirm", {"publicKey": b["devicePublicKey"], "fingerprint": b["deviceFingerprint"]})
+    until(lambda: pc.refuses("gateway.confirm", gateway) == "", "the computer is a device of the gateway", 40)
+    return pc, gateway
+
+
+@test("T05 gateway lost")
+def gateway_lost(w: World) -> None:
+    """The gateway at home loses its power under a connected computer, while the
+    router of the house would take everything."""
+    gw = w.lab.gw
+    try:
+        pc, gateway = joined(w, "Kitchen")
+        house_router(w.lab)
+        pc.run("ip -6 route replace default via fd83:10::1 dev lan0")
+        seen = lambda: pc.person(f"curl -s -m 4 http://{WEB4}/ || echo -", check=False).strip().splitlines()[-1]
+        state = lambda: pc.ask("core.snapshot", {})
+        online = lambda: state()["state"] == "HOME_ACTIVE" and seen() == HOME4
+        check(seen() == LINE4, f"without a VPN websites see the line of the house: {LINE4}")
+        pc.ask("profiles.save", {"profile": {"profileId": "home", "displayName": "home", "routingMode": "HOME_GATEWAY", "dnsPolicy": "gateway", "failureMode": "strict", "preferredExitId": None, "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0, "gatewayId": gateway["gatewayId"], "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+        o = pc.ask("run", "connection.connect", {"profileId": "home"})
+        check(o["result"] == "ok", f"the app connects: {o.get('reasonCode')}")
+        until(online, "the computer goes out through the gateway", 40)
+        busy(pc)
+        cap = Capture(pc, "lan0", LEAK)
+        gw.power_loss()
+        try:
+            begin = time.monotonic()
+            check(seen() == "-", "from the first moment the computer reaches nothing")
+            until(lambda: state()["state"] != "HOME_ACTIVE", "the app no longer says that the computer goes out through the house", 95)
+            s = state()
+            note(f"{time.monotonic() - begin:.0f} s after the power went the app says {s['state']}, {s['reasonCode']}")
+            time.sleep(15)
+            check(seen() == "-" and state()["state"] != "HOME_ACTIVE", "it stays so")
+            leaked = cap.stop()
+            check(leaked == [], f"in all that time not one packet for a website or a name server went beside the tunnel{': ' + leaked[0][:110] if leaked else ''}")
+        finally:
+            gw.power_on()
+        w.panel.p.kill()
+        w.panel = w.sign_in(gw)
+        took = until(online, "the computer is back when the gateway is back", 120)
+        note(f"{took:.0f} s after the gateway was up the computer was online again, and nobody touched it")
+        caps = [Capture(pc, "lan0", f"({LEAK}) and {family}") for family in ("ip", "ip6")]
+        pc.ask("run", "connection.disconnect", {})
+        until(lambda: seen() == LINE4, "the person disconnects and gets the ordinary network back", 20)
+        pc.person(f"curl -s -6 -m 3 http://[{WEB6}]/", check=False)
+        check(all([cap.stop() for cap in caps]), "after that the same capture sees those packets, of both families")
+    finally:
+        docker("rm", "-f", PREFIX + "pc", check=False)
+        no_house_router(w.lab)
+
+
+@test("E08-08 changed identity")
+def gateway_changed(w: World) -> None:
+    """The gateway really gets another certificate, and then another SSH key,
+    after the app has learned the first ones."""
+    gw = w.lab.gw
+    key, restart = "/var/lib/cavevpn-gateway/channel.key", "systemctl restart cavevpn-gatewayd"
+    try:
+        pc, gateway = joined(w, "Study")
+        pc.person("mkdir -p -m 700 ~/.ssh; ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519")
+        gw.run(f"echo '{pc.person('cat ~/.ssh/id_ed25519.pub').strip()}' >> /srv/owner/.ssh/authorized_keys")
+        pc.person("ssh -T -o StrictHostKeyChecking=accept-new owner@10.83.10.2 true")
+
+        def opens() -> str:
+            """Nothing when the app reaches the administration, else its reason."""
+            try:
+                s = pc.ask("gatewayAdmin.open", {"gatewayId": gateway["gatewayId"], "fingerprint": gateway["gatewayFingerprint"], "sshTarget": "owner@10.83.10.2"})
+            except Failed as e:
+                return str(e)
+            pc.ask("gatewayAdmin.close", {"sessionId": s["sessionId"]})
+            return ""
+
+        trusted = lambda: pc.run("find /etc/ssl /usr/local/share/ca-certificates -type f | sort | xargs sha256sum; cat /home/ann/.ssh/known_hosts")
+        code = lambda: json.loads(gw.run("curl -s -m 2 http://localhost:7879/v1/identity", check=False) or "{}").get("code")
+        check(opens() == "", "with the certificate and the SSH key that the computer knows, the app reaches the administration")
+        before = trusted()
+
+        gw.run(f"cp -p {key} /root/channel.kept; rm {key}; {restart}")
+        try:
+            until(code, "the gateway runs with another certificate", 30)
+            check(code() != gateway["gatewayFingerprint"], "the gateway made itself another certificate, and its own console shows another code")
+            said = opens()
+            check("GATEWAY_KEY_DIFFERS" in said, "the app refuses it with the reason that the key of the gateway differs")
+        finally:
+            gw.run(f"cp -p /root/channel.kept {key}; rm /root/channel.kept; {restart}")
+        until(lambda: code() == gateway["gatewayFingerprint"], "the gateway has its certificate back", 30)
+        check(opens() == "", "with the old certificate the app goes on")
+
+        gw.run("mkdir /root/ssh.kept; mv /etc/ssh/ssh_host_* /root/ssh.kept; ssh-keygen -A > /dev/null; systemctl restart ssh")
+        try:
+            said = opens()
+            check("SSH_HOST_CHANGED" in said, "another SSH key is refused as well, with its own reason")
+        finally:
+            gw.run("rm /etc/ssh/ssh_host_*; mv /root/ssh.kept/* /etc/ssh/; rmdir /root/ssh.kept; systemctl restart ssh")
+        check(opens() == "", "with the old SSH key the app goes on")
+        check(trusted() == before, "no refusal changed which certificates and SSH hosts the computer trusts")
+        w.panel.p.kill()
+        w.panel = w.sign_in(gw)
+    finally:
+        docker("rm", "-f", PREFIX + "pc", check=False)
+
+
 @test("speed")
 def speed(w: World) -> None:
     p, gw = w.panel, w.lab.gw
@@ -2250,14 +2563,36 @@ def main() -> int:
     a.add_argument("--minutes", type=float, default=World.minutes, help="length of the test named video. Its result needs 30, less is for trying it out")
     a.add_argument("names", nargs="*", help="only these tests, plus the ones they build on")
     o = a.parse_args()
-    lab = Lab()
+    lab, bad, different, stopped = Lab(), 0, {}, ""
+    try:
+        with borrowed(lab, lambda: o.keep or o.stop and bad) as different:
+            bad = run_tests(lab, o)
+    except KeyboardInterrupt as e:
+        stopped = str(e) or "SIGINT"
+    for part, lines in different.items():
+        print(f"   the computer that ran the lab is not as it was: {part}\n" + "\n".join("      " + x for x in lines), flush=True)
+    if stopped:
+        print(f"stopped in the middle by {stopped}, and the lab is {'still there' if o.keep else 'down'}")
+        return 130
+    if not (o.keep or o.stop and bad):
+        # Addresses of a real computer stay out of the file.
+        results["the_computer_of_the_lab"] = {"ids": "P08-01", "result": "fail" if different else "pass", "seconds": 0, "evidence": [f"different: {part}" for part in different] or ["after the lab this computer has the same addresses, routes and name servers as before, and nothing of the lab is left"]}
+        bad += bool(different)
+    if o.out:
+        pathlib.Path(o.out).write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
+    print(f"{sum(r['result'] == 'pass' for r in results.values())} passed, {bad} failed")
+    return 1 if bad else 0
+
+
+def run_tests(lab: Lab, o: argparse.Namespace) -> int:
+    """The tests. The answer is how many failed."""
     begin = time.monotonic()
     lab.up()
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "keys_and_guests", "gateway_lost", "gateway_changed", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
@@ -2289,12 +2624,7 @@ def main() -> int:
                 break
         results[name] |= {"seconds": round(time.monotonic() - t, 1), "evidence": list(notes)}
         print(f"   {results[name]['result']} ({results[name]['seconds']} s)", flush=True)
-    if o.out:
-        pathlib.Path(o.out).write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
-    print(f"{sum(r['result'] == 'pass' for r in results.values())} passed, {bad} failed")
-    if not (o.keep or o.stop and bad):
-        lab.down()
-    return 1 if bad else 0
+    return bad
 
 
 if __name__ == "__main__":

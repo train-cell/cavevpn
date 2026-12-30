@@ -50,7 +50,9 @@ type DeviceView struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	ExpiresAt     *time.Time `json:"expiresAt"`
 	EndedAt       *time.Time `json:"endedAt"`
-	Connected     *bool      `json:"connected"` // null when the network part did not answer
+	Replaces      string     `json:"replaces,omitempty"` // the device that gets this new key
+	AccessEndsAt  *time.Time `json:"accessEndsAt"`       // of a guest
+	Connected     *bool      `json:"connected"`          // null when the network part did not answer
 	LastHandshake *time.Time `json:"lastHandshake"`
 	ReceivedBytes *uint64    `json:"receivedBytes"`
 	SentBytes     *uint64    `json:"sentBytes"`
@@ -182,7 +184,7 @@ func (p picture) groupViews() []GroupView {
 const recentHandshake = 3 * time.Minute
 
 func (s *Server) deviceView(p picture, d gatewaystore.Device) DeviceView {
-	v := DeviceView{ID: d.ID, Name: d.Name, GroupID: d.GroupID, Status: d.Status, Code: netstate.KeyCode(d.PublicKey), Addresses: []string{}, CreatedAt: d.CreatedAt, ExpiresAt: d.ExpiresAt, EndedAt: d.EndedAt}
+	v := DeviceView{ID: d.ID, Name: d.Name, GroupID: d.GroupID, Status: d.Status, Code: netstate.KeyCode(d.PublicKey), Addresses: []string{}, CreatedAt: d.CreatedAt, ExpiresAt: d.ExpiresAt, EndedAt: d.EndedAt, AccessEndsAt: d.AccessEndsAt, Replaces: d.Replaces}
 	if present(d) {
 		if v4, v6, ok := s.Host.Device(d.AddressIndex); ok {
 			v.Addresses = []string{v4.Addr().String(), v6.Addr().String()}

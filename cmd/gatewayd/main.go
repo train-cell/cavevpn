@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/gatewaydaemon"
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
 	"github.com/train-cell/cavevpn/internal/invite"
@@ -25,6 +26,8 @@ import (
 )
 
 func main() {
+	defer crash.Report()
+	crash.Signals()
 	if len(os.Args) > 1 {
 		if os.Args[1] == "--version" {
 			fmt.Println(gatewayhost.Version)

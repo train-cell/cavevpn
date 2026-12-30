@@ -35,12 +35,13 @@ type Backup struct {
 
 // BackupDevice is the public side of one device.
 type BackupDevice struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	GroupID      string    `json:"groupId"`
-	PublicKey    string    `json:"publicKey"`
-	AddressIndex int       `json:"addressIndex"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	GroupID      string     `json:"groupId"`
+	PublicKey    string     `json:"publicKey"`
+	AddressIndex int        `json:"addressIndex"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	AccessEndsAt *time.Time `json:"accessEndsAt,omitempty"`
 }
 
 // portable are the settings that mean the same on another machine.
@@ -72,7 +73,7 @@ func (t *Tx) Export(gatewayKey string) (Backup, error) {
 	}
 	for _, d := range list {
 		if d.Status == Active {
-			b.Devices = append(b.Devices, BackupDevice{d.ID, d.Name, d.GroupID, d.PublicKey, d.AddressIndex, d.CreatedAt})
+			b.Devices = append(b.Devices, BackupDevice{d.ID, d.Name, d.GroupID, d.PublicKey, d.AddressIndex, d.CreatedAt, d.AccessEndsAt})
 		}
 	}
 	return b, t.many("SELECT key, value FROM settings", nil, func(scan func(...any) error) error {
@@ -179,7 +180,8 @@ func holder(list []Device, key string) *Device {
 
 // same reports whether the backup says nothing new about the holder of its key.
 func (d BackupDevice) same(now *Device) bool {
-	return now != nil && now.ID == d.ID && now.Name == d.Name && now.GroupID == d.GroupID && now.AddressIndex == d.AddressIndex
+	return now != nil && now.ID == d.ID && now.Name == d.Name && now.GroupID == d.GroupID && now.AddressIndex == d.AddressIndex &&
+		(now.AccessEndsAt == nil) == (d.AccessEndsAt == nil) && (now.AccessEndsAt == nil || now.AccessEndsAt.Equal(*d.AccessEndsAt))
 }
 
 // Import replaces devices, groups and names with the ones of a backup. Keys
@@ -239,13 +241,16 @@ func (t *Tx) Import(b Backup, sameGateway bool, admit []string) (expired int, er
 		return 0, err
 	}
 	for _, d := range b.Devices {
-		status, key, ended := Active, any(d.PublicKey), any(nil)
+		status, key, ended, access := Active, any(d.PublicKey), any(nil), any(nil)
+		if d.AccessEndsAt != nil {
+			access = d.AccessEndsAt.UnixMilli() // one that is over ends again at once
+		}
 		if !sameGateway || slices.Contains(retired, d.PublicKey) || !d.same(holder(now, d.PublicKey)) && !slices.Contains(admit, d.ID) {
 			status, key, ended = Expired, nil, t.now.UnixMilli()
 			expired++
 		}
-		if _, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
-			d.ID, d.Name, d.GroupID, status, key, d.AddressIndex, d.CreatedAt.UnixMilli(), d.CreatedAt.UnixMilli(), ended); err != nil {
+		if _, err := t.exec("INSERT INTO device_bindings ("+deviceColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)",
+			d.ID, d.Name, d.GroupID, status, key, d.AddressIndex, d.CreatedAt.UnixMilli(), d.CreatedAt.UnixMilli(), ended, access); err != nil {
 			return 0, err
 		}
 	}
