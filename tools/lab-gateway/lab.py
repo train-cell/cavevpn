@@ -346,7 +346,9 @@ class Capture:
 
     def __init__(self, m: Machine, link: str, expression: str) -> None:
         self.m, self.file = m, f"/lab/cap-{time.monotonic_ns()}.pcap"
-        self.p = m.spawn(f"exec tcpdump -i {link} -nn -U -w {self.file} {shlex.quote(expression)} 2>&1")
+        # Without the first option the kernel hands packets over once a second, and
+        # those of the last second are lost.
+        self.p = m.spawn(f"exec tcpdump --immediate-mode -i {link} -nn -U -w {self.file} {shlex.quote(expression)} 2>&1")
         assert self.p.stdout
         line = b""
         while b"listening on" not in line:
