@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
-import { ChevronRight, CircleX, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, Star, X } from "lucide-react";
+import { Check, ChevronRight, CircleX, Gauge, Globe2, House, MapPin, Plus, Scale, Search, Server, SlidersHorizontal, Star, X } from "lucide-react";
 import { placeName, type Place } from "@cavevpn/atlas";
 import type { ApiError, Exit } from "@cavevpn/contracts";
 import { Alert, Button, EmptyState, IconButton, Segmented, Skeleton, cx, errorText, type Lang } from "@cavevpn/ui";
@@ -12,10 +12,10 @@ import { useStore } from "../lib/store";
 import { texts } from "../lib/text";
 import { carryingExit, carryingGateway } from "../state/connection";
 import { profileThrough, viaGateway } from "../state/route";
-import type { PlaceTab } from "../state/ui";
+import type { ExitNeed, PlaceTab } from "../state/ui";
 import { AccessibleLocationList, type ListHandle } from "./AccessibleLocationList";
 import { exitKind, noPlace, rankText, troubleText } from "./exitText";
-import { buildSections, rowTarget, troubleOf, type Row, type Section } from "./sections";
+import { buildSections, passing, rowTarget, troubleOf, type Row, type Section } from "./sections";
 
 const T = texts({
   search: ["Αναζήτηση", "Search"],
@@ -25,6 +25,13 @@ const T = texts({
   all: ["Όλες", "All"],
   available: ["Διαθέσιμες", "Available"],
   favorites: ["Αγαπημένα", "Favorites"],
+  needs: ["Δυνατότητες εξόδου", "Exit abilities"],
+  "need.ipv6": ["IPv6", "IPv6"],
+  "need.dns": ["DNS στη σήραγγα", "DNS in the tunnel"],
+  "need.address": ["Επιβεβαιωμένη IP", "Confirmed IP"],
+  needsHint: ["Από τις ρυθμίσεις και τον τελευταίο έλεγχό τους.", "From their settings and their last check."],
+  fitting: ["{n} {n|έξοδος ταιριάζει|έξοδοι ταιριάζουν}", "{n} {n|exit fits|exits fit}"],
+  noneFits: ["Καμία έξοδος δεν τα έχει όλα αυτά", "No exit has all of these"],
   list: ["Τοποθεσίες και έξοδοι. Τα βέλη μετακινούν, το Enter δείχνει στον χάρτη.", "Places and exits. Arrow keys move, Enter shows on the map."],
   "group.recommended": ["Προτεινόμενη", "Recommended"],
   "group.home": ["Σπίτι", "Home"],
@@ -200,7 +207,7 @@ export function LocationExplorer(): ReactElement {
   const t = useText(T);
   const lang = useLang();
   const exits = useAgent((s) => s.exits);
-  const { tab, query, exitId, placeId, profileId, recents } = useUi((s) => ({ tab: s.tab, query: s.query, exitId: s.exitId, placeId: s.placeId, profileId: s.profileId, recents: s.recents }));
+  const { tab, needs, query, exitId, placeId, profileId, recents } = useUi((s) => ({ tab: s.tab, needs: s.needs, query: s.query, exitId: s.exitId, placeId: s.placeId, profileId: s.profileId, recents: s.recents }));
   const homeLocationId = useAgent((s) => s.service.data?.preferences.homeLocationId ?? null);
   const gateway = useAgent((s) => s.gateway.data?.binding ?? null);
   const activeId = useAgent((s) => carryingExit(s) ?? carryingGateway(s));
@@ -230,9 +237,9 @@ export function LocationExplorer(): ReactElement {
     (text: string) => {
       void cities;
       geoIndex.setExits(exits.data ?? []);
-      return buildSections({ exits: exits.data ?? [], index: geoIndex, lang, tab, query: text, opened, homeLocationId, gateway, recents, now: clock().now() });
+      return buildSections({ exits: exits.data ?? [], index: geoIndex, lang, tab, needs, query: text, opened, homeLocationId, gateway, recents, now: clock().now() });
     },
-    [exits.data, lang, tab, opened, homeLocationId, gateway, recents, cities],
+    [exits.data, lang, tab, needs, opened, homeLocationId, gateway, recents, cities],
   );
   const sections = useMemo(() => build(wanted), [build, wanted]);
   // Down right after a letter means the list that belongs to it, and not the one before.
@@ -297,6 +304,9 @@ export function LocationExplorer(): ReactElement {
   const total = sections.reduce((sum, s) => sum + s.count, 0);
   const empty = sections.length === 0;
   const tabs = (["all", "available", "favorites"] as const).map((value) => ({ value, label: t(value) }));
+  const [asking, setAsking] = useState(needs.length > 0);
+  // A filter that hides something is never hidden itself.
+  const asked = asking || needs.length > 0;
 
   return (
     <div className="places">
@@ -357,15 +367,19 @@ export function LocationExplorer(): ReactElement {
             />
           ) : null}
         </div>
-        <Segmented<PlaceTab> label={t("filter")} name="places" className="places__tabs" value={tab} choices={tabs} onChange={(value) => app.ui.set({ tab: value })} />
+        <div className="places__filters">
+          <Segmented<PlaceTab> label={t("filter")} name="places" className="places__tabs" value={tab} choices={tabs} onChange={(value) => app.ui.set({ tab: value })} />
+          <IconButton label={t("needs")} aria-expanded={asked} aria-controls="place-needs" icon={<SlidersHorizontal size={18} aria-hidden="true" />} onClick={() => (asked ? (setAsking(false), app.ui.set({ needs: [] })) : setAsking(true))} />
+        </div>
+        <Needs id="place-needs" hidden={!asked} value={needs} onChange={(next) => app.ui.set({ needs: next })} />
         <p className="cv-hidden" role="status">
-          {query ? t("found", { n: total }) : ""}
+          {query ? t("found", { n: total }) : needs.length ? t("fitting", { n: passing(exits.data ?? [], { tab, needs, now: clock().now() }).length }) : ""}
         </p>
       </div>
       <ListNotice app={app} />
       {empty ? (
         <div className="places__empty">
-          <NoPlaces app={app} tab={tab} query={query} loading={exits.data === null && exits.error === null} />
+          <NoPlaces app={app} tab={tab} asked={needs.length > 0} query={query} loading={exits.data === null && exits.error === null} />
         </div>
       ) : (
         <AccessibleLocationList<Row>
@@ -380,6 +394,27 @@ export function LocationExplorer(): ReactElement {
         />
       )}
     </div>
+  );
+}
+
+const NEEDS: readonly ExitNeed[] = ["ipv6", "dns", "address"];
+
+function Needs({ id, hidden, value, onChange }: { id: string; hidden: boolean; value: readonly ExitNeed[]; onChange: (next: ExitNeed[]) => void }): ReactElement {
+  const t = useText(T);
+  return (
+    <fieldset id={id} className="needs" hidden={hidden} aria-describedby={`${id}-hint`}>
+      <legend className="cv-hidden">{t("needs")}</legend>
+      {NEEDS.map((need) => (
+        <label key={need} className="needs__item">
+          <input type="checkbox" checked={value.includes(need)} onChange={(event) => onChange(NEEDS.filter((one) => (one === need ? event.target.checked : value.includes(one))))} />
+          <span>
+            <Check size={14} aria-hidden="true" />
+            {t(`need.${need}`)}
+          </span>
+        </label>
+      ))}
+      <p id={`${id}-hint`}>{t("needsHint")}</p>
+    </fieldset>
   );
 }
 
@@ -414,7 +449,7 @@ function ListNotice({ app }: { app: App }): ReactElement | null {
 const useFailureOf = (prefix: string): ApiError | null =>
   useStore(useApp().actions.store, (s) => Object.entries(s.failures).find(([name]) => name.startsWith(prefix))?.[1] ?? null);
 
-function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query: string; loading: boolean }): ReactElement {
+function NoPlaces({ app, tab, asked, query, loading }: { app: App; tab: PlaceTab; asked: boolean; query: string; loading: boolean }): ReactElement {
   const t = useText(T);
   const some = useAgent((s) => (s.exits.data?.length ?? 0) > 0);
   if (loading) return <Skeleton label={t("loading")} rows={5} />;
@@ -423,6 +458,14 @@ function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query
       {t("add")}
     </Button>
   );
+  const clear = <Button onClick={() => app.ui.set({ tab: "all", needs: [], query: "" })}>{t("clearFilters")}</Button>;
+  if (asked && some) {
+    return (
+      <EmptyState compact title={t("noneFits")} actions={clear}>
+        {t("needsHint")}
+      </EmptyState>
+    );
+  }
   if (tab === "favorites" && !query) {
     return (
       <EmptyState compact title={t("noFavorites")}>
@@ -445,7 +488,7 @@ function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query
         actions={
           <>
             {add}
-            {query ? <Button onClick={() => app.ui.set({ tab: "all", query: "" })}>{t("clearFilters")}</Button> : null}
+            {query ? clear : null}
           </>
         }
       >
@@ -454,7 +497,7 @@ function NoPlaces({ app, tab, query, loading }: { app: App; tab: PlaceTab; query
     );
   }
   return (
-    <EmptyState compact title={t("noResults", { query })} actions={<Button onClick={() => app.ui.set({ tab: "all", query: "" })}>{t("clearFilters")}</Button>}>
+    <EmptyState compact title={t("noResults", { query })} actions={clear}>
       {t("noResultsText")}
     </EmptyState>
   );

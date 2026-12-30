@@ -8,6 +8,8 @@ import { createStore, type Store } from "../lib/store";
 export const VIEWS = ["map", "profiles", "filters", "firewall", "devices", "metrics", "settings", "help", "recovery", "welcome"] as const;
 export type View = (typeof VIEWS)[number];
 export type PlaceTab = "all" | "available" | "favorites";
+/** What somebody can ask of an exit, as far as the service has told of it: a family, names inside the tunnel, a confirmed address. */
+export type ExitNeed = "ipv6" | "dns" | "address";
 
 export type Dialog =
   | { kind: "exit-add"; source?: "wireguard" | "server" | "gateway"; locationId?: string | null }
@@ -24,6 +26,7 @@ export interface UiState {
   exitId: string | null;
   profileId: string | null;
   tab: PlaceTab;
+  needs: readonly ExitNeed[];
   query: string;
   details: boolean;
   /** The details were opened to read an explanation, so it is asked for at once. */
@@ -79,6 +82,7 @@ export function createUi(): Store<UiState> {
     exitId: null,
     profileId: null,
     tab: "all",
+    needs: [],
     query: "",
     details: false,
     explain: false,

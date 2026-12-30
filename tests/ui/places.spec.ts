@@ -229,6 +229,41 @@ test("a thousand exits keep their order and only the visible ones are in the pag
   expect(await names()).toEqual(before);
 });
 
+test("the list can be asked for exits with an ability, says how many fit, and never hides a filter that is on", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  const open = cave.page.getByRole("button", { name: "Exit abilities" });
+  const needs = cave.page.getByRole("group", { name: "Exit abilities" });
+  const said = cave.page.locator(".places__tools [role=status]");
+  await expect(needs).toBeHidden();
+  await open.click();
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  await expect(needs).toHaveAccessibleDescription("From their settings and their last check.");
+  // Only Stockholm has no IPv6, and only the second of New York no names inside the tunnel.
+  await needs.getByRole("checkbox", { name: "IPv6" }).focus();
+  await cave.page.keyboard.press("Space");
+  await expect(said).toHaveText("7 exits fit");
+  await expect(cave.row("Στοκχόλμη")).toHaveCount(0);
+  await expect(cave.row("New York 2")).toHaveCount(1);
+  await needs.getByRole("checkbox", { name: "DNS in the tunnel" }).check({ force: true });
+  await expect(cave.row("New York 2")).toHaveCount(0);
+  // A country without an exit has nothing that was asked for.
+  await expect(cave.page.locator("#group-countries")).toHaveCount(0);
+
+  // Another page and back: the filter is still on, and still to be seen.
+  await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
+  await cave.page.evaluate(() => (window.location.hash = "#/map"));
+  await expect(needs.getByRole("checkbox", { name: "IPv6" })).toBeChecked();
+  await needs.getByRole("checkbox", { name: "Confirmed IP" }).check({ force: true });
+  await cave.find("Tokyo");
+  await expect(cave.page.locator(".places__empty")).toContainText("No exit has all of these");
+  await cave.page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(needs.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(cave.page.locator("#group-countries")).toBeAttached();
+  await open.click();
+  await expect(needs).toBeHidden();
+  expect(await cave.commands()).toEqual([]);
+});
+
 test("a failed refresh keeps the old list and says how old it is", async ({ cave }) => {
   await cave.open({ lang: "en" });
   await expect(cave.row("Στοκχόλμη").first()).toBeVisible();

@@ -2,7 +2,7 @@ import { normalizeName, type City, type Country, type GeoIndex, type Place } fro
 import type { Exit, GatewayBinding } from "@cavevpn/contracts";
 import type { Lang } from "@cavevpn/ui";
 import { recommended } from "../state/connection";
-import type { PlaceTab } from "../state/ui";
+import type { ExitNeed, PlaceTab } from "../state/ui";
 import { exitKind } from "./exitText";
 
 export type SectionId = "recommended" | "home" | "favorites" | "recent" | "available" | "unplaced" | "countries" | "results";
@@ -26,6 +26,7 @@ export interface SectionInput {
   index: GeoIndex;
   lang: Lang;
   tab: PlaceTab;
+  needs: readonly ExitNeed[];
   query: string;
   /** Countries that the person opened or closed. The rest follow the default. */
   opened: ReadonlyMap<string, boolean>;
@@ -43,6 +44,17 @@ export const troubleOf = (exit: Pick<Exit, "enabled" | "validUntil" | "health">,
   !exit.enabled ? "off" : exit.validUntil && Date.parse(exit.validUntil) <= now ? "expired" : exit.health === "down" ? "silent" : null;
 export const isUsable = (exit: Exit, now: number): boolean => troubleOf(exit, now) === null;
 
+const MEETS: Record<ExitNeed, (exit: Exit) => boolean> = {
+  ipv6: (exit) => exit.families.includes("ipv6"),
+  dns: (exit) => exit.providesDns,
+  // Only the address that the person confirmed and that was seen again. One that was merely seen could be anybody's.
+  address: (exit) => exit.exitIpStatus === "verified",
+};
+
+/** The exits that pass the filters above the list. */
+export const passing = (exits: readonly Exit[], { tab, needs, now }: Pick<SectionInput, "tab" | "needs" | "now">): Exit[] =>
+  exits.filter((exit) => (tab === "available" ? isUsable(exit, now) : tab === "favorites" ? exit.favorite : true) && needs.every((need) => MEETS[need](exit)));
+
 /** Few exits need no extra click to be seen. */
 const OPEN_BY_DEFAULT = 12;
 
@@ -51,15 +63,15 @@ const OPEN_BY_DEFAULT = 12;
  * another order never moves the selection to a neighbour.
  */
 export function buildSections(input: SectionInput): Section[] {
-  const { index, lang, tab, query, opened, now } = input;
+  const { index, lang, tab, needs, query, opened } = input;
   const collator = index.collator(lang);
-  const exits = input.exits
-    .filter((exit) => (tab === "available" ? isUsable(exit, now) : tab === "favorites" ? exit.favorite : true))
-    .sort((a, b) => collator.compare(a.label, b.label) || (a.exitId < b.exitId ? -1 : 1));
+  // A place and the gateway at home have none of the abilities that somebody can ask for.
+  const everything = tab === "all" && needs.length === 0;
+  const exits = passing(input.exits, input).sort((a, b) => collator.compare(a.label, b.label) || (a.exitId < b.exitId ? -1 : 1));
   const row = (section: SectionId, exit: Exit, depth: 0 | 1 = 0): Row => ({ key: `${section}:${exit.exitId}`, kind: "exit", exit, place: index.place(exit.locationId) ?? index.countryOf(exit.locationId), depth });
 
   // What cannot be used now is not under "available", as with the exits. A star is only for exits.
-  const binding = tab === "all" || (tab === "available" && input.gateway?.status === "active") ? input.gateway : null;
+  const binding = everything || (tab === "available" && needs.length === 0 && input.gateway?.status === "active") ? input.gateway : null;
   const gateway = (section: SectionId): Row[] => (binding ? [{ key: `${section}:${binding.gatewayId}`, kind: "gateway", binding, depth: 0 }] : []);
 
   if (query.trim()) {
@@ -72,7 +84,7 @@ export function buildSections(input: SectionInput): Section[] {
         const exit = byId.get(hit.id);
         if (exit) rows.push(row("results", exit));
         else hidden++;
-      } else if (tab !== "all") hidden++;
+      } else if (!everything) hidden++;
       else if (hit.kind === "country") rows.push(country("results", hit.place, index.exitsIn(hit.place.id).length));
       else rows.push({ key: `results:${hit.id}`, kind: "city", place: hit.place, depth: 0 });
     }
@@ -82,7 +94,7 @@ export function buildSections(input: SectionInput): Section[] {
     rows.push(...home);
     // Outside of "all" only what can be used counts, and every one of them is in the list.
     if (rows.length === 0) return [];
-    return [{ id: "results", count: tab === "all" ? total + home.length - hidden : rows.length, rows }];
+    return [{ id: "results", count: everything ? total + home.length - hidden : rows.length, rows }];
   }
 
   function country(section: SectionId, place: Country, count: number, open = false, expandable = false): Extract<Row, { kind: "country" }> {
@@ -103,7 +115,7 @@ export function buildSections(input: SectionInput): Section[] {
   if (best) push("recommended", [row("recommended", best)]);
 
   const home = gateway("home");
-  const region = tab === "all" ? index.place(input.homeLocationId) : null;
+  const region = everything ? index.place(input.homeLocationId) : null;
   if (region) home.push({ key: `home:${region.id}`, kind: "region", place: region, depth: 0 });
   push("home", home);
 
@@ -133,7 +145,7 @@ export function buildSections(input: SectionInput): Section[] {
       const open = opened.get(place.id) ?? openAll;
       available.push(country("available", place, own.length, open, true));
       if (open) available.push(...own.map((exit) => row("available", exit, 1)));
-    } else if (tab === "all") {
+    } else if (everything) {
       otherCount++;
       const cities = index.citiesOf(place.id);
       const open = cities.length > 0 && opened.get(place.id) === true;

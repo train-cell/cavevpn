@@ -272,9 +272,91 @@
   right: 4px;
 }
 
+.places__filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.places__filters > :last-child {
+  flex: none;
+  margin-right: -6px;
+}
+
+.places__filters .cv-icon-button[aria-expanded="true"] {
+  color: var(--cv-accent);
+}
+
 .places__tabs {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: nowrap;
+}
+
+.needs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.needs[hidden] {
+  display: none;
+}
+
+.needs > p {
+  flex-basis: 100%;
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+.needs__item {
+  position: relative;
+  display: flex;
+}
+
+.needs__item > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.needs__item > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 11px;
+  border-radius: 15px;
+  box-shadow: inset 0 0 0 1px var(--cv-control);
+  font: var(--cv-type-small);
+}
+
+.needs__item > span > svg {
+  display: none;
+}
+
+.needs__item:hover > span {
+  background: var(--cv-hover);
+}
+
+/* The tick says it without the colour. */
+.needs__item > input:checked + span {
+  background: var(--cv-selected);
+  box-shadow: inset 0 0 0 1px var(--cv-accent);
+}
+
+.needs__item > input:checked + span > svg {
+  display: block;
+}
+
+.needs__item > input:focus-visible + span {
+  outline: 2px solid var(--cv-focus);
+  outline-offset: 2px;
 }
 
 .places__tabs .cv-segmented__item {
@@ -1354,6 +1436,16 @@
   }
 
   .rail__item[aria-current="page"]::before,
+  .needs__item > span {
+    border: 1px solid ButtonBorder;
+  }
+
+  .needs__item > input:checked + span {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
   .place--selected::before {
     background: Highlight;
   }

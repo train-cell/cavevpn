@@ -8,7 +8,7 @@ const index = fullIndex();
 const list = (more: Partial<SectionInput> = {}) => {
   const exits = more.exits ?? demoExits();
   index.setExits(exits);
-  return buildSections({ exits, index, lang: "el", tab: "all", query: "", opened: new Map(), homeLocationId: "city-gr-athens", gateway: null, recents: [], now: DEMO_START, ...more });
+  return buildSections({ exits, index, lang: "el", tab: "all", needs: [], query: "", opened: new Map(), homeLocationId: "city-gr-athens", gateway: null, recents: [], now: DEMO_START, ...more });
 };
 const targets = (sections: ReturnType<typeof list>, id: string): string[] => sections.find((s) => s.id === id)?.rows.map(rowTarget) ?? [];
 
@@ -33,6 +33,24 @@ describe("the list of places", () => {
     // It was asked and gave no answer.
     expect(shown).not.toContain("exit-new");
     expect(sections.some((s) => s.id === "countries")).toBe(false);
+  });
+  describe("asked for what an exit can do", () => {
+    const exitsOf = (more: Partial<SectionInput>): string[] => [...new Set(list(more).flatMap((s) => s.rows.filter((r) => r.kind === "exit").map(rowTarget)))].sort();
+    it("keeps the exits that have all of it", () => {
+      const all = exitsOf({});
+      expect(exitsOf({ needs: ["ipv6"] })).toEqual(all.filter((id) => id !== "exit-sto"));
+      expect(exitsOf({ needs: ["dns"] })).toEqual(all.filter((id) => id !== "exit-nyc-2"));
+      // An address that was only seen, or never confirmed, is no confirmed one.
+      expect(exitsOf({ needs: ["address"] })).toEqual(["exit-ams", "exit-fra", "exit-sto", "exit-syd"]);
+      expect(exitsOf({ needs: ["ipv6", "address"], tab: "available" })).toEqual(["exit-ams", "exit-fra"]);
+    });
+    it("shows nothing that cannot have it: no country without an exit, no gateway and no region", () => {
+      const gateway = demoBinding("active");
+      expect(list({ needs: ["ipv6"], gateway }).map((s) => s.id)).toEqual(["recommended", "favorites", "available"]);
+      expect(list({ needs: ["ipv6"], gateway, tab: "available" }).some((s) => s.id === "home")).toBe(false);
+      expect(list({ needs: ["ipv6"], query: "σουηδια" })).toEqual([]);
+      expect(targets(list({ needs: ["address"], query: "σουηδια" }), "results")).toEqual(["exit-sto"]);
+    });
   });
   it("knows why an exit cannot be used, and takes no missing answer for a refusal", () => {
     const [one] = demoExits();
