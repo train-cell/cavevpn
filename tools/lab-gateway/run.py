@@ -1644,6 +1644,90 @@ def two_homes(w: World) -> None:
         docker("rm", "-f", PREFIX + "gw2", check=False)
 
 
+@test("T03 T05 one network card")
+def one_card(w: World) -> None:
+    """A gateway beside the router, on one cable, as most of them stand. What
+    comes from a device and what goes to the Internet share one card."""
+    lab, home = w.lab, w.lab.neighbour
+    printer = "10.83.10.50"
+    try:
+        house_router(lab)
+        gw = start("card", {"lan": 5}, "ip route replace default via 10.83.10.1 dev lan0; ip -6 route replace default via fd83:10::1 dev lan0")
+        a, b = (Client(start(name, {"lan": n}, "")) for name, n in (("phone", 15), ("phone2", 16)))
+        # At the router of the house, where everything for the Internet passes.
+        router = lambda what: Capture(lab.isp, "lan0", f"(host 10.83.10.5 or host fd83:10::5) and ({what})")
+        w.install(gw)
+        p = w.sign_in(gw, w.setup_gateway(gw, ""))
+        fresh = lambda: p.ask("POST", "/v1/session/password", {"password": PASSWORD})
+        h = json.loads(gw.run("cat /etc/cavevpn/host.json"))
+        check(h["wanInterface"] == h["lanInterface"] == "lan0", "the setup finds the only card by itself and uses it for both sides")
+        until(lambda: p.ask("GET", "/v1/status")["state"] == "ready", "the gateway is ready", 40)
+        cap = Capture(lab.isp, "lan0", f"net {h['tunnel4']} or net {h['tunnel6']} or ((host 10.83.10.5 or host fd83:10::5) and port 53)")
+        a.join(p, "Phone")
+        b.join(p, "Phone 2")
+        check(a.sees() == LINE4 and b.sees() == LINE4, f"two devices go out through the house: {LINE4}")
+        # The router of this house translates only IPv4.
+        check(a.sees(6) == b.sees(6) == "fd83:10::5", "over IPv6 as well, both with the address of the gateway")
+        check(a.address("web.example") == WEB4, "names come from the gateway")
+        nothing(cap, "the router of the house sees no address of the tunnel and no question for a name that it could read")
+
+        gate, other = a.invite["dns"][0], b.invite["addresses"][0].split("/")[0]
+        b.m.run("systemd-run -q --unit=share sh -c 'while :; do echo secret | nc -l -N -p 8000; done'; sleep 0.3")
+        check(not a.m.ok(f"nc -z -w2 {other} 8000") and not a.m.ok(f"ping -c1 -W1 {other}"), "devices cannot reach each other")
+        answers = lambda port: a.m.ok(f"nc -z -w2 {printer} {port}")
+        check(answers(9100) and answers(8080), "beside the tunnel two services at home answer, so a refusal means something")
+        a.m.run(f"ip route add {printer}/32 dev wg0")
+        check(not answers(9100) and not answers(8080), "through the tunnel they do not, although the gateway stands on the same wire")
+        fresh()
+        p.change({"kind": "rule.add", "groupId": "home", "destination": printer, "service": {"protocol": "tcp", "port": 9100}, "reason": "Printer", "minutes": 60})
+        check(answers(9100) and not answers(8080), "with a rule for one of them only that one answers")
+        p.change({"kind": "rule.remove", "ruleId": p.ask("GET", "/v1/policy")["rules"][0]["id"]})
+        check(not answers(9100), "without the rule it is closed again")
+        a.m.run(f"ip route del {printer}/32 dev wg0")
+
+        check(ports(home, "10.83.10.5", "53 80 443 853 5335 7443 7879 7880 8953") == [], "at home no service of the gateway answers")
+        home.run(f"ip route add {gate}/32 via 10.83.10.5; ip route add {other}/32 via 10.83.10.5")
+        try:
+            check(ports(home, gate, "53 7880") == [] and ports(home, other, "8000") == [], "a machine at home that sends straight to the addresses of the tunnel reaches neither the gateway nor a device")
+        finally:
+            home.run(f"ip route del {gate}/32; ip route del {other}/32", check=False)
+
+        # Through an exit that then disappears. The way through the house is the
+        # same card, so a mistake would show here.
+        key = re.search(r"--device-key (\S+)", gw.run("cavectl exits prepare")).group(1)
+        w.ssh(EXIT4, f"sudo cavectl exit add --device-key {key} --label Card --yes --expect-fingerprint {code_of(key)} --out card.json")
+        gw.write("/tmp/card.json", lab.exit.run("cat /srv/owner/card.json"))
+        gw.run(f"cavectl exits import /tmp/card.json --label Server --yes --expect-fingerprint {code_of(w.exit_file['exitPublicKey'])}")
+        fresh()
+        p.change({"kind": "profile.create", "name": "Away", "mode": "GATEWAY_EXIT", "exitId": p.ask("GET", "/v1/exits")["exits"][0]["id"], "filters": []})
+        away = next(x for x in p.ask("GET", "/v1/profiles")["profiles"] if x["name"] == "Away")["id"]
+        p.change({"kind": "group.create", "name": "Away", "profileId": away})
+        group = next(x for x in p.ask("GET", "/v1/groups")["groups"] if x["name"] == "Away")["id"]
+        p.change({"kind": "device.group", "deviceId": a.id, "groupId": group})
+        until(lambda: a.sees() == EXIT4, "the first device leaves through the exit", 30)
+        check(a.sees(6) == EXIT6 and b.sees() == LINE4 and b.sees(6) == "fd83:10::5", "with both families, and at the same time the second one leaves through the house")
+        busy(a.m)
+        cap = router(LEAK)
+        lab.exit.run("ip link set core0 down")
+        time.sleep(12)
+        nothing(cap, "for 12 s after the exit disappeared not one packet of the device left through the house")
+        caps = [router(f"({LEAK}) and {family}") for family in ("ip", "ip6")]
+        check(a.sees() == a.sees(6) == "-" and b.sees() == LINE4 and b.sees(6) == "fd83:10::5", "it has no Internet, and the other device keeps working")
+        check(all([cap.stop() for cap in caps]), "the same capture sees the packets of the device whose way is the house, of both families")
+        lab.exit.run("ip link set core0 up; /lab/net.sh")
+        until(lambda: a.sees() == EXIT4, "the device is back when the exit is back", 60)
+        calm(a.m)
+        gw.restart()
+        took = until(lambda: a.sees() == EXIT4 and b.sees() == LINE4, "after a restart both are online, each on its own way", 90)
+        note(f"after a restart of the machine both are online again, each on its own way ({took:.0f} s)")
+        p.p.kill()
+    finally:
+        lab.exit.run("ip link set core0 up; /lab/net.sh", check=False)
+        for name in ("card", "phone", "phone2"):
+            docker("rm", "-f", PREFIX + name, check=False)
+        no_house_router(lab)
+
+
 @test("backup")
 def foreign_backup(w: World) -> None:
     """Somebody who can write to the backup file adds a device of their own, or
@@ -2273,7 +2357,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
