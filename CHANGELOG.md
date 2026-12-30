@@ -39,6 +39,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
 - Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why is it blocked?" names the list and the rule without asking anybody.
 - Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
+- Local filters on macOS and Windows. The packages now bring Unbound, built from the same sources as the one for Linux. They have run there on hosted machines and without a VPN; filters together with an exit have been tried on Linux only.
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
