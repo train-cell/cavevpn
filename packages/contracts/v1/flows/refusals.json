@@ -1508,6 +1508,70 @@
    "refusal": {
     "reasonCode": "BUSY"
    }
+  },
+  {
+   "name": "new details for an exit that is gone, while the service looks for it",
+   "after": [
+    {
+     "command": "exits.save",
+     "payload": {
+      "handle": "$handle",
+      "label": "Exit",
+      "locationId": null,
+      "locationKind": "unknown",
+      "costNote": null
+     }
+    },
+    {
+     "command": "profiles.save",
+     "payload": {
+      "profile": {
+       "profileId": "p",
+       "displayName": "Profile",
+       "routingMode": "DIRECT",
+       "dnsPolicy": "tunnel",
+       "failureMode": "manual",
+       "preferredExitId": null,
+       "allowedExitIds": [],
+       "lanAccess": false,
+       "preset": "none",
+       "revision": 0,
+       "autoConnect": {
+        "onLogin": false,
+        "onUntrustedWifi": false,
+        "trustedNetworkIds": [],
+        "onlyOnAcPower": false
+       },
+       "blockWithoutExitIp": false,
+       "gatewayId": null
+      }
+     }
+    },
+    {
+     "command": "connection.connect",
+     "payload": {
+      "profileId": "p",
+      "exitId": "$exit"
+     },
+     "until": "EXIT_ACTIVE"
+    }
+   ],
+   "exitGone": true,
+   "command": "exits.save",
+   "payload": {
+    "handle": "$handle",
+    "label": "Exit",
+    "locationId": null,
+    "locationKind": "unknown",
+    "costNote": null,
+    "replaceExitId": "$exit"
+   },
+   "refusal": {
+    "reasonCode": "CONFLICT",
+    "safeParams": {
+     "reason": "EXIT_IN_USE"
+    }
+   }
   }
  ]
 }

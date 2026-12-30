@@ -218,6 +218,97 @@ test.describe("an exit that is typed by hand", () => {
   }
 });
 
+test.describe("new details for an exit", () => {
+  const saves = async (cave: Cave): Promise<unknown[]> => (await cave.sent()).filter((s) => s.command === "exits.save").map((s) => s.payload);
+  const row = (dialog: Locator, name: string): Locator => dialog.locator(".pairs > div").filter({ has: dialog.page().getByText(name, { exact: true }) }).locator("dd");
+
+  test("are compared with what is there, and no value is shown", async ({ cave }) => {
+    const dialog = await edit(cave, "Στοκχόλμη");
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    for (const [name, value] of [["Server address", "Changes"], ["Server key", "Another key"], ["Key of this computer", "The same key"], ["Extra shared key", "Another key"], ["Addresses in the tunnel", "No change"], ["Networks", "No change"]] as const) await expect(row(dialog, name)).toHaveText(value);
+    await expect(dialog).not.toContainText("Keepalive");
+    await expect(dialog).toContainText("The exit has no IPv6");
+    await expect(dialog).not.toContainText("The exit is in use");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(cave.page.locator(".cv-toast")).toContainText("The exit was saved.");
+    expect(await saves(cave)).toEqual([expect.objectContaining({ handle: "draft-demo", replaceExitId: "exit-sto" })]);
+  });
+
+  test("that are the same change nothing", async ({ cave }) => {
+    const dialog = await edit(cave, "Φρανκφούρτη 1", { scene: "EXIT_ACTIVE", file: "same" });
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    await expect(dialog).toContainText("There is no difference from what is there now");
+    await expect(dialog).not.toContainText("The exit is in use");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await saves(cave)).toEqual([expect.not.objectContaining({ handle: expect.anything() })]);
+  });
+
+  test("say so when nobody can compare them", async ({ cave }) => {
+    const dialog = await edit(cave, "Στοκχόλμη", { file: "unread" });
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    await expect(dialog).toContainText("It cannot be compared with what is there now");
+  });
+
+  test("can be typed, and corrected after the comparison", async ({ cave }) => {
+    const dialog = await edit(cave, "Στοκχόλμη");
+    await dialog.locator('input[value="hand"]').check({ force: true });
+    await dialog.getByLabel("Server and port").fill("vpn.example.org:51820");
+    await dialog.getByLabel("Public key of the server").fill(PUBLIC);
+    await dialog.getByLabel("Private key", { exact: true }).fill(PRIVATE);
+    await dialog.getByLabel("Addresses inside the tunnel").fill("10.8.0.2/32");
+    await dialog.getByLabel("Addresses inside the tunnel").press("Enter");
+    await expect(row(dialog, "Server key")).toHaveText("Another key");
+    // The form is gone, and the keyboard is where the answer is.
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement) && document.activeElement !== el)).toBe(true);
+    await dialog.getByRole("button", { name: "Correct the details" }).click();
+    await expect(dialog.getByLabel("Server and port")).toHaveValue("vpn.example.org:51820");
+    await expect(dialog.getByLabel("Private key", { exact: true })).toHaveValue("");
+  });
+
+  test.describe("while it is in use", () => {
+    const change = async (cave: Cave): Promise<void> => {
+      const dialog = await edit(cave, "Φρανκφούρτη 1", { scene: "EXIT_ACTIVE" });
+      await expect(dialog).not.toContainText("The exit is in use");
+      await dialog.getByRole("button", { name: "Choose file" }).click();
+      await expect(dialog).toContainText("Then you have one minute to say that it works. Otherwise the earlier ones come back.");
+      await dialog.getByLabel("Exit name").fill("Moved");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(cave.page.locator(".cv-toast")).toContainText("The new details are being tried");
+      await cave.advance(400);
+      await expect(cave.page.getByRole("alert").filter({ hasText: "Does your network work?" })).toBeVisible();
+      await expect(cave.panel).toContainText("Moved");
+    };
+
+    test("are kept only when a person says that they work", async ({ cave }) => {
+      await change(cave);
+      await button(cave, "Keep the change").click();
+      await cave.advance(61_000);
+      await expect(cave.panel).toContainText("Moved");
+      expect(await cave.commands()).toEqual(["exits.save", "policy.confirm"]);
+    });
+
+    test("go away again without a word", async ({ cave }) => {
+      await change(cave);
+      await cave.advance(61_000);
+      await expect(cave.panel).toContainText("Φρανκφούρτη 1");
+      await expect(cave.panel).not.toContainText("Moved");
+    });
+  });
+
+  for (const scene of ["PAUSED", "gone"]) {
+    test(`wait when the connection through it is not open: ${scene}`, async ({ cave }) => {
+      const dialog = await edit(cave, "Φρανκφούρτη 1", { scene });
+      await expect(dialog).toContainText("The exit is in use, but the connection is not open");
+      await dialog.getByRole("button", { name: "Choose file" }).click();
+      await expect(dialog).not.toContainText("one minute");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("The exit is in use");
+      await expect(dialog.getByLabel("Exit name")).toHaveValue("Φρανκφούρτη 1");
+    });
+  }
+});
+
 test.describe("the public address of an exit", () => {
   const details = async (cave: Cave): Promise<Locator> => {
     await button(cave, "Details").click();
