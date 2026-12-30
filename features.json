@@ -1534,26 +1534,34 @@
       "url": "https://apps.apple.com/us/app/ipvanish-vpn-fast-secure/id763638165?platform=watch",
       "checkedAt": "2026-12-28",
       "what": {
-        "en": "A picture code that a phone scans to join your gateway.",
-        "el": "Ένας εικονικός κωδικός που σκανάρει το κινητό για να μπει στην πύλη σου."
+        "en": "A phone scans a code to join your gateway, and nobody types a key.",
+        "el": "Το κινητό σκανάρει έναν κωδικό για να μπει στην πύλη σου, και κανείς δεν πληκτρολογεί κλειδί."
       },
-      "needs": {
-        "en": "A way that puts no private key into the picture. Today you type the values into the WireGuard app.",
-        "el": "Τρόπο που δεν βάζει ιδιωτικό κλειδί μέσα στην εικόνα. Σήμερα γράφεις τις τιμές στην εφαρμογή WireGuard."
+      "limit": {
+        "en": "The phone makes its own key in the WireGuard app afterwards. Nobody has tried it with a real phone yet.",
+        "el": "Το κινητό φτιάχνει μετά δικό του κλειδί στην εφαρμογή WireGuard. Κανείς δεν το έχει δοκιμάσει ακόμη με πραγματικό κινητό."
       },
       "privacy": {
-        "en": "Whoever photographs such a picture must gain nothing.",
-        "el": "Όποιος φωτογραφίσει την εικόνα δεν πρέπει να κερδίζει τίποτα."
+        "en": "The code holds no private key. Whoever photographs it gains nothing.",
+        "el": "Ο κωδικός δεν έχει ιδιωτικό κλειδί. Όποιος τον φωτογραφίσει δεν κερδίζει τίποτα."
       },
-      "stage": "ROADMAP",
+      "needs": {
+        "en": "A gateway at home and the WireGuard app.",
+        "el": "Μια πύλη στο σπίτι και την εφαρμογή WireGuard."
+      },
+      "stage": "M2",
       "platforms": {
-        "linux-arm64": "planned",
-        "linux-x64": "planned",
-        "macos-arm64": "planned",
-        "windows-x64": "planned"
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
       },
-      "tests": [],
-      "proof": []
+      "tests": [
+        "T02"
+      ],
+      "proof": [
+        "apps/admin-web/tests/e2e/devices.spec.ts::a phone scans a picture, a TV gets a file, and nobody has to type a key"
+      ]
     },
     {
       "id": "F-PHONES",
@@ -2195,6 +2203,74 @@
         "tests/ui/exits.spec.ts::are kept only when a person says that they work",
         "internal/engine/enginetest/exchange_test.go::TestExitInUseIsExchanged",
         "internal/engine/enginetest/exchange_test.go::TestUnconfirmedExitIsNotKept"
+      ]
+    },
+    {
+      "id": "F-GUEST-DEVICES",
+      "what": {
+        "en": "A guest gets into the gateway for a time that you choose, and then the access ends by itself.",
+        "el": "Ένας επισκέπτης μπαίνει στην πύλη για όσο χρόνο διαλέξεις, και μετά η πρόσβαση τελειώνει μόνη της."
+      },
+      "limit": {
+        "en": "30 days at most, and the time is not extended. A new invitation begins again.",
+        "el": "Έως 30 ημέρες, και ο χρόνος δεν παρατείνεται. Μια νέα πρόσκληση αρχίζει από την αρχή."
+      },
+      "privacy": {
+        "en": "The gateway keeps the end of the access and nothing about what the guest does.",
+        "el": "Η πύλη κρατά πότε τελειώνει η πρόσβαση και τίποτα για το τι κάνει ο επισκέπτης."
+      },
+      "needs": {
+        "en": "A gateway at home.",
+        "el": "Μια πύλη στο σπίτι."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [
+        "T02"
+      ],
+      "proof": [
+        "internal/enrollment/enrollment_test.go::TestAGuestLeavesWhenTheTimeIsOver",
+        "apps/admin-web/tests/e2e/devices.spec.ts::a guest is told apart from the others, with the time when its access ends"
+      ]
+    },
+    {
+      "id": "F-DEVICE-NEW-KEY",
+      "what": {
+        "en": "A device of the gateway gets a new key, and the old one works until the new one has answered.",
+        "el": "Μια συσκευή της πύλης παίρνει νέο κλειδί, και το παλιό δουλεύει μέχρι να απαντήσει το νέο."
+      },
+      "limit": {
+        "en": "For a key that somebody else may have, revoke the access instead.",
+        "el": "Για κλειδί που μπορεί να το έχει κάποιος άλλος, ανακάλεσε καλύτερα την πρόσβαση."
+      },
+      "privacy": {
+        "en": "The new private key never leaves the device.",
+        "el": "Το νέο ιδιωτικό κλειδί δεν φεύγει ποτέ από τη συσκευή."
+      },
+      "needs": {
+        "en": "A gateway at home.",
+        "el": "Μια πύλη στο σπίτι."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [
+        "T02",
+        "E08-02"
+      ],
+      "proof": [
+        "internal/gatewayclient/module_test.go::TestANewKeyTakesOverOnlyWhenItWorks",
+        "internal/gatewayclient/module_test.go::TestALostAnswerDoesNotLoseTheNewKey",
+        "apps/admin-web/tests/e2e/devices.spec.ts::a device changes its key, and the old one works until the new one has answered"
       ]
     },
     {
