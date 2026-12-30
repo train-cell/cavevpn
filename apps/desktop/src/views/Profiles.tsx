@@ -33,7 +33,7 @@ const T = texts({
   "preset.none": ["Κανονικό", "Standard"],
   "preset.movie": ["Ταινία", "Movie"],
   "preset.combined": ["Συνδυασμένη προστασία", "Combined protection"],
-  movieText: ["Κρατά την ίδια έξοδο και σταματά τις βαριές μετρήσεις όσο παίζει η ταινία. Οι κανόνες ασφάλειας μένουν όπως είναι. Αν μια υπηρεσία αρνείται συνδέσεις VPN, τίποτα δεν αλλάζει μόνο του: διάλεξε άλλη έξοδό σου ή αποσυνδέσου.", "Keeps the same exit and stops heavy measurements while the movie plays. The safety rules stay as they are. If a service refuses VPN connections, nothing changes by itself: choose another exit of yours, or disconnect."],
+  movieText: ["Κρατά την έξοδο που χρησιμοποιείς. Αν έχεις ορίσει υπηρεσία ελέγχου της δημόσιας IP, τη ρωτά κάθε 30 λεπτά αντί για κάθε 5. Οι κανόνες ασφάλειας μένουν όπως είναι. Αν μια υπηρεσία αρνείται συνδέσεις VPN, τίποτα δεν αλλάζει μόνο του: διάλεξε άλλη έξοδό σου ή αποσυνδέσου.", "Keeps the exit that is in use. If you have set a service that checks your public IP, it is asked every 30 minutes instead of every 5. The safety rules stay as they are. If a service refuses VPN connections, nothing changes by itself: choose another exit of yours, or disconnect."],
   combinedText: ["Φίλτρα και εξωτερική έξοδος μαζί. Ο αποκλεισμός διαρροών και ο έλεγχος IP μένουν πάντα ενεργοί και δεν επιτρέπονται εξαιρέσεις τοπικού δικτύου.", "Filters and an external exit together. The leak block and the IP check always stay on, and no exceptions for the local network are allowed."],
   route: ["Διαδρομή", "Route"],
   routeText: ["Από πού βγαίνει η κίνηση στο Internet.", "Where traffic leaves for the Internet."],

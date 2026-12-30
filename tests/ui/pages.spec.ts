@@ -815,6 +815,12 @@ test.describe("settings and help", () => {
 
   // Each of these once promised more than the service does.
   const honest: Record<string, { topic: [string, string]; en: string[]; el: string[]; never?: RegExp }> = {
+    "what the profile for movies does and what it does not": {
+      topic: ["Movies and streaming services", "Ταινίες και υπηρεσίες streaming"],
+      en: ["it is asked every 30 minutes instead of every 5", "It does not stop a speed test"],
+      el: ["τη ρωτά κάθε 30 λεπτά αντί για κάθε 5", "Το τεστ ταχύτητας δεν το σταματά"],
+      never: /heavy measurements|βαριές μετρήσεις/,
+    },
     "what the provider of an exit sees": {
       topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
       en: ["sees the connections that leave it: to which addresses, often with the name of the site, when, and how much data. It also knows who pays."],
@@ -1017,6 +1023,8 @@ test.describe("a video service that refuses VPN connections", () => {
     await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
     await cave.page.getByRole("button", { name: /^Ταινία/ }).click();
     await expect(cave.page.getByRole("main")).toContainText("If a service refuses VPN connections, nothing changes by itself");
+    await expect(cave.page.getByRole("main")).toContainText("Keeps the exit that is in use.");
+    await expect(cave.page.getByRole("main")).not.toContainText("heavy measurements");
     for (let minute = 0; minute < 10; minute++) await cave.advance(60_000);
     expect(await inForce(cave)).toEqual(before);
     expect(await cave.commands()).toEqual(sent);

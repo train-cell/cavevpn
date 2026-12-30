@@ -73,7 +73,7 @@ const TOPICS: Texts[] = [
   },
   {
     title: ["Ταινίες και υπηρεσίες streaming", "Movies and streaming services"],
-    a: ["Το προφίλ Ταινία κρατά σταθερή την έξοδο και σταματά τις βαριές μετρήσεις. Δεν χαλαρώνει κανέναν κανόνα ασφάλειας.", "The Movie profile keeps the exit fixed and stops heavy measurements. It relaxes no safety rule."],
+    a: ["Το προφίλ Ταινία κρατά την έξοδο που χρησιμοποιείς. Αν έχεις ορίσει υπηρεσία ελέγχου της δημόσιας IP, τη ρωτά κάθε 30 λεπτά αντί για κάθε 5. Δεν χαλαρώνει κανέναν κανόνα ασφάλειας. Το τεστ ταχύτητας δεν το σταματά: αν το τρέξεις όσο βλέπεις, η ταινία μπορεί να κολλήσει.", "The Movie profile keeps the exit that is in use. If you have set a service that checks your public IP, it is asked every 30 minutes instead of every 5. It relaxes no safety rule. It does not stop a speed test: if you run one while you watch, the movie may freeze."],
     b: ["Μια υπηρεσία μπορεί να αρνείται συνδέσεις VPN ή να δείχνει άλλο κατάλογο. Το Cave VPN δεν παρακάμπτει τέτοιους περιορισμούς και δεν επιστρέφει κρυφά στην οικιακή IP.", "A service may refuse VPN connections or show another catalogue. Cave VPN does not go around such limits and never goes back to the home IP in secret."],
     c: ["Αν δεις τέτοιο μήνυμα, διάλεξε άλλη έξοδό σου ή αποσυνδέσου και δες την ταινία με την οικιακή IP. Το αποφασίζεις εσύ. Μέχρι τότε η έξοδος, η χώρα, το DNS και το προφίλ μένουν όπως είναι.", "If you see such a message, choose another exit of yours, or disconnect and watch with the home IP. That is your decision. Until then the exit, the country, the DNS and the profile stay as they are."],
   },
