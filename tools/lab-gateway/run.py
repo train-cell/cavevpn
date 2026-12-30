@@ -571,14 +571,30 @@ def two_paths(w: World) -> None:
     check(clean.stop() == [], "the provider sees no connection of this device to the website")
 
 
+# How a QUIC connection begins (RFC 9000, 17.2.2): the long header of an Initial
+# of version 1, in one datagram of 1200 bytes. Nobody here speaks QUIC, so what
+# follows the header is noise. It goes on whatever the network answers.
+QUIC = r"""
+import os, socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+while True:
+    try:
+        s.sendto(b"\xc3\x00\x00\x00\x01\x08" + os.urandom(8) + b"\x00\x00\x44\x9e" + os.urandom(1182), (sys.argv[1], int(sys.argv[2])))
+    except OSError:
+        pass
+    time.sleep(0.1)
+"""
+
+
 def busy(m: Machine) -> None:
-    """Running TCP, UDP and QUIC-like flows, and a program that keeps asking."""
+    """Running TCP and UDP flows, first packets of QUIC, and a program that keeps asking."""
     calm(m)
+    m.write("/lab/quic.py", QUIC)
     m.run(f"""systemctl reset-failed 2>/dev/null
 systemd-run -q --unit=lab-flow-tcp sh -c 'while :; do curl -s -N http://{WEB4}/stream > /dev/null; sleep 0.2; done'
 systemd-run -q --unit=lab-flow-tcp6 sh -c 'while :; do curl -s -6 -N http://[{WEB6}]/stream > /dev/null; sleep 0.2; done'
 systemd-run -q --unit=lab-flow-udp sh -c 'while :; do echo x; sleep 0.1; done | nc -u {WEB4} 7000 > /dev/null'
-systemd-run -q --unit=lab-flow-quic sh -c 'while :; do echo x; sleep 0.1; done | nc -u {WEB4} 443 > /dev/null'
+systemd-run -q --unit=lab-flow-quic python3 /lab/quic.py {WEB4} 443
 systemd-run -q --unit=lab-flow-dns sh -c 'while :; do dig +time=1 +tries=1 web.example > /dev/null; dig +time=1 +tries=1 $(date +%N).example > /dev/null; sleep 0.2; done'""")
     time.sleep(1.5)
 
@@ -597,7 +613,7 @@ LEAK = f"(host {WEB4} or host {WEB6} or port 53 or (udp port 7000) or (udp port 
 def exit_fails(w: World) -> None:
     lab, c, p = w.lab, w.c1, w.panel
     busy(c.m)
-    check("ESTAB" in c.m.run(f"ss -tn dst {WEB4}"), "TCP, UDP, QUIC and names are running")
+    check("ESTAB" in c.m.run(f"ss -tn dst {WEB4}"), "TCP, UDP, first packets of QUIC and names are running")
     cap = Capture(lab.isp, "wan0", LEAK)
     lab.exit.run("ip link set core0 down")
     time.sleep(12)
