@@ -11,7 +11,7 @@ An operating system counts as verified only when the same code has run there. A 
 | Linux arm64 | `internal/platform/linux`, `native/linux` | **Verified in the lab** with Ubuntu 24.04 and Fedora 44 | A real computer with Wi-Fi, sleep and a battery |
 | Linux x86_64 | the same | **Verified in the lab** on a hosted computer, the same scenarios | A real computer, as above |
 | macOS | `internal/platform/darwin` | Has run on hosted virtual Macs with macOS 26 and macOS 15, never on an ordinary one | A Mac for tests |
-| Windows | `internal/platform/windows`, `native/windows` | The guard, the tunnel and the filters, on a hosted Windows Server 2025 | Windows 11 x64, sleep and Wi-Fi |
+| Windows | `internal/platform/windows`, `native/windows` | The installer with the window, the guard, the tunnel and the filters, on a hosted Windows Server 2025 | Windows 11 x64, sleep and Wi-Fi |
 
 ## Capabilities
 
@@ -133,7 +133,7 @@ PASS remove_everything (1.6s): 57 lines of system state identical before and aft
 
 ## Scenarios on macOS and Windows
 
-These run on hosted machines that are thrown away afterwards: virtual Macs with macOS 26 and macOS 15, and Windows Server 2025. The exit is a computer of our own beside them. How they work is in [lab-topology.md](lab-topology.md). Last full run: 2026-12-30. Every scenario in the table passed, and none of them saw a packet beside the tunnel.
+These run on hosted machines that are thrown away afterwards: virtual Macs with macOS 26 and macOS 15, a Mac with Intel and macOS 15, and Windows Server 2025. The exit is a computer of our own beside them. How they work is in [lab-topology.md](lab-topology.md). Last full run: 2026-12-30. Every scenario in the table passed, and none of them saw a packet beside the tunnel.
 
 | Case | macOS | Windows |
 |---|---|---|

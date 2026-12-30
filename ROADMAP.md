@@ -4,7 +4,7 @@ None of this is in the first version, and the app does not show or promise it. W
 
 ## Before a first release
 
-- **Windows 11.** The service has run only on a hosted Windows Server 2025. The window has never been built or tried there.
+- **Windows 11.** The installer and the window have run only on a hosted Windows Server 2025.
 - **An ordinary Mac**, with sleep and Wi-Fi.
 - **An exit server that is really rented**, in another country.
 - **Signatures** for macOS and Windows, and a key for updates.
@@ -14,7 +14,7 @@ None of this is in the first version, and the app does not show or promise it. W
 - **Phones.** Android and iOS need apps of their own on top of the VPN service of each system. Until then the app of WireGuard works with a gateway, and a picture code would save typing.
 - **Split tunneling.** Chosen programs outside the tunnel, or only chosen ones inside. It needs leak tests of its own, because every exception is a way out.
 - **Virtual machines on Windows.** The block does not hold them yet. Windows 11 has a firewall of its own for Hyper-V and WSL 2 that could.
-- **Macs with Intel, Windows on ARM and more Linux distributions.** Only after tests on real computers with them.
+- **Windows on ARM and more Linux distributions.** Only after tests on real computers with them.
 - **Start a program after connecting**, with the rights of the person and never as administrator.
 - **Protection against quantum computers.** Only with a published method that both ends speak. A preshared key is not the same.
 - **A browser extension** that shows what WebRTC gives away and has rules for single websites, with as few permissions as possible and a security review of its own.

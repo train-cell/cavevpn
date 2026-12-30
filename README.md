@@ -88,8 +88,8 @@ It is not an anonymity network, not a tool against censorship, and it does not g
 |---|---|
 | Linux on ARM | Real tunnels, firewall, DNS and packages are tested in a lab of containers |
 | Linux on Intel and AMD | The same labs pass on a hosted computer: the network, the service, the home gateway, and the installed packages on Ubuntu and Fedora |
-| macOS on Apple silicon | Early. The tunnel has run on hosted virtual Macs with macOS 26 and macOS 15. In the last nine runs on macOS 26 and in the one on macOS 15 nothing left beside it, also when the exit died. Nobody has tried macOS 14, an ordinary Mac, sleep or Wi-Fi yet, so do not use it on a Mac that you need |
-| Windows | Early. The setup, the guard and the tunnel have run on a hosted Windows Server 2025, and nothing left beside the tunnel, also when the exit died. You add the driver of the WireGuard project yourself. Nobody has tried Windows 11, sleep or Wi-Fi yet |
+| macOS on Apple silicon and Intel | Early. The package has run on hosted Macs, with macOS 26 and macOS 15 on Apple silicon and with macOS 15 on Intel. Nothing left beside the tunnel, also when the exit died. Nobody has tried macOS 14, an ordinary Mac, sleep or Wi-Fi yet, so do not use it on a Mac that you need |
+| Windows | Early. The installer with the window, the guard and the tunnel have run on a hosted Windows Server 2025. One press on Connect in the window connected, and nothing left beside the tunnel, also when the exit died. You add the driver of the WireGuard project yourself. Nobody has tried Windows 11, sleep or Wi-Fi yet |
 
 The [feature matrix](docs/feature-matrix.md) names, for each feature, the test that proves it and the system it ran on.
 
