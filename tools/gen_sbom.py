@@ -18,6 +18,7 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -292,8 +293,11 @@ def attach_texts(component, extra, lent):
 
 
 def run(*command, cwd=ROOT, env=None):
+    # On Windows pnpm is a .cmd file, which only starts by its whole name, and
+    # text would be read in the code page of the computer.
+    program = shutil.which(command[0]) or command[0]
     try:
-        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, env={**os.environ, **(env or {})})
+        done = subprocess.run([program, *command[1:]], cwd=cwd, capture_output=True, encoding="utf-8", env={**os.environ, **(env or {})})
     except FileNotFoundError:
         raise Problem(f"{command[0]} is not installed")
     if done.returncode:
