@@ -40,7 +40,8 @@ const TOPICS: Texts[] = [
     title: ["Τι προστατεύει και τι όχι", "What it protects and what it does not"],
     a: ["Τα τοπικά φίλτρα μπλοκάρουν ονόματα διαφημίσεων, ιχνηλατών και επικίνδυνων σελίδων. Δεν κρύβουν την IP σου και δεν κρυπτογραφούν την υπόλοιπη κίνηση.", "Local filters block the names of ads, trackers and dangerous sites. They do not hide your IP and they do not encrypt the rest of your traffic."],
     b: ["Με εξωτερική έξοδο η κίνηση πηγαίνει κρυπτογραφημένη μέχρι τον server σου. Από εκεί και πέρα βγαίνει στο Internet με τη δική του IP. Ο πάροχος του server βλέπει ότι υπάρχει κίνηση.", "With an external exit, traffic goes encrypted as far as your server. From there it goes to the Internet with the server's IP. The provider of the server can see that there is traffic."],
-    c: ["Κανένα VPN δεν σε κάνει ανώνυμο. Σελίδες όπου έχεις λογαριασμό σε αναγνωρίζουν.", "No VPN makes you anonymous. Sites where you have an account still recognise you."],
+    c: ["Στα Windows ο αποκλεισμός δεν κρατά όσα τρέχουν στο Hyper-V, και ίσως ούτε το WSL 2 και το Windows Sandbox. Μπορούν να βγουν στο Internet και όταν έχει κοπεί για τα υπόλοιπα προγράμματα.", "On Windows the block does not hold what runs in Hyper-V, and perhaps not WSL 2 and Windows Sandbox either. They can reach the Internet even while it is cut for every other program."],
+    d: ["Κανένα VPN δεν σε κάνει ανώνυμο. Σελίδες όπου έχεις λογαριασμό σε αναγνωρίζουν.", "No VPN makes you anonymous. Sites where you have an account still recognise you."],
   },
   {
     title: ["Τι σημαίνει κάθε κατάσταση", "What each state means"],

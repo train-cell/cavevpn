@@ -244,6 +244,32 @@ test.describe("changes with a preview", () => {
     }
   });
 
+  for (const [lang, title, text, block, decide] of [
+    ["en", "On Windows the block does not hold virtual machines", "What runs in Hyper-V, and perhaps in WSL 2 or Windows Sandbox, can reach the Internet even while it is cut for every other program.", "Block", "I decide"],
+    ["el", "Στα Windows ο αποκλεισμός δεν κρατά τις εικονικές μηχανές", "Ό,τι τρέχει στο Hyper-V, και ίσως στο WSL 2 ή στο Windows Sandbox, μπορεί να βγει στο Internet", "Αποκλεισμός", "Απόφαση δική μου"],
+  ] as const) {
+    test(`on Windows the choice of a block says that virtual machines are not held (${lang})`, async ({ cave }) => {
+      await cave.open({ scene: "OFF", lang, platform: "windows-x64" }, "profiles");
+      const main = cave.page.locator("main");
+      const note = main.locator(".cv-alert").filter({ hasText: title });
+      for (const choice of [block, decide]) {
+        await main.getByRole("radio", { name: choice, exact: true }).check({ force: true });
+        await expect(note, choice).toContainText(text);
+      }
+      // Without a tunnel there is no block that could promise too much.
+      await main.locator('input[value="LOCAL_FILTER"]').check({ force: true });
+      await expect(note).toHaveCount(0);
+    });
+  }
+
+  test("no other system speaks of virtual machines that are not held", async ({ cave }) => {
+    for (const platform of ["linux-x64", "macos-arm64"]) {
+      await cave.open({ scene: "OFF", lang: "en", platform }, "profiles");
+      await expect(cave.page.getByRole("radio", { name: "I decide" })).toBeAttached();
+      await expect(cave.page.locator("main")).not.toContainText("Hyper-V");
+    }
+  });
+
   test("a trusted network is chosen by its identity and not by its name", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     const automatic = cave.page.getByRole("region", { name: "Automatic connection" }).first();
@@ -788,7 +814,12 @@ test.describe("settings and help", () => {
   });
 
   // Each of these once promised more than the service does.
-  const honest = {
+  const honest: Record<string, { topic: [string, string]; en: string[]; el: string[]; never?: RegExp }> = {
+    "that the block on Windows does not hold virtual machines": {
+      topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
+      en: ["On Windows the block does not hold what runs in Hyper-V, and perhaps not WSL 2 and Windows Sandbox either."],
+      el: ["Στα Windows ο αποκλεισμός δεν κρατά όσα τρέχουν στο Hyper-V, και ίσως ούτε το WSL 2 και το Windows Sandbox."],
+    },
     "what becomes of a pause during sleep and after a restart": {
       topic: ["Pause and automatic connection", "Παύση και αυτόματη σύνδεση"],
       en: ["the pause goes on and traffic leaves without the VPN until the time that the state shows", "If it wakes up later, the VPN connects again by itself", "After a restart of the computer there is no pause any more, but the VPN is off"],
@@ -800,10 +831,10 @@ test.describe("settings and help", () => {
     test(`help says ${what}`, async ({ cave }) => {
       for (const [lang, title, texts] of [["en", english, en], ["el", greek, el]] as const) {
         await cave.open({ lang }, "help");
-        const topic = cave.page.locator("details").filter({ hasText: title! });
+        const topic = cave.page.locator("details").filter({ hasText: title });
         await topic.locator("summary").click();
         for (const text of texts) await expect(topic, lang).toContainText(text);
-        await expect(topic, lang).not.toContainText(never);
+        if (never) await expect(topic, lang).not.toContainText(never);
       }
     });
   }
