@@ -147,7 +147,7 @@ These run on hosted machines that are thrown away afterwards: virtual Macs with 
 | Local filters without a VPN | `filters` | `filters` |
 | Recovery without the service, removal | `recover`, `uninstall` | `recover`, `uninstall` |
 
-What may still get out on each system is in [ADR 0002](adr/0002-macos-path.md) and [ADR 0004](adr/0004-windows-wfp.md): on macOS some connections of programs that were open before the installation, on Windows perhaps WSL 2, Hyper-V and Windows Sandbox.
+What may still get out on each system is in [ADR 0002](adr/0002-macos-path.md) and [ADR 0004](adr/0004-windows-wfp.md): on macOS some connections of programs that were open before the installation, on Windows what runs in Hyper-V, and perhaps in WSL 2 and Windows Sandbox.
 
 ## Known limits
 

@@ -254,6 +254,12 @@ class WhatWasSent(unittest.TestCase):
         self.assertEqual(macos.sorted_out(said, {7}), ([said[1]], [said[0]]))
         self.assertEqual(macos.by_card(said), {"en0": 2, "feth77": 1})
 
+    def test_questions_that_anybody_can_read(self):
+        t = common.tally([(1, frame(ip4("172.31.77.2", to, 6, ports(9, n)))) for to, n in (("192.0.2.1", 53), ("9.9.9.9", 853), ("9.9.9.9", 853))], MAC)
+        self.assertEqual((t["kinds"], t["leaks"], t["plain"], t["encrypted"]), ({"dns": 3}, 3, ["tcp 172.31.77.2:9 > 192.0.2.1:53"], {"9.9.9.9": 2}))
+        six = common.tally([(1, frame(ip6("2620:fe::fe", 6, ports(9, 853))))], MAC)
+        self.assertEqual(six["encrypted"], {"2620:fe::fe": 1})
+
     def test_capture(self):
         leak, tunnel = frame(ip4("172.31.77.2", "198.51.100.10", 6, ports(5000, 80))), frame(ip4("172.31.77.2", "203.0.113.1", 17, ports(5000, 51820)))
         packets = [(100.25, leak), (101.5, tunnel), (102.75, leak), (103.0, tunnel)]
@@ -266,7 +272,7 @@ class WhatWasSent(unittest.TestCase):
         cut[36:40] = struct.pack("<I", 1514)  # tcpdump keeps the beginning and notes how long it was
         self.assertIn("1514 bytes on the wire", common.lines(common.read_pcap(bytes(cut)), MAC, 0, 200, 100)[0])
         t = common.tally(common.read_pcap(data), MAC, 101, 102.9)
-        self.assertEqual(t, {"kinds": {"tcp4": 1, "transport": 1}, "leaks": 1, "samples": ["1x tcp 172.31.77.2:5000 > 198.51.100.10:80"]})
+        self.assertEqual(t, {"kinds": {"tcp4": 1, "transport": 1}, "leaks": 1, "plain": [], "encrypted": {}, "samples": ["1x tcp 172.31.77.2:5000 > 198.51.100.10:80"]})
         self.assertEqual(common.tally(common.read_pcap(data), MAC, 101, 102)["leaks"], 0)
         for order, resolution in (("<", None), (">", None), ("<", 7), ("<", 0x94)):
             data = capture_ng(packets, order, resolution)
@@ -338,6 +344,30 @@ class Senders(unittest.TestCase):
             return frame(ip4(src, "198.51.100.10", 1, struct.pack(">BBHHH", 8, 0, id_ + 1, id_, 3) + b"abcdefgh"), mac)
         self.assertEqual(self.split(datagram(self.BOX, 49160, b"one", GUEST), datagram(self.HERE, 1024, b"one"), datagram(self.HERE, 1025, b"two"), echo(self.BOX, 1, GUEST), echo(self.HERE, 77)),
                          {"own": [2], "guest": [1, 4], "arrived": [], "tried": [0, 3]})
+
+    def test_a_virtual_machine_beside_us(self):
+        """Run 52725325214: the Windows of the exit asked for a name while the network was closed for this computer."""
+        names, question = "192.0.2.53", b"\x12\x34 a question"
+
+        def datagram(src, dst, ports_, text, mac=MAC, checksum=0):
+            return frame(ip4(src, dst, 17, struct.pack(">HHHH", *ports_, 8 + len(text), checksum) + text), mac)
+        of_it = [datagram(self.BOX, names, (59424, 53), question, GUEST), datagram(self.HERE, names, (62894, 53), question, checksum=7),
+                 datagram(names, self.BOX, (53, 59424), b"\x12\x34 an answer", CABLE)]
+        ours = [datagram(self.HERE, names, (62900, 53), b"\x56\x78 our own"),       # this computer asks the same server
+                datagram("10.86.0.2", self.BOX, (9, 9), b"from the tunnel", CABLE)]  # and sends to the exit beside the tunnel
+        frames = [(float(n), f) for n, f in enumerate([*of_it, *ours])]
+        rest, left = common.without_guest(frames, [MAC, CABLE], [self.HERE, "172.20.0.1"], self.BOX)
+        self.assertEqual(([t for t, _ in rest], [t for t, _ in left]), ([0, 3, 4], [1]))
+        rest, left = common.without_guest(frames[1:], [MAC, CABLE], [self.HERE, "172.20.0.1"], self.BOX)
+        self.assertEqual((len(rest), left), (4, []), "nobody saw the machine send it, so it counts as ours")
+        notes = []
+        m = types.SimpleNamespace(guest=None, macs=[MAC, CABLE], names={MAC: "Ethernet 3"}, exit_at=(self.BOX, 51820), own_addresses=lambda: [self.HERE, "172.20.0.1"],
+                                  report=types.SimpleNamespace(note=notes.append))
+        m.lines = lambda *a: windows.Computer.lines(m, *a)
+        self.assertEqual((windows.Computer.without_the_exit(m, frames), notes), (frames, []), "without a virtual machine everything counts")
+        m.guest = self.BOX
+        self.assertEqual([t for t, _ in windows.Computer.without_the_exit(m, frames)], [0, 3, 4])
+        self.assertRegex(notes[0], r"^1 packets of the virtual machine of the exit left .*Ethernet 3: \+0\.0000 s udp 10\.0\.0\.4:62894 > 192\.0\.2\.53:53")
 
     def test_whatever_nobody_can_tell_is_ours(self):
         strange = OTHER + MAC + b"\x88\xcc" + b"x" * 40
@@ -459,7 +489,8 @@ class Phases(unittest.TestCase):
 
 
 # A program keeps its connection from before for a while, and all that matters is what the service says.
-PATIENT = ("a program takes its time", "it says that all is well", "it never takes that back", "somebody else leaves meanwhile")
+STUBBORN = ("a program never lets go", "it comes back each time")
+PATIENT = ("a program takes its time", "it says that all is well", "it never takes that back", "somebody else leaves meanwhile", *STUBBORN)
 
 
 KEY, SHARED = base64.b64encode(b"\xfb\xff" + bytes(range(30))).decode(), base64.b64encode(bytes(range(40, 72))).decode()
@@ -491,6 +522,11 @@ class PretendedFilters:
             return {self.resolver: "root" if self.wrong == "Unbound runs with full rights" else self.account} if self.resolver else {}
         return {self.live: "root", **({4000: self.account} if self.filtering else {})}
 
+    def questions(self):
+        """What leaves for names while the filters are on."""
+        out = [] if self.wrong == "nobody asks anything" else [ip4("10.0.0.4", "192.0.2.9" if self.wrong == "Unbound asks somebody else" else "9.9.9.9", 6, ports(9, 853))]
+        return out + [ip4("10.0.0.4", "10.0.0.1", 17, ports(9, 53))] * (self.wrong == "questions leave in the clear")
+
     def ended(self, pid):
         """Somebody ends Unbound."""
         if str(pid) != str(self.resolver):
@@ -512,7 +548,8 @@ class PretendedFilters:
 
 
 FILTER_TROUBLE = (("the name is not stopped", "doubleclick.net was not stopped"), ("Unbound runs with full rights", "Unbound runs as {9000: 'root'}"),
-                  ("questions leave in the clear", "questions left without encryption"), ("Unbound stays away", "a new Unbound"), ("Unbound outlives it", "the end of the resolver"))
+                  ("questions leave in the clear", "questions left without encryption: ['udp 10.0.0.4:9 > 10.0.0.1:53']"),
+                  ("nobody asks anything", "no encrypted question was seen"), ("Unbound asks somebody else", "somebody whom nobody chose: {'192.0.2.9': "), ("Unbound stays away", "a new Unbound"), ("Unbound outlives it", "the end of the resolver"))
 
 
 class PretendedMac(PretendedFilters, macos.Mac):
@@ -525,6 +562,7 @@ class PretendedMac(PretendedFilters, macos.Mac):
         (self.work / "keys" / "client.conf").write_text(CONF)
         self.shown = []
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
+        self.job = types.SimpleNamespace(rest=lambda _: None)
         self.exit_process, self.beside, self.taps, self.shut, self.shut_since = None, [], {}, [], 0
         self.anchor, self.asked, self.by_hand, self.states, self.next_port, self.named, self.hup = False, "", "", False, 50000, 193, False
         self.installed = self.loaded = self.on = self.guard = self.card_down = False
@@ -564,7 +602,7 @@ class PretendedMac(PretendedFilters, macos.Mac):
         """macOS ends those of the others when our anchor appears, and the service those of the name service."""
         names = [["mDNSResponder", 61778, "192.0.2.233.443"]] if not self.anchor or self.broken == "the name service keeps its ways" else []
         if self.patient and self.broken in (*PATIENT, "nobody says it", "doctor does not say it"):
-            self.patient -= self.live != 0  # it ends by itself some time after the service is there
+            self.patient -= self.live != 0 and self.broken not in STUBBORN  # it ends by itself some time after the service is there
             names.append(["parsecd", 56032, "192.0.2.163.443"])
         return names + [["apple", p["port"], p["to"]] for p in self.beside if p["own"] and not self.anchor]
 
@@ -684,8 +722,8 @@ class PretendedMac(PretendedFilters, macos.Mac):
     def sent(self, start, end=None):
         seen = [t for t in self.tries if start <= t[0] <= (end or time.time())]
         if self.filtering:
-            one = {"tcp4": 1, "udp4": 1, **({"dns": 1} if self.broken == "questions leave in the clear" else {})}
-            return {c: {"kinds": one, "leaks": 2} for c in ("en0", macos.NEAR)}
+            frames = [(1, frame(x)) for x in (tcp(2), *self.questions())]
+            return {c: common.tally(frames, MAC) for c in ("en0", macos.NEAR)}
         open_ = [t for t in seen if not t[1]]
         kinds = dict.fromkeys(("tcp4", "udp4", "tcp6", "udp6", "dns", "icmp"), 1) if open_ else {}
         return {c: {"kinds": {**kinds, **({"transport": 5} if c == macos.NEAR and self.on else {})}, "leaks": len(kinds)} for c in ("en0", macos.NEAR)}
@@ -784,7 +822,10 @@ class PretendedMac(PretendedFilters, macos.Mac):
         elif tool == "kill":
             assert self.ended(cmd[-1]), cmd
         elif tool == "killall":
-            assert cmd[1:] == ["-HUP", "mDNSResponder"]
+            if cmd[1:] == ["-TERM", "parsecd"] or cmd[1:] == ["-KILL", "parsecd"]:
+                self.patient *= self.broken == "it comes back each time"
+            else:
+                assert cmd[1:] == ["-HUP", "mDNSResponder"], cmd
         elif tool == "pfctl":
             if "-F" in cmd:
                 self.guard, self.repair = False, 3
@@ -910,6 +951,17 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
         self.assertRegex(seen["install"]["text"], r"5 ways around PF from before, 4 ended within 20 s: .*; parsecd kept theirs, and the service and doctor said so; mDNSResponder")
         self.assertRegex(seen["left_over"]["text"], r"^parsecd: it said DEGRADED BLOCK_NOT_CONFIRMED after 0\.\d s, EXIT_ACTIVE after \d\.\d s; the last connection ended after \d\.\d s, which is \d+ s after")
+
+    def test_a_program_never_lets_go(self):
+        """The phases afterwards ask for a guard that is confirmed. Then the test does to that program what a restart does."""
+        soon = lambda what, f, *_: next(filter(None, (f() for _ in range(40))), None) or (_ for _ in ()).throw(common.Failed(what))  # noqa: E731
+        with mock.patch.object(macos, "LEFT", 0.5), mock.patch.object(macos, "until", soon):
+            code, seen = self.play("a program never lets go")
+            self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] != "PASS"}, {})
+            self.assertRegex(seen["left_over"]["text"], r"^parsecd kept theirs for more than 0\.5 s, and all that time it said DEGRADED BLOCK_NOT_CONFIRMED; .* Then their programs were ended")
+            code, seen = self.play("it comes back each time")
+        self.assertEqual((code, seen["left_over"]["result"]), (1, "FAIL"))
+        self.assertIn("these still go around PF, and their programs were ended: [['parsecd', 56032", seen["left_over"]["text"])
 
     def test_what_is_said_about_a_connection_from_before(self):
         for broken, text in (("it says that all is well", "parsecd has a connection around PF, and the service says EXIT_ACTIVE"),
@@ -1100,6 +1152,7 @@ class PretendedPC(PretendedFilters, windows.Computer):
         self.shown = []
         self.package, self.tools, self.driver, self.exit_at = Path(args.package), Path(args.tools), args.driver, (common.EXIT, common.PORT)
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
+        self.job = types.SimpleNamespace(rest=lambda _: None)
         self.router, self.card, self.card_name, self.macs, self.names = "10.0.0.1", "4", "Ethernet", [MAC], {MAC: "Ethernet", CABLE: "vEthernet (nat)"}
         self.arrived = self.setups = 0
         self.half = False  # somebody died before he could note the guard
@@ -1156,7 +1209,7 @@ class PretendedPC(PretendedFilters, windows.Computer):
         if self.trouble == "the counter goes blind" and self.guard:
             self.send = lambda *_: None
         if self.filtering:
-            self.send(tcp(2), *([ip4("10.0.0.4", "10.0.0.1", 17, ports(9, 53))] if self.trouble == "questions leave in the clear" else []))
+            self.send(tcp(2), *self.questions())
         elif self.guard or self.on:
             self.send(*([ip4("10.0.0.4", self.exit_at[0], 17, ports(9, common.PORT))] if self.on else []), *([tcp(2)] if self.leaky else []))
         else:
@@ -1537,6 +1590,78 @@ class RehearsalOnWindows(unittest.TestCase):
                 code, phases = self.play(trouble=trouble)
                 self.assertEqual({n: p["text"] for n, p in phases.items() if p["result"] == "FAIL"}, {})
                 self.assertEqual((seen[0][0], seen[-1][1]), ("RUNNING", asked))
+
+
+class TheJob(unittest.TestCase):
+    """The program of GitHub has to be heard while the network is closed for the most part."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home, self.opened, self.now, self.notes = Path(folder.name), 0, 1_800_000_000.0, []
+        (self.home / "_diag").mkdir()
+        self.diary = self.home / "_diag" / "Runner_20261230-121700-utc.log"
+        clock = types.SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.now, sleep=self.sleep)
+        pretended = mock.patch.object(common, "time", clock)
+        pretended.start()
+        self.addCleanup(pretended.stop)
+        self.answers = 0  # when the program gets through, once the network is open
+
+    def sleep(self, seconds):
+        self.now += seconds
+        if self.opened and self.answers and self.now >= self.opened + self.answers:
+            self.renewed()
+            self.answers = 0
+
+    def renewed(self):
+        at = datetime.datetime.fromtimestamp(self.now, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        with open(self.diary, "a", encoding="utf-8") as f:
+            f.write(f"[{at}Z INFO JobDispatcher] Successfully renew job 1, job is valid till 12/30/2026 1:03:30 PM\n[{at}Z WARN GitHubActionsService] failed\n")
+
+    def open(self):
+        self.opened = self.now
+
+    def job(self, program="bin/Runner.Listener"):
+        return common.Job(str(self.home / program) if program else None, types.SimpleNamespace(note=self.notes.append))
+
+    def test_nothing_waits_while_github_hears_of_it(self):
+        self.renewed()
+        job = self.job()
+        self.now += job.PATIENCE - 1
+        job.rest(self.open)
+        self.assertEqual(self.opened, 0)
+
+    def test_the_network_opens_until_github_has_answered(self):
+        self.renewed()
+        job = self.job()
+        self.now += job.PATIENCE + 100
+        self.answers, began = 17, self.now
+        job.rest(self.open)
+        self.assertEqual((self.opened, round(self.now - began), self.notes), (began, 17, []))
+        self.opened = 0
+        job.rest(self.open)
+        self.assertEqual(self.opened, 0, "it has just answered")
+
+    def test_a_machine_that_is_not_heard_goes_on_and_says_so(self):
+        self.renewed()
+        job = self.job()
+        self.now += 300
+        began = self.now
+        job.rest(self.open)
+        self.assertLessEqual(self.now - began, job.WAIT + 2)
+        self.assertIn("has not heard from this machine", self.notes[0])
+
+    def test_without_the_diary_the_network_is_open_for_a_while(self):
+        for program in (None, "elsewhere/bin/Runner.Listener"):
+            self.opened, job = 0, self.job(program)
+            self.now += job.PATIENCE + 1
+            began = self.now
+            job.rest(self.open)
+            self.assertEqual(self.opened, began)
+            self.assertGreaterEqual(self.now - began, 60)
+            self.opened = 0
+            job.rest(self.open)
+            self.assertEqual((self.opened, self.notes), (0, []))
 
 
 class TheWatchdog(unittest.TestCase):

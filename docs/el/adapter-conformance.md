@@ -147,7 +147,7 @@ PASS remove_everything (1.6s): 57 lines of system state identical before and aft
 | Τοπικά φίλτρα χωρίς VPN | `filters` | `filters` |
 | Επαναφορά χωρίς την υπηρεσία, αφαίρεση | `recover`, `uninstall` | `recover`, `uninstall` |
 
-Τι μπορεί ακόμη να βγει σε κάθε σύστημα το λένε τα [ADR 0002](adr/0002-macos-path.md) και [ADR 0004](adr/0004-windows-wfp.md): στο macOS κάποιες συνδέσεις προγραμμάτων που ήταν ανοιχτά πριν από την εγκατάσταση, στα Windows ίσως το WSL 2, το Hyper-V και το Windows Sandbox.
+Τι μπορεί ακόμη να βγει σε κάθε σύστημα το λένε τα [ADR 0002](adr/0002-macos-path.md) και [ADR 0004](adr/0004-windows-wfp.md): στο macOS κάποιες συνδέσεις προγραμμάτων που ήταν ανοιχτά πριν από την εγκατάσταση, στα Windows ό,τι τρέχει σε Hyper-V, και ίσως σε WSL 2 και Windows Sandbox.
 
 ## Γνωστά όρια
 

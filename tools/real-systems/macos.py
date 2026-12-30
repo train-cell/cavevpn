@@ -235,6 +235,7 @@ class Mac:
         self.shut, self.shut_since = [], 0  # every time with the guard on, from when until when
         self.taps = {}
         self.card, self.router = self.default_way()
+        self.job = common.Job(self.program_of_the_job(), self.report)
 
     # ----------------------------------------------------------------- tools
 
@@ -293,6 +294,16 @@ class Mac:
     def ways(self):
         """Connections that go to a card without passing PF, because the program has a network stack of its own: program, own port, other side."""
         return own_ways(subprocess.run(["skywalkctl", "flow", "-n"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout)
+
+    def end_ways(self):
+        """Ends the programs that still have such a connection, as a restart of the computer does. macOS starts them again when it needs them."""
+        for sign in ("-TERM", "-KILL"):
+            for name in sorted({w[0] for w in self.ways()}):
+                self.sh("killall", sign, name, ok=False)
+            with contextlib.suppress(Failed):
+                until("the end of the connections from before", lambda: not self.ways(), 20)
+                return
+        raise Failed(f"these still go around PF, and their programs were ended: {self.ways()}")
 
     def names_ways(self):
         return {w[1] for w in self.ways() if w[0] == NAMES}
@@ -740,6 +751,10 @@ class Mac:
                 with open(self.report.folder / f"failed-{name}.txt", "a", encoding="utf-8") as f:
                     f.write(f"### {title}: {' '.join(cmd)} [{r.returncode}]\n{r.stdout}{r.stderr}\n")
 
+    def program_of_the_job(self):
+        return next((x.split("/bin/Runner.Listener")[0] + "/bin/Runner.Listener" for x in self.sh("ps", "-axo", "command").stdout.splitlines()
+                     if x.startswith("/") and "/bin/Runner.Listener" in x), None)
+
     def back_to_off(self):
         """The next phase must not inherit what a failed one left behind."""
         with contextlib.suppress(Exception):
@@ -906,7 +921,7 @@ def import_exit(m):
     return f"{len(m.ask('exits.list')['items'])} exit, and its key is in the store of the service"
 
 
-@phase("A program still has a connection from before the installation. What does the VPN say then, and does that end by itself?", 210, ("import_exit",))
+@phase("A program still has a connection from before the installation. What does the VPN say then, and does that end by itself?", 240, ("import_exit",))
 def left_over(m):
     """Such a connection goes around PF, and only its program can end it. Which programs keep one is chance, so there may be none to see it with."""
     old = m.ways()
@@ -934,7 +949,8 @@ def left_over(m):
     late = [t for now, t in said if now.startswith("EXIT_ACTIVE")]
     if not ended:
         check(not late, f"{who} still has a connection around PF, and the service says {said}")
-        return f"{who} kept theirs for more than {LEFT} s, and all that time it said {said[-1][0]}; the tunnel worked, 0 packets of others beside it"
+        m.end_ways()  # the phases after this one ask for a guard that is confirmed
+        return f"{who} kept theirs for more than {LEFT} s, and all that time it said {said[-1][0]}; the tunnel worked, 0 packets of others beside it. Then their programs were ended, as by a restart"
     check(late, f"the last of them ended after {ended[0]} s, and the service still says {said}")
     check(late[0] > ended[0] - 1.5, f"the last of them ended after {ended[0]} s, and the service said before that all is well: {said}")
     check(late[0] - ended[0] < LOOKS, f"the last of them ended after {ended[0]} s, and the service said so only after {late[0]} s: {said}")
@@ -974,11 +990,11 @@ def filters(m):
     check(len(who) == 1 and {*who.values()} == {"_cavevpndns"}, f"Unbound runs as {who}")
     began = time.time()
     common.names_are_filtered(m)
+    check(m.address_of(common.NEW_NAME), f"{common.NEW_NAME} has no address")
     m.traffic(2)
     s = m.sent(began)
-    kinds = {c: t["kinds"] for c, t in s.items()}
-    check(not any("dns" in k for k in kinds.values()), f"questions left without encryption: {kinds}")
-    check(kinds[m.card].get("tcp4"), f"without a VPN ordinary traffic should pass: {kinds}")
+    asked = common.only_encrypted(s.values())
+    check(s[m.card]["kinds"].get("tcp4"), f"without a VPN ordinary traffic should pass: {s}")
     old = [*who]
     m.sh("kill", "-9", old[0])
     took = common.back_again(m, lambda: [p for p in m.processes("unbound") if p not in old])
@@ -986,7 +1002,7 @@ def filters(m):
     check(not m.rules(), f"the filters are off, and the anchor is not empty: {m.rules()}")
     n = m.same_as(before)
     check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
-    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
+    return f"{said}; Unbound runs as {[*who.values()][0]}, {asked}, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
 
 
 @phase("How does this macOS choose among name servers? Without the program under test.", 100, ("baseline",))
@@ -1630,14 +1646,17 @@ def run(args):
         for name, what, limit, needs, f in PHASES:
             if args.only and name not in args.only and name not in ("install", "baseline", "import_exit", "uninstall"):
                 continue
-            began = time.monotonic()
-            if began - started > args.minutes * 60 and name != "uninstall":
+            if time.monotonic() - started > args.minutes * 60 and name != "uninstall":
                 m.report.add(name, what, "SKIP", f"no time left after {args.minutes} minutes", 0)
                 continue
             missing = [n for n in needs if n not in done]
             if missing:
                 m.report.add(name, what, "SKIP", f"needs {', '.join(missing)}", 0)
                 continue
+            with contextlib.suppress(Exception), m.dog.within(180):
+                m.job.rest(m.back_to_off)
+            m.dog.fired.unlink(missing_ok=True)
+            began = time.monotonic()
             try:
                 with m.dog.within(limit):
                     text = f(m)

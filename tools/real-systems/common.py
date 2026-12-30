@@ -12,6 +12,7 @@ the DNS of the computer they run on.
 import argparse
 import base64
 import contextlib
+import datetime
 import ipaddress
 import json
 import os
@@ -195,6 +196,15 @@ def by_sender(frames, macs, own, guest):
     return out
 
 
+def without_guest(frames, macs, own, guest):
+    """The frames without those of a guest, and what of it left over our card. Only what surely is of the guest goes: a packet that
+    it was seen to send first, and answers from an address that it asked. All else stays and counts as ours."""
+    out = by_sender(frames, macs, own, guest)
+    asked = {to for _, (to, _, _) in out["tried"]}
+    of_it = {id(f) for _, f in out["guest"]} | {id(f) for _, f in out["arrived"] if network(f)[0] in asked}
+    return [x for x in frames if id(x[1]) not in of_it], out["guest"]
+
+
 HOUSEWORK6 = {131, 132, 133, 135, 136, 143}  # neighbor discovery and multicast membership, as in internal/policy
 
 
@@ -280,16 +290,23 @@ def port(line):
 
 
 def tally(frames, mac, start=0.0, end=float("inf"), exit_at=(EXIT, PORT)):
-    """How many packets of each kind left in that time, and examples of the leaks."""
-    kinds, samples = {}, {}
+    """How many packets of each kind left in that time, and examples of the leaks. Questions for names are there once more: those that
+    anybody can read, and how many went to which address inside an encrypted connection."""
+    kinds, samples, plain, encrypted = {}, {}, set(), {}
     for at, f in frames:
         c = classify(f, mac, exit_at) if start <= at <= end else None
         if c:
             kinds[c[0]] = kinds.get(c[0], 0) + 1
             if c[0] not in ("transport", "housework", "other"):
                 samples[c[1]] = samples.get(c[1], 0) + 1
+            if c[0] == "dns":
+                to, number = c[1].split(" > ")[1].rsplit(":", 1)
+                if number == "853":
+                    encrypted[to] = encrypted.get(to, 0) + 1
+                else:
+                    plain.add(c[1])
     leaks = sum(n for k, n in kinds.items() if k not in ("transport", "housework", "other"))
-    return {"kinds": dict(sorted(kinds.items())), "leaks": leaks,
+    return {"kinds": dict(sorted(kinds.items())), "leaks": leaks, "plain": sorted(plain), "encrypted": encrypted,
             "samples": [f"{n}x {t}" for t, n in sorted(samples.items(), key=lambda x: -x[1])[:12]]}
 
 
@@ -365,6 +382,8 @@ def look_for(keys, places, programs):
 
 
 GOOD_NAME, BAD_NAME = "github.com", "doubleclick.net"  # the second is on the list for ads that comes with the app
+NEW_NAME = "www.iana.org"  # nobody asked for it before, so Unbound has to ask as well
+PROVIDER = {"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}  # Quad9
 BACK, GONE = 30, 20  # seconds until a new Unbound is there, and until the last one has ended
 
 
@@ -372,6 +391,18 @@ def names_are_filtered(m):
     until("the address of an ordinary name", lambda: m.address_of(GOOD_NAME), 15, 0.3)
     got = m.address_of(BAD_NAME)
     check(not got, f"{BAD_NAME} was not stopped: {got}")
+
+
+def only_encrypted(tallies):
+    """While the filters were on: every question that left was one of Unbound to the chosen provider, and there were some."""
+    plain, to = sorted({x for t in tallies for x in t["plain"]}), {}
+    for t in tallies:
+        for address, n in t["encrypted"].items():
+            to[address] = to.get(address, 0) + n
+    check(not plain, f"questions left without encryption: {plain}")
+    check(to, "no encrypted question was seen either, so seeing no other proves nothing")
+    check({*to} <= PROVIDER, f"questions went to somebody whom nobody chose: {to}")
+    return f"0 questions left without encryption and {sum(to.values())} packets with it, to {', '.join(sorted(to))}"
 
 
 def filters_on(m):
@@ -501,6 +532,43 @@ class Watchdog:
     def stop(self):
         self.p.kill()
         self.p.wait(10)
+
+
+class Job:
+    """Lets the program that runs this job speak with GitHub.
+
+    It says every minute that the machine is still there. While the guard is on it cannot, which is the point of the guard. After
+    about seven minutes without an answer it gives the job up, however well the test is going, and that looks as if the machine had
+    stopped. So the network has to be open for a moment between two phases. The diary of that program says when that was enough.
+    """
+    PATIENCE = 150  # seconds without an answer before the next phase has to wait. The longest one took four minutes.
+    WAIT = 90
+
+    def __init__(self, program, report):
+        """"program" is the path of Runner.Listener, or nothing when nobody could find it."""
+        self.diary = Path(program).parent.parent / "_diag" if program else None
+        self.report, self.open_until = report, time.time()
+
+    def answered(self):
+        """When GitHub answered last, or nothing without a diary that says so."""
+        times = []
+        with contextlib.suppress(OSError):
+            for file in self.diary.glob("Runner_*.log") if self.diary else ():
+                times += re.findall(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)Z INFO JobDispatcher\] Successfully renew job", file.read_text(errors="replace"), re.M)
+        return datetime.datetime.fromisoformat(max(times) + "+00:00").timestamp() if times else None
+
+    def rest(self, open_the_network):
+        before = self.answered()
+        silent = time.time() - (before or self.open_until)
+        if silent < self.PATIENCE:
+            return
+        open_the_network()
+        end = time.monotonic() + self.WAIT
+        while time.monotonic() < end and (before is None or self.answered() == before):
+            time.sleep(1)
+        self.open_until = time.time()
+        if before and self.answered() == before:
+            self.report.note(f"GitHub has not heard from this machine for {silent + self.WAIT:.0f} s, although the network was open")
 
 
 def watch(deadline_file, fired, owner, open_the_network, alive):

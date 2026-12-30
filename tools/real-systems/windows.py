@@ -156,11 +156,13 @@ class Computer:
         self.dog = Watchdog(Path(__file__).resolve(), self.report.folder)
         self.driver = (self.package / "wireguard.dll").exists()
         self.exit_at = (common.EXIT, PORT)
+        self.guest = None  # the address of the exit, once it is a virtual machine on this computer
         self.captures = 0
         way = json.loads(self.shell("Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 "
                                     "NextHop, InterfaceIndex, InterfaceAlias | ConvertTo-Json -Compress"))
         self.router, self.card, self.card_name = way["NextHop"], str(way["InterfaceIndex"]), way["InterfaceAlias"]
         self.macs = self.addresses_of_cards()
+        self.job = common.Job(self.shell("(Get-Process Runner.Listener -ErrorAction SilentlyContinue | Select-Object -First 1).Path", ok=False).strip(), self.report)
 
     # ----------------------------------------------------------------- tools
 
@@ -282,17 +284,30 @@ class Computer:
             said = self.sh("pktmon", "stop").stdout
             self.lost = " / ".join(x.strip() for x in said.splitlines() if "lost" in x.lower()) or None
             self.sh("pktmon", "etl2pcap", etl, "--out", png, timeout=90)
-            packets += common.read_pcapng(png.read_bytes())
+            packets += self.without_the_exit(list(common.read_pcapng(png.read_bytes())))
+
+    def without_the_exit(self, packets):
+        """The exit has a Windows of its own, and that one asks for names when it likes. The guard does not see a virtual machine, as
+        ADR 0004 says. Its packets are none of this computer, so they do not count here, but the report has them."""
+        if not self.guest:
+            return packets
+        packets, left = common.without_guest(packets, self.macs, self.own_addresses(), self.guest)
+        if left:
+            self.report.note(f"{len(left)} packets of the virtual machine of the exit left over a card of this computer: {self.lines(left, 0, float('inf'), left[0][0])[:4]}")
+        return packets
 
     def tally(self, packets, start=0.0, end=float("inf"), exit_at=None):
         """The same packet can be seen at more than one place of a card. That changes a count, but never one of zero."""
         all_ = [common.tally(packets, mac, start, end, exit_at or self.exit_at) for mac in self.macs]
-        kinds = {}
+        kinds, encrypted = {}, {}
         for t in all_:
             for k, n in t["kinds"].items():
                 kinds[k] = kinds.get(k, 0) + n
+            for k, n in t["encrypted"].items():
+                encrypted[k] = encrypted.get(k, 0) + n
         goodbye = kinds.get("goodbye4", 0) + kinds.get("goodbye6", 0)
-        return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]]}
+        return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]],
+                "plain": [x for t in all_ for x in t["plain"]], "encrypted": encrypted}
 
     @contextlib.contextmanager
     def one_way_out(self):
@@ -562,7 +577,7 @@ def import_exit(m):
     if m.driver:
         keys.mkdir(parents=True, exist_ok=True)  # Docker makes no folder of its own here
         at = m.container("cavevpn-exit", "-plain", "-dir", "C:\\keys", options=("--isolation", "hyperv", "-v", f"{keys}:C:\\keys"))
-        m.exit_at, m.macs = (at, PORT), m.addresses_of_cards()
+        m.exit_at, m.guest, m.macs = (at, PORT), at, m.addresses_of_cards()
     else:
         p = subprocess.Popen([str(m.tools / "exit.exe"), "-plain", "-dir", str(keys)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -602,9 +617,10 @@ def filters(m):
     check(len(who) == 1 and {*who.values()} == {"LOCAL SERVICE"}, f"Unbound runs as {who}")
     with m.counting() as packets:
         common.names_are_filtered(m)
+        check(m.address_of(common.NEW_NAME), f"{common.NEW_NAME} has no address")
         m.traffic(2)
     s = m.tally(packets)
-    check("dns" not in s["kinds"], f"questions left without encryption: {s['kinds']}")
+    asked = common.only_encrypted([s])
     check(s["kinds"].get("tcp4"), f"without a VPN ordinary traffic should pass: {s['kinds']}")
     old = [*who]
     m.sh("taskkill", "/f", "/pid", old[0])
@@ -612,7 +628,7 @@ def filters(m):
     common.filters_off(m, "unbound.exe", "cavevpn-agent.exe")
     n = m.same_as(m.usual)
     check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
-    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
+    return f"{said}; Unbound runs as {[*who.values()][0]}, {asked}, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
 
 
 @phase("The guard in the real filtering platform: does it hold, for whom, and does it go?", 240, ("baseline",))
@@ -1208,6 +1224,10 @@ def run(args):
             if missing:
                 m.report.add(name, what, "SKIP", f"needs {', '.join(missing)}", 0)
                 continue
+            with contextlib.suppress(Exception), m.dog.within(180):
+                m.job.rest(m.back_to_off)
+            m.dog.fired.unlink(missing_ok=True)
+            began = time.monotonic()
             try:
                 with m.dog.within(limit):
                     text = f(m)
