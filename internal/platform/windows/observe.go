@@ -33,6 +33,7 @@ type observer struct {
 	network string // signature of the last network reported
 	waiting bool   // there is a router, and it is not known yet who it is
 	asks    int    // how often it is still asked every second
+	portal  string // what Windows said last about a sign-in page
 	battery *bool
 	lost    bool
 	lastRx  uint64
@@ -96,6 +97,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 				}
 				o.checkTunnel()
 				o.checkSilence()
+				o.checkPortal()
 				if o.waiting {
 					o.reportNetwork(false)
 				}
@@ -152,7 +154,8 @@ func (o *observer) checkSilence() {
 
 func (o *observer) reportNetwork(first bool) {
 	n := o.info()
-	sig := n.ID + n.Kind
+	sig := n.ID + n.Kind + boolText(n.CaptivePortal)
+	o.portal = boolText(n.CaptivePortal)
 	o.waiting = false
 	for _, v6 := range []bool{false, true} {
 		if u, err := o.a.sys.uplink(v6); err == nil {
@@ -184,5 +187,30 @@ func (o *observer) info() platform.NetworkInfo {
 	var router string
 	n.Kind, n.Label, router, n.Secured = o.a.sys.network(u)
 	n.ID = local.NetworkID(o.key, n.Kind, n.Label, router)
+	n.CaptivePortal = o.a.sys.portal(u)
 	return n
+}
+
+// checkPortal notices a page that Windows found, and that somebody signed in
+// there. Neither comes with a change of the network.
+func (o *observer) checkPortal() {
+	u, err := o.a.sys.uplink(false)
+	if err != nil {
+		if u, err = o.a.sys.uplink(true); err != nil {
+			return
+		}
+	}
+	if boolText(o.a.sys.portal(u)) != o.portal {
+		o.reportNetwork(false)
+	}
+}
+
+func boolText(b *bool) string {
+	switch {
+	case b == nil:
+		return "?"
+	case *b:
+		return "yes"
+	}
+	return "no"
 }

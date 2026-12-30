@@ -90,7 +90,7 @@ func TestStrictProfileThatConnectsByItself(t *testing.T) {
 								a = w.app(ann)
 								a.watch(true)
 							} else {
-								w.os.move(platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi"})
+								w.os.move(platform.NetworkInfo{ID: "net-cafe", Label: "Cafe", Kind: "wifi", CaptivePortal: new(bool)}) // no sign-in page
 							}
 							synctest.Wait()
 							time.Sleep(time.Second)

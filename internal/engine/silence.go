@@ -180,9 +180,8 @@ func (e *Engine) quiet(ctx context.Context, began time.Duration, before uint64, 
 }
 
 func (e *Engine) noHandshake(f findings) *failure {
-	const detail = "NO_HANDSHAKE"
-	f.proofs[CheckTunnel] = proof{status: failed, detail: detail, wall: e.now(), at: e.mono(), ttl: localTTL}
-	return broken(ReasonTunnel, detail)
+	f.proofs[CheckTunnel] = proof{status: failed, detail: detailSilent, wall: e.now(), at: e.mono(), ttl: localTTL}
+	return broken(ReasonTunnel, detailSilent)
 }
 
 // waitForTunnel says that nothing comes back, and looks again soon.

@@ -56,6 +56,7 @@ type model struct {
 	pausedUntil      time.Time
 	link             target   // of the active connection
 	owner            string   // the account that controls what is up or on its way
+	workedOn         string   // the network on which a connection was proven last
 	gatewayFilters   []string // that the home gateway uses for it, nil when it did not say
 	dnsTrouble       string   // why the local resolver could not start
 	frozen           bool     // somebody else changed what we set; a person decides

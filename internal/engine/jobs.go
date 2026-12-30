@@ -175,6 +175,12 @@ func (e *Engine) noted(ev platform.Event) {
 	moved := false
 	// The first event only says where we are.
 	known, before := e.m.networkKnown, e.m.network.ID
+	if old := e.m.network; ev.Network.CaptivePortal == nil && old.CaptivePortal != nil && *old.CaptivePortal &&
+		ev.Network.ID == old.ID && (e.m.f.phase == phaseBlocked || e.m.f.phase == phaseConnecting) {
+		// The system asks a server to find out, and nothing gets out now. That it
+		// does not know any more does not mean that somebody signed in.
+		ev.Network.CaptivePortal = old.CaptivePortal
+	}
 	e.m.networkKnown = known || ev.Kind == platform.EventNetworkChanged
 	if n := ev.Network; n.ID != "" {
 		moved = ev.Kind == platform.EventNetworkChanged && known && n.ID != e.m.network.ID

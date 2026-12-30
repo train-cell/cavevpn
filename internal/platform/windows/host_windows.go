@@ -165,6 +165,7 @@ var (
 	kernel32     = windows.NewLazySystemDLL("kernel32.dll")
 	powerStatus  = kernel32.NewProc("GetSystemPowerStatus")
 	getBestRoute = iphlpapi.NewProc("GetBestRoute2")
+	connectivity = iphlpapi.NewProc("GetNetworkConnectivityHintForInterface")
 )
 
 // refreshNames makes the DNS client read its rules again and forget old answers.
@@ -464,6 +465,25 @@ func (s *system) battery() *bool {
 	}
 	b := st.ACLine == 0
 	return &b
+}
+
+// connectivityHint is NL_NETWORK_CONNECTIVITY_HINT.
+type connectivityHint struct {
+	Level, Cost                                int32
+	ApproachingDataLimit, OverDataLimit, Roams uint8
+}
+
+// portal reads what Windows found out about the network by itself. Older versions
+// than Windows 10 2004 do not have this.
+func (s *system) portal(u uplink) *bool {
+	if connectivity.Find() != nil {
+		return nil
+	}
+	var h connectivityHint
+	if r, _, _ := connectivity.Call(uintptr(u.index), uintptr(unsafe.Pointer(&h))); r != 0 {
+		return nil
+	}
+	return signInPage(h.Level)
 }
 
 func (s *system) watch(ctx context.Context) (<-chan change, error) {

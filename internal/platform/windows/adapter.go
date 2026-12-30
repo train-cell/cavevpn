@@ -121,6 +121,7 @@ type host interface {
 	probe(ctx context.Context, card uint32, v6 bool) error // what stops says
 	ask(ctx context.Context, server netip.Addr) bool
 	network(u uplink) (kind, name, router string, secured *bool)
+	portal(u uplink) *bool // whether a sign-in page waits there, nil when nobody knows
 	battery() *bool
 	watch(ctx context.Context) (<-chan change, error)
 }

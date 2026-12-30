@@ -55,6 +55,8 @@ type mac struct {
 	noList    bool         // macOS does not say who goes around PF
 	nameless  bool         // the name service does not come back
 	cardGone  atomic.Bool
+	wifi      bool
+	captive   atomic.Pointer[string] // what macOS notes about a sign-in page
 }
 
 const flows = `Proto Local Address        Remote Address          InBytes OutBytes InPkts/InSPkts OutPkts/OutSPkts SvC NetIf Port Adv Flags             Local State  Remote State Local RTT  Remote RTT Process.PID
@@ -170,6 +172,11 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (_ stri
 		return out, nil
 	case cmd == "scutil ":
 		switch {
+		case strings.Contains(stdin, "/en0/CaptiveNetwork"):
+			if s := m.captive.Load(); s != nil {
+				return *s, nil
+			}
+			return "  No such key\n", nil
 		case strings.Contains(stdin, "show "):
 			return m.dns, nil
 		case strings.Contains(stdin, "remove "+storeBase+"/DNS"):
@@ -198,6 +205,8 @@ func (m *mac) run(_ context.Context, stdin, tool string, args ...string) (_ stri
 			out += r + " " + tunnelLink + " USc " + tunnelLink + "\n"
 		}
 		return out, nil
+	case strings.HasPrefix(cmd, "ifconfig -v") && m.wifi:
+		return "\ttype: Wi-Fi\n", nil
 	case strings.HasPrefix(cmd, "ifconfig"), strings.HasPrefix(cmd, "pmset"),
 		strings.HasPrefix(cmd, "ipconfig"):
 		return "", nil

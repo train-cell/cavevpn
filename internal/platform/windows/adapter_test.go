@@ -52,6 +52,7 @@ type pc struct {
 	}
 	detour  []netip.Prefix
 	changes chan change
+	level   atomic.Int32 // of the connectivity
 	log     []string
 	failOn  string
 	diesAt  string // where in setFilters the service ends
@@ -145,6 +146,7 @@ func (m *pc) network(uplink) (string, string, string, *bool) {
 	}
 	return "wifi", "Home", "02:00:00:00:00:01", nil
 }
+func (m *pc) portal(uplink) *bool                          { return signInPage(m.level.Load()) }
 func (m *pc) battery() *bool                               { return nil }
 func (m *pc) watch(context.Context) (<-chan change, error) { return m.changes, nil }
 func (m *pc) probe(ctx context.Context, _ uint32, v6 bool) error {

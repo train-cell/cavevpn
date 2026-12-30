@@ -556,6 +556,7 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP, asking: m.f.asking}
 	m.desired, m.pausedUntil, m.link, m.gatewayFilters, m.owner = l.mode(), time.Time{}, l.target, l.filters, l.by
 	m.activeProfile, m.activeExit = l.profile.ProfileID, l.exit
+	m.workedOn = m.network.ID
 	m.requestedProfile, m.requestedExit = "", ""
 	m.answeredBy, m.filtering = answerer(l.target), l.local()
 	e.adopt(m, l, f)
@@ -723,6 +724,8 @@ func (e *Engine) try() {
 	}
 	if e.portal() && (f.reason == ReasonTunnel || f.reason == ReasonOffline || f.reason == "TIMEOUT") {
 		f = broken(ReasonPortal, f.detail)
+	} else if f.detail == detailSilent && e.maybePortal() {
+		f.detail = detailSilentWifi
 	}
 	if c.back != nil {
 		told := func() { e.settled("error", f.exact()) }

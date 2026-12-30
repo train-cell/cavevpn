@@ -706,6 +706,21 @@ func (e *Engine) portal() bool {
 	return e.m.network.CaptivePortal != nil && *e.m.network.CaptivePortal
 }
 
+const (
+	detailSilent     = "NO_HANDSHAKE"
+	detailSilentWifi = "NO_HANDSHAKE_ON_WIFI"
+)
+
+// maybePortal reports whether a sign-in page could be what keeps the exit from
+// answering. Not every system says that there is one. Where a connection worked
+// already since the start, nobody has to think of it.
+func (e *Engine) maybePortal() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := e.m.network
+	return n.Kind == "wifi" && n.CaptivePortal == nil && (n.ID == "" || n.ID != e.m.workedOn)
+}
+
 // limited reports whether an exception with an end is in place.
 func (e *Engine) limited() bool {
 	e.mu.Lock()

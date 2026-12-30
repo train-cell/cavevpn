@@ -358,6 +358,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `PATH_SIZE_NO_ANSWER` | Η έξοδος δεν απάντησε σε αυτή την ερώτηση, οπότε δεν ξέρουμε πόσο μεγάλα πακέτα περνούν. Πολλοί διακομιστές δεν απαντούν ποτέ και δεν έχουν κάποιο πρόβλημα. | The exit did not answer this question, so nobody knows how large a packet may be. Many servers never answer it, and nothing is wrong with them. |
 | `PATH_SIZE_NOBODY_TO_ASK` | Το αρχείο της εξόδου δεν γράφει κάποια δική της διεύθυνση μέσα στη σήραγγα. Δεν ρωτάμε κανέναν τρίτο. | The file of the exit names no address of its own inside the tunnel. Nobody else is asked. |
 | `PATH_SIZE_NO_TUNNEL` | Δεν υπάρχει σήραγγα για να ελεγχθεί. Συνδέσου και έλεγξε ξανά. | There is no tunnel to check. Connect and check again. |
+| `NO_HANDSHAKE_ON_WIFI` | Η έξοδος δεν απάντησε. Σε Wi-Fi ξενοδοχείου ή καφέ ίσως περιμένει πρώτα μια σελίδα εισόδου. Αν είσαι σε τέτοιο δίκτυο, αποσυνδέσου, άνοιξε μια σελίδα στον browser, μπες στο δίκτυο και συνδέσου ξανά. Αλλιώς έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί. | The exit did not answer. On the Wi-Fi of a hotel or a café, a sign-in page may be waiting first. On such a network, disconnect, open a page in the browser, sign in to the network and connect again. Otherwise check that the server runs and knows your key. |
 
 ### Details of an error
 
