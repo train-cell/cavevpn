@@ -62,6 +62,7 @@ type link struct {
 	families []string
 	filters  []string            // that the home gateway uses, nil when it did not say
 	expect   addresses           // what the public address should be, if somebody said so
+	inside   netip.Addr          // of the exit itself, behind the tunnel
 	byName   bool                // the exit is known by name, not by address
 	around   []platform.LANAllow // the exceptions that the routes know
 	down     bool                // it was lost already when another target took over
@@ -231,6 +232,7 @@ func (e *Engine) links(ctx context.Context, t target) ([]*link, *failure) {
 	}
 	l.families = spec.Families()
 	l.expect = addresses{v4: spec.ExpectedV4, v6: spec.ExpectedV6}
+	l.inside = insideOf(spec)
 	if !t.local() {
 		if len(spec.DNS) == 0 {
 			return nil, broken("PROFILE_UNSUPPORTED", "EXIT_HAS_NO_DNS")

@@ -33,6 +33,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/ipc"
 	"github.com/train-cell/cavevpn/internal/ipc/schema"
+	"github.com/train-cell/cavevpn/internal/pathsize"
 	"github.com/train-cell/cavevpn/internal/resolver"
 	"github.com/train-cell/cavevpn/internal/speed"
 )
@@ -75,6 +76,7 @@ type world struct {
 	modules []agentapi.Module
 	measure func(ctx context.Context, report func(speed.Progress)) (speed.Numbers, error)
 	servers []speed.Server // that were asked to measure
+	path    func(ctx context.Context, at netip.Addr, own []netip.Prefix) (pathsize.Result, error)
 	archive engine.SpeedArchive
 	tunnels agentapi.TunnelSource
 	eng     *engine.Engine
@@ -185,6 +187,7 @@ func (w *world) options() engine.Options {
 			}
 			return f(ctx, at)
 		},
+		PathSize:     w.path,
 		SpeedArchive: func() engine.SpeedArchive { return w.archive },
 		Speed: func(ctx context.Context, s speed.Server, report func(speed.Progress)) (speed.Numbers, error) {
 			w.mu.Lock()
@@ -584,10 +587,14 @@ func key() (private, public string) {
 	return base64.StdEncoding.EncodeToString(b), base64.StdEncoding.EncodeToString(p)
 }
 
-func wg(endpoint, more string) string {
+func wg(endpoint, more string) string { return wgWith(endpoint, "10.7.0.1", more) }
+
+func wgNames(endpoint, names string) string { return wgWith(endpoint, names, "") }
+
+func wgWith(endpoint, names, more string) string {
 	private, _ := key()
 	_, server := key()
-	return "[Interface]\nPrivateKey = " + private + "\nAddress = 10.7.0.2/32\nDNS = 10.7.0.1\n" + more + "[Peer]\nPublicKey = " + server + "\nEndpoint = " + endpoint + "\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n"
+	return "[Interface]\nPrivateKey = " + private + "\nAddress = 10.7.0.2/32\nDNS = " + names + "\n" + more + "[Peer]\nPublicKey = " + server + "\nEndpoint = " + endpoint + "\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n"
 }
 
 func (a *app) addExit(label, endpoint string) string {

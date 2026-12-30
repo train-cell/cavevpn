@@ -463,9 +463,14 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	reveal := req.RevealExitIP != nil && *req.RevealExitIP
 	closed := "" // the exit whose address keeps applications waiting
 	address := reveal || slices.Contains(req.Checks, CheckExitIP)
+	// The size of packets is asked for apart from the rest, and it takes its time.
+	only := !reveal && len(req.Checks) > 0 && !slices.ContainsFunc(req.Checks, func(c string) bool { return c != CheckPathSize })
 	done := make(chan addresses, 1)
 	e.later(func() {
-		a := e.checkNow(address)
+		var a addresses
+		if !only {
+			a = e.checkNow(address)
+		}
 		if e.co.cur == nil && e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
 			closed = e.co.want.exit
 		}
@@ -489,6 +494,9 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	}
 	out.Snapshot = v.forPerson(v.relation(c.who))
 	out.Snapshot.StreamID, out.Snapshot.Sequence = "health", 0
+	if slices.Contains(req.Checks, CheckPathSize) {
+		out.PathSize = e.pathSize(c.ctx)
+	}
 	if reveal {
 		if a.v4.IsValid() {
 			out.ExitIPV4 = ptr(a.v4.String())

@@ -549,9 +549,17 @@ type HealthRunRequest struct {
 }
 
 type HealthRunResponse struct {
-	Snapshot Snapshot `json:"snapshot"`
-	ExitIPV4 *string  `json:"exitIpV4"`
-	ExitIPV6 *string  `json:"exitIpV6"`
+	Snapshot Snapshot                   `json:"snapshot"`
+	ExitIPV4 *string                    `json:"exitIpV4"`
+	ExitIPV6 *string                    `json:"exitIpV6"`
+	PathSize *HealthRunResponsePathSize `json:"pathSize,omitempty"`
+}
+
+type HealthRunResponsePathSize struct {
+	Status     string  `json:"status"`
+	ReasonCode *string `json:"reasonCode,omitempty"`
+	Largest    *int64  `json:"largest,omitempty"`
+	Tunnel     *int64  `json:"tunnel,omitempty"`
 }
 
 type HistoryClearRequest struct {

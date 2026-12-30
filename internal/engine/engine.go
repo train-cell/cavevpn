@@ -31,6 +31,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/ipc"
 	"github.com/train-cell/cavevpn/internal/ipc/schema"
 	"github.com/train-cell/cavevpn/internal/journal"
+	"github.com/train-cell/cavevpn/internal/pathsize"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/resolver"
 	"github.com/train-cell/cavevpn/internal/speed"
@@ -89,6 +90,9 @@ type Options struct {
 	Complete  func(ctx context.Context, url, model string, question []advice.Message) (string, error)
 	// Speed measures the line with the server a person chose.
 	Speed func(ctx context.Context, s speed.Server, report func(speed.Progress)) (speed.Numbers, error)
+	// PathSize asks an address inside the tunnel how large a packet may be. own are
+	// the addresses of this computer in that tunnel.
+	PathSize func(ctx context.Context, at netip.Addr, own []netip.Prefix) (pathsize.Result, error)
 	// SpeedArchive is where results are kept while history is on. It is made after
 	// the engine, so this asks for it.
 	SpeedArchive func() SpeedArchive
@@ -139,6 +143,7 @@ type Engine struct {
 
 	speed speedTests
 	flow  flow
+	size  sizeCheck
 }
 
 // Open reads what is stored. It changes nothing on the system.

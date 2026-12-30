@@ -918,13 +918,19 @@ export interface CommandMap {
   "health.run": {
     kind: "mutate";
     request: {
-      checks: Array<"tunnel" | "route" | "dns" | "egressV4" | "egressV6" | "block" | "exitIp">;
+      checks: Array<"tunnel" | "route" | "dns" | "egressV4" | "egressV6" | "block" | "exitIp" | "pathSize">;
       revealExitIp?: boolean;
     };
     response: {
       snapshot: Snapshot;
       exitIpV4: string | null;
       exitIpV6: string | null;
+      pathSize?: {
+        status: "pending" | "pass" | "fail" | "unknown";
+        reasonCode?: string;
+        largest?: number;
+        tunnel?: number;
+      };
     };
   };
   "dns.explain": {

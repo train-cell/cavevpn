@@ -2786,7 +2786,8 @@
                 "egressV4",
                 "egressV6",
                 "block",
-                "exitIp"
+                "exitIp",
+                "pathSize"
               ]
             }
           },
@@ -2818,6 +2819,38 @@
               "string",
               "null"
             ]
+          },
+          "pathSize": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "pending",
+                  "pass",
+                  "fail",
+                  "unknown"
+                ]
+              },
+              "reasonCode": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+              },
+              "largest": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The largest packet that came back, in bytes."
+              },
+              "tunnel": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The largest packet that the tunnel takes, in bytes."
+              }
+            },
+            "description": "Only when it was asked for. While it is pending, the same request brings the result a moment later. It changes no state: a tunnel that loses large packets protects all the same.",
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
