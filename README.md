@@ -112,7 +112,7 @@ The window can only ask. The service decides, writes every step down before it t
 | `apps/desktop` | Tauri 2, Rust, React, Three.js | The window, the tray and the globe |
 | `cmd/cavevpn-agent` | Go | The service that owns tunnel, DNS and firewall |
 | `cmd/gatewayd`, `cmd/net-helper`, `cmd/cavectl` | Go | The optional home gateway and your own exit server, on Linux |
-| `apps/admin-web` | React | The panel of the gateway, reachable only on the gateway itself |
+| `apps/admin-web` | React | The panel of the gateway. It opens on the gateway itself, or in the app through SSH |
 | `packages/contracts` | JSON Schema | The messages that all parts share |
 
 Read more in the [architecture record](docs/adr/0001-architecture.md) and in the [map of all documents](docs/README.md).

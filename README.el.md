@@ -112,7 +112,7 @@ flowchart LR
 | `apps/desktop` | Tauri 2, Rust, React, Three.js | Το παράθυρο, το εικονίδιο δίπλα στο ρολόι και η υδρόγειος |
 | `cmd/cavevpn-agent` | Go | Η υπηρεσία που έχει τη σήραγγα, το DNS και το firewall |
 | `cmd/gatewayd`, `cmd/net-helper`, `cmd/cavectl` | Go | Η προαιρετική πύλη του σπιτιού και ο δικός σου server εξόδου, σε Linux |
-| `apps/admin-web` | React | Ο πίνακας της πύλης, που ανοίγει μόνο πάνω στην ίδια την πύλη |
+| `apps/admin-web` | React | Ο πίνακας της πύλης. Ανοίγει πάνω στην ίδια την πύλη ή μέσα στην εφαρμογή με SSH |
 | `packages/contracts` | JSON Schema | Τα μηνύματα που μοιράζονται όλα τα μέρη |
 
 Περισσότερα στην [αρχιτεκτονική](docs/el/adr/0001-architecture.md) και στον [χάρτη όλων των εγγράφων](docs/el/README.md).

@@ -82,11 +82,15 @@ Open <http://localhost:7879>, type the one-time code and choose a password. Safa
 
 The gateway decides which path a device gets. If it sends this one on to an exit, open the profile in the app and choose **Gateway, then exit**. No exit is chosen in the app for either path.
 
-A phone or another computer without the app can use the WireGuard app. Choose **Another WireGuard app**, and the panel shows each value to type.
+A phone or another computer without the app can use the WireGuard app. Choose **Another WireGuard app**. The panel shows a QR code to scan and offers the same as a file. Both hold no private key: the steps on the screen say how the app makes its own.
+
+**A guest:** choose under **How long it stays** a time of up to 30 days. After that the access ends by itself, and the panel shows until when it lasts.
+
+**A new key for a device:** **Devices**, the device, **New key**. The old key works until the device has answered with the new one, so nobody is locked out. If somebody else could have the old key, revoke the access instead.
 
 ### Manage it from the app
 
-The Cave VPN app reaches the gateway through your own `ssh`, on Linux with these limits:
+The whole panel opens in the window of the app, on the page **Devices and gateway**. The app reaches the gateway through your own `ssh`, on Linux with these limits:
 
 - Connect once with `ssh you@gateway` in a terminal and check the fingerprint. The app refuses a computer you have never accepted.
 - The SSH key has to work without asking for a passphrase. The app cannot ask for one and does not reach your `ssh-agent`. If your key has a passphrase, manage the gateway with `cavectl` on the gateway itself or with the browser as in step 4.

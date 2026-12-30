@@ -182,8 +182,8 @@ The gateway counts for all devices together. It never notes which device, websit
 
 | Level | Default | Content | Ends |
 |---|---|---|---|
-| Last hour | on | The last 360 samples, in memory: one every 10 seconds while the panel is open, otherwise one a minute, so it can reach back up to 6 hours | When newer ones come, or when the service stops |
-| History | off | The same numbers, by the minute and by the hour, in `history.db` | Minutes after 24 hours, hours after 7 days. **Turning it off deletes the file** |
+| Last hour | on | Samples of the last hour, in memory: one every 10 seconds while the panel is open, otherwise one a minute | When newer ones come, or when the service stops |
+| History | off | The same numbers, by the minute and by the hour, in `history.db` | Minutes after 24 hours, hours after 7 days. Turning it off keeps what is there until it is that old. **Delete the history** removes it at once |
 | Administration log | **on** | Time, what was changed, by whom (administrator, console, gateway or device) and whether it was done, waited or was refused. No name and no address | After 7 days, or with **Delete the log** |
 | Events | on | When the part that controls the network did not answer, and when a change was undone. In memory, at most 100 | When the service stops |
 
