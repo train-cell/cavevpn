@@ -208,10 +208,12 @@ type request struct {
 func (e *Engine) startConnect(c *call, kind string, t target) *change {
 	op := e.newOp(kind)
 	d, _ := e.digest(c)
+	t.by = nameOf(c.who)
 	return &change{bump: true, op: &op, audit: kind,
+		db:  func(tx *storage.Tx) { tx.PutSetting(ownerKey, t.by) },
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.connect(op.OperationID, t)},
 		apply: func(m *model) {
-			m.requestedProfile, m.requestedExit, m.desired, m.op = t.profile.ProfileID, t.exit, t.mode(), op.OperationID
+			m.requestedProfile, m.requestedExit, m.desired, m.op, m.owner = t.profile.ProfileID, t.exit, t.mode(), op.OperationID, t.by
 			// Filters alone are a decision against the VPN on this network, and no
 			// rule takes it back.
 			e.jobs.quiet = t.mode() == ModeFilters
@@ -225,6 +227,9 @@ func (e *Engine) startConnect(c *call, kind string, t target) *change {
 func (e *Engine) connectionConnect(c *call) (*change, *agentapi.Error) {
 	var req contracts.ConnectionConnectRequest
 	if err := c.read(&req); err != nil {
+		return nil, err
+	}
+	if err := e.control(c.who); err != nil {
 		return nil, err
 	}
 	p, err := e.ownProfile(c, req.ProfileID)
@@ -241,6 +246,9 @@ func (e *Engine) connectionConnect(c *call) (*change, *agentapi.Error) {
 func (e *Engine) connectionSwitch(c *call) (*change, *agentapi.Error) {
 	var req contracts.ConnectionSwitchRequest
 	if err := c.read(&req); err != nil {
+		return nil, err
+	}
+	if err := e.control(c.who); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
@@ -281,6 +289,11 @@ func (e *Engine) connectionCancel(c *call) (*change, *agentapi.Error) {
 	if o.Result != "pending" {
 		return nil, because("CONFLICT", "ALREADY_OVER")
 	}
+	if stop == nil { // otherwise it has nothing to do with the connection
+		if err := e.control(c.who); err != nil {
+			return nil, err
+		}
+	}
 	op := e.newOp("cancel")
 	ch := &change{op: &op, always: true, audit: "cancel"}
 	if ending {
@@ -304,7 +317,10 @@ func (e *Engine) connectionDisconnect(c *call) (*change, *agentapi.Error) {
 	if err := c.read(&req); err != nil {
 		return nil, err
 	}
-	op := e.newOp("disconnect")
+	if err := e.control(c.who); err != nil {
+		return nil, err
+	}
+	op, owner := e.newOp("disconnect"), ""
 	var keep *target
 	if req.KeepFilters != nil && *req.KeepFilters {
 		t := filtersOnly
@@ -314,12 +330,14 @@ func (e *Engine) connectionDisconnect(c *call) (*change, *agentapi.Error) {
 		if t.resolver == "" {
 			return nil, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"dns-provider"}}, NextAction: "resolver.setUpstream"}
 		}
-		keep = &t
+		owner = nameOf(c.who)
+		t.by, keep = owner, &t
 	}
 	return &change{bump: true, op: &op, audit: "disconnect", always: true,
+		db:  func(tx *storage.Tx) { tx.PutSetting(ownerKey, owner) },
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.disconnect(op.OperationID, keep)},
 		apply: func(m *model) {
-			m.desired, m.op, m.requestedProfile, m.requestedExit = ModeOff, op.OperationID, "", ""
+			m.desired, m.op, m.requestedProfile, m.requestedExit, m.owner = ModeOff, op.OperationID, "", "", owner
 			if keep != nil {
 				m.desired = ModeFilters
 			}
@@ -333,6 +351,9 @@ func (e *Engine) connectionDisconnect(c *call) (*change, *agentapi.Error) {
 func (e *Engine) connectionPause(c *call) (*change, *agentapi.Error) {
 	var req contracts.ConnectionPauseRequest
 	if err := c.read(&req); err != nil {
+		return nil, err
+	}
+	if err := e.control(c.who); err != nil {
 		return nil, err
 	}
 	t, busy, on := e.active()
@@ -349,7 +370,10 @@ func (e *Engine) connectionPause(c *call) (*change, *agentapi.Error) {
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.pause(op.OperationID, time.Duration(req.Minutes)*time.Minute)}}, nil
 }
 
-func (e *Engine) connectionResume(*call) (*change, *agentapi.Error) {
+func (e *Engine) connectionResume(c *call) (*change, *agentapi.Error) {
+	if err := e.control(c.who); err != nil {
+		return nil, err
+	}
 	e.mu.Lock()
 	paused := e.m.f.phase == phasePaused
 	e.mu.Unlock()
@@ -367,9 +391,13 @@ func (e *Engine) recoveryRestore(c *call) (*change, *agentapi.Error) {
 	if err := c.read(&req); err != nil {
 		return nil, err
 	}
+	if err := e.control(c.who); err != nil {
+		return nil, err
+	}
 	op := e.newOp("recovery-restore")
 	return &change{bump: true, op: &op, audit: "recovery", always: true,
-		apply: func(m *model) { m.op, m.desired = op.OperationID, ModeOff; e.jobs.quiet = true },
+		db:    func(tx *storage.Tx) { tx.PutSetting(ownerKey, "") },
+		apply: func(m *model) { m.op, m.desired, m.owner = op.OperationID, ModeOff, ""; e.jobs.quiet = true },
 		job:   &job{op: op.OperationID, gen: uint64(op.Generation), run: e.restore(op.OperationID, req.ResourceIDs, req.OverrideConflicts)}}, nil
 }
 
@@ -404,7 +432,7 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 		return nil, &agentapi.Error{Code: "TIMEOUT", Retryable: true}
 	}
 	v := e.current()
-	out := contracts.HealthRunResponse{Snapshot: v.snap}
+	var out contracts.HealthRunResponse
 	if reveal && closed != "" {
 		// A person who is to accept the address wants to see it.
 		if x, err := e.ownExit(c, closed); err == nil {
@@ -413,9 +441,7 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 			}
 		}
 	}
-	if !mine(v.maker, c.who) {
-		out.Snapshot = unasked(out.Snapshot)
-	}
+	out.Snapshot = v.forPerson(v.relation(c.who))
 	out.Snapshot.StreamID, out.Snapshot.Sequence = "health", 0
 	if reveal {
 		if a.v4.IsValid() {

@@ -492,11 +492,20 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 		}
 	}
 	paused = paused && !pv.closes
+	if touch || paused {
+		if err := e.control(c.who); err != nil {
+			return nil, err
+		}
+	}
+	if err := e.controlFilters(c.who, pv.Filters); err != nil {
+		return nil, err
+	}
 	if (touch || paused) && pv.Profile != nil {
 		var err *agentapi.Error
 		if next, err = e.aim(pv.Profile, "", false); err != nil {
 			return nil, err
 		}
+		next.by = e.owner() // another profile makes it nobody else's connection
 	}
 	if touch && pv.Resolver != nil {
 		next.resolver = *pv.Resolver
@@ -933,6 +942,9 @@ func (e *Engine) policyRollback(c *call) (*change, *agentapi.Error) {
 		return nil, tooLow(low)
 	case !ok || rev.ID != req.ChangeID || rev.State == policyReverted:
 		return nil, refuse("NOT_FOUND")
+	}
+	if err := e.control(c.who); err != nil {
+		return nil, err // what is up now belongs to somebody else
 	}
 	op := e.newOp("policy-rollback")
 	return &change{bump: true, op: &op, audit: "policy-rolled-back", apply: func(m *model) { m.op = op.OperationID },

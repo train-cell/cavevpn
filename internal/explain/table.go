@@ -148,6 +148,7 @@ var table = []Entry{
 	{"GATEWAY_MISSING", Details, Text{"Λείπει η πύλη του προφίλ.", "Διάλεξε μία."}, Text{"The profile names no gateway.", "Choose one."}},
 	{"GATEWAY_DOES_NOT_FIT_ROUTE", Details, Text{"Αυτή η διαδρομή δεν χρησιμοποιεί πύλη.", ""}, Text{"This route uses no gateway.", ""}},
 	{"PREFERRED_NOT_ALLOWED", Details, Text{"Η προτιμώμενη έξοδος δεν είναι στις επιτρεπόμενες.", ""}, Text{"The preferred exit is not among the allowed ones.", ""}},
+	{"CONTROLLED_BY_OTHER", Details, Text{"Τη σύνδεση την ελέγχει ένας άλλος λογαριασμός που είναι συνδεδεμένος σε αυτόν τον υπολογιστή.", "Ζήτησε από εκείνον να την κλείσει ή να αποσυνδεθεί από τον υπολογιστή. Ο διαχειριστής μπορεί πάντα να την αλλάξει."}, Text{"Another account that is signed in on this computer controls the connection.", "Ask that person to end it or to sign out. An administrator can always change it."}},
 
 	{"MALFORMED_LINE", Files, Text{"Μια γραμμή δεν διαβάζεται.", "Ζήτησε ξανά το αρχείο."}, Text{"A line cannot be read.", "Ask for the file again."}},
 	{"NOT_TEXT", Files, Text{"Το αρχείο δεν είναι κείμενο.", ""}, Text{"The file is not text.", ""}},

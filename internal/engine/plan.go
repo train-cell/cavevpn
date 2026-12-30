@@ -27,6 +27,7 @@ type target struct {
 	exit     string
 	resolver string // the provider chosen when it was asked for
 	skipIP   bool   // go on when the public address cannot be confirmed
+	by       string // the account that asked for it, see control.go
 }
 
 func (t target) mode() string {

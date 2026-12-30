@@ -295,8 +295,11 @@ func (e *Engine) lookAtGuard(t target) {
 }
 
 func (e *Engine) request(t target) {
+	if e.owner() != t.by {
+		defer e.keepOwner()
+	}
 	e.update(func(m *model) {
-		m.requestedProfile, m.requestedExit, m.desired = t.profile.ProfileID, t.exit, t.mode()
+		m.requestedProfile, m.requestedExit, m.desired, m.owner = t.profile.ProfileID, t.exit, t.mode(), t.by
 	})
 }
 
@@ -307,6 +310,7 @@ func (e *Engine) targetOf(d journal.Desired) (t target, lost string) {
 	defer e.mu.Unlock()
 	if d.Mode == ModeFilters && d.ProfileID == "" {
 		t = filtersOnly
+		t.by = e.m.owner
 		t.resolver = val(e.m.prefs.ResolverID)
 		return t, ""
 	}
@@ -317,7 +321,8 @@ func (e *Engine) targetOf(d journal.Desired) (t target, lost string) {
 	if e.below(p.Profile, false) != "" {
 		return target{}, ReasonManaged
 	}
-	t = target{profile: p.Profile, exit: d.ExitID, resolver: val(e.m.prefs.ResolverID)}
+	// Earlier versions did not write down whose it was.
+	t = target{profile: p.Profile, exit: d.ExitID, resolver: val(e.m.prefs.ResolverID), by: orElse(e.m.owner, orElse(p.Owner, byAdmin))}
 	if t.mode() == ModeDirect && e.m.exits[d.ExitID] == nil {
 		return t, ReasonExitGone
 	}

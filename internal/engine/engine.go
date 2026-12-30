@@ -65,7 +65,10 @@ type Options struct {
 	Platform string // as in capabilities, e.g. linux-x64
 	Boot     string // identifies this start of the computer
 	Mono     func() time.Duration
-	Users    []string           // recorded at installation
+	Users    []string // recorded at installation
+	// SignedIn reports whether an account has a session on this computer, in front
+	// or not. known is false when the system does not say.
+	SignedIn func(ctx context.Context, uid string) (in, known bool)
 	Managed  *contracts.Profile // of the administrator, nil without one
 	Modules  []agentapi.Module
 	Tunnels  agentapi.TunnelSource // nil without the gateway module

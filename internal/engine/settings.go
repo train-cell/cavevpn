@@ -405,7 +405,7 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 			return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "resolverId"})
 		}
 	}
-	return e.setPreferences(c.who.UID, old, n)
+	return e.setPreferences(c.who, old, n)
 }
 
 // copyOf is p with values of its own. JSON is read into the place that a pointer
@@ -440,7 +440,13 @@ func shared(p contracts.Preferences) contracts.Preferences {
 
 // setPreferences stores what everybody shares and what belongs to this account
 // apart from each other.
-func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*change, *agentapi.Error) {
+func (e *Engine) setPreferences(who agentapi.Caller, old, n contracts.Preferences) (*change, *agentapi.Error) {
+	uid := who.UID
+	if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
+		if err := e.controlVerifier(who); err != nil {
+			return nil, err
+		}
+	}
 	was, is, all := ownOf(old), ownOf(n), shared(n)
 	other := val(was.ModelURL) != val(is.ModelURL) || val(was.ModelName) != val(is.ModelName)
 	onlyOwn := !reflect.DeepEqual(was, is) && reflect.DeepEqual(all, shared(old))
@@ -478,7 +484,7 @@ func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*chan
 		}
 	}
 	if val(old.ResolverID) != val(n.ResolverID) {
-		if err := e.changeProvider(ch, old, n); err != nil {
+		if err := e.changeProvider(who, ch, old, n); err != nil {
 			return nil, err
 		}
 	}
@@ -493,13 +499,16 @@ func (e *Engine) everybodysPreferences() personal {
 
 // changeProvider moves a running connection to another DNS provider. When that
 // does not work, the old one stays and the setting goes back with it.
-func (e *Engine) changeProvider(ch *change, old, n contracts.Preferences) *agentapi.Error {
+func (e *Engine) changeProvider(who agentapi.Caller, ch *change, old, n contracts.Preferences) *agentapi.Error {
 	t, busy, on := e.active()
 	if busy {
 		return &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	if !on || !t.local() {
 		return nil
+	}
+	if err := e.control(who); err != nil {
+		return err
 	}
 	if n.ResolverID == nil {
 		return because("CONFLICT", "PROVIDER_IN_USE")
@@ -559,7 +568,7 @@ func (e *Engine) resolverSetUpstream(c *call) (*change, *agentapi.Error) {
 	e.mu.Unlock()
 	n := old
 	n.ResolverID = &req.ResolverID
-	ch, err := e.setPreferences(c.who.UID, old, n)
+	ch, err := e.setPreferences(c.who, old, n)
 	if err != nil {
 		return nil, err
 	}
@@ -678,7 +687,11 @@ func (e *Engine) filtersSetCategory(c *call) (*change, *agentapi.Error) {
 	if req.Enabled && req.Category != dns.Personal && !e.lib.Usable(req.Category) {
 		return nil, &agentapi.Error{Code: "CONFLICT", Params: map[string]any{"reason": "LIST_NEEDED"}, NextAction: "filters.update"}
 	}
-	ch := e.switchFilters(map[string]bool{req.Category: req.Enabled})
+	on := map[string]bool{req.Category: req.Enabled}
+	if err := e.controlFilters(c.who, on); err != nil {
+		return nil, err
+	}
+	ch := e.switchFilters(on)
 	if err := e.applyRules(ch, e.lists(req.Category, &req.Enabled, nil, e.personal()), e.exceptions(), e.before); err != nil {
 		return nil, err
 	}

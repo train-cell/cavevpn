@@ -1381,6 +1381,12 @@ pub struct Snapshot {
     pub exit_ip: SnapshotExitIp,
     #[serde(rename = "filtersActive")]
     pub filters_active: Vec<SnapshotFiltersActiveItem>,
+    #[serde(
+        rename = "controlledBy",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub controlled_by: Option<SnapshotControlledBy>,
     #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<Vec<String>>,
     #[serde(rename = "operation")]
@@ -1475,6 +1481,16 @@ pub enum SnapshotChecksTunnel {
     Unknown,
     #[serde(rename = "unsupported")]
     Unsupported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SnapshotControlledBy {
+    #[serde(rename = "you")]
+    You,
+    #[serde(rename = "other")]
+    Other,
+    #[serde(rename = "administrator")]
+    Administrator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

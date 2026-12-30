@@ -57,7 +57,9 @@ type world struct {
 	asleep    time.Duration // time the computer slept, which timers do not see
 	address   map[bool]netip.Addr
 	addrErr   error
-	asked     int // questions to the address service
+	asked     int             // questions to the address service
+	away      map[string]bool // accounts without a session on this computer
+	unsaid    bool            // the system does not say who has one
 	probeErr  error
 	told      func(question string, v verdict) // hears every answer the agent gets
 	lookup    map[string][]netip.Addr
@@ -119,6 +121,11 @@ func (w *world) options() engine.Options {
 	}
 	return engine.Options{
 		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: shipped, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
+		SignedIn: func(_ context.Context, uid string) (in, known bool) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return !w.unsaid && !w.away[uid], !w.unsaid
+		},
 		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels, Managed: w.managed,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {

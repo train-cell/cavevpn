@@ -55,6 +55,7 @@ type model struct {
 	op               string // the operation the window shows
 	pausedUntil      time.Time
 	link             target   // of the active connection
+	owner            string   // the account that controls what is up or on its way
 	gatewayFilters   []string // that the home gateway uses for it, nil when it did not say
 	dnsTrouble       string   // why the local resolver could not start
 	frozen           bool     // somebody else changed what we set; a person decides
@@ -88,6 +89,7 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 	}
 	_ = json.Unmarshal(st.Settings["logins"], &m.logins)
 	_ = json.Unmarshal(st.Settings["revision"], &m.revision)
+	_ = json.Unmarshal(st.Settings[ownerKey], &m.owner)
 	if raw, ok := st.Settings["preferences"]; ok {
 		_ = json.Unmarshal(raw, &m.prefs)
 	}
@@ -172,21 +174,63 @@ func (m *model) putOp(o contracts.Operation) {
 
 // view is a finished answer to core.snapshot.
 type view struct {
-	snap  contracts.Snapshot
-	body  []byte
-	maker string        // who made the change that waits
-	plain []byte        // body for those who cannot answer that change
-	same  []byte        // body without the countdown, to notice real changes
-	until time.Duration // running time at which it changes by itself
+	snap   contracts.Snapshot
+	maker  string // who made the change that waits
+	owner  string // who controls the connection
+	bodies map[relation][]byte
+	same   []byte        // without the countdown, to notice real changes
+	until  time.Duration // running time at which it changes by itself
 }
 
-// of is the answer for one person. A change that waits is shown only to those
-// who can answer it.
-func (v *view) of(who agentapi.Caller) []byte {
-	if v.plain != nil && !mine(v.maker, who) {
-		return v.plain
+// relation is what makes the answer for one person different from the others.
+type relation struct {
+	answers bool // can answer the change that waits
+	owns    bool // controls the connection
+}
+
+func (v *view) relation(who agentapi.Caller) relation {
+	return relation{v.snap.PendingConfirmation != nil && mine(v.maker, who), v.owner != "" && v.owner == nameOf(who)}
+}
+
+// of is the answer for one person.
+func (v *view) of(who agentapi.Caller) []byte { return v.bodies[v.relation(who)] }
+
+// forPerson is the state as one person may see it. A change that waits is shown
+// only to those who can answer it, and the name of an account to nobody.
+func (v *view) forPerson(r relation) contracts.Snapshot {
+	s := v.snap
+	if !r.answers {
+		s.PendingConfirmation = nil
 	}
-	return v.body
+	switch {
+	case r.owns:
+		s.ControlledBy = ptr(controlYou)
+	case v.owner == byAdmin:
+		s.ControlledBy = ptr(controlAdmin)
+	case v.owner != "":
+		s.ControlledBy = ptr(controlOther)
+	}
+	return s
+}
+
+func (v *view) encode() {
+	v.bodies = map[relation][]byte{}
+	for _, answers := range []bool{false, true} {
+		for _, owns := range []bool{false, true} {
+			if answers && v.snap.PendingConfirmation == nil || owns && v.owner == "" {
+				continue // nobody is that
+			}
+			r := relation{answers, owns}
+			v.bodies[r] = encodeSnapshot(v.forPerson(r))
+		}
+	}
+	s := v.snap
+	if s.PendingConfirmation != nil {
+		c := *s.PendingConfirmation
+		c.RemainingSeconds = 0
+		s.PendingConfirmation = &c
+	}
+	v.same = encodeSnapshot(s)
 }
 
 const forever = time.Duration(1<<63 - 1)
@@ -250,17 +294,11 @@ func (e *Engine) refresh() {
 			}
 		}
 	}
-	v := &view{snap: s, until: until}
-	v.body = encodeSnapshot(s)
-	v.same = v.body
+	v := &view{snap: s, until: until, owner: e.m.owner}
 	if s.PendingConfirmation != nil {
-		v.maker, v.plain = e.m.confirm.by, encodeSnapshot(unasked(s))
-		c := *s.PendingConfirmation
-		c.RemainingSeconds = 0
-		t := s
-		t.PendingConfirmation = &c
-		v.same = encodeSnapshot(t)
+		v.maker = e.m.confirm.by
 	}
+	v.encode()
 	old := e.view.Swap(v)
 	if e.expiry != nil {
 		e.expiry.Stop()
@@ -268,16 +306,11 @@ func (e *Engine) refresh() {
 	if until != forever && e.ctx.Err() == nil {
 		e.expiry = time.AfterFunc(until-mono, func() { e.update(func(*model) {}) })
 	}
-	if old != nil && string(old.same) == string(v.same) {
+	if old != nil && old.owner == v.owner && string(old.same) == string(v.same) {
 		return
 	}
 	e.hub.Publish(ipc.Event{Name: "connection.state", Revision: s.Revision, Generation: s.Generation, OperationID: e.m.op, For: v.of, Snapshot: true, Terminal: true})
 	e.tell(nil, "connection.state", s)
-}
-
-func unasked(s contracts.Snapshot) contracts.Snapshot {
-	s.PendingConfirmation = nil
-	return s
 }
 
 func encodeSnapshot(s contracts.Snapshot) []byte {

@@ -553,7 +553,7 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	// The gateway may have spoken up while this attempt ran. That question is
 	// answered after it, not by it.
 	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP, asking: m.f.asking}
-	m.desired, m.pausedUntil, m.link, m.gatewayFilters = l.mode(), time.Time{}, l.target, l.filters
+	m.desired, m.pausedUntil, m.link, m.gatewayFilters, m.owner = l.mode(), time.Time{}, l.target, l.filters, l.by
 	m.activeProfile, m.activeExit = l.profile.ProfileID, l.exit
 	m.requestedProfile, m.requestedExit = "", ""
 	m.answeredBy, m.filtering = answerer(l.target), l.local()
@@ -782,6 +782,7 @@ func (e *Engine) giveUp(f *failure) {
 func (e *Engine) idle(f *failure) {
 	e.update(func(m *model) {
 		m.clear()
+		e.free()
 		if f != nil {
 			m.f.reason = f.exact()
 			if f.reason == "PERMISSION_DENIED" || f.reason == "INTERNAL" {
@@ -827,7 +828,11 @@ func (e *Engine) goBack(told func()) {
 	e.update(func(m *model) {
 		m.f.phase, m.f.reason = phaseConnecting, ""
 		m.requestedProfile, m.requestedExit = "", ""
+		if e.jobs.next == nil {
+			m.owner = l.by
+		}
 	})
+	e.keepOwner()
 	told()
 	ctx, done := e.begin(true)
 	f := e.attempt(ctx, "", l.target)
@@ -995,6 +1000,7 @@ func (e *Engine) stuck(f *failure) {
 	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.shut, e.co.theirs, e.co.rule = nil, nil, nil, nil, nil, false, false, ""
 	e.update(func(m *model) {
 		m.clear()
+		e.free()
 		m.f.phase, m.f.reason = phaseFailed, f.reason
 	})
 	e.announceRecovery()

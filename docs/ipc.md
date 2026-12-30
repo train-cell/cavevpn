@@ -425,6 +425,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `GATEWAY_MISSING` | Λείπει η πύλη του προφίλ. Διάλεξε μία. | The profile names no gateway. Choose one. |
 | `GATEWAY_DOES_NOT_FIT_ROUTE` | Αυτή η διαδρομή δεν χρησιμοποιεί πύλη. | This route uses no gateway. |
 | `PREFERRED_NOT_ALLOWED` | Η προτιμώμενη έξοδος δεν είναι στις επιτρεπόμενες. | The preferred exit is not among the allowed ones. |
+| `CONTROLLED_BY_OTHER` | Τη σύνδεση την ελέγχει ένας άλλος λογαριασμός που είναι συνδεδεμένος σε αυτόν τον υπολογιστή. Ζήτησε από εκείνον να την κλείσει ή να αποσυνδεθεί από τον υπολογιστή. Ο διαχειριστής μπορεί πάντα να την αλλάξει. | Another account that is signed in on this computer controls the connection. Ask that person to end it or to sign out. An administrator can always change it. |
 
 ### Import files
 

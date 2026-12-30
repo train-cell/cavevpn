@@ -247,6 +247,14 @@
         ]
       }
     },
+    "controlledBy": {
+      "enum": [
+        "you",
+        "other",
+        "administrator"
+      ],
+      "description": "Who controls the connection. While another account is signed in, only that account and an administrator can change it. Left out when nothing is up."
+    },
     "missing": {
       "type": "array",
       "items": {
