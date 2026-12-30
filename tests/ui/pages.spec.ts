@@ -815,6 +815,12 @@ test.describe("settings and help", () => {
 
   // Each of these once promised more than the service does.
   const honest: Record<string, { topic: [string, string]; en: string[]; el: string[]; never?: RegExp }> = {
+    "which filters need a list first": {
+      topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
+      en: ["For phishing and malicious domains you first have to download a list, on the Filters page."],
+      el: ["Για phishing και κακόβουλα domains πρέπει πρώτα να κατεβάσεις μια λίστα, στη σελίδα Φίλτρα."],
+      never: /dangerous sites|επικίνδυν/,
+    },
     "that the block on Windows does not hold virtual machines": {
       topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
       en: ["On Windows the block does not hold what runs in Hyper-V, and perhaps not WSL 2 and Windows Sandbox either."],

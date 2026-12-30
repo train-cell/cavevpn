@@ -101,6 +101,19 @@ test.describe("the first run", () => {
     expect((await cave.sent()).filter((s) => s.command === "profiles.save")).toHaveLength(1);
   });
 
+  for (const [lang, next, later, never] of [
+    ["en", "Continue", "For phishing and malicious domains you download a list afterwards, on the Filters page.", /dangerous|need nothing else/],
+    ["el", "Συνέχεια", "Για phishing και κακόβουλα domains κατεβάζεις μετά μια λίστα, στη σελίδα Φίλτρα.", /επικίνδυνα|τίποτα άλλο/],
+  ] as const) {
+    test(`the guide promises only the blocking that is there before any download (${lang})`, async ({ cave }) => {
+      await cave.open({ lang, fresh: true });
+      await button(cave, next).click();
+      const way = cave.page.locator("label").filter({ has: cave.page.locator('input[value="filters"]') });
+      await expect(way).toContainText(later);
+      await expect(way).not.toContainText(never);
+    });
+  }
+
   test("the names of the first profiles are in the language that the person chose", async ({ cave }) => {
     await cave.open({ lang: "en", fresh: true });
     await cave.page.getByRole("radio", { name: "Ελληνικά" }).check({ force: true });

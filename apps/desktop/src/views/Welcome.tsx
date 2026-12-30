@@ -29,7 +29,7 @@ const T = texts({
   choose: ["Από πού ξεκινάς;", "Where do you start?"],
   chooseText: ["Μπορείς να προσθέσεις τα υπόλοιπα αργότερα.", "You can add the rest later."],
   filters: ["Τοπικά φίλτρα", "Local filters"],
-  filtersText: ["Μπλοκάρει διαφημίσεις, ιχνηλάτες και επικίνδυνα domains σε αυτόν τον υπολογιστή. Η IP σου δεν αλλάζει. Δεν χρειάζεσαι τίποτα άλλο. Τα ερωτήματα DNS που δεν μπλοκάρονται πάνε κρυπτογραφημένα στον πάροχο που διαλέγεις.", "Blocks ads, trackers and dangerous domains on this computer. Your IP does not change. You need nothing else. DNS queries that are not blocked go encrypted to the provider you choose."],
+  filtersText: ["Μπλοκάρει τις πιο γνωστές υπηρεσίες διαφημίσεων και ιχνηλατών σε αυτόν τον υπολογιστή. Για phishing και κακόβουλα domains κατεβάζεις μετά μια λίστα, στη σελίδα Φίλτρα. Η IP σου δεν αλλάζει και δεν χρειάζεσαι server. Τα ερωτήματα DNS που δεν μπλοκάρονται πάνε κρυπτογραφημένα στον πάροχο που διαλέγεις.", "Blocks the best-known ad and tracker services on this computer. For phishing and malicious domains you download a list afterwards, on the Filters page. Your IP does not change, and you need no server. DNS queries that are not blocked go encrypted to the provider you choose."],
   filtersMissing: ["Δεν λειτουργούν σε αυτόν τον υπολογιστή. Η σελίδα Φίλτρα λέει τι λείπει.", "They do not work on this computer. The Filters page says what is missing."],
   wireguard: ["Έχω σύνδεση WireGuard", "I have a WireGuard connection"],
   wireguardText: ["Η IP σου αλλάζει σε αυτή του server. Χρειάζεσαι το αρχείο .conf. Όλη η κίνηση πηγαίνει κρυπτογραφημένη στον server που σου το έδωσε.", "Your IP changes to that of the server. You need the .conf file. All traffic goes encrypted to the server that gave it to you."],
