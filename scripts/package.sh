@@ -77,16 +77,34 @@ build_linux_desktop() {
   mv "$stage"/*.deb "$stage"/*.rpm "$DIST/"
 }
 
+# The resolver for macOS or Windows. Its sources come through Docker. Where that
+# does not run, CAVEVPN_MACOS_UNBOUND or CAVEVPN_WINDOWS_UNBOUND names a finished
+# program that was built the same way on another computer.
+build_resolver() {
+  local dir="$ROOT/target/resolver" script="$ROOT/scripts/desktop/unbound"
+  docker version >/dev/null 2>&1 || { echo "Docker does not run, so there is no resolver for $1 in the package." >&2; return 0; }
+  if [ "$1" = macos ]; then
+    "$script/build.sh" "$dir" source
+    "$script/macos.sh" "$dir/unbound-sources.tar.gz" "$dir"
+    CAVEVPN_MACOS_UNBOUND="$dir/unbound"
+  else
+    "$script/build.sh" "$dir" windows
+    CAVEVPN_WINDOWS_UNBOUND="$dir/unbound.exe"
+  fi
+}
+
 # The app and its background service in one installer.
 build_macos_pkg() {
   echo "Building the macOS app and its service..."
   service_knows_its_version
+  [ -n "${CAVEVPN_MACOS_UNBOUND:-}" ] || build_resolver macos
+  export CAVEVPN_MACOS_UNBOUND
   "$ROOT/scripts/desktop/macos-pkg.sh" "$DIST/cavevpn_${VERSION}_macos-arm64_unsigned.pkg" "$VERSION"
 }
 
 # The service part only. The window has to be built on Windows itself with
-# scripts/desktop/bundle.sh, and two programs of other projects are missing on
-# purpose: this script never downloads anything.
+# scripts/desktop/bundle.sh. The driver of the WireGuard project is missing on
+# purpose: only that project can sign it, and this script does not fetch it.
 build_windows_x64_bundle() {
   local label="cavevpn-windows_${VERSION}_x64-service-unsigned"
   local stage
@@ -106,18 +124,25 @@ build_windows_x64_bundle() {
   )
   # The same program under its short name runs doctor and recover.
   cp "$pkgroot/cavevpn-agent.exe" "$pkgroot/cavevpn.exe"
+  [ -n "${CAVEVPN_WINDOWS_UNBOUND:-}" ] || build_resolver windows
+  local resolver=""
+  if [ -n "${CAVEVPN_WINDOWS_UNBOUND:-}" ]; then
+    install -m 755 "$CAVEVPN_WINDOWS_UNBOUND" "$pkgroot/unbound.exe"
+  else
+    resolver="  unbound.exe     the resolver, from scripts/desktop/unbound/build.sh. Without it
+                  there are no local filters.
+"
+  fi
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$pkgroot/"
-  cat > "$pkgroot/MISSING.txt" <<'EOF'
-Put these beside cavevpn-setup.exe before running "cavevpn-setup install":
-  wireguard.dll   the signed amd64 driver from the WireGuard project
-  unbound.exe     the resolver from NLnet Labs
-Without the first the service refuses to connect. Without the second there are
-no local filters.
-
+  cat > "$pkgroot/MISSING.txt" <<EOF
+Put this beside cavevpn-setup.exe before running "cavevpn-setup install":
+  wireguard.dll   the signed amd64 driver from the WireGuard project. Without it
+                  the service refuses to connect.
+${resolver}
 The setup copies the programs to "Cave VPN" in the program folder of Windows,
 where only administrators can change them. The service runs only from there, and
-this folder is not needed afterwards. To add one of the two files later, or to
-install a newer version, run the setup again from the folder with the new files.
+this folder is not needed afterwards. To add a file later, or to install a newer
+version, run the setup again from the folder with the new files.
 "cavevpn-setup uninstall" removes the service, its rules and the programs.
 Profiles and keys stay.
 

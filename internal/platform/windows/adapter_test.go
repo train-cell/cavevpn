@@ -503,6 +503,29 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// Without a VPN there is no tunnel, so the driver of WireGuard is not needed.
+func TestFiltersWorkWithoutTheDriver(t *testing.T) {
+	ctx := context.Background()
+	p := testPlan()
+	p.Tunnel = nil
+	p.DNS.Servers = []netip.Addr{addr("127.0.0.1")}
+	for lacks, works := range map[string]bool{missingDriver: true, "name-resolution-not-set-by-group-policy": false} {
+		m := &pc{lacks: []string{lacks}}
+		a := newAdapter(t.TempDir(), m)
+		if err := errors.Join(a.Prepare(ctx, p, nil), a.Activate(ctx, p, nil)); works && err != nil || !works && code(err) != "PROFILE_UNSUPPORTED" {
+			t.Errorf("without %s: %v", lacks, err)
+		}
+		if (m.servers != nil) != works {
+			t.Errorf("without %s the system asks %v", lacks, m.servers)
+		}
+		for _, it := range a.Capabilities(ctx).Items {
+			if (it.Name == "local-filters" || it.Name == "dns") && it.Supported != works || it.Name == "wireguard" && it.Supported {
+				t.Errorf("without %s: %+v", lacks, it)
+			}
+		}
+	}
+}
+
 func TestLinkLeftBehind(t *testing.T) {
 	ctx := context.Background()
 	m := &pc{orphan: true}

@@ -32,7 +32,7 @@ export const cannotPause = (profile: Pick<Profile, "routingMode" | "failureMode"
  */
 export const strictLacks = (capabilities: Capabilities | null): readonly string[] | null => lacksFor("strict-killswitch", capabilities);
 
-/** Whether local filters can run here, or null while the service has not said. The packages for macOS and Windows bring no program that answers names. */
+/** Whether local filters can run here, or null while the service has not said. A package can be built without the program that answers names. */
 export function canFilter({ capabilities }: Pick<AgentState, "capabilities">): boolean | null {
   const lacks = lacksFor("local-filters", capabilities.data);
   return lacks && lacks.length === 0;

@@ -200,6 +200,13 @@ func (a *Adapter) facts() []string {
 	return a.sys.missing()
 }
 
+// missingDriver is only needed for a tunnel. Filters without a VPN work without it.
+const missingDriver = "signed-wireguard-driver"
+
+func withoutDriver(miss []string) []string {
+	return slices.DeleteFunc(slices.Clone(miss), func(s string) bool { return s == missingDriver })
+}
+
 // Capabilities names what this computer can do and what exactly is missing.
 func (a *Adapter) Capabilities(context.Context) contracts.Capabilities {
 	miss := a.facts()
@@ -214,8 +221,8 @@ func (a *Adapter) Capabilities(context.Context) contracts.Capabilities {
 		a.capability("firewall-guard", fw, guarded, "block"),
 		a.capability("hold-until-verified", fw, guarded, "block"),
 		a.capability("strict-killswitch", fw, st.boot > 0, "block"),
-		a.capability("dns", miss, up && dns, "dns"),
-		a.capability("local-filters", miss, dns, "dns"),
+		a.capability("dns", withoutDriver(miss), dns, "dns"),
+		a.capability("local-filters", withoutDriver(miss), dns, "dns"),
 		a.capability("ipv4-egress", miss, up, "egressV4"),
 		a.capability("ipv6-egress", miss, up, "egressV6"),
 		a.capability("lan-exceptions", fw, guarded, ""),
@@ -254,7 +261,11 @@ func (a *Adapter) check(p platform.Plan) error {
 	if err := policy.CheckPlan(p, time.Now()); err != nil {
 		return err
 	}
-	if miss := a.facts(); len(miss) > 0 && (p.Tunnel != nil || p.DNS.Manage || slices.Contains(miss, "administrator-rights")) {
+	miss := a.facts()
+	if p.Tunnel == nil {
+		miss = withoutDriver(miss)
+	}
+	if len(miss) > 0 && (p.Tunnel != nil || p.DNS.Manage || slices.Contains(miss, "administrator-rights")) {
 		return missing(miss...)
 	}
 	return nil

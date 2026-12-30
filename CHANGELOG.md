@@ -31,7 +31,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
 - macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac. In the last two runs no packet left beside the tunnel. An ordinary Mac has not been tried.
-- Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. The guard has run on a hosted Windows Server 2025, the tunnel on no real Windows yet.
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
 - The app keeps its keys encrypted, with a key of the operating system. A locked store is reported, and keys are never written in the clear instead. A gateway and an exit server keep theirs in files that only root can read.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
@@ -40,6 +39,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `cavevpn doctor` shows what is in place, and `cavevpn recover` gives the network back. Both work without the app, without the service and without the Internet, in Greek and English.
 - Local filters for ads, trackers, phishing, malware and your own names, answered on this computer. Other questions go encrypted to the DNS provider you choose. "Why is it blocked?" names the list and the rule without asking anybody.
 - Filter lists you can download, with their source, licence and date. A damaged or shrunken list never replaces the one that works.
+- Local filters on macOS and Windows. The packages now bring Unbound, built from the same sources as the one for Linux. They have run there on hosted machines and without a VPN; filters together with an exit have been tried on Linux only.
 - Local filters work beside another DNS program on the same computer. If the port is taken, the app says so and changes nothing.
 - WireGuard files can be checked before they are saved. Commands inside them are refused.
 - Exits can be compared by the time of a real WireGuard handshake, measured only when you ask.
@@ -109,6 +109,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Windows: local filters no longer ask for the driver of WireGuard. They use no tunnel, but without the driver they were refused.
 - When the home gateway closed the path of a device behind an exit, it answered the website that was still sending with a reset. That packet left over the line of the house, so the provider could see the address of the website. Such answers are dropped now without a word.
 - On macOS 15 the service ended as soon as somebody connected, because the system gives a wrong length for a packet that its firewall stops.
 - When another program changes or removes the tunnel, the app says so and what helps. Before, it said that the connection to the exit was lost and sent people to another exit.

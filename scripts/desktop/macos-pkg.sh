@@ -28,7 +28,7 @@ install -m 755 "$ROOT/native/macos/uninstall" "$home/bin/uninstall"
 install -m 644 "$ROOT/native/macos/$id.agent.plist" "$root/Library/LaunchDaemons/"
 install -m 755 "$ROOT/native/macos/postinstall" "$stage/scripts/postinstall"
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$home/doc/"
-# Unbound for macOS is not built yet, so filters without a VPN do not work there.
+# From scripts/desktop/unbound/macos.sh. Without it local filters say what is missing.
 if [ -n "${CAVEVPN_MACOS_UNBOUND:-}" ]; then
   install -m 755 "$CAVEVPN_MACOS_UNBOUND" "$home/bin/unbound"
 else

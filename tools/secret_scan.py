@@ -45,7 +45,7 @@ ALLOWED = {
     # the first one of Apple's network, and a server of Apple that a hosted Mac had talked to.
     "2.0.0.1", "17.0.0.1", "17.248.245.233",
 }
-LICENCE_TEXT = re.compile(r"(?:^|[/ :])(?:THIRD_PARTY_NOTICES\.md$|licences/)")
+LICENCE_TEXT = re.compile(r"(?:^|[/ :])(?:THIRD_PARTY_NOTICES\.md$|licences(?:-windows)?/)")
 # What can never be the address of somebody's line, besides the documentation ranges.
 NOBODY = [ipaddress.ip_network(n) for n in (
     "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
