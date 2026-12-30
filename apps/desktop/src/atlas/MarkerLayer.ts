@@ -174,7 +174,7 @@ export class MarkerLayer {
     this.find(camera, width, height);
     const { words, taken } = this.arrange(c, camera, width, height);
     this.way = this.paths.flatMap((path) => this.along(camera, path));
-    this.names.render(c, camera, [...this.covered, ...taken, ...this.way], this.map);
+    this.names.render(c, camera, [...taken, ...this.way], this.map);
     let more = false;
     for (const path of this.paths) {
       const age = camera.still ? Infinity : now - path.since;
@@ -352,7 +352,7 @@ export class MarkerLayer {
    */
   private arrange(c: CanvasRenderingContext2D, camera: CameraController, width: number, height: number): { words: Words[]; taken: Box[] } {
     const words: Words[] = [];
-    const taken: Box[] = this.drawn.map(({ x, y }) => [x - 12, y - 12, x + 12, y + 12]);
+    const taken: Box[] = [...this.covered, ...this.drawn.map(({ x, y }): Box => [x - 12, y - 12, x + 12, y + 12])];
     const measure = (text: string, font: string): number => {
       c.font = font;
       return c.measureText(text).width;

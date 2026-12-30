@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "../../apps/desktop/e2e/harness";
+import { AxeBuilder, expect, test, type Locator } from "../../apps/desktop/e2e/harness";
 
 const first = ".places [data-row]";
 
@@ -258,6 +258,56 @@ test("below 1000 pixels the list opens in a drawer and Escape closes it", async 
   await cave.page.keyboard.press("Escape");
   await expect(cave.search).toBeHidden();
   await expect(button).toBeFocused();
+});
+
+test("the card of a country has its exits and cities, and choosing one asks nothing of the network", async ({ cave }) => {
+  await cave.open({ lang: "en" });
+  const card = cave.page.locator(".card-place");
+  await cave.row("United States").first().click();
+  await expect(card.getByRole("heading", { name: "2 exits in this country" })).toBeVisible();
+  await expect(card.locator(".card-place__exits button")).toHaveText([/^New York118 ms$/, /^New York 2New York121 ms$/]);
+  await expect(card.locator(".card-place__cities button").first()).toHaveText("Washington, D.C.");
+  // With the keyboard the card goes on from its new title.
+  await card.getByRole("button", { name: "New York 2" }).press("Enter");
+  await expect(card.getByRole("heading", { name: "New York 2" })).toBeFocused();
+  await expect(cave.panel).toContainText("New York 2");
+
+  // One that cannot be used says why, also here.
+  await cave.row("Iceland").first().click();
+  await expect(card.locator(".card-place__exits button")).toHaveText(/Reykjavík.*Does not answer/);
+  // A city of a country without any exit is where a new one can be added.
+  await cave.find("Portugal");
+  await cave.row("Portugal").first().click();
+  await card.getByRole("button", { name: "Porto", exact: true }).click();
+  await expect(card.getByRole("heading", { name: "Porto" })).toBeVisible();
+  await expect(card).toContainText("You have no exit here");
+  expect(await cave.commands()).toEqual([]);
+});
+
+for (const theme of ["dark", "light", "high-contrast"] as const) {
+  test(`the card of a country is accessible under the list and on the map (${theme})`, async ({ cave }) => {
+    for (const width of [1440, 700]) {
+      await cave.page.setViewportSize({ width, height: 932 });
+      await cave.open({ theme, lang: "el", motion: "on" });
+      if (width < 1000) await cave.page.getByRole("button", { name: "Τοποθεσίες" }).click();
+      await cave.row("Ηνωμένες Πολιτείες").first().click();
+      if (width < 1000) await cave.page.keyboard.press("Escape");
+      await expect(cave.page.locator(".card-place__cities button").first()).toBeVisible();
+      const { violations } = await new AxeBuilder({ page: cave.page }).include(".card-place").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+      expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`), `${width}`).toEqual([]);
+      const box = (await cave.page.locator(".card-place").boundingBox())!;
+      expect(box.x >= 0 && box.x + box.width <= width, "nothing sticks out").toBe(true);
+    }
+  });
+}
+
+test("while the exits are not known, the card of a country does not say that it has none", async ({ cave }) => {
+  await cave.open({ lang: "en", link: "connecting" });
+  await cave.find("Germany");
+  await cave.row("Germany").first().click();
+  const card = cave.page.locator(".card-place");
+  await expect(card).toContainText("Your exits are not shown yet.");
+  await expect(card).not.toContainText("no exit");
 });
 
 test("a country without an exit leads to the two ways of adding one", async ({ cave }) => {

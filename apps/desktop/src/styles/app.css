@@ -500,6 +500,50 @@
   gap: 4px 14px;
 }
 
+.card-place__group {
+  padding-bottom: 2px;
+  font: var(--cv-type-small);
+  font-weight: 500;
+  color: var(--cv-text-2);
+}
+
+.card-place__exits button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 8px);
+  min-height: 40px;
+  margin-left: -8px;
+  padding: 4px 8px;
+  border-radius: var(--cv-radius-field);
+  text-align: left;
+}
+
+.card-place__cities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding-top: 2px;
+}
+
+.card-place__cities button {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--cv-line);
+  font: var(--cv-type-small);
+}
+
+.card-place__exits button:hover,
+.card-place__cities button:hover {
+  background: var(--cv-hover);
+}
+
+.card-place__more {
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
 .card-place__actions {
   display: flex;
   flex-wrap: wrap;
@@ -625,10 +669,44 @@
   place-items: center;
 }
 
-.legend {
+/* The legend, and under it the card of a place when the list is not there to hold it. */
+.map__side {
   position: absolute;
   left: 16px;
   top: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: clamp(240px, 50% - 28px, 300px);
+  pointer-events: none;
+}
+
+.map__side > * {
+  flex: none;
+  pointer-events: auto;
+}
+
+.map__side > .map__card {
+  flex: 0 1 auto;
+  display: grid;
+  width: 300px;
+  max-width: 100%;
+  min-height: 0;
+  border-radius: var(--cv-radius-row);
+  background: var(--cv-raised);
+  box-shadow: 0 0 0 1px var(--cv-line), 0 12px 32px rgb(0 0 0 / 0.32);
+}
+
+.map__card > .card-place {
+  max-height: none;
+  min-height: 0;
+  padding: 10px 8px 14px 16px;
+  border-top: 0;
+}
+
+.legend {
   display: grid;
   gap: 4px;
   font: var(--cv-type-small);

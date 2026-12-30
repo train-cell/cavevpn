@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Globe2, LocateFixed, Map as MapIcon, Minus, Plus } from "lucide-react";
 import { placeName, type LonLat } from "@cavevpn/atlas";
-import { EmptyState, IconButton } from "@cavevpn/ui";
+import { EmptyState, IconButton, computeLayout } from "@cavevpn/ui";
 import { go, previewExit, useAgent, useApp, useLang, usePanel, useText, useUi } from "../app";
 import { atlas, geoIndex , loadCities } from "../atlas/assets";
 import { AtlasCanvas } from "../atlas/AtlasCanvas";
@@ -13,10 +13,11 @@ import { clock } from "../lib/clock";
 import { useStore } from "../lib/store";
 import { texts } from "../lib/text";
 import { troubleText } from "../places/exitText";
+import { PlaceCard } from "../places/PlaceCard";
 import { troubleOf } from "../places/sections";
 import { isConfirmed } from "../state/agent";
 import { ConnectionPanel } from "./ConnectionPanel";
-import { useStill, useTheme } from "./look";
+import { useStill, useTheme, useWidth } from "./look";
 
 const T = texts({
   globe: ["Υδρόγειος", "Globe"],
@@ -52,7 +53,9 @@ export function MapView(): ReactElement {
   const exits = useAgent((s) => s.exits.data) ?? EMPTY;
   const activeId = useAgent((s) => (isConfirmed(s) && (s.snapshot.state === "EXIT_ACTIVE" || s.snapshot.state === "DEGRADED") ? s.snapshot.activeExitId : null));
   const homeId = useAgent((s) => s.service.data?.preferences.homeLocationId ?? null);
-  const { picked, placeId, focus, mode } = useUi((s) => ({ picked: s.exitId, placeId: s.placeId, focus: s.focus, mode: s.mapMode }));
+  const { picked, placeId, focus, mode, places } = useUi((s) => ({ picked: s.exitId, placeId: s.placeId, focus: s.focus, mode: s.mapMode, places: s.places }));
+  // The list is in a drawer then, and its card with it. Somebody who taps the map would not see it.
+  const alone = computeLayout(useWidth()).listInDrawer && !places;
   const { chosen, kind, target } = usePanel();
   const chosenId = chosen?.exitId ?? null;
   // While a connection opens, the map marks where it goes. The line stays dashed until it is confirmed.
@@ -127,6 +130,15 @@ export function MapView(): ReactElement {
     if (route) engine.current?.reveal(route.from, route.to);
   }, [activeId, scene]);
 
+  // The card that stands on the map must not hide the very place that it is about.
+  const carded = alone && (picked !== null || placeId !== null);
+  useEffect(() => {
+    if (!carded) return;
+    const point = geoIndex.pointOf(exits.find((e) => e.exitId === picked)?.locationId ?? placeId);
+    if (point) engine.current?.uncover(point);
+    // Only a choice turns the map. A new measurement of the same exit does not.
+  }, [carded, picked, placeId]);
+
   const seen = useRef(focus?.seq ?? 0);
   useEffect(() => {
     if (!focus || focus.seq === seen.current) return;
@@ -189,22 +201,29 @@ export function MapView(): ReactElement {
             }}
           />
         </div>
-        {scene.routes.length ? (
-          <ul className="legend" data-above-map aria-label={t("legend")}>
-            {scene.routes.map((route) => (
-              <li key={route.kind} data-kind={route.kind}>
-                <svg width="28" height="6" aria-hidden="true">
-                  <line x1="2" y1="3" x2="26" y2="3" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={route.kind === "preview" ? "1 6" : undefined} />
-                </svg>
-                {t(route.kind)}
-              </li>
-            ))}
-          </ul>
-        ) : homeId === null && (exitId || activeId) ? (
-          <button type="button" className="legend legend--hint" data-above-map onClick={() => go(app, "settings")}>
-            {t("noHome")}
-          </button>
-        ) : null}
+        <div className="map__side">
+          {scene.routes.length ? (
+            <ul className="legend" data-above-map aria-label={t("legend")}>
+              {scene.routes.map((route) => (
+                <li key={route.kind} data-kind={route.kind}>
+                  <svg width="28" height="6" aria-hidden="true">
+                    <line x1="2" y1="3" x2="26" y2="3" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={route.kind === "preview" ? "1 6" : undefined} />
+                  </svg>
+                  {t(route.kind)}
+                </li>
+              ))}
+            </ul>
+          ) : homeId === null && (exitId || activeId) ? (
+            <button type="button" className="legend legend--hint" data-above-map onClick={() => go(app, "settings")}>
+              {t("noHome")}
+            </button>
+          ) : null}
+          {carded ? (
+            <div className="map__card" data-above-map>
+              <PlaceCard />
+            </div>
+          ) : null}
+        </div>
         {group ? <Group ids={group.ids} x={group.x} y={group.y} title={t("same", { n: group.ids.length })} onClose={() => setGroup(null)} /> : null}
       </div>
       <div className="scene__dock">

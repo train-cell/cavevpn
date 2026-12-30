@@ -6,6 +6,7 @@ import { FlatRenderer } from "./FlatRenderer";
 import type { GlobeRenderer } from "./GlobeRenderer";
 import { keepGlobe, takeGlobe } from "./globeShelf";
 import { MarkerLayer, type MarkerHit, type MarkerScene } from "./MarkerLayer";
+import type { Box } from "./NameLayer";
 
 /** `lost` means that the graphics card gave up. The list works on, and the flat map follows. */
 export type MapStatus = "loading" | "globe" | "flat" | "lost" | "none";
@@ -56,6 +57,8 @@ export class MapEngine {
   private readonly off = new AbortController();
   private readonly sizes: ResizeObserver;
   private box: DOMRect | null = null;
+  /** What stands above the map, in its own pixels. */
+  private above: Box[] = [];
 
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private held: LonLat | null = null;
@@ -159,12 +162,11 @@ export class MapEngine {
   /** Finds what the page has put above the map. It changes with the scene and with the size, and not while the map moves. */
   private lookAbove(): void {
     const { left, top } = this.box ?? this.root.getBoundingClientRect();
-    this.signs.setCovered(
-      [...(this.root.parentElement?.querySelectorAll("[data-above-map]") ?? [])].map((element) => {
-        const box = element.getBoundingClientRect();
-        return [box.left - left, box.top - top, box.right - left, box.bottom - top];
-      }),
-    );
+    this.above = [...(this.root.parentElement?.querySelectorAll("[data-above-map]") ?? [])].map((element) => {
+      const box = element.getBoundingClientRect();
+      return [box.left - left, box.top - top, box.right - left, box.bottom - top];
+    });
+    this.signs.setCovered(this.above);
   }
 
   setLand(land: ReadonlyMap<string, number>): void {
@@ -312,6 +314,12 @@ export class MapEngine {
     // Seen from right above, an arc is a straight line. From nearer the equator it rises.
     const aside = Math.min(26, half * 0.62, Math.max(0, 78 - half));
     this.camera.moveTo([lon, lat - (lat < 0 ? -aside : aside)], zoom, performance.now());
+  }
+
+  /** Turns to a place when something of the page stands above it. */
+  uncover(point: LonLat): void {
+    const { x, y } = this.camera.project(point);
+    if (this.above.some((box) => x > box[0] - 12 && x < box[2] + 12 && y > box[1] - 12 && y < box[3] + 12)) this.camera.moveTo(point, this.camera.zoom, performance.now());
   }
 
   centre(point: LonLat): void {

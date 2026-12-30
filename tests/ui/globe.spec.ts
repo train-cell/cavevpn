@@ -75,6 +75,36 @@ test("a click on an exit selects it and does not connect", async ({ cave }) => {
   expect(await cave.commands()).toEqual([]);
 });
 
+test("without room for the list a tap on the map shows the card, and not on top of the place", async ({ cave }) => {
+  await cave.page.setViewportSize({ width: 960, height: 672 });
+  await cave.open({ scene: "OFF", lang: "en", motion: "on" });
+  await cave.mapReady();
+  const card = cave.page.locator(".card-place");
+  await expect(card).toHaveCount(0);
+  // It lies on the left, where the card will stand.
+  const brazil: Point = [-50, -10];
+  const spot = await at(cave, brazil);
+  await cave.page.mouse.click(spot.x, spot.y);
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await expect(card).toContainText("Brazil");
+  await expect(card.getByRole("button", { name: "How do I add an exit" })).toBeInViewport();
+  await cave.mapReady();
+  const [box, now] = [(await card.boundingBox())!, await at(cave, brazil)];
+  expect(now.x > box.x + box.width || now.y > box.y + box.height, "the place can be seen beside its card").toBe(true);
+
+  // The list has a card of its own, so there is never a second one.
+  await cave.page.getByRole("button", { name: "Places" }).click();
+  await expect(card).toHaveCount(1);
+  await expect(cave.page.locator(".column--drawer .card-place")).toBeVisible();
+  await cave.page.keyboard.press("Escape");
+  await expect(cave.page.locator(".map__card .card-place")).toBeVisible();
+  // Closed with the keyboard, the map takes over.
+  await card.getByRole("button", { name: "Close" }).press("Enter");
+  await expect(card).toHaveCount(0);
+  await expect(cave.page.getByRole("group", { name: /^Map\. / })).toBeFocused();
+  expect(await cave.commands()).toEqual([]);
+});
+
 test("an exit behind the Earth takes no click and comes back with the turn", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "en" });
   await cave.mapReady();
