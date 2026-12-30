@@ -138,6 +138,42 @@ test("servers at the same place open as a list instead of an endless zoom", asyn
   await expect(cave.panel).toContainText("Άμστερνταμ");
 });
 
+test("two fingers change the scale around the place between them and choose nothing", async ({ cave, browserName }) => {
+  await cave.open({ scene: "OFF", lang: "en" });
+  await cave.mapReady();
+  // Between the fingers lies Paris, which a tap would choose.
+  const middle = await at(cave, PARIS);
+  const before = await view(cave);
+  // Fingers on a screen also move together, and take the map with them.
+  const aside = browserName === "chromium" ? 30 : 0;
+  if (browserName === "chromium") {
+    const cdp = await cave.page.context().newCDPSession(cave.page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", reach: number[]): Promise<unknown> =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: reach.map((x, id) => ({ x: middle.x + x, y: middle.y, id })) });
+    await touch("touchStart", [-40]);
+    await touch("touchStart", [-40, 40]);
+    for (const reach of [50, 65, 80, 100]) await touch("touchMove", [-reach, reach]);
+    for (const step of [10, 20, aside]) await touch("touchMove", [step - 100, step + 100]);
+    // One finger leaves first, and the other still moves a little.
+    await touch("touchEnd", [aside - 100]);
+    await touch("touchMove", [aside - 90]);
+    await touch("touchEnd", []);
+  } else {
+    // The trackpad of a Mac tells WebKit in events of its own.
+    await cave.page.evaluate(({ x, y }) => {
+      const canvas = [...document.querySelectorAll('[data-testid="map"] canvas')].at(-1)!;
+      for (const [name, scale] of [["gesturestart", 1], ["gesturechange", 1.4], ["gesturechange", 2.5], ["gestureend", 2.5]] as const) canvas.dispatchEvent(Object.assign(new Event(name, { bubbles: true, cancelable: true }), { scale, clientX: x, clientY: y }));
+    }, middle);
+  }
+  await cave.mapReady();
+  const after = await view(cave);
+  expect(after.zoom / before.zoom).toBeCloseTo(2.5, 1);
+  const now = await at(cave, PARIS);
+  expect(Math.hypot(now.x - middle.x - aside, now.y - middle.y), "the place between the fingers stays there").toBeLessThan(2);
+  await expect(cave.page.locator(".card-place")).toHaveCount(0);
+  expect(await cave.commands()).toEqual([]);
+});
+
 test("the first new gesture stops a moving camera", async ({ cave }) => {
   await cave.open({ scene: "OFF", motion: "off" });
   await cave.mapReady();

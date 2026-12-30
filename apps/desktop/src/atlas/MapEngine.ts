@@ -65,7 +65,7 @@ export class MapEngine {
   private pressed: { x: number; y: number; dragged: boolean } | null = null;
   /** Something draws itself, such as a new route. */
   private drawing = false;
-  private pinch: { distance: number; zoom: number } | null = null;
+  private pinch: { distance: number; zoom: number; held: LonLat | null } | null = null;
   private trail: { t: number; lon: number; lat: number }[] = [];
   private gestureZoom = 1;
 
@@ -357,7 +357,8 @@ export class MapEngine {
       this.pointers.set(event.pointerId, at);
       this.camera.stop();
       if (this.pointers.size === 2) {
-        this.pinch = { distance: this.spread(), zoom: this.camera.zoom };
+        const middle = this.middle();
+        this.pinch = { distance: this.spread(), zoom: this.camera.zoom, held: this.camera.unproject(middle.x, middle.y) };
         this.held = null;
         if (this.pressed) this.pressed.dragged = true;
         return;
@@ -375,8 +376,9 @@ export class MapEngine {
       }
       this.pointers.set(event.pointerId, at);
       if (this.pinch && this.pointers.size === 2) {
-        const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
-        this.camera.zoomAt((this.pinch.zoom * (this.spread() / this.pinch.distance)) / this.camera.zoom, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        // Each finger has an event of its own, so the middle jumps between them. What was held at the start does not.
+        const middle = this.middle();
+        this.camera.zoomAt((this.pinch.zoom * (this.spread() / this.pinch.distance)) / this.camera.zoom, middle.x, middle.y, this.pinch.held);
         return;
       }
       const { pressed } = this;
@@ -468,6 +470,11 @@ export class MapEngine {
       },
       { once: true, signal: this.off.signal },
     );
+  }
+
+  private middle(): { x: number; y: number } {
+    const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   }
 
   private spread(): number {
