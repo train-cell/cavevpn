@@ -575,13 +575,18 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	if aerr != nil {
 		return nil, aerr
 	}
+	// Each family that has an address to expect is confirmed by an answer of its own.
+	status, declared := ipVerified, addresses{v4: s.ExpectedV4, v6: s.ExpectedV6}
+	if slices.ContainsFunc(s.Families(), func(family string) bool { return declared.of(family).IsValid() && !seen.of(family).IsValid() }) {
+		status = ipObserved
+	}
 	n := x.Exit
 	n.SecretRef, n.ExitIPStatus = ref, ipStale
 	ch := e.putExit(n, x.SecretRef, "", nil)
 	// Somebody may measure it at this moment, so what is known about it is taken
 	// from the entry in use, when it is exchanged.
 	accepted := func(m *model) *exit {
-		out := &exit{Exit: n, health: unknown, ip: ipVerified}
+		out := &exit{Exit: n, health: unknown, ip: status}
 		if o := m.exits[n.ExitID]; o != nil {
 			out.health, out.checkedAt, out.samples = o.health, o.checkedAt, o.samples
 		}
@@ -596,7 +601,7 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 		if m.activeExit != n.ExitID {
 			return
 		}
-		if m.f.exitIP == ipObserved {
+		if m.f.exitIP == ipObserved && status == ipVerified {
 			m.f.exitIP = ipVerified
 			p := m.f.proofs[CheckExitIP]
 			p.status, p.detail = pass, ""
