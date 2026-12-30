@@ -28,6 +28,7 @@ type edit struct {
 	RemoveRule string           `json:"removeRule,omitempty"`
 	Resolver   *string          `json:"resolver,omitempty"`
 	Filters    map[string]bool  `json:"filters,omitempty"`
+	Exit       *storage.Exit    `json:"exit,omitempty"` // a new version of it
 }
 
 // stored is what a policy revision keeps: the change and the way back.
@@ -36,7 +37,8 @@ type stored struct {
 	Change  edit   `json:"change"`
 	Reverse edit   `json:"reverse"`
 	Exit    string `json:"exit,omitempty"`
-	By      string `json:"by"` // the account that made it
+	Key     string `json:"key,omitempty"` // the lease of the key that a new version of an exit was made for
+	By      string `json:"by"`            // the account that made it
 	Op      string `json:"op,omitempty"`
 }
 
@@ -412,6 +414,15 @@ func (e *Engine) enact(ed edit) (ch *change, back edit, err *agentapi.Error) {
 		apply = append(apply, func(m *model) { m.profiles[p.ProfileID] = p })
 		ch.events = append(ch.events, "profiles.changed", "exits.changed")
 	}
+	if x := ed.Exit; x != nil {
+		if old := e.m.exits[x.ExitID]; old != nil {
+			o := old.Exit
+			back.Exit = &o
+		}
+		db = append(db, func(tx *storage.Tx) { tx.PutExit(*x) })
+		apply = append(apply, func(m *model) { m.put(*x) })
+		ch.events = append(ch.events, "exits.changed")
+	}
 	if l := ed.AddRule; l != nil {
 		back.RemoveRule = l.ID
 		db = append(db, func(tx *storage.Tx) { tx.PutLease(*l) })
@@ -693,17 +704,24 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit, line *stora
 		return e.keepPolicy(rev)
 	}
 	done := make(chan struct{})
+	gone, ok := e.returnExit(rev.ID, back.Exit)
+	if !ok {
+		close(done)
+		return done
+	}
 	e.bg(func() {
 		defer close(done)
 		e.writeMu.Lock()
 		defer e.writeMu.Unlock()
+		more, _ := e.returnExit(rev.ID, back.Exit) // a change of it was on its way
+		gone = append(gone, more...)
 		ch, _, err := e.enact(back)
 		if err != nil {
 			return
 		}
 		n := e.revision() + 1
 		logs, by := e.logs(), operationOf(rev)
-		_ = e.store(func(tx *storage.Tx) error {
+		if e.store(func(tx *storage.Tx) error {
 			ch.db(tx)
 			tx.SetPolicyState(rev.ID, policyReverted)
 			tx.PutSetting("revision", n)
@@ -713,7 +731,11 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit, line *stora
 				tx.Audit(*line)
 			}
 			return nil
-		})
+		}) == nil {
+			for _, ref := range gone {
+				e.dropSecret(ref)
+			}
+		}
 		e.update(func(m *model) {
 			m.revision, m.confirm = n, nil
 			ch.apply(m)
@@ -791,7 +813,9 @@ func (e *Engine) tidyPolicy() {
 	if ok {
 		low = e.belowOnTheWayBack(d.Reverse)
 	}
-	if ok && rev.State != policyPending && (rev.State == policyReverted || low != "" || e.outdated(d)) {
+	// The secrets of the old version of an exit are gone once a person has said that
+	// the new one works.
+	if ok && rev.State != policyPending && (rev.State == policyReverted || low != "" || d.Change.Exit != nil || e.outdated(d)) {
 		keep = ""
 	}
 	if e.store(func(tx *storage.Tx) error { tx.KeepPolicy(keep); return nil }) != nil || keep != "" {
@@ -847,7 +871,7 @@ func (e *Engine) rollback(op, id string, line *storage.Event) func() {
 	return func() {
 		e.update(func(m *model) { m.confirm = nil })
 		rev, d, ok := e.lastPolicy()
-		if !ok || rev.ID != id {
+		if !ok || rev.ID != id || d.Change.Exit != nil && rev.State != policyPending {
 			e.finish(op, "error", "NOT_FOUND")
 			return
 		}
@@ -882,6 +906,8 @@ func (e *Engine) rollback(op, id string, line *storage.Event) func() {
 		case c.want == nil:
 			e.finishAfter(stored, op, "ok", "")
 			return
+		case d.Reverse.Exit != nil && t.exit == d.Exit:
+			delete(c.known, d.Exit) // the target only names the exit, and that is the old one again
 		case d.Reverse.Resolver != nil && t.local():
 			t.resolver = *d.Reverse.Resolver
 		case d.Reverse.Profile != nil && d.Reverse.Profile.ProfileID == t.profile.ProfileID:
@@ -898,7 +924,7 @@ func (e *Engine) rollback(op, id string, line *storage.Event) func() {
 			e.finishAfter(stored, op, "ok", "")
 			return
 		}
-		if (c.cur != nil || c.was) && lessThan(*c.want, t) {
+		if (c.cur != nil || c.was) && (d.Reverse.Exit != nil || lessThan(*c.want, t)) {
 			// Nobody confirmed what is up, or was until its exit died, so it is
 			// nothing to return to. It ends closed, also when the way back is not
 			// there just now.
@@ -940,8 +966,36 @@ func (e *Engine) policyConfirm(c *call) (*change, *agentapi.Error) {
 	if w == nil || w.id != req.ChangeID || !mine(w.by, c.who) {
 		return nil, because("NOT_FOUND", "NOTHING_TO_CONFIRM")
 	}
-	return &change{bump: true, erases: true, audit: "policy-confirmed", db: func(tx *storage.Tx) { tx.SetPolicyState(req.ChangeID, policyConfirmed) },
-		apply: func(m *model) { m.confirm, m.policy.State = nil, policyConfirmed },
+	_, d, _ := e.lastPolicy()
+	old, key := d.Reverse.Exit, d.Key
+	e.mu.Lock()
+	k, _ := readKey(e.m.leases[key])
+	e.mu.Unlock()
+	return &change{bump: true, erases: true, audit: "policy-confirmed",
+		db: func(tx *storage.Tx) {
+			tx.SetPolicyState(req.ChangeID, policyConfirmed)
+			if key != "" {
+				tx.DeleteLease(key)
+			}
+		},
+		apply: func(m *model) {
+			m.confirm, m.policy.State = nil, policyConfirmed
+			delete(m.leases, key)
+		},
+		after: func() {
+			e.dropSecret(k.Ref) // the exit has its own copy now
+			if old == nil {
+				return
+			}
+			e.mu.Lock()
+			x := e.m.exits[old.ExitID]
+			back := x != nil && x.SecretRef == old.SecretRef // the minute was over at the same moment
+			e.mu.Unlock()
+			if !back {
+				e.dropSecret(old.SecretRef)
+				e.dropSecret(old.AddressRef)
+			}
+		},
 		extra: func(send publisher) {
 			send("policy.settled", settled(w.by, req.ChangeID, policyConfirmed))
 		}}, nil

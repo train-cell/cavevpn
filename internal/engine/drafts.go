@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"slices"
@@ -365,6 +366,9 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 	if replace != "" && aerr != nil {
 		return nil, aerr
 	}
+	if old != nil && e.onTrial(replace) {
+		return nil, e.waits(c.who)
+	}
 	if req.Handle == nil && replace == "" {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "handle"})
 	}
@@ -394,13 +398,18 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 	}
 
 	d := e.drafts.find(*req.Handle, c.who.UID, e.mono())
+	var through *target // the connection that uses the exit now
 	switch {
 	case d == nil:
 		return nil, because("NOT_FOUND", "DRAFT_EXPIRED")
 	case d.Format == exits.GatewayInvite:
 		return nil, &agentapi.Error{Code: "INVALID_REQUEST", Params: map[string]any{"reason": "GATEWAY_INVITE"}, NextAction: "gateway.enroll"}
 	case old != nil && e.inUse(old.ExitID):
-		return nil, because("CONFLICT", "EXIT_IN_USE")
+		t, aerr := e.canTry(c.who, old.ExitID, d.Spec)
+		if aerr != nil {
+			return nil, aerr
+		}
+		through = &t
 	}
 	x.Kind, x.Families, x.ProvidesDNS = d.Kind, d.Spec.Families(), len(d.Spec.DNS) > 0
 	x.ExitIPStatus, x.ValidUntil, x.SameTag = ipNotConfigured, nil, d.Spec.Tag(e.hashKey)
@@ -422,11 +431,134 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 	if k, ok := e.keyLease(c.who.UID, exits.Text(d.DeviceKey)); ok && d.DeviceKey != (wgconf.Key{}) {
 		used = e.leaseOf(k.Ref)
 	}
-	ch := e.putExit(x, oldRef, oldAddress, used)
+	var ch *change
+	if through != nil {
+		if ch, aerr = e.exchange(c, x, *through, used); aerr != nil {
+			e.dropSecret(ref)
+			return nil, aerr
+		}
+	} else {
+		ch = e.putExit(x, oldRef, oldAddress, used)
+	}
 	after := ch.after
 	ch.after = func() { e.drafts.use(*req.Handle); after() }
 	ch.undo = func() { e.dropSecret(ref) }
 	return ch, nil
+}
+
+// canTry gives the connection that a new version of its exit can be tried with.
+// It has to be up. Otherwise there is nothing to return to.
+func (e *Engine) canTry(who agentapi.Caller, id string, s exits.Spec) (target, *agentapi.Error) {
+	if err := e.control(who); err != nil {
+		return target{}, err
+	}
+	t, busy, on := e.active()
+	e.mu.Lock()
+	waiting, frozen := e.m.confirm != nil, e.m.frozen
+	e.mu.Unlock()
+	switch {
+	case !on || busy || t.exit != id:
+		return t, because("CONFLICT", "EXIT_IN_USE")
+	case waiting:
+		return t, e.waits(who)
+	case frozen:
+		return t, &agentapi.Error{Code: "RESTORE_CONFLICT", NextAction: "recovery.inspect"}
+	}
+	need := needOf(&storage.Profile{Profile: t.profile})
+	if missing := need.Fits(exits.Option{ID: id, Enabled: true, HasDNS: len(s.DNS) > 0, ExpectedIP: s.ExpectedV4.IsValid() || s.ExpectedV6.IsValid()}); len(missing) > 0 {
+		return t, refuseWith("NO_SAFE_EXIT", map[string]any{"missing": missing})
+	}
+	t.skipIP = false // that was said about the server from before
+	t.by = e.owner() // new details make it nobody else's connection
+	return t, nil
+}
+
+// exchange tries a new version of the exit that is in use. It is a change like
+// that of a profile: the guard stays, a person says that it works, and without
+// that word the version from before comes back. Its secrets stay until then.
+func (e *Engine) exchange(c *call, x storage.Exit, t target, key *storage.Lease) (*change, *agentapi.Error) {
+	ch, back, aerr := e.enact(edit{Exit: &x})
+	if aerr != nil {
+		return nil, aerr
+	}
+	op := e.newOp("policy-apply")
+	s := stored{Kind: "exit", Change: edit{Exit: &x}, Reverse: back, Exit: x.ExitID, By: c.who.UID, Op: op.OperationID}
+	if key != nil {
+		s.Key = key.ID // the server knows it, so it is still needed when this goes back
+	}
+	doc, _ := json.Marshal(s)
+	rev := storage.PolicyRevision{ID: randomID("change"), State: policyPending, Doc: doc, CreatedAt: e.now()}
+	e.mu.Lock()
+	rev.Parent = e.m.policy.ID
+	e.mu.Unlock()
+	db, apply := ch.db, ch.apply
+	ch.result = e.showExit(&exit{Exit: x, health: unknown}, nil, e.usedBy(x.ExitID))
+	ch.op, ch.audit = &op, "exit-saved"
+	ch.db = func(tx *storage.Tx) { db(tx); tx.PutPolicy(rev) }
+	ch.apply = func(m *model) {
+		apply(m)
+		m.policy, m.op = rev, op.OperationID
+	}
+	run := e.reconnect(op.OperationID, t, &hooks{
+		ok:     func() <-chan struct{} { e.watch(rev.ID); return nil },
+		failed: func() <-chan struct{} { return e.revertPolicy(rev, back, nil) },
+	})
+	began := false // only the coordinator asks
+	ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: func() {
+		began = true
+		delete(e.co.known, x.ExitID)
+		run()
+	}}
+	ch.after = func() {
+		e.later(func() {
+			if !began { // something newer took its place, so nobody has tried it
+				e.unconfirmed(rev.ID)
+			}
+		})
+	}
+	return ch, nil
+}
+
+// onTrial reports whether a new version of an exit waits for its confirmation.
+func (e *Engine) onTrial(id string) bool {
+	rev, d, ok := e.lastPolicy()
+	return ok && rev.State == policyPending && d.Change.Exit != nil && d.Exit == id
+}
+
+// returnExit puts the version from before into the model, because the way back
+// needs it before it is stored, and names the secrets of the one that goes.
+// Where it is there already, old follows what was changed about it since. It
+// refuses when a person has confirmed the new one, because then the key of the
+// old one is gone.
+func (e *Engine) returnExit(change string, old *storage.Exit) (gone []string, ok bool) {
+	if old == nil {
+		return nil, true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.m.exits[old.ExitID]
+	switch {
+	case now == nil:
+		return nil, true
+	case now.SecretRef == old.SecretRef:
+		*old = now.Exit
+		return nil, true
+	case e.m.policy.ID == change && e.m.policy.State == policyConfirmed:
+		return nil, false
+	}
+	old.Favorite = now.Favorite
+	e.m.put(*old)
+	return []string{now.SecretRef, now.AddressRef}, true
+}
+
+// put stores an exit in the model. What was found out about it stays for as long
+// as it is the same server.
+func (m *model) put(x storage.Exit) {
+	n := &exit{Exit: x, health: unknown, ip: ipNotConfigured}
+	if o := m.exits[x.ExitID]; o != nil && o.SecretRef == x.SecretRef {
+		n.health, n.checkedAt, n.samples, n.ip = o.health, o.checkedAt, o.samples, o.ip
+	}
+	m.exits[x.ExitID] = n
 }
 
 // putExit stores an exit. Secrets that are not needed any more go away after
@@ -442,11 +574,7 @@ func (e *Engine) putExit(x storage.Exit, oldRef, oldAddress string, used *storag
 			}
 		},
 		apply: func(m *model) {
-			n := &exit{Exit: x, health: unknown, ip: ipNotConfigured}
-			if o := m.exits[x.ExitID]; o != nil && o.SecretRef == x.SecretRef {
-				n.health, n.checkedAt, n.samples, n.ip = o.health, o.checkedAt, o.samples, o.ip
-			}
-			m.exits[x.ExitID] = n
+			m.put(x)
 			if used != nil {
 				delete(m.leases, used.ID)
 			}
@@ -454,6 +582,9 @@ func (e *Engine) putExit(x storage.Exit, oldRef, oldAddress string, used *storag
 		after: func() {
 			e.dropSecret(oldRef)
 			e.dropSecret(oldAddress)
+			if oldRef != "" { // the address of the server from before says nothing about this one
+				e.later(func() { delete(e.co.known, x.ExitID) })
+			}
 			if used != nil {
 				if k, ok := readKey(*used); ok {
 					e.dropSecret(k.Ref) // the exit has its own copy now
@@ -554,6 +685,9 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	x, aerr := e.ownExit(c, req.ExitID)
 	if aerr != nil {
 		return nil, aerr
+	}
+	if e.onTrial(req.ExitID) {
+		return nil, e.waits(c.who)
 	}
 	s, f := e.spec(c.ctx, x.SecretRef)
 	if f != nil {

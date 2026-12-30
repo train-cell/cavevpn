@@ -79,7 +79,7 @@ func (s *secretFiles) Put(ctx context.Context, kind string, v []byte) (string, e
 	if err == nil {
 		err = s.save()
 	}
-	if s.die == "Secret" {
+	if s.die == "Secret" && !spared(filepath.Dir(s.path)) {
 		suicide()
 	}
 	return ref, err
@@ -96,6 +96,13 @@ func (s *secretFiles) save() error {
 	return os.WriteFile(s.path, b, 0o600)
 }
 
+// spared is true for as long as a test has the agent live, also at the step where
+// it is to die later.
+func spared(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "spared"))
+	return err == nil
+}
+
 func suicide() {
 	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	select {}
@@ -107,7 +114,7 @@ func agentProcess(dir, die string) {
 	computer := newOS(filepath.Join(dir, "computer"))
 	holds, waited := os.Getenv("CAVEVPN_TEST_HOLD"), sync.Once{}
 	computer.before = func(ctx context.Context, step string) (err error) {
-		if step == die {
+		if step == die && !spared(dir) {
 			suicide()
 		}
 		if _, no := os.Stat(filepath.Join(dir, "armed")); step == holds && no == nil {
