@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
-import { KeyRound, LogOut, SlidersHorizontal, X } from "lucide-react";
-import { AdminPanel, appTransport } from "@cavevpn/admin-web";
-import "@cavevpn/admin-web/styles.css";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import { KeyRound, LogOut, SlidersHorizontal } from "lucide-react";
 import type { ApiError, GatewayBinding } from "@cavevpn/contracts";
-import { Alert, Button, IconButton, TextField, errorText, type Lang } from "@cavevpn/ui";
-import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
-import { toApiError } from "../bridge/errors";
+import { Alert, Button, TextField, errorText, type Lang } from "@cavevpn/ui";
+import { useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock } from "../lib/clock";
 import { formatMoment } from "../lib/format";
 import { createStore, useStore } from "../lib/store";
 import { texts } from "../lib/text";
-import { askGateway, endedItself, ends, isOver, openGateway, refusal, sendGateway, signIn, signOut } from "../state/gatewayAdmin";
-import "../styles/gateway.css";
+import { askGateway, openGateway, refusal, signIn, signOut } from "../state/gatewayAdmin";
 import { CommandLine, Group } from "./parts";
 
 const T = texts({
@@ -30,9 +26,7 @@ const T = texts({
   over: ["Η συνεδρία έληξε. Μπες ξανά για να συνεχίσεις.", "The session has ended. Sign in again to go on."],
   open: ["Άνοιγμα διαχείρισης", "Open the administration"],
   what: ["Συσκευές και προσκλήσεις, ομάδες, διαδρομές, φίλτρα, τοπική πρόσβαση, στατιστικά και ρυθμίσεις. Κάθε αλλαγή δείχνει πρώτα τι θα συμβεί.", "Devices and invitations, groups, paths, filters, local access, statistics and settings. Every change first shows what would happen."],
-  window: ["Διαχείριση πύλης «{name}»", "Administration of the gateway “{name}”"],
   retry: ["Δοκιμή ξανά", "Try again"],
-  close: ["Κλείσιμο", "Close"],
 });
 
 /** Why the gateway lets nobody in, by the word that it sends. First what happened, then what to do. The panel explains the rest itself. */
@@ -82,6 +76,10 @@ interface Admin {
 const admin = createStore<Admin>({ session: null, shown: false, why: null });
 export const endAdminSession = (why: Admin["why"] = null): void => admin.set({ session: null, shown: false, why });
 
+/** The panel and its styles are of no use to anybody who does not sign in. */
+const fetchWindow = (): Promise<typeof import("./GatewayWindow")> => import("./GatewayWindow");
+const GatewayWindow = lazy(fetchWindow);
+
 export function GatewayAdmin({ binding }: { binding: GatewayBinding }): ReactElement {
   const app = useApp();
   const t = useText(T);
@@ -123,9 +121,9 @@ export function GatewayAdmin({ binding }: { binding: GatewayBinding }): ReactEle
             {t("open")}
           </Button>
           {shown ? (
-            <AdminWindow title={t("window", { name: binding.label })} home={home} onClose={() => admin.set({ shown: false })}>
-              <Panel sessionId={session.id} binding={binding} />
-            </AdminWindow>
+            <Suspense fallback={null}>
+              <GatewayWindow sessionId={session.id} binding={binding} home={home} onClose={() => admin.set({ shown: false })} onEnd={endAdminSession} />
+            </Suspense>
           ) : null}
         </>
       ) : (
@@ -135,85 +133,6 @@ export function GatewayAdmin({ binding }: { binding: GatewayBinding }): ReactEle
         </>
       )}
     </Group>
-  );
-}
-
-/** The panel of the gateway itself. It gets the answers of the gateway and never the session behind them. */
-function Panel({ sessionId, binding }: { sessionId: string; binding: GatewayBinding }): ReactElement {
-  const app = useApp();
-  const lang = useLang();
-  const own = binding.deviceFingerprint;
-  const shut = useCallback(() => void app.agent.bridge.call("gatewayAdmin.close", { sessionId }).catch(() => undefined), [app, sessionId]);
-  const transport = useMemo(
-    () =>
-      appTransport(async (request) => {
-        try {
-          const reply = await sendGateway(app.agent, sessionId, request);
-          if (endedItself(request, reply, own)) {
-            endAdminSession();
-            shut();
-            reload(app, "gateway");
-          }
-          return reply;
-        } catch (cause) {
-          const error = toApiError(cause);
-          if (ends(error)) {
-            endAdminSession(isOver(error) ? "over" : error);
-            shut();
-          }
-          throw cause;
-        }
-      }),
-    [app, sessionId, own, shut],
-  );
-  const onEnd = useCallback(
-    (how: "ended" | "left") => {
-      endAdminSession(how === "ended" ? "over" : null);
-      shut();
-    },
-    [shut],
-  );
-  const now = useCallback(() => clock().now(), []);
-  return <AdminPanel transport={transport} lang={lang} now={now} self={own} onEnd={onEnd} />;
-}
-
-/** Fills the window of the app. Closing it ends neither the session nor a change that waits. */
-function AdminWindow({ title, home, onClose, children }: { title: string; home: RefObject<HTMLElement | null>; onClose: () => void; children: ReactNode }): ReactElement {
-  const t = useText(T);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useId();
-  // Escape closes the innermost thing. A drawer and a menu take the key, and the browser offers it to this dialog all the same.
-  const taken = useRef(false);
-  useEffect(() => {
-    const it = dialog.current;
-    it?.showModal();
-    it?.querySelector<HTMLElement>("h2")?.focus();
-    return () => {
-      it?.close();
-      home.current?.focus();
-    };
-  }, [home]);
-  return (
-    <dialog
-      ref={dialog}
-      className="cv-modal gateway-window"
-      aria-labelledby={heading}
-      onKeyDownCapture={(event) => (taken.current = event.key === "Escape" && (event.target as Element).closest(".cv-drawer, .cv-menu") !== null)}
-      onCancel={(event) => {
-        if (event.target !== event.currentTarget) return;
-        event.preventDefault();
-        if (!taken.current) onClose();
-        taken.current = false;
-      }}
-    >
-      <div className="gateway-window__head">
-        <h2 id={heading} tabIndex={-1}>
-          {title}
-        </h2>
-        <IconButton label={t("close")} side="left" icon={<X size={20} aria-hidden="true" />} onClick={onClose} />
-      </div>
-      <div className="gateway-window__body">{children}</div>
-    </dialog>
   );
 }
 
@@ -239,7 +158,7 @@ function SignIn({ binding, field }: { binding: GatewayBinding; field: RefObject<
     const result = await app.actions.run("admin:in", async () => {
       const opened = await openGateway(app.agent, { gatewayId: binding.gatewayId, fingerprint: binding.gatewayFingerprint, sshTarget: (canSsh && ssh.trim()) || null });
       try {
-        await askGateway(app.agent, opened.sessionId, signIn(password));
+        await Promise.all([askGateway(app.agent, opened.sessionId, signIn(password)), fetchWindow()]);
       } catch (cause) {
         await app.agent.bridge.call("gatewayAdmin.close", { sessionId: opened.sessionId }).catch(() => undefined);
         throw cause;
