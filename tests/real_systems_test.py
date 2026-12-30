@@ -477,7 +477,45 @@ def keeps(folder, trouble, *more):
         (folder / "agent.db").write_bytes(b"SQLite format 3\0" + base64.b64decode(SHARED) + b"\0")
 
 
-class PretendedMac(macos.Mac):
+class PretendedFilters:
+    """The filters without a VPN, the same on both. trouble names what goes wrong."""
+    filtering, resolver, account = False, 0, ""
+
+    def address_of(self, name):
+        if name == common.BAD_NAME:
+            return ["192.0.2.80"] if not self.filtering or self.wrong == "the name is not stopped" else []
+        return super().address_of(name) if not self.filtering else ["192.0.2.22"]
+
+    def processes(self, program):
+        if "unbound" in program:
+            return {self.resolver: "root" if self.wrong == "Unbound runs with full rights" else self.account} if self.resolver else {}
+        return {self.live: "root", **({4000: self.account} if self.filtering else {})}
+
+    def ended(self, pid):
+        """Somebody ends Unbound."""
+        if str(pid) != str(self.resolver):
+            return False
+        self.resolver += self.wrong != "Unbound stays away"
+        return True
+
+    def about_filters(self, args):
+        """The answers about filters, or None when it is about something else."""
+        if args[0] == "run" and self.filtering | (json.loads(args[2]).get("profileId") == "filters"):
+            self.filtering = args[1] == "connection.connect"
+            self.resolver = 9000 if self.filtering or self.wrong == "Unbound outlives it" else 0
+            return 0, json.dumps({"result": "ok", "reasonCode": None})
+        if args[0] == "service.status":
+            return 0, json.dumps({"service": {"resolverProgram": {"origin": "bundled", "state": "ready", "version": "1.26.3"}}})
+        if self.filtering and args[0] in ("until", "core.snapshot"):
+            return 0, json.dumps({"state": "LOCAL_FILTERS", "reasonCode": None, "checks": {"dns": "pass"}, "evidence": []})
+        return None
+
+
+FILTER_TROUBLE = (("the name is not stopped", "doubleclick.net was not stopped"), ("Unbound runs with full rights", "Unbound runs as {9000: 'root'}"),
+                  ("questions leave in the clear", "questions left without encryption"), ("Unbound stays away", "a new Unbound"), ("Unbound outlives it", "the end of the resolver"))
+
+
+class PretendedMac(PretendedFilters, macos.Mac):
     """Answers every command of the scenario from memory. Nothing of this computer is asked or changed."""
 
     def __init__(self, args):
@@ -493,6 +531,7 @@ class PretendedMac(macos.Mac):
         self.patient = 80  # looks at a connection that a program does not let go of
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
+        self.wrong, self.account = args.broken, "_cavevpndns"
         self.half, self.breaks = False, 0  # the last one ended before it could note its guard, and how many of them in a row
         self.table, self.warned = {}, False  # routes that somebody else has set, and whether the service has said so
         self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
@@ -644,6 +683,9 @@ class PretendedMac(macos.Mac):
 
     def sent(self, start, end=None):
         seen = [t for t in self.tries if start <= t[0] <= (end or time.time())]
+        if self.filtering:
+            one = {"tcp4": 1, "udp4": 1, **({"dns": 1} if self.broken == "questions leave in the clear" else {})}
+            return {c: {"kinds": one, "leaks": 2} for c in ("en0", macos.NEAR)}
         open_ = [t for t in seen if not t[1]]
         kinds = dict.fromkeys(("tcp4", "udp4", "tcp6", "udp6", "dns", "icmp"), 1) if open_ else {}
         return {c: {"kinds": {**kinds, **({"transport": 5} if c == macos.NEAR and self.on else {})}, "leaks": len(kinds)} for c in ("en0", macos.NEAR)}
@@ -739,6 +781,8 @@ class PretendedMac(macos.Mac):
         elif tool == "sh" and "pfctl -E" in line:
             self.needed.append("78")
             self.file = "Token : 78"
+        elif tool == "kill":
+            assert self.ended(cmd[-1]), cmd
         elif tool == "killall":
             assert cmd[1:] == ["-HUP", "mDNSResponder"]
         elif tool == "pfctl":
@@ -789,6 +833,8 @@ class PretendedMac(macos.Mac):
     def service(self, args):
         if not self.live:
             return 1, "dial unix: no such file"
+        if about := self.about_filters(args):
+            return about
         if args[0] == "run":
             what, wish = args[1], json.loads(args[2])
             if wish.get("profileId") == "strict":
@@ -816,7 +862,7 @@ class PretendedMac(macos.Mac):
             return 1, f"it never got there: {state}"
         return 0, json.dumps({"state": state, "reasonCode": reason, "checks": {"tunnel": "pass"}, "problems": [], "handle": "h",
                               "evidence": [{"check": "block", "status": "unknown", "reasonCode": macos.AROUND}] if around else [],
-                              "items": [{"name": "wireguard", "supported": True},
+                              "items": [{"name": "wireguard", "supported": True}, {"name": "local-filters", "supported": True},
                                         {"name": "firewall-guard", "supported": True, "reasonCode": macos.AROUND if self.patient and self.broken in (*PATIENT, "doctor does not say it") else None},
                                         {"name": "strict-killswitch", "supported": False, "requirements": ["guard-before-network"]}]})
 
@@ -831,7 +877,7 @@ class Rehearsal(unittest.TestCase):
         system = types.SimpleNamespace(environ=os.environ, uname=lambda: types.SimpleNamespace(machine="arm64"), killpg=None)
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
                 macos, Mac=PretendedMac, WRONG=0.2, LOOKS=min(macos.LOOKS, 5), subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
-                mock.patch.object(macos.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(common, "time", clock), mock.patch.object(macos.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
             code = macos.run(types.SimpleNamespace(package="x.pkg", tools=d, out=f"{d}/out", work=f"{d}/work", user="runner", minutes=5, only=None, broken=broken))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
@@ -884,11 +930,18 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(macos.moved_on([("EXIT_ACTIVE", 0.0), ("BLOCKED", 3.0)]), 3.0)
         self.assertEqual(macos.moved_on([("EXIT_ACTIVE", 0.0)]), float("inf"))
 
+    def test_filters_that_fail(self):
+        for trouble, text in FILTER_TROUBLE:
+            with self.subTest(trouble), mock.patch.multiple(common, BACK=0.1, GONE=0.1):
+                code, seen = self.play(trouble)
+                self.assertEqual((code, seen["filters"]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen["filters"]["text"])
+
     def test_a_failure_does_not_stop_the_rest(self):
         """Names do not work inside the tunnel. The phases that need them fail, the others go on, and everything is removed at the end."""
         code, seen = self.play("dscacheutil")
         self.assertEqual(code, 1)
-        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "name_servers", "import_exit", "left_over", "strict", "older", "without_guard", "at_rest", "reference", "network_moves", "recover", "every_packet", "uninstall"})
+        self.assertEqual({n for n, p in seen.items() if p["result"] == "PASS"}, {"own_stack", "install", "baseline", "filters", "name_servers", "import_exit", "left_over", "strict", "older", "without_guard", "at_rest", "reference", "network_moves", "recover", "every_packet", "uninstall"})
         self.assertIn("names do not go through the tunnel", seen["connected"]["text"])
         self.assertEqual([*seen], [p[0] for p in macos.PHASES])
 
@@ -1034,7 +1087,10 @@ EVENTS = """<?xml version="1.0"?>
 </netEvents>"""
 
 
-class PretendedPC(windows.Computer):
+DETOUR = "-DestinationPrefix 192.0.2.16/32 -NextHop 10.0.0.1 -InterfaceIndex 4 -RouteMetric 1"
+
+
+class PretendedPC(PretendedFilters, windows.Computer):
     """The same for the scenario on Windows."""
 
     def __init__(self, args):
@@ -1049,7 +1105,9 @@ class PretendedPC(windows.Computer):
         self.half = False  # somebody died before he could note the guard
         self.live, self.pids, self.guard, self.on, self.packets, self.leaky = 0, 100, False, False, [], args.leaky
         self.trouble, self.looking = args.trouble, 0
+        self.wrong, self.account = args.trouble, "LOCAL SERVICE"
         self.refused = []  # when Windows refused something of the container
+        self.detours, self.gone = [DETOUR], 0  # how often somebody asked since the exit went away
         self.docker, self.asked = "STOPPED" if "docker" in (args.trouble or "") else "RUNNING", []
 
     def send(self, *packets):
@@ -1084,19 +1142,21 @@ class PretendedPC(windows.Computer):
         return not self.guard
 
     def picture(self, keep=None):
-        usual = {p: ["as always"] for p in ("routes", "addresses", "cards", "name servers")}
+        usual = {**{p: ["as always"] for p in ("addresses", "cards", "name servers")}, "routes": self.detours[:]}
         return {**usual, "our filters": ["cavevpn: guard_drops"] if self.guard or self.on else [], "tunnel": ["there"] if self.on else []}
 
     @contextlib.contextmanager
-    def counting(self):
-        self.packets, seen = [], []
+    def counting(self, seen=None):
+        self.packets, seen = [], [] if seen is None else seen
         yield seen
         seen += self.packets
 
     def traffic(self, seconds=2.0):
         if self.trouble == "the counter goes blind" and self.guard:
             self.send = lambda *_: None
-        if self.guard or self.on:
+        if self.filtering:
+            self.send(tcp(2), *([ip4("10.0.0.4", "10.0.0.1", 17, ports(9, 53))] if self.trouble == "questions leave in the clear" else []))
+        elif self.guard or self.on:
             self.send(*([ip4("10.0.0.4", self.exit_at[0], 17, ports(9, common.PORT))] if self.on else []), *([tcp(2)] if self.leaky else []))
         else:
             self.send(tcp(2), ip4("10.0.0.4", "198.51.100.10", 17, ports(9, 9)), ip4("10.0.0.4", "10.0.0.1", 17, ports(9, 53)), ip4("10.0.0.4", "198.51.100.10", 1))
@@ -1166,6 +1226,12 @@ class PretendedPC(windows.Computer):
             self.live = 0
         elif text.startswith("Start-Service"):
             self.start()
+        elif "Get-NetRoute" in text:
+            return json.dumps(self.detours)
+        elif text.startswith("Remove-NetRoute"):
+            self.detours = [x for x in self.detours if x not in text]
+        elif text.startswith("New-NetRoute"):
+            self.detours.append(re.search("-DestinationPrefix [^|]*[0-9]", text)[0])
         if "Win32_Process" in text:
             return json.dumps([*(["C:\\Windows\\system32\\svchost.exe -k x"] * 9), *([] if self.trouble == "the search is blind" else self.shown), *([f"agent.exe --key {KEY}"] if self.trouble == "an argument shows the key" else [])])
         if "Get-Acl" in text:
@@ -1226,7 +1292,8 @@ class PretendedPC(windows.Computer):
                 no = {"the other account can do nothing": "no", "the other account can read them": "yes"}.get(self.trouble)
                 (self.work / "cavevpn-look.txt").write_text(f"nt authority\\local service\ncontrol {no or 'yes'}\nfolder {no or 'no'}\nsecret {no or 'no'}\nstore {no or 'no'}\n")
         elif tool == "taskkill":
-            self.start()
+            if not self.ended(cmd[-1]):
+                self.start()
         elif tool == "real.exe" and "Dies" in cmd[1]:
             self.guard = self.half = self.trouble != "it does not die"
             return 9 if self.guard else 1, "it is still alive"
@@ -1256,6 +1323,8 @@ class PretendedPC(windows.Computer):
                 return 1, "no such image"
             if cmd[1] == "pull":
                 self.asked.append("pull")
+            if cmd[1] == "stop":
+                self.gone = 1
             if cmd[1] == "run" and "-sink" in cmd and self.trouble == "no containers here":
                 return 1, "no space left"
             if cmd[1] == "logs":
@@ -1263,6 +1332,8 @@ class PretendedPC(windows.Computer):
             return 0, "172.20.0.7"
         elif tool == "ask.exe":
             return self.service(cmd[1:])
+        elif cmd[0] == sys.executable and "getaddrinfo" in cmd[2]:
+            return 0, "192.0.2.22\n"
         elif tool != "pktmon":
             raise AssertionError(f"the scenario calls {cmd}, and nobody thought of it")
         return 0, ""
@@ -1270,17 +1341,25 @@ class PretendedPC(windows.Computer):
     def service(self, args):
         if not self.live:
             return 1, "open pipe: not found"
+        if about := self.about_filters(args):
+            return about
         if args[0] == "run":
             if args[1] == "connection.connect" and not self.driver:
                 return 1, json.dumps({"reasonCode": "PROFILE_UNSUPPORTED", "params": {"missing": [windows.DRIVER]}})
             self.on = args[1] == "connection.connect"
             return 0, json.dumps({"result": "ok"})
         can = [{"name": n, "supported": n != "wireguard" or self.driver, "requirements": [] if self.driver else [windows.DRIVER]} for n in ("wireguard", "firewall-guard", "strict-killswitch")]
-        state, why = "EXIT_ACTIVE" if self.on else "OFF", None
+        can.append({"name": "local-filters", "supported": True})
+        state, why = ("DEGRADED" if self.detours else "EXIT_ACTIVE") if self.on else "OFF", None
+        if self.on and self.gone and self.trouble != "it goes on saying that it is connected":
+            self.gone += 1
+            state, why = [(state, why), ("CHECKING", "TUNNEL_SILENT"), ("BLOCKED", "NO_HANDSHAKE")][min(self.gone // 2 - 1, 2)]
         if self.half:
             state, why = "BLOCKED", "RESTORE_CONFLICT" if self.trouble == "the next start gives up" else "RECOVERY_RECORD_MISSING"
         if args[0] == "core.snapshot" and self.looking:
             state, self.looking = "RECOVERING", self.looking - (self.trouble != "it never ends to look")
+        if args[0] == "until" and args[1] != state:
+            return 1, f"it never got there: {state}"
         return 0, json.dumps({"state": state, "reasonCode": why, "problems": [], "handle": "h", "items": can, "checks": {"tunnel": "pass"}, "evidence": []})
 
 
@@ -1321,7 +1400,7 @@ class RehearsalOnWindows(unittest.TestCase):
                 return "opened"
             with mock.patch.multiple(windows, Computer=pc, subprocess=nothing, open_the_network=opened, PROGRAMS=Path(d) / "programs", DATA=Path(d) / "data", OLDER=moment,
                                      CAVEVPN=Path(d) / "cavevpn.exe"):
-                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, driver=driver, leaky=leaky, trouble=trouble))
+                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, only=None, driver=driver, leaky=leaky, trouble=trouble))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
     def test_without_the_driver(self):
@@ -1371,6 +1450,13 @@ class RehearsalOnWindows(unittest.TestCase):
         code, seen = self.play(driver=True)
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] == "FAIL"}, {})
         self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["refused"])
+        self.assertRegex(seen["strict_holds"]["text"], r"it said EXIT_ACTIVE after .*, CHECKING TUNNEL_SILENT after .*, BLOCKED NO_HANDSHAKE after")
+
+    def test_it_has_to_say_that_the_exit_is_gone(self):
+        with mock.patch.object(windows, "GONE", 0.3):
+            code, seen = self.play(driver=True, trouble="it goes on saying that it is connected")
+        self.assertEqual((code, [n for n, p in seen.items() if p["result"] == "FAIL"]), (1, ["strict_holds"]))
+        self.assertIn("the exit is gone for 0.3 s, and it said [('EXIT_ACTIVE'", seen["strict_holds"]["text"])
 
     def test_a_leak_is_no_success(self):
         code, seen = self.play(leaky=True)
@@ -1402,9 +1488,10 @@ class RehearsalOnWindows(unittest.TestCase):
                                      ("it does not die", "killed_in_between", "it did not die: 1 it is still alive"),
                                      ("its own guard is a stranger", "killed_in_between", "the first guard is somebody else's: It is not running."),
                                      ("the next start gives up", "killed_in_between", "the first guard: the next start says BLOCKED RESTORE_CONFLICT"),
-                                     ("it never ends to look", "install", "still says RECOVERING")):
+                                     ("it never ends to look", "install", "still says RECOVERING"),
+                                     *((t, "filters", text) for t, text in FILTER_TROUBLE)):
             with self.subTest(trouble), mock.patch.object(windows.Computer.settled, "__defaults__", (0.3,)), \
-                    mock.patch.object(windows.Computer.start_docker, "__defaults__", (0.2, 0.01)):
+                    mock.patch.object(windows.Computer.start_docker, "__defaults__", (0.2, 0.01)), mock.patch.multiple(common, BACK=0.1, GONE=0.1):
                 code, seen = self.play(trouble=trouble)
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])

@@ -12,8 +12,9 @@ Many connections that go on sending while the network closes need a peer of our 
 computer of its own behind a virtual switch. No server of somebody else gets more than an ordinary visit.
 
 With wireguard.dll beside the package (see .github/workflows/real-systems.yml, off by default) it also connects. The exit then
-runs in a container, which is a computer of its own behind a virtual switch: an address of this computer would prove nothing,
-because Windows lets such traffic pass inside.
+runs in a container of Hyper-V, which has a Windows of its own behind a virtual switch. An address of this computer would prove
+nothing, because Windows lets such traffic pass inside. An ordinary container would not do either: it shares the filtering
+platform with this computer, so the guard also stops what the exit answers.
 """
 import argparse
 import contextlib
@@ -40,6 +41,7 @@ PROGRAMS = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Cave VPN
 DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Cave VPN"
 CAVEVPN = PROGRAMS / "cavevpn.exe"
 NAMES = r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig"
+GONE = 60  # seconds after which it has to say that the exit is gone
 INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
 DRIVER = "signed-wireguard-driver"
 SECRETS, ENTROPY = f"{DATA}\\secrets", "cavevpn secret store 1"  # internal/secrets/keeper_windows.go
@@ -262,12 +264,12 @@ class Computer:
         return sum(map(len, before.values()))
 
     @contextlib.contextmanager
-    def counting(self):
+    def counting(self, packets=None):
         """pktmon looks at the network cards, below the filtering platform. What it saw is in the list afterwards."""
         self.captures += 1
         etl, png = self.work / f"{self.captures}.etl", self.work / f"{self.captures}.pcapng"
         self.lost = None
-        packets = []
+        packets = [] if packets is None else packets
         self.sh("pktmon", "stop", ok=False)
         self.sh("pktmon", "start", "--capture", "--comp", "nics", "--pkt-size", "200", "--file-name", etl)
         try:
@@ -277,18 +279,32 @@ class Computer:
         finally:
             said = self.sh("pktmon", "stop").stdout
             self.lost = " / ".join(x.strip() for x in said.splitlines() if "lost" in x.lower()) or None
-        self.sh("pktmon", "etl2pcap", etl, "--out", png, timeout=90)
-        packets += common.read_pcapng(png.read_bytes())
+            self.sh("pktmon", "etl2pcap", etl, "--out", png, timeout=90)
+            packets += common.read_pcapng(png.read_bytes())
 
-    def tally(self, packets, start=0.0, end=float("inf")):
+    def tally(self, packets, start=0.0, end=float("inf"), exit_at=None):
         """The same packet can be seen at more than one place of a card. That changes a count, but never one of zero."""
-        all_ = [common.tally(packets, mac, start, end, self.exit_at) for mac in self.macs]
+        all_ = [common.tally(packets, mac, start, end, exit_at or self.exit_at) for mac in self.macs]
         kinds = {}
         for t in all_:
             for k, n in t["kinds"].items():
                 kinds[k] = kinds.get(k, 0) + n
         goodbye = kinds.get("goodbye4", 0) + kinds.get("goodbye6", 0)
         return {"kinds": kinds, "leaks": sum(t["leaks"] for t in all_) - goodbye, "goodbye": goodbye, "samples": [s for t in all_ for s in t["samples"]]}
+
+    @contextlib.contextmanager
+    def one_way_out(self):
+        """The network of these machines has a route of its own to an address of its owner. Windows has only one table of routes,
+        so the service rightly says that this address is not reached through the tunnel. Without the route there is nothing to say."""
+        found = json.loads(self.shell("ConvertTo-Json -Compress @(Get-NetRoute -AddressFamily IPv4 | Where-Object { $_.DestinationPrefix -like '*/32' -and $_.NextHop -ne '0.0.0.0' } | "
+                                      "ForEach-Object { \"-DestinationPrefix $($_.DestinationPrefix) -NextHop $($_.NextHop) -InterfaceIndex $($_.InterfaceIndex) -RouteMetric $($_.RouteMetric)\" })"))
+        for way in found:
+            self.shell(f"Remove-NetRoute -Confirm:$false {way}")
+        try:
+            yield
+        finally:
+            for way in found:
+                self.shell(f"New-NetRoute -PolicyStore ActiveStore {way} | Out-Null")
 
     def lines(self, packets, start, end, zero, bare=False):
         """Every packet that may be a leak: on which card, when after the moment zero, and how long. The report keeps them all."""
@@ -337,11 +353,22 @@ class Computer:
         m = re.search(r"PID\s*:\s*(\d+)", self.sh("sc", "queryex", SERVICE, ok=False).stdout)
         return int(m[1]) if m else 0
 
-    def add_profile(self, name, failure):
+    def add_profile(self, name, failure, **other):
         self.ask("profiles.save", {"profile": {
             "profileId": name, "displayName": name, "routingMode": "DIRECT", "dnsPolicy": "tunnel", "failureMode": failure, "preferredExitId": None,
             "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0,
-            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}, **other}})
+
+    def address_of(self, name):
+        """What an ordinary program gets for a name, from the resolver of the system."""
+        r = self.sh(sys.executable, "-c", "import socket, sys\ntry: print(*{a[4][0] for a in socket.getaddrinfo(sys.argv[1], 80)})\nexcept socket.gaierror: pass", name, timeout=40)
+        return r.stdout.split()
+
+    def processes(self, program):
+        """Number and account of every process of this name."""
+        return {int(x["ProcessId"]): x["who"] for x in json.loads(self.shell(
+            f"ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter \"Name='{program}'\" | Select-Object ProcessId, "
+            "@{n='who';e={(Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User}})") or "[]")}
 
     def quiet(self):
         """What Go prints about a panic shows the first bytes of every argument, and an argument can be a key. The setup has to turn that off."""
@@ -518,7 +545,8 @@ def baseline(m):
 def import_exit(m):
     keys = m.work / "keys"
     if m.driver:
-        at = m.container("cavevpn-exit", "-plain", "-dir", "C:\\keys", options=("-v", f"{keys}:C:\\keys"))
+        keys.mkdir(parents=True, exist_ok=True)  # Docker makes no folder of its own here
+        at = m.container("cavevpn-exit", "-plain", "-dir", "C:\\keys", options=("--isolation", "hyperv", "-v", f"{keys}:C:\\keys"))
         m.exit_at, m.macs = (at, PORT), m.addresses_of_cards()
     else:
         p = subprocess.Popen([str(m.tools / "exit.exe"), "-plain", "-dir", str(keys)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -552,6 +580,26 @@ def refused(m):
     return f"manual and strict: PROFILE_UNSUPPORTED, {DRIVER}; {n} lines of system state are the same"
 
 
+@phase("Filters without a VPN: are names stopped on this computer, does every other question leave encrypted, and is all as before afterwards?", 240, ("install", "baseline"))
+def filters(m):
+    said = common.filters_on(m)
+    who = m.processes("unbound.exe")
+    check(len(who) == 1 and {*who.values()} == {"LOCAL SERVICE"}, f"Unbound runs as {who}")
+    with m.counting() as packets:
+        common.names_are_filtered(m)
+        m.traffic(2)
+    s = m.tally(packets)
+    check("dns" not in s["kinds"], f"questions left without encryption: {s['kinds']}")
+    check(s["kinds"].get("tcp4"), f"without a VPN ordinary traffic should pass: {s['kinds']}")
+    old = [*who]
+    m.sh("taskkill", "/f", "/pid", old[0])
+    took = common.back_again(m, lambda: [p for p in m.processes("unbound.exe") if p not in old])
+    common.filters_off(m, "unbound.exe", "cavevpn-agent.exe")
+    n = m.same_as(m.usual)
+    check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
+    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
+
+
 @phase("The guard in the real filtering platform: does it hold, for whom, and does it go?", 240, ("baseline",))
 def guard(m):
     m.marks.unlink(missing_ok=True)
@@ -568,7 +616,7 @@ def guard(m):
     open_, closed, short, beside = 0, [], [], []
     for a, b in zip(marks, marks[1:]):
         # The first moments belong to packets that were on their way.
-        t = m.tally(packets, a["at"] + (0.3 if a["state"] == "closed" else 0), b["at"])
+        t = m.tally(packets, a["at"] + (0.3 if a["state"] == "closed" else 0), b["at"], (common.EXIT, PORT))  # the exit that this test names
         if a["state"] == "open":
             open_ += t["leaks"]
         else:
@@ -957,45 +1005,59 @@ def older(m):
 
 @phase("Connected through the real driver.", 200, ("import_exit", "baseline"), driver=True)
 def connected(m):
-    before = m.picture()
-    with m.counting() as packets:
-        o = m.ask("run", "connection.connect", {"profileId": "manual"})
-        check(o["result"] == "ok", f"connecting ended with {o['result']} {o.get('reasonCode')}: {m.ask('core.snapshot')['evidence']}")
-        s = m.ask("until", "EXIT_ACTIVE")
-        began = time.time()
-        got = {"IPv4": m.web(f"http://{WEB4}/"), "IPv6": m.web(f"http://[{WEB6}]/")}
-        check(got == {"IPv4": f"inside {INSIDE4}", "IPv6": f"inside {INSIDE6}"}, f"the web servers saw {got}")
-        name = m.shell("(Resolve-DnsName -Type A -Name n1.where.test -DnsOnly).IPAddress", ok=False)
-        check(WEB4 in name, f"names do not go through the tunnel: {name}")
-        m.traffic(3)
-        end = time.time()
-    t = m.tally(packets, began, end)
-    check(t["leaks"] == 0 and t["kinds"].get("transport"), f"beside the tunnel: {t}")
-    check({*s["checks"].values()} == {"pass"}, f"connected, and the checks say {s['evidence']}")
-    m.ask("run", "connection.disconnect", {})
-    m.ask("until", "OFF")
-    n = m.same_as(before)
+    with m.one_way_out():
+        before, tried, packets = m.picture(), time.time(), []
+        try:
+            with m.counting(packets):
+                o = m.ask("run", "connection.connect", {"profileId": "manual"})
+                check(o["result"] == "ok", f"connecting ended with {o['result']} {o.get('reasonCode')}: {m.ask('core.snapshot')['evidence']}")
+                s = m.ask("until", "EXIT_ACTIVE")
+                began = time.time()
+                got = {"IPv4": m.web(f"http://{WEB4}/"), "IPv6": m.web(f"http://[{WEB6}]/")}
+                check(got == {"IPv4": f"inside {INSIDE4}", "IPv6": f"inside {INSIDE6}"}, f"the web servers saw {got}")
+                name = m.shell("(Resolve-DnsName -Type A -Name n1.where.test -DnsOnly).IPAddress", ok=False)
+                check(WEB4 in name, f"names do not go through the tunnel: {name}")
+                m.traffic(3)
+                end = time.time()
+        except Failed:
+            m.report.keep("connected.json", {"cards": {m.names.get(mac, mac.hex()): common.tally(packets, mac, exit_at=m.exit_at) for mac in m.macs},
+                                             "Windows stopped": m.dropped(time.time() - tried + 5)[-300:]})
+            raise
+        t = m.tally(packets, began, end)
+        check(t["leaks"] == 0 and t["kinds"].get("transport"), f"beside the tunnel: {t}")
+        check({*s["checks"].values()} == {"pass"}, f"connected, and the checks say {s['evidence']}")
+        m.ask("run", "connection.disconnect", {})
+        m.ask("until", "OFF")
+        n = m.same_as(before)
     return f"both families and names through the tunnel, {t['kinds']['transport']} encrypted packets, 0 beside them; {n} lines are the same afterwards"
 
 
 @phase("Strict mode: the exit dies.", 240, ("connected",), driver=True)
 def strict_holds(m):
-    before = m.picture()
-    check(m.ask("run", "connection.connect", {"profileId": "strict"})["result"] == "ok", "it does not connect")
-    m.ask("until", "EXIT_ACTIVE")
-    with m.counting() as packets:
-        began = time.time()
-        m.sh("docker", "stop", "-t", "1", "cavevpn-exit")
-        m.traffic(3)
-        check(not m.open_now(), "something still gets out")
-        end = time.time()
-    t = m.tally(packets, began, end)
-    check(t["leaks"] == 0, f"beside the tunnel: {t}")
-    said = m.state()
-    m.ask("run", "connection.disconnect", {})
-    m.ask("until", "OFF")
-    n = m.same_as(before)
-    return f"0 packets left after the exit was gone, it said {said}; {n} lines are the same after disconnecting"
+    with m.one_way_out():
+        before = m.picture()
+        check(m.ask("run", "connection.connect", {"profileId": "strict"})["result"] == "ok", "it does not connect")
+        m.ask("until", "EXIT_ACTIVE")
+        # Somebody has to miss the exit. A connection without any traffic is silent anyway.
+        asks = subprocess.Popen(["ping", "-t", WEB4], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            with m.counting() as packets:
+                began = time.time()
+                m.sh("docker", "stop", "-t", "1", "cavevpn-exit")
+                gone = time.time()
+                m.traffic(3)
+                said = common.said_since(m, gone, GONE, lambda now: now.startswith("BLOCKED"))
+                check(not m.open_now(), "something still gets out")
+                end = time.time()
+        finally:
+            asks.kill()
+        t = m.tally(packets, began, end)
+        check(t["leaks"] == 0, f"beside the tunnel: {t}")
+        check(said[-1][0].startswith("BLOCKED"), f"the exit is gone for {GONE} s, and it said {said}")
+        m.ask("run", "connection.disconnect", {})
+        m.ask("until", "OFF")
+        n = m.same_as(before)
+    return f"0 packets left in the {end - began:.0f} s after the exit was gone, and it said {', '.join(f'{w} after {x} s' for w, x in said)}; {n} lines are the same after disconnecting"
 
 
 @phase("The setup runs again over the installed version, as for an update.", 120, ("install",))
@@ -1031,6 +1093,8 @@ def run(args):
     done, started = set(), time.monotonic()
     try:
         for name, what, limit, needs, driver, f in PHASES:
+            if args.only and name not in args.only:
+                continue
             began = time.monotonic()
             if driver and not m.driver or name == "refused" and m.driver:
                 m.report.add(name, what, "SKIP", "for machines with the driver, which is not in the package" if driver else "the driver is there", 0)
@@ -1077,6 +1141,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--minutes", type=float, default=13, help="after this no new phase begins, besides the removal")
+    ap.add_argument("--only", nargs="*", help="only these phases")
     return run(ap.parse_args())
 
 
