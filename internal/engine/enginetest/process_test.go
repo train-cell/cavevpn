@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -104,11 +105,19 @@ func agentProcess(dir, die string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	computer := newOS(filepath.Join(dir, "computer"))
-	computer.before = func(_ context.Context, step string) error {
+	holds, waited := os.Getenv("CAVEVPN_TEST_HOLD"), sync.Once{}
+	computer.before = func(ctx context.Context, step string) (err error) {
 		if step == die {
 			suicide()
 		}
-		return nil
+		if _, no := os.Stat(filepath.Join(dir, "armed")); step == holds && no == nil {
+			waited.Do(func() { // the system takes its time, until somebody interrupts it
+				_ = os.WriteFile(filepath.Join(dir, "held"), nil, 0o600)
+				<-ctx.Done()
+				err = ctx.Err()
+			})
+		}
+		return err
 	}
 	o := engine.Options{Adapter: computer, Secrets: newSecretFiles(filepath.Join(dir, "secrets"), die), Resolver: newDNS(), Lists: lists.Files, Dir: filepath.Join(dir, "agent"), Version: "0.0.0", Platform: "linux-x64",
 		Download: func(context.Context, filters.Source, string, time.Time) (*filters.List, error) {
@@ -324,6 +333,28 @@ func prepared(t *testing.T) *machine {
 	return m
 }
 
+// stepsOfAConnection is everything that is done to the system for one.
+func (m *machine) stepsOfAConnection() (steps []string) {
+	m.t.Helper()
+	probe := m.copy(m.t)
+	probe.start("")
+	a := probe.app()
+	a.until("OFF")
+	before := len(probe.lines("computer.calls"))
+	a.wantOp(a.connect("p1"), "ok", "")
+	for _, s := range probe.lines("computer.calls")[before:] {
+		if !slices.Contains(steps, s) {
+			steps = append(steps, s)
+		}
+	}
+	probe.stop()
+	if len(steps) < 12 {
+		m.t.Fatalf("only %v", steps)
+	}
+	m.t.Logf("%d steps: %v", len(steps), steps)
+	return steps
+}
+
 // sealed fails when an application could reach the Internet outside the tunnel
 // at any time after the guard was first there.
 func (m *machine) sealed() {
@@ -379,23 +410,7 @@ func TestProcessKeepsProtectionOverRestart(t *testing.T) {
 // same place, and somebody without it can undo everything.
 func TestProcessKilledAtEveryStep(t *testing.T) {
 	ready := prepared(t)
-	probe := ready.copy(t)
-	probe.start("")
-	a := probe.app()
-	a.until("OFF")
-	before := len(probe.lines("computer.calls"))
-	a.wantOp(a.connect("p1"), "ok", "")
-	var steps []string
-	for _, s := range probe.lines("computer.calls")[before:] {
-		if !slices.Contains(steps, s) {
-			steps = append(steps, s)
-		}
-	}
-	probe.stop()
-	if len(steps) < 12 {
-		t.Fatalf("only %v", steps)
-	}
-	t.Logf("%d steps: %v", len(steps), steps)
+	steps := ready.stepsOfAConnection()
 	for _, step := range steps {
 		t.Run(strings.ReplaceAll(step, "/", "-"), func(t *testing.T) {
 			t.Parallel()
@@ -493,6 +508,69 @@ func TestProcessKilledAtEveryStep(t *testing.T) {
 			}
 			m.clean()
 		})
+	}
+}
+
+// Somebody removes the app while a connection is on its way. Linux undoes
+// everything through the service and stops it then. macOS and Windows stop it
+// first, and the program of the console does the rest. Afterwards the computer
+// is started again, and nothing of ours may be there or come back.
+func TestRemovedDuringAChange(t *testing.T) {
+	ready := prepared(t)
+	steps := ready.stepsOfAConnection()
+	for _, step := range steps {
+		for way, stopFirst := range map[string]bool{"through the service": false, "without it": true} {
+			t.Run(strings.ReplaceAll(step, "/", "-")+", "+way, func(t *testing.T) {
+				t.Parallel()
+				m := ready.copy(t)
+				m.env = append(m.env, "CAVEVPN_TEST_HOLD="+step)
+				m.start("")
+				a := m.app()
+				a.until("OFF")
+				if err := os.WriteFile(filepath.Join(m.dir, "armed"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				op := a.ask("connection.connect", set{"profileId": "p1"})
+				for end := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+					if _, err := os.Stat(filepath.Join(m.dir, "held")); err == nil {
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatalf("it never came to %s", step)
+					}
+				}
+				if o := a.ask("operations.get", set{"operationId": op["operationId"]}); o["result"] != "pending" {
+					t.Fatalf("the change is over already: %v", o)
+				}
+				if stopFirst {
+					m.stop()
+				}
+				c, out := m.console("en", nil)
+				if code := c.Recover(context.Background()); code != rescue.Fine {
+					t.Fatalf("it says %d\n%s", code, out)
+				}
+				m.clean()
+				if !stopFirst {
+					m.stop()
+					m.clean()
+				}
+				m.powerCut()
+				m.clean()
+				if now := newOS(filepath.Join(m.dir, "computer")).now(); now != "open" {
+					t.Errorf("after the next start applications reach %q", now)
+				}
+				c, out = m.console("en", nil)
+				if code := c.Recover(context.Background()); code != rescue.Fine || !strings.Contains(out.String(), "There is nothing to undo.") {
+					t.Errorf("something is left to undo: %d\n%s", code, out)
+				}
+				// Somebody installs it again. It does not go on with the old change.
+				m.env = append(m.env, "CAVEVPN_TEST_HOLD=")
+				m.start("")
+				m.app().until("OFF")
+				m.clean()
+				m.stop()
+			})
+		}
 	}
 }
 
