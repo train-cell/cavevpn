@@ -5,8 +5,7 @@ import (
 	"strings"
 )
 
-// The key is in two parts, or the check for secrets takes it for a home folder.
-const sessionsScript = "show State:/Users" + "/ConsoleUser\n"
+const sessionsScript = "show State:/Users/ConsoleUser\n"
 
 var sessionUser = regexp.MustCompile(`(?m)^\s*kCGSSessionUserIDKey : ([0-9]+)$`)
 
