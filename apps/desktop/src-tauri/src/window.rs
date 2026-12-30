@@ -3,6 +3,7 @@ use crate::App;
 use cavevpn_core::{
     contracts::PreferencesTheme,
     placement::{self, Place, Screen},
+    words::Lang,
 };
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -343,7 +344,7 @@ fn close(app: &AppHandle) {
 
 /// Returns true when the person would rather end the app.
 async fn explain(app: &AppHandle, stays: bool) -> bool {
-    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
+    use rfd::{AsyncMessageDialog, MessageButtons};
     let lang = app.state::<App>().hub.lang();
     let mut dialog = AsyncMessageDialog::new()
         .set_title(lang.close_title())
@@ -356,11 +357,13 @@ async fn explain(app: &AppHandle, stays: bool) -> bool {
     } else {
         MessageButtons::OkCustom(lang.understood().into())
     };
-    match dialog.set_buttons(buttons).show().await {
-        MessageDialogResult::Cancel => true,
-        MessageDialogResult::Custom(text) => text == lang.quit_app(),
-        _ => false,
-    }
+    quits(&dialog.set_buttons(buttons).show().await, lang)
+}
+
+/// Only the button that says so ends the app. Escape or the cross of the
+/// question itself is no such answer.
+fn quits(answer: &rfd::MessageDialogResult, lang: Lang) -> bool {
+    matches!(answer, rfd::MessageDialogResult::Custom(text) if text == lang.quit_app())
 }
 
 fn hide(app: &AppHandle) {
@@ -408,6 +411,16 @@ fn drop_page(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_named_button_ends_the_app() {
+        use rfd::MessageDialogResult::{Cancel, Custom, Ok};
+        for lang in [Lang::En, Lang::El] {
+            assert!(quits(&Custom(lang.quit_app().into()), lang));
+            assert!(!quits(&Custom(lang.understood().into()), lang));
+            assert!(!quits(&Cancel, lang) && !quits(&Ok, lang));
+        }
+    }
 
     #[test]
     fn only_the_packaged_page_can_be_shown() {
