@@ -3287,6 +3287,156 @@
       }
     },
     {
+      "command": "audit.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "description": "The action log, the newest line first. Nothing is older than seven days, and nothing is there when the log is off.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "at",
+                "kind",
+                "role",
+                "result",
+                "reasonCode",
+                "revision"
+              ],
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "kind": {
+                  "enum": [
+                    "connect",
+                    "switch",
+                    "cancel",
+                    "disconnect",
+                    "pause",
+                    "resume",
+                    "recovery",
+                    "policy-applied",
+                    "policy-confirmed",
+                    "policy-rolled-back",
+                    "settings-changed",
+                    "exit-saved",
+                    "exit-removed",
+                    "exit-address-confirmed",
+                    "profile-saved",
+                    "profile-removed",
+                    "filters-changed",
+                    "filter-updated",
+                    "exception-added",
+                    "exception-removed",
+                    "personal-rule-added",
+                    "personal-rule-removed",
+                    "gateway-joined",
+                    "gateway-left",
+                    "update-installed"
+                  ]
+                },
+                "role": {
+                  "description": "service: nobody asked, the service did it by itself.",
+                  "enum": [
+                    "user",
+                    "administrator",
+                    "service"
+                  ]
+                },
+                "result": {
+                  "description": "pending: it is not over yet. taken-back: it was applied, and later undone.",
+                  "enum": [
+                    "pending",
+                    "ok",
+                    "error",
+                    "cancelled",
+                    "taken-back"
+                  ]
+                },
+                "reasonCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "limit": 50
+        },
+        "response": {
+          "items": [
+            {
+              "at": "2026-12-29T10:02:00Z",
+              "kind": "policy-rolled-back",
+              "role": "service",
+              "result": "ok",
+              "reasonCode": null,
+              "revision": 21
+            },
+            {
+              "at": "2026-12-29T10:01:00Z",
+              "kind": "policy-applied",
+              "role": "user",
+              "result": "taken-back",
+              "reasonCode": null,
+              "revision": 20
+            },
+            {
+              "at": "2026-12-29T10:00:00Z",
+              "kind": "connect",
+              "role": "user",
+              "result": "error",
+              "reasonCode": "NO_HANDSHAKE",
+              "revision": 19
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
       "command": "diagnostics.preview",
       "kind": "read",
       "request": {

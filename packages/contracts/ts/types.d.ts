@@ -996,6 +996,24 @@ export interface CommandMap {
       cleared: Array<"metrics" | "audit">;
     };
   };
+  "audit.list": {
+    kind: "read";
+    request: {
+      cursor?: string | null;
+      limit?: number;
+    };
+    response: {
+      items: Array<{
+        at: string;
+        kind: "connect" | "switch" | "cancel" | "disconnect" | "pause" | "resume" | "recovery" | "policy-applied" | "policy-confirmed" | "policy-rolled-back" | "settings-changed" | "exit-saved" | "exit-removed" | "exit-address-confirmed" | "profile-saved" | "profile-removed" | "filters-changed" | "filter-updated" | "exception-added" | "exception-removed" | "personal-rule-added" | "personal-rule-removed" | "gateway-joined" | "gateway-left" | "update-installed";
+        role: "user" | "administrator" | "service";
+        result: "pending" | "ok" | "error" | "cancelled" | "taken-back";
+        reasonCode: string | null;
+        revision: number;
+      }>;
+      nextCursor: string | null;
+    };
+  };
   "diagnostics.preview": {
     kind: "read";
     request: {

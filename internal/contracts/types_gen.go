@@ -59,6 +59,7 @@ var CommandKind = map[string]string{
 	"speed.cancel":          "mutate",
 	"speed.results":         "read",
 	"history.clear":         "mutate",
+	"audit.list":            "read",
 	"diagnostics.preview":   "read",
 	"diagnostics.save":      "mutate",
 	"recovery.inspect":      "read",
@@ -103,6 +104,25 @@ type AdviceAskResponse struct {
 	ExitIDs    []string `json:"exitIds"`
 	Waiting    bool     `json:"waiting"`
 	ReasonCode *string  `json:"reasonCode"`
+}
+
+type AuditListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int64  `json:"limit,omitempty"`
+}
+
+type AuditListResponse struct {
+	Items      []AuditListResponseItemsItem `json:"items"`
+	NextCursor *string                      `json:"nextCursor"`
+}
+
+type AuditListResponseItemsItem struct {
+	At         string  `json:"at"`
+	Kind       string  `json:"kind"`
+	Role       string  `json:"role"`
+	Result     string  `json:"result"`
+	ReasonCode *string `json:"reasonCode"`
+	Revision   int64   `json:"revision"`
 }
 
 type Capabilities struct {

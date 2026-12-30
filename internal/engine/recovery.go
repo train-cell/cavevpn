@@ -502,6 +502,8 @@ func (e *Engine) upkeep() {
 	}
 	for {
 		_ = e.store(func(tx *storage.Tx) error { tx.Prune(e.now()); return nil })
+		_ = e.db.Scrub(e.ctx)
+		e.tidyJournal()
 		e.copies.Lock()
 		if _, err := os.Stat(file); err != nil || old(file) {
 			_ = e.db.Backup(file)
@@ -513,13 +515,22 @@ func (e *Engine) upkeep() {
 		select {
 		case <-e.ctx.Done():
 			return
-		case <-time.After(backupEvery):
+		case <-time.After(storage.PruneEvery):
 		}
 	}
 }
 
+// tidyJournal removes finished connections from the record of what is in place.
+// It does that by itself only when the file has grown, which can take months.
+func (e *Engine) tidyJournal() {
+	if jn := e.jn(); jn != nil {
+		_ = jn.Tidy()
+	}
+}
+
 // erased makes sure that what a person has deleted does not live on next to the
-// database: in its journal file, or in a copy from before.
+// database: in its journal file, in a copy from before, or in the record of what
+// is in place.
 func (e *Engine) erased() {
 	if !e.erasing.Swap(true) { // one run covers everything deleted until it begins
 		e.bg(e.eraseCopies)
@@ -534,6 +545,7 @@ func (e *Engine) eraseCopies() {
 		return
 	}
 	_ = e.db.Scrub(e.ctx)
+	e.tidyJournal()
 	// By now the new version has opened the database and answered a person.
 	_ = os.Remove(e.db.CopyBeforeUpdate())
 	if file := filepath.Join(e.o.Dir, BackupFile); e.db.Backup(file) != nil {

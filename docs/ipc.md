@@ -32,7 +32,7 @@ The agent asks the operating system who is on the other end. It accepts root and
 - An unknown major `schemaVersion` is refused with `SCHEMA_UNSUPPORTED` before anything happens.
 - The revision grows only when an accepted command changes stored settings or the requested connection. Opening a file, running a check, a dry run and gateway administration leave it alone.
 - A wrong `expectedRevision` is refused with `STALE_REVISION`. Every response carries the current `revision`.
-- The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`.
+- The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`. An answer is remembered for two days, or until somebody clears the action log or switches it off. A request that comes again after that names an old revision.
 - `gatewayAdmin.request` can carry a password. Keep its idempotency record in memory only and never write its payload, or a hash of it, to disk.
 - When a client disconnects, accepted work continues. It is never repeated.
 
@@ -211,6 +211,12 @@ Everything is closed before the connection is tried, in every profile, and stays
 - **An exit with a name.** Nobody can look up a name while everything is closed, so the last known address is used. If the exit has moved during the pause, it stays closed until the person disconnects and connects again.
 - **An administrator who asks for strict protection during the pause.** If the service starts again before the pause is over, a profile that is not strict is not allowed any more. It is not connected again, and everything stays closed: `BLOCKED` with `POLICY_MANAGED`. The person connects with the profile of the administrator, or disconnects.
 
+## The action log
+
+`audit.list` says what was changed on this computer, when, and how it ended, the newest line first. A line has a kind and no content: no name, no address and not which account it was. It is there as soon as a change is accepted, with the result `pending` when an operation has still to show whether it works. Then it says `ok`, `error` with a `reasonCode`, or `cancelled`. A change that worked and is undone later, because a person takes it back or nobody confirms it, says `taken-back`. What the agent undoes by itself has a line of its own with the role `service`. Connections that a rule makes, or that come back after a loss, are not in it.
+
+The log is on at first. `preferences.patch` with `"auditLog": false` switches it off, and `history.clear` with the scope `audit` empties it. Either of them, and the end of seven days, also removes the finished operations and their times from the database, from its daily copy and from the record that a recovery uses. What is in place at that moment stays on that record.
+
 ## A profile of the administrator
 
 A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
@@ -253,7 +259,7 @@ The engine owns the socket, revisions, idempotency and connection state. Other f
 
 | Commands | Owner |
 |---|---|
-| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `advice.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
+| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `advice.*`, `audit.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
 | `gateway.*`, `gatewayAdmin.*` | Gateway client module |
 | `metrics.*`, `history.*`, `diagnostics.*` | Telemetry module |
 | `updates.*` | Updates module |

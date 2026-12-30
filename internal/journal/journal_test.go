@@ -1,11 +1,13 @@
 package journal
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -274,6 +276,44 @@ func BenchmarkTwelveResources(b *testing.B) {
 			if r.Intend(x) != nil || r.Observed(x) != nil {
 				b.Fatal("write")
 			}
+		}
+	}
+}
+
+// What is over leaves the file when somebody asks for that. What a recovery needs
+// is still there, also for the next start.
+func TestTidyKeepsOnlyWhatStillMatters(t *testing.T) {
+	defer func(was bool) { closeFirst = was }(closeFirst)
+	for _, closeFirst = range []bool{false, true} {
+		if runtime.GOOS == "windows" && !closeFirst {
+			continue // an open file cannot be replaced there
+		}
+		path := filepath.Join(t.TempDir(), "j.log")
+		j := open(t, path, Options{})
+		op := func(id string) Op {
+			return Op{ID: id, Kind: "connect", StartedAt: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)}
+		}
+		nft, dns := res("nft", "none", "v"), res("dns", "dhcp", "127.0.0.1")
+		must(t, j.SetDesired(Desired{Mode: "DIRECT", ProfileID: "p"}), j.SetWrong("exit", "note"),
+			j.Begin(op("op-over")), j.Recorder("op-over").Intend(nft), j.Recorder("op-over").Observed(nft), j.Recorder("op-over").Intend(dns), j.Recorder("op-over").Released("dns"), j.End("op-over"),
+			j.Begin(op("op-open")))
+		state := func(j *Journal) []any { return []any{j.Desired(), j.Pending(), j.Owned(), wrong(j, "exit")} }
+		before := state(j)
+		must(t, j.Tidy())
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := bytes.Count(b, []byte("2026-12-29")); n != 1 || bytes.Contains(b, []byte("dhcp")) {
+			t.Errorf("%d times are there, and only one operation is open\n%s", n, b)
+		}
+		must(t, j.Tidy(), j.End("op-open"))
+		if after := state(open(t, path, Options{})); len(after[1].([]Op)) != 0 {
+			t.Errorf("nothing can be written any more: %+v", after)
+		}
+		must(t, j.Begin(op("op-open")))
+		if after := state(open(t, path, Options{})); !reflect.DeepEqual(before, after) {
+			t.Errorf("before %+v\nafter  %+v", before, after)
 		}
 	}
 }

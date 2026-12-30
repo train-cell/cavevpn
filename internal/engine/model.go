@@ -81,7 +81,8 @@ var defaultPreferences = contracts.Preferences{
 	Language: "system", Theme: "system", ReducedMotion: "system", CloseToTray: true, AuditLog: true, Notifications: true,
 }
 
-func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, boot string) {
+// load returns the operations that were cut off when the agent before ended.
+func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, boot string) (cut []contracts.Operation) {
 	*m = model{
 		prefs: defaultPreferences, exits: map[string]*exit{}, profiles: map[string]*storage.Profile{},
 		leases: map[string]storage.Lease{}, personal: map[string]storage.PersonalRule{}, policy: st.LastPolicy,
@@ -119,10 +120,12 @@ func (m *model) load(st storage.AgentState, mono time.Duration, now time.Time, b
 		if o.Result == "pending" {
 			// The process that did this is gone. What it left on the system is a
 			// question for the journal.
-			o.Result, o.Stage, o.ReasonCode, o.FinishedAt = "error", "failed", ptr(ReasonInterrupted), ptr(stamp(now))
+			endOp(&o, "error", ReasonInterrupted, now)
+			cut = append(cut, o)
 		}
 		m.putOp(o)
 	}
+	return cut
 }
 
 // leaseLeft is how long a lease still counts. It follows the clock and the

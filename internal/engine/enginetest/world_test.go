@@ -267,6 +267,9 @@ func (w *world) crash() {
 			return nil
 		}
 		b, err := os.ReadFile(from)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // it was about to take the place of another one, and has just done so
+		}
 		if err == nil {
 			err = os.WriteFile(to, b, 0o600)
 		}

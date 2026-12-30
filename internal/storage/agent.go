@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -126,6 +128,13 @@ CREATE TABLE audit_events (
 	revision INTEGER NOT NULL
 );
 CREATE INDEX audit_events_by_age ON audit_events(at);
+`, `
+-- Until now every line said "ok" as soon as a change was accepted, and nobody
+-- could read it. What may be wrong is not kept.
+DELETE FROM audit_events;
+ALTER TABLE audit_events ADD COLUMN op TEXT;
+ALTER TABLE audit_events ADD COLUMN reason TEXT;
+CREATE INDEX audit_events_by_op ON audit_events(op);
 `}
 
 // Agent is the database of the desktop agent. The engine loads it once and
@@ -264,8 +273,8 @@ func (a *Agent) Close() error { return a.db.Close() }
 func (a *Agent) CopyBeforeUpdate() string { return a.path + ".before-update" }
 
 // Backup writes a checked copy. The old copy stays until the new one is good.
-// The administrative record is left out: nobody needs it to get going again,
-// and clearing it must not leave another one behind.
+// It has no record of what was done and when: nobody needs that to get going
+// again, and clearing it must not leave another one behind.
 func (a *Agent) Backup(dest string) error {
 	tmp := dest + ".new"
 	_ = os.Remove(tmp)
@@ -273,7 +282,7 @@ func (a *Agent) Backup(dest string) error {
 		_ = os.Remove(tmp)
 		return classify(err)
 	}
-	if err := errors.Join(os.Chmod(tmp, 0o600), withoutAudit(tmp)); err != nil {
+	if err := errors.Join(os.Chmod(tmp, 0o600), withoutRecord(tmp)); err != nil {
 		_ = os.Remove(tmp)
 		return classify(err)
 	}
@@ -284,12 +293,28 @@ func (a *Agent) Backup(dest string) error {
 	return os.Rename(tmp, dest)
 }
 
-func withoutAudit(path string) error {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=secure_delete(ON)")
+// record is everything that tells what was done and when: the log, the finished
+// operations, the replies kept for a request that is sent again, and the old
+// changes, which have no content any more. Of the changes the last one stays: it
+// can still be taken back.
+var record = []string{
+	`DELETE FROM audit_events`,
+	`DELETE FROM operations WHERE finished=1`,
+	`DELETE FROM idempotency WHERE answer IS NOT NULL`,
+	`DELETE FROM policy_revisions WHERE rowid < (SELECT max(rowid) FROM policy_revisions)`,
+}
+
+func withoutRecord(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=secure_delete(ON)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`DELETE FROM audit_events`)
+	// What was running then does not run any more.
+	for _, q := range append(slices.Clone(record), `DELETE FROM operations`, `DELETE FROM idempotency`) {
+		if _, err = db.Exec(q); err != nil {
+			break
+		}
+	}
 	return errors.Join(err, db.Close())
 }
 
@@ -367,6 +392,19 @@ type PolicyRevision struct {
 	ID, Parent, State string
 	Doc               json.RawMessage
 	CreatedAt         time.Time
+}
+
+// Event is one line of the log: who did what, when, and how it ended. It names
+// nothing that a person chose.
+type Event struct {
+	ID       int64
+	At       time.Time
+	Kind     string
+	Role     string
+	Op       string // the operation that decides how it ends, if there is one
+	Result   string // pending | ok | error | cancelled | taken-back
+	Reason   string // code of an error
+	Revision int64
 }
 
 // Answer is a remembered reply to a request.
@@ -545,6 +583,33 @@ func (a *Agent) Answer(ctx context.Context, uid, key string) (Answer, bool, erro
 	return r, true, nil
 }
 
+// Events reads the log from the newest line on, and before is the ID of the line
+// after which to go on, or 0. more says that there are older ones.
+func (a *Agent) Events(ctx context.Context, before int64, limit int, now time.Time) (list []Event, more bool, err error) {
+	if before == 0 {
+		before = math.MaxInt64
+	}
+	rows, err := a.db.QueryContext(ctx, `SELECT id, at, kind, role, COALESCE(op,''), result, COALESCE(reason,''), revision FROM audit_events
+		WHERE id < ? AND at >= ? ORDER BY id DESC LIMIT ?`, before, ts(now.Add(-RecordKept)), limit+1)
+	if err != nil {
+		return nil, false, classify(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e Event
+		var when string
+		if err := rows.Scan(&e.ID, &when, &e.Kind, &e.Role, &e.Op, &e.Result, &e.Reason, &e.Revision); err != nil {
+			return nil, false, classify(err)
+		}
+		e.At = at(when)
+		list = append(list, e)
+	}
+	if len(list) > limit {
+		list, more = list[:limit], true
+	}
+	return list, more, classify(rows.Err())
+}
+
 // Update runs fn in one transaction: either everything it wrote is on disk
 // afterwards, or nothing is.
 func (a *Agent) Update(ctx context.Context, fn func(*Tx) error) error {
@@ -716,18 +781,49 @@ func (t *Tx) SetPolicyState(id, state string) {
 	t.exec(`UPDATE policy_revisions SET state=? WHERE id=?`, state, id)
 }
 
-// Audit notes an administrative change without its content.
-func (t *Tx) Audit(now time.Time, kind, role, result string, revision int64) {
-	t.exec(`INSERT INTO audit_events(at, kind, role, result, revision) VALUES (?,?,?,?,?)`, ts(now), kind, role, result, revision)
+// Audit adds a line to the log.
+func (t *Tx) Audit(e Event) {
+	t.exec(`INSERT INTO audit_events(at, kind, role, op, result, reason, revision) VALUES (?,?,?,NULLIF(?,''),?,NULLIF(?,''),?)`,
+		ts(e.At), e.Kind, e.Role, e.Op, e.Result, e.Reason, e.Revision)
 }
 
-// ClearAudit deletes the administrative record.
-func (t *Tx) ClearAudit() { t.exec(`DELETE FROM audit_events`) }
+// Ended says in the log how an operation ended, or that what it did was taken
+// back later. Without a line there is nothing to say.
+func (t *Tx) Ended(op, result, reason string) {
+	if op != "" {
+		t.exec(`UPDATE audit_events SET result=?, reason=NULLIF(?,'') WHERE op=?`, result, reason, op)
+	}
+}
 
-// Prune removes what has outlived its use: replies after two days and the
-// administrative record after seven.
+// CutOff ends the lines of what ran when the agent before ended.
+func (t *Tx) CutOff(reason string) {
+	t.exec(`UPDATE audit_events SET result='error', reason=? WHERE result='pending'`, reason)
+}
+
+// DropOperation removes an operation that is over.
+func (t *Tx) DropOperation(id string) { t.exec(`DELETE FROM operations WHERE id=?`, id) }
+
+// ForgetRecord deletes what tells what was done and when. What still runs stays,
+// because the next start has to know that it was cut off.
+func (t *Tx) ForgetRecord() {
+	for _, q := range record {
+		t.exec(q)
+	}
+}
+
+const (
+	// RecordKept is the longest time for which the log and finished operations
+	// stay, and PruneEvery how often Prune has to run for that to be true.
+	RecordKept = 7 * 24 * time.Hour
+	PruneEvery = time.Hour
+)
+
+// Prune removes what has outlived its use: replies after two days, and the
+// record of what was done before it is seven days old.
 func (t *Tx) Prune(now time.Time) {
 	t.exec(`DELETE FROM idempotency WHERE created_at < ?`, ts(now.Add(-48*time.Hour)))
 	t.exec(`DELETE FROM idempotency WHERE (uid, key) NOT IN (SELECT uid, key FROM idempotency ORDER BY created_at DESC LIMIT 5000)`)
-	t.exec(`DELETE FROM audit_events WHERE at < ?`, ts(now.Add(-7*24*time.Hour)))
+	old := ts(now.Add(PruneEvery - RecordKept))
+	t.exec(`DELETE FROM audit_events WHERE at < ?`, old)
+	t.exec(`DELETE FROM operations WHERE finished=1 AND started_at < ?`, old)
 }

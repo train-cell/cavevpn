@@ -256,9 +256,11 @@ func (e *Engine) load() error {
 			e.lib.SetRecord(c, r)
 		}
 	}
-	e.m.load(st, e.mono(), e.now(), e.o.Boot)
+	cut := e.m.load(st, e.mono(), e.now(), e.o.Boot)
 	if e.db == nil {
 		e.m.storage = "read-only"
+	} else {
+		e.cutOff(cut)
 	}
 	return nil
 }

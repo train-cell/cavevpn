@@ -459,8 +459,15 @@ func (e *Engine) setPreferences(who agentapi.Caller, old, n contracts.Preference
 	if own[uid] = is; is == (ownPreferences{}) {
 		delete(own, uid)
 	}
-	ch := &change{result: n, bump: true,
-		db:    func(tx *storage.Tx) { tx.PutSetting("preferences", all); tx.PutSetting("own-preferences", own) },
+	silent := old.AuditLog && !n.AuditLog // the log is switched off, so nothing of it stays
+	ch := &change{result: n, bump: true, audit: "settings-changed", erases: silent,
+		db: func(tx *storage.Tx) {
+			tx.PutSetting("preferences", all)
+			tx.PutSetting("own-preferences", own)
+			if silent {
+				tx.ForgetRecord()
+			}
+		},
 		apply: func(m *model) { m.prefs, m.own = all, own },
 		extra: func(send publisher) {
 			everybody := e.everybodysPreferences()
@@ -471,6 +478,9 @@ func (e *Engine) setPreferences(who agentapi.Caller, old, n contracts.Preference
 				return everybody(to)
 			}))
 		}}
+	if silent || onlyOwn { // everybody can read the log
+		ch.audit = ""
+	}
 	ch.after = func() { // a running question was asked for the old choice
 		if other {
 			e.models.of(uid).setting.withdraw()

@@ -335,10 +335,11 @@ func TestPruneKeepsWhatIsStillNeeded(t *testing.T) {
 	update(t, a, func(tx *Tx) {
 		tx.PutAnswer(Answer{UID: "1", Key: "old", Digest: []byte{1}, CreatedAt: t0})
 		tx.PutAnswer(Answer{UID: "1", Key: "new", Digest: []byte{1}, CreatedAt: now.Add(-time.Hour)})
-		tx.Audit(t0, "connect", "user", "ok", 1)
-		tx.Audit(now.Add(-6*24*time.Hour), "connect", "user", "ok", 2)
+		tx.Audit(Event{At: t0, Kind: "connect", Role: "user", Result: "ok", Revision: 1})
+		tx.Audit(Event{At: now.Add(-6 * 24 * time.Hour), Kind: "connect", Role: "user", Result: "ok", Revision: 2})
+		tx.PutOperation(contracts.Operation{OperationID: "op-old", Result: "ok", StartedAt: t0.Format(time.RFC3339)})
 		for i := 0; i < 250; i++ {
-			tx.PutOperation(contracts.Operation{OperationID: fmt.Sprintf("op%03d", i), Result: "ok", StartedAt: t0.Add(time.Duration(i) * time.Second).Format(time.RFC3339)})
+			tx.PutOperation(contracts.Operation{OperationID: fmt.Sprintf("op%03d", i), Result: "ok", StartedAt: now.Add(time.Duration(i-300) * time.Second).Format(time.RFC3339)})
 		}
 		tx.PutOperation(contracts.Operation{OperationID: "unfinished", Result: "pending", StartedAt: t0.Add(-time.Hour).Format(time.RFC3339)})
 		tx.PutOperation(contracts.Operation{OperationID: "op-last", Result: "ok", StartedAt: now.Format(time.RFC3339)})
@@ -366,6 +367,83 @@ func TestPruneKeepsWhatIsStillNeeded(t *testing.T) {
 	if n := count(`SELECT count(*) FROM operations WHERE id='unfinished'`); n != 1 {
 		t.Error("an unfinished operation was forgotten")
 	}
+	if n := count(`SELECT count(*) FROM operations WHERE id='op-old'`); n != 0 {
+		t.Error("an operation from last week is still there")
+	}
+}
+
+// Whoever prunes every hour never has anything on the disk that is older than
+// the week that people are promised.
+func TestNothingIsKeptLongerThanAWeek(t *testing.T) {
+	a := openAgent(t, filepath.Join(t.TempDir(), "agent.db"), AgentOptions{})
+	update(t, a, func(tx *Tx) {
+		tx.Audit(Event{At: t0, Kind: "connect", Role: "user", Result: "ok"})
+		tx.PutOperation(contracts.Operation{OperationID: "op1", Result: "ok", StartedAt: t0.Format(time.RFC3339)})
+	})
+	left := func() (n int) {
+		if err := a.db.QueryRow(`SELECT (SELECT count(*) FROM audit_events) + (SELECT count(*) FROM operations)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for now := t0.Add(59 * time.Minute); now.Before(t0.Add(9 * 24 * time.Hour)); now = now.Add(PruneEvery) {
+		update(t, a, func(tx *Tx) { tx.Prune(now) })
+		age := now.Sub(t0)
+		if n := left(); n != 2 && age < RecordKept-PruneEvery || n != 0 && age+PruneEvery > RecordKept {
+			t.Fatalf("%d are there after %v", n, age)
+		}
+	}
+}
+
+func TestLogPages(t *testing.T) {
+	a := openAgent(t, filepath.Join(t.TempDir(), "agent.db"), AgentOptions{})
+	update(t, a, func(tx *Tx) {
+		tx.Audit(Event{At: t0.Add(-RecordKept - time.Second), Kind: "too-old", Role: "user", Result: "ok"})
+		for i := range 7 {
+			tx.Audit(Event{At: t0, Kind: fmt.Sprint(i), Role: "user", Op: fmt.Sprint("op", i), Result: "pending", Revision: int64(i)})
+		}
+		tx.Ended("op3", "error", "NO_HANDSHAKE")
+		tx.Ended("", "ok", "") // a line without an operation has its result already
+	})
+	var got []string
+	for before, more, pages := int64(0), true, 0; more; pages++ {
+		list, m, err := a.Events(context.Background(), before, 3, t0)
+		if err != nil || len(list) == 0 || pages > 3 {
+			t.Fatalf("page %d: %v %v", pages, list, err)
+		}
+		for _, e := range list {
+			got = append(got, e.Kind+e.Result+e.Reason)
+		}
+		before, more = list[len(list)-1].ID, m
+	}
+	if want := []string{"6pending", "5pending", "4pending", "3errorNO_HANDSHAKE", "2pending", "1pending", "0pending"}; !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+// The first form of the database called everything "ok" that was accepted. What
+// may be false does not come along.
+func TestOldLogDoesNotComeAlong(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	all := agentMigrations
+	agentMigrations = all[:1]
+	a, err := OpenAgent(path, AgentOptions{})
+	agentMigrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO audit_events(at, kind, role, result, revision) VALUES (?, 'connect', 'user', 'ok', 1)`, ts(t0)); err != nil {
+		t.Fatal(err)
+	}
+	update(t, a, func(tx *Tx) { tx.PutSetting("revision", 41) })
+	a.Close()
+	a = openAgent(t, path, AgentOptions{})
+	if list, _, err := a.Events(context.Background(), 0, 10, t0); err != nil || len(list) > 0 {
+		t.Errorf("%v %v", list, err)
+	}
+	if s := load(t, a); string(s.Settings["revision"]) != "41" {
+		t.Errorf("the settings did not come along: %+v", s)
+	}
 }
 
 // What a person deletes is gone from the disk, not only from the tables.
@@ -388,8 +466,14 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 	}
 	if err := a.Update(context.Background(), func(tx *Tx) error {
 		for i := range 300 {
-			tx.Audit(time.Unix(int64(i), 0), mark, "owner", "ok", int64(i))
+			tx.Audit(Event{At: time.Unix(int64(i), 0), Kind: mark, Role: "user", Result: "ok"})
+			tx.PutOperation(contracts.Operation{OperationID: fmt.Sprint(mark, i), Type: "connect", Result: "ok", StartedAt: t0.Format(time.RFC3339)})
+			tx.PutAnswer(Answer{UID: "1", Key: fmt.Sprint(mark, i), Command: "connection.connect", Digest: []byte{1}, Body: []byte(`{}`), CreatedAt: t0})
+			tx.PutPolicy(PolicyRevision{ID: fmt.Sprint(mark, i), Doc: json.RawMessage(`{}`), State: "confirmed", CreatedAt: t0})
 		}
+		tx.PutPolicy(PolicyRevision{ID: "last", Doc: json.RawMessage(`{"kind":"profile"}`), State: "active", CreatedAt: t0})
+		tx.PutOperation(contracts.Operation{OperationID: "runs", Type: "connect", Result: "pending", StartedAt: t0.Format(time.RFC3339)})
+		tx.PutAnswer(Answer{UID: "1", Key: "unknown", Command: "gateway.confirm", Digest: []byte{1}, CreatedAt: t0})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -405,7 +489,7 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 			t.Errorf("the record is in a copy: %v", f)
 		}
 	}
-	if err := a.Update(context.Background(), func(tx *Tx) error { tx.ClearAudit(); return nil }); err != nil {
+	if err := a.Update(context.Background(), func(tx *Tx) error { tx.ForgetRecord(); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Scrub(context.Background()); err != nil {
@@ -413,6 +497,13 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 	}
 	if f := onDisk(); len(f) > 0 {
 		t.Errorf("still in %v after deleting", f)
+	}
+	s := load(t, a)
+	if len(s.Operations) != 1 || s.Operations[0].OperationID != "runs" || s.LastPolicy.ID != "last" || string(s.LastPolicy.Doc) == "{}" {
+		t.Errorf("what is still needed is gone: %+v", s)
+	}
+	if r, ok, _ := a.Answer(context.Background(), "1", "unknown"); !ok || len(r.Body) != 0 {
+		t.Error("nobody would know any more that this request had begun")
 	}
 	b := openAgent(t, path+".backup", AgentOptions{}) // the copy is a database of its own
 	if _, err := b.Load(context.Background()); err != nil {

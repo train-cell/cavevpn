@@ -37,6 +37,7 @@ type stored struct {
 	Reverse edit   `json:"reverse"`
 	Exit    string `json:"exit,omitempty"`
 	By      string `json:"by"` // the account that made it
+	Op      string `json:"op,omitempty"`
 }
 
 const (
@@ -523,7 +524,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 	if touch {
 		state = policyPending
 	}
-	doc, _ := json.Marshal(stored{Kind: pv.Kind, Change: pv.edit, Reverse: back, Exit: t.exit, By: c.who.UID})
+	doc, _ := json.Marshal(stored{Kind: pv.Kind, Change: pv.edit, Reverse: back, Exit: t.exit, By: c.who.UID, Op: op.OperationID})
 	rev := storage.PolicyRevision{ID: pv.ChangeID, Parent: parent, State: state, Doc: doc, CreatedAt: e.now()}
 	if waiting {
 		// The change that waits stays the last one, so that it can still be taken
@@ -561,7 +562,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 					return
 				default:
 					if f := e.waitWith(next); f != nil {
-						e.finishAfter(e.revertPolicy(rev, back), op.OperationID, "error", f.exact())
+						e.finishAfter(e.revertPolicy(rev, back, nil), op.OperationID, "error", f.exact())
 						return
 					}
 				}
@@ -575,7 +576,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 			e.later(func() {
 				_ = e.lanChanged()
 				if e.co.cur == nil {
-					e.finishAfter(e.revertPolicy(rev, back), op.OperationID, "error", ReasonBlock)
+					e.finishAfter(e.revertPolicy(rev, back, nil), op.OperationID, "error", ReasonBlock)
 					return
 				}
 				_ = e.lead() // before the person tries it
@@ -586,7 +587,7 @@ func (e *Engine) policyApply(c *call) (*change, *agentapi.Error) {
 	default:
 		ch.job = &job{op: op.OperationID, gen: uint64(op.Generation), run: e.reconnect(op.OperationID, next, &hooks{
 			ok:     func() <-chan struct{} { e.watch(rev.ID); return nil },
-			failed: func() <-chan struct{} { return e.revertPolicy(rev, back) },
+			failed: func() <-chan struct{} { return e.revertPolicy(rev, back, nil) },
 		})}
 	}
 	return ch, nil
@@ -655,6 +656,13 @@ func madeBy(rev storage.PolicyRevision) string {
 	return d.By
 }
 
+// operationOf is what applied a stored change.
+func operationOf(rev storage.PolicyRevision) string {
+	var d stored
+	_ = json.Unmarshal(rev.Doc, &d)
+	return d.Op
+}
+
 // waits refuses a second change while one still waits for its answer. Somebody
 // who cannot give that answer learns until when, and nothing about the change.
 func (e *Engine) waits(who agentapi.Caller) *agentapi.Error {
@@ -671,9 +679,16 @@ func (e *Engine) waits(who agentapi.Caller) *agentapi.Error {
 	return err
 }
 
+// takenBack is the line of the log for a change that the agent takes back because
+// nobody confirmed it. op is what does that, if anything does.
+func takenBack(op, result string) *storage.Event {
+	return &storage.Event{Kind: "policy-rolled-back", Role: roleService, Op: op, Result: result}
+}
+
 // revertPolicy takes the stored part of a change back. A way back that leads
-// below the limit of the administrator is not taken: the change stays.
-func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-chan struct{}) {
+// below the limit of the administrator is not taken: the change stays. line is
+// for the log, when it has none about this yet.
+func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit, line *storage.Event) (stored <-chan struct{}) {
 	if e.belowOnTheWayBack(back) != "" {
 		return e.keepPolicy(rev)
 	}
@@ -687,10 +702,16 @@ func (e *Engine) revertPolicy(rev storage.PolicyRevision, back edit) (stored <-c
 			return
 		}
 		n := e.revision() + 1
+		logs, by := e.logs(), operationOf(rev)
 		_ = e.store(func(tx *storage.Tx) error {
 			ch.db(tx)
 			tx.SetPolicyState(rev.ID, policyReverted)
 			tx.PutSetting("revision", n)
+			tx.Ended(by, resultTakenBack, "")
+			if line != nil && logs {
+				line.At, line.Revision = e.now(), n
+				tx.Audit(*line)
+			}
 			return nil
 		})
 		e.update(func(m *model) {
@@ -747,7 +768,7 @@ func (e *Engine) keepPolicy(rev storage.PolicyRevision) (stored <-chan struct{})
 // unconfirmed runs when nobody said in time that the change works.
 func (e *Engine) unconfirmed(id string) {
 	op := e.startOp("policy-rollback")
-	e.rollback(op.OperationID, id)()
+	e.rollback(op.OperationID, id, takenBack(op.OperationID, resultPending))()
 }
 
 func (e *Engine) lastPolicy() (rev storage.PolicyRevision, d stored, ok bool) {
@@ -822,7 +843,7 @@ func (e *Engine) awaited(id string) bool {
 	return d.Exit == id
 }
 
-func (e *Engine) rollback(op, id string) func() {
+func (e *Engine) rollback(op, id string, line *storage.Event) func() {
 	return func() {
 		e.update(func(m *model) { m.confirm = nil })
 		rev, d, ok := e.lastPolicy()
@@ -830,7 +851,7 @@ func (e *Engine) rollback(op, id string) func() {
 			e.finish(op, "error", "NOT_FOUND")
 			return
 		}
-		stored := e.revertPolicy(rev, d.Reverse)
+		stored := e.revertPolicy(rev, d.Reverse, line)
 		if e.belowOnTheWayBack(d.Reverse) != "" {
 			// What is connected is the stronger one, and it works. Cutting it off
 			// would leave the person with a profile that cannot be connected.
@@ -951,7 +972,7 @@ func (e *Engine) policyRollback(c *call) (*change, *agentapi.Error) {
 	}
 	op := e.newOp("policy-rollback")
 	return &change{bump: true, op: &op, audit: "policy-rolled-back", apply: func(m *model) { m.op = op.OperationID },
-		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.rollback(op.OperationID, rev.ID)}}, nil
+		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.rollback(op.OperationID, rev.ID, nil)}}, nil
 }
 
 // unfinishedPolicy takes back a change nobody confirmed before the agent ended.
@@ -973,7 +994,7 @@ func (e *Engine) unfinishedPolicy() {
 		e.m.profiles[p.ProfileID] = p // the start below already needs the old one
 		e.mu.Unlock()
 	}
-	e.revertPolicy(rev, d.Reverse)
+	e.revertPolicy(rev, d.Reverse, takenBack("", "ok"))
 }
 
 // rules lists what the guard does, the fixed part first.

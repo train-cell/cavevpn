@@ -64,6 +64,8 @@ func (e *Engine) slowReader(name string) reader {
 		return e.capabilities
 	case "speed.results":
 		return e.speedResults // the first time it reads a file
+	case "audit.list":
+		return e.auditList
 	case "recovery.inspect":
 		return func(c *call) (any, *agentapi.Error) { return anyError(e.report(c.ctx)) }
 	}
@@ -588,7 +590,7 @@ func (e *Engine) filtersUpdate(c *call) (*change, *agentapi.Error) {
 		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	op := e.newOp("filter-update")
-	return &change{op: &op, events: []string{"filters.changed"}, undo: func() { e.lib.End(req.Category) },
+	return &change{op: &op, audit: "filter-updated", events: []string{"filters.changed"}, undo: func() { e.lib.End(req.Category) },
 		after: func() {
 			e.background(op.OperationID, func(ctx context.Context) string { return e.fetchList(ctx, op.OperationID, src) })
 		}}, nil
@@ -701,14 +703,6 @@ func (e *Engine) Status() contracts.ServiceStatus {
 		}
 	}
 	return s
-}
-
-// ClearAudit empties the administrative record, and the files that held it.
-func (e *Engine) ClearAudit(ctx context.Context) error {
-	if err := e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil }); err != nil {
-		return err
-	}
-	return e.db.Scrub(ctx) // the copies never had it
 }
 
 // FilterAge is the age of the oldest downloaded list in use. It is false when
