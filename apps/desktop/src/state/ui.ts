@@ -2,7 +2,7 @@ import type { Comparison } from "./comparison";
 import type { LaterInstall } from "./updates";
 import type { Preferences } from "@cavevpn/contracts";
 import type { Lang, ThemeName } from "@cavevpn/ui";
-import { isRecord, isString, keep, kept } from "../lib/keep";
+import { isRecord, keep, kept } from "../lib/keep";
 import { createStore, type Store } from "../lib/store";
 
 export const VIEWS = ["map", "profiles", "filters", "firewall", "devices", "metrics", "settings", "help", "recovery", "welcome"] as const;
@@ -38,6 +38,7 @@ export interface UiState {
   mapMode: "globe" | "flat";
   /** Last known preferences, so the window looks right before the agent answers. */
   look: Look;
+  /** Exits that were looked at last. A history, so it stays in memory and ends with the window. */
   recents: readonly string[];
   /** The person is past the first step of the guide, where the language is chosen. */
   welcomed: boolean;
@@ -57,7 +58,6 @@ const LANGUAGES: readonly string[] = ["el", "en", "system"];
 const THEMES: readonly string[] = ["dark", "light", "system", "high-contrast"];
 const MOTIONS: readonly string[] = ["system", "on", "off"];
 const isLook = (v: unknown): v is Look => isRecord(v) && LANGUAGES.includes(v["language"] as string) && THEMES.includes(v["theme"] as string) && MOTIONS.includes(v["reducedMotion"] as string);
-const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 8 && v.every(isString);
 
 export function viewFromHash(hash: string): View {
   const name = hash.replace(/^#\/?/, "");
@@ -65,6 +65,8 @@ export function viewFromHash(hash: string): View {
 }
 
 export function createUi(): Store<UiState> {
+  // Earlier versions stored them.
+  keep("recents", null);
   const store = createStore<UiState>({
     view: viewFromHash(window.location.hash),
     placeId: null,
@@ -80,7 +82,7 @@ export function createUi(): Store<UiState> {
     focus: null,
     mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
-    recents: kept("recents", isIdList) ?? [],
+    recents: [],
     welcomed: false,
     later: null,
     compare: null,
@@ -90,7 +92,6 @@ export function createUi(): Store<UiState> {
     const now = store.get();
     if (now.look !== before.look) keep("look", now.look);
     if (now.mapMode !== before.mapMode) keep("map", now.mapMode);
-    if (now.recents !== before.recents) keep("recents", now.recents);
     before = now;
   });
   return store;
