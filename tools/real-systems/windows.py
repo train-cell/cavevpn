@@ -162,6 +162,7 @@ class Computer:
                                     "NextHop, InterfaceIndex, InterfaceAlias | ConvertTo-Json -Compress"))
         self.router, self.card, self.card_name = way["NextHop"], str(way["InterfaceIndex"]), way["InterfaceAlias"]
         self.macs = self.addresses_of_cards()
+        self.job = common.Job(self.shell("(Get-Process Runner.Listener -ErrorAction SilentlyContinue | Select-Object -First 1).Path", ok=False).strip(), self.report)
 
     # ----------------------------------------------------------------- tools
 
@@ -1223,6 +1224,10 @@ def run(args):
             if missing:
                 m.report.add(name, what, "SKIP", f"needs {', '.join(missing)}", 0)
                 continue
+            with contextlib.suppress(Exception), m.dog.within(180):
+                m.job.rest(m.back_to_off)
+            m.dog.fired.unlink(missing_ok=True)
+            began = time.monotonic()
             try:
                 with m.dog.within(limit):
                     text = f(m)

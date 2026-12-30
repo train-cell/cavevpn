@@ -561,6 +561,7 @@ class PretendedMac(PretendedFilters, macos.Mac):
         (self.work / "keys" / "client.conf").write_text(CONF)
         self.shown = []
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
+        self.job = types.SimpleNamespace(rest=lambda _: None)
         self.exit_process, self.beside, self.taps, self.shut, self.shut_since = None, [], {}, [], 0
         self.anchor, self.asked, self.by_hand, self.states, self.next_port, self.named, self.hup = False, "", "", False, 50000, 193, False
         self.installed = self.loaded = self.on = self.guard = self.card_down = False
@@ -1136,6 +1137,7 @@ class PretendedPC(PretendedFilters, windows.Computer):
         self.shown = []
         self.package, self.tools, self.driver, self.exit_at = Path(args.package), Path(args.tools), args.driver, (common.EXIT, common.PORT)
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
+        self.job = types.SimpleNamespace(rest=lambda _: None)
         self.router, self.card, self.card_name, self.macs, self.names = "10.0.0.1", "4", "Ethernet", [MAC], {MAC: "Ethernet", CABLE: "vEthernet (nat)"}
         self.arrived = self.setups = 0
         self.half = False  # somebody died before he could note the guard
@@ -1573,6 +1575,78 @@ class RehearsalOnWindows(unittest.TestCase):
                 code, phases = self.play(trouble=trouble)
                 self.assertEqual({n: p["text"] for n, p in phases.items() if p["result"] == "FAIL"}, {})
                 self.assertEqual((seen[0][0], seen[-1][1]), ("RUNNING", asked))
+
+
+class TheJob(unittest.TestCase):
+    """The program of GitHub has to be heard while the network is closed for the most part."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home, self.opened, self.now, self.notes = Path(folder.name), 0, 1_800_000_000.0, []
+        (self.home / "_diag").mkdir()
+        self.diary = self.home / "_diag" / "Runner_20261230-121700-utc.log"
+        clock = types.SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.now, sleep=self.sleep)
+        pretended = mock.patch.object(common, "time", clock)
+        pretended.start()
+        self.addCleanup(pretended.stop)
+        self.answers = 0  # when the program gets through, once the network is open
+
+    def sleep(self, seconds):
+        self.now += seconds
+        if self.opened and self.answers and self.now >= self.opened + self.answers:
+            self.renewed()
+            self.answers = 0
+
+    def renewed(self):
+        at = datetime.datetime.fromtimestamp(self.now, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        with open(self.diary, "a", encoding="utf-8") as f:
+            f.write(f"[{at}Z INFO JobDispatcher] Successfully renew job 1, job is valid till 12/30/2026 1:03:30 PM\n[{at}Z WARN GitHubActionsService] failed\n")
+
+    def open(self):
+        self.opened = self.now
+
+    def job(self, program="bin/Runner.Listener"):
+        return common.Job(str(self.home / program) if program else None, types.SimpleNamespace(note=self.notes.append))
+
+    def test_nothing_waits_while_github_hears_of_it(self):
+        self.renewed()
+        job = self.job()
+        self.now += job.PATIENCE - 1
+        job.rest(self.open)
+        self.assertEqual(self.opened, 0)
+
+    def test_the_network_opens_until_github_has_answered(self):
+        self.renewed()
+        job = self.job()
+        self.now += job.PATIENCE + 100
+        self.answers, began = 17, self.now
+        job.rest(self.open)
+        self.assertEqual((self.opened, round(self.now - began), self.notes), (began, 17, []))
+        self.opened = 0
+        job.rest(self.open)
+        self.assertEqual(self.opened, 0, "it has just answered")
+
+    def test_a_machine_that_is_not_heard_goes_on_and_says_so(self):
+        self.renewed()
+        job = self.job()
+        self.now += 300
+        began = self.now
+        job.rest(self.open)
+        self.assertLessEqual(self.now - began, job.WAIT + 2)
+        self.assertIn("has not heard from this machine", self.notes[0])
+
+    def test_without_the_diary_the_network_is_open_for_a_while(self):
+        for program in (None, "elsewhere/bin/Runner.Listener"):
+            self.opened, job = 0, self.job(program)
+            self.now += job.PATIENCE + 1
+            began = self.now
+            job.rest(self.open)
+            self.assertEqual(self.opened, began)
+            self.assertGreaterEqual(self.now - began, 60)
+            self.opened = 0
+            job.rest(self.open)
+            self.assertEqual((self.opened, self.notes), (0, []))
 
 
 class TheWatchdog(unittest.TestCase):

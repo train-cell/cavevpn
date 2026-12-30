@@ -235,6 +235,7 @@ class Mac:
         self.shut, self.shut_since = [], 0  # every time with the guard on, from when until when
         self.taps = {}
         self.card, self.router = self.default_way()
+        self.job = common.Job(self.program_of_the_job(), self.report)
 
     # ----------------------------------------------------------------- tools
 
@@ -739,6 +740,10 @@ class Mac:
                 r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
                 with open(self.report.folder / f"failed-{name}.txt", "a", encoding="utf-8") as f:
                     f.write(f"### {title}: {' '.join(cmd)} [{r.returncode}]\n{r.stdout}{r.stderr}\n")
+
+    def program_of_the_job(self):
+        return next((x.split("/bin/Runner.Listener")[0] + "/bin/Runner.Listener" for x in self.sh("ps", "-axo", "command").stdout.splitlines()
+                     if x.startswith("/") and "/bin/Runner.Listener" in x), None)
 
     def back_to_off(self):
         """The next phase must not inherit what a failed one left behind."""
@@ -1630,14 +1635,17 @@ def run(args):
         for name, what, limit, needs, f in PHASES:
             if args.only and name not in args.only and name not in ("install", "baseline", "import_exit", "uninstall"):
                 continue
-            began = time.monotonic()
-            if began - started > args.minutes * 60 and name != "uninstall":
+            if time.monotonic() - started > args.minutes * 60 and name != "uninstall":
                 m.report.add(name, what, "SKIP", f"no time left after {args.minutes} minutes", 0)
                 continue
             missing = [n for n in needs if n not in done]
             if missing:
                 m.report.add(name, what, "SKIP", f"needs {', '.join(missing)}", 0)
                 continue
+            with contextlib.suppress(Exception), m.dog.within(180):
+                m.job.rest(m.back_to_off)
+            m.dog.fired.unlink(missing_ok=True)
+            began = time.monotonic()
             try:
                 with m.dog.within(limit):
                     text = f(m)

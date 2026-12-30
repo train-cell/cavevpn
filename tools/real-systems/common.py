@@ -12,6 +12,7 @@ the DNS of the computer they run on.
 import argparse
 import base64
 import contextlib
+import datetime
 import ipaddress
 import json
 import os
@@ -531,6 +532,43 @@ class Watchdog:
     def stop(self):
         self.p.kill()
         self.p.wait(10)
+
+
+class Job:
+    """Lets the program that runs this job speak with GitHub.
+
+    It says every minute that the machine is still there. While the guard is on it cannot, which is the point of the guard. After
+    about seven minutes without an answer it gives the job up, however well the test is going, and that looks as if the machine had
+    stopped. So the network has to be open for a moment between two phases. The diary of that program says when that was enough.
+    """
+    PATIENCE = 150  # seconds without an answer before the next phase has to wait. The longest one took four minutes.
+    WAIT = 90
+
+    def __init__(self, program, report):
+        """"program" is the path of Runner.Listener, or nothing when nobody could find it."""
+        self.diary = Path(program).parent.parent / "_diag" if program else None
+        self.report, self.open_until = report, time.time()
+
+    def answered(self):
+        """When GitHub answered last, or nothing without a diary that says so."""
+        times = []
+        with contextlib.suppress(OSError):
+            for file in self.diary.glob("Runner_*.log") if self.diary else ():
+                times += re.findall(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)Z INFO JobDispatcher\] Successfully renew job", file.read_text(errors="replace"), re.M)
+        return datetime.datetime.fromisoformat(max(times) + "+00:00").timestamp() if times else None
+
+    def rest(self, open_the_network):
+        before = self.answered()
+        silent = time.time() - (before or self.open_until)
+        if silent < self.PATIENCE:
+            return
+        open_the_network()
+        end = time.monotonic() + self.WAIT
+        while time.monotonic() < end and (before is None or self.answered() == before):
+            time.sleep(1)
+        self.open_until = time.time()
+        if before and self.answered() == before:
+            self.report.note(f"GitHub has not heard from this machine for {silent + self.WAIT:.0f} s, although the network was open")
 
 
 def watch(deadline_file, fired, owner, open_the_network, alive):
