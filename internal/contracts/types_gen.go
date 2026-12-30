@@ -134,6 +134,12 @@ type ChangePreview struct {
 	AffectedDevices   *int64                   `json:"affectedDevices"`
 	ExpiresAt         string                   `json:"expiresAt"`
 	NeedsConfirmation bool                     `json:"needsConfirmation"`
+	Here              *ChangePreviewHere       `json:"here,omitempty"`
+}
+
+type ChangePreviewHere struct {
+	Notes   []string `json:"notes"`
+	Missing []string `json:"missing,omitempty"`
 }
 
 type ChangePreviewLinesItem struct {

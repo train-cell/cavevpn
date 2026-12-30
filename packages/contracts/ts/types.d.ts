@@ -29,6 +29,10 @@ export interface ChangePreview {
   affectedDevices: number | null;
   expiresAt: string;
   needsConfirmation: boolean;
+  here?: {
+    notes: Array<string>;
+    missing?: Array<string>;
+  };
 }
 
 export interface DiagnosticsPreview {

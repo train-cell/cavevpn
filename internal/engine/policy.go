@@ -180,6 +180,9 @@ func (e *Engine) policyPreview(c *call) (any, *agentapi.Error) {
 	sum := sha256.Sum256(append(b, pv.ChangeID...))
 	pv.DraftHash, pv.BaseRevision, pv.ExpiresAt = hex.EncodeToString(sum[:]), e.revision(), stamp(e.now().Add(previewTime))
 	pv.AffectedDevices = ptr(int64(1))
+	if pv.Profile != nil {
+		pv.Here = e.here(pv.Profile)
+	}
 	pv.NeedsConfirmation = pv.touch
 	if pv.touch && req.Kind != "firewall-rule" {
 		pv.Warnings = append(pv.Warnings, "RECONNECTS")

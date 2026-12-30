@@ -143,6 +143,16 @@ pub struct ChangePreview {
     pub expires_at: String,
     #[serde(rename = "needsConfirmation")]
     pub needs_confirmation: bool,
+    #[serde(rename = "here", default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<ChangePreviewHere>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangePreviewHere {
+    #[serde(rename = "notes")]
+    pub notes: Vec<String>,
+    #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
