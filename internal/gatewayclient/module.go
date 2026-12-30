@@ -54,8 +54,9 @@ type Module struct {
 	jobs  sync.WaitGroup
 
 	// Tests replace these.
-	knock   func(ctx context.Context, private []byte, i invite.Invite, first int, code string) (invite.Answer, int, error)
-	through func(ctx context.Context, i invite.Invite) (invite.Answer, error)
+	patience time.Duration
+	knock    func(ctx context.Context, private []byte, i invite.Invite, first int, code string) (invite.Answer, int, error)
+	through  func(ctx context.Context, i invite.Invite) (invite.Answer, error)
 }
 
 var (
@@ -66,7 +67,7 @@ var (
 
 // New prepares the module. It needs no network and no gateway.
 func New(secrets agentapi.SecretStore) *Module {
-	m := &Module{secrets: secrets, knock: knock, through: through, wake: make(chan struct{}, 1), heard: never}
+	m := &Module{secrets: secrets, knock: knock, through: through, wake: make(chan struct{}, 1), heard: never, patience: patience}
 	m.admin.dial = dialGateway
 	return m
 }
@@ -116,7 +117,7 @@ func (m *Module) Name() string { return "gateway" }
 func (m *Module) Handlers() map[string]agentapi.Handler {
 	return map[string]agentapi.Handler{
 		"gateway.inspect": m.inspect, "gateway.enroll": m.enroll, "gateway.confirm": m.confirm, "gateway.leave": m.leave,
-		"gatewayAdmin.open": m.openChannel, "gatewayAdmin.close": m.closeChannel, "gatewayAdmin.request": m.request,
+		"gatewayAdmin.open": m.openChannel, "gatewayAdmin.close": m.closeChannel, "gatewayAdmin.request": m.request, "gatewayAdmin.read": m.readGateway,
 	}
 }
 

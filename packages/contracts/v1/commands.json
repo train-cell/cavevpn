@@ -1662,6 +1662,60 @@
       }
     },
     {
+      "command": "gatewayAdmin.read",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "path"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/v1/[a-z0-9/_-]+$"
+          },
+          "query": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "status",
+          "body"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer"
+          },
+          "body": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "sessionId": "adm-1",
+          "path": "/v1/devices",
+          "query": {
+            "background": "1"
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {}
+        }
+      }
+    },
+    {
       "command": "updates.check",
       "kind": "mutate",
       "request": {

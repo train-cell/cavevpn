@@ -732,6 +732,18 @@ export interface CommandMap {
       body: Record<string, unknown>;
     };
   };
+  "gatewayAdmin.read": {
+    kind: "read";
+    request: {
+      sessionId: string;
+      path: string;
+      query?: Record<string, unknown>;
+    };
+    response: {
+      status: number;
+      body: Record<string, unknown>;
+    };
+  };
   "updates.check": {
     kind: "mutate";
     request: {

@@ -72,6 +72,7 @@ func (c *channel) hold(n net.Conn) (net.Conn, error) {
 type channels struct {
 	mu   sync.Mutex
 	open map[string]*channel
+	work map[string]*work
 	dial func(ctx context.Context, target, uid string) (net.Conn, error)
 }
 
@@ -88,6 +89,11 @@ func (a *channels) close(id string) {
 	a.mu.Lock()
 	c := a.open[id]
 	delete(a.open, id)
+	for name := range a.work {
+		if strings.HasPrefix(name, id+" ") {
+			delete(a.work, name)
+		}
+	}
 	a.mu.Unlock()
 	if c != nil {
 		c.end()
@@ -97,7 +103,7 @@ func (a *channels) close(id string) {
 func (a *channels) closeAll() {
 	a.mu.Lock()
 	all := a.open
-	a.open = nil
+	a.open, a.work = nil, nil
 	a.mu.Unlock()
 	for _, c := range all {
 		c.end()
@@ -157,6 +163,14 @@ func (m *Module) openChannel(ctx context.Context, c agentapi.Call) (any, *agenta
 	if !netstate.SameCode(b.Code, q.Fingerprint) {
 		return nil, because("PERMISSION_DENIED", "GATEWAY_CODE_DIFFERS")
 	}
+	owner := c.Caller.UID
+	return m.share(ctx, "open "+owner+" "+b.GatewayID+" "+target, 0, func(ctx context.Context) (any, *agentapi.Error) {
+		return m.reach(ctx, b, target, owner)
+	})
+}
+
+// reach opens the channel and makes sure that it ends at the right gateway.
+func (m *Module) reach(ctx context.Context, b *binding, target, owner string) (any, *agentapi.Error) {
 	key, r, ferr := m.load(ctx, b)
 	if ferr != nil {
 		return nil, ferr
@@ -164,11 +178,11 @@ func (m *Module) openChannel(ctx context.Context, c agentapi.Call) (any, *agenta
 	clear(key)
 
 	secure := pinned(r.Invite.ChannelKey)
-	ch := &channel{owner: c.Caller.UID, conns: map[net.Conn]bool{}}
+	ch := &channel{owner: owner, conns: map[net.Conn]bool{}}
 	t := &http.Transport{
 		MaxConnsPerHost: 3, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second, DisableCompression: true,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			raw, err := m.admin.dial(ctx, target, c.Caller.UID)
+			raw, err := m.admin.dial(ctx, target, owner)
 			if err != nil {
 				return nil, err
 			}
@@ -291,6 +305,59 @@ func allowed(method, path string) bool {
 
 var wishKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
+// answer is what a gateway said, whatever it was.
+type answer struct {
+	Status int            `json:"status"`
+	Body   map[string]any `json:"body"`
+}
+
+// readGateway answers gatewayAdmin.read. It is a read for everybody else as well, so
+// it never waits for a change of this computer and no change waits for it.
+func (m *Module) readGateway(ctx context.Context, c agentapi.Call) (any, *agentapi.Error) {
+	var q struct {
+		SessionID string          `json:"sessionId"`
+		Path      string          `json:"path"`
+		Query     json.RawMessage `json:"query"`
+	}
+	if err := read(c, &q); err != nil {
+		return nil, err
+	}
+	return m.see(ctx, q.SessionID, c.Caller.UID, q.Path, q.Query)
+}
+
+const news = "/v1/events/next"
+
+func (m *Module) see(ctx context.Context, session, uid, path string, values json.RawMessage) (any, *agentapi.Error) {
+	if !allowed(http.MethodGet, path) {
+		return nil, because("PERMISSION_DENIED", "ADMIN_CALL")
+	}
+	v, ok := query(values)
+	if !ok {
+		return nil, agentapi.Fail("INVALID_REQUEST")
+	}
+	ch := m.admin.take(session, uid)
+	if ch == nil {
+		return nil, because("NOT_FOUND", "ADMIN_SESSION_OVER")
+	}
+	full := path
+	if len(v) > 0 {
+		full += "?" + v.Encode()
+	}
+	out, err := m.share(ctx, session+" "+full, 0, func(ctx context.Context) (any, *agentapi.Error) {
+		status, body, err := ch.do(ctx, http.MethodGet, full, nil, nil)
+		if err != nil {
+			return nil, unreachable(err)
+		}
+		return answer{status, body}, nil
+	})
+	// The gateway keeps this question open until it has news. To the window that
+	// is no delay: nothing has happened yet, and its next question goes on.
+	if err == working && path == news {
+		return answer{http.StatusOK, map[string]any{"events": []any{}, "last": v.Get("after")}}, nil
+	}
+	return out, err
+}
+
 func (m *Module) request(ctx context.Context, c agentapi.Call) (any, *agentapi.Error) {
 	var q struct {
 		SessionID string          `json:"sessionId"`
@@ -305,26 +372,16 @@ func (m *Module) request(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 	}
 	defer clear(q.Body) // it may hold a password
 	defer clear(c.Payload)
+	if q.Method == http.MethodGet {
+		return m.see(ctx, q.SessionID, c.Caller.UID, q.Path, q.Body)
+	}
 	if !allowed(q.Method, q.Path) {
 		return nil, because("PERMISSION_DENIED", "ADMIN_CALL")
 	}
-	h := http.Header{}
-	path := q.Path
-	if q.Method == http.MethodGet {
-		v, ok := query(q.Body)
-		if !ok {
-			return nil, agentapi.Fail("INVALID_REQUEST")
-		}
-		if len(v) > 0 {
-			path += "?" + v.Encode()
-		}
-		q.Body = nil
-	} else {
-		if q.Key == nil || !wishKey.MatchString(*q.Key) {
-			return nil, because("INVALID_REQUEST", "WISH_KEY_MISSING")
-		}
-		h.Set("Idempotency-Key", *q.Key)
+	if q.Key == nil || !wishKey.MatchString(*q.Key) {
+		return nil, because("INVALID_REQUEST", "WISH_KEY_MISSING")
 	}
+	h := http.Header{"Idempotency-Key": {*q.Key}}
 	if q.IfMatch != nil {
 		h.Set("If-Match", strconv.FormatUint(*q.IfMatch, 10))
 	}
@@ -332,17 +389,18 @@ func (m *Module) request(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 	if ch == nil {
 		return nil, because("NOT_FOUND", "ADMIN_SESSION_OVER")
 	}
-	status, body, err := ch.do(ctx, q.Method, path, q.Body, h)
-	if err != nil {
-		return nil, unreachable(err)
-	}
-	if status == http.StatusOK && q.Method == http.MethodPost {
-		m.ownRevoked(q.Path)
-	}
-	return struct {
-		Status int            `json:"status"`
-		Body   map[string]any `json:"body"`
-	}{status, body}, nil
+	body := bytes.Clone(q.Body)
+	return m.share(ctx, q.SessionID+" "+*q.Key, mark(body, q.Method, q.Path, h.Get("If-Match")), func(ctx context.Context) (any, *agentapi.Error) {
+		defer clear(body)
+		status, said, err := ch.do(ctx, q.Method, q.Path, body, h)
+		if err != nil {
+			return nil, unreachable(err)
+		}
+		if status == http.StatusOK && q.Method == http.MethodPost {
+			m.ownRevoked(q.Path)
+		}
+		return answer{status, said}, nil
+	})
 }
 
 // ownRevoked notices that this computer just ended its own access. A gateway

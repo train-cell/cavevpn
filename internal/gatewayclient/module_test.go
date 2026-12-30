@@ -395,7 +395,7 @@ func (w *world) ask(session, method, path string, body any) reply {
 		q["idempotencyKey"] = fmt.Sprintf("wish-%08d", wishes)
 	}
 	var r reply
-	w.ok("gatewayAdmin.request", q, &r)
+	w.until("gatewayAdmin.request", q, &r) // checking a password takes its time on a busy computer
 	return r
 }
 
