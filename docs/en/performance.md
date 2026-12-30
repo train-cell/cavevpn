@@ -20,9 +20,9 @@ Every path played two videos at once for 30 minutes: 25 Mbit/s over TCP and 8 Mb
 | Combined protection | 262.6 Mbit/s | 94.9 % | 0.92 and 1.39 ms | 0 | 0 |
 | Straight to the exit server | 260.6 Mbit/s | 94.1 % | 0.38 ms, p95 no different | 0 | 0 |
 
-The videos began after 0.9 to 2.6 seconds, without a VPN after 1.5. The buffer never held less than 7 seconds. Single downloads went down to 114 Mbit/s while the computer did other work, also without a VPN (223 Mbit/s), so read the median.
+The videos began after 0.9 to 2.6 seconds, without a VPN after 1.5. The buffer never held less than 7 seconds.
 
-A second run of 30 minutes with a later version gave 271.4, 240.6, 226.5 and 257.5 Mbit/s for the four paths, 97.8 % through the house, again with no pause and no packet outside.
+A second run of 30 minutes with a later version, while the computer did much other work, gave 271.4, 240.6, 226.5 and 257.5 Mbit/s for the four paths. That is 97.8, 86.7, 81.7 and 92.8 % of the speed without a VPN, so combined protection stayed only just above the target. Again there was no pause and no packet outside. Single downloads went down to 90 Mbit/s, and to 148 without a VPN, so read the median.
 
 Over 30 minutes the memory did not grow:
 
@@ -36,7 +36,7 @@ The work of WireGuard itself happens in the kernel and is not part of these perc
 
 ## Connecting and changing the server
 
-30 connections and 10 changes on each of three Linux systems, with the server next door. Median, and p95 in parentheses:
+30 connections and 30 changes on each of three Linux systems, with the server next door. Median, and p95 in parentheses; the pause comes from 10 of the changes:
 
 | In milliseconds | Ubuntu | Ubuntu with NetworkManager | Fedora |
 |---|---|---|---|
@@ -44,7 +44,7 @@ The work of WireGuard itself happens in the kernel and is not part of these perc
 | Change the server, until applications get through | 34 (49) | 34 (52) | 43 (66) |
 | Longest pause in the traffic when the server changes | 7 (10) | 14 (24) | 18 (28) |
 
-A real server is further away. With one 40 ms away, the slowest of 10 connections took 147 ms. How this is measured, and the comparison with plain WireGuard, is in [Adapter conformance](../adapter-conformance.md#timing-on-linux).
+A real server is further away. With one 40 ms away, the slowest of 10 connections took 202 ms and the slowest of 10 changes 107 ms, on Ubuntu. How this is measured, and the comparison with plain WireGuard, is in [Adapter conformance](../adapter-conformance.md#timing-on-linux).
 
 ## The home gateway
 
