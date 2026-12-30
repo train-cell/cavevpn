@@ -5,6 +5,7 @@ import { Button, EmptyState, TextField } from "@cavevpn/ui";
 import { normalizeName } from "@cavevpn/atlas";
 import { useApp, useLang, useText, useUi } from "../app";
 import { EXIT_SERVER } from "../lib/commands";
+import { COMMAND } from "../lib/keys";
 import { HOW_TO_ADD, SPEED_NUMBERS } from "../lib/topics";
 import { texts, type Texts } from "../lib/text";
 import { FailureOf, Group } from "./parts";
@@ -22,6 +23,7 @@ const T = texts({
   "k.search": ["Αναζήτηση τοποθεσίας ή εξόδου", "Search for a place or an exit"],
   "k.pages": ["Σελίδες με τη σειρά της πλοήγησης", "Pages in the order of the navigation"],
   "k.settings": ["Ρυθμίσεις", "Settings"],
+  "k.size": ["Μεγαλύτερο, μικρότερο ή κανονικό κείμενο", "Larger, smaller or normal text"],
   "k.arrows": ["Μετακίνηση στη λίστα και περιστροφή του χάρτη", "Move in the list and turn the map"],
   "k.open": ["Άνοιγμα και κλείσιμο χώρας", "Open and close a country"],
   "k.enter": ["Προβολή στον χάρτη, χωρίς σύνδεση", "Show on the map, without connecting"],
@@ -116,8 +118,6 @@ const TOPICS: Texts[] = [
 ];
 
 const GUIDES: readonly HelpTopic[] = ["getting-started", "exit-server", "gateway", "recovery", "privacy", "wireguard-apps"];
-const mac = /Mac/.test(navigator.userAgent);
-const COMMAND = mac ? "⌘" : "Ctrl";
 
 export default function Help(): ReactElement {
   const app = useApp();
@@ -141,6 +141,7 @@ export default function Help(): ReactElement {
     ["k.search", <Keys key="1" all={[COMMAND, "K"]} />],
     ["k.pages", <Keys key="2" all={[COMMAND, "1–6"]} />],
     ["k.settings", <Keys key="3" all={[COMMAND, ","]} />],
+    ["k.size", <Keys key="8" all={[COMMAND, "+", "−", "0"]} />],
     ["k.arrows", <Keys key="4" all={["↑", "↓", "←", "→"]} />],
     ["k.open", <Keys key="5" all={["→", "←"]} />],
     ["k.enter", <Keys key="6" all={["Enter"]} />],

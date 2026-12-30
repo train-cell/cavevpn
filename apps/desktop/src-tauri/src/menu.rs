@@ -8,10 +8,17 @@ pub fn install(_: &AppHandle) -> tauri::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
+const LARGER: &str = "size://larger";
+#[cfg(target_os = "macos")]
+const SMALLER: &str = "size://smaller";
+#[cfg(target_os = "macos")]
+const NORMAL: &str = "size://normal";
+
+#[cfg(target_os = "macos")]
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     use crate::App;
     use tauri::{
-        menu::{MenuBuilder, SubmenuBuilder},
+        menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
         Manager,
     };
     let lang = app.state::<App>().hub.lang();
@@ -33,6 +40,18 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .paste_with_text(say("Paste", "Επικόλληση"))
         .select_all_with_text(say("Select All", "Επιλογή όλων"))
         .build()?;
+    // The page changes the size and keeps it. The names are its events, in
+    // `bridge/textSize.ts`.
+    let size = |id, en, el, keys| {
+        MenuItemBuilder::with_id(id, say(en, el))
+            .accelerator(keys)
+            .build(app)
+    };
+    let view = SubmenuBuilder::new(app, say("View", "Προβολή"))
+        .item(&size(NORMAL, "Actual Size", "Πραγματικό μέγεθος", "Cmd+0")?)
+        .item(&size(LARGER, "Zoom In", "Μεγέθυνση", "Cmd+=")?)
+        .item(&size(SMALLER, "Zoom Out", "Σμίκρυνση", "Cmd+-")?)
+        .build()?;
     let window = SubmenuBuilder::new(app, say("Window", "Παράθυρο"))
         .minimize_with_text(say("Minimize", "Ελαχιστοποίηση"))
         .fullscreen_with_text(say("Full Screen", "Πλήρης οθόνη"))
@@ -40,8 +59,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .close_window_with_text(say("Close Window", "Κλείσιμο παραθύρου"))
         .build()?;
     let menu = MenuBuilder::new(app)
-        .items(&[&about, &edit, &window])
+        .items(&[&about, &edit, &view, &window])
         .build()?;
     app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        let chosen = [LARGER, SMALLER, NORMAL]
+            .into_iter()
+            .find(|size| event.id() == size);
+        if let Some(size) = chosen {
+            app.state::<App>().hub.outbox.signal(size);
+        }
+    });
     Ok(())
 }

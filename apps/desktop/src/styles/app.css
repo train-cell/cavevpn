@@ -1175,6 +1175,11 @@
     display: block;
   }
 
+  /* It takes a line of its own before it breaks between letters. */
+  .strip__proof {
+    flex-basis: auto;
+  }
+
   .column--drawer,
   .details {
     position: static;

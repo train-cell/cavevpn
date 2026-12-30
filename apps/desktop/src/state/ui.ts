@@ -38,6 +38,8 @@ export interface UiState {
   mapMode: "globe" | "flat";
   /** Last known preferences, so the window looks right before the agent answers. */
   look: Look;
+  /** How large the window draws everything, in per cent. It belongs to this screen, so the service does not know it. */
+  textSize: TextSize;
   /** Exits that were looked at last. A history, so it stays in memory and ends with the window. */
   recents: readonly string[];
   /** The person is past the first step of the guide, where the language is chosen. */
@@ -53,6 +55,10 @@ export interface Look {
   theme: Preferences["theme"];
   reducedMotion: Preferences["reducedMotion"];
 }
+
+export const TEXT_SIZES = [100, 125, 150, 175, 200] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
+const isTextSize = (v: unknown): v is TextSize => (TEXT_SIZES as readonly unknown[]).includes(v);
 
 const LANGUAGES: readonly string[] = ["el", "en", "system"];
 const THEMES: readonly string[] = ["dark", "light", "system", "high-contrast"];
@@ -82,6 +88,7 @@ export function createUi(): Store<UiState> {
     focus: null,
     mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
+    textSize: kept("size", isTextSize) ?? 100,
     recents: [],
     welcomed: false,
     later: null,
@@ -91,6 +98,7 @@ export function createUi(): Store<UiState> {
   store.subscribe(() => {
     const now = store.get();
     if (now.look !== before.look) keep("look", now.look);
+    if (now.textSize !== before.textSize) keep("size", now.textSize);
     if (now.mapMode !== before.mapMode) keep("map", now.mapMode);
     before = now;
   });

@@ -57,6 +57,14 @@ test("the first picture already has the right look, before the app has loaded", 
   expect(await page.evaluate(() => [document.documentElement.lang, document.documentElement.dataset["motion"]])).toEqual(["en", "off"]);
 });
 
+test("in a browser the keys for the size stay with the browser", async ({ page }) => {
+  await page.goto("/#/settings");
+  await expect(page.getByRole("radio").first()).toBeAttached();
+  await expect(page.getByRole("radio", { name: "150%" })).toHaveCount(0);
+  const free = await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "+", ctrlKey: true, cancelable: true })));
+  expect(free).toBe(true);
+});
+
 test.describe("with the shell", () => {
   /** What the shell puts into the window, reduced to what the page calls. */
   test.beforeEach(async ({ page }) => {
@@ -139,6 +147,54 @@ test.describe("with the shell", () => {
       await expect(page.locator("body")).not.toContainText(/Αυτή η σελίδα δεν άνοιξε|This page did not open/);
     }
     expect(problems).toEqual([]);
+  });
+
+  test("the text grows with the keyboard, the menu and the settings, and stays so after a restart", async ({ page }) => {
+    type Shell = { calls: { name: string; args: { value?: number } }[]; fire: (event: string, payload: unknown) => void };
+    // What the shell was asked to draw. The first one is the size at the start.
+    const sizes = (): Promise<(number | undefined)[]> => page.evaluate(() => (window as unknown as { shellForTest: Shell }).shellForTest.calls.filter((c) => c.name === "plugin:webview|set_webview_zoom").map((c) => c.args.value));
+    const menu = (step: string): Promise<void> => page.evaluate((name) => (window as unknown as { shellForTest: Shell }).shellForTest.fire(`size://${name}`, null), step);
+    await page.addInitScript(() => localStorage.getItem("cavevpn.look") ?? localStorage.setItem("cavevpn.look", JSON.stringify({ language: "en", theme: "dark", reducedMotion: "on" })));
+    await page.goto("/");
+    await expect(page.getByTestId("map")).toHaveAttribute("data-status", "globe", { timeout: 15_000 });
+    expect(await sizes()).toEqual([1]);
+
+    // Also while the map has the focus, which knows plus and minus for itself.
+    await page.locator(".map").focus();
+    await page.keyboard.press("Control+=");
+    await page.keyboard.press("Meta+Shift++");
+    await page.keyboard.press("Control+-");
+    expect(await sizes()).toEqual([1, 1.25, 1.5, 1.25]);
+    // And with a dialog in front, because the person may want to read just that.
+    await page.getByRole("button", { name: "Add exit" }).first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Control+-");
+    await page.keyboard.press("Control+=");
+    expect((await sizes()).slice(4)).toEqual([1, 1.25]);
+    await page.keyboard.press("Escape");
+    for (const step of ["larger", "larger", "larger", "larger", "smaller"]) await menu(step);
+    expect((await sizes()).slice(6)).toEqual([1.5, 1.75, 2, 1.75]);
+
+    await page.evaluate(() => (location.hash = "#/settings"));
+    const choice = page.getByRole("group", { name: "Text size" });
+    await expect(choice.getByRole("radio", { name: "175%" })).toBeChecked();
+    await choice.getByRole("radio", { name: "150%" }).check({ force: true });
+    expect((await sizes()).at(-1)).toBe(1.5);
+
+    // The size is there before the app has loaded.
+    await page.route(/assets\/.*\.js$/, (route) => route.abort());
+    await page.reload();
+    expect(await sizes()).toEqual([1.5]);
+    await page.unroute(/assets\/.*\.js$/);
+    await page.reload();
+    await expect(choice.getByRole("radio", { name: "150%" })).toBeChecked();
+    // In the guide it stands on the first step, for whoever cannot read the second.
+    await page.evaluate(() => (location.hash = "#/welcome"));
+    await expect(page.getByText("Step 1 of 4")).toBeVisible();
+    await expect(choice.getByRole("radio", { name: "150%" })).toBeChecked();
+    await page.keyboard.press("Control+0");
+    await expect(choice.getByRole("radio", { name: "100%" })).toBeChecked();
+    expect((await sizes()).at(-1)).toBe(1);
   });
 
   test("an unknown word from the shell counts as no confirmation", async ({ page }) => {

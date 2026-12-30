@@ -3,8 +3,11 @@ import { LifeBuoy } from "lucide-react";
 import type { Preferences } from "@cavevpn/contracts";
 import { Badge, Button, Segmented, Switch, TextField } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, usePending, useReady, useText, useUi } from "../app";
+import { canEnlarge } from "../bridge/textSize";
+import { COMMAND } from "../lib/keys";
 import { texts } from "../lib/text";
 import { PlaceField } from "../places/PlaceField";
+import { TEXT_SIZES, type TextSize } from "../state/ui";
 import { FailureOf, Group, Loaded, toFirstError } from "./parts";
 import { Updates } from "./Updates";
 
@@ -18,6 +21,8 @@ const T = texts({
   dark: ["Σκούρο", "Dark"],
   light: ["Ανοιχτό", "Light"],
   "high-contrast": ["Υψηλή αντίθεση", "High contrast"],
+  size: ["Μέγεθος κειμένου", "Text size"],
+  sizeHint: [`Μεγαλώνει ό,τι δείχνει το παράθυρο. Αλλάζει και με ${COMMAND} μαζί με +, − ή 0.`, `Everything in the window grows. ${COMMAND} with +, − or 0 does the same.`],
   motion: ["Κίνηση", "Motion"],
   "motion.off": ["Κανονική", "Normal"],
   "motion.on": ["Λιγότερη", "Reduced"],
@@ -112,6 +117,7 @@ export function Look(): ReactElement {
   const ready = useReady();
   const saved = useAgent((s) => s.service.data?.preferences ?? null);
   const own = useUi((s) => s.look);
+  const size = useUi((s) => s.textSize);
   const patch = usePatch();
   const look = saved ?? own;
   const set = (change: Partial<Pick<Preferences, "language" | "theme" | "reducedMotion">>): void => {
@@ -131,6 +137,15 @@ export function Look(): ReactElement {
           <span aria-hidden="true">{t("theme")}</span>
           <Segmented label={t("theme")} name="theme" value={look.theme} onChange={(theme) => set({ theme })} choices={(["system", "dark", "light", "high-contrast"] as const).map((value) => ({ value, label: t(value) }))} />
         </div>
+        {canEnlarge() ? (
+          <div className="row row--between">
+            <span className="line__text">
+              <span aria-hidden="true">{t("size")}</span>
+              <span className="cv-muted">{t("sizeHint")}</span>
+            </span>
+            <Segmented label={t("size")} name="size" value={String(size)} onChange={(next) => app.ui.set({ textSize: Number(next) as TextSize })} choices={TEXT_SIZES.map((value) => ({ value: String(value), label: `${value}%` }))} />
+          </div>
+        ) : null}
         <div className="row row--between">
           <span aria-hidden="true">{t("motion")}</span>
           <Segmented label={t("motion")} name="motion" value={look.reducedMotion} onChange={(reducedMotion) => set({ reducedMotion })} choices={[{ value: "system", label: t("system") }, { value: "off", label: t("motion.off") }, { value: "on", label: t("motion.on") }]} />
