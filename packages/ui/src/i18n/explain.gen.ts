@@ -4,7 +4,7 @@ type Texts = Readonly<Record<string, readonly [string, string, string, string]>>
 
 /** Why something happened: Greek title and advice, then English title and advice. */
 export const EXPLAINED: Texts = {
-  PERMISSION_DENIED: ["Δεν δόθηκε άδεια δικτύου", "Δοκίμασε ξανά και δέξου την ερώτηση του συστήματος.", "Permission for the network was not given", "Try again and accept the question of the system."],
+  PERMISSION_DENIED: ["Δεν υπάρχει άδεια για αυτή την αλλαγή", "Η άδεια δίνεται μία φορά, στην εγκατάσταση, και το σύστημα δεν ξαναρωτά. Αν λείπει, εγκατάστησε ξανά το Cave VPN ως διαχειριστής.", "There is no permission for this change", "It is given once, at installation, and the system does not ask again. If it is missing, install Cave VPN again as an administrator."],
   POLICY_MANAGED: ["Αυτή τη ρύθμιση ελέγχει ο διαχειριστής του συστήματος", "", "The administrator of this computer controls this setting", ""],
   AGENT_UNREACHABLE: ["Δεν μπορώ να επιβεβαιώσω την τρέχουσα προστασία", "Η υπηρεσία δεν απαντά. Τρέξε το πρόγραμμα ανάκτησης.", "The current protection cannot be confirmed", "The service does not answer. Run the recovery program."],
   PROFILE_UNSUPPORTED: ["Το προφίλ ζητά κάτι που δεν είναι διαθέσιμο εδώ", "Δες τι λείπει ή άλλαξε το προφίλ.", "The profile asks for something that is not available here", "See what is missing, or change the profile."],
@@ -51,7 +51,7 @@ export const EXPLAINED: Texts = {
   FILTERS_INCOMPLETE: ["Η Συνδυασμένη προστασία δεν έχει όλα τα φίλτρα της", "Τα υπόλοιπα ισχύουν. Δες στα φίλτρα ποια είναι κλειστά ή χρειάζονται λίστα.", "Combined protection does not have all of its filters", "The rest of it holds. See under filters which ones are off or need a list."],
   FILTERS_NOT_KNOWN: ["Η οικιακή πύλη δεν λέει ποια φίλτρα εφαρμόζει, οπότε η Συνδυασμένη προστασία δεν επιβεβαιώνεται ολόκληρη", "Ενημέρωσε την πύλη ή έλεγξε εκεί τα φίλτρα αυτού του υπολογιστή.", "The home gateway does not say which filters it uses, so not all of combined protection is confirmed", "Update the gateway, or check the filters of this computer there."],
   DNS_PORT_IN_USE: ["Άλλο πρόγραμμα χρησιμοποιεί τη θύρα του DNS", "Κλείσε το άλλο πρόγραμμα DNS ή διάλεξε προφίλ χωρίς τοπικά φίλτρα.", "Another program uses the DNS port", "Close the other DNS program, or choose a profile without local filters."],
-  DNS_PROGRAM_MISSING: ["Λείπει το πρόγραμμα Unbound", "Εγκατάστησέ το και δοκίμασε ξανά.", "The program Unbound is missing", "Install it and try again."],
+  DNS_PROGRAM_MISSING: ["Λείπει το πρόγραμμα Unbound", "Έρχεται μαζί με το Cave VPN, οπότε εγκατάστησέ το ξανά. Στο Linux αρκεί και το πακέτο unbound του συστήματος.", "The program Unbound is missing", "It comes with Cave VPN, so install that again. On Linux the package unbound of the system works as well."],
   DNS_PROVIDER_UNTRUSTED: ["Ο πάροχος DNS δεν απέδειξε ποιος είναι", "Μπορεί κάποιος να παρεμβαίνει. Δοκίμασε από άλλο δίκτυο.", "The DNS provider did not prove who it is", "Somebody may be interfering. Try from another network."],
   DNS_PROVIDER_UNREACHABLE: ["Ο πάροχος DNS δεν απαντά", "Δοκίμασε ξανά ή διάλεξε άλλον.", "The DNS provider does not answer", "Try again, or choose another one."],
   DNSSEC_FAILED: ["Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής", "Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο.", "A DNS answer did not pass its signature check", "It was not used. Try again, or choose another provider."],

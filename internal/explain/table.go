@@ -3,7 +3,7 @@ package explain
 // Greek first, English second. Short, complete sentences: what is the case, and
 // what somebody can do about it.
 var table = []Entry{
-	{"PERMISSION_DENIED", Refusals, Text{"Δεν δόθηκε άδεια δικτύου.", "Δοκίμασε ξανά και δέξου την ερώτηση του συστήματος."}, Text{"Permission for the network was not given.", "Try again and accept the question of the system."}},
+	{"PERMISSION_DENIED", Refusals, Text{"Δεν υπάρχει άδεια για αυτή την αλλαγή.", "Η άδεια δίνεται μία φορά, στην εγκατάσταση, και το σύστημα δεν ξαναρωτά. Αν λείπει, εγκατάστησε ξανά το Cave VPN ως διαχειριστής."}, Text{"There is no permission for this change.", "It is given once, at installation, and the system does not ask again. If it is missing, install Cave VPN again as an administrator."}},
 	{"POLICY_MANAGED", Refusals, Text{"Αυτή τη ρύθμιση ελέγχει ο διαχειριστής του συστήματος.", ""}, Text{"The administrator of this computer controls this setting.", ""}},
 	{"AGENT_UNREACHABLE", Refusals, Text{"Δεν μπορώ να επιβεβαιώσω την τρέχουσα προστασία. Η υπηρεσία δεν απαντά.", "Τρέξε το πρόγραμμα ανάκτησης."}, Text{"The current protection cannot be confirmed. The service does not answer.", "Run the recovery program."}},
 	{"PROFILE_UNSUPPORTED", Refusals, Text{"Το προφίλ ζητά κάτι που δεν είναι διαθέσιμο εδώ.", "Δες τι λείπει ή άλλαξε το προφίλ."}, Text{"The profile asks for something that is not available here.", "See what is missing, or change the profile."}},
@@ -52,7 +52,7 @@ var table = []Entry{
 	{"FILTERS_NOT_KNOWN", States, Text{"Η οικιακή πύλη δεν λέει ποια φίλτρα εφαρμόζει, οπότε η Συνδυασμένη προστασία δεν επιβεβαιώνεται ολόκληρη.", "Ενημέρωσε την πύλη ή έλεγξε εκεί τα φίλτρα αυτού του υπολογιστή."}, Text{"The home gateway does not say which filters it uses, so not all of combined protection is confirmed.", "Update the gateway, or check the filters of this computer there."}},
 
 	{"DNS_PORT_IN_USE", Checks, Text{"Άλλο πρόγραμμα χρησιμοποιεί τη θύρα του DNS.", "Κλείσε το άλλο πρόγραμμα DNS ή διάλεξε προφίλ χωρίς τοπικά φίλτρα."}, Text{"Another program uses the DNS port.", "Close the other DNS program, or choose a profile without local filters."}},
-	{"DNS_PROGRAM_MISSING", Checks, Text{"Λείπει το πρόγραμμα Unbound.", "Εγκατάστησέ το και δοκίμασε ξανά."}, Text{"The program Unbound is missing.", "Install it and try again."}},
+	{"DNS_PROGRAM_MISSING", Checks, Text{"Λείπει το πρόγραμμα Unbound.", "Έρχεται μαζί με το Cave VPN, οπότε εγκατάστησέ το ξανά. Στο Linux αρκεί και το πακέτο unbound του συστήματος."}, Text{"The program Unbound is missing.", "It comes with Cave VPN, so install that again. On Linux the package unbound of the system works as well."}},
 	{"DNS_PROVIDER_UNTRUSTED", Checks, Text{"Ο πάροχος DNS δεν απέδειξε ποιος είναι.", "Μπορεί κάποιος να παρεμβαίνει. Δοκίμασε από άλλο δίκτυο."}, Text{"The DNS provider did not prove who it is.", "Somebody may be interfering. Try from another network."}},
 	{"DNS_PROVIDER_UNREACHABLE", Checks, Text{"Ο πάροχος DNS δεν απαντά.", "Δοκίμασε ξανά ή διάλεξε άλλον."}, Text{"The DNS provider does not answer.", "Try again, or choose another one."}},
 	{"DNSSEC_FAILED", Checks, Text{"Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής.", "Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο."}, Text{"A DNS answer did not pass its signature check.", "It was not used. Try again, or choose another provider."}},
