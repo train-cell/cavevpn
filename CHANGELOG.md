@@ -110,6 +110,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- Windows: when the network offers a route of its own to some addresses, the app says so and keeps the tunnel for everything else. It could take that for a lost route and end the connection.
 - Windows: when the driver of WireGuard is missing, the app says where to put it. It said to install Cave VPN again, which does not bring the driver.
 - Windows: local filters no longer ask for the driver of WireGuard. They use no tunnel, but without the driver they were refused.
 - When the home gateway closed the path of a device behind an exit, it answered the website that was still sending with a reset. That packet left over the line of the house, so the provider could see the address of the website. Such answers are dropped now without a word.
