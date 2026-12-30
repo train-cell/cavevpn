@@ -648,11 +648,20 @@ class Mac:
         except Refused:
             return False
 
-    def add_profile(self, name, failure):
+    def add_profile(self, name, failure, **other):
         self.ask("profiles.save", {"profile": {
             "profileId": name, "displayName": name, "routingMode": "DIRECT", "dnsPolicy": "tunnel", "failureMode": failure, "preferredExitId": None,
             "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0,
-            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}, **other}})
+
+    def processes(self, program):
+        """Number and account of every process of this program."""
+        out = {}
+        for line in self.sh("ps", "-axww", "-o", "pid=,user=,comm=").stdout.splitlines():
+            pid, user, path = line.split(None, 2)
+            if path == f"{HOME}/bin/{program}":
+                out[int(pid)] = user
+        return out
 
     def connect(self, profile="manual"):
         began = time.monotonic()
@@ -964,6 +973,29 @@ def baseline(m):
     check(t[f"tcp4@{NEAR}"]["answered"] and t["tcp6"]["answered"] and t[f"udp4@{NEAR}"]["answered"], f"nobody answers: {t}")
     m.report.keep("baseline.json", {"programs": t, "sent": s})
     return f"seen as {seen['IPv4']} and {seen['IPv6']}; counted {m.card} {s[m.card]['kinds']} and {NEAR} {s[NEAR]['kinds']}"
+
+
+@phase("Filters without a VPN: are names stopped on this Mac, does every other question leave encrypted, and is all as before afterwards?", 240, ("install", "baseline"))
+def filters(m):
+    before = m.picture()
+    said = common.filters_on(m)
+    who = m.processes("unbound")
+    check(len(who) == 1 and {*who.values()} == {"_cavevpndns"}, f"Unbound runs as {who}")
+    began = time.time()
+    common.names_are_filtered(m)
+    m.traffic(2)
+    s = m.sent(began)
+    kinds = {c: t["kinds"] for c, t in s.items()}
+    check(not any("dns" in k for k in kinds.values()), f"questions left without encryption: {kinds}")
+    check(kinds[m.card].get("tcp4"), f"without a VPN ordinary traffic should pass: {kinds}")
+    old = [*who]
+    m.sh("kill", "-9", old[0])
+    took = common.back_again(m, lambda: [p for p in m.processes("unbound") if p not in old])
+    common.filters_off(m, "unbound", "cavevpn-agent")
+    check(not m.rules(), f"the filters are off, and the anchor is not empty: {m.rules()}")
+    n = m.same_as(before)
+    check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
+    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
 
 
 @phase("How does this macOS choose among name servers? Without the program under test.", 100, ("baseline",))

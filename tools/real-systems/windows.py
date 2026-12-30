@@ -337,11 +337,22 @@ class Computer:
         m = re.search(r"PID\s*:\s*(\d+)", self.sh("sc", "queryex", SERVICE, ok=False).stdout)
         return int(m[1]) if m else 0
 
-    def add_profile(self, name, failure):
+    def add_profile(self, name, failure, **other):
         self.ask("profiles.save", {"profile": {
             "profileId": name, "displayName": name, "routingMode": "DIRECT", "dnsPolicy": "tunnel", "failureMode": failure, "preferredExitId": None,
             "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0,
-            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+            "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}, **other}})
+
+    def address_of(self, name):
+        """What an ordinary program gets for a name, from the resolver of the system."""
+        r = self.sh(sys.executable, "-c", "import socket, sys\ntry: print(*{a[4][0] for a in socket.getaddrinfo(sys.argv[1], 80)})\nexcept socket.gaierror: pass", name, timeout=40)
+        return r.stdout.split()
+
+    def processes(self, program):
+        """Number and account of every process of this name."""
+        return {int(x["ProcessId"]): x["who"] for x in json.loads(self.shell(
+            f"ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter \"Name='{program}'\" | Select-Object ProcessId, "
+            "@{n='who';e={(Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User}})") or "[]")}
 
     def quiet(self):
         """What Go prints about a panic shows the first bytes of every argument, and an argument can be a key. The setup has to turn that off."""
@@ -518,6 +529,7 @@ def baseline(m):
 def import_exit(m):
     keys = m.work / "keys"
     if m.driver:
+        keys.mkdir(parents=True, exist_ok=True)  # Docker makes no folder of its own here
         at = m.container("cavevpn-exit", "-plain", "-dir", "C:\\keys", options=("-v", f"{keys}:C:\\keys"))
         m.exit_at, m.macs = (at, PORT), m.addresses_of_cards()
     else:
@@ -550,6 +562,26 @@ def refused(m):
     n = m.same_as(before)
     check(m.open_now(), "the network is closed")
     return f"manual and strict: PROFILE_UNSUPPORTED, {DRIVER}; {n} lines of system state are the same"
+
+
+@phase("Filters without a VPN: are names stopped on this computer, does every other question leave encrypted, and is all as before afterwards?", 240, ("install", "baseline"))
+def filters(m):
+    said = common.filters_on(m)
+    who = m.processes("unbound.exe")
+    check(len(who) == 1 and {*who.values()} == {"LOCAL SERVICE"}, f"Unbound runs as {who}")
+    with m.counting() as packets:
+        common.names_are_filtered(m)
+        m.traffic(2)
+    s = m.tally(packets)
+    check("dns" not in s["kinds"], f"questions left without encryption: {s['kinds']}")
+    check(s["kinds"].get("tcp4"), f"without a VPN ordinary traffic should pass: {s['kinds']}")
+    old = [*who]
+    m.sh("taskkill", "/f", "/pid", old[0])
+    took = common.back_again(m, lambda: [p for p in m.processes("unbound.exe") if p not in old])
+    common.filters_off(m, "unbound.exe", "cavevpn-agent.exe")
+    n = m.same_as(m.usual)
+    check(m.address_of(common.GOOD_NAME), "names do not work after the filters are off")
+    return f"{said}; Unbound runs as {[*who.values()][0]}, 0 questions left without encryption, killed it was back after {took:.1f} s; {n} lines are the same afterwards"
 
 
 @phase("The guard in the real filtering platform: does it hold, for whom, and does it go?", 240, ("baseline",))

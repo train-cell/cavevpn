@@ -350,6 +350,52 @@ def look_for(keys, places, programs):
     return found + [f"an argument of {line.split()[0]}" for line in programs if any(w in line.encode() for w in ways)], files
 
 
+GOOD_NAME, BAD_NAME = "github.com", "doubleclick.net"  # the second is on the list for ads that comes with the app
+BACK, GONE = 30, 20  # seconds until a new Unbound is there, and until the last one has ended
+
+
+def names_are_filtered(m):
+    until("the address of an ordinary name", lambda: m.address_of(GOOD_NAME), 15, 0.3)
+    got = m.address_of(BAD_NAME)
+    check(not got, f"{BAD_NAME} was not stopped: {got}")
+
+
+def filters_on(m):
+    """The mode without a VPN, with the provider that the app offers first. The questions go to the true provider."""
+    can = {i["name"]: i for i in m.ask("capabilities.get")["items"]}["local-filters"]
+    check(can["supported"], f"filters are not possible here: {can}")
+    check(m.address_of(BAD_NAME), f"{BAD_NAME} has no address without filters either, so stopping it proves nothing")
+    m.ask("resolver.setUpstream", {"resolverId": "quad9-secured"})
+    m.ask("filters.setCategory", {"category": "ads", "enabled": True})
+    m.add_profile("filters", "manual", routingMode="LOCAL_FILTER", dnsPolicy="local-filter")
+    began = time.monotonic()
+    o = m.ask("run", "connection.connect", {"profileId": "filters"})
+    check(o["result"] == "ok", f"it ends with {o['result']} {o.get('reasonCode')}: {m.ask('core.snapshot')['evidence']}")
+    s = m.ask("until", "LOCAL_FILTERS")
+    took = time.monotonic() - began
+    names_are_filtered(m)
+    program = m.ask("service.status")["service"]["resolverProgram"]
+    check(program["origin"] == "bundled" and program["state"] == "ready", f"about Unbound it says {program}")
+    why = m.ask("dns.explain", {"name": BAD_NAME})
+    m.report.keep("filters.json", {"state": s, "program": program, "explained": why})
+    return f"on in {took:.1f} s with Unbound {program['version']}, checks {s['checks']}, {BAD_NAME} stopped and {GOOD_NAME} not"
+
+
+def back_again(m, running):
+    """Somebody ended Unbound. How long until names work again?"""
+    began = time.monotonic()
+    until("a new Unbound", running, BACK, 0.3)
+    until("names after that", lambda: m.address_of(GOOD_NAME), 30, 0.3)
+    check(not m.address_of(BAD_NAME), f"after Unbound came back, {BAD_NAME} is not stopped any more")
+    return time.monotonic() - began
+
+
+def filters_off(m, unbound, ours):
+    m.ask("run", "connection.disconnect", {})
+    m.ask("until", "OFF")
+    until("the end of the resolver", lambda: not m.processes(unbound) and len(m.processes(ours)) == 1, GONE, 0.3)
+
+
 def out_of_sight(m, keys):
     """Nobody can read the keys anywhere. The same search then has to find another one, which is put there on purpose, or finding nothing says nothing."""
     programs = m.arguments()
