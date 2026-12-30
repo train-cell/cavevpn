@@ -106,7 +106,7 @@ const TOPICS: Texts[] = [
   },
   {
     title: ["Τι αποθηκεύεται", "What is stored"],
-    a: ["Προφίλ και ρυθμίσεις μένουν σε αυτόν τον υπολογιστή. Τα κλειδιά βρίσκονται στην ασφαλή αποθήκη του λειτουργικού. Δεν υπάρχει καταγραφή των σελίδων που ανοίγεις.", "Profiles and settings stay on this computer. Keys are in the secure storage of the operating system. The pages you open are not recorded."],
+    a: ["Προφίλ και ρυθμίσεις μένουν σε αυτόν τον υπολογιστή. Τα κλειδιά είναι κρυπτογραφημένα αρχεία, και αυτό που τα ανοίγει το φυλάει το λειτουργικό. Δεν υπάρχει καταγραφή των σελίδων που ανοίγεις.", "Profiles and settings stay on this computer. Keys are encrypted files, and what opens them is kept by the operating system. The pages you open are not recorded."],
     b: ["Το ιστορικό μετρήσεων είναι κλειστό μέχρι να το ανοίξεις και έχει μόνο αριθμούς. Τα αποτελέσματα του τεστ ταχύτητας κρατούν και ποιος server και ποια έξοδος μετρήθηκε.", "The history of measurements is off until you turn it on, and it holds numbers only. The results of the speed test also keep which server and which exit was measured."],
   },
   {

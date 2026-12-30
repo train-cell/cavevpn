@@ -821,6 +821,12 @@ test.describe("settings and help", () => {
       el: ["τη ρωτά κάθε 30 λεπτά αντί για κάθε 5", "Το τεστ ταχύτητας δεν το σταματά"],
       never: /heavy measurements|βαριές μετρήσεις/,
     },
+    "where the keys are": {
+      topic: ["What is stored", "Τι αποθηκεύεται"],
+      en: ["Keys are encrypted files, and what opens them is kept by the operating system."],
+      el: ["Τα κλειδιά είναι κρυπτογραφημένα αρχεία, και αυτό που τα ανοίγει το φυλάει το λειτουργικό."],
+      never: /secure storage|ασφαλή αποθήκη/,
+    },
     "what the provider of an exit sees": {
       topic: ["What it protects and what it does not", "Τι προστατεύει και τι όχι"],
       en: ["sees the connections that leave it: to which addresses, often with the name of the site, when, and how much data. It also knows who pays."],
