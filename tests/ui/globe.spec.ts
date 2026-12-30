@@ -426,6 +426,38 @@ test("exits in close cities share signs, and none is lost or hidden at any scale
   expect(counts[2], "more of them close up").toBeGreaterThan(1);
 });
 
+/** The colour of the drawn ground around a place. The globe is read in the frame that draws it, because its canvas is empty afterwards. */
+const ground = (cave: Cave, point: Point): Promise<number[]> =>
+  cave.page.evaluate(async (place) => {
+    const map = [...window.caveDemo!.maps][0]!;
+    const globe = [...document.querySelectorAll<HTMLCanvasElement>('[data-testid="map"] canvas')].find((canvas) => !canvas.hidden && canvas.getContext("webgl2"))!;
+    const { x, y } = map.locate(place as [number, number]);
+    const ratio = globe.width / globe.getBoundingClientRect().width;
+    const context = Object.assign(document.createElement("canvas"), { width: 7, height: 7 }).getContext("2d", { willReadFrequently: true })!;
+    map.invalidate();
+    await new Promise((done) => requestAnimationFrame(done));
+    context.drawImage(globe, Math.round(x * ratio) - 3, Math.round(y * ratio) - 3, 7, 7, 0, 0, 7, 7);
+    const { data } = context.getImageData(0, 0, 7, 7);
+    return [0, 1, 2].map((channel) => data.filter((_, i) => i % 4 === channel).reduce((sum, value) => sum + value, 0) / 49);
+  }, point);
+
+for (const theme of ["dark", "light", "high-contrast"] as const) {
+  test(`a country with an exit, one without and the chosen one have colours of their own on the globe (${theme})`, async ({ cave }) => {
+    await cave.open({ scene: "OFF", theme, lang: "en", motion: "on" });
+    await cave.mapReady();
+    const look = async (): Promise<Record<"sweden" | "finland", number[]>> => {
+      await go(cave, [20, 64], 5);
+      return { sweden: await ground(cave, [17.5, 65.3]), finland: await ground(cave, [27.5, 65.3]) };
+    };
+    const apart = (a: number[], b: number[]): number => Math.max(...a.map((value, i) => Math.abs(value - b[i]!)));
+    const { sweden, finland } = await look();
+    await cave.pick("Στοκχόλμη");
+    const { sweden: chosen } = await look();
+    expect(apart(sweden, finland), "with an exit and without one").toBeGreaterThan(20);
+    expect(apart(sweden, chosen), "with an exit and chosen").toBeGreaterThan(20);
+  });
+}
+
 test("the ground has few names from far away and more from near, in the language of the window", async ({ cave }) => {
   await cave.open({ scene: "OFF", lang: "el", motion: "on" });
   await cave.mapReady();
