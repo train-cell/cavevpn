@@ -73,6 +73,13 @@ export function viewFromHash(hash: string): View {
   return (VIEWS as readonly string[]).includes(name) ? (name as View) : "map";
 }
 
+/**
+ * The globe needs far more memory than the flat map. Only the window on Windows
+ * tells how much the computer has, in steps. On other systems there is no such
+ * number, and the flat map comes when the graphics card gives up.
+ */
+const littleMemory = (): boolean => ((navigator as { deviceMemory?: number }).deviceMemory ?? Infinity) <= 2;
+
 export function createUi(): Store<UiState> {
   // Earlier versions stored them.
   keep("recents", null);
@@ -90,7 +97,7 @@ export function createUi(): Store<UiState> {
     places: false,
     dialog: null,
     focus: null,
-    mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? "globe",
+    mapMode: kept("map", (v): v is "globe" | "flat" => v === "globe" || v === "flat") ?? (littleMemory() ? "flat" : "globe"),
     look: kept("look", isLook) ?? { language: "system", theme: "system", reducedMotion: "system" },
     textSize: kept("size", isTextSize) ?? 100,
     recents: [],

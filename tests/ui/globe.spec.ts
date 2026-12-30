@@ -735,6 +735,21 @@ for (const count of [1, 25, 1000]) {
   });
 }
 
+test("a computer that says it has little memory starts with the flat map, and the person can still have the globe", async ({ cave }) => {
+  const asked: string[] = [];
+  cave.page.on("request", (request) => asked.push(request.url()));
+  await cave.page.addInitScript(() => Object.defineProperty(navigator, "deviceMemory", { value: 2 }));
+  await cave.open({ scene: "OFF", lang: "en" });
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "flat");
+  await cave.mapReady();
+  expect(asked.filter((url) => /GlobeRenderer|relief/.test(url)), "nothing of the globe is loaded").toEqual([]);
+  await cave.page.getByRole("button", { name: "Globe" }).click();
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+  // From here on it is the choice of the person.
+  await cave.open({ scene: "OFF", lang: "en" });
+  await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+});
+
 test("a computer without 3D graphics gets the flat map and every place", async ({ cave }) => {
   await cave.page.addInitScript(() => {
     const real = HTMLCanvasElement.prototype.getContext;
