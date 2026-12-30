@@ -131,6 +131,24 @@ PASS observe_events (8.2s): first event after 0 ms, change within 26 ms, tunnel 
 PASS remove_everything (1.6s): 57 lines of system state identical before and after
 ```
 
+## Scenarios on macOS and Windows
+
+These run on hosted machines that are thrown away afterwards: virtual Macs with macOS 26 and macOS 15, and Windows Server 2025. The exit is a computer of our own beside them. How they work is in [lab-topology.md](lab-topology.md). Last full run: 2026-12-30. Every scenario in the table passed, and none of them saw a packet beside the tunnel.
+
+| Case | macOS | Windows |
+|---|---|---|
+| IPv4, IPv6 and names go through the tunnel | `connected`, `every_packet` | `connected` |
+| The exit server disappears | `exit_dies` | `strict_holds` |
+| The service is ended by force while it is connected | `service_killed` | `killed_connected` |
+| The service is ended while it changes the guard | `killed_in_between` | `killed_in_between` |
+| Hostile network: more specific routes | `hostile_routes` | `other_ways` |
+| The network card goes away and comes back | `network_moves` | `network_moves` |
+| Connections from before the guard | `older` | `guard`, `older` |
+| Local filters without a VPN | `filters` | `filters` |
+| Recovery without the service, removal | `recover`, `uninstall` | `recover`, `uninstall` |
+
+What may still get out on each system is in [ADR 0002](adr/0002-macos-path.md) and [ADR 0004](adr/0004-windows-wfp.md): on macOS some connections of programs that were open before the installation, on Windows perhaps WSL 2, Hyper-V and Windows Sandbox.
+
 ## Known limits
 
 - On Linux and macOS, every program that runs as administrator gets through during the hold.
