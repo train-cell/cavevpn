@@ -1013,6 +1013,15 @@ test.describe("the action log", () => {
 });
 
 test.describe("updates", () => {
+  test("names the version of the window and of the map itself, because the service cannot see them", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const updates = cave.page.getByRole("region", { name: "Updates" });
+    await expect(updates).toContainText(/App\s*Version \d+\.\d+\.\d+/);
+    await expect(updates).toContainText(/Map\s*Version \d{4}\.\d+\.\d+/);
+    await expect(updates).toContainText(/Lists that came with the app\s*Version \d{4}/);
+    await expect(updates).not.toContainText("unknown");
+  });
+
   const service = (cave: import("../../apps/desktop/e2e/harness").Cave) => cave.page.getByTestId("update-service");
 
   test("an installation that would interrupt the connection is a choice, and waiting changes nothing now", async ({ cave }) => {

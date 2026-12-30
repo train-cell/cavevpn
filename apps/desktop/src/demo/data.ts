@@ -162,7 +162,7 @@ export const demoActions = (): Action[] =>
 export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
 export const demoUpdates = (mode: UpdateMode): UpdateStatus[] =>
   (["app", "service", "atlas", "filters"] as const).map((channel) => {
-    const base: UpdateStatus = { channel, currentVersion: channel === "atlas" ? "5.1.2" : "0.1.0", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: "CONSENT_REQUIRED", sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" };
+    const base: UpdateStatus = { channel, currentVersion: channel === "service" ? "0.1.0" : channel === "filters" ? "2026.12.28" : "unknown", state: "disabled", availableVersion: null, signatureOk: null, reasonCode: "CONSENT_REQUIRED", sourceUrl: null, lastCheckedAt: null, requiresDisconnect: channel === "service" };
     if (mode === "nokey") return { ...base, reasonCode: "SIGNING_KEY_MISSING" };
     if (mode === "system") return { ...base, reasonCode: "NOT_MANAGED_HERE" };
     if (mode === "ready" && channel === "service") return { ...base, state: "ready", availableVersion: "0.2.0", signatureOk: true, reasonCode: null, lastCheckedAt: at(-60) };
