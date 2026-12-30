@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/train-cell/cavevpn/internal/onepacket"
 )
 
 // Reply is what a server answered. It is used for checks only.
@@ -72,7 +74,7 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 	if network == "tcp" {
 		msg = append(binary.BigEndian.AppendUint16(nil, uint16(len(msg))), msg...)
 	}
-	if _, err := c.Write(msg); err != nil {
+	if err := onepacket.Send(c, msg); err != nil {
 		return Reply{}, err
 	}
 	in := make([]byte, 4096)
@@ -89,7 +91,7 @@ func Exchange(ctx context.Context, network string, server netip.AddrPort, name s
 			_ = c.SetReadDeadline(time.Now().Add(wait))
 			n, err = c.Read(in)
 			if late := net.Error(nil); errors.As(err, &late) && late.Timeout() && ctx.Err() == nil {
-				if _, err = c.Write(msg); err == nil {
+				if err = onepacket.Send(c, msg); err == nil {
 					wait = nextWait
 					continue
 				}

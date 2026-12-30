@@ -109,6 +109,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- On macOS 15 the service ended as soon as somebody connected, because the system gives a wrong length for a packet that its firewall stops.
 - When another program changes or removes the tunnel, the app says so and what helps. Before, it said that the connection to the exit was lost and sent people to another exit.
 - A tunnel that works while nobody can prove that nothing leaves beside it is no longer shown like an open network. The app says both, and what was found, for example that one restart of the computer helps on macOS.
 - Pause is offered only while there is a connection to pause. On a computer that cannot hold applications back it was also there while the service looked for a silent exit, and it was refused every time.

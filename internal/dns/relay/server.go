@@ -20,6 +20,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/train-cell/cavevpn/internal/dns"
+	"github.com/train-cell/cavevpn/internal/onepacket"
 )
 
 const (
@@ -237,10 +238,10 @@ func (b *backend) ask(q []byte, w waiting) bool {
 	l.waiting[id] = w
 	l.mu.Unlock()
 	binary.BigEndian.PutUint16(q, id)
-	if _, err := l.conn.Write(q); err != nil {
+	if err := onepacket.Send(l.conn, q); err != nil {
 		// A refused earlier packet shows up here. Once more tells whether the
 		// resolver is really gone.
-		if _, err = l.conn.Write(q); err != nil {
+		if err = onepacket.Send(l.conn, q); err != nil {
 			l.mu.Lock()
 			delete(l.waiting, id)
 			l.mu.Unlock()

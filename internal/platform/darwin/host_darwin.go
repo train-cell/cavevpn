@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/train-cell/cavevpn/internal/dns"
+	"github.com/train-cell/cavevpn/internal/onepacket"
 	"github.com/train-cell/cavevpn/internal/policy"
 )
 
@@ -124,8 +125,7 @@ func (system) probe(card int, v6 bool) error {
 		return err
 	}
 	defer c.Close()
-	_, err = c.Write([]byte{0})
-	return err
+	return onepacket.Send(c, []byte{0})
 }
 
 // ask reports whether a server answers a question for the root zone.

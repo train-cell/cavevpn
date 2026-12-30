@@ -21,6 +21,7 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/invite"
 	"github.com/train-cell/cavevpn/internal/netstate"
+	"github.com/train-cell/cavevpn/internal/onepacket"
 )
 
 // errSilent means that nobody answered. WireGuard says nothing to a key it does
@@ -246,7 +247,7 @@ func through(ctx context.Context, i invite.Invite) (invite.Answer, error) {
 	}
 	b := make([]byte, invite.MaxInside+1)
 	for ctx.Err() == nil {
-		if _, err := c.Write(body); err != nil {
+		if err := onepacket.Send(c, body); err != nil {
 			return invite.Answer{}, errSilent
 		}
 		_ = c.SetReadDeadline(time.Now().Add(knockAgain))
