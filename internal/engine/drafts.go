@@ -3,8 +3,12 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -212,6 +216,10 @@ func (e *Engine) exitsInspect(c *call) (*change, *agentapi.Error) {
 	}
 	content := []byte(req.Content)
 	defer clear(content)
+	old, aerr := e.ownExit(c, val(req.ReplaceExitID))
+	if req.ReplaceExitID != nil && aerr != nil {
+		return nil, aerr
+	}
 	cand := exits.Inspect(req.Format, content, val(req.FileName), e.now(), func(pub wgconf.Key) (wgconf.Key, bool) {
 		return e.deviceKey(c.ctx, c.who.UID, pub)
 	})
@@ -229,10 +237,39 @@ func (e *Engine) exitsInspect(c *call) (*change, *agentapi.Error) {
 		e.mu.Unlock()
 	}
 	out := cand.Draft(handle, e.now().Add(draftTime), twin)
+	if old != nil && cand.Usable() && cand.Format != exits.GatewayInvite {
+		// Without the old one there is no comparison, and the app says so.
+		if s, f := e.spec(c.ctx, old.SecretRef); f == nil {
+			out.Changes = compare(s, cand.Spec)
+		}
+	}
 	if cand.Usable() {
 		e.drafts.add(handle, &draft{Candidate: cand, uid: c.who.UID, until: until}, e.mono())
 	}
 	return &change{result: out}, nil
+}
+
+// compare says field by field whether two versions of an exit are the same. It
+// never says what is in them.
+func compare(old, n exits.Spec) []contracts.ExitDraftChangesItem {
+	key := func(a, b *wgconf.Key) bool {
+		return a == b || a != nil && b != nil && subtle.ConstantTimeCompare(a[:], b[:]) == 1
+	}
+	networks := func(a, b []netip.Prefix) bool {
+		return slices.Equal(slices.SortedFunc(slices.Values(a), netip.Prefix.Compare), slices.SortedFunc(slices.Values(b), netip.Prefix.Compare))
+	}
+	return []contracts.ExitDraftChangesItem{
+		{Field: "server", Same: strings.EqualFold(old.Endpoint, n.Endpoint)},
+		{Field: "serverKey", Same: old.PublicKey == n.PublicKey},
+		{Field: "ownKey", Same: key(&old.PrivateKey, &n.PrivateKey)},
+		{Field: "presharedKey", Same: key(old.PresharedKey, n.PresharedKey)},
+		{Field: "addresses", Same: networks(old.Addresses, n.Addresses)},
+		{Field: "dns", Same: slices.Equal(old.DNS, n.DNS)},
+		{Field: "networks", Same: networks(old.AllowedIPs, n.AllowedIPs)},
+		{Field: "mtu", Same: old.MTU == n.MTU},
+		{Field: "keepalive", Same: old.Keepalive == n.Keepalive},
+		{Field: "expectedIp", Same: old.ExpectedV4 == n.ExpectedV4 && old.ExpectedV6 == n.ExpectedV6},
+	}
 }
 
 // A key this computer made for a server that does not know it yet. It is a
@@ -329,6 +366,9 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 	if replace != "" && aerr != nil {
 		return nil, aerr
 	}
+	if old != nil && e.onTrial(replace) {
+		return nil, e.waits(c.who)
+	}
 	if req.Handle == nil && replace == "" {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "handle"})
 	}
@@ -352,19 +392,24 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 		return false
 	})
 	e.mu.Unlock()
-	x.LocationID, x.LocationKind, x.CostNote = req.LocationID, req.LocationKind, req.CostNote
+	x.LocationID, x.LocationKind, x.CostNote, x.AddressKind = req.LocationID, req.LocationKind, req.CostNote, req.AddressKind
 	if req.Handle == nil {
 		return e.putExit(x, "", "", nil), nil
 	}
 
 	d := e.drafts.find(*req.Handle, c.who.UID, e.mono())
+	var through *target // the connection that uses the exit now
 	switch {
 	case d == nil:
 		return nil, because("NOT_FOUND", "DRAFT_EXPIRED")
 	case d.Format == exits.GatewayInvite:
 		return nil, &agentapi.Error{Code: "INVALID_REQUEST", Params: map[string]any{"reason": "GATEWAY_INVITE"}, NextAction: "gateway.enroll"}
 	case old != nil && e.inUse(old.ExitID):
-		return nil, because("CONFLICT", "EXIT_IN_USE")
+		t, aerr := e.canTry(c.who, old.ExitID, d.Spec)
+		if aerr != nil {
+			return nil, aerr
+		}
+		through = &t
 	}
 	x.Kind, x.Families, x.ProvidesDNS = d.Kind, d.Spec.Families(), len(d.Spec.DNS) > 0
 	x.ExitIPStatus, x.ValidUntil, x.SameTag = ipNotConfigured, nil, d.Spec.Tag(e.hashKey)
@@ -386,11 +431,125 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 	if k, ok := e.keyLease(c.who.UID, exits.Text(d.DeviceKey)); ok && d.DeviceKey != (wgconf.Key{}) {
 		used = e.leaseOf(k.Ref)
 	}
-	ch := e.putExit(x, oldRef, oldAddress, used)
+	var ch *change
+	if through != nil {
+		if ch, aerr = e.exchange(c, x, *through, used); aerr != nil {
+			e.dropSecret(ref)
+			return nil, aerr
+		}
+	} else {
+		ch = e.putExit(x, oldRef, oldAddress, used)
+	}
 	after := ch.after
 	ch.after = func() { e.drafts.use(*req.Handle); after() }
 	ch.undo = func() { e.dropSecret(ref) }
 	return ch, nil
+}
+
+// canTry gives the connection that a new version of its exit can be tried with.
+// It has to be up. Otherwise there is nothing to return to.
+func (e *Engine) canTry(who agentapi.Caller, id string, s exits.Spec) (target, *agentapi.Error) {
+	if err := e.control(who); err != nil {
+		return target{}, err
+	}
+	t, busy, on := e.active()
+	e.mu.Lock()
+	waiting, frozen := e.m.confirm != nil, e.m.frozen
+	e.mu.Unlock()
+	switch {
+	case !on || busy || t.exit != id:
+		return t, because("CONFLICT", "EXIT_IN_USE")
+	case waiting:
+		return t, e.waits(who)
+	case frozen:
+		return t, &agentapi.Error{Code: "RESTORE_CONFLICT", NextAction: "recovery.inspect"}
+	}
+	need := needOf(&storage.Profile{Profile: t.profile})
+	if missing := need.Fits(exits.Option{ID: id, Enabled: true, HasDNS: len(s.DNS) > 0, ExpectedIP: s.ExpectedV4.IsValid() || s.ExpectedV6.IsValid()}); len(missing) > 0 {
+		return t, refuseWith("NO_SAFE_EXIT", map[string]any{"missing": missing})
+	}
+	t.skipIP = false // that was said about the server from before
+	t.by = e.owner() // new details make it nobody else's connection
+	return t, nil
+}
+
+// exchange tries a new version of the exit that is in use. It is a change like
+// that of a profile: the guard stays, a person says that it works, and without
+// that word the version from before comes back. Its secrets stay until then.
+func (e *Engine) exchange(c *call, x storage.Exit, t target, key *storage.Lease) (*change, *agentapi.Error) {
+	ch, back, aerr := e.enact(edit{Exit: &x})
+	if aerr != nil {
+		return nil, aerr
+	}
+	op := e.newOp("policy-apply")
+	s := stored{Kind: "exit", Change: edit{Exit: &x}, Reverse: back, Exit: x.ExitID, By: c.who.UID, Op: op.OperationID}
+	if key != nil {
+		s.Key = key.ID // the server knows it, so it is still needed when this goes back
+	}
+	doc, _ := json.Marshal(s)
+	rev := storage.PolicyRevision{ID: randomID("change"), State: policyPending, Doc: doc, CreatedAt: e.now()}
+	e.mu.Lock()
+	rev.Parent = e.m.policy.ID
+	e.mu.Unlock()
+	db, apply := ch.db, ch.apply
+	ch.result = e.showExit(&exit{Exit: x, health: unknown}, nil, e.usedBy(x.ExitID))
+	ch.op, ch.audit = &op, "exit-saved"
+	ch.db = func(tx *storage.Tx) { db(tx); tx.PutPolicy(rev) }
+	ch.apply = func(m *model) {
+		apply(m)
+		m.policy, m.op = rev, op.OperationID
+	}
+	run := e.reconnect(op.OperationID, t, &hooks{
+		ok:     func() <-chan struct{} { e.watch(rev.ID); return nil },
+		failed: func() <-chan struct{} { return e.revertPolicy(rev, back, nil) },
+	})
+	e.tries(ch, op, rev.ID, func() {
+		delete(e.co.known, x.ExitID)
+		run()
+	})
+	return ch, nil
+}
+
+// onTrial reports whether a new version of an exit waits for its confirmation.
+func (e *Engine) onTrial(id string) bool {
+	rev, d, ok := e.lastPolicy()
+	return ok && rev.State == policyPending && d.Change.Exit != nil && d.Exit == id
+}
+
+// returnExit puts the version from before into the model, because the way back
+// needs it before it is stored, and names the secrets of the one that goes.
+// Where it is there already, old follows what was changed about it since. It
+// refuses when a person has confirmed the new one, because then the key of the
+// old one is gone.
+func (e *Engine) returnExit(change string, old *storage.Exit) (gone []string, ok bool) {
+	if old == nil {
+		return nil, true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.m.exits[old.ExitID]
+	switch {
+	case now == nil:
+		return nil, true
+	case now.SecretRef == old.SecretRef:
+		*old = now.Exit
+		return nil, true
+	case e.m.policy.ID == change && e.m.policy.State == policyConfirmed:
+		return nil, false
+	}
+	old.Favorite = now.Favorite
+	e.m.put(*old)
+	return []string{now.SecretRef, now.AddressRef}, true
+}
+
+// put stores an exit in the model. What was found out about it stays for as long
+// as it is the same server.
+func (m *model) put(x storage.Exit) {
+	n := &exit{Exit: x, health: unknown, ip: ipNotConfigured}
+	if o := m.exits[x.ExitID]; o != nil && o.SecretRef == x.SecretRef {
+		n.health, n.checkedAt, n.samples, n.ip = o.health, o.checkedAt, o.samples, o.ip
+	}
+	m.exits[x.ExitID] = n
 }
 
 // putExit stores an exit. Secrets that are not needed any more go away after
@@ -406,11 +565,7 @@ func (e *Engine) putExit(x storage.Exit, oldRef, oldAddress string, used *storag
 			}
 		},
 		apply: func(m *model) {
-			n := &exit{Exit: x, health: unknown, ip: ipNotConfigured}
-			if o := m.exits[x.ExitID]; o != nil && o.SecretRef == x.SecretRef {
-				n.health, n.checkedAt, n.samples, n.ip = o.health, o.checkedAt, o.samples, o.ip
-			}
-			m.exits[x.ExitID] = n
+			m.put(x)
 			if used != nil {
 				delete(m.leases, used.ID)
 			}
@@ -418,6 +573,9 @@ func (e *Engine) putExit(x storage.Exit, oldRef, oldAddress string, used *storag
 		after: func() {
 			e.dropSecret(oldRef)
 			e.dropSecret(oldAddress)
+			if oldRef != "" { // the address of the server from before says nothing about this one
+				e.later(func() { delete(e.co.known, x.ExitID) })
+			}
 			if used != nil {
 				if k, ok := readKey(*used); ok {
 					e.dropSecret(k.Ref) // the exit has its own copy now
@@ -519,6 +677,9 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	if aerr != nil {
 		return nil, aerr
 	}
+	if e.onTrial(req.ExitID) {
+		return nil, e.waits(c.who)
+	}
 	s, f := e.spec(c.ctx, x.SecretRef)
 	if f != nil {
 		return nil, because("INTERNAL", f.reason)
@@ -539,13 +700,18 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 	if aerr != nil {
 		return nil, aerr
 	}
+	// Each family that has an address to expect is confirmed by an answer of its own.
+	status, declared := ipVerified, addresses{v4: s.ExpectedV4, v6: s.ExpectedV6}
+	if slices.ContainsFunc(s.Families(), func(family string) bool { return declared.of(family).IsValid() && !seen.of(family).IsValid() }) {
+		status = ipObserved
+	}
 	n := x.Exit
 	n.SecretRef, n.ExitIPStatus = ref, ipStale
 	ch := e.putExit(n, x.SecretRef, "", nil)
 	// Somebody may measure it at this moment, so what is known about it is taken
 	// from the entry in use, when it is exchanged.
 	accepted := func(m *model) *exit {
-		out := &exit{Exit: n, health: unknown, ip: ipVerified}
+		out := &exit{Exit: n, health: unknown, ip: status}
 		if o := m.exits[n.ExitID]; o != nil {
 			out.health, out.checkedAt, out.samples = o.health, o.checkedAt, o.samples
 		}
@@ -560,7 +726,7 @@ func (e *Engine) exitsConfirmIP(c *call) (*change, *agentapi.Error) {
 		if m.activeExit != n.ExitID {
 			return
 		}
-		if m.f.exitIP == ipObserved {
+		if m.f.exitIP == ipObserved && status == ipVerified {
 			m.f.exitIP = ipVerified
 			p := m.f.proofs[CheckExitIP]
 			p.status, p.detail = pass, ""

@@ -64,7 +64,8 @@ export function createTauriBridge(): Bridge {
       if (!isTauri()) queueMicrotask(() => listener("unreachable"));
       return off;
     },
-    importExitFile: (format) => ask("import_exit_file", { format }, NO_LIMIT),
+    importExitFile: (format, replaceExitId) => ask("import_exit_file", { format, replaceExitId }, NO_LIMIT),
+    inspectExitText: (format, text, replaceExitId) => ask("inspect_exit_text", { format, text, replaceExitId }),
     saveDiagnostics: (previewId) => ask("save_diagnostics", { previewId }, NO_LIMIT),
     openHelp: (topic) => ask("open_help", { topic }),
     setTrayText: (text) => ask("set_tray_text", { text }),

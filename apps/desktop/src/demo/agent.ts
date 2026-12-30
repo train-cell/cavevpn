@@ -31,8 +31,8 @@ export interface DemoOptions {
   /** The language of the invented names. The one of the window is another matter. */
   names: "el" | "en";
   recovery: boolean;
-  /** What the file picker gives back. */
-  file: "good" | "problems" | "duplicate" | "cancel";
+  /** What the service finds in a file or in typed text. The last two are about an exit that is there already. */
+  file: "good" | "problems" | "duplicate" | "cancel" | "same" | "unread";
   /** What the build can do about new versions. */
   updates: UpdateMode;
   platform: Capabilities["platform"];
@@ -114,6 +114,8 @@ export class DemoAgent implements Bridge {
   private ending: string | null = null;
   /** The change that goes back by itself when nobody confirms it. */
   private waiting: string | null = null;
+  /** The version of an exit that comes back then. */
+  private trial: Exit | null = null;
   private network = "net-2";
   private bytes = { rx: 4_200_000, tx: 610_000 };
   private changes = new Map<string, () => void>();
@@ -183,11 +185,21 @@ export class DemoAgent implements Bridge {
     this.links.add(listener);
     return () => this.links.delete(listener);
   }
-  async importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite"): Promise<ExitDraft | null> {
+  async importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite", replaceExitId?: string): Promise<ExitDraft | null> {
+    return this.options.file === "cancel" && !this.options.fail["exits.inspect"] ? null : this.inspect(format, replaceExitId);
+  }
+  /** The text holds a key, so it is not written down here either. */
+  async inspectExitText(format: "wireguard" | "cavevpn-exit", text: string, replaceExitId?: string): Promise<ExitDraft> {
+    const draft = this.inspect(format, replaceExitId);
+    const problems = format === "wireguard" ? [{ field: "Endpoint", code: "INVALID_ENDPOINT", line: 7 }, { field: "PersistentKeepalive", code: "INVALID_NUMBER", line: 9 }] : [{ field: "endpoint", code: "INVALID_ENDPOINT", line: null }, { field: "role", code: "MALFORMED_LINE", line: null }];
+    return { ...draft, suggestedLabel: "", hasPresharedKey: text.includes("PresharedKey"), problems: draft.problems.length ? problems : [] };
+  }
+  private inspect(format: "wireguard" | "cavevpn-exit" | "gateway-invite", replaceExitId?: string): ExitDraft {
     const code = this.options.fail["exits.inspect"];
     if (code) throw new AgentError(apiError(code));
-    if (this.options.file === "cancel") return null;
     const bad = this.options.file === "problems";
+    const same = (field: string): boolean => this.options.file === "same" || !["server", "serverKey", "presharedKey"].includes(field);
+    const fields = ["server", "serverKey", "ownKey", "presharedKey", "addresses", "dns", "networks", "mtu", "keepalive", "expectedIp"] as const;
     return {
       handle: "draft-demo",
       expiresAt: at(600),
@@ -201,6 +213,7 @@ export class DemoAgent implements Bridge {
       problems: bad ? [{ field: "PostUp", code: "FORBIDDEN_DIRECTIVE", line: 6 }, { field: "Endpoint", code: "MISSING", line: null }] : [],
       duplicateOfExitId: this.options.file === "duplicate" ? "exit-ams" : null,
       expectedExitIpDeclared: false,
+      ...(replaceExitId && !bad && this.options.file !== "unread" ? { changes: fields.map((field) => ({ field, same: same(field) })) } : {}),
     };
   }
   async saveDiagnostics(): Promise<boolean> {
@@ -434,6 +447,31 @@ export class DemoAgent implements Bridge {
     this.stop();
     const over: Operation = { ...this.over(operation), stage: "failed", result: "error", reasonCode };
     this.push({ ...demoSnapshot(), operation: over, generation: operation.generation, streamId: this.snapshot.streamId, sequence: this.snapshot.sequence });
+  }
+
+  /** The exit in use has new details. They are tried, and without a word from the person the old ones come back. */
+  private exchange(old: Exit): void {
+    const changeId = `chg-${++this.count}`;
+    const operation = this.operation("policy-apply", "TUNNELING");
+    const { generation } = operation;
+    const running = this.snapshot;
+    [this.waiting, this.trial] = [changeId, old];
+    this.push({ state: "CONNECTING", operation, generation });
+    this.play([
+      () => {
+        this.push({ ...running, operation: this.over(operation), generation, sequence: this.snapshot.sequence, exitIp: { status: "not-configured", checkedAt: null } });
+        this.emit("policy.pending", { changeId, expiresAt: new Date(this.clock.now() + 60_000).toISOString(), remainingSeconds: 60 });
+        this.clock.after(60_000, () => this.waiting === changeId && this.giveBack(changeId, old));
+      },
+    ]);
+  }
+
+  private giveBack(changeId: string, old: Exit): ReturnType<DemoAgent["done"]> {
+    this.waiting = this.trial = null;
+    this.exits = this.exits.map((e) => (e.exitId === old.exitId ? old : e));
+    this.emit("policy.settled", { changeId, outcome: "rolled-back" });
+    this.emit("exits.changed", {});
+    return this.done("policy-rollback");
   }
 
   private connect(profileId: string, exitId: string | null, type: "connect" | "switch"): { operationId: string; operation: Operation } {
@@ -718,14 +756,21 @@ export class DemoAgent implements Bridge {
       return this.done("update-install");
     },
     "exits.deviceKey": () => ({ handle: "key-demo", publicKey: KEY_DEVICE, fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
-    "exits.save": ({ label, locationId, locationKind, costNote, replaceExitId }) => {
+    "exits.save": ({ handle, label, locationId, locationKind, costNote, addressKind, replaceExitId }) => {
       const old = this.exits.find((e) => e.exitId === replaceExitId);
       if (replaceExitId && !old) throw new AgentError(apiError("NOT_FOUND", false));
+      const { activeExitId, requestedExitId, state, operation } = this.snapshot;
+      const inUse = old !== undefined && handle !== undefined && [activeExitId, requestedExitId].includes(old.exitId);
+      if (inUse && (activeExitId !== old.exitId || !ACTIVE_STATES.includes(state) || isBroken(this.snapshot) || operation?.result === "pending")) throw refusal("CONFLICT", { reason: "EXIT_IN_USE" });
+      if ((inUse && this.waiting) || (old && this.trial?.exitId === old.exitId)) throw refusal("CONFLICT", { reason: "WAITS_FOR_CONFIRMATION" });
       const others = new Set(this.exits.filter((e) => e !== old).map((e) => e.label));
       const wanted = label;
       for (let n = 2; others.has(label); n++) label = `${wanted} (${n})`;
-      const saved = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, rank: null, rankReason: null, rttMs: null, lastCheckedAt: null, health: "unknown" as const, exitIpStatus: "not-configured" as const, usedByProfileIds: [], families: ["ipv4" as const] }), label, locationId, locationKind, costNote: costNote ?? null };
+      // Nothing is known yet about a server that has just been named.
+      const unknown = { rank: null, rankReason: null, rttMs: null, lastCheckedAt: null, health: "unknown", exitIpStatus: "not-configured", families: ["ipv4"] } satisfies Partial<Exit>;
+      const saved: Exit = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, usedByProfileIds: [] }), ...(old && !handle ? {} : unknown), label, locationId, locationKind, costNote: costNote ?? null, addressKind: addressKind ?? null };
       this.exits = [...this.exits.filter((e) => e.exitId !== saved.exitId), saved];
+      if (inUse) this.exchange(old);
       return saved;
     },
     "exits.confirmIp": ({ exitId }) => {
@@ -842,11 +887,12 @@ export class DemoAgent implements Bridge {
     },
     "policy.confirm": ({ changeId }) => {
       if ((this.waiting ?? this.snapshot.pendingConfirmation?.changeId) !== changeId) throw refusal("NOT_FOUND", { reason: "NOTHING_TO_CONFIRM" });
-      this.waiting = null;
+      this.waiting = this.trial = null;
       this.emit("policy.settled", { changeId, outcome: "confirmed" });
       return { revision: 20 };
     },
     "policy.rollback": ({ changeId }) => {
+      if (this.trial) return this.giveBack(changeId, this.trial);
       this.emit("policy.settled", { changeId, outcome: "rolled-back" });
       return this.done("policy-rollback");
     },

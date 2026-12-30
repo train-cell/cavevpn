@@ -1,4 +1,4 @@
-//! The five commands of the window.
+//! The six commands of the window.
 use crate::{hub::Hub, pump, App};
 use cavevpn_core::{
     contracts::{command_kind, ApiError, ApiErrorReasonCode as Code, Kind, Preferences},
@@ -96,6 +96,7 @@ pub async fn import_exit_file(
     window: WebviewWindow,
     app: State<'_, App>,
     format: String,
+    replace_exit_id: Option<String>,
 ) -> Reply<Response> {
     let Some(endings) = import::endings(&format) else {
         return Err(ApiError::new(Code::InvalidRequest).with("reason", "FORMAT_UNKNOWN"));
@@ -113,7 +114,27 @@ pub async fn import_exit_file(
         return Ok(Response::new("null".to_owned()));
     };
     let path: PathBuf = picked.path().into();
-    let request = blocking(move || import::request(&format, &path)).await??;
+    let request =
+        blocking(move || import::request(&format, &path, replace_exit_id.as_deref())).await??;
+    let draft = app
+        .client
+        .call(Origin::Shell, "exits.inspect", request)
+        .await?;
+    Ok(Response::new(draft.get().to_owned()))
+}
+
+/// The same for what a person typed instead of a file. Nothing of the text comes
+/// back, also not in an error.
+#[tauri::command]
+pub async fn inspect_exit_text(
+    app: State<'_, App>,
+    format: String,
+    text: String,
+    replace_exit_id: Option<String>,
+) -> Reply<Response> {
+    let text = Zeroizing::new(text);
+    let request = import::typed(&format, &text, replace_exit_id.as_deref())?;
+    drop(text); // overwritten here, and not only when the agent has answered
     let draft = app
         .client
         .call(Origin::Shell, "exits.inspect", request)

@@ -113,6 +113,10 @@ export interface ExitDraft {
   }>;
   duplicateOfExitId: string | null;
   expectedExitIpDeclared: boolean;
+  changes?: Array<{
+    field: "server" | "serverKey" | "ownKey" | "presharedKey" | "addresses" | "dns" | "networks" | "mtu" | "keepalive" | "expectedIp";
+    same: boolean;
+  }>;
 }
 
 export interface ExitFile {
@@ -152,6 +156,7 @@ export interface Exit {
   usedByProfileIds?: Array<string>;
   rank?: number | null;
   rankReason?: string | null;
+  addressKind?: "dedicated" | "fixed" | "shared" | null;
 }
 
 export interface FilterCategory {
@@ -760,6 +765,7 @@ export interface CommandMap {
       format: "wireguard" | "cavevpn-exit" | "gateway-invite";
       content: string;
       fileName?: string;
+      replaceExitId?: string;
     };
     response: ExitDraft;
   };
@@ -782,6 +788,7 @@ export interface CommandMap {
       locationKind: "physical" | "declared" | "unknown";
       costNote?: string | null;
       replaceExitId?: string;
+      addressKind?: "dedicated" | "fixed" | "shared" | null;
     };
     response: Exit;
   };

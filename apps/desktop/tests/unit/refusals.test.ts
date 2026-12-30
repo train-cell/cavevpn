@@ -32,7 +32,7 @@ describe("the demo refuses what the service refuses", () => {
         return answer;
       };
       for (const request of after) await ask(request);
-      if (exitGone) demo.push({ ...SCENES.gone(), activeProfileId: "p", requestedProfileId: "p" });
+      if (exitGone) demo.push({ ...SCENES.gone(), activeProfileId: "p", requestedProfileId: "p", activeExitId: known["$exit"]!, requestedExitId: known["$exit"]! });
       const outcome = await ask(last).then(
         () => "accepted",
         (cause: unknown) => (cause instanceof AgentError ? { reasonCode: cause.detail.reasonCode, ...(cause.detail.safeParams ? { safeParams: cause.detail.safeParams } : {}) } : cause),

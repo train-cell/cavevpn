@@ -28,8 +28,10 @@ export interface Bridge {
   onEvent(listener: (event: AgentEvent) => void): () => void;
   /** `command` is what an administrator runs once to let this account in. Only with "denied". */
   onLink(listener: (state: LinkState, command?: string | null) => void): () => void;
-  /** Opens the native picker, sends the file to the agent and returns only the draft. Null when cancelled. */
-  importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite"): Promise<ResponseOf<"exits.inspect"> | null>;
+  /** Opens the native picker, sends the file to the agent and returns only the draft. Null when cancelled. With an exit the draft says what is another one there. */
+  importExitFile(format: "wireguard" | "cavevpn-exit" | "gateway-invite", replaceExitId?: string): Promise<ResponseOf<"exits.inspect"> | null>;
+  /** The same for what a person typed, in the form of a file. It holds a private key, so nobody keeps it or writes it down. */
+  inspectExitText(format: "wireguard" | "cavevpn-exit", text: string, replaceExitId?: string): Promise<ResponseOf<"exits.inspect">>;
   /** Opens the native save dialog. False when cancelled. */
   saveDiagnostics(previewId: string): Promise<boolean>;
   /** Opens an allowlisted documentation page in the default browser. */

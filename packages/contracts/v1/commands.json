@@ -1836,6 +1836,9 @@
           },
           "fileName": {
             "type": "string"
+          },
+          "replaceExitId": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -1957,6 +1960,18 @@
           },
           "replaceExitId": {
             "type": "string"
+          },
+          "addressKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "dedicated",
+              "fixed",
+              "shared",
+              null
+            ]
           }
         },
         "additionalProperties": false

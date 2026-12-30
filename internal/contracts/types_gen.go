@@ -327,6 +327,7 @@ type Exit struct {
 	UsedByProfileIDs []string `json:"usedByProfileIds,omitempty"`
 	Rank             *int64   `json:"rank,omitempty"`
 	RankReason       *string  `json:"rankReason,omitempty"`
+	AddressKind      *string  `json:"addressKind,omitempty"`
 }
 
 type ExitDraft struct {
@@ -342,6 +343,12 @@ type ExitDraft struct {
 	Problems               []ExitDraftProblemsItem `json:"problems"`
 	DuplicateOfExitID      *string                 `json:"duplicateOfExitId"`
 	ExpectedExitIPDeclared bool                    `json:"expectedExitIpDeclared"`
+	Changes                []ExitDraftChangesItem  `json:"changes,omitempty"`
+}
+
+type ExitDraftChangesItem struct {
+	Field string `json:"field"`
+	Same  bool   `json:"same"`
 }
 
 type ExitDraftProblemsItem struct {
@@ -385,9 +392,10 @@ type ExitsDeviceKeyResponse struct {
 }
 
 type ExitsInspectRequest struct {
-	Format   string  `json:"format"`
-	Content  string  `json:"content"`
-	FileName *string `json:"fileName,omitempty"`
+	Format        string  `json:"format"`
+	Content       string  `json:"content"`
+	FileName      *string `json:"fileName,omitempty"`
+	ReplaceExitID *string `json:"replaceExitId,omitempty"`
 }
 
 type ExitsListRequest struct {
@@ -426,6 +434,7 @@ type ExitsSaveRequest struct {
 	LocationKind  string  `json:"locationKind"`
 	CostNote      *string `json:"costNote,omitempty"`
 	ReplaceExitID *string `json:"replaceExitId,omitempty"`
+	AddressKind   *string `json:"addressKind,omitempty"`
 }
 
 type FavoritesSetRequest struct {

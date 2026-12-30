@@ -1,0 +1,126 @@
+{
+ "about": "What a person types about an exit, and the text that the window makes of it. The tests of the window compare what it writes, and those of the service read it. A name in braces stands for a key that the tests make. The problems are what the service says about the text.",
+ "cases": [
+  {
+   "name": "only what is needed",
+   "values": {
+    "server": " vpn.example.org:51820 ",
+    "serverKey": "{public}",
+    "addresses": "10.8.0.2/32",
+    "dns": "",
+    "networks": "0.0.0.0/0, ::/0",
+    "mtu": "",
+    "keepalive": ""
+   },
+   "privateKey": " {private} ",
+   "presharedKey": "",
+   "format": "wireguard",
+   "text": "[Interface]\nPrivateKey = {private}\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = {public}\nEndpoint = vpn.example.org:51820\nAllowedIPs = 0.0.0.0/0, ::/0\n",
+   "problems": []
+  },
+  {
+   "name": "everything there is",
+   "values": {
+    "server": "[2001:db8::1]:51820",
+    "serverKey": "{public}",
+    "addresses": "10.8.0.2/32 fd00:8::2/128",
+    "dns": "10.8.0.1,fd00:8::1",
+    "networks": "0.0.0.0/0 , ::/0",
+    "mtu": "1420",
+    "keepalive": "25"
+   },
+   "privateKey": "{private}",
+   "presharedKey": "{shared}",
+   "format": "wireguard",
+   "text": "[Interface]\nPrivateKey = {private}\nAddress = 10.8.0.2/32, fd00:8::2/128\nDNS = 10.8.0.1, fd00:8::1\nMTU = 1420\n[Peer]\nPublicKey = {public}\nPresharedKey = {shared}\nEndpoint = [2001:db8::1]:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n",
+   "problems": []
+  },
+  {
+   "name": "a key of this computer",
+   "values": {
+    "server": "203.0.113.7:51820",
+    "serverKey": "{public}",
+    "addresses": "10.8.0.2/32",
+    "dns": "10.8.0.1",
+    "networks": "0.0.0.0/0",
+    "mtu": "1420",
+    "keepalive": "25"
+   },
+   "devicePublicKey": "{device}",
+   "format": "cavevpn-exit",
+   "text": "{\"schemaVersion\":1,\"role\":\"exit\",\"endpoint\":\"203.0.113.7:51820\",\"exitPublicKey\":\"{public}\",\"devicePublicKey\":\"{device}\",\"deviceAddresses\":[\"10.8.0.2/32\"],\"allowedIps\":[\"0.0.0.0/0\"],\"tunnelDns\":[\"10.8.0.1\"],\"mtu\":1420,\"keepalive\":25}",
+   "problems": []
+  },
+  {
+   "name": "wrong values",
+   "values": {
+    "server": "203.0.113.7",
+    "serverKey": "short",
+    "addresses": "10.8.0.300",
+    "dns": "1.1.1",
+    "networks": "all",
+    "mtu": "100",
+    "keepalive": "70000"
+   },
+   "privateKey": "short",
+   "presharedKey": "short",
+   "format": "wireguard",
+   "text": "[Interface]\nPrivateKey = short\nAddress = 10.8.0.300\nDNS = 1.1.1\nMTU = 100\n[Peer]\nPublicKey = short\nPresharedKey = short\nEndpoint = 203.0.113.7\nAllowedIPs = all\nPersistentKeepalive = 70000\n",
+   "problems": [
+    "addresses INVALID_ADDRESS",
+    "dns INVALID_ADDRESS",
+    "keepalive INVALID_NUMBER",
+    "mtu INVALID_NUMBER",
+    "networks INVALID_ADDRESS",
+    "ownKey INVALID_KEY",
+    "presharedKey INVALID_KEY",
+    "server INVALID_ENDPOINT",
+    "serverKey INVALID_KEY"
+   ]
+  },
+  {
+   "name": "the same with a key of this computer",
+   "values": {
+    "server": "203.0.113.7",
+    "serverKey": "short",
+    "addresses": "10.8.0.300",
+    "dns": "1.1.1",
+    "networks": "all",
+    "mtu": "100",
+    "keepalive": "70000"
+   },
+   "devicePublicKey": "{other}",
+   "format": "cavevpn-exit",
+   "text": "{\"schemaVersion\":1,\"role\":\"exit\",\"endpoint\":\"203.0.113.7\",\"exitPublicKey\":\"short\",\"devicePublicKey\":\"{other}\",\"deviceAddresses\":[\"10.8.0.300\"],\"allowedIps\":[\"all\"],\"tunnelDns\":[\"1.1.1\"],\"mtu\":100,\"keepalive\":70000}",
+   "problems": [
+    "addresses INVALID_ADDRESS",
+    "dns INVALID_ADDRESS",
+    "keepalive INVALID_NUMBER",
+    "mtu INVALID_NUMBER",
+    "networks INVALID_ADDRESS",
+    "ownKey OTHER_DEVICE",
+    "server INVALID_ENDPOINT",
+    "serverKey INVALID_KEY"
+   ]
+  },
+  {
+   "name": "a network that is not everything",
+   "values": {
+    "server": "203.0.113.7:51820",
+    "serverKey": "{public}",
+    "addresses": "10.8.0.2/32",
+    "dns": "10.8.0.1",
+    "networks": "10.8.0.0/24",
+    "mtu": "",
+    "keepalive": ""
+   },
+   "privateKey": "{private}",
+   "presharedKey": "",
+   "format": "wireguard",
+   "text": "[Interface]\nPrivateKey = {private}\nAddress = 10.8.0.2/32\nDNS = 10.8.0.1\n[Peer]\nPublicKey = {public}\nEndpoint = 203.0.113.7:51820\nAllowedIPs = 10.8.0.0/24\n",
+   "problems": [
+    "networks NO_DEFAULT_ROUTE"
+   ]
+  }
+ ]
+}

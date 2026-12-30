@@ -102,6 +102,47 @@ func TestRulesThatAreRefused(t *testing.T) {
 	})
 }
 
+// Another request comes before anybody has begun with a change of the profile in
+// use. Then nobody has tried it, and nothing is left that waits for an answer.
+func TestChangeThatNeverBegan(t *testing.T) {
+	in(t, func(w *world) {
+		a, _ := w.ready(nil)
+		a.wantOp(a.connect("p1"), "ok", "")
+		before := a.profile("p1")
+		begun, hold := make(chan struct{}, 9), make(chan struct{})
+		w.os.hook(func(_ context.Context, step string) error {
+			if step == "Verify" {
+				begun <- struct{}{}
+				<-hold
+			}
+			return nil
+		})
+		<-begun // a check that does not end when it is asked to
+		pv := a.ask("policy.preview", set{"kind": "profile", "profile": profile("p1", set{"failureMode": "strict", "revision": before["revision"]})})
+		applied := a.apply(pv)
+		if a.profile("p1")["failureMode"] != "strict" {
+			t.Fatal("nothing was stored, so this test shows nothing")
+		}
+		o := a.ask("connection.disconnect", set{})
+		w.os.hook(nil)
+		close(hold)
+		a.wantOp(a.op(o), "ok", "")
+		a.wantOp(a.op(applied), "cancelled", "")
+		time.Sleep(time.Second)
+		if n := w.os.count("Activate"); n > 1 {
+			t.Fatal("the change had begun, so this test shows nothing")
+		}
+		if got := a.profile("p1")["failureMode"]; got != before["failureMode"] {
+			t.Errorf("the profile is %v", got)
+		}
+		if s := a.snap(); s.PendingConfirmation != nil || s.State != "OFF" {
+			t.Errorf("it is %s and waits for %v", s.State, s.PendingConfirmation)
+		}
+		// The next change does not find one before it that has no end.
+		a.wantOp(a.op(a.apply(a.ask("policy.preview", set{"kind": "firewall-rule", "rule": rule("192.168.1.20", "printer", 5)}))), "ok", "")
+	})
+}
+
 // The same rules lead to the same guard, whatever order they were made in.
 func TestSameRulesSameGuard(t *testing.T) {
 	rules := []set{rule("192.168.1.0/24", "ssh", nil), rule("192.168.1.0/28", "ssh", nil), rule("192.168.1.0/24", "printer", nil), rule("192.168.1.20", "ssh", nil), rule("172.16.0.0/12", "ssh", nil)}

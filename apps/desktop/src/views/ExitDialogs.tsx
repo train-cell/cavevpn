@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { FileUp } from "lucide-react";
-import type { Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { FileUp, ListChecks } from "lucide-react";
+import type { ApiError, Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
 import { Alert, Button, ChoiceCards, Fingerprint, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText } from "../app";
 import { geoIndex } from "../atlas/assets";
@@ -10,9 +10,14 @@ import { PlaceField } from "../places/PlaceField";
 import { exitKind } from "../places/exitText";
 import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
+import { carryingExit, isBroken } from "../state/connection";
 import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
-import { CommandLine, FailureOf } from "./parts";
+import { AddressKindField, type AddressKind } from "./AddressKind";
+import { CheckService } from "./CheckService";
+import { Copyable } from "./Copyable";
+import { ExitByHand, NOTHING_TYPED, type Typed } from "./ExitByHand";
+import { FailureOf } from "./parts";
 
 const T = texts({
   add: ["Προσθήκη εξόδου", "Add exit"],
@@ -36,6 +41,8 @@ const T = texts({
   wireguardText: ["Ένα αρχείο .conf από server ή υπηρεσία που ήδη έχεις. Το κλειδί του πηγαίνει στην ασφαλή αποθήκη του υπολογιστή.", "A .conf file from a server or a service you already have. Its key goes to the secure storage of this computer."],
   server: ["Δικός μου server", "My own server"],
   serverText: ["Ένα Linux σε άλλο δίκτυο με το cavectl. Το ιδιωτικό κλειδί δεν φεύγει ποτέ από αυτόν τον υπολογιστή.", "A Linux machine on another network with cavectl. The private key never leaves this computer."],
+  hand: ["Στοιχεία με το χέρι", "Details by hand"],
+  handText: ["Γράφεις εσύ τη διεύθυνση και τα κλειδιά ενός server WireGuard, χωρίς αρχείο.", "You type the address and the keys of a WireGuard server, without a file."],
   gateway: ["Πύλη στο σπίτι μου", "Gateway in my home"],
   gatewayText: ["Κρατά την οικιακή IP. Ρυθμίζεται από τις Συσκευές.", "Keeps the home IP. It is set up in Devices."],
   whichPc: ["Ποιος υπολογιστής είναι αυτός για τον server;", "Which computer is this for the server?"],
@@ -54,8 +61,11 @@ const T = texts({
   fileText: ["Η εντολή γράφει το cavevpn-exit.json στον φάκελο όπου την έτρεξες. Αντέγραψέ το σε αυτόν τον υπολογιστή και άνοιξέ το με την «Επιλογή αρχείου». Περιέχει μόνο δημόσια στοιχεία.", "The command writes cavevpn-exit.json in the folder where you ran it. Copy it to this computer and open it with “Choose file”. It holds public details only."],
   choose: ["Επιλογή αρχείου", "Choose file"],
   reading: ["Έλεγχος αρχείου…", "Checking the file…"],
+  check: ["Έλεγχος", "Check"],
+  checking: ["Έλεγχος…", "Checking…"],
   preparing: ["Δημιουργία κλειδιού", "Making a key"],
   found: ["Αυτά βρέθηκαν στο αρχείο. Κλειδιά και διευθύνσεις δεν εμφανίζονται.", "This is what the file holds. Keys and addresses are not shown."],
+  foundTyped: ["Έτσι διαβάστηκαν όσα έγραψες. Κλειδιά και διευθύνσεις δεν εμφανίζονται.", "This is how your values were read. Keys and addresses are not shown."],
   name: ["Όνομα", "Name"],
   kind: ["Τύπος", "Type"],
   families: ["Οικογένειες IP", "IP families"],
@@ -72,7 +82,7 @@ const T = texts({
   no: ["Όχι", "No"],
   ip: ["Αναμενόμενη δημόσια IP", "Expected public IP"],
   ipYes: ["Την ορίζει το αρχείο", "Set by the file"],
-  ipNo: ["Δεν υπάρχει. Θα την επιβεβαιώσεις μετά την πρώτη σύνδεση.", "Not set. You confirm it after the first connection."],
+  ipNo: ["Δεν υπάρχει. Με υπηρεσία ελέγχου μπορείς να την επιβεβαιώσεις μετά την πρώτη σύνδεση.", "Not set. With a check service you can confirm it after the first connection."],
   problems: ["Το αρχείο δεν μπορεί να χρησιμοποιηθεί", "The file cannot be used"],
   line: ["γραμμή {n}", "line {n}"],
   other: ["Άλλο αρχείο", "Another file"],
@@ -95,10 +105,35 @@ const T = texts({
   savedAs: ["Αποθηκεύτηκε ως «{label}», γιατί υπάρχει ήδη έξοδος με το όνομα «{name}»", "Saved as “{label}”, because an exit named “{name}” exists already"],
   secretStore: ["Η ασφαλής αποθήκη κλειδιών είναι κλειδωμένη", "The secure key storage is locked"],
   secretStoreText: ["Ξεκλείδωσέ την από το λειτουργικό και δοκίμασε ξανά. Δεν αποθηκεύτηκε τίποτα.", "Unlock it in the operating system and try again. Nothing was stored."],
-  replace: ["Νέο αρχείο ρύθμισης", "New configuration file"],
-  replaceText: ["Αλλάζει τη σύνδεση και κρατά όνομα, τοποθεσία και προφίλ.", "Changes the connection and keeps the name, the location and the profiles."],
-  replaced: ["Νέο αρχείο: {name}", "New file: {name}"],
-  inUse: ["Η έξοδος είναι ενεργή. Το νέο αρχείο θα ισχύσει στην επόμενη σύνδεση.", "The exit is in use. The new file applies from the next connection."],
+  replace: ["Νέα στοιχεία σύνδεσης", "New connection details"],
+  replaceText: ["Αλλάζουν τη σύνδεση και κρατούν όνομα, τοποθεσία και προφίλ.", "They change the connection and keep the name, the location and the profiles."],
+  serverFile: ["Αρχείο του server", "File from the server"],
+  byHand: ["Με το χέρι", "By hand"],
+  retype: ["Διόρθωση στοιχείων", "Correct the details"],
+  difference: ["Σε σχέση με ό,τι ισχύει τώρα", "Compared with what is there now"],
+  afterwards: ["Μετά την αλλαγή", "After the change"],
+  same: ["Χωρίς αλλαγή", "No change"],
+  sameKey: ["Το ίδιο κλειδί", "The same key"],
+  otherOne: ["Αλλάζει", "Changes"],
+  otherKey: ["Άλλο κλειδί", "Another key"],
+  allSame: ["Δεν υπάρχει διαφορά από ό,τι ισχύει τώρα, οπότε η σύνδεση δεν αλλάζει.", "There is no difference from what is there now, so the connection does not change."],
+  notCompared: ["Δεν γίνεται σύγκριση με ό,τι ισχύει τώρα, γιατί το κλειδί του δεν διαβάζεται. Με την αποθήκευση αντικαθίστανται όλα.", "It cannot be compared with what is there now, because its key cannot be read. Saving replaces everything."],
+  twin: ["Τα ίδια στοιχεία έχει ήδη η έξοδος «{name}»", "The exit “{name}” already has the same details"],
+  "of.server": ["Διεύθυνση server", "Server address"],
+  "of.serverKey": ["Κλειδί server", "Server key"],
+  "of.ownKey": ["Κλειδί αυτού του υπολογιστή", "Key of this computer"],
+  "of.presharedKey": ["Επιπλέον κοινό κλειδί", "Extra shared key"],
+  "of.addresses": ["Διευθύνσεις στη σήραγγα", "Addresses in the tunnel"],
+  "of.dns": ["DNS", "DNS"],
+  "of.networks": ["Δίκτυα", "Networks"],
+  "of.mtu": ["MTU", "MTU"],
+  "of.keepalive": ["Σήμα παρουσίας", "Keepalive"],
+  "of.expectedIp": ["Αναμενόμενη δημόσια IP", "Expected public IP"],
+  inUse: ["Η έξοδος είναι ενεργή", "The exit is in use"],
+  inUseText: ["Με την αποθήκευση δοκιμάζεται αμέσως σύνδεση με τα νέα στοιχεία. Μετά έχεις ένα λεπτό να πεις ότι δουλεύει. Αλλιώς επιστρέφουν τα προηγούμενα.", "Saving tries a connection with the new details at once. Then you have one minute to say that it works. Otherwise the earlier ones come back."],
+  notNow: ["Η έξοδος χρησιμοποιείται, αλλά η σύνδεση δεν είναι ανοιχτή", "The exit is in use, but the connection is not open"],
+  notNowText: ["Τα στοιχεία της αλλάζουν αφού αποσυνδεθείς ή διαλέξεις άλλη έξοδο. Όνομα και τοποθεσία αλλάζουν και τώρα.", "Its details can change after you disconnect or choose another exit. The name and the location can change now."],
+  trying: ["Δοκιμάζονται τα νέα στοιχεία. Θα σου ζητηθεί επιβεβαίωση.", "The new details are being tried. You will be asked to confirm them."],
   gone: ["Η έξοδος δεν υπάρχει πια", "The exit no longer exists"],
   goneText: ["Την αφαίρεσε άλλο παράθυρο ή άλλο πρόγραμμα όσο ήταν ανοιχτή εδώ. Από εδώ δεν αποθηκεύτηκε τίποτα και καμία άλλη έξοδος δεν πήρε τη θέση της.", "Another window or another program removed it while it was open here. Nothing was saved from here, and no other exit took its place."],
   removeText: ["Η έξοδος «{name}» και το κλειδί της θα διαγραφούν από αυτόν τον υπολογιστή. Ο server δεν αλλάζει.", "The exit “{name}” and its key will be deleted from this computer. The server does not change."],
@@ -111,9 +146,9 @@ const T = texts({
   // Warnings of the import
   IPV4_BLOCKED: ["Η έξοδος δεν δίνει IPv4. Το IPv4 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv4. IPv4 stays off while you are connected."],
   IPV6_BLOCKED: ["Η έξοδος δεν δίνει IPv6. Το IPv6 θα μένει κλειστό όσο είσαι συνδεδεμένος.", "The exit has no IPv6. IPv6 stays off while you are connected."],
-  NO_DNS: ["Το αρχείο δεν ορίζει DNS. Δουλεύει μόνο με προφίλ όπου στα ερωτήματα DNS απαντούν τα τοπικά φίλτρα.", "The file sets no DNS. It works only with a profile where the local filters answer DNS queries."],
+  NO_DNS: ["Δεν ορίζεται DNS. Δουλεύει μόνο με προφίλ όπου στα ερωτήματα DNS απαντούν τα τοπικά φίλτρα.", "No DNS is set. It works only with a profile where the local filters answer DNS queries."],
   ENDPOINT_BY_NAME: ["Ο server έχει όνομα και όχι διεύθυνση IP. Για να τον βρει, ο υπολογιστής ρωτά το DNS πριν ανοίξει η σήραγγα.", "The server has a name and not an IP address. To find it, this computer asks DNS before the tunnel opens."],
-  SEARCH_DOMAIN_IGNORED: ["Το αρχείο ορίζει domain αναζήτησης. Δεν χρησιμοποιείται.", "The file sets a search domain. It is not used."],
+  SEARCH_DOMAIN_IGNORED: ["Ορίζεται domain αναζήτησης. Δεν χρησιμοποιείται.", "A search domain is set. It is not used."],
   LISTEN_PORT_IGNORED: ["Το αρχείο ορίζει τοπική θύρα. Δεν χρησιμοποιείται.", "The file sets a local port. It is not used."],
   // Problems of the import
   EMPTY: ["Το αρχείο είναι κενό", "The file is empty"],
@@ -138,7 +173,7 @@ const T = texts({
 });
 
 type Key = keyof typeof T;
-type Source = "wireguard" | "server" | "gateway";
+type Source = "wireguard" | "server" | "hand" | "gateway";
 
 export default function ExitDialogs({ dialog }: { dialog: Dialog }): ReactElement {
   const app = useApp();
@@ -167,7 +202,7 @@ function SaveFailure({ name }: { name: string }): ReactElement | null {
   const t = useText(T);
   const failure = useFailure(name);
   const store = useAgent((s) => s.service.data?.service.secretStore ?? "ready");
-  if (!failure) return null;
+  if (!failure || badLabel(failure)) return null;
   if (store === "locked" && failure.reasonCode !== "AGENT_UNREACHABLE") {
     return (
       <Alert tone="bad" live="alert" title={t("secretStore")}>
@@ -178,6 +213,37 @@ function SaveFailure({ name }: { name: string }): ReactElement | null {
   return <FailureOf name={name} />;
 }
 
+/** What a code of the service means, in the words of these dialogs where they have some. */
+function useWord(): (code: string) => string {
+  const t = useText(T);
+  const lang = useLang();
+  return (code) => (Object.hasOwn(T, code) ? t(code as Key) : reasonText(code, lang).title);
+}
+
+/** Whether the connection goes through an exit now, or waits for it. Only an open one can try new details and go back. */
+const useUse = (exitId: string | null): "open" | "waiting" | null =>
+  useAgent((s) => {
+    if (exitId === null || !isConfirmed(s)) return null;
+    if (carryingExit(s) === exitId && !isBroken(s.snapshot) && s.snapshot.operation?.result !== "pending") return "open";
+    return [s.snapshot.activeExitId, s.snapshot.requestedExitId].includes(exitId) ? "waiting" : null;
+  });
+
+function InUse({ use }: { use: "open" | "waiting" }): ReactElement {
+  const t = useText(T);
+  const open = use === "open";
+  return (
+    <Alert tone="wait" title={t(open ? "inUse" : "notNow")}>
+      {t(open ? "inUseText" : "notNowText")}
+    </Alert>
+  );
+}
+
+/** After the messages are there, the keyboard goes to the first field that has one. */
+const toFirstError = (part: RefObject<HTMLElement | null>): void => void requestAnimationFrame(() => part.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+
+/** The service refuses a name of invisible characters, which looks empty and is not. */
+const badLabel = (failure: ApiError | null): boolean => failure?.reasonCode === "INVALID_REQUEST" && failure.safeParams?.["field"] === "label";
+
 function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-add" }>; onClose: () => void }): ReactElement {
   const app = useApp();
   const t = useText(T);
@@ -187,32 +253,37 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
   const [source, setSource] = useState<Source>(dialog.source ?? "wireguard");
   const [draft, setDraft] = useState<ExitDraft | null>(null);
   const [replace, setReplace] = useState<string | null>(null);
-  const [details, setDetails] = useState<Details>({ label: "", locationId: dialog.locationId ?? null, locationKind: "declared", costNote: "" });
+  const [details, setDetails] = useState<Details>({ label: "", locationId: dialog.locationId ?? null, locationKind: "declared", costNote: "", addressKind: null });
+  const [typed, setTyped] = useState<Typed>(NOTHING_TYPED);
   const [tried, setTried] = useState(false);
+  const word = useWord();
+  const use = useUse(replace);
   const reading = usePending("exit:file");
   const saving = usePending("exit:save");
+  const fields = useRef<HTMLDivElement>(null);
   useEffect(() => () => app.actions.forget("exit:file", "exit:save", "exit:key"), [app]);
 
-  const pick = async (): Promise<void> => {
-    const result = await app.actions.run("exit:file", () => app.agent.bridge.importExitFile(source === "server" ? "cavevpn-exit" : "wireguard"));
-    if (!result.ok || !result.value) return;
-    const found = result.value;
+  const show = (found: ExitDraft): void => {
     setDraft(found);
     setReplace(null);
     setDetails((d) => ({ ...d, label: d.label || found.suggestedLabel }));
     setStep(2);
   };
+  const pick = async (): Promise<void> => {
+    const result = await app.actions.run("exit:file", () => app.agent.bridge.importExitFile(source === "server" ? "cavevpn-exit" : "wireguard"));
+    if (result.ok && result.value) show(result.value);
+  };
   const save = async (): Promise<void> => {
     setTried(true);
-    if (!draft || !details.label.trim()) return;
+    if (!draft || !details.label.trim()) return toFirstError(fields);
     const result = await app.actions.call("exit:save", "exits.save", { handle: draft.handle, ...toSave(details), ...(replace ? { replaceExitId: replace } : {}) });
-    if (!result.ok) return;
+    if (!result.ok) return toFirstError(fields);
     const saved = result.value;
     app.agent.patch("exits", (all) => [...all.filter((e) => e.exitId !== saved.exitId), saved]);
     void app.agent.load("exits");
     app.ui.set((s) => ({ exitId: saved.exitId, placeId: saved.locationId, focus: saved.locationId ? { id: saved.locationId, seq: (s.focus?.seq ?? 0) + 1 } : s.focus }));
     const name = details.label.trim();
-    toast(saved.label === name ? t("saved") : t("savedAs", { name, label: saved.label }));
+    toast(use === "open" ? t("trying") : saved.label === name ? t("saved") : t("savedAs", { name, label: saved.label }));
     onClose();
   };
   const twin = draft?.duplicateOfExitId ? exits.find((e) => e.exitId === draft.duplicateOfExitId) : undefined;
@@ -232,6 +303,10 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
             }}
           >
             {t("next")}
+          </Button>
+        ) : source === "hand" ? (
+          <Button type="submit" form="exit-by-hand" variant="primary" icon={<ListChecks size={16} aria-hidden="true" />} pending={reading ? t("checking") : null}>
+            {t("check")}
           </Button>
         ) : (
           <Button variant="primary" icon={<FileUp size={16} aria-hidden="true" />} pending={reading ? t("reading") : null} onClick={() => void pick()}>
@@ -278,16 +353,19 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
             choices={[
               { value: "wireguard", label: t("wireguard"), detail: t("wireguardText") },
               { value: "server", label: t("server"), detail: t("serverText") },
+              { value: "hand", label: t("hand"), detail: t("handText") },
               { value: "gateway", label: t("gateway"), detail: t("gatewayText") },
             ]}
           />
           {source === "server" ? <ServerSteps /> : null}
+          {source === "hand" ? <ExitByHand id="exit-by-hand" typed={typed} onChange={setTyped} word={word} onDraft={show} /> : null}
+          {source === "hand" ? <SaveFailure name="exit:key" /> : null}
           <SaveFailure name="exit:file" />
         </div>
       ) : null}
       {step === 2 && draft ? (
         <div className="stack stack--tight">
-          <DraftFacts draft={draft} />
+          <DraftFacts draft={draft} found={source === "hand" ? "foundTyped" : "found"} />
           {twin ? (
             <Alert tone="wait" title={t("duplicate", { name: twin.label })} actions={replace ? null : <Button onClick={() => (setReplace(twin.exitId), setDetails(fromExit(twin)))}>{t("update")}</Button>}>
               {t("duplicateText")}
@@ -296,9 +374,9 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
         </div>
       ) : null}
       {step === 3 ? (
-        <div className="stack stack--tight">
+        <div ref={fields} className="stack stack--tight">
           <DetailFields value={details} onChange={setDetails} tried={tried} />
-          <p className="cv-muted">{t("noConnect")}</p>
+          {use ? <InUse use={use} /> : <p className="cv-muted">{t("noConnect")}</p>}
           <SaveFailure name="exit:save" />
         </div>
       ) : null}
@@ -332,13 +410,13 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("installTitle")}</h3>
             <p className="cv-muted">{t("installText")}</p>
-            <CommandLine text={EXIT_SERVER.install} />
+            <Copyable text={EXIT_SERVER.install} />
           </li>
         ) : null}
         <li>
           <h3>{t("keyTitle")}</h3>
           <p className="cv-muted">{t("keyText")}</p>
-          <CommandLine text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
+          <Copyable text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
           <p className="cv-muted">{t("compare")}</p>
           <Fingerprint value={key.fingerprint} label={t("print")} />
         </li>
@@ -346,7 +424,7 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("confirmTitle")}</h3>
             <p className="cv-muted">{t("confirmText")}</p>
-            <CommandLine text={EXIT_SERVER.confirm} />
+            <Copyable text={EXIT_SERVER.confirm} />
           </li>
         ) : null}
         <li>
@@ -358,22 +436,63 @@ function ServerSteps(): ReactElement {
   );
 }
 
-function DraftFacts({ draft }: { draft: ExitDraft }): ReactElement {
+/** The rows that are said about an exit that is there already only when they change. */
+const QUIET: ReadonlySet<string> = new Set(["presharedKey", "mtu", "keepalive", "expectedIp"]);
+
+type Row = [label: string, value: string];
+
+/** What the service found. With `changes` it is about an exit that is there already, and says what is another one. */
+function DraftFacts({ draft, found, changes = false }: { draft: ExitDraft; found?: "found" | "foundTyped"; changes?: boolean }): ReactElement {
   const t = useText(T);
   const lang = useLang();
-  const word = (code: string): string => (Object.hasOwn(T, code) ? t(code as Key) : reasonText(code, lang).title);
-  const rows: [string, string][] = [
-    [t("name"), draft.suggestedLabel],
-    [t("kind"), exitKind(draft, lang)],
-    [t("families"), t(draft.families.length > 1 ? "both" : (draft.families[0] ?? "ipv4"))],
-    [t("dns"), t(draft.providesDns ? "dnsYes" : "dnsNo")],
-    [t("modes"), draft.supportedModes.map((mode) => routeText(mode, lang)).join(", ") || t("modesNone")],
-    [t("psk"), t(draft.hasPresharedKey ? "yes" : "no")],
-    [t("ip"), t(draft.expectedExitIpDeclared ? "ipYes" : "ipNo")],
-  ];
+  const word = useWord();
+  const box = useRef<HTMLDivElement>(null);
+  // What had the keyboard may be gone with the form. Then it goes on from here.
+  useEffect(() => {
+    if (!document.activeElement || document.activeElement === document.body) box.current?.focus();
+  }, [draft]);
+  const bad = draft.problems.length > 0;
+  const families: Row = [t("families"), t(draft.families.length > 1 ? "both" : (draft.families[0] ?? "ipv4"))];
+  const dns: Row = [t("dns"), t(draft.providesDns ? "dnsYes" : "dnsNo")];
+  const ip: Row = [t("ip"), t(draft.expectedExitIpDeclared ? "ipYes" : "ipNo")];
+  const pairs = (all: Row[]): ReactElement => (
+    <dl className="pairs">
+      {all.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+  const isKey = (field: string): boolean => field.endsWith("Key");
+  let facts: ReactNode = null; // about a file that cannot be used there is nothing to say
+  if (!bad && !changes) {
+    const modes = draft.supportedModes.map((mode) => routeText(mode, lang)).join(", ") || t("modesNone");
+    facts = pairs([...(draft.suggestedLabel ? [[t("name"), draft.suggestedLabel] satisfies Row] : []), [t("kind"), exitKind(draft, lang)], families, dns, [t("modes"), modes], [t("psk"), t(draft.hasPresharedKey ? "yes" : "no")], ip]);
+  } else if (!bad && draft.changes?.every((c) => c.same)) {
+    facts = <p>{t("allSame")}</p>;
+  } else if (!bad) {
+    facts = (
+      <>
+        {draft.changes ? (
+          <section className="stack stack--tight">
+            <h3>{t("difference")}</h3>
+            {pairs(draft.changes.filter((c) => !c.same || !QUIET.has(c.field)).map((c) => [t(`of.${c.field}`), t(isKey(c.field) ? (c.same ? "sameKey" : "otherKey") : c.same ? "same" : "otherOne")]))}
+          </section>
+        ) : (
+          <Alert tone="wait" title={t("notCompared")} />
+        )}
+        <section className="stack stack--tight">
+          <h3>{t("afterwards")}</h3>
+          {pairs([families, dns, ip])}
+        </section>
+      </>
+    );
+  }
   return (
-    <>
-      {draft.problems.length ? (
+    <div ref={box} tabIndex={-1} className="stack stack--tight">
+      {bad ? (
         <Alert tone="bad" live="alert" title={t("problems")}>
           <ul>
             {draft.problems.map((p, i) => (
@@ -384,21 +503,15 @@ function DraftFacts({ draft }: { draft: ExitDraft }): ReactElement {
             ))}
           </ul>
         </Alert>
-      ) : (
-        <p className="cv-muted">{t("found")}</p>
-      )}
-      <dl className="pairs">
-        {rows.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      ) : found ? (
+        <p className="cv-muted">{t(found)}</p>
+      ) : null}
+      {facts}
+      {bad ? null : <CheckService />}
       {draft.warnings.map((code) => (
         <Alert key={code} tone="wait" title={word(code)} />
       ))}
-    </>
+    </div>
   );
 }
 
@@ -407,25 +520,29 @@ interface Details {
   locationId: string | null;
   locationKind: Exit["locationKind"];
   costNote: string;
+  addressKind: AddressKind | null;
 }
-const fromExit = (exit: Exit): Details => ({ label: exit.label, locationId: exit.locationId, locationKind: exit.locationKind, costNote: exit.costNote ?? "" });
-const toSave = (d: Details): Pick<RequestOf<"exits.save">, "label" | "locationId" | "locationKind" | "costNote"> => ({
+const fromExit = (exit: Exit): Details => ({ label: exit.label, locationId: exit.locationId, locationKind: exit.locationKind, costNote: exit.costNote ?? "", addressKind: exit.addressKind ?? null });
+const toSave = (d: Details): Pick<RequestOf<"exits.save">, "label" | "locationId" | "locationKind" | "costNote" | "addressKind"> => ({
   label: d.label.trim(),
   locationId: d.locationId,
   locationKind: d.locationId === null ? "unknown" : d.locationKind === "unknown" ? "declared" : d.locationKind,
   costNote: d.costNote.trim() || null,
+  ...(d.addressKind ? { addressKind: d.addressKind } : {}),
 });
 
 function DetailFields({ value, onChange, tried }: { value: Details; onChange: (next: Details) => void; tried: boolean }): ReactElement {
   const t = useText(T);
+  const refused = badLabel(useFailure("exit:save"));
   return (
     <div className="form">
-      <TextField label={t("label")} value={value.label} maxLength={60} error={tried && !value.label.trim() ? t("labelBad") : null} onChange={(e) => onChange({ ...value, label: e.target.value })} />
+      <TextField label={t("label")} value={value.label} maxLength={60} error={(tried && !value.label.trim()) || refused ? t("labelBad") : null} onChange={(e) => onChange({ ...value, label: e.target.value })} />
       <PlaceField label={t("place")} hint={t("placeText")} value={value.locationId} onChange={(locationId) => onChange({ ...value, locationId })} />
       {value.locationId !== null ? (
         <Segmented label={t("placeKind")} name="place-kind" value={value.locationKind === "physical" ? "physical" : "declared"} onChange={(locationKind) => onChange({ ...value, locationKind })} choices={(["declared", "physical"] as const).map((v) => ({ value: v, label: t(`pk.${v}`) }))} />
       ) : null}
       <TextField label={t("cost")} hint={t("costHint")} value={value.costNote} maxLength={80} onChange={(e) => onChange({ ...value, costNote: e.target.value })} />
+      <AddressKindField value={value.addressKind} onChange={(addressKind) => onChange({ ...value, addressKind })} />
     </div>
   );
 }
@@ -489,22 +606,31 @@ function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }
   const t = useText(T);
   const toast = useToast();
   const exit = useAgent((s) => s.exits.data?.find((e) => e.exitId === exitId) ?? null);
-  const active = useAgent((s) => isConfirmed(s) && s.snapshot.activeExitId === exitId);
+  const others = useAgent((s) => s.exits.data) ?? [];
+  const use = useUse(exitId);
+  const word = useWord();
   const [details, setDetails] = useState<Details | null>(exit ? fromExit(exit) : null);
+  const [way, setWay] = useState<"file" | "hand">("file");
+  const [typed, setTyped] = useState<Typed>(NOTHING_TYPED);
   const [draft, setDraft] = useState<ExitDraft | null>(null);
   const [tried, setTried] = useState(false);
   const saving = usePending("exit:save");
   const reading = usePending("exit:file");
-  useEffect(() => () => app.actions.forget("exit:file", "exit:save"), [app]);
+  const fields = useRef<HTMLDivElement>(null);
+  useEffect(() => () => app.actions.forget("exit:file", "exit:save", "exit:key"), [app]);
   if (!exit || !details) return <Gone onClose={onClose} name="exit:save" />;
+  const bad = (draft?.problems.length ?? 0) > 0;
+  // Without a difference there is no reason to interrupt a connection.
+  const replaces = draft && !bad && !draft.changes?.every((c) => c.same) ? draft.handle : null;
+  const twin = draft?.duplicateOfExitId && draft.duplicateOfExitId !== exitId ? others.find((e) => e.exitId === draft.duplicateOfExitId) : undefined;
   const save = async (): Promise<void> => {
     setTried(true);
-    if (!details.label.trim()) return;
-    const result = await app.actions.call("exit:save", "exits.save", { ...toSave(details), replaceExitId: exitId, ...(draft && draft.problems.length === 0 ? { handle: draft.handle } : {}) });
-    if (!result.ok) return;
+    if (!details.label.trim()) return toFirstError(fields);
+    const result = await app.actions.call("exit:save", "exits.save", { ...toSave(details), replaceExitId: exitId, ...(replaces ? { handle: replaces } : {}) });
+    if (!result.ok) return toFirstError(fields);
     app.agent.patch("exits", (all) => all.map((e) => (e.exitId === exitId ? result.value : e)));
     const name = details.label.trim();
-    toast(result.value.label === name ? t("saved") : t("savedAs", { name, label: result.value.label }));
+    toast(replaces && use === "open" ? t("trying") : result.value.label === name ? t("saved") : t("savedAs", { name, label: result.value.label }));
     onClose();
   };
   return (
@@ -516,30 +642,59 @@ function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }
       footer={
         <>
           <Button onClick={onClose}>{t("cancel")}</Button>
-          <Button variant="primary" disabled={(draft?.problems.length ?? 0) > 0} pending={saving ? t("saving") : null} onClick={() => void save()}>
+          <Button variant="primary" disabled={bad} pending={saving ? t("saving") : null} onClick={() => void save()}>
             {t("save")}
           </Button>
         </>
       }
     >
       <div className="stack stack--tight">
-        <DetailFields value={details} onChange={setDetails} tried={tried} />
-        <div className="box">
+        <div ref={fields}>
+          <DetailFields value={details} onChange={setDetails} tried={tried} />
+        </div>
+        <section className="stack stack--tight">
           <h3>{t("replace")}</h3>
           <p className="cv-muted">{t("replaceText")}</p>
-          {draft ? draft.problems.length ? <DraftFacts draft={draft} /> : <p>{t("replaced", { name: draft.suggestedLabel })}</p> : null}
-          {active ? <Alert tone="wait" title={t("inUse")} /> : null}
-          <div className="row">
-            <Button
-              icon={<FileUp size={16} aria-hidden="true" />}
-              pending={reading ? t("reading") : null}
-              onClick={() => void app.actions.run("exit:file", () => app.agent.bridge.importExitFile(exit.kind === "own-server" ? "cavevpn-exit" : "wireguard")).then((r) => r.ok && r.value && setDraft(r.value))}
-            >
-              {t("choose")}
-            </Button>
+          <div>
+            <Segmented
+              label={t("replace")}
+              name="exit-way"
+              value={way}
+              onChange={(next) => {
+                setWay(next);
+                setDraft(null);
+                app.actions.forget("exit:file");
+              }}
+              choices={[
+                { value: "file", label: t(exit.kind === "own-server" ? "serverFile" : "wireguard") },
+                { value: "hand", label: t("byHand") },
+              ]}
+            />
           </div>
+          {draft ? <DraftFacts draft={draft} changes /> : null}
+          {twin ? <Alert tone="wait" title={t("twin", { name: twin.label })} /> : null}
+          {way === "hand" && !draft ? <ExitByHand id="exit-by-hand" typed={typed} onChange={setTyped} replaces={exitId} word={word} onDraft={setDraft} /> : null}
+          <div className="row">
+            {way === "file" ? (
+              <Button
+                icon={<FileUp size={16} aria-hidden="true" />}
+                pending={reading ? t("reading") : null}
+                onClick={() => void app.actions.run("exit:file", () => app.agent.bridge.importExitFile(exit.kind === "own-server" ? "cavevpn-exit" : "wireguard", exitId)).then((r) => r.ok && r.value && setDraft(r.value))}
+              >
+                {t(draft ? "other" : "choose")}
+              </Button>
+            ) : draft ? (
+              <Button onClick={() => setDraft(null)}>{t("retype")}</Button>
+            ) : (
+              <Button type="submit" form="exit-by-hand" icon={<ListChecks size={16} aria-hidden="true" />} pending={reading ? t("checking") : null}>
+                {t("check")}
+              </Button>
+            )}
+          </div>
+          <SaveFailure name="exit:key" />
           <SaveFailure name="exit:file" />
-        </div>
+          {use === "waiting" || (use && replaces) ? <InUse use={use} /> : null}
+        </section>
         <SaveFailure name="exit:save" />
       </div>
     </Modal>
