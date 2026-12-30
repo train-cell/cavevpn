@@ -558,6 +558,37 @@ test.describe("the gateway administrator", () => {
     expect(await cave.page.evaluate(() => document.documentElement.outerHTML)).not.toContain('value="demo"');
   });
 
+  test("this computer gets a new key in one go, and not while its connection stands on the old one", async ({ cave }) => {
+    await signIn(cave);
+    await page(cave, "Devices");
+    await panel(cave).getByRole("button", { name: /Φορητός/ }).click();
+    await panel(cave).getByRole("button", { name: "New key" }).click();
+    const dialog = cave.page.getByRole("dialog", { name: "New key for “Φορητός”" });
+    await expect(dialog).toContainText("The old one works until the device has confirmed with the new one");
+    await dialog.getByRole("button", { name: "Change the key now" }).click();
+    await expect(dialog.getByRole("status")).toContainText("“Φορητός” has a new key");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(panel(cave).getByRole("button", { name: /Φορητός/ })).toHaveCount(1);
+    await expect(panel(cave).getByRole("button", { name: /Φορητός/ })).toContainText("This computer");
+    expect(await asked(cave, "enrollments")).toMatchObject([{ path: "/v1/enrollments", body: { replaces: "dev-laptop" } }, { path: "/v1/enrollments/dev-new-1/confirm", body: { fingerprint: "5C08-E1F4-27BD-903A-6E51-D7C2" } }]);
+    expect((await cave.commands()).filter((c) => c.startsWith("gateway.") && c !== "gateway.inspect")).toEqual(["gateway.enroll", "gateway.confirm"]);
+    // It is still known as this computer, so revoking it ends the session here.
+    await panel(cave).getByRole("button", { name: /Φορητός/ }).click();
+    await panel(cave).getByRole("button", { name: "Revoke access" }).click();
+    await cave.page.getByRole("dialog", { name: /Revoke/ }).getByRole("button", { name: "Revoke access" }).click();
+    await expect(panel(cave)).toHaveCount(0);
+    await expect(cave.page.locator("main")).toContainText("Access was revoked");
+
+    await cave.open({ lang: "en", scene: "HOME_ACTIVE", gateway: "active" }, "devices");
+    await cave.page.getByLabel("Administrator password").fill("demo");
+    await cave.page.keyboard.press("Enter");
+    await page(cave, "Devices");
+    await panel(cave).getByRole("button", { name: /Φορητός/ }).click();
+    await panel(cave).getByRole("button", { name: "New key" }).click();
+    await expect(dialog).toContainText("Disconnect first");
+    await expect(dialog.getByRole("button", { name: "Change the key now" })).toBeDisabled();
+  });
+
   test("signing in over SSH is explained, and on Windows only the way by hand is offered", async ({ cave }) => {
     await cave.open({ lang: "en", gateway: "active" }, "devices");
     await expect(cave.page.getByLabel("Access over SSH (optional)")).toBeVisible();
@@ -618,6 +649,28 @@ test.describe("joining a gateway", () => {
     await button(cave, "Try again").click();
     await expect(main).toContainText("Linked gateway");
     await expect(cave.page.getByLabel("Administrator password")).toBeVisible();
+  });
+});
+
+test.describe("a new key from another administrator", () => {
+  test("keeps the old one until the gateway has taken the new one", async ({ cave }) => {
+    await cave.open({ lang: "en", gateway: "active" }, "devices");
+    const part = cave.page.getByRole("region", { name: "New key" });
+    await part.getByText("I have an invitation for a new key").click();
+    await part.getByLabel("Invitation").fill(`cavevpn-invite:${"x".repeat(100)}`);
+    await part.getByRole("button", { name: "Make a new key" }).click();
+    await expect(part.getByText("NEXT0000000000000000000000000000000000000000=")).toBeVisible();
+    await expect(part.getByRole("group", { name: "Fingerprint of the new key" })).toBeVisible();
+    // Nothing changed so far.
+    const linked = cave.page.getByRole("region", { name: "Home gateway" });
+    await expect(linked).toContainText("Linked gateway");
+    await expect(linked.getByRole("group", { name: "Fingerprint of this computer" })).toContainText("A17F");
+    await part.getByRole("button", { name: "Use the new key" }).click();
+    await expect(part.getByRole("status").filter({ hasText: "The old one is in force" })).toBeVisible();
+    await expect(cave.page.getByRole("alert")).toHaveCount(0);
+    await part.getByRole("button", { name: "Try again" }).click();
+    await expect(linked.getByRole("group", { name: "Fingerprint of this computer" })).toContainText("5C08");
+    await expect(part.getByText("I have an invitation for a new key")).toBeVisible();
   });
 });
 

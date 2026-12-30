@@ -719,6 +719,126 @@ func TestLockedStoreAndLateConfirmation(t *testing.T) {
 	w.refused("gateway.inspect", obj{"invite": text}, "CONFLICT", "INVITE_EXPIRED")
 }
 
+func (w *world) look() inspected {
+	w.t.Helper()
+	var i inspected
+	w.ok("gateway.inspect", obj{}, &i)
+	return i
+}
+
+// renew brings a second key to the point where only this computer has to say yes.
+func (w *world) renew(p *panel) contracts.GatewayBinding {
+	w.t.Helper()
+	list := p.do("GET", "/v1/devices", nil)["devices"].([]any)
+	id, text := p.ask(obj{"replaces": list[0].(map[string]any)["id"]})
+	var next contracts.GatewayBinding
+	w.ok("gateway.enroll", obj{"invite": text, "label": "Σπίτι"}, &next)
+	p.approve(id, next)
+	return next
+}
+
+func TestANewKeyTakesOverOnlyWhenItWorks(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	_, text := p.invite("Another")
+	w.ok("gateway.inspect", obj{"invite": text}, nil)
+
+	next := w.renew(p)
+	i := w.look()
+	if i.Binding.Status != active || i.Binding.DevicePublicKey != first.DevicePublicKey || i.Next == nil || i.Next.DevicePublicKey != next.DevicePublicKey || next.DevicePublicKey == first.DevicePublicKey {
+		t.Fatalf("%+v", i)
+	}
+	spec, err := w.m.Tunnel(t.Context(), first.GatewayID, "HOME_GATEWAY")
+	if err != nil {
+		t.Fatal("the old key does not work while the new one waits:", err)
+	}
+	yes := obj{"gatewayId": first.GatewayID, "gatewayFingerprint": first.GatewayFingerprint}
+	w.e.says("HOME_ACTIVE", "HOME_GATEWAY", "pass")
+	w.refused("gateway.confirm", yes, "CONFLICT", "GATEWAY_IN_USE")
+	w.e.says("OFF", "OFF", "unknown")
+
+	var got contracts.GatewayBinding
+	w.ok("gateway.confirm", yes, &got)
+	if i := w.look(); i.Next != nil || got.DevicePublicKey != next.DevicePublicKey || i.Binding.DevicePublicKey != next.DevicePublicKey || i.Binding.Status != active {
+		t.Fatalf("%+v %+v", got, i)
+	}
+	if n := w.v.size(); n != 2 {
+		t.Errorf("%d secrets are stored for one gateway", n)
+	}
+	if now, err := w.m.Tunnel(t.Context(), first.GatewayID, "HOME_GATEWAY"); err != nil || now.PrivateKeyRef == spec.PrivateKeyRef {
+		t.Fatalf("the tunnel uses the old key: %v", err)
+	}
+	if list := p.do("GET", "/v1/devices", nil)["devices"].([]any); len(list) != 2 { // this computer and the open invitation
+		t.Errorf("the gateway lists %d devices", len(list))
+	}
+}
+
+// The answer of the gateway is lost after it took the new key. The old one is
+// gone there, so losing the new one here would lock this computer out.
+func TestALostAnswerDoesNotLoseTheNewKey(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	next := w.renew(p)
+	yes := obj{"gatewayId": first.GatewayID, "gatewayFingerprint": first.GatewayFingerprint}
+	real := w.m.knock
+	w.m.knock = func(ctx context.Context, private []byte, i invite.Invite, n int, code string) (invite.Answer, int, error) {
+		if _, _, err := real(ctx, private, i, n, code); err != nil {
+			t.Error(err)
+		}
+		return invite.Answer{}, 0, context.DeadlineExceeded
+	}
+	w.refused("gateway.confirm", yes, "TIMEOUT", "GATEWAY_SILENT")
+	w.e.later(time.Hour)
+	w.stopM()
+	w.boot()
+	w.m.knock = real
+	if i := w.look(); i.Next == nil || i.Next.DevicePublicKey != next.DevicePublicKey {
+		t.Fatalf("the new key is gone: %+v", i)
+	}
+	var got contracts.GatewayBinding
+	w.ok("gateway.confirm", yes, &got)
+	if got.Status != active || got.DevicePublicKey != next.DevicePublicKey {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestANewKeyThatNobodyUsedGoesAway(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	w.renew(p)
+	w.e.later(time.Hour)
+	if i := w.look(); i.Next != nil || i.Binding.DevicePublicKey != first.DevicePublicKey || i.Binding.Status != active {
+		t.Fatalf("%+v", i)
+	}
+	w.ok("gateway.leave", obj{"gatewayId": first.GatewayID}, nil)
+	if n := w.v.size(); n != 0 {
+		t.Errorf("%d secrets stayed behind", n)
+	}
+	if files, _ := filepath.Glob(filepath.Join(w.e.dir, "*")); len(files) != 0 {
+		t.Errorf("files stayed behind: %v", files)
+	}
+}
+
+// Another gateway cannot slip in as a new key.
+func TestAnotherGatewayIsNoNewKey(t *testing.T) {
+	w := start(t)
+	first, p := w.join()
+	_, text := p.invite("Laptop")
+	i, err := invite.Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.ChannelKey = invite.ChannelKey([]byte("somebody else"))
+	other, err := i.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.refused("gateway.enroll", obj{"invite": other, "label": "x"}, "CONFLICT", "GATEWAY_JOINED")
+	if i := w.look(); i.Next != nil || i.Binding.DevicePublicKey != first.DevicePublicKey {
+		t.Fatalf("%+v", i)
+	}
+}
+
 // A guest sees when its access ends, and is told that it has ended.
 func TestAGuestKnowsItsEnd(t *testing.T) {
 	w := start(t)

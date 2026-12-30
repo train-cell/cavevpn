@@ -1,14 +1,14 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import { KeyRound, LogOut, SlidersHorizontal } from "lucide-react";
 import type { ApiError, GatewayBinding } from "@cavevpn/contracts";
-import { Alert, Button, TextField, errorText, type Lang } from "@cavevpn/ui";
-import { useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
+import { Alert, Button, Fingerprint, TextArea, TextField, errorText, type Lang } from "@cavevpn/ui";
+import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock } from "../lib/clock";
 import { formatMoment } from "../lib/format";
 import { createStore, useStore } from "../lib/store";
 import { texts } from "../lib/text";
 import { askGateway, openGateway, refusal, signIn, signOut } from "../state/gatewayAdmin";
-import { CommandLine, Group } from "./parts";
+import { CommandLine, FailureOf, Group } from "./parts";
 
 const T = texts({
   admin: ["Διαχείριση πύλης", "Gateway administration"],
@@ -26,6 +26,21 @@ const T = texts({
   over: ["Η συνεδρία έληξε. Μπες ξανά για να συνεχίσεις.", "The session has ended. Sign in again to go on."],
   open: ["Άνοιγμα διαχείρισης", "Open the administration"],
   what: ["Συσκευές και προσκλήσεις, ομάδες, διαδρομές, φίλτρα, τοπική πρόσβαση, στατιστικά και ρυθμίσεις. Κάθε αλλαγή δείχνει πρώτα τι θα συμβεί.", "Devices and invitations, groups, paths, filters, local access, statistics and settings. Every change first shows what would happen."],
+  newKey: ["Νέο κλειδί", "New key"],
+  newKeyText: ["Αυτός ο υπολογιστής μπορεί να αλλάξει το κλειδί του χωρίς να φύγει από την πύλη. Το παλιό δουλεύει μέχρι να δεχτεί η πύλη το νέο.", "This computer can change its key without leaving the gateway. The old one works until the gateway has taken the new one."],
+  newKeyHave: ["Έχω πρόσκληση για νέο κλειδί", "I have an invitation for a new key"],
+  newKeyWaits: ["Το νέο κλειδί περιμένει", "The new key is waiting"],
+  invite: ["Πρόσκληση", "Invitation"],
+  newKeyMake: ["Φτιάξε νέο κλειδί", "Make a new key"],
+  newKeyGive: ["Δώσε αυτό το κλειδί στον διαχειριστή μέσα σε πέντε λεπτά. Συγκρίνετε τα αποτυπώματα στις δύο οθόνες.", "Give this key to the administrator within five minutes. Compare the fingerprints on both screens."],
+  newKeyMaybe: ["Η πύλη ρωτήθηκε και η απάντησή της δεν έφτασε. Ίσως έχει ήδη δεχτεί το νέο κλειδί, οπότε δοκίμασε ξανά πριν ζητήσεις άλλη πρόσκληση.", "The gateway was asked and its answer did not arrive. It may have taken the new key already, so try again before you ask for another invitation."],
+  newKeyPublic: ["Νέο δημόσιο κλειδί αυτού του υπολογιστή", "New public key of this computer"],
+  newKeyPrint: ["Αποτύπωμα του νέου κλειδιού", "Fingerprint of the new key"],
+  newKeyUse: ["Όταν το δεχτεί ο διαχειριστής, αποσυνδέσου από το VPN και ολοκλήρωσε.", "When the administrator has accepted it, disconnect the VPN and finish."],
+  newKeyDo: ["Χρησιμοποίησε το νέο κλειδί", "Use the new key"],
+  notYet: ["Η πύλη δεν έχει δεχτεί ακόμη το νέο κλειδί", "The gateway has not accepted the new key yet"],
+  notYetText: ["Το παλιό ισχύει. Μόλις το δεχτεί ο διαχειριστής, δοκίμασε ξανά.", "The old one is in force. Try again once the administrator has accepted it."],
+  working: ["Αποστολή…", "Sending…"],
   retry: ["Δοκιμή ξανά", "Try again"],
 });
 
@@ -103,35 +118,104 @@ export function GatewayAdmin({ binding }: { binding: GatewayBinding }): ReactEle
     });
   };
   return (
-    <Group
-      title={t("admin")}
-      text={session ? t("session", { when: formatMoment(session.expiresAt, clock().now(), lang) }) : t("adminText")}
-      actions={
-        session ? (
-          <Button icon={<LogOut size={16} aria-hidden="true" />} onClick={() => void leave()}>
-            {t("signOut")}
-          </Button>
-        ) : null
-      }
-    >
-      {session ? (
-        <>
-          <p>{t("what")}</p>
-          <Button ref={home as RefObject<HTMLButtonElement>} variant="primary" icon={<SlidersHorizontal size={16} aria-hidden="true" />} onClick={() => admin.set({ shown: true })}>
-            {t("open")}
-          </Button>
-          {shown ? (
-            <Suspense fallback={null}>
-              <GatewayWindow sessionId={session.id} binding={binding} home={home} onClose={() => admin.set({ shown: false })} onEnd={endAdminSession} />
-            </Suspense>
-          ) : null}
-        </>
-      ) : (
-        <>
-          {why === "over" ? <Alert tone="wait" live="status" title={t("over")} /> : why ? <Refusal error={why} /> : null}
-          <SignIn binding={binding} field={home as RefObject<HTMLInputElement>} />
-        </>
-      )}
+    <>
+      <Group
+        title={t("admin")}
+        text={session ? t("session", { when: formatMoment(session.expiresAt, clock().now(), lang) }) : t("adminText")}
+        actions={
+          session ? (
+            <Button icon={<LogOut size={16} aria-hidden="true" />} onClick={() => void leave()}>
+              {t("signOut")}
+            </Button>
+          ) : null
+        }
+      >
+        {session ? (
+          <>
+            <p>{t("what")}</p>
+            <Button ref={home as RefObject<HTMLButtonElement>} variant="primary" icon={<SlidersHorizontal size={16} aria-hidden="true" />} onClick={() => admin.set({ shown: true })}>
+              {t("open")}
+            </Button>
+            {shown ? (
+              <Suspense fallback={null}>
+                <GatewayWindow sessionId={session.id} binding={binding} home={home} onClose={() => admin.set({ shown: false })} onEnd={endAdminSession} />
+              </Suspense>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {why === "over" ? <Alert tone="wait" live="status" title={t("over")} /> : why ? <Refusal error={why} /> : null}
+            <SignIn binding={binding} field={home as RefObject<HTMLInputElement>} />
+          </>
+        )}
+      </Group>
+      <NewKey binding={binding} />
+    </>
+  );
+}
+
+/** For a computer whose administrator is somebody else, or sits at another screen. */
+function NewKey({ binding }: { binding: GatewayBinding }): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const ready = useReady();
+  const next = useAgent((s) => s.gateway.data?.next ?? null);
+  const [invite, setInvite] = useState("");
+  const making = usePending("gateway:newkey");
+  const asking = usePending("gateway:usekey");
+  const silent = useFailure("gateway:usekey")?.safeParams?.["reason"] === "GATEWAY_SILENT";
+  const make = async (): Promise<void> => {
+    const made = await app.actions.call("gateway:newkey", "gateway.enroll", { invite: invite.trim(), label: binding.label });
+    if (!made.ok) return;
+    setInvite("");
+    reload(app, "gateway");
+  };
+  const use = async (): Promise<void> => {
+    const used = await app.actions.call("gateway:usekey", "gateway.confirm", { gatewayId: binding.gatewayId, gatewayFingerprint: binding.gatewayFingerprint });
+    if (used.ok) reload(app, "gateway", "exits");
+  };
+  return (
+    <Group title={t("newKey")} text={t("newKeyText")}>
+      <details className="more box" open={next !== null || undefined}>
+        <summary>{t(next ? "newKeyWaits" : "newKeyHave")}</summary>
+        {next ? (
+          <div className="stack stack--tight">
+            <p className="cv-muted">{t(next.status === "expired" ? "newKeyMaybe" : "newKeyGive")}</p>
+            <p className="cv-field__label">{t("newKeyPublic")}</p>
+            <CommandLine text={next.devicePublicKey} />
+            <Fingerprint value={next.deviceFingerprint} label={t("newKeyPrint")} />
+            <p className="cv-muted">{t("newKeyUse")}</p>
+            {silent ? (
+              <Alert tone="wait" live="status" title={t("notYet")}>
+                {t("notYetText")}
+              </Alert>
+            ) : (
+              <FailureOf name="gateway:usekey" />
+            )}
+            <div className="row">
+              <Button variant="primary" disabled={!ready} pending={asking ? t("working") : null} onClick={() => void use()}>
+                {t(silent ? "retry" : "newKeyDo")}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form
+            className="stack stack--tight"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void make();
+            }}
+          >
+            <TextArea label={t("invite")} rows={3} value={invite} onChange={(event) => setInvite(event.target.value)} />
+            <FailureOf name="gateway:newkey" />
+            <div className="row">
+              <Button type="submit" disabled={!ready || !invite.trim()} pending={making ? t("working") : null}>
+                {t("newKeyMake")}
+              </Button>
+            </div>
+          </form>
+        )}
+      </details>
     </Group>
   );
 }

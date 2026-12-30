@@ -29,6 +29,7 @@ import (
 
 const (
 	stateFile    = "gateway.json"
+	nextFile     = "gateway-next.json"
 	inviteFormat = "gateway-invite"
 	keyKind      = "gateway-key"
 	recordKind   = "gateway-record"
@@ -42,6 +43,7 @@ type Module struct {
 	busy sync.Mutex // one change of the membership at a time
 	mu   sync.Mutex
 	b    *binding
+	next *binding // the same computer with a new key that is not in use yet
 
 	up        bool // the system's tunnel to the gateway stands
 	following bool
@@ -88,6 +90,7 @@ type binding struct {
 	Group         string    `json:"group"`
 	Mode          string    `json:"mode"` // the path the gateway gives this computer
 	Endpoint      int       `json:"endpoint"`
+	Asked         bool      `json:"asked,omitempty"` // the gateway may have taken the new key
 	KeyRef        string    `json:"keyRef"`
 	RecordRef     string    `json:"recordRef"`
 }
@@ -126,21 +129,36 @@ func (m *Module) Handlers() map[string]agentapi.Handler {
 func (m *Module) Start(ctx context.Context, h agentapi.Host) error {
 	m.host = h
 	m.run, m.stop = context.WithCancel(ctx)
-	b, err := os.ReadFile(m.path())
+	b, err := m.stored(stateFile)
+	if err != nil {
+		return err
+	}
+	m.b = b
+	// A new key that cannot be read is no reason to lose the one that works.
+	next, err := m.stored(nextFile)
+	if err != nil || next != nil && b != nil && next.KeyRef == b.KeyRef { // the last step was cut short
+		_ = os.Remove(filepath.Join(h.DataDir(), nextFile))
+		next = nil
+	}
+	m.next = next
+	return nil
+}
+
+func (m *Module) stored(name string) (*binding, error) {
+	b, err := os.ReadFile(filepath.Join(m.host.DataDir(), name))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return errors.New("the stored gateway cannot be read")
+		return nil, errors.New("the stored gateway cannot be read")
 	}
 	var s binding
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if d.Decode(&s) != nil || s.SchemaVersion != 1 || s.GatewayID == "" {
-		return errors.New("the stored gateway is damaged")
+		return nil, errors.New("the stored gateway is damaged")
 	}
-	m.b = &s
-	return nil
+	return &s, nil
 }
 
 // Stop ends every admin channel.
@@ -155,16 +173,49 @@ func (m *Module) Stop() error {
 
 func (m *Module) path() string { return filepath.Join(m.host.DataDir(), stateFile) }
 
-// save writes the membership in one step. Half a file never replaces a whole
-// one, and a power cut leaves the old or the new version.
 func (m *Module) save(b *binding) error {
+	err := m.write(stateFile, b)
+	if err == nil {
+		m.mu.Lock()
+		m.b = b
+		m.mu.Unlock()
+	}
+	return err
+}
+
+func (m *Module) saveNext(b *binding) error {
+	err := m.write(nextFile, b)
+	if err == nil {
+		m.mu.Lock()
+		m.next = b
+		m.mu.Unlock()
+	}
+	return err
+}
+
+// dropNext gives up a new key that is not in use.
+func (m *Module) dropNext() error {
+	m.mu.Lock()
+	next := m.next
+	m.mu.Unlock()
+	if next == nil {
+		return nil
+	}
+	err := m.saveNext(nil)
+	if err == nil {
+		m.forget(next.KeyRef, next.RecordRef)
+	}
+	return err
+}
+
+// write replaces one file in one step. Half a file never replaces a whole one,
+// and a power cut leaves the old or the new version.
+func (m *Module) write(name string, b *binding) error {
+	path := filepath.Join(m.host.DataDir(), name)
 	if b == nil {
-		err := os.Remove(m.path())
+		err := os.Remove(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			err = nil
-		}
-		if err == nil {
-			m.set(nil)
 		}
 		return err
 	}
@@ -172,27 +223,38 @@ func (m *Module) save(b *binding) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(m.host.DataDir(), stateFile+".*") // readable by its owner only
+	f, err := os.CreateTemp(m.host.DataDir(), name+".*") // readable by its owner only
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(raw)
 	err = errors.Join(err, f.Sync(), f.Close())
 	if err == nil {
-		err = os.Rename(f.Name(), m.path())
+		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
-		return err
 	}
-	m.set(b)
-	return nil
+	return err
 }
 
-func (m *Module) set(b *binding) {
+// renewal returns a copy of the new key that waits. When its invitation is over
+// and nobody was asked, it is of no use. Otherwise the answer may have been lost
+// after the gateway took it, and then it is the only key that still works.
+func (m *Module) renewal() *binding {
 	m.mu.Lock()
-	m.b = b
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if m.next == nil {
+		return nil
+	}
+	b := *m.next
+	if !m.host.Now().Before(b.ExpiresAt) {
+		if !b.Asked {
+			return nil
+		}
+		b.Status = expired
+	}
+	return &b
 }
 
 // current returns a copy. An invitation and a guest whose time ran out ended by
@@ -271,6 +333,7 @@ type offer struct {
 
 type inspected struct {
 	Binding *contracts.GatewayBinding `json:"binding"`
+	Next    *contracts.GatewayBinding `json:"next"` // the same computer with the key it changes to
 	Offer   *offer                    `json:"offer"`
 }
 
@@ -285,6 +348,10 @@ func (m *Module) inspect(_ context.Context, c agentapi.Call) (any, *agentapi.Err
 	if b := m.current(); b != nil {
 		v := b.view()
 		out.Binding = &v
+	}
+	if n := m.renewal(); n != nil {
+		v := n.view()
+		out.Next = &v
 	}
 	if q.Invite != nil {
 		i, err := m.invitation(*q.Invite, false)
@@ -350,9 +417,20 @@ func (m *Module) enroll(ctx context.Context, c agentapi.Call) (any, *agentapi.Er
 	if ferr != nil {
 		return nil, ferr
 	}
-	old := m.current()
-	if old != nil && old.Status == active {
-		return nil, because("CONFLICT", "GATEWAY_JOINED")
+	old, save := m.current(), m.save
+	renews := old != nil && old.Status == active
+	if renews {
+		// The same gateway may give this computer another key. The one in use
+		// stays until the gateway has taken the new one.
+		if old.GatewayID != i.GatewayID || old.Code != i.Code() {
+			return nil, because("CONFLICT", "GATEWAY_JOINED")
+		}
+		if old.Enrollment == i.EnrollmentID {
+			return nil, because("CONFLICT", "GATEWAY_JOINED") // it was used already
+		}
+		m.mu.Lock()
+		old, save = m.next, m.saveNext
+		m.mu.Unlock()
 	}
 	if old != nil && old.Status == pending && old.Enrollment == i.EnrollmentID {
 		return old.view(), nil // asked twice, for example after a lost answer
@@ -378,12 +456,15 @@ func (m *Module) enroll(ctx context.Context, c agentapi.Call) (any, *agentapi.Er
 		m.forget(b.KeyRef)
 		return nil, m.secretError(err)
 	}
-	if err := m.save(b); err != nil {
+	if err := save(b); err != nil {
 		m.forget(b.KeyRef, b.RecordRef)
 		return nil, &agentapi.Error{Code: "INTERNAL", Cause: err}
 	}
 	if old != nil {
 		m.forget(old.KeyRef, old.RecordRef)
+	}
+	if !renews {
+		_ = m.dropNext() // it belonged to a membership that is over
 	}
 	_, _ = m.invitation(q.Invite, true) // the file has done its work
 	m.changed()
@@ -430,6 +511,10 @@ func (m *Module) confirm(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 	}
 	defer done()
 	b := m.current()
+	old, next := b, m.renewal()
+	if next != nil {
+		b = next
+	}
 	switch {
 	case b == nil || b.GatewayID != q.GatewayID:
 		return nil, agentapi.Fail("NOT_FOUND")
@@ -437,8 +522,10 @@ func (m *Module) confirm(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 		return nil, because("PERMISSION_DENIED", "GATEWAY_CODE_DIFFERS")
 	case b.Status == active:
 		return b.view(), nil
-	case b.Status != pending:
+	case b.Status != pending && !b.Asked:
 		return nil, because("CONFLICT", "INVITE_EXPIRED")
+	case next != nil && gatewayRoute(m.host.Snapshot().Desired):
+		return nil, because("CONFLICT", "GATEWAY_IN_USE") // the connection stands on the key that ends
 	}
 	// The question leaves outside any tunnel of the system. A strict guard would
 	// swallow it, and it gets no hole for this. Between two connections nobody
@@ -456,6 +543,12 @@ func (m *Module) confirm(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 		return nil, ferr
 	}
 	defer clear(key)
+	if next != nil && !b.Asked {
+		b.Asked = true
+		if err := m.saveNext(b); err != nil {
+			return nil, &agentapi.Error{Code: "INTERNAL", Cause: err}
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, confirmTime)
 	defer cancel()
 	a, at, err := m.knock(ctx, key, r.Invite, b.Endpoint, b.Code)
@@ -471,9 +564,15 @@ func (m *Module) confirm(ctx context.Context, c agentapi.Call) (any, *agentapi.E
 	if a.Status != active {
 		return nil, again(because("CONFLICT", "GATEWAY_REFUSED"))
 	}
-	b.Endpoint = at
+	b.Endpoint, b.Asked = at, false
 	if err := m.learn(ctx, b, r, a); err != nil {
 		return nil, err
+	}
+	if next != nil {
+		_ = m.saveNext(nil) // a file that stays is cleared away with the next start
+		if old != nil {
+			m.forget(old.KeyRef, old.RecordRef)
+		}
 	}
 	m.changed()
 	return b.view(), nil
@@ -547,7 +646,7 @@ func (m *Module) leave(_ context.Context, c agentapi.Call) (any, *agentapi.Error
 	if gatewayRoute(s.Desired) {
 		return nil, because("CONFLICT", "GATEWAY_IN_USE") // disconnect first, so nothing changes path by surprise
 	}
-	if err := m.save(nil); err != nil {
+	if err := errors.Join(m.dropNext(), m.save(nil)); err != nil {
 		return nil, &agentapi.Error{Code: "INTERNAL", Cause: err}
 	}
 	m.admin.closeAll()
@@ -665,7 +764,11 @@ func (m *Module) ask(ctx context.Context, b *binding, r record, how func(context
 	}
 	m.mu.Lock()
 	m.heard = m.host.Mono()
+	late := m.next != nil && !m.host.Now().Before(m.next.ExpiresAt)
 	m.mu.Unlock()
+	if late && m.dropNext() == nil {
+		m.changed() // the key in use still answers, so the new one was never taken
+	}
 	moved = string(a.Mode) != b.Mode || !same(a.Expected, r.Expected)
 	if !moved && a.Group == b.Group && at == b.Endpoint && accessEnd(a).Equal(b.AccessEndsAt) {
 		return false, true

@@ -576,6 +576,7 @@ type GatewayInspectRequest struct {
 
 type GatewayInspectResponse struct {
 	Binding *GatewayBinding              `json:"binding"`
+	Next    *GatewayBinding              `json:"next,omitempty"`
 	Offer   *GatewayInspectResponseOffer `json:"offer"`
 }
 

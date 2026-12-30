@@ -665,6 +665,7 @@ export interface CommandMap {
     };
     response: {
       binding: GatewayBinding | null;
+      next?: GatewayBinding | null;
       offer: {
         gatewayId: string;
         label: string;

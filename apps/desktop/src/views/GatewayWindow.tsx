@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, type ReactElement, type RefObject } from "react";
 import { X } from "lucide-react";
-import { AdminPanel, appTransport } from "@cavevpn/admin-web";
+import { AdminPanel, appTransport, type OwnKey } from "@cavevpn/admin-web";
 import "@cavevpn/admin-web/styles.css";
 import type { ApiError, GatewayBinding } from "@cavevpn/contracts";
-import { IconButton } from "@cavevpn/ui";
-import { reload, useApp, useLang, useText } from "../app";
+import { IconButton, errorText } from "@cavevpn/ui";
+import { reload, useAgent, useApp, useLang, useText } from "../app";
 import { toApiError } from "../bridge/errors";
 import { clock } from "../lib/clock";
 import { texts } from "../lib/text";
@@ -31,13 +31,16 @@ function Panel({ sessionId, binding, onEnd: over }: Pick<Props, "sessionId" | "b
   const app = useApp();
   const lang = useLang();
   const own = binding.deviceFingerprint;
+  // The panel keeps the first transport, and this computer may get a new key meanwhile.
+  const ownNow = useRef(own);
+  ownNow.current = own;
   const shut = useCallback(() => void app.agent.bridge.call("gatewayAdmin.close", { sessionId }).catch(() => undefined), [app, sessionId]);
   const transport = useMemo(
     () =>
       appTransport(async (request) => {
         try {
           const reply = await sendGateway(app.agent, sessionId, request);
-          if (endedItself(request, reply, own)) {
+          if (endedItself(request, reply, ownNow.current)) {
             over();
             shut();
             reload(app, "gateway");
@@ -52,7 +55,7 @@ function Panel({ sessionId, binding, onEnd: over }: Pick<Props, "sessionId" | "b
           throw cause;
         }
       }),
-    [app, sessionId, own, over, shut],
+    [app, sessionId, over, shut],
   );
   const onEnd = useCallback(
     (how: "ended" | "left") => {
@@ -62,7 +65,33 @@ function Panel({ sessionId, binding, onEnd: over }: Pick<Props, "sessionId" | "b
     [over, shut],
   );
   const now = useCallback(() => clock().now(), []);
-  return <AdminPanel transport={transport} lang={lang} now={now} self={own} onEnd={onEnd} />;
+  // Its route is enough. What the connection does right now does not matter here.
+  const inUse = useAgent((s) => s.snapshot?.desired === "HOME_GATEWAY" || s.snapshot?.desired === "GATEWAY_EXIT");
+  const { gatewayId, gatewayFingerprint, label } = binding;
+  const ownKey = useMemo<OwnKey>(
+    () => ({
+      inUse,
+      change: async (invite, approve) => {
+        let refused: unknown = null; // by the gateway, and the panel has its own words for that
+        try {
+          const next = await app.agent.bridge.call("gateway.enroll", { invite, label });
+          await approve(next.devicePublicKey, next.deviceFingerprint).catch((cause: unknown) => {
+            refused = cause;
+            throw cause;
+          });
+          await app.agent.bridge.call("gateway.confirm", { gatewayId, gatewayFingerprint });
+        } catch (cause) {
+          if (refused) throw cause;
+          return errorText(toApiError(cause), lang);
+        } finally {
+          reload(app, "gateway", "exits");
+        }
+        return null;
+      },
+    }),
+    [app, inUse, gatewayId, gatewayFingerprint, label, lang],
+  );
+  return <AdminPanel transport={transport} lang={lang} now={now} self={own} own={ownKey} onEnd={onEnd} />;
 }
 
 /** Fills the window of the app. Closing it ends neither the session nor a change that waits. */

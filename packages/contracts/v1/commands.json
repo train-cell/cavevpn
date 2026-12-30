@@ -1324,6 +1324,17 @@
               }
             ]
           },
+          "next": {
+            "description": "This computer with the new key it changes to, until the gateway has taken it. The key in use is in binding.",
+            "anyOf": [
+              {
+                "$ref": "gateway-binding.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "offer": {
             "anyOf": [
               {

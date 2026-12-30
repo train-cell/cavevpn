@@ -282,10 +282,31 @@ export class DemoGateway {
     };
   }
 
-  private invite({ name, groupId, stayMinutes }: Api.NewDevice): Answer {
-    if (!name?.trim()) return refused(422, "INVALID_REQUEST", "name");
+  /** A device answers with the key that was approved. One that changed its key takes the place of its old line. */
+  arrived(code: string): boolean {
+    const made = this.devices.find((d) => d.status === "pending" && d.code === code);
+    if (!made) return false;
+    const { replaces, ...rest } = made;
+    this.devices = this.devices.filter((d) => d.id !== replaces);
+    this.record(replaces ? "device.key" : "device.joined", this.time());
+    this.devices = this.devices.map((d) => (d === made ? { ...rest, id: replaces ?? made.id, status: "active", expiresAt: null } : d));
+    this.tell("devices");
+    return true;
+  }
+
+  private invite({ name, groupId, stayMinutes, replaces }: Api.NewDevice): Answer {
+    const old = this.devices.find((d) => d.id === replaces);
+    if (old) {
+      if (this.devices.some((d) => d.replaces === old.id && (d.status === "invited" || d.status === "pending"))) return refused(409, "CONFLICT", "key-change-open");
+      return this.offer({ name: old.name, groupId: old.groupId, accessEndsAt: old.accessEndsAt, replaces: old.id });
+    }
+    if (!name?.trim() || !groupId) return refused(422, "INVALID_REQUEST", "name");
+    return this.offer({ name, groupId, accessEndsAt: stayMinutes ? this.time(stayMinutes * 60_000) : null });
+  }
+
+  private offer(who: Pick<Api.Device, "name" | "groupId" | "accessEndsAt" | "replaces">): Answer {
     const n = ++this.made;
-    const made = device({ id: `dev-new-${n}`, name, groupId, status: "invited", code: "", addresses: [`10.83.100.${40 + n}`, `fd83:100::${28 + n}`], createdAt: this.time(), expiresAt: this.time(FRESH_MS), accessEndsAt: stayMinutes ? this.time(stayMinutes * 60_000) : null });
+    const made = device({ id: `dev-new-${n}`, ...who, status: "invited", code: "", addresses: [`10.83.100.${40 + n}`, `fd83:100::${28 + n}`], createdAt: this.time(), expiresAt: this.time(FRESH_MS) });
     this.devices = [...this.devices, made];
     this.record("device.invited", this.time());
     this.tell("devices");

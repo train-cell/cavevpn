@@ -110,6 +110,8 @@ export type Device = {
   createdAt: string;
   expiresAt: string | null;
   endedAt: string | null;
+  /** The device that this invitation gives a new key. */
+  replaces?: string;
   /** When the access of a guest ends by itself. Null for everybody else. */
   accessEndsAt: string | null;
   connected: boolean | null;
@@ -193,11 +195,14 @@ export type DeviceKey = {
   fingerprint: string;
 };
 
+/** Either a name and a group for a new device, or the device that gets a new key. */
 export type NewDevice = {
-  name: string;
-  groupId: string;
+  name?: string;
+  groupId?: string;
   /** Makes the device a guest, whose access ends by itself after so many minutes. */
   stayMinutes?: number;
+  /** The identifier of an active device. Its old key works until it has answered with the new one, and then ends for good. */
+  replaces?: string;
 };
 
 export type Enrollment = {
