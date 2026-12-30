@@ -721,15 +721,18 @@ test.describe("for everybody", () => {
     await expect.poll(frames, { timeout: 10_000 }).toBe(0);
     await main(cave).click();
     await pass(cave, 6000);
-    const [far, near] = [await ring(), (await frames()) > 3 ? await ring() : null];
-    expect(near).not.toBeNull();
-    expect(near).not.toBe(far);
+    // The ring has to move. How many pictures a second a computer paints is not the question.
+    const moves = async (): Promise<void> => {
+      const from = await ring();
+      await expect.poll(ring, { timeout: 10_000 }).not.toBe(from);
+    };
+    await moves();
     await hide(true);
     // The test goes on and its numbers come in, but nobody sees them.
     await pass(cave, 1000);
     expect(await frames()).toBe(0);
     await hide(false);
-    expect(await frames()).toBeGreaterThan(3);
+    await moves();
     await pass(cave, 20_000);
     await expect.poll(frames, { timeout: 10_000 }).toBe(0);
 
