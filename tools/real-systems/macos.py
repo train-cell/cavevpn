@@ -486,9 +486,9 @@ class Mac:
         return n
 
     def offer(self, router, *places):
-        """A route by hand, as option 121 of DHCP would set it."""
+        """A route by hand, as option 121 of DHCP would set it. For IPv6 there is a router only behind the virtual card."""
         for to in places:
-            self.sh("route", "-n", "add", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, router, ok=False)
+            self.sh("route", "-n", "add", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, "fd77::1" if ":" in to else router, ok=False)
 
     def withdraw(self, *places):
         for to in places:
@@ -1394,13 +1394,15 @@ def hostile_routes(m):
     began = time.time()
     m.works()
     m.background("ping", "-i", "0.5", WEB4, user=m.user)  # somebody uses the tunnel, otherwise nothing is silent
-    told, looks = {}, []
+    told, looks, six = {}, [], f"IPv6 as well over {NEAR}"
     try:
         for card, router in ((NEAR, gate), (m.card, m.router)):
             m.withdraw(*offered)
             places = offered if card == NEAR else offered[:2]  # the other card has no router for IPv6
             m.offer(router, *places)
-            ways = {to: m.way(to) for to in (WEB4, common.NAMES, *([WEB6] if WEB6 in places else []))}
+            if WEB6 in places and m.way(WEB6) != card:  # that is macOS and not the product, and the rest is worth knowing all the same
+                six, places = f"IPv6 was NOT PROVOKED, because macOS goes on sending it to {m.way(WEB6)}", offered[:2]
+            ways = {to: m.way(to) for to in (WEB4, common.NAMES)}
             if {*ways.values()} != {card}:
                 raise NotProvoked(f"macOS does not follow the routes over {card}: {ways}")
             when = time.time()
@@ -1442,7 +1444,7 @@ def hostile_routes(m):
     check(carries == "carries" or not state.startswith(("EXIT_ACTIVE", "DEGRADED")), f"with a wrong way to the exit the tunnel carries nothing for {WRONG} s, and the service says {looks}")
     turns = [x for i, x in enumerate(looks) if not i or x[1:] != looks[i - 1][1:]]
     same = m.same_as(before)
-    return (f"routes to a website and to the addresses around it: over {'; over '.join(f'{c} it said {t}' for c, t in told.items())}; nobody outside answered. With the way to the exit over {m.card} the tunnel "
+    return (f"routes to a website and to the addresses around it, {six}: over {'; over '.join(f'{c} it said {t}' for c, t in told.items())}; nobody outside answered. With the way to the exit over {m.card} the tunnel "
             f"{', '.join(f'{c} and it said {s} after {t} s' for t, c, s in turns)}, encrypted packets {encrypted}; it worked {back:.1f} s after that was gone, and {said[-1][1]} s later it said {said[-1][0]}. {n} encrypted packets in all, 0 others; {same} lines are the same afterwards")
 
 

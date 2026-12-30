@@ -661,7 +661,8 @@ class PretendedMac(macos.Mac):
     def route(self, cmd):
         """The table that others can write to. The places in it are more specific than those of the tunnel."""
         verb, to = cmd[2], next(x for x in cmd[3:] if x[0] != "-")
-        if verb == "add" and self.broken != "macOS takes no routes":
+        assert verb != "add" or (":" in to) == (":" in cmd[-1]), f"a route needs a router of the same kind: {cmd}"
+        if verb == "add" and self.broken != "macOS takes no routes" and not (":" in to and self.broken == "macOS takes no IPv6 routes"):
             self.table[to] = "en0" if cmd[-1] == self.router else macos.NEAR
         elif verb == "delete":
             self.table.pop(to, None)
@@ -901,6 +902,10 @@ class Rehearsal(unittest.TestCase):
                       seen["older"]["text"])
         self.assertIn("5 deaths, 0 packets of anybody beside the tunnel", seen["exit_dies"]["text"])
         self.assertRegex(seen["at_rest"]["text"], r"^off: [45]\.\d+ wakeups and 0\.0 ms of CPU a second, .*; connected: ")
+        self.assertIn("the addresses around it, IPv6 as well over feth77: over feth77 it said DEGRADED BYPASS_ROUTE", seen["hostile_routes"]["text"])
+        seen_without = self.play("macOS takes no IPv6 routes")[1]["hostile_routes"]
+        self.assertEqual(seen_without["result"], "PASS")
+        self.assertIn("the addresses around it, IPv6 was NOT PROVOKED, because macOS goes on sending it to utun4300: over feth77 it said", seen_without["text"])
         self.assertRegex(seen["every_packet"]["text"], r"^2\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
         for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
                                     ("the name service keeps its ways", "install", "these still go around PF after the installation: [['mDNSResponder', 61778"),
