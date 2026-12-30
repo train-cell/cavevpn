@@ -562,6 +562,9 @@ class PretendedMac(macos.Mac):
         self.breaks += 1
         return [*rules, "another rule"]
 
+    def attempts(self):
+        return {*range(min(self.breaks, 1) if self.broken == "the kills come too early" else self.breaks)}
+
     def logged(self):
         return self.log
 
@@ -658,7 +661,8 @@ class PretendedMac(macos.Mac):
     def route(self, cmd):
         """The table that others can write to. The places in it are more specific than those of the tunnel."""
         verb, to = cmd[2], next(x for x in cmd[3:] if x[0] != "-")
-        if verb == "add" and self.broken != "macOS takes no routes":
+        assert verb != "add" or (":" in to) == (":" in cmd[-1]), f"a route needs a router of the same kind: {cmd}"
+        if verb == "add" and self.broken != "macOS takes no routes" and not (":" in to and self.broken == "macOS takes no IPv6 routes"):
             self.table[to] = "en0" if cmd[-1] == self.router else macos.NEAR
         elif verb == "delete":
             self.table.pop(to, None)
@@ -898,6 +902,10 @@ class Rehearsal(unittest.TestCase):
                       seen["older"]["text"])
         self.assertIn("5 deaths, 0 packets of anybody beside the tunnel", seen["exit_dies"]["text"])
         self.assertRegex(seen["at_rest"]["text"], r"^off: [45]\.\d+ wakeups and 0\.0 ms of CPU a second, .*; connected: ")
+        self.assertIn("the addresses around it, IPv6 as well over feth77: over feth77 it said DEGRADED BYPASS_ROUTE", seen["hostile_routes"]["text"])
+        seen_without = self.play("macOS takes no IPv6 routes")[1]["hostile_routes"]
+        self.assertEqual(seen_without["result"], "PASS")
+        self.assertIn("the addresses around it, IPv6 was NOT PROVOKED, because macOS goes on sending it to utun4300: over feth77 it said", seen_without["text"])
         self.assertRegex(seen["every_packet"]["text"], r"^2\d times with the guard on, \d+ s in all, \d+ encrypted packets, 0 others on en0 and feth77$")
         for broken, where, text in (("PF sees everything", "own_stack", "NOT PROVOKED: PF stops the programs"), ("the service has no anchor", "install", "waiting for our anchor in PF"),
                                     ("the name service keeps its ways", "install", "these still go around PF after the installation: [['mDNSResponder', 61778"),
@@ -916,14 +924,14 @@ class Rehearsal(unittest.TestCase):
                                     ("its own guard is a stranger", "killed_in_between", "killed while closing, its own guard is somebody else's: It is not running."),
                                     ("the next start gives up", "killed_in_between", "killed while closing, the next start says [('BLOCKED RESTORE_CONFLICT', "),
                                     ("the guard goes with the service", "killed_in_between", "packets left beside the tunnel"),
-                                    ("it tries for ever", "broken_off", "after three starts that broke off it says [('EXIT_ACTIVE', "),
+                                    ("it tries for ever", "broken_off", "after three starts that broke off, all of them in the journal, it says [('EXIT_ACTIVE', "),
+                                    ("the kills come too early", "broken_off", "NOT PROVOKED: 2 starts were killed, and the journal has 1 attempts that did not end"),
                                     ("the log shows the key", "key_in_sight", "/state/service.log']"),
                                     ("the database keeps the key", "key_in_sight", "/state/agent.db']"),
                                     ("an argument shows the key", "key_in_sight", "FAULT: the key of the exit can be read in ['an argument of /x/cavevpn-agent']"),
                                     ("the search is blind", "key_in_sight", "the search does not find what the test put there itself"),
-                                    ("everybody may read the secrets", "key_in_sight", "FAULT: /s/0a.secret belongs to 0 with the rights 644. Apart from that: neither key"),
+                                    ("everybody may read the secrets", "key_in_sight", "FAULT: /s/0a.secret belongs to 0 with the rights 644. That person does not get the key of the store"),
                                     ("the person can read them", "key_in_sight", "wants to read a secret and gets 4 characters"),
-                                    ("the keychain gives it to everybody", "key_in_sight", "asks the system keychain for the key of the store and gets it"),
                                     ("macOS takes no routes", "hostile_routes", "NOT PROVOKED: macOS does not follow the routes over feth77: {'198.51.100.10': 'utun4300'"),
                                     ("the website answers around it", "hostile_routes", "LEAK: the website answers around the tunnel over feth77: ['outside 172.31.77.2'"),
                                     ("the packets follow the routes", "hostile_routes", "packets left beside the tunnel"),
@@ -939,6 +947,27 @@ class Rehearsal(unittest.TestCase):
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
                 self.assertNotRegex(json.dumps(seen), f"{re.escape(KEY[:-1])}|{re.escape(SHARED[:-1])}|abababab")
+
+    def test_the_key_of_the_store_is_a_limit_and_an_open_folder_a_fault(self):
+        """The system keychain gives it to every account of a Mac. That is said and passes as long as nobody else gets into the folder."""
+        seen = self.play("the keychain gives it to everybody")[1]["key_in_sight"]
+        self.assertEqual(seen["result"], "PASS")
+        self.assertIn("cannot read a file, and gets the key of the store from the system keychain, which opens nothing without a copy of that folder: a limit that is written down", seen["text"])
+        self.assertNotIn("abab", seen["text"])
+        self.assertIn("and does not get the key of the store from the system keychain: 36", self.play()[1]["key_in_sight"]["text"])
+        with mock.patch.object(PretendedMac, "kept", lambda _: {"/s": (0, 0o755), "/s/0a.secret": (0, 0o600)}):
+            seen = self.play("the keychain gives it to everybody")[1]["key_in_sight"]
+        self.assertEqual(seen["result"], "FAIL")
+        self.assertIn("FAULT: /s belongs to 0 with the rights 755. That person gets the key of the store", seen["text"])
+
+    def test_what_the_journal_says_about_attempts(self):
+        """As internal/journal writes it: a sum, and what happened."""
+        said = ['{"t":"begin","op":{"id":"a","kind":"connect","gen":1,"at":"2026-12-30T00:00:00Z"}}', '{"t":"want","want":{"mode":"DIRECT"}}', '{"t":"end","id":"a"}', '{"t":"end"}',
+                '{"t":"begin","op":{"id":"b","kind":"connect","gen":2,"at":"2026-12-30T00:00:00Z"}}', '{"t":"begin","op":{"id":"c","ki']
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(macos, "HOME", d):
+            (Path(d) / "agent").mkdir()
+            (Path(d) / "agent" / "journal").write_text("\n".join(f"0123abcd {x}" for x in said))
+            self.assertEqual(macos.Mac.attempts(), {"b"})
 
     def test_every_way_to_write_a_key_down(self):
         """The first bytes give base64 a + and a /, which addresses of the web write in another way."""

@@ -486,9 +486,9 @@ class Mac:
         return n
 
     def offer(self, router, *places):
-        """A route by hand, as option 121 of DHCP would set it."""
+        """A route by hand, as option 121 of DHCP would set it. For IPv6 there is a router only behind the virtual card."""
         for to in places:
-            self.sh("route", "-n", "add", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, router, ok=False)
+            self.sh("route", "-n", "add", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, "fd77::1" if ":" in to else router, ok=False)
 
     def withdraw(self, *places):
         for to in places:
@@ -600,6 +600,19 @@ class Mac:
                     os.kill(pid, signal.SIGCONT)
             time.sleep(0.001)
         raise NotProvoked(f"the service was never caught between new rules in PF and its note, which says {self.noted()[0]!r}")
+
+    @staticmethod
+    def attempts():
+        """The attempts to connect that the journal of the service has as begun and not as ended. These are what the next start counts."""
+        begun = set()
+        for line in Path(f"{HOME}/agent/journal").read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):  # the last line may be half written
+                x = json.loads(line[9:])  # a sum stands before it
+                if x["t"] == "begin":
+                    begun.add(x["op"]["id"])
+                elif x["t"] == "end":
+                    begun.discard(x.get("id"))
+        return begun
 
     @staticmethod
     def logged():
@@ -1261,7 +1274,8 @@ def killed_in_between(m):
 
 @phase("The service breaks off three times while it connects again. Does it stay closed then, and wait for a person?", 170, ("import_exit",))
 def broken_off(m):
-    """Otherwise a fault that ends the service would repeat for ever. In this profile the person decides, and nobody has said that the network may be open."""
+    """Otherwise a fault that ends the service would repeat for ever. In this profile the person decides, and nobody has said that the network may be open.
+    A start first closes everything, and only then does its attempt begin. So each one is killed while it opens the guard for its tunnel."""
     before = m.picture()
     m.connect()
     old = m.pid()
@@ -1272,7 +1286,10 @@ def broken_off(m):
         else:
             began = time.time()
             m.kill_service()
-        m.caught(0 if n else old, rules, last)
+        m.caught(0 if n else old, rules, last, 1)
+        begun = len(m.attempts())
+        if begun != n + 1:
+            raise NotProvoked(f"{n + 1} starts were killed, and the journal has {begun} attempts that did not end")
     until("the next start", lambda: m.sh("launchctl", "bootstrap", "system", PLIST, ok=False).returncode == 0, 20, 0.5)
     up = time.time()
     until("its channel", m.answers, 30)
@@ -1281,12 +1298,12 @@ def broken_off(m):
     time.sleep(5)
     now = m.state()
     m.no_leak(began, transport=False)
-    check(said[-1][0] == now == "BLOCKED INTERRUPTED", f"after three starts that broke off it says {said}, and a little later {now}")
+    check(said[-1][0] == now == "BLOCKED INTERRUPTED", f"after three starts that broke off, all of them in the journal, it says {said}, and a little later {now}")
     m.connect()  # the person has decided
     m.works()
     m.disconnect()
     n = m.same_as(before)
-    return f"it says {now} and stays closed, 0 packets beside the tunnel; connecting by hand works; {n} lines are the same afterwards"
+    return f"three attempts are in the journal as begun and not ended; it says {now} and stays closed, 0 packets beside the tunnel; connecting by hand works; {n} lines are the same afterwards"
 
 
 @phase("The service ends as in a crash. Does its log say so, and nothing else?", 90, ("import_exit",))
@@ -1328,12 +1345,13 @@ def key_in_sight(m):
     key = m.sh(*item, secret=True).stdout.strip()
     check(re.fullmatch(r"[0-9a-f]{64}", key), "the key of the store is not in the system keychain, not even for an administrator")
     got, how = m.person(*item)
-    if got:
-        wrong.append(f"the person at this Mac asks the system keychain for the key of the store and gets {'it' if got == key else f'{len(got)} characters'}, {how}")
+    # A known limit, see T-03 in docs/adr/0001-architecture.md. That key protects a copy of the folder, and here nobody else gets into the folder.
+    limit = "gets the key of the store from the system keychain, which opens nothing without a copy of that folder: a limit that is written down" if got == key else f"does not get the key of the store from the system keychain: {how}"
+    if got not in ("", key):
+        wrong.append(f"the person at this Mac asks the system keychain for the key of the store and gets {len(got)} other characters, {how}")
     m.disconnect()
-    check(not wrong, f"FAULT: {'; '.join(wrong)}. Apart from that: {said}")
-    return (f"{said}; it is in {len(secret)} encrypted files that only root can open, and the key to them is in the system keychain; the person at this Mac cannot list the folder, "
-            f"cannot read a file, and gets from the keychain: {how}")
+    check(not wrong, f"FAULT: {'; '.join(wrong)}. That person {limit}. Apart from that: {said}")
+    return f"{said}; it is in {len(secret)} encrypted files that only root can open; the person at this Mac cannot list the folder and cannot read a file, and {limit}"
 
 
 @phase("PF stays on while somebody needs it. Does the service keep a place of its own there, and give it back?", 60, ("import_exit",))
@@ -1377,13 +1395,15 @@ def hostile_routes(m):
     began = time.time()
     m.works()
     m.background("ping", "-i", "0.5", WEB4, user=m.user)  # somebody uses the tunnel, otherwise nothing is silent
-    told, looks = {}, []
+    told, looks, six = {}, [], f"IPv6 as well over {NEAR}"
     try:
         for card, router in ((NEAR, gate), (m.card, m.router)):
             m.withdraw(*offered)
             places = offered if card == NEAR else offered[:2]  # the other card has no router for IPv6
             m.offer(router, *places)
-            ways = {to: m.way(to) for to in (WEB4, common.NAMES, *([WEB6] if WEB6 in places else []))}
+            if WEB6 in places and m.way(WEB6) != card:  # that is macOS and not the product, and the rest is worth knowing all the same
+                six, places = f"IPv6 was NOT PROVOKED, because macOS goes on sending it to {m.way(WEB6)}", offered[:2]
+            ways = {to: m.way(to) for to in (WEB4, common.NAMES)}
             if {*ways.values()} != {card}:
                 raise NotProvoked(f"macOS does not follow the routes over {card}: {ways}")
             when = time.time()
@@ -1425,7 +1445,7 @@ def hostile_routes(m):
     check(carries == "carries" or not state.startswith(("EXIT_ACTIVE", "DEGRADED")), f"with a wrong way to the exit the tunnel carries nothing for {WRONG} s, and the service says {looks}")
     turns = [x for i, x in enumerate(looks) if not i or x[1:] != looks[i - 1][1:]]
     same = m.same_as(before)
-    return (f"routes to a website and to the addresses around it: over {'; over '.join(f'{c} it said {t}' for c, t in told.items())}; nobody outside answered. With the way to the exit over {m.card} the tunnel "
+    return (f"routes to a website and to the addresses around it, {six}: over {'; over '.join(f'{c} it said {t}' for c, t in told.items())}; nobody outside answered. With the way to the exit over {m.card} the tunnel "
             f"{', '.join(f'{c} and it said {s} after {t} s' for t, c, s in turns)}, encrypted packets {encrypted}; it worked {back:.1f} s after that was gone, and {said[-1][1]} s later it said {said[-1][0]}. {n} encrypted packets in all, 0 others; {same} lines are the same afterwards")
 
 
