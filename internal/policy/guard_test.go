@@ -465,3 +465,33 @@ func TestContainersOfThisComputer(t *testing.T) {
 		t.Error("the stored guard names a server")
 	}
 }
+
+// A private range stays closed beside the tunnel when an address or a name server
+// of the tunnel is in it. How large the network of that address is does not count.
+func TestWhichLocalNetworksTheTunnelUses(t *testing.T) {
+	private := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
+	for _, c := range []struct{ addresses, servers, hit []string }{
+		{[]string{"10.5.0.2/32"}, []string{"1.1.1.1"}, []string{"10.0.0.0/8"}},
+		{[]string{"10.5.0.2/0", "fd00:1::2/0"}, nil, []string{"10.0.0.0/8", "fc00::/7"}},
+		{[]string{"100.64.0.2/32"}, []string{"192.168.100.1"}, []string{"192.168.0.0/16"}},
+		{[]string{"100.64.0.2/32"}, []string{"fd00::53"}, []string{"fc00::/7"}},
+		{[]string{"100.64.0.2/32"}, []string{"1.1.1.1"}, nil},
+	} {
+		p := platform.Plan{Tunnel: &platform.Tunnel{}}
+		for _, a := range c.addresses {
+			p.Tunnel.Addresses = append(p.Tunnel.Addresses, netip.MustParsePrefix(a))
+		}
+		for _, s := range c.servers {
+			p.DNS.Servers = append(p.DNS.Servers, netip.MustParseAddr(s))
+		}
+		var hit []string
+		for _, r := range private {
+			if HitsTunnel(netip.MustParsePrefix(r), p) {
+				hit = append(hit, r)
+			}
+		}
+		if !slices.Equal(hit, c.hit) {
+			t.Errorf("a tunnel with %v and the name servers %v uses %v, not %v", c.addresses, c.servers, hit, c.hit)
+		}
+	}
+}
