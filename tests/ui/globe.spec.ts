@@ -540,18 +540,108 @@ const contexts = (page: Page): Promise<{ made: number; alive: number; maps: numb
     return { made: made.length, alive: made.filter((c) => !c.isContextLost()).length, maps: window.caveDemo!.maps.size, canvases: document.querySelectorAll("canvas").length };
   });
 
-test("fifty openings of the map use one graphics context and leave nothing behind", async ({ cave }) => {
+/**
+ * Counts what a map could leave behind: listeners on things that live longer
+ * than it, such as the window, objects on the graphics card, and frames.
+ */
+const countLeftovers = (page: Page): Promise<unknown> =>
+  page.addInitScript(() => {
+    const count = { listeners: 0, objects: 0, frames: 0, draws: 0, measurements: 0 };
+    (window as unknown as { count: typeof count }).count = count;
+
+    const { addEventListener, removeEventListener } = EventTarget.prototype;
+    const held = new Map<EventTarget, Map<string, Set<unknown>>>();
+    const drop = (target: EventTarget, key: string, run: unknown): void => void (held.get(target)?.get(key)?.delete(run) && count.listeners--);
+    const keyOf = (name: string, options: unknown): string => `${name} ${typeof options === "object" ? !!(options as AddEventListenerOptions | null)?.capture : !!options}`;
+    EventTarget.prototype.addEventListener = function (this: EventTarget | undefined, name: string, run: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+      const target = this ?? window;
+      addEventListener.call(target, name, run, options);
+      const { once, signal } = typeof options === "object" ? options : {};
+      // An element goes away together with its listeners.
+      if (!run || signal?.aborted || target instanceof Element) return;
+      const key = keyOf(name, options);
+      const names = held.get(target) ?? held.set(target, new Map()).get(target)!;
+      const runs = names.get(key) ?? names.set(key, new Set()).get(key)!;
+      if (runs.has(run)) return;
+      runs.add(run);
+      count.listeners++;
+      if (once) addEventListener.call(target, name, () => drop(target, key, run), { once: true });
+      if (signal) addEventListener.call(signal, "abort", () => drop(target, key, run), { once: true });
+    };
+    EventTarget.prototype.removeEventListener = function (this: EventTarget | undefined, name: string, run: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
+      removeEventListener.call(this ?? window, name, run, options);
+      drop(this ?? window, keyOf(name, options), run);
+    };
+
+    const card = WebGL2RenderingContext.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const spy = (name: string, run: (args: unknown[]) => void): void => {
+      const original = card[name]!;
+      card[name] = function (this: unknown, ...args) {
+        run(args);
+        return original.apply(this, args);
+      };
+    };
+    for (const kind of ["Buffer", "Framebuffer", "Program", "Renderbuffer", "Shader", "Texture", "VertexArray"]) {
+      spy(`create${kind}`, () => count.objects++);
+      spy(`delete${kind}`, ([object]) => object && count.objects--);
+    }
+    for (const name of ["drawArrays", "drawElements"]) spy(name, () => count.draws++);
+    const { requestAnimationFrame } = window;
+    window.requestAnimationFrame = (run) => {
+      count.frames++;
+      return requestAnimationFrame.call(window, run);
+    };
+  });
+
+test("fifty openings of the map while measurements arrive leave nothing behind", async ({ cave }) => {
   test.setTimeout(90_000);
-  await countContexts(cave.page);
-  await cave.open({ scene: "OFF" });
+  const { page } = cave;
+  await countContexts(page);
+  await countLeftovers(page);
+  await cave.open({ scene: "EXIT_ACTIVE" });
   await cave.mapReady();
-  for (let i = 0; i < 50; i++) {
-    await cave.page.evaluate(() => (window.location.hash = "#/profiles"));
-    await expect(cave.page.getByTestId("map")).toHaveCount(0);
-    await cave.page.evaluate(() => (window.location.hash = "#/map"));
-    await expect(cave.page.getByTestId("map")).toHaveAttribute("data-status", "globe");
-  }
-  expect(await contexts(cave.page)).toEqual({ made: 1, alive: 1, maps: 1, canvases: 3 });
+  type Count = Record<"listeners" | "objects" | "frames" | "draws" | "measurements", number>;
+  await page.evaluate(() => window.caveDemo!.agent.onEvent(({ event }) => void (event === "metrics.tick" && (window as unknown as { count: Count }).count.measurements++)));
+  const count = (): Promise<Count> => page.evaluate(() => (window as unknown as { count: Count }).count);
+  /** One measurement comes while the map is away, and one as soon as it is back. */
+  const reopen = async (): Promise<void> => {
+    await page.evaluate(() => (window.location.hash = "#/profiles"));
+    await expect(page.getByTestId("map")).toHaveCount(0);
+    await cave.advance(5000);
+    await page.evaluate(() => (window.location.hash = "#/map"));
+    await expect(page.getByTestId("map")).toHaveAttribute("data-status", "globe");
+    await cave.advance(5000);
+  };
+  /** What stays, and what the same work costs: the map moves to a place, and three measurements arrive while it rests. */
+  const look = async (): Promise<Record<"moving" | "resting", { frames: number; draws: number }> & { stays: object }> => {
+    const step = async (run: () => Promise<unknown>): Promise<{ frames: number; draws: number }> => {
+      await cave.mapReady();
+      const from = await count();
+      await run();
+      await page.evaluate(() => new Promise((done) => setTimeout(done)));
+      // Without a time of its own the wait would ask for frames as well.
+      await page.waitForFunction(() => [...window.caveDemo!.maps].every((map) => map.settled), undefined, { polling: 20 });
+      const to = await count();
+      return { frames: to.frames - from.frames, draws: to.draws - from.draws };
+    };
+    const moving = await step(() => page.evaluate(() => {
+      window.dispatchEvent(new Event("resize"));
+      for (const map of window.caveDemo!.maps) map.camera.set([20, 40], 2);
+    }));
+    const resting = await step(() => cave.advance(15_000));
+    const { listeners, objects } = await count();
+    return { stays: { listeners, objects, ...(await contexts(page)) }, moving, resting };
+  };
+
+  // The first visits load code and fill what is kept for the next one. That is no leak.
+  for (let i = 0; i < 3; i++) await reopen();
+  const [before, measured] = [await look(), (await count()).measurements];
+  expect(before.stays).toMatchObject({ made: 1, alive: 1, maps: 1, canvases: 3 });
+  expect(before.moving.draws).toBeGreaterThan(0);
+  expect(before.resting, "a measurement alone draws nothing").toEqual({ frames: 0, draws: 0 });
+  for (let i = 0; i < 50; i++) await reopen();
+  expect((await count()).measurements - measured, "measurements really arrive").toBe(100);
+  expect(await look()).toEqual(before);
 });
 
 const WINDOW = { width: 1440, height: 1000 };
