@@ -94,6 +94,7 @@ type coordinator struct {
 	known   map[string]string // addresses of exits by name, as they are stored
 	busy    chan struct{}
 	consent consent
+	request onRequest
 }
 
 // hooks belong to an operation that changed settings together with the

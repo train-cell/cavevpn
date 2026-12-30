@@ -401,6 +401,59 @@ func (e *Engine) recoveryRestore(c *call) (*change, *agentapi.Error) {
 		job:   &job{op: op.OperationID, gen: uint64(op.Generation), run: e.restore(op.OperationID, req.ResourceIDs, req.OverrideConflicts)}}, nil
 }
 
+// Anybody can ask for a check as often as they like, also a program that got
+// stuck. Each check asks the DNS provider and the address service, and they
+// belong to somebody else. Within these gaps the last result is the answer. The
+// state says with each proof when it was made.
+const (
+	requestGap        = 2 * time.Second
+	requestAddressGap = 10 * time.Second // also for a new look at a connection that is closed
+)
+
+// onRequest is the last check that somebody asked for.
+type onRequest struct {
+	link    *link         // it was about, nil for one that was closed
+	at      time.Duration // when it ended
+	address time.Duration // the same for the last one that asked the address service
+	ip      addresses     // and what that one said
+}
+
+// checkNow does what a person asked for, or gives the last answer again.
+func (e *Engine) checkNow(address bool) addresses {
+	c, now := &e.co, e.mono()
+	if c.request.link != c.cur {
+		c.request = onRequest{link: c.cur}
+	}
+	last := c.request
+	soon := func(at, gap time.Duration) bool { return at != 0 && now-at < gap }
+	switch {
+	case c.cur != nil:
+		address = address && e.asksAddress(c.cur)
+		again := address && !soon(last.address, requestAddressGap)
+		if again || !soon(last.at, requestGap) {
+			ip := e.recheck("", again).ip
+			c.request.at = e.mono()
+			if again {
+				c.request.address, c.request.ip = c.request.at, ip
+			}
+			if again && c.owed { // something came between, so it may be asked soon
+				c.request.address -= requestAddressGap - requestGap
+			}
+		}
+		if address {
+			return c.request.ip
+		}
+	case soon(last.at, requestAddressGap):
+	case c.want != nil && c.pauseEnd == 0 && c.op == "":
+		e.peek()
+		c.request.at = e.mono()
+	case c.retryAt != 0:
+		c.retryAt = now // whoever asks now does not want to wait for the next attempt
+		c.request.at = now
+	}
+	return addresses{}
+}
+
 // healthRun checks now instead of at the next regular time.
 func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	var req contracts.HealthRunRequest
@@ -412,16 +465,9 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	address := reveal || slices.Contains(req.Checks, CheckExitIP)
 	done := make(chan addresses, 1)
 	e.later(func() {
-		var a addresses
-		if e.co.cur != nil {
-			a = e.recheck("", address).ip
-		} else if e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
-			e.peek()
-			if e.co.cur == nil && e.co.want != nil {
-				closed = e.co.want.exit
-			}
-		} else if e.co.retryAt != 0 {
-			e.co.retryAt = e.mono() // whoever asks now does not want to wait for the next attempt
+		a := e.checkNow(address)
+		if e.co.cur == nil && e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
+			closed = e.co.want.exit
 		}
 		done <- a
 	})
@@ -477,6 +523,7 @@ func (e *Engine) seenAddress(exitID string, s exits.Spec) (addresses, bool) {
 // a profile that depends on it cannot go on.
 func (e *Engine) verifierChanged() {
 	c := &e.co
+	c.request = onRequest{} // another service has not said anything yet
 	l := c.cur
 	if l == nil {
 		return

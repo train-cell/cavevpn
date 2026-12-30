@@ -82,6 +82,7 @@ func TestACheckWithoutAnAnswerIsNoRoundTrip(t *testing.T) {
 			o.broken["egressV4"] = platform.Finding{Status: "pass", ReasonCode: "FAMILY_NOT_ANSWERED"}
 		})
 		tunnel := count("tunnel")
+		time.Sleep(2 * time.Second) // sooner, the last result is given again
 		look()
 		if count("egressV4") != n+1 || count("tunnel") != tunnel+1 {
 			t.Errorf("%d round trips instead of %d", count("egressV4"), n+1)
