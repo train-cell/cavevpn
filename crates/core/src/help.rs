@@ -6,12 +6,12 @@ const DOCS: &str = "https://github.com/train-cell/cavevpn/blob/main/";
 
 /// The address of a topic, or nothing for an unknown one.
 pub fn address(topic: &str, lang: Lang) -> Option<String> {
-    let guide = lang.say("docs/en/quickstart.md", "docs/el/quickstart.md");
     let page = match topic {
-        "getting-started" | "recovery" => guide.to_owned(),
-        "gateway" => lang.say("docs/en/gateway.md", "docs/el/gateway.md").into(),
-        "exit-server" => lang.say("docs/en/exit.md", "docs/el/exit.md").into(),
-        "privacy" => lang.say("docs/telemetry.md", "docs/el/telemetry.md").into(),
+        "getting-started" => lang.say("docs/en/quickstart.md", "docs/el/quickstart.md"),
+        "recovery" => lang.say("docs/en/trouble.md", "docs/el/trouble.md"),
+        "gateway" => lang.say("docs/en/gateway.md", "docs/el/gateway.md"),
+        "exit-server" => lang.say("docs/en/exit.md", "docs/el/exit.md"),
+        "privacy" => lang.say("docs/telemetry.md", "docs/el/telemetry.md"),
         "wireguard-apps" => return Some("https://www.wireguard.com/install/".into()),
         _ => return None,
     };
@@ -50,6 +50,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn whoever_has_no_internet_gets_the_page_for_trouble() {
+        assert!(address("recovery", Lang::En)
+            .unwrap()
+            .ends_with("docs/en/trouble.md"));
     }
 
     #[test]
