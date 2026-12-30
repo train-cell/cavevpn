@@ -167,6 +167,34 @@ test.describe("the first run", () => {
     await expect(cave.page.getByText("Step 1 of 4")).toHaveCount(0);
   });
 
+  test("the first step asks what this computer may keep, and the answer is a real setting", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true });
+    const kept = cave.page.getByRole("region", { name: "What this computer keeps" });
+    const history = kept.getByRole("switch", { name: "Local history of measurements" });
+    const log = kept.getByRole("switch", { name: "Action log" });
+    await expect(kept).toContainText("None of it leaves this computer.");
+    // What holds now is shown, not a choice that the guide made up.
+    const held = await cave.page.evaluate(async () => (await window.caveDemo!.agent.call("service.status", {})).preferences);
+    await expect(history).toHaveAttribute("aria-checked", String(held.historyEnabled));
+    await expect(log).toHaveAttribute("aria-checked", String(held.auditLog));
+    await history.click();
+    await expect(history).toHaveAttribute("aria-checked", String(!held.historyEnabled));
+    await log.click();
+    await expect(log).toHaveAttribute("aria-checked", String(!held.auditLog));
+    expect((await cave.sent()).filter((s) => s.command === "preferences.patch").map((s) => s.payload)).toEqual([{ historyEnabled: !held.historyEnabled }, { auditLog: !held.auditLog }]);
+    // It is the setting itself, and not a copy for the guide.
+    await button(cave, "Look around without turning anything on").click();
+    await cave.page.evaluate(() => (location.hash = "#/settings"));
+    await expect(cave.page.getByRole("switch", { name: "Local history of measurements" })).toHaveAttribute("aria-checked", String(!held.historyEnabled));
+    await expect(cave.page.getByRole("switch", { name: "Action log" })).toHaveAttribute("aria-checked", String(!held.auditLog));
+  });
+
+  test("without the service the guide offers no choice that nobody could keep", async ({ cave }) => {
+    await cave.open({ lang: "en", fresh: true, link: "unreachable" }, "welcome");
+    await expect(cave.page.getByText("Step 1 of 4")).toBeVisible();
+    await expect(cave.page.getByRole("switch")).toHaveCount(0);
+  });
+
   test("profiles that cannot be stored are a problem with a way on, and not a silent button", async ({ cave }) => {
     await cave.open({ lang: "en", fresh: true, fail: "profiles.save:INTERNAL" });
     await button(cave, "Look around without turning anything on").click();

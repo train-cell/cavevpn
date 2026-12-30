@@ -12,7 +12,7 @@ import { usesTunnel } from "../state/connection";
 import { takesExit } from "../state/route";
 import { Answers, NobodyAnswers } from "./Filters";
 import { AccessNeeded, Loaded } from "./parts";
-import { Look } from "./Settings";
+import { LocalRecords, Look } from "./Settings";
 
 const T = texts({
   step1: ["Γλώσσα και εμφάνιση", "Language and appearance"],
@@ -116,6 +116,7 @@ export default function Welcome(): ReactElement {
             <>
               <p>{t("helloText")}</p>
               <Look />
+              <LocalRecords />
             </>
           ) : null}
           {step === 2 ? (

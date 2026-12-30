@@ -34,6 +34,8 @@ const T = texts({
   privacy: ["Ιδιωτικότητα", "Privacy"],
   history: ["Τοπικό ιστορικό μετρήσεων", "Local history of measurements"],
   historyHint: ["Μόνο αριθμοί, μόνο σε αυτόν τον υπολογιστή, έως 7 ημέρες. Αν το κλείσεις, όσα αποθηκεύτηκαν μένουν μέχρι να λήξουν. Η διαγραφή είναι στις Μετρήσεις.", "Numbers only, on this computer only, for up to 7 days. If you turn it off, what was stored stays until it expires. Deleting is in Metrics."],
+  kept: ["Τι κρατά αυτός ο υπολογιστής", "What this computer keeps"],
+  keptText: ["Τίποτα από αυτά δεν φεύγει από τον υπολογιστή. Αλλάζεις γνώμη όποτε θέλεις, στις Ρυθμίσεις.", "None of it leaves this computer. You can change your mind at any time, in Settings."],
   audit: ["Αρχείο ενεργειών", "Action log"],
   auditHint: ["Ώρα, είδος και αποτέλεσμα κάθε αλλαγής, έως 7 ημέρες. Χωρίς domains και χωρίς κλειδιά.", "Time, kind and result of each change, for up to 7 days. No domains and no keys."],
   model: ["Μοντέλο σε αυτόν τον υπολογιστή", "A model on this computer"],
@@ -150,6 +152,30 @@ function Toggle({ name, label, hint, value }: { name: "launchAtLogin" | "closeTo
   );
 }
 
+function Records({ preferences }: { preferences: Preferences }): ReactElement {
+  const t = useText(T);
+  return (
+    <>
+      <Toggle name="historyEnabled" label={t("history")} hint={t("historyHint")} value={preferences.historyEnabled} />
+      <Toggle name="auditLog" label={t("audit")} hint={t("auditHint")} value={preferences.auditLog} />
+    </>
+  );
+}
+
+/** The same two choices for the guide. Only the service can keep them, so without it there is nothing to choose. */
+export function LocalRecords(): ReactElement | null {
+  const t = useText(T);
+  const preferences = useAgent((s) => s.service.data?.preferences ?? null);
+  if (!preferences) return null;
+  return (
+    <Group title={t("kept")} text={t("keptText")}>
+      <div className="lines">
+        <Records preferences={preferences} />
+      </div>
+    </Group>
+  );
+}
+
 function General({ preferences }: { preferences: Preferences }): ReactElement {
   const t = useText(T);
   const patch = usePatch();
@@ -170,8 +196,7 @@ function General({ preferences }: { preferences: Preferences }): ReactElement {
       </Group>
       <Group title={t("privacy")}>
         <div className="lines">
-          <Toggle name="historyEnabled" label={t("history")} hint={t("historyHint")} value={preferences.historyEnabled} />
-          <Toggle name="auditLog" label={t("audit")} hint={t("auditHint")} value={preferences.auditLog} />
+          <Records preferences={preferences} />
           <Verifier key={preferences.exitIpVerifierUrl ?? ""} saved={preferences.exitIpVerifierUrl} />
         </div>
       </Group>
