@@ -67,6 +67,7 @@ const refusal = (reasonCode: ApiError["reasonCode"], safeParams?: NonNullable<Ap
 
 const onOff = (on: boolean): string => (on ? "on" : "off");
 
+type PathSize = NonNullable<ResponseOf<"health.run">["pathSize"]>;
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 /** What the service answers without asking which version of the settings the window has seen. */
@@ -111,6 +112,8 @@ export class DemoAgent implements Bridge {
   private script: (() => void)[] = [];
   private nextEnd: (() => void) | null = null;
   private thinking: (() => void) | null = null;
+  /** The answers about the packet size, one after the other. The last one stays. */
+  sizes: PathSize[] = [{ status: "pending" }, { status: "pass", reasonCode: "PATH_SIZE_FITS", largest: 1420, tunnel: 1420 }];
   readonly gateway: DemoGateway;
   readonly speed: DemoSpeed;
   private approved = false;
@@ -910,7 +913,12 @@ export class DemoAgent implements Bridge {
       this.emit("policy.settled", { changeId, outcome: "rolled-back" });
       return this.done("policy-rollback");
     },
-    "health.run": ({ revealExitIp }) => ({ snapshot: this.snapshot, exitIpV4: revealExitIp ? "203.0.113.24" : null, exitIpV6: revealExitIp ? "2001:db8::24" : null }),
+    "health.run": ({ checks, revealExitIp }) => ({
+      snapshot: this.snapshot,
+      exitIpV4: revealExitIp ? "203.0.113.24" : null,
+      exitIpV6: revealExitIp ? "2001:db8::24" : null,
+      ...(checks.includes("pathSize") ? { pathSize: this.sizes.length > 1 ? this.sizes.shift()! : this.sizes[0]! } : {}),
+    }),
     "metrics.summary": ({ window }) => this.summary(window),
     "speed.run": () => this.speed.run(),
     "speed.cancel": () => {

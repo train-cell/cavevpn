@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Eye, EyeOff, MessageCircleQuestion, RefreshCw } from "lucide-react";
-import type { Operation, Snapshot } from "@cavevpn/contracts";
+import type { Operation, ResponseOf, Snapshot } from "@cavevpn/contracts";
 import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
@@ -77,6 +77,10 @@ const T = texts({
   code: ["Κωδικός", "ID"],
   codeText: ["Τον ίδιο κωδικό δείχνει και η εντολή «cavevpn status».", "The command “cavevpn status” shows the same ID."],
   offline: ["Δεν έχω στοιχεία από την υπηρεσία.", "There is no data from the service."],
+  size: ["Μέγεθος πακέτων", "Packet size"],
+  sizeText: ["Σε κάποια δίκτυα χάνονται τα μεγάλα πακέτα και μερικές σελίδες κολλάνε. Ο έλεγχος ρωτά μόνο την έξοδο.", "On some networks large packets get lost, and some pages hang. The check asks only the exit."],
+  sizeCheck: ["Έλεγχος μεγέθους", "Check the size"],
+  sizeFound: ["Περνούν έως {n} bytes, και η σήραγγα στέλνει έως {tunnel}", "Up to {n} bytes get through, and the tunnel sends up to {tunnel}"],
 });
 
 const ACTIONS = texts<Operation["type"]>({
@@ -100,6 +104,8 @@ const ORDER: readonly CheckName[] = ["tunnel", "route", "dns", "egressV4", "egre
 const TONE: Record<Snapshot["checks"]["dns"], StatusTone> = { pass: "ok", fail: "error", pending: "wait", unknown: "unknown", unsupported: "neutral" };
 const IP_TONE: Record<Snapshot["exitIp"]["status"], StatusTone> = { "not-configured": "neutral", pending: "wait", verified: "ok", observed: "neutral", stale: "warn", mismatch: "error", unreachable: "warn" };
 const SHOW_MS = 30_000;
+const SIZE_GAP_MS = 1000;
+const SIZE_TURNS = 30;
 
 export function DetailsDrawer(): ReactElement | null {
   const app = useApp();
@@ -174,6 +180,7 @@ function Details(): ReactElement {
       </section>
       <PublicIp snapshot={snapshot} />
       {ACTIVE_STATES.includes(snapshot.state) ? <Session /> : null}
+      {snapshot.activeExitId !== null && ACTIVE_STATES.includes(snapshot.state) ? <PacketSize /> : null}
       <section className="stack stack--tight" aria-labelledby="filters-title">
         <h3 id="filters-title">{t("filters")}</h3>
         <p className="cv-muted">{snapshot.filtersActive.length ? snapshot.filtersActive.map((f) => t(f)).join(", ") : t("noFilters")}</p>
@@ -342,6 +349,58 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
         </>
       ) : null}
       {[failure, confirmFailure].map((error, i) => (error ? <Alert key={i} tone="bad" live="alert" title={errorText(error, lang).title}>{errorText(error, lang).next}</Alert> : null))}
+    </section>
+  );
+}
+
+type PathSize = NonNullable<ResponseOf<"health.run">["pathSize"]>;
+const SIZE_TONE: Record<PathSize["status"], StatusTone> = { pending: "wait", pass: "ok", fail: "warn", unknown: "neutral" };
+
+/** How large a packet may be on the way to the exit. It runs only when somebody asks, and changes no state. */
+function PacketSize(): ReactElement {
+  const app = useApp();
+  const t = useText(T);
+  const lang = useLang();
+  const [size, setSize] = useState<PathSize | null>(null);
+  const [searching, setSearching] = useState(false);
+  const failure = useFailure("path-size");
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const check = async (): Promise<void> => {
+    setSearching(true);
+    // Where packets get lost the search takes seconds, and the same question brings its result.
+    for (let turn = 0; alive.current && turn < SIZE_TURNS; turn++) {
+      const result = await app.actions.call("path-size", "health.run", { checks: ["pathSize"] });
+      if (!alive.current) return;
+      setSize(result.ok ? (result.value.pathSize ?? null) : null);
+      if (!result.ok || result.value.pathSize?.status !== "pending") break;
+      await new Promise<void>((done) => void clock().after(SIZE_GAP_MS, done));
+    }
+    if (alive.current) setSearching(false);
+  };
+  const reason = size?.reasonCode ? reasonText(size.reasonCode, lang) : null;
+  return (
+    <section className="stack stack--tight" aria-labelledby="size-title">
+      <h3 id="size-title">{t("size")}</h3>
+      <div role="status" data-testid="path-size">
+        {size && reason ? (
+          <ul className="proofs">
+            <Line label={reason.title} tone={SIZE_TONE[size.status]} value={size.largest && size.tunnel ? t("sizeFound", { n: String(size.largest), tunnel: String(size.tunnel) }) : ""} why={reason.next} />
+          </ul>
+        ) : null}
+      </div>
+      <p className="cv-field__hint">{t("sizeText")}</p>
+      <div className="row">
+        <Button pending={searching ? t("checking") : null} onClick={() => void check()}>
+          {t("sizeCheck")}
+        </Button>
+      </div>
+      {failure ? <Alert tone="bad" live="alert" title={errorText(failure, lang).title}>{errorText(failure, lang).next}</Alert> : null}
     </section>
   );
 }
