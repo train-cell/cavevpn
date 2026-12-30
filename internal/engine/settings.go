@@ -134,16 +134,21 @@ func (e *Engine) showExit(x *exit, places map[string]exits.Place, usedBy []strin
 	return o
 }
 
+// Entries of one answer at most, so that it stays below ipc.MaxResponse.
+const (
+	pageSize  = 200   // for exits and profiles
+	pageRules = 2_000 // for rules, which are short
+)
+
 // page cuts a list that is sorted by a stable key. The cursor is the last key
 // seen, so entries that come or go in between do not shift the rest.
-func page[T any](all []T, key func(T) string, cursor *string, limit *int64) ([]T, *string) {
+func page[T any](all []T, key func(T) string, cursor *string, limit *int64, n int) ([]T, *string) {
 	from := 0
 	if cursor != nil {
 		for from < len(all) && key(all[from]) <= *cursor {
 			from++
 		}
 	}
-	n := 200
 	if limit != nil && *limit < int64(n) {
 		n = int(*limit)
 	}
@@ -170,7 +175,7 @@ func (e *Engine) exitsList(c *call) (any, *agentapi.Error) {
 	}
 	key := func(x *exit) string { return order(x.CreatedAt, x.ExitID) }
 	slices.SortFunc(all, func(a, b *exit) int { return cmp.Compare(key(a), key(b)) })
-	cut, next := page(all, key, req.Cursor, req.Limit)
+	cut, next := page(all, key, req.Cursor, req.Limit, pageSize)
 	out := contracts.ExitsListResponse{Items: []contracts.Exit{}, NextCursor: next}
 	for _, x := range cut {
 		out.Items = append(out.Items, e.showExit(x, places, e.m.usedBy(x.ExitID)))
@@ -191,7 +196,7 @@ func (e *Engine) profilesList(c *call) (any, *agentapi.Error) {
 	}
 	key := func(p *storage.Profile) string { return order(p.CreatedAt, p.ProfileID) }
 	slices.SortFunc(all, func(a, b *storage.Profile) int { return cmp.Compare(key(a), key(b)) })
-	cut, next := page(all, key, req.Cursor, req.Limit)
+	cut, next := page(all, key, req.Cursor, req.Limit, pageSize)
 	out := contracts.ProfilesListResponse{Items: []contracts.Profile{}, NextCursor: next}
 	for _, p := range cut {
 		out.Items = append(out.Items, p.Profile)
@@ -405,7 +410,7 @@ func (e *Engine) preferencesPatch(c *call) (*change, *agentapi.Error) {
 			return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "resolverId"})
 		}
 	}
-	return e.setPreferences(c.who.UID, old, n)
+	return e.setPreferences(c.who, old, n)
 }
 
 // copyOf is p with values of its own. JSON is read into the place that a pointer
@@ -440,7 +445,13 @@ func shared(p contracts.Preferences) contracts.Preferences {
 
 // setPreferences stores what everybody shares and what belongs to this account
 // apart from each other.
-func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*change, *agentapi.Error) {
+func (e *Engine) setPreferences(who agentapi.Caller, old, n contracts.Preferences) (*change, *agentapi.Error) {
+	uid := who.UID
+	if val(old.ExitIPVerifierURL) != val(n.ExitIPVerifierURL) {
+		if err := e.controlVerifier(who); err != nil {
+			return nil, err
+		}
+	}
 	was, is, all := ownOf(old), ownOf(n), shared(n)
 	other := val(was.ModelURL) != val(is.ModelURL) || val(was.ModelName) != val(is.ModelName)
 	onlyOwn := !reflect.DeepEqual(was, is) && reflect.DeepEqual(all, shared(old))
@@ -453,8 +464,15 @@ func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*chan
 	if own[uid] = is; is == (ownPreferences{}) {
 		delete(own, uid)
 	}
-	ch := &change{result: n, bump: true,
-		db:    func(tx *storage.Tx) { tx.PutSetting("preferences", all); tx.PutSetting("own-preferences", own) },
+	silent := old.AuditLog && !n.AuditLog // the log is switched off, so nothing of it stays
+	ch := &change{result: n, bump: true, audit: "settings-changed", erases: silent,
+		db: func(tx *storage.Tx) {
+			tx.PutSetting("preferences", all)
+			tx.PutSetting("own-preferences", own)
+			if silent {
+				tx.ForgetRecord()
+			}
+		},
 		apply: func(m *model) { m.prefs, m.own = all, own },
 		extra: func(send publisher) {
 			everybody := e.everybodysPreferences()
@@ -465,6 +483,9 @@ func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*chan
 				return everybody(to)
 			}))
 		}}
+	if silent || onlyOwn { // everybody can read the log
+		ch.audit = ""
+	}
 	ch.after = func() { // a running question was asked for the old choice
 		if other {
 			e.models.of(uid).setting.withdraw()
@@ -478,7 +499,7 @@ func (e *Engine) setPreferences(uid string, old, n contracts.Preferences) (*chan
 		}
 	}
 	if val(old.ResolverID) != val(n.ResolverID) {
-		if err := e.changeProvider(ch, old, n); err != nil {
+		if err := e.changeProvider(who, ch, old, n); err != nil {
 			return nil, err
 		}
 	}
@@ -493,13 +514,16 @@ func (e *Engine) everybodysPreferences() personal {
 
 // changeProvider moves a running connection to another DNS provider. When that
 // does not work, the old one stays and the setting goes back with it.
-func (e *Engine) changeProvider(ch *change, old, n contracts.Preferences) *agentapi.Error {
+func (e *Engine) changeProvider(who agentapi.Caller, ch *change, old, n contracts.Preferences) *agentapi.Error {
 	t, busy, on := e.active()
 	if busy {
 		return &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	if !on || !t.local() {
 		return nil
+	}
+	if err := e.control(who); err != nil {
+		return err
 	}
 	if n.ResolverID == nil {
 		return because("CONFLICT", "PROVIDER_IN_USE")
@@ -559,7 +583,7 @@ func (e *Engine) resolverSetUpstream(c *call) (*change, *agentapi.Error) {
 	e.mu.Unlock()
 	n := old
 	n.ResolverID = &req.ResolverID
-	ch, err := e.setPreferences(c.who.UID, old, n)
+	ch, err := e.setPreferences(c.who, old, n)
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +684,7 @@ func (e *Engine) filtersList(*call) (any, *agentapi.Error) {
 	e.mu.Unlock()
 	out := contracts.FiltersListResponse{ResolverID: id, AnsweredBy: by, Providers: []contracts.FiltersListResponseProvidersItem{}}
 	for _, c := range []string{dns.Ads, dns.Trackers, dns.Phishing, dns.Malware, dns.Personal} {
-		out.Categories = append(out.Categories, e.lib.Category(c, n))
+		out.Categories = append(out.Categories, e.lib.Category(c, n, e.now()))
 	}
 	for _, p := range resolver.Catalog() {
 		out.Providers = append(out.Providers, contracts.FiltersListResponseProvidersItem{ResolverID: p.ID, Name: p.DisplayName, PolicyURL: p.PolicyURL,
@@ -678,13 +702,17 @@ func (e *Engine) filtersSetCategory(c *call) (*change, *agentapi.Error) {
 	if req.Enabled && req.Category != dns.Personal && !e.lib.Usable(req.Category) {
 		return nil, &agentapi.Error{Code: "CONFLICT", Params: map[string]any{"reason": "LIST_NEEDED"}, NextAction: "filters.update"}
 	}
-	ch := e.switchFilters(map[string]bool{req.Category: req.Enabled})
+	on := map[string]bool{req.Category: req.Enabled}
+	if err := e.controlFilters(c.who, on); err != nil {
+		return nil, err
+	}
+	ch := e.switchFilters(on)
 	if err := e.applyRules(ch, e.lists(req.Category, &req.Enabled, nil, e.personal()), e.exceptions(), e.before); err != nil {
 		return nil, err
 	}
 	n := len(e.personal())
 	ch.result = func(int64) any {
-		x := e.lib.Category(req.Category, n)
+		x := e.lib.Category(req.Category, n, e.now())
 		x.Enabled = req.Enabled
 		return x
 	}
@@ -714,17 +742,21 @@ func (e *Engine) switchFilters(on map[string]bool) *change {
 
 const maxException = 24 * 60 // minutes
 
-func (e *Engine) exceptionsList(*call) (any, *agentapi.Error) {
+func (e *Engine) exceptionsList(c *call) (any, *agentapi.Error) {
+	var req contracts.ExceptionsListRequest
+	_ = json.Unmarshal(c.raw, &req)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := contracts.ExceptionsListResponse{Items: []contracts.Exception{}}
+	all := []contracts.Exception{}
 	for _, l := range e.m.leases {
 		if d, ok := readException(l); ok && leaseLeft(l, e.now(), e.mono()) > 0 {
-			out.Items = append(out.Items, showException(l, d))
+			all = append(all, showException(l, d))
 		}
 	}
-	slices.SortFunc(out.Items, func(a, b contracts.Exception) int { return cmp.Compare(a.CreatedAt+a.ID, b.CreatedAt+b.ID) })
-	return out, nil
+	key := func(x contracts.Exception) string { return x.CreatedAt + " " + x.ID }
+	slices.SortFunc(all, func(a, b contracts.Exception) int { return cmp.Compare(key(a), key(b)) })
+	items, next := page(all, key, req.Cursor, req.Limit, pageRules)
+	return contracts.ExceptionsListResponse{Items: items, NextCursor: next}, nil
 }
 
 func showException(l storage.Lease, d exceptionDoc) contracts.Exception {
@@ -794,13 +826,17 @@ func (e *Engine) exceptionsRemove(c *call) (*change, *agentapi.Error) {
 	return ch, nil
 }
 
-func (e *Engine) personalRulesList(*call) (any, *agentapi.Error) {
-	out := contracts.PersonalRulesListResponse{Items: []contracts.PersonalRulesListResponseItemsItem{}}
+func (e *Engine) personalRulesList(c *call) (any, *agentapi.Error) {
+	var req contracts.PersonalRulesListRequest
+	_ = json.Unmarshal(c.raw, &req)
+	all := []contracts.PersonalRulesListResponseItemsItem{}
 	for _, r := range e.personal() {
-		out.Items = append(out.Items, contracts.PersonalRulesListResponseItemsItem{ID: r.ID, Domain: r.Domain, IncludeSubdomains: r.IncludeSubdomains, CreatedAt: stamp(r.CreatedAt)})
+		all = append(all, contracts.PersonalRulesListResponseItemsItem{ID: r.ID, Domain: r.Domain, IncludeSubdomains: r.IncludeSubdomains, CreatedAt: stamp(r.CreatedAt)})
 	}
-	slices.SortFunc(out.Items, func(a, b contracts.PersonalRulesListResponseItemsItem) int { return cmp.Compare(a.Domain, b.Domain) })
-	return out, nil
+	key := func(r contracts.PersonalRulesListResponseItemsItem) string { return r.Domain }
+	slices.SortFunc(all, func(a, b contracts.PersonalRulesListResponseItemsItem) int { return cmp.Compare(key(a), key(b)) })
+	items, next := page(all, key, req.Cursor, req.Limit, pageRules)
+	return contracts.PersonalRulesListResponse{Items: items, NextCursor: next}, nil
 }
 
 const maxPersonal = 10_000
@@ -815,15 +851,20 @@ func (e *Engine) personalRulesAdd(c *call) (*change, *agentapi.Error) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "domain"})
 	}
 	have := e.personal()
-	for _, r := range have {
-		if r.Domain == name && r.IncludeSubdomains == req.IncludeSubdomains {
+	r := storage.PersonalRule{ID: randomID("rule"), Domain: name, CreatedAt: e.now()}
+	for _, old := range have {
+		if old.Domain != name {
+			continue
+		}
+		if old.IncludeSubdomains == req.IncludeSubdomains {
 			return nil, because("CONFLICT", "ALREADY_THERE")
 		}
+		r = old // there is one rule for each name, so this one changes
 	}
-	if len(have) >= maxPersonal {
+	if _, there := have[r.ID]; !there && len(have) >= maxPersonal {
 		return nil, because("CONFLICT", "TOO_MANY")
 	}
-	r := storage.PersonalRule{ID: randomID("rule"), Domain: name, IncludeSubdomains: req.IncludeSubdomains, CreatedAt: e.now()}
+	r.IncludeSubdomains = req.IncludeSubdomains
 	have[r.ID] = r
 	return e.changePersonal(have, &change{
 		result: contracts.PersonalRulesAddResponse{ID: r.ID, Domain: r.Domain, IncludeSubdomains: r.IncludeSubdomains, CreatedAt: stamp(r.CreatedAt)},

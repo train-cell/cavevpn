@@ -1,0 +1,610 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cavevpn.local/contracts/files/diagnostics-report.schema.json",
+  "title": "DiagnosticsReport",
+  "description": "The file that diagnostics.save returns. Every field has one of the names below and a value that its name allows. A value that would not fit is written as \"other\", so no name, address or path can be in it.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "fields",
+    "excluded"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "system"
+              },
+              "value": {
+                "enum": [
+                  "linux",
+                  "darwin",
+                  "windows",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "processor"
+              },
+              "value": {
+                "enum": [
+                  "amd64",
+                  "arm64",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "historyEnabled"
+              },
+              "value": {
+                "enum": [
+                  "yes",
+                  "no",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "agentVersion"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^([0-9][0-9a-z.+-]{0,23}|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "platform"
+              },
+              "value": {
+                "enum": [
+                  "windows-x64",
+                  "macos-arm64",
+                  "macos-x64",
+                  "linux-x64",
+                  "linux-arm64",
+                  "lab",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "resolver"
+              },
+              "value": {
+                "enum": [
+                  "running",
+                  "stopped",
+                  "port-in-use",
+                  "missing",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "secretStore"
+              },
+              "value": {
+                "enum": [
+                  "ready",
+                  "locked",
+                  "unavailable",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "storage"
+              },
+              "value": {
+                "enum": [
+                  "ok",
+                  "full",
+                  "read-only",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "managedByOther"
+              },
+              "value": {
+                "enum": [
+                  "yes",
+                  "no",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "state"
+              },
+              "value": {
+                "enum": [
+                  "OFF",
+                  "LOCAL_FILTERS",
+                  "PAUSED",
+                  "RECOVERING",
+                  "DISCONNECTING",
+                  "CONNECTING",
+                  "CHECKING",
+                  "HOME_ACTIVE",
+                  "EXIT_ACTIVE",
+                  "DEGRADED",
+                  "BLOCKED",
+                  "ERROR",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "mode"
+              },
+              "value": {
+                "enum": [
+                  "OFF",
+                  "LOCAL_FILTERS",
+                  "DIRECT",
+                  "HOME_GATEWAY",
+                  "GATEWAY_EXIT",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "checkTunnel"
+              },
+              "value": {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "pending",
+                  "unknown",
+                  "unsupported",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "checkDns"
+              },
+              "value": {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "pending",
+                  "unknown",
+                  "unsupported",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "checkEgressV4"
+              },
+              "value": {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "pending",
+                  "unknown",
+                  "unsupported",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "checkEgressV6"
+              },
+              "value": {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "pending",
+                  "unknown",
+                  "unsupported",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "checkBlock"
+              },
+              "value": {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "pending",
+                  "unknown",
+                  "unsupported",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "changeWaiting"
+              },
+              "value": {
+                "enum": [
+                  "yes",
+                  "no",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "reason"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^([A-Z][A-Z0-9_]*|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "filter"
+              },
+              "value": {
+                "enum": [
+                  "ads",
+                  "trackers",
+                  "phishing",
+                  "malware",
+                  "personal",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "sessionMinutes"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "handshakeAgeSeconds"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|unknown|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "reconnects"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "failedChecks"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "latencyP50Ms"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|unknown|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "latencyP95Ms"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|unknown|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "latencySamples"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^(-?[0-9]+(\\.[0-9]+)?|other)$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "dnsCounted"
+              },
+              "value": {
+                "enum": [
+                  "yes",
+                  "no",
+                  "other"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "const": "recentCode"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^[0-9]+s [A-Z][A-Z0-9_]*( [A-Z][A-Z0-9_]*)?$"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "excluded": {
+      "description": "What a report never contains.",
+      "type": "array",
+      "items": {
+        "enum": [
+          "ip-addresses",
+          "domains",
+          "keys",
+          "network-names",
+          "file-paths",
+          "server-names",
+          "locations"
+        ]
+      }
+    }
+  },
+  "additionalProperties": false
+}

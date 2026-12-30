@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/storage"
 )
@@ -13,10 +14,10 @@ import (
 // arrived notes that somebody opened the app. The first time after the computer
 // was started counts as signing in.
 func (e *Engine) arrived(uid string) {
-	e.later(func() { e.signedIn(uid) })
+	e.later(func() { e.firstSeen(uid) })
 }
 
-func (e *Engine) signedIn(uid string) {
+func (e *Engine) firstSeen(uid string) {
 	e.mu.Lock()
 	first := e.m.logins[uid] != e.o.Boot
 	if first {
@@ -114,7 +115,15 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 		}
 	}
 	e.mu.Unlock()
-	if !idle || len(found) == 0 {
+	if !idle {
+		return
+	}
+	if filters { // of somebody who is still there, they stay
+		found = slices.DeleteFunc(found, func(p *storage.Profile) bool {
+			return e.control(agentapi.Caller{UID: p.Owner, Root: p.Owner == ""}) != nil
+		})
+	}
+	if len(found) == 0 {
 		return
 	}
 	// Nobody is there who could choose. The one that stays closed when it does not
@@ -130,6 +139,7 @@ func (e *Engine) startRule(match func(*storage.Profile) bool) {
 	})
 	p := found[0]
 	t, err := e.aim(p, "", false)
+	t.by = orElse(p.Owner, byAdmin)
 	if err != nil && t.strict() {
 		e.refused(t, err.Code)
 		return

@@ -84,6 +84,7 @@ const (
 	ReasonJournal     = "RECOVERY_RECORD_DAMAGED"
 	ReasonNoRecord    = "RECOVERY_RECORD_MISSING"
 	ReasonDatabase    = "DATABASE_DAMAGED"
+	ReasonDatabaseOld = "DATABASE_NOT_UPDATED"
 	ReasonInterrupted = "INTERRUPTED"
 	ReasonOffline     = "NO_NETWORK"
 	ReasonBypass      = "BYPASS_ROUTE"
@@ -92,6 +93,10 @@ const (
 	ReasonSilent      = "TUNNEL_SILENT"
 	ReasonTampered    = "GUARD_TAMPERED"
 	ReasonUnseen      = "FLOW_NOT_OBSERVED" // of the guard: without a network there is nothing to try it with
+
+	// Of combined protection. The home gateway may not say which filters it uses.
+	ReasonFilters        = "FILTERS_INCOMPLETE"
+	ReasonFiltersUnknown = "FILTERS_NOT_KNOWN"
 )
 
 var checkReason = map[string]string{CheckTunnel: ReasonTunnel, CheckRoute: ReasonRoute, CheckBlock: ReasonBlock, CheckDNS: ReasonDNS, CheckV4: ReasonEgress, CheckV6: ReasonEgress}
@@ -150,6 +155,10 @@ type facts struct {
 	exitIP        string // status of the public address
 	exitIPNeeded  bool   // block when it cannot be confirmed
 	exitIPSkipped bool   // a person went on without it
+
+	// lacks is why combined protection is not all there, although the checks
+	// passed.
+	lacks string
 
 	// looking is until when nobody has to know yet whether the guard of the last
 	// run works. Right after a start there is often no network to try it with.
@@ -261,6 +270,8 @@ func derive(f facts, now time.Duration) (state, reason string) {
 		return StateDegraded, ReasonUnconfirmed
 	case f.exitIP == ipUnreachable || f.exitIP == ipStale:
 		return StateDegraded, ReasonVerifier
+	case f.lacks != "":
+		return StateDegraded, f.lacks
 	case optional != "":
 		return StateDegraded, optional
 	}

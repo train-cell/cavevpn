@@ -33,6 +33,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/ipc"
 	"github.com/train-cell/cavevpn/internal/ipc/schema"
+	"github.com/train-cell/cavevpn/internal/pathsize"
 	"github.com/train-cell/cavevpn/internal/resolver"
 	"github.com/train-cell/cavevpn/internal/speed"
 )
@@ -57,9 +58,12 @@ type world struct {
 	asleep    time.Duration // time the computer slept, which timers do not see
 	address   map[bool]netip.Addr
 	addrErr   error
-	asked     int // questions to the address service
+	asked     int             // questions to the address service
+	away      map[string]bool // accounts without a session on this computer
+	unsaid    bool            // the system does not say who has one
 	probeErr  error
 	told      func(question string, v verdict) // hears every answer the agent gets
+	heard     func(who, what string, b []byte) // hears everything the agent sends
 	lookup    map[string][]netip.Addr
 	handshake func(ctx context.Context, at netip.AddrPort) (time.Duration, error)
 	model     func(ctx context.Context) (string, error) // on this computer
@@ -73,12 +77,15 @@ type world struct {
 	modules []agentapi.Module
 	measure func(ctx context.Context, report func(speed.Progress)) (speed.Numbers, error)
 	servers []speed.Server // that were asked to measure
+	path    func(ctx context.Context, at netip.Addr, own []netip.Prefix) (pathsize.Result, error)
 	archive engine.SpeedArchive
 	tunnels agentapi.TunnelSource
 	eng     *engine.Engine
 	srv     *ipc.Server
 	line    *pipes
 	served  chan struct{}
+
+	addrSlow map[bool]time.Duration // how much longer the answer for one family takes
 }
 
 // contract is read once. That takes longer than many a test.
@@ -117,6 +124,11 @@ func (w *world) options() engine.Options {
 	}
 	return engine.Options{
 		Adapter: w.os, Secrets: w.secrets, Resolver: w.dns, Lists: shipped, Dir: w.dir, MaxPages: w.pages, Version: "0.0.0", Platform: "linux-x64", Boot: w.boot, Mono: w.mono,
+		SignedIn: func(_ context.Context, uid string) (in, known bool) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return !w.unsaid && !w.away[uid], !w.unsaid
+		},
 		Users: []string{ann, bob}, Modules: w.modules, Tunnels: w.tunnels, Managed: w.managed,
 		Download: func(_ context.Context, s filters.Source, etag string, _ time.Time) (*filters.List, error) {
 			if w.download == nil {
@@ -127,10 +139,10 @@ func (w *world) options() engine.Options {
 		Address: func(ctx context.Context, _ string, v4 bool, names []netip.Addr) (netip.Addr, error) {
 			w.mu.Lock()
 			w.asked++
-			a, err := w.address[v4], w.addrErr
+			a, err, slow := w.address[v4], w.addrErr, w.addrSlow[v4]
 			w.mu.Unlock()
 			select {
-			case <-time.After(40 * time.Millisecond):
+			case <-time.After(40*time.Millisecond + slow):
 			case <-ctx.Done():
 				return netip.Addr{}, ctx.Err()
 			}
@@ -176,6 +188,7 @@ func (w *world) options() engine.Options {
 			}
 			return f(ctx, at)
 		},
+		PathSize:     w.path,
 		SpeedArchive: func() engine.SpeedArchive { return w.archive },
 		Speed: func(ctx context.Context, s speed.Server, report func(speed.Progress)) (speed.Numbers, error) {
 			w.mu.Lock()
@@ -255,6 +268,9 @@ func (w *world) crash() {
 			return nil
 		}
 		b, err := os.ReadFile(from)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // it was about to take the place of another one, and has just done so
+		}
 		if err == nil {
 			err = os.WriteFile(to, b, 0o600)
 		}
@@ -320,6 +336,7 @@ func (p *pipes) Addr() net.Addr { return &net.UnixAddr{Name: "test", Net: "unix"
 // against the contract, so each test is a contract test as well.
 type app struct {
 	w   *world
+	who string
 	c   *ipc.Client
 	mu  sync.Mutex
 	evs []contracts.StreamEvent
@@ -332,11 +349,11 @@ func (w *world) app(uid string) *app {
 	w.t.Helper()
 	here, there := net.Pipe()
 	w.line.in <- named{there, agentapi.Caller{UID: uid, PID: 1, Root: uid == "0"}}
-	return w.talk(here)
+	return w.talk(here, uid)
 }
 
-func (w *world) talk(c net.Conn) *app {
-	a := &app{w: w, c: ipc.NewClient(c)}
+func (w *world) talk(c net.Conn, who string) *app {
+	a := &app{w: w, who: who, c: ipc.NewClient(c)}
 	w.t.Cleanup(func() { a.c.Close() })
 	go func() {
 		last := int64(0)
@@ -350,6 +367,7 @@ func (w *world) talk(c net.Conn) *app {
 				w.t.Errorf("event %d after %d", ev.Sequence, last)
 			}
 			last = ev.Sequence
+			a.hears("event "+ev.Event, ev.Data)
 			var s contracts.Snapshot
 			if ev.Event == "connection.state" {
 				_ = json.Unmarshal(ev.Data, &s)
@@ -375,16 +393,27 @@ func (a *app) send(cmd string, payload any, key string, base *int64) contracts.R
 	if err != nil {
 		a.w.t.Fatalf("%s: %v", cmd, err)
 	}
+	a.hears("answer "+cmd, f.Result)
 	if f.Error == nil {
 		if err := a.w.reg.Commands[cmd].Response.ValidateJSON(f.Result); err != nil {
 			a.w.t.Errorf("answer to %s: %v in %s", cmd, err, f.Result)
 		}
 	} else if b, _ := json.Marshal(f.Error); true {
+		a.hears("error of "+cmd, b)
 		if err := a.w.reg.Files["error.schema.json"].ValidateJSON(b); err != nil {
 			a.w.t.Errorf("error of %s: %v in %s", cmd, err, b)
 		}
 	}
 	return f
+}
+
+func (a *app) hears(what string, b []byte) {
+	a.w.mu.Lock()
+	f := a.w.heard
+	a.w.mu.Unlock()
+	if f != nil {
+		f(a.who, what, b)
+	}
 }
 
 // try sends a request the way the app does.
@@ -575,10 +604,14 @@ func key() (private, public string) {
 	return base64.StdEncoding.EncodeToString(b), base64.StdEncoding.EncodeToString(p)
 }
 
-func wg(endpoint, more string) string {
+func wg(endpoint, more string) string { return wgWith(endpoint, "10.7.0.1", more) }
+
+func wgNames(endpoint, names string) string { return wgWith(endpoint, names, "") }
+
+func wgWith(endpoint, names, more string) string {
 	private, _ := key()
 	_, server := key()
-	return "[Interface]\nPrivateKey = " + private + "\nAddress = 10.7.0.2/32\nDNS = 10.7.0.1\n" + more + "[Peer]\nPublicKey = " + server + "\nEndpoint = " + endpoint + "\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n"
+	return "[Interface]\nPrivateKey = " + private + "\nAddress = 10.7.0.2/32\nDNS = " + names + "\n" + more + "[Peer]\nPublicKey = " + server + "\nEndpoint = " + endpoint + "\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n"
 }
 
 func (a *app) addExit(label, endpoint string) string {

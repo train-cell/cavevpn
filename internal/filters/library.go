@@ -52,15 +52,37 @@ type manifest struct {
 	}
 }
 
+func readManifest(files fs.FS) (m manifest, err error) {
+	b, err := fs.ReadFile(files, "bundled/manifest.json")
+	if err != nil {
+		return m, nil // a build without lists
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, errors.New("filters: unreadable manifest")
+	}
+	return m, nil
+}
+
+// ShippedVersion is the version of the newest list that ships with the
+// product, or empty. The lists that a person downloads have their own.
+func ShippedVersion(files fs.FS) (version string) {
+	m, _ := readManifest(files)
+	var newest time.Time
+	for _, e := range m.Bundled {
+		if version == "" || e.UpdatedAt.After(newest) {
+			version, newest = e.Version, e.UpdatedAt
+		}
+	}
+	return version
+}
+
 // Open reads the shipped lists from files and the downloaded ones from dir. A
 // list that is damaged counts as missing, which the person sees.
 func Open(dir string, files fs.FS, recs map[string]Record) (*Library, error) {
 	l := &Library{dir: dir, shipped: map[string]shipped{}, recs: map[string]Record{}, got: map[string]*dns.Index{}, busy: map[string]bool{}}
-	var m manifest
-	if b, err := fs.ReadFile(files, "bundled/manifest.json"); err == nil {
-		if err := json.Unmarshal(b, &m); err != nil {
-			return nil, errors.New("filters: unreadable manifest")
-		}
+	m, err := readManifest(files)
+	if err != nil {
+		return nil, err
 	}
 	for _, e := range m.Bundled {
 		b, err := fs.ReadFile(files, "bundled/"+e.File)
@@ -264,9 +286,45 @@ func (l *Library) Discard(category string, r Record) {
 	}
 }
 
+// goodFor says how long a list counts as up to date. Nothing downloads one
+// without the person, so an old list is told and never replaced by itself.
+// Pages for phishing and malware live for days, those for ads for years.
+func goodFor(category string) time.Duration {
+	if category == dns.Phishing || category == dns.Malware {
+		return 7 * 24 * time.Hour
+	}
+	return 30 * 24 * time.Hour
+}
+
+// from is the moment at which the list in use was known to be the newest: the
+// last good download, or the day the shipped list was made. The caller holds
+// the lock.
+func (l *Library) from(c string) time.Time {
+	if l.got[c] != nil {
+		return l.recs[c].LastGood
+	}
+	return l.shipped[c].at
+}
+
+// Age is the age of the oldest list in use. It is false when none is.
+func (l *Library) Age(now time.Time) (time.Duration, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var oldest time.Time
+	for _, c := range dns.Order {
+		if _, ok := l.current(c); !ok || !l.recs[c].Enabled {
+			continue
+		}
+		if t := l.from(c); !t.IsZero() && (oldest.IsZero() || t.Before(oldest)) {
+			oldest = t
+		}
+	}
+	return max(now.Sub(oldest), 0), !oldest.IsZero()
+}
+
 // Category describes one category the way the app shows it. personal is the
 // number of personal rules.
-func (l *Library) Category(c string, personal int) contracts.FilterCategory {
+func (l *Library) Category(c string, personal int, now time.Time) contracts.FilterCategory {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	r := l.recs[c]
@@ -305,6 +363,9 @@ func (l *Library) Category(c string, personal int) contracts.FilterCategory {
 		}
 	} else {
 		out.Enabled = false
+	}
+	if _, ok := l.current(c); ok && now.Sub(l.from(c)) > goodFor(c) {
+		out.OldSince = stamp(l.from(c).Add(goodFor(c)))
 	}
 	out.ReasonCode = str(r.Reason)
 	if l.busy[c] {

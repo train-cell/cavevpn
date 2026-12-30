@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -50,6 +51,7 @@ func (c *clock) skip(d time.Duration) {
 
 type gateway struct {
 	patience time.Duration // for the first policy, zero for the usual time
+	log      *slog.Logger  // where it writes, when a test wants to read that
 	t        testing.TB
 	h        *nettest.Helper
 	dir      string
@@ -104,7 +106,7 @@ func (g *gateway) run() {
 		}
 	}
 	d, err := gatewaydaemon.New(context.Background(), gatewaydaemon.Options{
-		Dir: g.dir, Filters: filters, Version: "test", Host: nettest.Host(), Helper: g.h.Client, Now: g.clock.now, Patience: g.patience,
+		Dir: g.dir, Filters: filters, Version: "test", Host: nettest.Host(), Helper: g.h.Client, Now: g.clock.now, Patience: g.patience, Log: g.log,
 		Panel: fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}, "assets/a.js": {Data: []byte("1")}, "secret.key": {Data: []byte("no")}},
 	})
 	if err != nil {

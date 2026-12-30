@@ -143,6 +143,16 @@ pub struct ChangePreview {
     pub expires_at: String,
     #[serde(rename = "needsConfirmation")]
     pub needs_confirmation: bool,
+    #[serde(rename = "here", default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<ChangePreviewHere>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangePreviewHere {
+    #[serde(rename = "notes")]
+    pub notes: Vec<String>,
+    #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -535,6 +545,8 @@ pub struct FilterCategory {
         skip_serializing_if = "Option::is_none"
     )]
     pub available_sources: Option<Vec<FilterCategoryAvailableSourcesItem>>,
+    #[serde(rename = "oldSince", default, skip_serializing_if = "Option::is_none")]
+    pub old_since: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -667,6 +679,10 @@ pub enum MetricLabelsCheck {
     Egress,
     #[serde(rename = "block")]
     Block,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "exit-address")]
+    ExitAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -857,6 +873,10 @@ pub enum MetricSummarySeriesItemLabelsCheck {
     Egress,
     #[serde(rename = "block")]
     Block,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "exit-address")]
+    ExitAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1381,6 +1401,14 @@ pub struct Snapshot {
     pub exit_ip: SnapshotExitIp,
     #[serde(rename = "filtersActive")]
     pub filters_active: Vec<SnapshotFiltersActiveItem>,
+    #[serde(
+        rename = "controlledBy",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub controlled_by: Option<SnapshotControlledBy>,
+    #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<String>>,
     #[serde(rename = "operation")]
     pub operation: Option<Operation>,
     #[serde(rename = "reasonCode")]
@@ -1473,6 +1501,16 @@ pub enum SnapshotChecksTunnel {
     Unknown,
     #[serde(rename = "unsupported")]
     Unsupported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SnapshotControlledBy {
+    #[serde(rename = "you")]
+    You,
+    #[serde(rename = "other")]
+    Other,
+    #[serde(rename = "administrator")]
+    Administrator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

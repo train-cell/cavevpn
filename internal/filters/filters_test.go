@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -191,6 +192,8 @@ func library(t *testing.T, dir string, files fs.FS, recs map[string]Record) *Lib
 	return l
 }
 
+var today = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
 // The shipped malware and phishing files hold only names that cannot exist.
 // Showing them as protection would be a lie.
 func TestShippedListsSayWhatTheyAre(t *testing.T) {
@@ -199,7 +202,7 @@ func TestShippedListsSayWhatTheyAre(t *testing.T) {
 		l.SetRecord(c, r)
 	}
 	for c, want := range map[string]string{dns.Ads: "bundled", dns.Trackers: "bundled", dns.Phishing: "placeholder", dns.Malware: "placeholder", dns.Personal: "bundled"} {
-		got := l.Category(c, 3)
+		got := l.Category(c, 3, today)
 		if got.ListState != want || got.Enabled != (want == "bundled") {
 			t.Errorf("%s: %s enabled=%v", c, got.ListState, got.Enabled)
 		}
@@ -210,11 +213,84 @@ func TestShippedListsSayWhatTheyAre(t *testing.T) {
 	}
 	// Not even a switch left on by an older version makes them active.
 	l.SetRecord(dns.Malware, Record{Enabled: true})
-	if l.Active()[dns.Malware] != nil || l.Category(dns.Malware, 0).Enabled || l.Usable(dns.Malware) {
+	if l.Active()[dns.Malware] != nil || l.Category(dns.Malware, 0, today).Enabled || l.Usable(dns.Malware) {
 		t.Error("placeholder entries count as protection")
 	}
-	if got := l.Category(dns.Malware, 0); len(got.AvailableSources) == 0 {
+	if got := l.Category(dns.Malware, 0, today); len(got.AvailableSources) == 0 {
 		t.Error("no way to get a real list")
+	}
+}
+
+// A list gets old by itself, and nothing else about it changes.
+func TestOldListIsTold(t *testing.T) {
+	day := 24 * time.Hour
+	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	l := library(t, t.TempDir(), bundled.Files, map[string]Record{dns.Ads: {Enabled: true}, dns.Trackers: {Enabled: true}})
+	get := func(id, category string) {
+		s, _ := FindSource(category, id)
+		n, err := read(strings.NewReader("one.example\ntwo.example\n"), s, mib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := l.Save(s, n, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Enabled = true
+		l.Install(category, r, n.Index)
+	}
+	get("hagezi-light", dns.Ads)
+	get("hagezi-tif", dns.Malware)
+	for _, c := range []struct {
+		category string
+		after    time.Duration
+		since    string
+	}{
+		{dns.Ads, 30 * day, ""}, {dns.Ads, 30*day + time.Second, "2027-01-28T10:00:00Z"}, {dns.Ads, 300 * day, "2027-01-28T10:00:00Z"}, {dns.Ads, -day, ""},
+		{dns.Malware, 7 * day, ""}, {dns.Malware, 7*day + time.Second, "2027-01-05T10:00:00Z"},
+		// This one came with the product and has the date of its making.
+		{dns.Trackers, 28 * day, ""}, {dns.Trackers, 29 * day, "2027-01-27T00:00:00Z"},
+		// There is no list that could be old.
+		{dns.Phishing, 300 * day, ""}, {dns.Personal, 300 * day, ""},
+	} {
+		before, after := l.Category(c.category, 0, at), l.Category(c.category, 0, at.Add(c.after))
+		got := ""
+		if after.OldSince != nil {
+			got = *after.OldSince
+		}
+		if got != c.since {
+			t.Errorf("%s after %v: %q", c.category, c.after, got)
+		}
+		if after.OldSince = nil; !reflect.DeepEqual(before, after) {
+			t.Errorf("%s became %+v", c.category, after)
+		}
+	}
+	if d, ok := l.Age(at.Add(day)); !ok || d != day+34*time.Hour {
+		t.Errorf("the oldest list is %v old", d)
+	}
+	l.SetRecord(dns.Trackers, Record{})
+	if d, ok := l.Age(at.Add(day)); !ok || d != day {
+		t.Errorf("a list that is off counts: %v", d)
+	}
+	if _, ok := library(t, t.TempDir(), bundled.Files, nil).Age(at); ok {
+		t.Error("an age without a list in use")
+	}
+}
+
+func TestShippedVersion(t *testing.T) {
+	files := func(s string) fs.FS { return fstest.MapFS{"bundled/manifest.json": {Data: []byte(s)}} }
+	for name, c := range map[string]struct {
+		files fs.FS
+		want  string
+	}{
+		"the newest one": {files(`{"bundled":[{"version":"2026.9.1","updatedAt":"2026-09-01T00:00:00Z"},{"version":"2026.12.1","updatedAt":"2026-12-01T00:00:00Z"},{"version":"2026.2.1","updatedAt":"2026-02-01T00:00:00Z"}]}`), "2026.12.1"},
+		"no date":        {files(`{"bundled":[{"version":"1"}]}`), "1"},
+		"no lists":       {fstest.MapFS{}, ""},
+		"damaged":        {files(`{"bundled":`), ""},
+	} {
+		if got := ShippedVersion(c.files); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }
 
@@ -231,7 +307,7 @@ func TestMissingOrChangedShippedList(t *testing.T) {
 	files["bundled/trackers.txt"].Data = append(files["bundled/trackers.txt"].Data, "google.com\n"...)
 	l := library(t, t.TempDir(), files, map[string]Record{dns.Ads: {Enabled: true}, dns.Trackers: {Enabled: true}})
 	for _, c := range []string{dns.Ads, dns.Trackers} {
-		if got := l.Category(c, 0); got.ListState != "needs-download" || got.Enabled || l.Active()[c] != nil {
+		if got := l.Category(c, 0, today); got.ListState != "needs-download" || got.Enabled || l.Active()[c] != nil {
 			t.Errorf("%s: %+v", c, got)
 		}
 	}
@@ -261,7 +337,7 @@ func TestReplacementKeepsTheLastGoodList(t *testing.T) {
 		t.Fatal("a list became active before it was installed")
 	}
 	l.Install(dns.Malware, r, first.Index)
-	if got := l.Category(dns.Malware, 0); got.ListState != "downloaded" || !got.Enabled || *got.RuleCount != 100 || *got.License != "GPL-3.0-only" || *got.LastGoodFetch != "2026-12-29T10:00:00Z" {
+	if got := l.Category(dns.Malware, 0, today); got.ListState != "downloaded" || !got.Enabled || *got.RuleCount != 100 || *got.License != "GPL-3.0-only" || *got.LastGoodFetch != "2026-12-29T10:00:00Z" {
 		t.Fatalf("%+v", got)
 	}
 	for what, bad := range map[string]*List{"half as long": mk(49, "one.example"), "placeholder": mk(100, "nothing.invalid")} {
@@ -279,7 +355,7 @@ func TestReplacementKeepsTheLastGoodList(t *testing.T) {
 	bad := r
 	bad.Reason = ReasonBroken
 	l.SetRecord(dns.Malware, bad)
-	if got := l.Category(dns.Malware, 0); got.ListState != "downloaded" || *got.ReasonCode != ReasonBroken || l.Active()[dns.Malware].Len() != 100 {
+	if got := l.Category(dns.Malware, 0, today); got.ListState != "downloaded" || *got.ReasonCode != ReasonBroken || l.Active()[dns.Malware].Len() != 100 {
 		t.Fatalf("%+v", got)
 	}
 
@@ -306,14 +382,14 @@ func TestReplacementKeepsTheLastGoodList(t *testing.T) {
 	b[len(b)/2] ^= 1
 	_ = os.WriteFile(path, b, 0o600)
 	l = library(t, dir, bundled.Files, map[string]Record{dns.Malware: r2})
-	if got := l.Category(dns.Malware, 0); got.Enabled || l.Active()[dns.Malware] != nil || *got.ReasonCode != ReasonBroken {
+	if got := l.Category(dns.Malware, 0, today); got.Enabled || l.Active()[dns.Malware] != nil || *got.ReasonCode != ReasonBroken {
 		t.Errorf("a damaged list on disk: %+v", got)
 	}
-	if !l.Begin(dns.Ads) || l.Begin(dns.Ads) || l.Category(dns.Ads, 0).ListState != "downloading" {
+	if !l.Begin(dns.Ads) || l.Begin(dns.Ads) || l.Category(dns.Ads, 0, today).ListState != "downloading" {
 		t.Error("two downloads at once")
 	}
 	l.End(dns.Ads)
-	if l.Category(dns.Ads, 0).ListState != "bundled" {
+	if l.Category(dns.Ads, 0, today).ListState != "bundled" {
 		t.Error("the download mark stayed")
 	}
 }

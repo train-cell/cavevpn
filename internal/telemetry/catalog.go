@@ -107,6 +107,8 @@ var Catalog = []Series{
 	{43, &protection, labels{"check": "egress", "family": "v4"}},
 	{44, &protection, labels{"check": "egress", "family": "v6"}},
 	{45, &protection, labels{"check": "block"}},
+	{46, &protection, labels{"check": "route"}},
+	{47, &protection, labels{"check": "exit-address"}},
 	{50, &rollbacks, labels{}},
 	{51, &filterAgeMetric, labels{}},
 	{52, &processCPU, labels{"process": "agent"}},

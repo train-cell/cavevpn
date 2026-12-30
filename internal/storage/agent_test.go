@@ -186,6 +186,36 @@ func TestDamagedNewerOrForeignFilesStayUntouched(t *testing.T) {
 	}
 }
 
+// Something is in the way of the last step. Everything goes back to its place.
+func TestRestoreThatFailsChangesNothing(t *testing.T) {
+	path := filled(t)
+	backup, wal := path+".backup", path+"-wal"
+	a := openAgent(t, path, AgentOptions{})
+	if err := a.Backup(backup); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	for file, text := range map[string]string{path: "damaged", wal: "of the damaged one"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(path+".damaged-"+t0.UTC().Format("20060102T150405Z")+"/in/the/way", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreAgent(backup, path, t0); err == nil {
+		t.Fatal("it says that it worked")
+	}
+	for file, text := range map[string]string{path: "damaged", wal: "of the damaged one"} {
+		if b, _ := os.ReadFile(file); string(b) != text {
+			t.Errorf("%s is %q", filepath.Base(file), b)
+		}
+	}
+	if _, err := os.Stat(path + ".restore"); err == nil {
+		t.Error("half of the work is left behind")
+	}
+}
+
 func TestFullDiskRefusesTheWriteAndKeepsTheState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.db")
 	openAgent(t, path, AgentOptions{}).Close()
@@ -211,16 +241,135 @@ func TestFullDiskRefusesTheWriteAndKeepsTheState(t *testing.T) {
 	}
 }
 
+// steps gives the database other steps to its present form for one test.
+func steps(t *testing.T, more ...string) {
+	was := agentMigrations
+	agentMigrations = append(slices.Clone(was), more...)
+	t.Cleanup(func() { agentMigrations = was })
+}
+
+// filled is a database with something in it that a person would miss.
+func filled(t *testing.T) (path string) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "agent.db")
+	a := openAgent(t, path, AgentOptions{})
+	update(t, a, func(tx *Tx) {
+		tx.CreateInstallation("inst", []byte{1}, t0)
+		tx.PutExit(anExit("x1"))
+		tx.PutProfile(aProfile("p1", "x1"))
+	})
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func whole(t *testing.T, path string) {
+	t.Helper()
+	a := openAgent(t, path, AgentOptions{})
+	if s := load(t, a); s.InstallationID != "inst" || len(s.Exits) != 1 || len(s.Profiles) != 1 {
+		t.Errorf("%s lost something: %+v", filepath.Base(path), s)
+	}
+	a.Close()
+}
+
+func TestOpeningAgainChangesNothing(t *testing.T) {
+	path := filled(t)
+	before := hash(t, path)
+	whole(t, path)
+	if hash(t, path) != before {
+		t.Error("the file is different")
+	}
+	if _, err := os.Stat(path + ".before-update"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a copy was made without a reason: %v", err)
+	}
+}
+
+func TestNewFormKeepsEverythingAndACopy(t *testing.T) {
+	path := filled(t)
+	was := len(agentMigrations)
+	steps(t, `CREATE TABLE later (x TEXT)`)
+	whole(t, path)
+	if v, err := inspectAgent(path); err != nil || v != was+1 {
+		t.Fatalf("form %d, %v", v, err)
+	}
+	if v, err := inspectAgent(path + ".before-update"); err != nil || v != was {
+		t.Fatalf("the copy has the form %d, %v", v, err)
+	}
+	whole(t, path+".before-update")
+}
+
+// A step to a new form that fails in the middle leaves the file as it was, and a
+// copy next to it that was checked. The version before can go on with either.
+func TestFailedStepLeavesTheDatabaseAndACopy(t *testing.T) {
+	big := fmt.Sprintf(`CREATE TABLE later (x BLOB); INSERT INTO later VALUES (zeroblob(%d));`, 1<<20)
+	for name, c := range map[string]struct {
+		step  string
+		pages int
+		want  error
+	}{
+		"broken":    {`CREATE TABLE later (x TEXT); INSERT INTO nowhere VALUES (1);`, 0, ErrMigration},
+		"full disk": {big, 60, ErrStorageFull},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filled(t)
+			was := len(agentMigrations)
+			t.Run("fails", func(t *testing.T) {
+				steps(t, c.step)
+				for range 2 { // the service is started again and tries again
+					_, err := OpenAgent(path, AgentOptions{MaxPages: c.pages})
+					if !errors.Is(err, ErrMigration) || !errors.Is(err, c.want) {
+						t.Fatalf("got %v", err)
+					}
+				}
+			})
+			for _, file := range []string{path, path + ".before-update"} {
+				if v, err := inspectAgent(file); err != nil || v != was {
+					t.Errorf("%s has the form %d, %v", filepath.Base(file), v, err)
+				}
+				whole(t, file)
+			}
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var n int
+			if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='later'`).Scan(&n); err != nil || n != 0 {
+				t.Errorf("half of the step is there: %d, %v", n, err)
+			}
+		})
+	}
+}
+
+// Without a copy the step is not even tried.
+func TestNoStepWithoutACopy(t *testing.T) {
+	path := filled(t)
+	was := len(agentMigrations)
+	inTheWay := filepath.Join(path+".before-update.new", "x")
+	if err := os.MkdirAll(inTheWay, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	steps(t, `CREATE TABLE later (x TEXT)`)
+	if _, err := OpenAgent(path, AgentOptions{}); !errors.Is(err, ErrMigration) {
+		t.Fatalf("got %v", err)
+	}
+	if v, err := inspectAgent(path); err != nil || v != was {
+		t.Errorf("form %d, %v", v, err)
+	}
+}
+
 func TestPruneKeepsWhatIsStillNeeded(t *testing.T) {
 	a := openAgent(t, filepath.Join(t.TempDir(), "agent.db"), AgentOptions{})
 	now := t0.Add(8 * 24 * time.Hour)
 	update(t, a, func(tx *Tx) {
 		tx.PutAnswer(Answer{UID: "1", Key: "old", Digest: []byte{1}, CreatedAt: t0})
 		tx.PutAnswer(Answer{UID: "1", Key: "new", Digest: []byte{1}, CreatedAt: now.Add(-time.Hour)})
-		tx.Audit(t0, "connect", "user", "ok", 1)
-		tx.Audit(now.Add(-6*24*time.Hour), "connect", "user", "ok", 2)
+		tx.Audit(Event{At: t0, Kind: "connect", Role: "user", Result: "ok", Revision: 1})
+		tx.Audit(Event{At: now.Add(-6 * 24 * time.Hour), Kind: "connect", Role: "user", Result: "ok", Revision: 2})
+		tx.PutOperation(contracts.Operation{OperationID: "op-old", Result: "ok", StartedAt: t0.Format(time.RFC3339)})
 		for i := 0; i < 250; i++ {
-			tx.PutOperation(contracts.Operation{OperationID: fmt.Sprintf("op%03d", i), Result: "ok", StartedAt: t0.Add(time.Duration(i) * time.Second).Format(time.RFC3339)})
+			tx.PutOperation(contracts.Operation{OperationID: fmt.Sprintf("op%03d", i), Result: "ok", StartedAt: now.Add(time.Duration(i-300) * time.Second).Format(time.RFC3339)})
 		}
 		tx.PutOperation(contracts.Operation{OperationID: "unfinished", Result: "pending", StartedAt: t0.Add(-time.Hour).Format(time.RFC3339)})
 		tx.PutOperation(contracts.Operation{OperationID: "op-last", Result: "ok", StartedAt: now.Format(time.RFC3339)})
@@ -248,6 +397,83 @@ func TestPruneKeepsWhatIsStillNeeded(t *testing.T) {
 	if n := count(`SELECT count(*) FROM operations WHERE id='unfinished'`); n != 1 {
 		t.Error("an unfinished operation was forgotten")
 	}
+	if n := count(`SELECT count(*) FROM operations WHERE id='op-old'`); n != 0 {
+		t.Error("an operation from last week is still there")
+	}
+}
+
+// Whoever prunes every hour never has anything on the disk that is older than
+// the week that people are promised.
+func TestNothingIsKeptLongerThanAWeek(t *testing.T) {
+	a := openAgent(t, filepath.Join(t.TempDir(), "agent.db"), AgentOptions{})
+	update(t, a, func(tx *Tx) {
+		tx.Audit(Event{At: t0, Kind: "connect", Role: "user", Result: "ok"})
+		tx.PutOperation(contracts.Operation{OperationID: "op1", Result: "ok", StartedAt: t0.Format(time.RFC3339)})
+	})
+	left := func() (n int) {
+		if err := a.db.QueryRow(`SELECT (SELECT count(*) FROM audit_events) + (SELECT count(*) FROM operations)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for now := t0.Add(59 * time.Minute); now.Before(t0.Add(9 * 24 * time.Hour)); now = now.Add(PruneEvery) {
+		update(t, a, func(tx *Tx) { tx.Prune(now) })
+		age := now.Sub(t0)
+		if n := left(); n != 2 && age < RecordKept-PruneEvery || n != 0 && age+PruneEvery > RecordKept {
+			t.Fatalf("%d are there after %v", n, age)
+		}
+	}
+}
+
+func TestLogPages(t *testing.T) {
+	a := openAgent(t, filepath.Join(t.TempDir(), "agent.db"), AgentOptions{})
+	update(t, a, func(tx *Tx) {
+		tx.Audit(Event{At: t0.Add(-RecordKept - time.Second), Kind: "too-old", Role: "user", Result: "ok"})
+		for i := range 7 {
+			tx.Audit(Event{At: t0, Kind: fmt.Sprint(i), Role: "user", Op: fmt.Sprint("op", i), Result: "pending", Revision: int64(i)})
+		}
+		tx.Ended("op3", "error", "NO_HANDSHAKE")
+		tx.Ended("", "ok", "") // a line without an operation has its result already
+	})
+	var got []string
+	for before, more, pages := int64(0), true, 0; more; pages++ {
+		list, m, err := a.Events(context.Background(), before, 3, t0)
+		if err != nil || len(list) == 0 || pages > 3 {
+			t.Fatalf("page %d: %v %v", pages, list, err)
+		}
+		for _, e := range list {
+			got = append(got, e.Kind+e.Result+e.Reason)
+		}
+		before, more = list[len(list)-1].ID, m
+	}
+	if want := []string{"6pending", "5pending", "4pending", "3errorNO_HANDSHAKE", "2pending", "1pending", "0pending"}; !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+// The first form of the database called everything "ok" that was accepted. What
+// may be false does not come along.
+func TestOldLogDoesNotComeAlong(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.db")
+	all := agentMigrations
+	agentMigrations = all[:1]
+	a, err := OpenAgent(path, AgentOptions{})
+	agentMigrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO audit_events(at, kind, role, result, revision) VALUES (?, 'connect', 'user', 'ok', 1)`, ts(t0)); err != nil {
+		t.Fatal(err)
+	}
+	update(t, a, func(tx *Tx) { tx.PutSetting("revision", 41) })
+	a.Close()
+	a = openAgent(t, path, AgentOptions{})
+	if list, _, err := a.Events(context.Background(), 0, 10, t0); err != nil || len(list) > 0 {
+		t.Errorf("%v %v", list, err)
+	}
+	if s := load(t, a); string(s.Settings["revision"]) != "41" {
+		t.Errorf("the settings did not come along: %+v", s)
+	}
 }
 
 // What a person deletes is gone from the disk, not only from the tables.
@@ -270,8 +496,14 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 	}
 	if err := a.Update(context.Background(), func(tx *Tx) error {
 		for i := range 300 {
-			tx.Audit(time.Unix(int64(i), 0), mark, "owner", "ok", int64(i))
+			tx.Audit(Event{At: time.Unix(int64(i), 0), Kind: mark, Role: "user", Result: "ok"})
+			tx.PutOperation(contracts.Operation{OperationID: fmt.Sprint(mark, i), Type: "connect", Result: "ok", StartedAt: t0.Format(time.RFC3339)})
+			tx.PutAnswer(Answer{UID: "1", Key: fmt.Sprint(mark, i), Command: "connection.connect", Digest: []byte{1}, Body: []byte(`{}`), CreatedAt: t0})
+			tx.PutPolicy(PolicyRevision{ID: fmt.Sprint(mark, i), Doc: json.RawMessage(`{}`), State: "confirmed", CreatedAt: t0})
 		}
+		tx.PutPolicy(PolicyRevision{ID: "last", Doc: json.RawMessage(`{"kind":"profile"}`), State: "active", CreatedAt: t0})
+		tx.PutOperation(contracts.Operation{OperationID: "runs", Type: "connect", Result: "pending", StartedAt: t0.Format(time.RFC3339)})
+		tx.PutAnswer(Answer{UID: "1", Key: "unknown", Command: "gateway.confirm", Digest: []byte{1}, CreatedAt: t0})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -287,7 +519,7 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 			t.Errorf("the record is in a copy: %v", f)
 		}
 	}
-	if err := a.Update(context.Background(), func(tx *Tx) error { tx.ClearAudit(); return nil }); err != nil {
+	if err := a.Update(context.Background(), func(tx *Tx) error { tx.ForgetRecord(); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Scrub(context.Background()); err != nil {
@@ -295,6 +527,13 @@ func TestDeletedRecordsLeaveNothingInTheFiles(t *testing.T) {
 	}
 	if f := onDisk(); len(f) > 0 {
 		t.Errorf("still in %v after deleting", f)
+	}
+	s := load(t, a)
+	if len(s.Operations) != 1 || s.Operations[0].OperationID != "runs" || s.LastPolicy.ID != "last" || string(s.LastPolicy.Doc) == "{}" {
+		t.Errorf("what is still needed is gone: %+v", s)
+	}
+	if r, ok, _ := a.Answer(context.Background(), "1", "unknown"); !ok || len(r.Body) != 0 {
+		t.Error("nobody would know any more that this request had begun")
 	}
 	b := openAgent(t, path+".backup", AgentOptions{}) // the copy is a database of its own
 	if _, err := b.Load(context.Background()); err != nil {

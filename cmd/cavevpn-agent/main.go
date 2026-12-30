@@ -201,11 +201,14 @@ It works without the app and without the Internet.
   cavevpn speed      measure your line, through the VPN when it is on. Stop it with Ctrl+C.
   cavevpn doctor     show what is in place. Changes nothing.
   cavevpn recover    undo it and open the network. Asks first.
+  cavevpn restore-settings
+                     bring back the daily copy when the settings cannot be read.
+                     Asks first.
   cavevpn version    print the version
 
   --lang el|en       language (otherwise that of the system)
   --json             status, doctor, speed: print it for programs
-  --yes              recover, speed: do not ask
+  --yes              recover, restore-settings, speed: do not ask
   --server NAME      speed: cloudflare, or the https address of a server with LibreSpeed.
                      It is asked once and kept.
 `
@@ -232,7 +235,7 @@ func console(args []string, in io.Reader, out io.Writer) int {
 				return rescue.Usage
 			}
 			server = &s
-		case cmd == "" && (a == "status" || a == "speed" || a == "doctor" || a == "recover" || a == "version"):
+		case cmd == "" && (a == "status" || a == "speed" || a == "doctor" || a == "recover" || a == restoreName || a == "version"):
 			cmd = a
 		default:
 			fmt.Fprint(out, consoleUsage)
@@ -244,7 +247,7 @@ func console(args []string, in io.Reader, out io.Writer) int {
 		return rescue.Fine
 	}
 	// With --json nobody is there to answer a question.
-	if cmd == "" || asJSON && cmd == "recover" || yes && cmd != "recover" && server == nil || server != nil && (cmd != "speed" || asJSON && !yes) {
+	if cmd == "" || asJSON && (cmd == "recover" || cmd == restoreName) || yes && cmd != "recover" && cmd != restoreName && server == nil || server != nil && (cmd != "speed" || asJSON && !yes) {
 		fmt.Fprint(out, consoleUsage)
 		return rescue.Usage
 	}
@@ -278,6 +281,8 @@ func console(args []string, in io.Reader, out io.Writer) int {
 		return r.Speed(ctx, server)
 	case "doctor":
 		return r.Doctor(ctx)
+	case restoreName:
+		return restore{lang: lang, yes: yes, in: in, out: out, dir: c.agentDir(), admin: r.Admin, command: c.command, start: c.start, stop: c.stop, lock: r.Lock}.run()
 	}
 	return r.Recover(ctx)
 }

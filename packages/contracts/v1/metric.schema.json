@@ -76,7 +76,9 @@
             "tunnel",
             "dns",
             "egress",
-            "block"
+            "block",
+            "route",
+            "exit-address"
           ]
         },
         "cause": {

@@ -349,6 +349,9 @@ func (e *Engine) holdBack(l *link, reason string, a addresses) {
 		guard(m)
 		m.f.phase, m.f.reason, m.f.exitIP = phaseBlocked, reason, a.status
 		m.saw(l.exit, a)
+		if p, ok := e.addressProof(l, a); ok {
+			m.f.set(CheckExitIP, p) // what was proven before is not true any more
+		}
 		if x := m.exits[l.exit]; x != nil {
 			x.ip = orElse(map[string]string{ipMismatch: ipMismatch}[a.status], x.ip)
 		}
@@ -701,6 +704,21 @@ func (e *Engine) portal() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.m.network.CaptivePortal != nil && *e.m.network.CaptivePortal
+}
+
+const (
+	detailSilent     = "NO_HANDSHAKE"
+	detailSilentWifi = "NO_HANDSHAKE_ON_WIFI"
+)
+
+// maybePortal reports whether a sign-in page could be what keeps the exit from
+// answering. Not every system says that there is one. Where a connection worked
+// already since the start, nobody has to think of it.
+func (e *Engine) maybePortal() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := e.m.network
+	return n.Kind == "wifi" && n.CaptivePortal == nil && (n.ID == "" || n.ID != e.m.workedOn)
 }
 
 // limited reports whether an exception with an end is in place.

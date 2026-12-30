@@ -51,7 +51,7 @@ The results of speed tests are the one exception. They name the server you chose
 | `vpn_process_cpu_seconds_total` | seconds | total | `process` | agent process | 30 s / 30 s |
 | `vpn_memory_bytes` | bytes | last | `process` | agent process | 30 s / 30 s |
 
-Labels have fixed values: `leg` is `local` for the way to a home gateway and `exit` for the way to an exit server, `direction` is `rx` or `tx`, `family` is `v4` or `v6`, `outcome` is `ok`, `error` or `timeout`, `cause` is `dns`, `exit` or `other`, `check` is `tunnel`, `dns`, `egress` or `block`, `process` is `agent`. Together they make 34 series, and there can never be more.
+Labels have fixed values: `leg` is `local` for the way to a home gateway and `exit` for the way to an exit server, `direction` is `rx` or `tx`, `family` is `v4` or `v6`, `outcome` is `ok`, `error` or `timeout`, `cause` is `dns`, `exit` or `other`, `check` is `tunnel`, `dns`, `egress` or `block`, `process` is `agent`. Together they make 36 series, and there can never be more.
 
 What the numbers do not say:
 

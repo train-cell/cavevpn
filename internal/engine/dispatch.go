@@ -57,7 +57,8 @@ type change struct {
 	extra   func(send publisher) // events with data
 	after   func()               // after everybody was told
 	undo    func()               // it could not be stored
-	audit   string               // kind for the administrative record
+	audit   string               // kind for the log
+	follows string               // operation of a module that decides how it ends in the log
 	always  bool                 // happens even when nothing can be stored
 	erases  bool                 // something a person named is deleted with it
 	private bool                 // only the account that asked hears of op
@@ -74,8 +75,11 @@ var memoryOnly = map[string]bool{
 	"gatewayAdmin.open": true, "gatewayAdmin.close": true, "gatewayAdmin.request": true,
 }
 
-// Module commands that change settings.
-var moduleBumps = map[string]bool{"gateway.enroll": true, "gateway.confirm": true, "gateway.leave": true}
+// Module commands that change settings, and what the log calls them.
+var (
+	moduleBumps = map[string]bool{"gateway.enroll": true, "gateway.confirm": true, "gateway.leave": true}
+	moduleAudit = map[string]string{"gateway.confirm": "gateway-joined", "gateway.leave": "gateway-left", "updates.install": "update-installed"}
+)
 
 // These commands do not touch settings, so they do not wait for each other.
 var concurrent = map[string]bool{"exits.inspect": true, "health.run": true, "advice.ask": true, "speed.cancel": true}
@@ -333,6 +337,13 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 		return e.no(refuse("INTERNAL"))
 	}
 	reply := &ipc.Reply{Revision: rev, Result: body}
+	ev := storage.Event{At: e.now(), Kind: ch.audit, Role: role(c.who), Result: "ok", Revision: rev}
+	if ch.op != nil {
+		ev.Op, ev.Result = ch.op.OperationID, ch.op.Result
+	} else if ch.follows != "" {
+		ev.Op = ch.follows
+		ev.Result, ev.Reason = e.endOf(ch.follows)
+	}
 	if keep := !memoryOnly[c.name]; keep || ch.bump || ch.db != nil || ch.op != nil {
 		err := e.store(func(tx *storage.Tx) error {
 			if ch.db != nil {
@@ -348,7 +359,7 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 				tx.PutAnswer(storage.Answer{UID: c.who.UID, Key: c.key, Command: c.name, Digest: digest, Revision: rev, Body: body, CreatedAt: e.now()})
 			}
 			if ch.audit != "" && audit {
-				tx.Audit(e.now(), ch.audit, role(c.who), "ok", rev)
+				tx.Audit(ev)
 			}
 			return nil
 		})
@@ -356,7 +367,7 @@ func (e *Engine) commit(c *call, ch *change, digest []byte) *ipc.Reply {
 			if ch.undo != nil {
 				ch.undo()
 			}
-			return e.no(storageError(err))
+			return e.no(e.storageError(err))
 		}
 		if err != nil { // only memory can remember it now
 			e.calls.mu.Lock()
@@ -433,12 +444,12 @@ func (e *Engine) store(f func(*storage.Tx) error) error {
 	return err
 }
 
-func storageError(err error) *agentapi.Error {
+func (e *Engine) storageError(err error) *agentapi.Error {
 	switch {
 	case errors.Is(err, storage.ErrStorageFull):
 		return &agentapi.Error{Code: "STORAGE_FULL", Retryable: true, Cause: err}
 	case errors.Is(err, errNoDatabase):
-		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonDatabase}, NextAction: "recovery.inspect", Cause: err}
+		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": e.unread}, NextAction: "recovery.inspect", Cause: err}
 	case errors.Is(err, storage.ErrReadOnly):
 		return &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": "STORAGE_READ_ONLY"}, Cause: err}
 	}
@@ -524,7 +535,7 @@ func (e *Engine) moduleChange(c *call, digest []byte) *ipc.Reply {
 			tx.PutAnswer(storage.Answer{UID: c.who.UID, Key: c.key, Command: c.name, Digest: digest, CreatedAt: e.now()})
 			return nil
 		}); err != nil {
-			return e.no(storageError(err))
+			return e.no(e.storageError(err))
 		}
 	}
 	v, aerr := e.module(c)
@@ -536,5 +547,9 @@ func (e *Engine) moduleChange(c *call, digest []byte) *ipc.Reply {
 	}
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	return e.commit(c, &change{result: v, bump: moduleBumps[c.name], always: true}, digest)
+	ch := &change{result: v, bump: moduleBumps[c.name], always: true, audit: moduleAudit[c.name]}
+	if u, ok := v.(contracts.UpdatesInstallResponse); ok {
+		ch.follows = u.OperationID
+	}
+	return e.commit(c, ch, digest)
 }

@@ -203,12 +203,25 @@ func TestTheDictionaryIsTheOneOfTheContract(t *testing.T) {
 			}
 		}
 	}
+	var sum struct {
+		Properties struct {
+			Series struct {
+				Items struct {
+					Properties struct {
+						Labels struct {
+							Properties map[string]struct{ Enum []string }
+						}
+					}
+				}
+			}
+		}
+	}
 	var failure struct {
 		Properties struct {
 			ReasonCode struct{ Enum []string }
 		}
 	}
-	for file, into := range map[string]any{"metric": &metric, "error": &failure} {
+	for file, into := range map[string]any{"metric": &metric, "metric-summary": &sum, "error": &failure} {
 		raw, err := os.ReadFile("../../packages/contracts/v1/" + file + ".schema.json")
 		if err != nil {
 			t.Fatal(err)
@@ -230,6 +243,9 @@ func TestTheDictionaryIsTheOneOfTheContract(t *testing.T) {
 		for k, v := range s.Labels {
 			if !slices.Contains(metric.Properties.Labels.Properties[k].Enum, v) {
 				t.Errorf("%s has the label %s=%s", s.Metric.Name, k, v)
+			}
+			if !slices.Contains(sum.Properties.Series.Items.Properties.Labels.Properties[k].Enum, v) {
+				t.Errorf("%s may not be sent with %s=%s", s.Metric.Name, k, v)
 			}
 		}
 	}
@@ -1191,6 +1207,50 @@ func TestExpiredProofLeavesAGap(t *testing.T) {
 		}
 		if v6 := find(t, out, "vpn_protection_check", map[string]any{"family": "v6"}); v6.Available {
 			t.Fatal("an unsupported check has values")
+		}
+	})
+}
+
+// Route and exit address are only in the evidence of a state. Only an address
+// that is wrong counts as a failure: a service that is silent proves nothing.
+func TestRouteAndExitAddressAreMeasured(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		text := func(s string) *string { return &s }
+		for name, c := range map[string]struct {
+			route, address string
+			reason         *string
+			want           [2]*float64
+		}{
+			"good":          {"pass", "pass", nil, [2]*float64{ptr(1.0), ptr(1.0)}},
+			"wrong address": {"pass", "fail", text("EXIT_MISMATCH"), [2]*float64{ptr(1.0), ptr(0.0)}},
+			"silent":        {"fail", "fail", text("VERIFIER_UNREACHABLE"), [2]*float64{ptr(0.0), nil}},
+			"not confirmed": {"pending", "unknown", text("EXIT_NOT_CONFIRMED"), [2]*float64{nil, nil}},
+			"nobody asked":  {"", "", nil, [2]*float64{nil, nil}},
+		} {
+			l := newLab(t)
+			m := l.start(t, Options{})
+			s := state("EXIT_ACTIVE", "DIRECT")
+			until := stamp(time.Now().Add(time.Hour))
+			if c.route != "" {
+				s.Evidence = []contracts.SnapshotEvidenceItem{{Check: "route", Status: c.route, ExpiresAt: &until}, {Check: "exitIp", Status: c.address, ReasonCode: c.reason, ExpiresAt: &until}}
+			}
+			l.enter(m, s)
+			time.Sleep(time.Minute)
+			out := window(t, m, "session")
+			for i, check := range []string{"route", "exit-address"} {
+				got := find(t, out, "vpn_protection_check", map[string]any{"check": check})
+				if got.Available != (c.want[i] != nil) {
+					t.Errorf("%s: %s measured: %v", name, check, got.Available)
+				}
+				for _, p := range got.Points {
+					if p.Value != nil && *p.Value != *c.want[i] {
+						t.Errorf("%s: %s is %v", name, check, *p.Value)
+					}
+				}
+			}
+			if err := m.Stop(); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

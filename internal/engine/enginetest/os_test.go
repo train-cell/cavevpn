@@ -71,7 +71,7 @@ type fakeOS struct {
 
 func newOS(path string) *fakeOS {
 	o := &fakeOS{path: path, c: computer{Foreign: map[string]bool{}, Edited: map[string]bool{}}, plans: map[string]platform.Plan{}, dead: map[string]bool{}, broken: map[string]platform.Finding{},
-		events: make(chan platform.Event, 64), net: platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi"}, caps: map[string]contracts.CapabilitiesItemsItem{}}
+		events: make(chan platform.Event, 64), net: platform.NetworkInfo{ID: "net-home", Label: "Home", Kind: "wifi", CaptivePortal: new(bool)}, caps: map[string]contracts.CapabilitiesItemsItem{}}
 	for _, n := range []string{"wireguard", "dns", "strict-killswitch", "hold-until-verified", "local-filters"} {
 		o.caps[n] = contracts.CapabilitiesItemsItem{Name: n, Supported: true, Configured: true}
 	}

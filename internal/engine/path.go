@@ -63,8 +63,8 @@ func (e *Engine) askPath() {
 		e.update(func(m *model) { m.f.asking = false })
 	default:
 		c.pathTries = 0
-		l.expect = links[0].expect
-		e.update(func(m *model) { m.f.asking = false })
+		l.expect, l.filters = links[0].expect, links[0].filters
+		e.update(func(m *model) { m.f.asking, m.gatewayFilters = false, l.filters })
 		e.recheck(ReasonPath, true)
 	}
 }

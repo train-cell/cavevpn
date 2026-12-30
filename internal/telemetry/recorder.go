@@ -101,7 +101,7 @@ type recorder struct {
 	since time.Duration
 
 	snapshot *contracts.Snapshot
-	expires  [5]time.Time
+	checks   []check
 	attempt  *attempt
 	lost     *loss
 	recent   []Event // the last minutes, for a report the person asks for
@@ -262,7 +262,7 @@ func (r *recorder) observe(s *contracts.Snapshot, m moment) {
 	x := r.step(m)
 	old := r.snapshot
 	r.snapshot = s
-	r.readExpiry(s)
+	r.checks = checksOf(s)
 	class := classOf(s)
 	switch {
 	case class == "":
@@ -388,35 +388,54 @@ func causeOf(reason string) string {
 	}
 }
 
-var checkNames = [5]string{"tunnel", "dns", "egressV4", "egressV6", "block"}
+// check is one test of the protection and how long its result counts.
+type check struct {
+	series int
+	status string
+	until  time.Time
+}
 
-func (r *recorder) readExpiry(s *contracts.Snapshot) {
-	r.expires = [5]time.Time{}
+func checksOf(s *contracts.Snapshot) []check {
+	c := s.Checks
+	proofs := map[string]*check{"tunnel": {at(41), c.Tunnel, time.Time{}}, "dns": {at(42), c.DNS, time.Time{}}, "egressV4": {at(43), c.EgressV4, time.Time{}},
+		"egressV6": {at(44), c.EgressV6, time.Time{}}, "block": {at(45), c.Block, time.Time{}}, "route": {series: at(46)}, "exitIp": {series: at(47)}}
 	for _, e := range s.Evidence {
-		for i, name := range checkNames {
-			if e.Check != name || e.ExpiresAt == nil {
-				continue
-			}
+		p := proofs[e.Check]
+		if p == nil {
+			continue
+		}
+		if e.ExpiresAt != nil {
 			if t, err := time.Parse(time.RFC3339, *e.ExpiresAt); err == nil {
-				r.expires[i] = t
+				p.until = t
 			}
 		}
+		switch {
+		case e.Check == "route":
+			p.status = e.Status
+		case e.Check == "exitIp" && (e.Status == "pass" || e.ReasonCode != nil && *e.ReasonCode == "EXIT_MISMATCH"):
+			// A service that does not answer has not seen a wrong address.
+			p.status = e.Status
+		}
 	}
+	out := make([]check, 0, len(proofs))
+	for _, p := range proofs {
+		out = append(out, *p)
+	}
+	return out
 }
 
 // protection records the checks. A check that is pending, unknown or whose
 // proof has expired leaves a gap, never a zero.
 func (r *recorder) protection(x float64, span time.Duration, m moment) {
-	c := r.snapshot.Checks
-	for i, status := range [5]string{c.Tunnel, c.DNS, c.EgressV4, c.EgressV6, c.Block} {
-		if t := r.expires[i]; !t.IsZero() && m.wall.After(t) {
+	for _, c := range r.checks {
+		if !c.until.IsZero() && m.wall.After(c.until) {
 			continue
 		}
-		switch status {
+		switch c.status {
 		case "pass":
-			r.add(at(41+uint8(i)), x, span, 1)
+			r.add(c.series, x, span, 1)
 		case "fail":
-			r.add(at(41+uint8(i)), x, span, 0)
+			r.add(c.series, x, span, 0)
 		}
 	}
 }

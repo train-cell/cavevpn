@@ -31,6 +31,7 @@ import (
 	"github.com/train-cell/cavevpn/internal/ipc"
 	"github.com/train-cell/cavevpn/internal/ipc/schema"
 	"github.com/train-cell/cavevpn/internal/journal"
+	"github.com/train-cell/cavevpn/internal/pathsize"
 	"github.com/train-cell/cavevpn/internal/platform"
 	"github.com/train-cell/cavevpn/internal/resolver"
 	"github.com/train-cell/cavevpn/internal/speed"
@@ -65,7 +66,10 @@ type Options struct {
 	Platform string // as in capabilities, e.g. linux-x64
 	Boot     string // identifies this start of the computer
 	Mono     func() time.Duration
-	Users    []string           // recorded at installation
+	Users    []string // recorded at installation
+	// SignedIn reports whether an account has a session on this computer, in front
+	// or not. known is false when the system does not say.
+	SignedIn func(ctx context.Context, uid string) (in, known bool)
 	Managed  *contracts.Profile // of the administrator, nil without one
 	Modules  []agentapi.Module
 	Tunnels  agentapi.TunnelSource // nil without the gateway module
@@ -86,6 +90,9 @@ type Options struct {
 	Complete  func(ctx context.Context, url, model string, question []advice.Message) (string, error)
 	// Speed measures the line with the server a person chose.
 	Speed func(ctx context.Context, s speed.Server, report func(speed.Progress)) (speed.Numbers, error)
+	// PathSize asks an address inside the tunnel how large a packet may be. own are
+	// the addresses of this computer in that tunnel.
+	PathSize func(ctx context.Context, at netip.Addr, own []netip.Prefix) (pathsize.Result, error)
 	// SpeedArchive is where results are kept while history is on. It is made after
 	// the engine, so this asks for it.
 	SpeedArchive func() SpeedArchive
@@ -100,7 +107,7 @@ type Engine struct {
 	lib     *filters.Library
 	hub     *ipc.Hub
 	hashKey []byte
-	damaged string // reason code, when database or journal cannot be used
+	unread  string // reason code, when the database cannot be used
 	started time.Time
 	users   map[string]bool
 
@@ -136,6 +143,7 @@ type Engine struct {
 
 	speed speedTests
 	flow  flow
+	size  sizeCheck
 }
 
 // Open reads what is stored. It changes nothing on the system.
@@ -156,8 +164,7 @@ func Open(o Options) (*Engine, error) {
 	switch jn, err := journal.Open(filepath.Join(o.Dir, JournalFile), journal.Options{}); {
 	case err == nil:
 		e.record.Store(jn)
-	case errors.Is(err, journal.ErrCorrupt):
-		e.damaged = ReasonJournal
+	case errors.Is(err, journal.ErrCorrupt): // it goes on without one, and says so
 	default:
 		return nil, err
 	}
@@ -193,12 +200,13 @@ func (e *Engine) load() error {
 	switch {
 	case err == nil:
 		e.db = db
-	case errors.Is(err, storage.ErrCorruptDB), errors.Is(err, storage.ErrNewerSchema):
+	case errors.Is(err, storage.ErrCorruptDB), errors.Is(err, storage.ErrNewerSchema), errors.Is(err, storage.ErrMigration):
 		if db != nil {
 			db.Close()
 		}
-		if e.damaged == "" {
-			e.damaged = ReasonDatabase
+		e.unread = ReasonDatabase
+		if errors.Is(err, storage.ErrMigration) {
+			e.unread = ReasonDatabaseOld
 		}
 	default:
 		return err
@@ -248,9 +256,11 @@ func (e *Engine) load() error {
 			e.lib.SetRecord(c, r)
 		}
 	}
-	e.m.load(st, e.mono(), e.now(), e.o.Boot)
+	cut := e.m.load(st, e.mono(), e.now(), e.o.Boot)
 	if e.db == nil {
 		e.m.storage = "read-only"
+	} else {
+		e.cutOff(cut)
 	}
 	return nil
 }

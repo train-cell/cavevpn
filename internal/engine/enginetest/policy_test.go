@@ -143,6 +143,7 @@ func TestSameRulesSameGuard(t *testing.T) {
 			a.ask("preferences.patch", set{"exitIpVerifierUrl": service})
 			w.says("198.51.100.7", nil)
 			a.known(a.ask("exits.list", set{})["items"].([]any)[0].(map[string]any)["exitId"].(string))
+			a.everyList()
 			a.addProfile("all", set{"preset": "combined", "failureMode": "strict", "dnsPolicy": "local-filter"})
 			a.wantOp(a.connect("all"), "ok", "")
 			if got := w.lan(); len(got) != 0 {

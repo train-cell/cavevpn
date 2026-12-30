@@ -15,6 +15,7 @@ The message shapes live in [`packages/contracts/v1`](../packages/contracts/v1). 
 - `CAVEVPN_AGENT_SOCKET` overrides the address in development builds and in the lab. Release builds of the desktop app ignore it.
 - Messages are UTF-8 JSON, one object per line. A connection stays open and can carry several requests at once. Match answers by `requestId`.
 - A request line may be up to 64 KiB. `exits.inspect` may be up to 2 MiB on the wire, for 1 MiB of profile text. A response line may be up to 1 MiB.
+- Lists that can get long come in pages: `exits.list`, `profiles.list`, `exceptions.list`, `personalRules.list` and `audit.list`. Ask again with `nextCursor` as `cursor` until it is null or missing. A page never has more than fits into one line, also when `limit` asks for more.
 - The agent answers within 2 seconds. Longer work returns an operation immediately and continues through events.
 
 ## Who may connect
@@ -32,7 +33,7 @@ The agent asks the operating system who is on the other end. It accepts root and
 - An unknown major `schemaVersion` is refused with `SCHEMA_UNSUPPORTED` before anything happens.
 - The revision grows only when an accepted command changes stored settings or the requested connection. Opening a file, running a check, a dry run and gateway administration leave it alone.
 - A wrong `expectedRevision` is refused with `STALE_REVISION`. Every response carries the current `revision`.
-- The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`.
+- The same key with the same payload returns the same answer, also after an agent restart. The same key with another payload returns `CONFLICT`. An answer is remembered for two days, or until somebody clears the action log or switches it off. A request that comes again after that names an old revision.
 - `gatewayAdmin.request` can carry a password. Keep its idempotency record in memory only and never write its payload, or a hash of it, to disk.
 - When a client disconnects, accepted work continues. It is never repeated.
 
@@ -70,6 +71,7 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 - `cavevpn speed` runs the [speed test](#the-speed-test) in a terminal, also without an administrator. The first time it needs `--server cloudflare` or `--server https://...` for a server with LibreSpeed. It says who then sees what, and asks before it keeps the choice. Ctrl+C stops the test. It ends with 0 when there is a result, and `--json` prints that result or nothing.
 - `doctor` only reads. It ends with 0 when nothing is wrong, 1 when something needs attention, 2 for a wrong command line and 3 when it may not look. `--json` prints the [recovery report](../packages/contracts/v1/recovery-report.schema.json).
 - `recover` lists what it will undo, warns that traffic then leaves without the VPN, and asks. `--yes` skips the question. It may run again without harm.
+- `restore-settings` puts the daily copy, `agent.db.backup`, in the place of settings that cannot be read (`DATABASE_DAMAGED`). It needs an administrator and a stopped service, says from when the copy is, and asks. `--yes` skips the question. The file that was there stays in the same folder, with `.damaged-` and the time at the end of its name.
 - `--lang el` and `--lang en` choose the language. Otherwise it follows the system.
 - A running agent does the work itself. Without one, the program takes the lock the agent holds while it runs, so the two never change the network at the same time.
 - It follows the journal, and finds everything else by the marks Cave VPN leaves on what it creates. It therefore also works after the journal was lost.
@@ -211,6 +213,12 @@ Everything is closed before the connection is tried, in every profile, and stays
 - **An exit with a name.** Nobody can look up a name while everything is closed, so the last known address is used. If the exit has moved during the pause, it stays closed until the person disconnects and connects again.
 - **An administrator who asks for strict protection during the pause.** If the service starts again before the pause is over, a profile that is not strict is not allowed any more. It is not connected again, and everything stays closed: `BLOCKED` with `POLICY_MANAGED`. The person connects with the profile of the administrator, or disconnects.
 
+## The action log
+
+`audit.list` says what was changed on this computer, when, and how it ended, the newest line first. A line has a kind and no content: no name, no address and not which account it was. It is there as soon as a change is accepted, with the result `pending` when an operation has still to show whether it works. Then it says `ok`, `error` with a `reasonCode`, or `cancelled`. A change that worked and is undone later, because a person takes it back or nobody confirms it, says `taken-back`. What the agent undoes by itself has a line of its own with the role `service`. Connections that a rule makes, or that come back after a loss, are not in it.
+
+The log is on at first. `preferences.patch` with `"auditLog": false` switches it off, and `history.clear` with the scope `audit` empties it. Either of them, and the end of seven days, also removes the finished operations and their times from the database, from its daily copy and from the record that a recovery uses. What is in place at that moment stays on that record.
+
 ## A profile of the administrator
 
 A profile with `managed: true` was put in place by the administrator of the computer. Everybody sees it and may use it, with exits of their own. `profiles.save`, `policy.preview` and `profiles.remove` refuse to change it with `POLICY_MANAGED`. A copy from `profiles.clone` is an ordinary profile.
@@ -253,7 +261,7 @@ The engine owns the socket, revisions, idempotency and connection state. Other f
 
 | Commands | Owner |
 |---|---|
-| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `advice.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
+| `core.*`, `networks.*`, `personalRules.*`, `capabilities.*`, `operations.*`, `profiles.*`, `exits.*`, `favorites.*`, `preferences.*`, `filters.*`, `resolver.*`, `exceptions.*`, `connection.*`, `policy.*`, `health.*`, `advice.*`, `audit.*`, `dns.explain`, `recovery.*`, `service.*` | Engine |
 | `gateway.*`, `gatewayAdmin.*` | Gateway client module |
 | `metrics.*`, `history.*`, `diagnostics.*` | Telemetry module |
 | `updates.*` | Updates module |
@@ -268,7 +276,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 
 | Code | Ελληνικά | English |
 |---|---|---|
-| `PERMISSION_DENIED` | Δεν δόθηκε άδεια δικτύου. Δοκίμασε ξανά και δέξου την ερώτηση του συστήματος. | Permission for the network was not given. Try again and accept the question of the system. |
+| `PERMISSION_DENIED` | Δεν υπάρχει άδεια για αυτή την αλλαγή. Η άδεια δίνεται μία φορά, στην εγκατάσταση, και το σύστημα δεν ξαναρωτά. Αν λείπει, εγκατάστησε ξανά το Cave VPN ως διαχειριστής. | There is no permission for this change. It is given once, at installation, and the system does not ask again. If it is missing, install Cave VPN again as an administrator. |
 | `POLICY_MANAGED` | Αυτή τη ρύθμιση ελέγχει ο διαχειριστής του συστήματος. | The administrator of this computer controls this setting. |
 | `AGENT_UNREACHABLE` | Δεν μπορώ να επιβεβαιώσω την τρέχουσα προστασία. Η υπηρεσία δεν απαντά. Τρέξε το πρόγραμμα ανάκτησης. | The current protection cannot be confirmed. The service does not answer. Run the recovery program. |
 | `PROFILE_UNSUPPORTED` | Το προφίλ ζητά κάτι που δεν είναι διαθέσιμο εδώ. Δες τι λείπει ή άλλαξε το προφίλ. | The profile asks for something that is not available here. See what is missing, or change the profile. |
@@ -308,21 +316,24 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `INTERRUPTED` | Η υπηρεσία σταμάτησε στη μέση μιας αλλαγής. Συνδέσου ξανά ή αποσυνδέσου. | The service stopped in the middle of a change. Connect again, or disconnect. |
 | `RECOVERY_RECORD_DAMAGED` | Το αρχείο με όσα άλλαξε το Cave VPN είναι κατεστραμμένο. Τρέξε την ανάκτηση. Βρίσκει τις αλλαγές από τα σημάδια τους. | The record of what Cave VPN changed is damaged. Run recovery. It finds the changes by their marks. |
 | `RECOVERY_RECORD_MISSING` | Υπάρχουν αλλαγές του Cave VPN, αλλά όχι το αρχείο τους. Τρέξε την ανάκτηση. Βρίσκει τις αλλαγές από τα σημάδια τους. | There are changes made by Cave VPN, but no record of them. Run recovery. It finds the changes by their marks. |
-| `DATABASE_DAMAGED` | Οι ρυθμίσεις δεν διαβάζονται. Το αρχείο έμεινε όπως ήταν. Η αποσύνδεση λειτουργεί. Οι οδηγίες ανάκτησης εξηγούν πώς γυρίζει το αντίγραφο. | The settings cannot be read. The file was left as it is. Disconnecting works. The recovery guide explains how to bring the copy back. |
+| `DATABASE_DAMAGED` | Οι ρυθμίσεις δεν διαβάζονται. Το αρχείο έμεινε όπως ήταν. Η αποσύνδεση λειτουργεί. Το αντίγραφο της ημέρας λέγεται agent.db.backup. Το φέρνει πίσω η εντολή «cavevpn restore-settings», με δικαιώματα διαχειριστή. | The settings cannot be read. The file was left as it is. Disconnecting works. The daily copy is called agent.db.backup. The command "cavevpn restore-settings", with the rights of an administrator, brings it back. |
 | `BYPASS_ROUTE` | Αυτό το δίκτυο προτείνει δρόμους γύρω από τη σήραγγα. Σε άγνωστο δίκτυο χρησιμοποίησε αυστηρή προστασία. | This network offers ways around the tunnel. On a network you do not know, use strict protection. |
 | `SECRET_STORE_LOCKED` | Η αποθήκη κλειδιών του συστήματος είναι κλειδωμένη. Ξεκλείδωσέ τη και δοκίμασε ξανά. | The key store of the system is locked. Unlock it and try again. |
 | `SECRET_MISSING` | Το κλειδί αυτής της εξόδου δεν βρέθηκε. Πρόσθεσε ξανά το αρχείο της εξόδου. | The key of this exit was not found. Add the file of the exit again. |
 | `SECRET_NOT_SAVED` | Το κλειδί δεν αποθηκεύτηκε. Δεν άλλαξε τίποτα. Δοκίμασε ξανά. | The key was not saved. Nothing changed. Try again. |
 | `SECRET_DAMAGED` | Το αποθηκευμένο κλειδί είναι κατεστραμμένο. Πρόσθεσε ξανά το αρχείο της εξόδου. | The stored key is damaged. Add the file of the exit again. |
 | `CANCELLED` | Ακυρώθηκε. | It was cancelled. |
+| `DATABASE_NOT_UPDATED` | Οι ρυθμίσεις δεν πέρασαν στη νέα έκδοση. Το αρχείο έμεινε όπως ήταν. Η αποσύνδεση λειτουργεί. Ελευθέρωσε χώρο στον δίσκο και κάνε επανεκκίνηση, ή εγκατάστησε ξανά την προηγούμενη έκδοση. | The settings could not be brought to the new version. The file was left as it was. Disconnecting works. Free some space on the disk and restart the computer, or install the version before again. |
 | `STORAGE_READ_ONLY` | Οι ρυθμίσεις δεν μπορούν να αποθηκευτούν. Έλεγξε τον δίσκο. | Settings cannot be saved. Check the disk. |
+| `FILTERS_INCOMPLETE` | Η Συνδυασμένη προστασία δεν έχει όλα τα φίλτρα της. Τα υπόλοιπα ισχύουν. Δες στα φίλτρα ποια είναι κλειστά ή χρειάζονται λίστα. | Combined protection does not have all of its filters. The rest of it holds. See under filters which ones are off or need a list. |
+| `FILTERS_NOT_KNOWN` | Η οικιακή πύλη δεν λέει ποια φίλτρα εφαρμόζει, οπότε η Συνδυασμένη προστασία δεν επιβεβαιώνεται ολόκληρη. Ενημέρωσε την πύλη ή έλεγξε εκεί τα φίλτρα αυτού του υπολογιστή. | The home gateway does not say which filters it uses, so not all of combined protection is confirmed. Update the gateway, or check the filters of this computer there. |
 
 ### Checks
 
 | Code | Ελληνικά | English |
 |---|---|---|
 | `DNS_PORT_IN_USE` | Άλλο πρόγραμμα χρησιμοποιεί τη θύρα του DNS. Κλείσε το άλλο πρόγραμμα DNS ή διάλεξε προφίλ χωρίς τοπικά φίλτρα. | Another program uses the DNS port. Close the other DNS program, or choose a profile without local filters. |
-| `DNS_PROGRAM_MISSING` | Λείπει το πρόγραμμα Unbound. Εγκατάστησέ το και δοκίμασε ξανά. | The program Unbound is missing. Install it and try again. |
+| `DNS_PROGRAM_MISSING` | Λείπει το πρόγραμμα Unbound. Έρχεται μαζί με το Cave VPN, οπότε εγκατάστησέ το ξανά. Στο Linux αρκεί και το πακέτο unbound του συστήματος. | The program Unbound is missing. It comes with Cave VPN, so install that again. On Linux the package unbound of the system works as well. |
 | `DNS_PROVIDER_UNTRUSTED` | Ο πάροχος DNS δεν απέδειξε ποιος είναι. Μπορεί κάποιος να παρεμβαίνει. Δοκίμασε από άλλο δίκτυο. | The DNS provider did not prove who it is. Somebody may be interfering. Try from another network. |
 | `DNS_PROVIDER_UNREACHABLE` | Ο πάροχος DNS δεν απαντά. Δοκίμασε ξανά ή διάλεξε άλλον. | The DNS provider does not answer. Try again, or choose another one. |
 | `DNSSEC_FAILED` | Μια απάντηση DNS δεν πέρασε τον έλεγχο υπογραφής. Δεν χρησιμοποιήθηκε. Δοκίμασε ξανά ή διάλεξε άλλον πάροχο. | A DNS answer did not pass its signature check. It was not used. Try again, or choose another provider. |
@@ -348,6 +359,15 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `NOT_APPLICABLE` | Αυτός ο έλεγχος δεν αφορά το προφίλ. | This check does not concern the profile. |
 | `SYSTEM_SILENT` | Το σύστημα δεν απάντησε εγκαίρως, οπότε δεν είναι γνωστό αν υπάρχουν όλα όσα χρειάζονται. Περίμενε λίγο και δοκίμασε ξανά. | The system did not answer in time, so it is not known whether everything needed is there. Wait a moment and try again. |
 | `MISSING_REQUIREMENT` | Λείπει κάτι από το σύστημα. Δες τη λίστα με όσα χρειάζονται. | The system lacks something. See the list of what is needed. |
+| `IPV4_NOT_CONFIRMED` | Κανείς δεν επιβεβαίωσε τη διεύθυνση IPv4 της εξόδου. Η απάντηση για το IPv6 δεν αρκεί. Αν μείνει έτσι, διάλεξε υπηρεσία ελέγχου που απαντά και με IPv4 ή έλεγξε τον διακομιστή. | Nobody confirmed the IPv4 address of the exit. The answer for IPv6 is not enough. If it stays like this, choose an address service that also answers over IPv4, or check the server. |
+| `IPV6_NOT_CONFIRMED` | Κανείς δεν επιβεβαίωσε τη διεύθυνση IPv6 της εξόδου. Η απάντηση για το IPv4 δεν αρκεί. Αν μείνει έτσι, διάλεξε υπηρεσία ελέγχου που απαντά και με IPv6 ή έλεγξε τον διακομιστή. | Nobody confirmed the IPv6 address of the exit. The answer for IPv4 is not enough. If it stays like this, choose an address service that also answers over IPv6, or check the server. |
+| `PATH_SIZE_FITS` | Και τα μεγάλα πακέτα φτάνουν ολόκληρα ως την έξοδο και πίσω. | Large packets get to the exit and back as well. |
+| `PATH_SIZE_TOO_LARGE` | Μεγάλα πακέτα χάνονται στη διαδρομή ως την έξοδο. Κάποιες σελίδες μπορεί να κολλάνε, ενώ άλλες ανοίγουν κανονικά. Στο αρχείο της εξόδου, κάτω από το [Interface], γράψε MTU = και το μέγεθος που πέρασε. Μετά πρόσθεσέ την ξανά. | Large packets get lost on the way to the exit. Some pages may hang while others open as usual. In the file of the exit, below [Interface], write MTU = and the size that got through. Then add the exit again. |
+| `PATH_SIZE_VERY_SMALL` | Σε αυτό το δίκτυο περνούν μόνο πολύ μικρά πακέτα. Η σήραγγα δεν μπορεί να κάνει τα δικά της τόσο μικρά. Δοκίμασε άλλο δίκτυο. | Only very small packets get through on this network. The tunnel cannot make its own that small. Try another network. |
+| `PATH_SIZE_NO_ANSWER` | Η έξοδος δεν απάντησε σε αυτή την ερώτηση, οπότε δεν ξέρουμε πόσο μεγάλα πακέτα περνούν. Πολλοί διακομιστές δεν απαντούν ποτέ και δεν έχουν κάποιο πρόβλημα. | The exit did not answer this question, so nobody knows how large a packet may be. Many servers never answer it, and nothing is wrong with them. |
+| `PATH_SIZE_NOBODY_TO_ASK` | Το αρχείο της εξόδου δεν γράφει κάποια δική της διεύθυνση μέσα στη σήραγγα. Δεν ρωτάμε κανέναν τρίτο. | The file of the exit names no address of its own inside the tunnel. Nobody else is asked. |
+| `PATH_SIZE_NO_TUNNEL` | Δεν υπάρχει σήραγγα για να ελεγχθεί. Συνδέσου και έλεγξε ξανά. | There is no tunnel to check. Connect and check again. |
+| `NO_HANDSHAKE_ON_WIFI` | Η έξοδος δεν απάντησε. Σε Wi-Fi ξενοδοχείου ή καφέ ίσως περιμένει πρώτα μια σελίδα εισόδου. Αν είσαι σε τέτοιο δίκτυο, αποσυνδέσου, άνοιξε μια σελίδα στον browser, μπες στο δίκτυο και συνδέσου ξανά. Αλλιώς έλεγξε αν λειτουργεί ο διακομιστής και αν το κλειδί σου είναι δηλωμένο εκεί. | The exit did not answer. On the Wi-Fi of a hotel or a café, a sign-in page may be waiting first. On such a network, disconnect, open a page in the browser, sign in to the network and connect again. Otherwise check that the server runs and knows your key. |
 
 ### Details of an error
 
@@ -421,6 +441,7 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `GATEWAY_MISSING` | Λείπει η πύλη του προφίλ. Διάλεξε μία. | The profile names no gateway. Choose one. |
 | `GATEWAY_DOES_NOT_FIT_ROUTE` | Αυτή η διαδρομή δεν χρησιμοποιεί πύλη. | This route uses no gateway. |
 | `PREFERRED_NOT_ALLOWED` | Η προτιμώμενη έξοδος δεν είναι στις επιτρεπόμενες. | The preferred exit is not among the allowed ones. |
+| `CONTROLLED_BY_OTHER` | Τη σύνδεση την ελέγχει ένας άλλος λογαριασμός που είναι συνδεδεμένος σε αυτόν τον υπολογιστή. Ζήτησε από εκείνον να την κλείσει ή να αποσυνδεθεί από τον υπολογιστή. Ο διαχειριστής μπορεί πάντα να την αλλάξει. | Another account that is signed in on this computer controls the connection. Ask that person to end it or to sign out. An administrator can always change it. |
 
 ### Import files
 
@@ -505,6 +526,18 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `DISABLED` | Είναι απενεργοποιημένη. | It is switched off. |
 | `REQUESTED_NAMES` | Ο πάροχος DNS βλέπει τα ονόματα που ζητάς. | The DNS provider sees the names you ask for. |
 | `ADDRESS_THE_REQUEST_COMES_FROM` | Ο πάροχος DNS βλέπει τη διεύθυνση από την οποία έρχεται η ερώτηση. Με VPN είναι η διεύθυνση της εξόδου. | The DNS provider sees the address the question comes from. With the VPN that is the address of the exit. |
+| `HERE_ONLY_BY_HAND` | Σε αυτό το δίκτυο συνδέεται μόνο όταν το ζητήσεις εσύ. | On this network it connects only when you ask for it. |
+| `HERE_WHEN_YOU_SIGN_IN` | Συνδέεται μόνο του όταν μπαίνεις στον υπολογιστή, και σε αυτό το δίκτυο. | It connects by itself when you sign in to the computer, on this network as well. |
+| `HERE_NO_WIFI` | Τώρα δεν είσαι σε Wi-Fi, οπότε ο κανόνας για τα άγνωστα Wi-Fi δεν κάνει τίποτα εδώ. | You are not on Wi-Fi now, so the rule for unknown Wi-Fi does nothing here. |
+| `HERE_TRUSTED` | Έχεις δηλώσει αυτό το δίκτυο ως έμπιστο, οπότε εδώ δεν συνδέεται μόνο του. | You marked this network as trusted, so it does not connect by itself here. |
+| `HERE_ON_BATTERY` | Θα συνδεόταν μόνο του σε αυτό το δίκτυο, αλλά ο υπολογιστής δουλεύει με μπαταρία. | It would connect by itself on this network, but the computer runs on battery. |
+| `HERE_ENDED_BY_YOU` | Έκλεισες εσύ τη σύνδεση σε αυτό το δίκτυο. Μόνο του θα συνδεθεί ξανά όταν αλλάξεις δίκτυο. | You ended the connection on this network. It connects by itself again once you are on another one. |
+| `HERE_BY_ITSELF` | Κάθε φορά που μπαίνεις σε αυτό το δίκτυο, συνδέεται μόνο του, αν δεν υπάρχει ήδη άλλη σύνδεση. | Whenever you join this network, it connects by itself, unless another connection is up. |
+| `HERE_PORTAL_FIRST` | Αυτό το δίκτυο έχει σελίδα εισόδου. Άνοιξέ την πρώτα και μετά συνδέσου. | This network has a sign-in page. Open it first and connect after that. |
+| `HERE_PORTAL_CLOSED` | Αυτό το δίκτυο έχει σελίδα εισόδου και η αυστηρή προστασία την κρατά κλειστή. Άνοιξέ την πριν συνδεθείς. | This network has a sign-in page, and strict protection keeps it closed. Open it before you connect. |
+| `HERE_LAN_OPEN` | Όσο είσαι συνδεδεμένος, βλέπεις τις συσκευές αυτού του δικτύου, όπως τον εκτυπωτή. | While you are connected, you reach the devices of this network, such as a printer. |
+| `HERE_LAN_CLOSED` | Όσο είσαι συνδεδεμένος, δεν βλέπεις τις άλλες συσκευές αυτού του δικτύου, εκτός από όσες επιτρέπει κάποιος κανόνας σου. | While you are connected, you do not reach the other devices of this network, except those that a rule of yours allows. |
+| `HERE_LAN_NEVER` | Με τη συνδυασμένη προστασία δεν βλέπεις καμία άλλη συσκευή αυτού του δικτύου. | With combined protection you reach no other device of this network. |
 
 ### Home gateway
 
@@ -611,5 +644,11 @@ The texts live in [`internal/explain`](../internal/explain/table.go). A test kee
 | `expired` | Η έξοδος έχει λήξει. Ζήτησε καινούριο αρχείο από τον διαχειριστή της. | The exit has expired. Ask whoever runs it for a new file. |
 | `no-dns` | Η έξοδος δεν δίνει δικό της DNS. Διάλεξε άλλη ή προφίλ με τοπικά φίλτρα. | The exit brings no DNS of its own. Choose another one, or a profile with local filters. |
 | `no-expected-ip` | Για αυτή την έξοδο δεν έχει οριστεί ποια δημόσια διεύθυνση περιμένουμε. Επιβεβαίωσέ την μία φορά. | No public address is known that this exit should have. Confirm it once. |
+| `filter-malware` | Δεν ισχύει το φίλτρο για κακόβουλο λογισμικό. Άνοιξέ το στα φίλτρα. Αν δεν έχει λίστα, κατέβασέ την πρώτα. | The filter for malware is not in force. Turn it on under filters. If it has no list, download that first. |
+| `filter-phishing` | Δεν ισχύει το φίλτρο για phishing. Άνοιξέ το στα φίλτρα. Αν δεν έχει λίστα, κατέβασέ την πρώτα. | The filter for phishing is not in force. Turn it on under filters. If it has no list, download that first. |
+| `filter-trackers` | Δεν ισχύει το φίλτρο για trackers. Άνοιξέ το στα φίλτρα. Αν δεν έχει λίστα, κατέβασέ την πρώτα. | The filter for trackers is not in force. Turn it on under filters. If it has no list, download that first. |
+| `filter-ads` | Δεν ισχύει το φίλτρο για διαφημίσεις. Άνοιξέ το στα φίλτρα. Αν δεν έχει λίστα, κατέβασέ την πρώτα. | The filter for ads is not in force. Turn it on under filters. If it has no list, download that first. |
+| `gateway-filters` | Η οικιακή πύλη δεν λέει ποια φίλτρα εφαρμόζει. Έλεγξέ τα στην πύλη. | The home gateway does not say which filters it uses. Check them on the gateway. |
+| `confirmed-address` | Δεν επιβεβαιώθηκε η δημόσια διεύθυνση της εξόδου. Δοκίμασε ξανά τον έλεγχο ή διάλεξε άλλη υπηρεσία ελέγχου. | The public address of the exit is not confirmed. Run the check again, or choose another address service. |
 
 <!-- reason codes: end -->

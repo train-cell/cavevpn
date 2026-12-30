@@ -35,7 +35,6 @@ var outside = map[string][]string{
 	"internal/gatewayclient/ssh_unix.go":        {"A gateway you manage"},
 	"internal/gatewayclient/knock.go":           {"A home gateway you join"},
 	"internal/ipc/unix.go":                      {here},
-	"internal/ipc/oneshot.go":                   {here},
 	"internal/platform/darwin/host_darwin.go":   {"`192.0.2.1` and `2001:db8::1`", "The DNS of the exit or home gateway"},
 	"internal/platform/darwin/tunnel_darwin.go": {"The server of the exit or home gateway in use"},
 	"internal/platform/linux/verify_linux.go":   {"`192.0.2.1` and `2001:db8::1`", "The DNS of the exit or home gateway"},

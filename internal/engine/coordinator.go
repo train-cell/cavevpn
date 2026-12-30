@@ -94,6 +94,7 @@ type coordinator struct {
 	known   map[string]string // addresses of exits by name, as they are stored
 	busy    chan struct{}
 	consent consent
+	request onRequest
 }
 
 // hooks belong to an operation that changed settings together with the
@@ -553,8 +554,9 @@ func (e *Engine) commitLink(ctx context.Context, op string, l *link, f findings)
 	// The gateway may have spoken up while this attempt ran. That question is
 	// answered after it, not by it.
 	m.f = facts{phase: phaseActive, mode: l.mode(), exitIPNeeded: l.needsIP(), exitIPSkipped: l.skipIP, asking: m.f.asking}
-	m.desired, m.pausedUntil, m.link = l.mode(), time.Time{}, l.target
+	m.desired, m.pausedUntil, m.link, m.gatewayFilters, m.owner = l.mode(), time.Time{}, l.target, l.filters, l.by
 	m.activeProfile, m.activeExit = l.profile.ProfileID, l.exit
+	m.workedOn = m.network.ID
 	m.requestedProfile, m.requestedExit = "", ""
 	m.answeredBy, m.filtering = answerer(l.target), l.local()
 	e.adopt(m, l, f)
@@ -600,14 +602,7 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 	} else {
 		m.f.exitIP = f.ip.status
 		m.saw(l.exit, f.ip)
-		if f.ip.status != ipNotConfigured {
-			p := proof{status: failed, detail: map[string]string{ipMismatch: ReasonMismatch, ipUnreachable: ReasonVerifier, ipObserved: ReasonUnconfirmed}[f.ip.status], wall: e.now(), at: e.mono(), ttl: 2*e.addressEvery(l) + time.Minute}
-			switch f.ip.status {
-			case ipVerified:
-				p.status = pass
-			case ipObserved:
-				p.status = unknown
-			}
+		if p, ok := e.addressProof(l, f.ip); ok {
 			proofs[CheckExitIP] = p
 		}
 	}
@@ -630,6 +625,11 @@ func (e *Engine) adopt(m *model, l *link, f findings) {
 	}
 }
 
+func (e *Engine) addressProof(l *link, a addresses) (proof, bool) {
+	status, detail, ok := a.proven()
+	return proof{status: status, detail: detail, wall: e.now(), at: e.mono(), ttl: 2*e.addressEvery(l) + time.Minute}, ok
+}
+
 // learned shows what an attempt found even when it did not work out.
 func (e *Engine) learned(l *link, f findings) {
 	e.update(func(m *model) { e.learn(m, l, f) })
@@ -650,6 +650,9 @@ func (e *Engine) learn(m *model, l *link, f findings) {
 	if f.ip.status != "" {
 		m.f.exitIP = f.ip.status
 		m.saw(l.exit, f.ip)
+		if p, ok := e.addressProof(l, f.ip); ok {
+			m.f.set(CheckExitIP, p)
+		}
 	}
 	if x := m.exits[l.exit]; x != nil && f.proofs[CheckTunnel].status == failed {
 		x.health, x.checkedAt = "down", e.now()
@@ -721,6 +724,8 @@ func (e *Engine) try() {
 	}
 	if e.portal() && (f.reason == ReasonTunnel || f.reason == ReasonOffline || f.reason == "TIMEOUT") {
 		f = broken(ReasonPortal, f.detail)
+	} else if f.detail == detailSilent && e.maybePortal() {
+		f.detail = detailSilentWifi
 	}
 	if c.back != nil {
 		told := func() { e.settled("error", f.exact()) }
@@ -781,6 +786,7 @@ func (e *Engine) giveUp(f *failure) {
 func (e *Engine) idle(f *failure) {
 	e.update(func(m *model) {
 		m.clear()
+		e.free()
 		if f != nil {
 			m.f.reason = f.exact()
 			if f.reason == "PERMISSION_DENIED" || f.reason == "INTERNAL" {
@@ -826,7 +832,11 @@ func (e *Engine) goBack(told func()) {
 	e.update(func(m *model) {
 		m.f.phase, m.f.reason = phaseConnecting, ""
 		m.requestedProfile, m.requestedExit = "", ""
+		if e.jobs.next == nil {
+			m.owner = l.by
+		}
 	})
+	e.keepOwner()
 	told()
 	ctx, done := e.begin(true)
 	f := e.attempt(ctx, "", l.target)
@@ -994,6 +1004,7 @@ func (e *Engine) stuck(f *failure) {
 	e.co.cur, e.co.want, e.co.back, e.co.last, e.co.guard, e.co.shut, e.co.theirs, e.co.rule = nil, nil, nil, nil, nil, false, false, ""
 	e.update(func(m *model) {
 		m.clear()
+		e.free()
 		m.f.phase, m.f.reason = phaseFailed, f.reason
 	})
 	e.announceRecovery()

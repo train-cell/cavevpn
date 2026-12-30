@@ -3,9 +3,11 @@ package main
 import (
 	"path/filepath"
 
+	lists "github.com/train-cell/cavevpn/data/filters"
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
 	"github.com/train-cell/cavevpn/internal/engine"
+	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/gatewayclient"
 	"github.com/train-cell/cavevpn/internal/telemetry"
 	"github.com/train-cell/cavevpn/internal/updates"
@@ -13,10 +15,11 @@ import (
 
 // This is the one place where the other parts of the agent join the engine.
 
-// parts are what an update may replace. The files of the service belong to the
-// installer of the system, so it is only compared.
+// parts are what an update may replace. The files belong to the installer of
+// the system, so they are only compared. The app and its map are not here: this
+// program cannot see which ones a person runs, and they know it themselves.
 func parts() map[string]updates.Part {
-	return map[string]updates.Part{"service": {Version: version}}
+	return map[string]updates.Part{"service": {Version: version}, "filters": {Version: filters.ShippedVersion(lists.Files)}}
 }
 
 // undoUpdate brings the version before back when a new one keeps dying at its

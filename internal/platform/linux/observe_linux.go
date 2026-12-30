@@ -402,11 +402,20 @@ func (a *Adapter) captivePortal() *bool {
 		return nil
 	}
 	st, err := property[uint32](ctx, c.Object(nmName, nmPath), nmName, "Connectivity")
-	if err != nil || st == 0 {
+	if err != nil {
 		return nil
 	}
-	const portal = 2
-	b := st == portal
+	return signInPage(st)
+}
+
+// signInPage reads the connectivity of NetworkManager. Behind a closed guard its
+// own question gets no answer either, and then it does not know about a page.
+func signInPage(connectivity uint32) *bool {
+	const portal, full = 2, 4
+	b := connectivity == portal
+	if !b && connectivity != full {
+		return nil
+	}
 	return &b
 }
 

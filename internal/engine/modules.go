@@ -177,7 +177,7 @@ func (h host) RunOperation(kind string, fn func(ctx context.Context, stage func(
 	e := h.e
 	op := e.newOp(kind)
 	if err := e.store(func(tx *storage.Tx) error { tx.PutOperation(op); return nil }); err != nil {
-		return op, storageError(err)
+		return op, h.e.storageError(err)
 	}
 	e.mu.Lock()
 	e.m.putOp(op)
@@ -251,8 +251,21 @@ func (e *Engine) finish(id, result, reason string) {
 	}
 }
 
-// keepOp stores an operation. That only matters to somebody who asks after a
-// restart, so a full disk does not change the outcome.
+// keepOp stores how an operation ended. That only matters to somebody who asks
+// after a restart or reads the log, so a full disk does not change the outcome.
+// It waits its turn: the log may be switched off at this moment, and then
+// nothing about the operation stays.
 func (e *Engine) keepOp(o contracts.Operation) {
-	_ = e.store(func(tx *storage.Tx) error { tx.PutOperation(o); return nil })
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	_ = e.store(func(tx *storage.Tx) error { e.putEnd(tx, o); return nil })
+}
+
+func (e *Engine) putEnd(tx *storage.Tx, o contracts.Operation) {
+	if !e.logs() {
+		tx.DropOperation(o.OperationID)
+		return
+	}
+	tx.PutOperation(o)
+	tx.Ended(o.OperationID, o.Result, val(o.ReasonCode))
 }

@@ -29,6 +29,10 @@ export interface ChangePreview {
   affectedDevices: number | null;
   expiresAt: string;
   needsConfirmation: boolean;
+  here?: {
+    notes: Array<string>;
+    missing?: Array<string>;
+  };
 }
 
 export interface DiagnosticsPreview {
@@ -168,6 +172,7 @@ export interface FilterCategory {
     url: string;
     approxRules: number | null;
   }>;
+  oldSince?: string | null;
 }
 
 export interface GatewayBinding {
@@ -196,7 +201,7 @@ export interface MetricSummary {
       leg?: "local" | "exit";
       family?: "v4" | "v6";
       outcome?: "ok" | "error" | "timeout";
-      check?: "tunnel" | "dns" | "egress" | "block";
+      check?: "tunnel" | "dns" | "egress" | "block" | "route" | "exit-address";
       cause?: "dns" | "exit" | "other";
       process?: "agent";
     };
@@ -238,7 +243,7 @@ export interface Metric {
     leg?: "local" | "exit";
     family?: "v4" | "v6";
     outcome?: "ok" | "error" | "timeout";
-    check?: "tunnel" | "dns" | "egress" | "block";
+    check?: "tunnel" | "dns" | "egress" | "block" | "route" | "exit-address";
     cause?: "dns" | "exit" | "other";
     process?: "agent";
   };
@@ -368,6 +373,8 @@ export interface Snapshot {
     checkedAt: string | null;
   };
   filtersActive: Array<"ads" | "trackers" | "phishing" | "malware" | "personal">;
+  controlledBy?: "you" | "other" | "administrator";
+  missing?: Array<string>;
   operation: Operation | null;
   reasonCode: string | null;
   pausedUntil: string | null;
@@ -580,9 +587,13 @@ export interface CommandMap {
   };
   "exceptions.list": {
     kind: "read";
-    request: Record<string, never>;
+    request: {
+      cursor?: string | null;
+      limit?: number;
+    };
     response: {
       items: Array<Exception>;
+      nextCursor?: string | null;
     };
   };
   "exceptions.add": {
@@ -606,7 +617,10 @@ export interface CommandMap {
   };
   "personalRules.list": {
     kind: "read";
-    request: Record<string, never>;
+    request: {
+      cursor?: string | null;
+      limit?: number;
+    };
     response: {
       items: Array<{
         id: string;
@@ -614,6 +628,7 @@ export interface CommandMap {
         includeSubdomains: boolean;
         createdAt: string;
       }>;
+      nextCursor?: string | null;
     };
   };
   "personalRules.add": {
@@ -916,13 +931,19 @@ export interface CommandMap {
   "health.run": {
     kind: "mutate";
     request: {
-      checks: Array<"tunnel" | "route" | "dns" | "egressV4" | "egressV6" | "block" | "exitIp">;
+      checks: Array<"tunnel" | "route" | "dns" | "egressV4" | "egressV6" | "block" | "exitIp" | "pathSize">;
       revealExitIp?: boolean;
     };
     response: {
       snapshot: Snapshot;
       exitIpV4: string | null;
       exitIpV6: string | null;
+      pathSize?: {
+        status: "pending" | "pass" | "fail" | "unknown";
+        reasonCode?: string;
+        largest?: number;
+        tunnel?: number;
+      };
     };
   };
   "dns.explain": {
@@ -982,6 +1003,24 @@ export interface CommandMap {
     };
     response: {
       cleared: Array<"metrics" | "audit">;
+    };
+  };
+  "audit.list": {
+    kind: "read";
+    request: {
+      cursor?: string | null;
+      limit?: number;
+    };
+    response: {
+      items: Array<{
+        at: string;
+        kind: "connect" | "switch" | "cancel" | "disconnect" | "pause" | "resume" | "recovery" | "policy-applied" | "policy-confirmed" | "policy-rolled-back" | "settings-changed" | "exit-saved" | "exit-removed" | "exit-address-confirmed" | "profile-saved" | "profile-removed" | "filters-changed" | "filter-updated" | "exception-added" | "exception-removed" | "personal-rule-added" | "personal-rule-removed" | "gateway-joined" | "gateway-left" | "update-installed";
+        role: "user" | "administrator" | "service";
+        result: "pending" | "ok" | "error" | "cancelled" | "taken-back";
+        reasonCode: string | null;
+        revision: number;
+      }>;
+      nextCursor: string | null;
     };
   };
   "diagnostics.preview": {

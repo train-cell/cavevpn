@@ -9,7 +9,6 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
-	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/ipc"
@@ -64,6 +63,8 @@ func (e *Engine) slowReader(name string) reader {
 		return e.capabilities
 	case "speed.results":
 		return e.speedResults // the first time it reads a file
+	case "audit.list":
+		return e.auditList
 	case "recovery.inspect":
 		return func(c *call) (any, *agentapi.Error) { return anyError(e.report(c.ctx)) }
 	}
@@ -152,6 +153,10 @@ func (e *Engine) aim(p *storage.Profile, asked string, skipIP bool) (target, *ag
 		return t, &agentapi.Error{Code: "INTERNAL", Params: map[string]any{"reason": ReasonJournal}, NextAction: "recovery.inspect"}
 	case low != "":
 		return t, tooLow(low)
+	case t.combined():
+		if missing, next := e.unready(t, url); len(missing) > 0 {
+			return t, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": missing}, NextAction: next}
+		}
 	case t.local() && t.resolver == "":
 		return t, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"dns-provider"}}, NextAction: "resolver.setUpstream"}
 	case t.needsIP() && url == "":
@@ -204,10 +209,12 @@ type request struct {
 func (e *Engine) startConnect(c *call, kind string, t target) *change {
 	op := e.newOp(kind)
 	d, _ := e.digest(c)
+	t.by = nameOf(c.who)
 	return &change{bump: true, op: &op, audit: kind,
+		db:  func(tx *storage.Tx) { tx.PutSetting(ownerKey, t.by) },
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.connect(op.OperationID, t)},
 		apply: func(m *model) {
-			m.requestedProfile, m.requestedExit, m.desired, m.op = t.profile.ProfileID, t.exit, t.mode(), op.OperationID
+			m.requestedProfile, m.requestedExit, m.desired, m.op, m.owner = t.profile.ProfileID, t.exit, t.mode(), op.OperationID, t.by
 			// Filters alone are a decision against the VPN on this network, and no
 			// rule takes it back.
 			e.jobs.quiet = t.mode() == ModeFilters
@@ -221,6 +228,9 @@ func (e *Engine) startConnect(c *call, kind string, t target) *change {
 func (e *Engine) connectionConnect(c *call) (*change, *agentapi.Error) {
 	var req contracts.ConnectionConnectRequest
 	if err := c.read(&req); err != nil {
+		return nil, err
+	}
+	if err := e.control(c.who); err != nil {
 		return nil, err
 	}
 	p, err := e.ownProfile(c, req.ProfileID)
@@ -237,6 +247,9 @@ func (e *Engine) connectionConnect(c *call) (*change, *agentapi.Error) {
 func (e *Engine) connectionSwitch(c *call) (*change, *agentapi.Error) {
 	var req contracts.ConnectionSwitchRequest
 	if err := c.read(&req); err != nil {
+		return nil, err
+	}
+	if err := e.control(c.who); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
@@ -277,6 +290,11 @@ func (e *Engine) connectionCancel(c *call) (*change, *agentapi.Error) {
 	if o.Result != "pending" {
 		return nil, because("CONFLICT", "ALREADY_OVER")
 	}
+	if stop == nil { // otherwise it has nothing to do with the connection
+		if err := e.control(c.who); err != nil {
+			return nil, err
+		}
+	}
 	op := e.newOp("cancel")
 	ch := &change{op: &op, always: true, audit: "cancel"}
 	if ending {
@@ -300,7 +318,10 @@ func (e *Engine) connectionDisconnect(c *call) (*change, *agentapi.Error) {
 	if err := c.read(&req); err != nil {
 		return nil, err
 	}
-	op := e.newOp("disconnect")
+	if err := e.control(c.who); err != nil {
+		return nil, err
+	}
+	op, owner := e.newOp("disconnect"), ""
 	var keep *target
 	if req.KeepFilters != nil && *req.KeepFilters {
 		t := filtersOnly
@@ -310,12 +331,14 @@ func (e *Engine) connectionDisconnect(c *call) (*change, *agentapi.Error) {
 		if t.resolver == "" {
 			return nil, &agentapi.Error{Code: "PROFILE_UNSUPPORTED", Params: map[string]any{"missing": []string{"dns-provider"}}, NextAction: "resolver.setUpstream"}
 		}
-		keep = &t
+		owner = nameOf(c.who)
+		t.by, keep = owner, &t
 	}
 	return &change{bump: true, op: &op, audit: "disconnect", always: true,
+		db:  func(tx *storage.Tx) { tx.PutSetting(ownerKey, owner) },
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.disconnect(op.OperationID, keep)},
 		apply: func(m *model) {
-			m.desired, m.op, m.requestedProfile, m.requestedExit = ModeOff, op.OperationID, "", ""
+			m.desired, m.op, m.requestedProfile, m.requestedExit, m.owner = ModeOff, op.OperationID, "", "", owner
 			if keep != nil {
 				m.desired = ModeFilters
 			}
@@ -329,6 +352,9 @@ func (e *Engine) connectionDisconnect(c *call) (*change, *agentapi.Error) {
 func (e *Engine) connectionPause(c *call) (*change, *agentapi.Error) {
 	var req contracts.ConnectionPauseRequest
 	if err := c.read(&req); err != nil {
+		return nil, err
+	}
+	if err := e.control(c.who); err != nil {
 		return nil, err
 	}
 	t, busy, on := e.active()
@@ -345,7 +371,10 @@ func (e *Engine) connectionPause(c *call) (*change, *agentapi.Error) {
 		job: &job{op: op.OperationID, gen: uint64(op.Generation), run: e.pause(op.OperationID, time.Duration(req.Minutes)*time.Minute)}}, nil
 }
 
-func (e *Engine) connectionResume(*call) (*change, *agentapi.Error) {
+func (e *Engine) connectionResume(c *call) (*change, *agentapi.Error) {
+	if err := e.control(c.who); err != nil {
+		return nil, err
+	}
 	e.mu.Lock()
 	paused := e.m.f.phase == phasePaused
 	e.mu.Unlock()
@@ -363,10 +392,67 @@ func (e *Engine) recoveryRestore(c *call) (*change, *agentapi.Error) {
 	if err := c.read(&req); err != nil {
 		return nil, err
 	}
+	if err := e.control(c.who); err != nil {
+		return nil, err
+	}
 	op := e.newOp("recovery-restore")
 	return &change{bump: true, op: &op, audit: "recovery", always: true,
-		apply: func(m *model) { m.op, m.desired = op.OperationID, ModeOff; e.jobs.quiet = true },
+		db:    func(tx *storage.Tx) { tx.PutSetting(ownerKey, "") },
+		apply: func(m *model) { m.op, m.desired, m.owner = op.OperationID, ModeOff, ""; e.jobs.quiet = true },
 		job:   &job{op: op.OperationID, gen: uint64(op.Generation), run: e.restore(op.OperationID, req.ResourceIDs, req.OverrideConflicts)}}, nil
+}
+
+// Anybody can ask for a check as often as they like, also a program that got
+// stuck. Each check asks the DNS provider and the address service, and they
+// belong to somebody else. Within these gaps the last result is the answer. The
+// state says with each proof when it was made.
+const (
+	requestGap        = 2 * time.Second
+	requestAddressGap = 10 * time.Second // also for a new look at a connection that is closed
+)
+
+// onRequest is the last check that somebody asked for.
+type onRequest struct {
+	link    *link         // it was about, nil for one that was closed
+	at      time.Duration // when it ended
+	address time.Duration // the same for the last one that asked the address service
+	ip      addresses     // and what that one said
+}
+
+// checkNow does what a person asked for, or gives the last answer again.
+func (e *Engine) checkNow(address bool) addresses {
+	c, now := &e.co, e.mono()
+	if c.request.link != c.cur {
+		c.request = onRequest{link: c.cur}
+	}
+	last := c.request
+	soon := func(at, gap time.Duration) bool { return at != 0 && now-at < gap }
+	switch {
+	case c.cur != nil:
+		address = address && e.asksAddress(c.cur)
+		again := address && !soon(last.address, requestAddressGap)
+		if again || !soon(last.at, requestGap) {
+			ip := e.recheck("", again).ip
+			c.request.at = e.mono()
+			if again {
+				c.request.address, c.request.ip = c.request.at, ip
+			}
+			if again && c.owed { // something came between, so it may be asked soon
+				c.request.address -= requestAddressGap - requestGap
+			}
+		}
+		if address {
+			return c.request.ip
+		}
+	case soon(last.at, requestAddressGap):
+	case c.want != nil && c.pauseEnd == 0 && c.op == "":
+		e.peek()
+		c.request.at = e.mono()
+	case c.retryAt != 0:
+		c.retryAt = now // whoever asks now does not want to wait for the next attempt
+		c.request.at = now
+	}
+	return addresses{}
 }
 
 // healthRun checks now instead of at the next regular time.
@@ -378,18 +464,16 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 	reveal := req.RevealExitIP != nil && *req.RevealExitIP
 	closed := "" // the exit whose address keeps applications waiting
 	address := reveal || slices.Contains(req.Checks, CheckExitIP)
+	// The size of packets is asked for apart from the rest, and it takes its time.
+	only := !reveal && len(req.Checks) > 0 && !slices.ContainsFunc(req.Checks, func(c string) bool { return c != CheckPathSize })
 	done := make(chan addresses, 1)
 	e.later(func() {
 		var a addresses
-		if e.co.cur != nil {
-			a = e.recheck("", address).ip
-		} else if e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
-			e.peek()
-			if e.co.cur == nil && e.co.want != nil {
-				closed = e.co.want.exit
-			}
-		} else if e.co.retryAt != 0 {
-			e.co.retryAt = e.mono() // whoever asks now does not want to wait for the next attempt
+		if !only {
+			a = e.checkNow(address)
+		}
+		if e.co.cur == nil && e.co.want != nil && e.co.pauseEnd == 0 && e.co.op == "" {
+			closed = e.co.want.exit
 		}
 		done <- a
 	})
@@ -400,7 +484,7 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 		return nil, &agentapi.Error{Code: "TIMEOUT", Retryable: true}
 	}
 	v := e.current()
-	out := contracts.HealthRunResponse{Snapshot: v.snap}
+	var out contracts.HealthRunResponse
 	if reveal && closed != "" {
 		// A person who is to accept the address wants to see it.
 		if x, err := e.ownExit(c, closed); err == nil {
@@ -409,10 +493,11 @@ func (e *Engine) healthRun(c *call) (*change, *agentapi.Error) {
 			}
 		}
 	}
-	if !mine(v.maker, c.who) {
-		out.Snapshot = unasked(out.Snapshot)
-	}
+	out.Snapshot = v.forPerson(v.relation(c.who))
 	out.Snapshot.StreamID, out.Snapshot.Sequence = "health", 0
+	if slices.Contains(req.Checks, CheckPathSize) {
+		out.PathSize = e.pathSize(c.ctx)
+	}
 	if reveal {
 		if a.v4.IsValid() {
 			out.ExitIPV4 = ptr(a.v4.String())
@@ -447,6 +532,7 @@ func (e *Engine) seenAddress(exitID string, s exits.Spec) (addresses, bool) {
 // a profile that depends on it cannot go on.
 func (e *Engine) verifierChanged() {
 	c := &e.co
+	c.request = onRequest{} // another service has not said anything yet
 	l := c.cur
 	if l == nil {
 		return
@@ -503,7 +589,7 @@ func (e *Engine) filtersUpdate(c *call) (*change, *agentapi.Error) {
 		return nil, &agentapi.Error{Code: "BUSY", Retryable: true}
 	}
 	op := e.newOp("filter-update")
-	return &change{op: &op, events: []string{"filters.changed"}, undo: func() { e.lib.End(req.Category) },
+	return &change{op: &op, audit: "filter-updated", events: []string{"filters.changed"}, undo: func() { e.lib.End(req.Category) },
 		after: func() {
 			e.background(op.OperationID, func(ctx context.Context) string { return e.fetchList(ctx, op.OperationID, src) })
 		}}, nil
@@ -618,26 +704,9 @@ func (e *Engine) Status() contracts.ServiceStatus {
 	return s
 }
 
-// ClearAudit empties the administrative record, and the files that held it.
-func (e *Engine) ClearAudit(ctx context.Context) error {
-	if err := e.store(func(tx *storage.Tx) error { tx.ClearAudit(); return nil }); err != nil {
-		return err
-	}
-	return e.db.Scrub(ctx) // the copies never had it
-}
-
-// FilterAge is the age of the oldest downloaded list in use. It is false when
-// none is.
-func (e *Engine) FilterAge() (time.Duration, bool) {
-	var oldest time.Time
-	for _, c := range []string{dns.Ads, dns.Trackers, dns.Phishing, dns.Malware} {
-		r := e.lib.Record(c)
-		if r.Enabled && r.File != "" && e.lib.Usable(c) && !r.LastGood.IsZero() && (oldest.IsZero() || r.LastGood.Before(oldest)) {
-			oldest = r.LastGood
-		}
-	}
-	return max(e.now().Sub(oldest), 0), !oldest.IsZero()
-}
+// FilterAge is the age of the oldest filter list in use. It is false when none
+// is.
+func (e *Engine) FilterAge() (time.Duration, bool) { return e.lib.Age(e.now()) }
 
 // Counters reads the tunnel and adds what the resolver counted.
 func (e *Engine) Counters() agentapi.CounterSource { return counters{e} }

@@ -42,6 +42,9 @@ type observer struct {
 	network string // signature of the last network reported
 	waiting bool   // there is a router, and it is not known yet who it is
 	asks    int    // how often it is still asked every second
+	card    string // the Wi-Fi card in use, empty without one
+	portal  string // what macOS said last about a sign-in page there
+	looks   int    // how often that is still looked at
 	battery *bool
 	wake    int64
 	user    uint32
@@ -65,7 +68,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 	}
 	power := a.sys.powerChanges(ctx)
 	o := &observer{a: a, out: make(chan platform.Event, 16), done: ctx.Done(), key: key,
-		asks: askTimes, wake: a.sys.wakeTime(), user: a.sys.consoleUser(), battery: a.battery(ctx)}
+		asks: askTimes, looks: portalLooks, wake: a.sys.wakeTime(), user: a.sys.consoleUser(), battery: a.battery(ctx)}
 	o.reportNetwork(ctx, true)
 	go func() {
 		defer close(o.out)
@@ -85,7 +88,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 					continue
 				}
 				o.checkTunnel(ctx) // a lost tunnel is reported at once
-				o.asks = askTimes
+				o.asks, o.looks = askTimes, portalLooks
 				later.Reset(settle)
 			case _, ok := <-power:
 				if !ok {
@@ -104,6 +107,7 @@ func (a *Adapter) Observe(ctx context.Context) (<-chan platform.Event, error) {
 				}
 			case <-tick.C:
 				o.slow(ctx)
+				o.checkPortal(ctx)
 				if o.waiting {
 					o.reportNetwork(ctx, false)
 				}
@@ -183,7 +187,7 @@ func (o *observer) checkSilence(ctx context.Context) {
 
 func (o *observer) reportNetwork(ctx context.Context, first bool) {
 	n := o.info(ctx)
-	sig := n.ID + n.Kind
+	sig := n.ID + n.Kind + o.portal
 	o.waiting = false
 	for _, to := range []netip.Addr{netip.IPv4Unspecified(), netip.IPv6Unspecified()} {
 		if u, err := o.a.uplinkFor(ctx, to); err == nil {
@@ -232,6 +236,7 @@ func (a *Adapter) battery(ctx context.Context) *bool {
 
 func (o *observer) info(ctx context.Context) platform.NetworkInfo {
 	n := platform.NetworkInfo{Kind: "other", OnBattery: o.battery}
+	o.card, o.portal = "", "?"
 	u, err := o.a.uplinkFor(ctx, netip.IPv4Unspecified())
 	if err != nil {
 		if u, err = o.a.uplinkFor(ctx, netip.IPv6Unspecified()); err != nil {
@@ -246,6 +251,8 @@ func (o *observer) info(ctx context.Context) platform.NetworkInfo {
 		if out, err := o.a.sys.run(ctx, "", ipconfig, "getsummary", u.name); err == nil {
 			n.Secured = wifiSecured(out)
 		}
+		n.CaptivePortal = o.a.captive(ctx, u.name)
+		o.card, o.portal = u.name, boolText(n.CaptivePortal)
 	}
 	mac := ""
 	if u.gateway.IsValid() {

@@ -109,12 +109,16 @@ def main():
     SCHEMAS.update(schemas)
 
     # 1. Every schema must have a valid fixture
+    whole = []
     for name, sch in schemas.items():
         fx = V1 / "fixtures" / f"{name}.json"
         if not fx.exists():
             errs.append(f"schema {name}: missing fixture {fx.name}")
             continue
-        errs += [f"fixture {name}: {e}" for e in validate(json.loads(fx.read_text(encoding="utf-8")), sch)]
+        inst = json.loads(fx.read_text(encoding="utf-8"))
+        errs += [f"fixture {name}: {e}" for e in validate(inst, sch)]
+        if name in ("envelope", "event"):
+            whole.append((name, inst))
 
     # 2. All fixture files (except commands-all.json) must have a schema
     for fx in sorted((V1 / "fixtures").glob("*.json")):
@@ -137,6 +141,14 @@ def main():
         errs += validate(meta["example"]["response"], meta["response"], f"{c}.response")
     for e in man["events"]:
         errs += validate(e["example"], e["data"], f"event {e['event']}")
+    # The two examples of a whole message also fit what they carry.
+    events = {e["event"]: e["data"] for e in man["events"]}
+    for name, inst in whole:
+        sch, part = (cmds.get(inst["command"], {}).get("request"), "payload") if name == "envelope" else (events.get(inst["event"]), "data")
+        if sch is None:
+            errs.append(f"fixture {name}: unknown name")
+        else:
+            errs += validate(inst[part], sch, f"fixture {name}.{part}")
 
     cmd_fx_path = V1 / "fixtures" / "commands-all.json"
     if not cmd_fx_path.exists():

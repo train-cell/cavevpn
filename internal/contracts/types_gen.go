@@ -59,6 +59,7 @@ var CommandKind = map[string]string{
 	"speed.cancel":          "mutate",
 	"speed.results":         "read",
 	"history.clear":         "mutate",
+	"audit.list":            "read",
 	"diagnostics.preview":   "read",
 	"diagnostics.save":      "mutate",
 	"recovery.inspect":      "read",
@@ -105,6 +106,25 @@ type AdviceAskResponse struct {
 	ReasonCode *string  `json:"reasonCode"`
 }
 
+type AuditListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int64  `json:"limit,omitempty"`
+}
+
+type AuditListResponse struct {
+	Items      []AuditListResponseItemsItem `json:"items"`
+	NextCursor *string                      `json:"nextCursor"`
+}
+
+type AuditListResponseItemsItem struct {
+	At         string  `json:"at"`
+	Kind       string  `json:"kind"`
+	Role       string  `json:"role"`
+	Result     string  `json:"result"`
+	ReasonCode *string `json:"reasonCode"`
+	Revision   int64   `json:"revision"`
+}
+
 type Capabilities struct {
 	SchemaVersion int                     `json:"schemaVersion"`
 	Platform      string                  `json:"platform"`
@@ -134,6 +154,12 @@ type ChangePreview struct {
 	AffectedDevices   *int64                   `json:"affectedDevices"`
 	ExpiresAt         string                   `json:"expiresAt"`
 	NeedsConfirmation bool                     `json:"needsConfirmation"`
+	Here              *ChangePreviewHere       `json:"here,omitempty"`
+}
+
+type ChangePreviewHere struct {
+	Notes   []string `json:"notes"`
+	Missing []string `json:"missing,omitempty"`
 }
 
 type ChangePreviewLinesItem struct {
@@ -264,10 +290,13 @@ type ExceptionsAddRequest struct {
 }
 
 type ExceptionsListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int64  `json:"limit,omitempty"`
 }
 
 type ExceptionsListResponse struct {
-	Items []Exception `json:"items"`
+	Items      []Exception `json:"items"`
+	NextCursor *string     `json:"nextCursor,omitempty"`
 }
 
 type ExceptionsRemoveRequest struct {
@@ -420,6 +449,7 @@ type FilterCategory struct {
 	LastGoodFetch    *string                              `json:"lastGoodFetch"`
 	ReasonCode       *string                              `json:"reasonCode,omitempty"`
 	AvailableSources []FilterCategoryAvailableSourcesItem `json:"availableSources,omitempty"`
+	OldSince         *string                              `json:"oldSince,omitempty"`
 }
 
 type FilterCategoryAvailableSourcesItem struct {
@@ -549,9 +579,17 @@ type HealthRunRequest struct {
 }
 
 type HealthRunResponse struct {
-	Snapshot Snapshot `json:"snapshot"`
-	ExitIPV4 *string  `json:"exitIpV4"`
-	ExitIPV6 *string  `json:"exitIpV6"`
+	Snapshot Snapshot                   `json:"snapshot"`
+	ExitIPV4 *string                    `json:"exitIpV4"`
+	ExitIPV6 *string                    `json:"exitIpV6"`
+	PathSize *HealthRunResponsePathSize `json:"pathSize,omitempty"`
+}
+
+type HealthRunResponsePathSize struct {
+	Status     string  `json:"status"`
+	ReasonCode *string `json:"reasonCode,omitempty"`
+	Largest    *int64  `json:"largest,omitempty"`
+	Tunnel     *int64  `json:"tunnel,omitempty"`
 }
 
 type HistoryClearRequest struct {
@@ -678,10 +716,13 @@ type PersonalRulesAddResponse struct {
 }
 
 type PersonalRulesListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int64  `json:"limit,omitempty"`
 }
 
 type PersonalRulesListResponse struct {
-	Items []PersonalRulesListResponseItemsItem `json:"items"`
+	Items      []PersonalRulesListResponseItemsItem `json:"items"`
+	NextCursor *string                              `json:"nextCursor,omitempty"`
 }
 
 type PersonalRulesListResponseItemsItem struct {
@@ -948,6 +989,8 @@ type Snapshot struct {
 	Evidence            []SnapshotEvidenceItem       `json:"evidence"`
 	ExitIP              SnapshotExitIP               `json:"exitIp"`
 	FiltersActive       []string                     `json:"filtersActive"`
+	ControlledBy        *string                      `json:"controlledBy,omitempty"`
+	Missing             []string                     `json:"missing,omitempty"`
 	Operation           *Operation                   `json:"operation"`
 	ReasonCode          *string                      `json:"reasonCode"`
 	PausedUntil         *string                      `json:"pausedUntil"`

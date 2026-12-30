@@ -23,7 +23,7 @@ import (
 
 // Config is what the program puts together for one operating system.
 type Config struct {
-	Engine    engine.Options // Boot, Mono and Users are filled in when empty
+	Engine    engine.Options // Boot, Mono, Users and SignedIn are filled in when empty
 	Transport ipc.Transport
 	// Modules are the other parts of the agent. Some of them read from the
 	// engine, so they are made after it.
@@ -59,6 +59,9 @@ func Run(ctx context.Context, c Config) error {
 	}
 	if c.Engine.Mono == nil {
 		c.Engine.Mono = sinceBoot
+	}
+	if c.Engine.SignedIn == nil {
+		c.Engine.SignedIn = signedIn
 	}
 	if c.Engine.Users == nil {
 		if c.Engine.Users, err = Users(c.Engine.Dir); err != nil {

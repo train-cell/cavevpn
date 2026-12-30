@@ -25,7 +25,8 @@
     },
     "currentVersion": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "\"unknown\" when the service cannot know it. That is so for the app and for its map, which are parts of the program that asks and know their versions themselves. For \"filters\" it is the version of the lists that came with the product; filters.list has the version of each list in use."
     },
     "state": {
       "enum": [

@@ -1,3 +1,6 @@
+// Package storage keeps the settings of the desktop agent in SQLite. Nothing
+// secret is in there: a row has only the name under which the secret store keeps
+// a key.
 package storage
 
 import (
@@ -6,8 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +22,21 @@ import (
 	sqlitelib "modernc.org/sqlite/lib"
 )
 
-// ErrReadOnly means the database or its disk refuses writes.
-var ErrReadOnly = errors.New("READ_ONLY: database cannot be written")
+var (
+	// ErrReadOnly means the database or its disk refuses writes.
+	ErrReadOnly = errors.New("the database cannot be written")
+	// ErrStorageFull means there is no room for a write.
+	ErrStorageFull = errors.New("there is no room for the database")
+	// ErrCorruptDB means the file is damaged or not ours. It stays as it is.
+	ErrCorruptDB = errors.New("the database is damaged")
+	// ErrNewerSchema means a newer version wrote the file. It stays as it is.
+	ErrNewerSchema = errors.New("the database belongs to a newer version")
+	// ErrMigration means the file could not be given the form that this version
+	// needs. It has the form it had, and CopyBeforeUpdate is a checked copy.
+	ErrMigration = errors.New("the database could not be brought up to date")
+	// ErrSecretLeaked means somebody tried to store a key instead of its name.
+	ErrSecretLeaked = errors.New("a key does not belong in the database")
+)
 
 // agentApplicationID marks the file, so the agent never opens the database of
 // the gateway or of another program by mistake. It spells "CVAG".
@@ -109,6 +128,13 @@ CREATE TABLE audit_events (
 	revision INTEGER NOT NULL
 );
 CREATE INDEX audit_events_by_age ON audit_events(at);
+`, `
+-- Until now every line said "ok" as soon as a change was accepted, and nobody
+-- could read it. What may be wrong is not kept.
+DELETE FROM audit_events;
+ALTER TABLE audit_events ADD COLUMN op TEXT;
+ALTER TABLE audit_events ADD COLUMN reason TEXT;
+CREATE INDEX audit_events_by_op ON audit_events(op);
 `}
 
 // Agent is the database of the desktop agent. The engine loads it once and
@@ -151,11 +177,14 @@ func OpenAgent(path string, o AgentOptions) (*Agent, error) {
 		// The step that could go wrong is the one after this line.
 		if err := a.Backup(a.CopyBeforeUpdate()); err != nil {
 			db.Close()
-			return nil, err
+			return nil, errors.Join(ErrMigration, err)
 		}
 	}
 	if err := a.migrate(version); err != nil {
 		db.Close()
+		if version > 0 {
+			err = errors.Join(ErrMigration, err)
+		}
 		return nil, err
 	}
 	_ = os.Chmod(path, 0o600)
@@ -244,8 +273,8 @@ func (a *Agent) Close() error { return a.db.Close() }
 func (a *Agent) CopyBeforeUpdate() string { return a.path + ".before-update" }
 
 // Backup writes a checked copy. The old copy stays until the new one is good.
-// The administrative record is left out: nobody needs it to get going again,
-// and clearing it must not leave another one behind.
+// It has no record of what was done and when: nobody needs that to get going
+// again, and clearing it must not leave another one behind.
 func (a *Agent) Backup(dest string) error {
 	tmp := dest + ".new"
 	_ = os.Remove(tmp)
@@ -253,7 +282,7 @@ func (a *Agent) Backup(dest string) error {
 		_ = os.Remove(tmp)
 		return classify(err)
 	}
-	if err := errors.Join(os.Chmod(tmp, 0o600), withoutAudit(tmp)); err != nil {
+	if err := errors.Join(os.Chmod(tmp, 0o600), withoutRecord(tmp)); err != nil {
 		_ = os.Remove(tmp)
 		return classify(err)
 	}
@@ -264,38 +293,91 @@ func (a *Agent) Backup(dest string) error {
 	return os.Rename(tmp, dest)
 }
 
-func withoutAudit(path string) error {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=secure_delete(ON)")
+// record is everything that tells what was done and when: the log, the finished
+// operations, the replies kept for a request that is sent again, and the old
+// changes, which have no content any more. Of the changes the last one stays: it
+// can still be taken back.
+var record = []string{
+	`DELETE FROM audit_events`,
+	`DELETE FROM operations WHERE finished=1`,
+	`DELETE FROM idempotency WHERE answer IS NOT NULL`,
+	`DELETE FROM policy_revisions WHERE rowid < (SELECT max(rowid) FROM policy_revisions)`,
+}
+
+func withoutRecord(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=secure_delete(ON)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`DELETE FROM audit_events`)
+	// What was running then does not run any more.
+	for _, q := range append(slices.Clone(record), `DELETE FROM operations`, `DELETE FROM idempotency`) {
+		if _, err = db.Exec(q); err != nil {
+			break
+		}
+	}
 	return errors.Join(err, db.Close())
 }
 
-// RestoreAgent puts a backup in place of the database and keeps the replaced
-// file next to it. Only a person may ask for this.
-func RestoreAgent(backup, path string, now time.Time) (kept string, err error) {
+// CheckCopy says when a backup was made. It fails with os.ErrNotExist when
+// there is none, and with another error when this program cannot read it.
+func CheckCopy(backup string) (made time.Time, err error) {
 	if v, err := inspectAgent(backup); err != nil {
-		return "", err
+		return made, err
 	} else if v == 0 {
-		return "", os.ErrNotExist
+		return made, os.ErrNotExist
 	}
-	b, err := os.ReadFile(backup)
+	st, err := os.Stat(backup)
 	if err != nil {
+		return made, err
+	}
+	return st.ModTime(), nil
+}
+
+// RestoreAgent puts a backup in place of the database and keeps the replaced
+// file next to it, if there was one. After an error everything is as it was.
+// Only a person may ask for this.
+func RestoreAgent(backup, path string, now time.Time) (kept string, err error) {
+	if _, err := CheckCopy(backup); err != nil {
 		return "", err
 	}
 	tmp := path + ".restore"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if err := copyFile(backup, tmp); err != nil {
+		os.Remove(tmp)
 		return "", err
 	}
-	kept = path + ".damaged-" + now.UTC().Format("20060102T150405Z")
+	aside := path + ".damaged-" + now.UTC().Format("20060102T150405Z")
+	var moved []string
+	defer func() {
+		if err != nil {
+			os.Remove(tmp)
+			for _, suffix := range moved {
+				_ = os.Rename(aside+suffix, path+suffix)
+			}
+		}
+	}()
 	for _, suffix := range []string{"-wal", "-shm", ""} {
-		if err := os.Rename(path+suffix, kept+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+		switch err := os.Rename(path+suffix, aside+suffix); {
+		case err == nil:
+			moved, kept = append(moved, suffix), aside
+		case !errors.Is(err, os.ErrNotExist):
 			return "", err
 		}
 	}
 	return kept, os.Rename(tmp, path)
+}
+
+// copyFile returns after the new file is on the disk.
+func copyFile(from, to string) error {
+	b, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Sync(), f.Close())
 }
 
 // Exit is a stored exit. Its key, endpoint and expected address are in the
@@ -349,6 +431,19 @@ type PolicyRevision struct {
 	CreatedAt         time.Time
 }
 
+// Event is one line of the log: who did what, when, and how it ended. It names
+// nothing that a person chose.
+type Event struct {
+	ID       int64
+	At       time.Time
+	Kind     string
+	Role     string
+	Op       string // the operation that decides how it ends, if there is one
+	Result   string // pending | ok | error | cancelled | taken-back
+	Reason   string // code of an error
+	Revision int64
+}
+
 // Answer is a remembered reply to a request.
 type Answer struct {
 	UID, Key, Command string
@@ -370,6 +465,16 @@ type AgentState struct {
 	Filters        map[string]json.RawMessage
 	Operations     []contracts.Operation
 	LastPolicy     PolicyRevision
+}
+
+// aKey is what a key of WireGuard looks like.
+var aKey = regexp.MustCompile(`^[A-Za-z0-9+/]{42,43}=$`)
+
+func validRef(ref string) error {
+	if aKey.MatchString(ref) {
+		return ErrSecretLeaked
+	}
+	return nil
 }
 
 const stamp = "2006-01-02T15:04:05.000000000Z"
@@ -515,6 +620,33 @@ func (a *Agent) Answer(ctx context.Context, uid, key string) (Answer, bool, erro
 	return r, true, nil
 }
 
+// Events reads the log from the newest line on, and before is the ID of the line
+// after which to go on, or 0. more says that there are older ones.
+func (a *Agent) Events(ctx context.Context, before int64, limit int, now time.Time) (list []Event, more bool, err error) {
+	if before == 0 {
+		before = math.MaxInt64
+	}
+	rows, err := a.db.QueryContext(ctx, `SELECT id, at, kind, role, COALESCE(op,''), result, COALESCE(reason,''), revision FROM audit_events
+		WHERE id < ? AND at >= ? ORDER BY id DESC LIMIT ?`, before, ts(now.Add(-RecordKept)), limit+1)
+	if err != nil {
+		return nil, false, classify(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e Event
+		var when string
+		if err := rows.Scan(&e.ID, &when, &e.Kind, &e.Role, &e.Op, &e.Result, &e.Reason, &e.Revision); err != nil {
+			return nil, false, classify(err)
+		}
+		e.At = at(when)
+		list = append(list, e)
+	}
+	if len(list) > limit {
+		list, more = list[:limit], true
+	}
+	return list, more, classify(rows.Err())
+}
+
 // Update runs fn in one transaction: either everything it wrote is on disk
 // afterwards, or nothing is.
 func (a *Agent) Update(ctx context.Context, fn func(*Tx) error) error {
@@ -583,7 +715,7 @@ func (t *Tx) PutSetting(key string, v any) {
 
 // PutExit stores an exit without anything secret.
 func (t *Tx) PutExit(e Exit) {
-	if err := errors.Join(ValidateSecretRef(e.SecretRef), ValidateSecretRef(e.AddressRef)); err != nil && t.err == nil {
+	if err := errors.Join(validRef(e.SecretRef), validRef(e.AddressRef)); err != nil && t.err == nil {
 		t.err = err
 	}
 	// These describe the present, not the exit, so they are not stored.
@@ -686,18 +818,49 @@ func (t *Tx) SetPolicyState(id, state string) {
 	t.exec(`UPDATE policy_revisions SET state=? WHERE id=?`, state, id)
 }
 
-// Audit notes an administrative change without its content.
-func (t *Tx) Audit(now time.Time, kind, role, result string, revision int64) {
-	t.exec(`INSERT INTO audit_events(at, kind, role, result, revision) VALUES (?,?,?,?,?)`, ts(now), kind, role, result, revision)
+// Audit adds a line to the log.
+func (t *Tx) Audit(e Event) {
+	t.exec(`INSERT INTO audit_events(at, kind, role, op, result, reason, revision) VALUES (?,?,?,NULLIF(?,''),?,NULLIF(?,''),?)`,
+		ts(e.At), e.Kind, e.Role, e.Op, e.Result, e.Reason, e.Revision)
 }
 
-// ClearAudit deletes the administrative record.
-func (t *Tx) ClearAudit() { t.exec(`DELETE FROM audit_events`) }
+// Ended says in the log how an operation ended, or that what it did was taken
+// back later. Without a line there is nothing to say.
+func (t *Tx) Ended(op, result, reason string) {
+	if op != "" {
+		t.exec(`UPDATE audit_events SET result=?, reason=NULLIF(?,'') WHERE op=?`, result, reason, op)
+	}
+}
 
-// Prune removes what has outlived its use: replies after two days and the
-// administrative record after seven.
+// CutOff ends the lines of what ran when the agent before ended.
+func (t *Tx) CutOff(reason string) {
+	t.exec(`UPDATE audit_events SET result='error', reason=? WHERE result='pending'`, reason)
+}
+
+// DropOperation removes an operation that is over.
+func (t *Tx) DropOperation(id string) { t.exec(`DELETE FROM operations WHERE id=?`, id) }
+
+// ForgetRecord deletes what tells what was done and when. What still runs stays,
+// because the next start has to know that it was cut off.
+func (t *Tx) ForgetRecord() {
+	for _, q := range record {
+		t.exec(q)
+	}
+}
+
+const (
+	// RecordKept is the longest time for which the log and finished operations
+	// stay, and PruneEvery how often Prune has to run for that to be true.
+	RecordKept = 7 * 24 * time.Hour
+	PruneEvery = time.Hour
+)
+
+// Prune removes what has outlived its use: replies after two days, and the
+// record of what was done before it is seven days old.
 func (t *Tx) Prune(now time.Time) {
 	t.exec(`DELETE FROM idempotency WHERE created_at < ?`, ts(now.Add(-48*time.Hour)))
 	t.exec(`DELETE FROM idempotency WHERE (uid, key) NOT IN (SELECT uid, key FROM idempotency ORDER BY created_at DESC LIMIT 5000)`)
-	t.exec(`DELETE FROM audit_events WHERE at < ?`, ts(now.Add(-7*24*time.Hour)))
+	old := ts(now.Add(PruneEvery - RecordKept))
+	t.exec(`DELETE FROM audit_events WHERE at < ?`, old)
+	t.exec(`DELETE FROM operations WHERE finished=1 AND started_at < ?`, old)
 }

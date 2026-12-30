@@ -399,6 +399,24 @@ func (j *Journal) content() (out []byte, err error) {
 	return out, nil
 }
 
+// Tidy takes everything out of the file that is over: which connections there
+// were and when, and what was once in place for them. The way back from what is
+// in place now stays, and what was wanted.
+func (j *Journal) Tidy() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.f == nil {
+		return os.ErrClosed
+	}
+	if j.reading {
+		return ErrReadOnly
+	}
+	if out, err := j.content(); err != nil || int64(len(out)) == j.size {
+		return err
+	}
+	return j.compact()
+}
+
 // closeFirst says that a file can only take the place of another when nobody has
 // either of them open. Windows is like that.
 var closeFirst = runtime.GOOS == "windows"

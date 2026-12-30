@@ -93,6 +93,32 @@
     },
     "needsConfirmation": {
       "type": "boolean"
+    },
+    "here": {
+      "type": "object",
+      "required": [
+        "notes"
+      ],
+      "properties": {
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Reason codes, in the order to show them: when it connects, a sign-in page, the devices around."
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What the profile needs and does not have now. It is not there when nothing is missing."
+        }
+      },
+      "description": "What a profile does on the network the computer is on now.",
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

@@ -963,7 +963,18 @@
       "request": {
         "type": "object",
         "required": [],
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
         "additionalProperties": false
       },
       "response": {
@@ -977,6 +988,13 @@
             "items": {
               "$ref": "exception.schema.json"
             }
+          },
+          "nextCursor": {
+            "description": "Ask again with it for the rest. It is missing or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -995,7 +1013,8 @@
               "createdAt": "2026-12-29T10:00:00Z",
               "expiresAt": "2026-12-29T10:15:00Z"
             }
-          ]
+          ],
+          "nextCursor": null
         }
       }
     },
@@ -1102,7 +1121,18 @@
       "request": {
         "type": "object",
         "required": [],
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
         "additionalProperties": false
       },
       "response": {
@@ -1140,6 +1170,13 @@
               },
               "additionalProperties": false
             }
+          },
+          "nextCursor": {
+            "description": "Ask again with it for the rest. It is missing or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -1154,7 +1191,8 @@
               "includeSubdomains": true,
               "createdAt": "2026-12-29T10:00:00Z"
             }
-          ]
+          ],
+          "nextCursor": null
         }
       }
     },
@@ -2786,7 +2824,8 @@
                 "egressV4",
                 "egressV6",
                 "block",
-                "exitIp"
+                "exitIp",
+                "pathSize"
               ]
             }
           },
@@ -2818,6 +2857,38 @@
               "string",
               "null"
             ]
+          },
+          "pathSize": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "pending",
+                  "pass",
+                  "fail",
+                  "unknown"
+                ]
+              },
+              "reasonCode": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+              },
+              "largest": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The largest packet that came back, in bytes."
+              },
+              "tunnel": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The largest packet that the tunnel takes, in bytes."
+              }
+            },
+            "description": "Only when it was asked for. While it is pending, the same request brings the result a moment later. It changes no state: a tunnel that loses large packets protects all the same.",
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -3250,6 +3321,156 @@
           "cleared": [
             "metrics"
           ]
+        }
+      }
+    },
+    {
+      "command": "audit.list",
+      "kind": "read",
+      "request": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "description": "The action log, the newest line first. Nothing is older than seven days, and nothing is there when the log is off.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "at",
+                "kind",
+                "role",
+                "result",
+                "reasonCode",
+                "revision"
+              ],
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "kind": {
+                  "enum": [
+                    "connect",
+                    "switch",
+                    "cancel",
+                    "disconnect",
+                    "pause",
+                    "resume",
+                    "recovery",
+                    "policy-applied",
+                    "policy-confirmed",
+                    "policy-rolled-back",
+                    "settings-changed",
+                    "exit-saved",
+                    "exit-removed",
+                    "exit-address-confirmed",
+                    "profile-saved",
+                    "profile-removed",
+                    "filters-changed",
+                    "filter-updated",
+                    "exception-added",
+                    "exception-removed",
+                    "personal-rule-added",
+                    "personal-rule-removed",
+                    "gateway-joined",
+                    "gateway-left",
+                    "update-installed"
+                  ]
+                },
+                "role": {
+                  "description": "service: nobody asked, the service did it by itself.",
+                  "enum": [
+                    "user",
+                    "administrator",
+                    "service"
+                  ]
+                },
+                "result": {
+                  "description": "pending: it is not over yet. taken-back: it was applied, and later undone.",
+                  "enum": [
+                    "pending",
+                    "ok",
+                    "error",
+                    "cancelled",
+                    "taken-back"
+                  ]
+                },
+                "reasonCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "example": {
+        "request": {
+          "limit": 50
+        },
+        "response": {
+          "items": [
+            {
+              "at": "2026-12-29T10:02:00Z",
+              "kind": "policy-rolled-back",
+              "role": "service",
+              "result": "ok",
+              "reasonCode": null,
+              "revision": 21
+            },
+            {
+              "at": "2026-12-29T10:01:00Z",
+              "kind": "policy-applied",
+              "role": "user",
+              "result": "taken-back",
+              "reasonCode": null,
+              "revision": 20
+            },
+            {
+              "at": "2026-12-29T10:00:00Z",
+              "kind": "connect",
+              "role": "user",
+              "result": "error",
+              "reasonCode": "NO_HANDSHAKE",
+              "revision": 19
+            }
+          ],
+          "nextCursor": null
         }
       }
     },
