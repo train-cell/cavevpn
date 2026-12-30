@@ -130,6 +130,32 @@ test("without a service the window cannot confirm anything and offers a way on",
   expect(await cave.commands()).toEqual([]);
 });
 
+test("what combined protection lacks is named beside the state and in the details", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ state: "DEGRADED", reasonCode: "FILTERS_INCOMPLETE", missing: ["filter-malware"] }));
+  const panel = cave.page.getByTestId("panel");
+  await expect(panel).toContainText(/malware/i);
+  await expect(panel).not.toContainText("does not know");
+  await cave.page.getByRole("button", { name: "Details" }).click();
+  await expect(cave.page.locator(".details")).toContainText("Missing from combined protection");
+  await expect(cave.page.locator(".details")).toContainText(/malware/i);
+});
+
+test("the connection of another account is named before somebody presses a button", async ({ cave }) => {
+  await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+  const panel = cave.page.getByTestId("panel");
+  await expect(panel).not.toContainText("account");
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ controlledBy: "other" }));
+  await expect(panel).toContainText("Another account that is signed in on this computer controls the connection");
+  await cave.page.getByRole("button", { name: "Details" }).click();
+  await expect(cave.page.getByTestId("controlled-by")).toHaveText("Another account controls the connection.");
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ controlledBy: "administrator" }));
+  await expect(cave.page.getByTestId("controlled-by")).toHaveText("An administrator started the connection.");
+  await expect(panel).not.toContainText("Another account");
+  await cave.page.evaluate(() => window.caveDemo!.agent.push({ controlledBy: "you" }));
+  await expect(cave.page.getByTestId("controlled-by")).toHaveCount(0);
+});
+
 test("the packet size is looked for only when somebody asks, until there is a result", async ({ cave }) => {
   await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
   await cave.page.getByRole("button", { name: "Details" }).click();

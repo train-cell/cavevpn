@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Eye, EyeOff, MessageCircleQuestion, RefreshCw } from "lucide-react";
 import type { Operation, ResponseOf, Snapshot } from "@cavevpn/contracts";
-import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
+import { Alert, Button, Drawer, errorText, lackText, reasonText } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { PROTECTS } from "../state/facts";
@@ -77,6 +77,9 @@ const T = texts({
   code: ["Κωδικός", "ID"],
   codeText: ["Τον ίδιο κωδικό δείχνει και η εντολή «cavevpn status».", "The command “cavevpn status” shows the same ID."],
   offline: ["Δεν έχω στοιχεία από την υπηρεσία.", "There is no data from the service."],
+  lacks: ["Λείπει από τη Συνδυασμένη προστασία", "Missing from combined protection"],
+  "by.other": ["Τη σύνδεση την ελέγχει άλλος λογαριασμός.", "Another account controls the connection."],
+  "by.administrator": ["Τη σύνδεση την άνοιξε ο διαχειριστής.", "An administrator started the connection."],
   size: ["Μέγεθος πακέτων", "Packet size"],
   sizeText: ["Σε κάποια δίκτυα χάνονται τα μεγάλα πακέτα και μερικές σελίδες κολλάνε. Ο έλεγχος ρωτά μόνο την έξοδο.", "On some networks large packets get lost, and some pages hang. The check asks only the exit."],
   sizeCheck: ["Έλεγχος μεγέθους", "Check the size"],
@@ -178,6 +181,7 @@ function Details(): ReactElement {
         </Button>
         {failure ? <Alert tone="bad" live="alert" title={errorText(failure, lang).title}>{errorText(failure, lang).next}</Alert> : null}
       </section>
+      {snapshot.missing?.length ? <Alert tone="wait" title={t("lacks")}>{lackText(snapshot.missing, lang)}</Alert> : null}
       <PublicIp snapshot={snapshot} />
       {ACTIVE_STATES.includes(snapshot.state) ? <Session /> : null}
       {snapshot.activeExitId !== null && ACTIVE_STATES.includes(snapshot.state) ? <PacketSize /> : null}
@@ -256,6 +260,7 @@ function Meaning({ snapshot }: { snapshot: Snapshot }): ReactElement {
           {t("explain")}
         </Button>
       </div>
+      {snapshot.controlledBy === "other" || snapshot.controlledBy === "administrator" ? <p className="cv-muted" data-testid="controlled-by">{t(`by.${snapshot.controlledBy}`)}</p> : null}
       <div role="status" data-testid="advice">
         {advice.text ? <AdviceText key={advice.text.adviceId} advice={advice.text} /> : null}
       </div>

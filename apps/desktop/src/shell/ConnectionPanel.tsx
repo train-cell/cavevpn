@@ -95,10 +95,10 @@ const T = texts({
 });
 
 /** Reasons that mean "the server did not answer". */
-const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "TUNNEL_LOST", "TUNNEL_SILENT"]);
+const NO_ANSWER = new Set(["TIMEOUT", "NO_HANDSHAKE", "NO_HANDSHAKE_ON_WIFI", "TUNNEL_LOST", "TUNNEL_SILENT"]);
 
 /** With these a block ends without anybody: the service keeps looking for the exit behind it. "Lost" says so in its own text. */
-const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE"]);
+const COMES_BACK = new Set(["TIMEOUT", "NO_HANDSHAKE", "NO_HANDSHAKE_ON_WIFI"]);
 
 /** After this long without a result the panel says so, with a code. */
 const SLOW_MS = 30_000;
@@ -410,7 +410,7 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
       return (
         <Alert tone={bad ? "bad" : "wait"} {...(panel.kind === "unsure" ? { icon: <ShieldQuestion size={18} aria-hidden="true" /> } : {})} title={reason ? reason.title : names}>
           <p>
-            {snapshot.reasonCode ? advice(snapshot.reasonCode) : null} {reason ? names : null} <Explain />
+            {snapshot.missing?.length ? lackText(snapshot.missing, lang) : snapshot.reasonCode ? advice(snapshot.reasonCode) : null} {reason ? names : null} <Explain />
           </p>
         </Alert>
       );
@@ -491,6 +491,15 @@ function Notice({ panel }: { panel: Panel }): ReactElement | null {
     return (
       <Alert tone="bad" title={text.title} actions={last.reasonCode === "GATEWAY_OTHER_ROUTE" ? <OpenProfile panel={panel} /> : undefined}>
         {unverified ? t("noAddress") : (silent(last.reasonCode) ?? text.next)}
+      </Alert>
+    );
+  }
+  // Said before somebody presses a button that the service would refuse.
+  if (snapshot?.controlledBy === "other") {
+    const text = reasonText("CONTROLLED_BY_OTHER", lang);
+    return (
+      <Alert tone="neutral" title={text.title}>
+        {text.next}
       </Alert>
     );
   }
