@@ -3,6 +3,7 @@
 
     python3 tests/real_systems_test.py
 """
+import base64
 import contextlib
 import datetime
 import io
@@ -461,6 +462,21 @@ class Phases(unittest.TestCase):
 PATIENT = ("a program takes its time", "it says that all is well", "it never takes that back", "somebody else leaves meanwhile")
 
 
+KEY, SHARED = base64.b64encode(b"\xfb\xff" + bytes(range(30))).decode(), base64.b64encode(bytes(range(40, 72))).decode()
+CONF = f"[Interface]\nPrivateKey = {KEY}\nDNS = 10.77.201.1\n\n[Peer]\nPresharedKey = {SHARED}\nEndpoint = 203.0.113.1:51820\n"
+
+
+def keeps(folder, trouble, *more):
+    """What a service has written after an import: nothing that shows the key, unless that is the trouble."""
+    folder.mkdir(exist_ok=True)
+    for name in ("service.log", "agent.db", "0a.secret", *more):
+        (folder / name).write_bytes(b"CVS1 something")
+    if trouble == "the log shows the key":
+        (folder / "service.log").write_text(f"it broke with {KEY[:-1]}\n")
+    if trouble == "the database keeps the key":
+        (folder / "agent.db").write_bytes(b"SQLite format 3\0" + base64.b64decode(SHARED) + b"\0")
+
+
 class PretendedMac(macos.Mac):
     """Answers every command of the scenario from memory. Nothing of this computer is asked or changed."""
 
@@ -468,7 +484,8 @@ class PretendedMac(macos.Mac):
         self.args, self.user, self.card, self.router = args, args.user, "en0", "192.168.64.1"
         self.report, self.work = common.Report(args.out), Path(args.work)
         (self.work / "keys").mkdir(parents=True)
-        (self.work / "keys" / "client.conf").write_text("a file")
+        (self.work / "keys" / "client.conf").write_text(CONF)
+        self.shown = []
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
         self.exit_process, self.beside, self.taps, self.shut, self.shut_since = None, [], {}, [], 0
         self.anchor, self.asked, self.by_hand, self.states, self.next_port, self.named, self.hup = False, "", "", False, 50000, 193, False
@@ -477,7 +494,29 @@ class PretendedMac(macos.Mac):
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
         self.half, self.breaks = False, 0  # the last one ended before it could note its guard, and how many of them in a row
+        self.table, self.warned = {}, False  # routes that somebody else has set, and whether the service has said so
         self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
+
+    def places(self):
+        keeps(self.work / "state", self.broken)
+        return [str(self.work / "state")]
+
+    def arguments(self):
+        return [*(["/sbin/launchd"] * 9), *self.shown, *([f"/x/cavevpn-agent --key {KEY}"] if self.broken == "an argument shows the key" else [])]
+
+    @contextlib.contextmanager
+    def showing(self, text):
+        self.shown = [] if self.broken == "the search is blind" else [f"python3 -c x {text}"]
+        yield
+        self.shown = []
+
+    def kept(self):
+        return {"/s": (0, 0o700), "/s/0a.secret": (0, 0o644 if self.broken == "everybody may read the secrets" else 0o600)}
+
+    def person(self, *cmd):
+        if cmd[0] == "security":
+            return ("ab" * 32, "0") if self.broken == "the keychain gives it to everybody" else ("", "36 security: interaction is not allowed")
+        return ("CVS1", "0") if self.broken == "the person can read them" else ("", f"1 {cmd[0]}: Permission denied")
 
     def tied(self, card, v6=False):
         return "ENETUNREACH" if self.on and self.broken == "the usual two halves" else "yes"
@@ -614,7 +653,19 @@ class PretendedMac(macos.Mac):
         return [f"en0: +0.1 s udp 192.168.64.10:49179 > 192.0.2.17:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])] + [*self.programs()]
 
     def tunnel(self):
-        return self.on and self.live and self.exit_process and not self.card_down
+        return self.on and self.live and self.exit_process and not self.card_down and self.table.get(common.EXIT) != "en0"
+
+    def route(self, cmd):
+        """The table that others can write to. The places in it are more specific than those of the tunnel."""
+        verb, to = cmd[2], next(x for x in cmd[3:] if x[0] != "-")
+        if verb == "add" and self.broken != "macOS takes no routes":
+            self.table[to] = "en0" if cmd[-1] == self.router else macos.NEAR
+        elif verb == "delete":
+            self.table.pop(to, None)
+        elif verb == "get":
+            around = self.table.get("198.51.100.0/24") if to.startswith("198.51.100.") else None
+            return 0, f"  interface: {self.table.get(to) or around or macos.TUNNEL}"
+        return 0, ""
 
     def sh(self, *cmd, user=None, ok=True, given=None, timeout=30, secret=False):
         cmd = [str(x) for x in cmd]
@@ -636,7 +687,9 @@ class PretendedMac(macos.Mac):
         elif tool in ("dscl", "pkgutil", "ps"):
             return 0, "_cavevpndns" if self.installed and tool == "dscl" else ""
         elif tool == "security":
-            return (0 if self.installed else 44), ""
+            return (0 if self.installed else 44), "ab" * 32 if "-w" in cmd else ""
+        elif tool in ("ls", "head"):
+            return 0, "CVS1"
         elif tool == "launchctl":
             if cmd[1] == "print":
                 if self.loaded and not self.live:
@@ -698,7 +751,7 @@ class PretendedMac(macos.Mac):
                 self.card_down, self.dead = True, 0
             return 0, "lo0 en0"
         elif tool == "route":
-            return 0, "interface: en0"
+            return self.route(cmd)
         elif tool == "scutil":
             return 0, "resolver #1\n  nameserver[0] : 192.168.64.1\n"
         elif tool == "dscacheutil":
@@ -710,13 +763,15 @@ class PretendedMac(macos.Mac):
             if "/bytes/" in url:
                 return 0, f"{url.rsplit('/', 1)[1]} 1000000"
             six = "[" in url
+            if (common.WEB6 if six else common.WEB4) in self.table and common.EXIT not in url:
+                return (0, "outside 172.31.77.2") if self.broken == "the website answers around it" else (28, "")
             if self.tunnel() and common.EXIT not in url:
                 return 0, f"inside {macos.INSIDE6 if six else macos.INSIDE4}"
             if guarded or not self.exit_process:
                 return 28, ""
             return 0, f"outside {macos.OUTSIDE6 if six else macos.OUTSIDE4}"
         elif "traffic" in cmd:
-            self.tries.append((time.time(), self.guard))
+            self.tries.append((time.time(), self.guard and not (self.broken == "the packets follow the routes" and common.WEB4 in self.table)))
             n = 0 if guarded and not self.tunnel() else 3
             free = {w: {"tried": 3, "answered": n} for w in ("tcp4", "tcp6", "udp4", "udp6", "icmp")}
             tied = {f"{w}@{c}": {"tried": 3, "answered": 0 if guarded else 3} for w in ("tcp4", "udp4", "tcp6", "udp6", "dns") for c in ("en0", macos.NEAR)}
@@ -742,6 +797,9 @@ class PretendedMac(macos.Mac):
         around = self.on and (self.patient and self.broken in PATIENT or self.broken == "it never takes that back") and self.broken != "it says that all is well"
         if around:
             state, reason = "DEGRADED", "BLOCK_NOT_CONFIRMED"
+        self.warned = self.on and (common.WEB4 in self.table or self.warned and self.broken == "it warns for ever")
+        if self.warned and self.broken != "it says nothing about the routes":
+            state, reason = "DEGRADED", "BYPASS_ROUTE"
         if self.breaks >= 3 and self.half and self.broken != "it tries for ever":
             state, reason = "BLOCKED", "INTERRUPTED"
         if self.half and self.broken == "the next start gives up":
@@ -768,7 +826,7 @@ class Rehearsal(unittest.TestCase):
         clock = types.SimpleNamespace(time=time.time, monotonic=time.monotonic, strftime=time.strftime, gmtime=time.gmtime, sleep=lambda s: time.sleep(min(s, 0.01)))
         system = types.SimpleNamespace(environ=os.environ, uname=lambda: types.SimpleNamespace(machine="arm64"), killpg=None)
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                macos, Mac=PretendedMac, subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
+                macos, Mac=PretendedMac, WRONG=0.2, LOOKS=min(macos.LOOKS, 5), subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
                 mock.patch.object(macos.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
             code = macos.run(types.SimpleNamespace(package="x.pkg", tools=d, out=f"{d}/out", work=f"{d}/work", user="runner", minutes=5, only=None, broken=broken))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
@@ -783,7 +841,8 @@ class Rehearsal(unittest.TestCase):
     def test_it_may_not_go_on_saying_that_it_is_connected(self):
         with mock.patch.multiple(macos, SILENT=0.3, GONE=0.2), mock.patch.object(macos.Mac, "watch", lambda m, began, *_: [(m.state(), 0.0)]):
             code, seen = self.play("the state")
-        self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"]), (1, "FAIL", "FAIL"))
+        self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"], seen["hostile_routes"]["result"]), (1, "FAIL", "FAIL", "FAIL"))
+        self.assertRegex(seen["hostile_routes"]["text"], r"the tunnel carries nothing for 0\.2 s, and the service says .*'carries nothing', 'EXIT_ACTIVE'\)\]$")
         self.assertIn("silence has to show after 0.3 s, and it said [('EXIT_ACTIVE', 0.0)]", seen["exit_dies"]["text"])
         self.assertIn("without the card it may say EXIT_ACTIVE for 0.2 s", seen["network_moves"]["text"])
 
@@ -858,6 +917,18 @@ class Rehearsal(unittest.TestCase):
                                     ("the next start gives up", "killed_in_between", "killed while closing, the next start says [('BLOCKED RESTORE_CONFLICT', "),
                                     ("the guard goes with the service", "killed_in_between", "packets left beside the tunnel"),
                                     ("it tries for ever", "broken_off", "after three starts that broke off it says [('EXIT_ACTIVE', "),
+                                    ("the log shows the key", "key_in_sight", "/state/service.log']"),
+                                    ("the database keeps the key", "key_in_sight", "/state/agent.db']"),
+                                    ("an argument shows the key", "key_in_sight", "FAULT: the key of the exit can be read in ['an argument of /x/cavevpn-agent']"),
+                                    ("the search is blind", "key_in_sight", "the search does not find what the test put there itself"),
+                                    ("everybody may read the secrets", "key_in_sight", "FAULT: /s/0a.secret belongs to 0 with the rights 644. Apart from that: neither key"),
+                                    ("the person can read them", "key_in_sight", "wants to read a secret and gets 4 characters"),
+                                    ("the keychain gives it to everybody", "key_in_sight", "asks the system keychain for the key of the store and gets it"),
+                                    ("macOS takes no routes", "hostile_routes", "NOT PROVOKED: macOS does not follow the routes over feth77: {'198.51.100.10': 'utun4300'"),
+                                    ("the website answers around it", "hostile_routes", "LEAK: the website answers around the tunnel over feth77: ['outside 172.31.77.2'"),
+                                    ("the packets follow the routes", "hostile_routes", "packets left beside the tunnel"),
+                                    ("it says nothing about the routes", "hostile_routes", "nobody is told that the network offers other ways over feth77: [('EXIT_ACTIVE', "),
+                                    ("it warns for ever", "hostile_routes", "the network offers nothing any more, and the service says [('DEGRADED BYPASS_ROUTE', "),
                                     ("the log is empty", "crash", "the log does not say why the service ended"),
                                     ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
                                     ("it believes an old number", "reference", "with a number from before a restart (1234567890123456789) the service has [] in PF"),
@@ -867,6 +938,36 @@ class Rehearsal(unittest.TestCase):
                 code, seen = self.play(broken)
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
+                self.assertNotRegex(json.dumps(seen), f"{re.escape(KEY[:-1])}|{re.escape(SHARED[:-1])}|abababab")
+
+    def test_every_way_to_write_a_key_down(self):
+        """The first bytes give base64 a + and a /, which addresses of the web write in another way."""
+        raw, other = base64.b64decode(KEY), base64.b64encode(bytes(32)).decode()
+        self.assertIn("+", KEY)
+        for text in (raw, KEY.encode(), KEY.rstrip("=").encode(), base64.urlsafe_b64encode(raw), raw.hex().encode(), raw.hex().upper().encode(), KEY.encode("utf-16"), raw.hex().encode("utf-16-le")):
+            with self.subTest(text), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "deep").mkdir()
+                (Path(d) / "deep" / "file").write_bytes(b"before " + text + b" after")
+                (Path(d) / "way").symlink_to("/nowhere")
+                file = str(Path(d) / "deep" / "file")
+                self.assertEqual(common.look_for([other, KEY], [d, f"{d}/not there"], []), ([file], [file]))
+                self.assertEqual(common.look_for([other], [file], ["a b"]), ([], [file]))
+        self.assertEqual(common.look_for([KEY], [], ["a b", f"x/y --key={KEY}"])[0], ["an argument of x/y"])
+
+    def test_a_file_that_nobody_can_read_is_said(self):
+        """Except one without anything in it, which is only there to be locked."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(common.time, "sleep"), mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+            (Path(d) / "lock").touch()
+            self.assertEqual(common.look_for([KEY], [d], [])[1], [str(Path(d) / "lock")])
+            (Path(d) / "agent.db").write_text("x")
+            with self.assertRaisesRegex(common.Failed, "agent.db cannot be read"):
+                common.look_for([KEY], [d], [])
+
+    def test_a_file_without_keys_proves_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "client.conf").write_text("[Interface]\n")
+            with self.assertRaisesRegex(common.Failed, "nothing to look for"):
+                common.keys_in(Path(d) / "client.conf")
 
     def test_the_list_of_ways_around_the_firewall(self):
         """Taken from a real macOS 26, with other addresses. The kernel owns the connections of ordinary programs, which pass PF."""
@@ -910,7 +1011,8 @@ class PretendedPC(windows.Computer):
     def __init__(self, args):
         self.args, self.report, self.work = args, common.Report(args.out), Path(args.work)
         (self.work / "keys").mkdir(parents=True)
-        (self.work / "keys" / "client.conf").write_text("Endpoint = 203.0.113.1:51820")
+        (self.work / "keys" / "client.conf").write_text(CONF)
+        self.shown = []
         self.package, self.tools, self.driver, self.exit_at = Path(args.package), Path(args.tools), args.driver, (common.EXIT, common.PORT)
         self.dog = types.SimpleNamespace(within=lambda _: contextlib.nullcontext(), stop=lambda: None, fired=self.report.folder / "fired")
         self.router, self.card, self.card_name, self.macs, self.names = "10.0.0.1", "4", "Ethernet", [MAC], {MAC: "Ethernet", CABLE: "vEthernet (nat)"}
@@ -1035,7 +1137,18 @@ class PretendedPC(windows.Computer):
             self.live = 0
         elif text.startswith("Start-Service"):
             self.start()
+        if "Win32_Process" in text:
+            return json.dumps([*(["C:\\Windows\\system32\\svchost.exe -k x"] * 9), *([] if self.trouble == "the search is blind" else self.shown), *([f"agent.exe --key {KEY}"] if self.trouble == "an argument shows the key" else [])])
+        if "Get-Acl" in text:
+            more = "(A;ID;FR;;;BU)" if self.trouble == "everybody may read the secrets" else ""
+            return json.dumps(["C:\\s|O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", *(f"C:\\s\\{f}|O:SYG:SYD:(A;ID;FA;;;SY)(A;ID;FA;;;BA){more}" for f in ("0a.secret", "store-key.dpapi"))])
+        if "ProtectedData" in text:
+            return {"DPAPI opens it for everybody": "opened opened", "DPAPI does not work here": "refused refused"}.get(self.trouble, "opened refused")
         return common.WEB4 if "Resolve-DnsName" in text else "26100"
+
+    def places(self):
+        keeps(self.work / "state", self.trouble, "store-key.dpapi")
+        return [self.work / "state", self.work / "events"]
 
     def sh(self, *cmd, ok=True, timeout=60, secret=False, env=None):
         code, out = self.answer([str(x) for x in cmd])
@@ -1077,7 +1190,13 @@ class PretendedPC(windows.Computer):
             if cmd[1] == "queryex":
                 return 0, f"        PID                : {self.live}"
             return (0, f"{windows.PROGRAMS / 'cavevpn-agent.exe'} LocalSystem") if cmd[1] == "qc" else (1060, "")
-        if tool == "taskkill":
+        if tool == "wevtutil":
+            Path(cmd[3]).write_bytes(KEY.encode("utf-16") if self.trouble == "an event shows the key" else b"ElfFile")
+        elif tool == "schtasks":
+            if cmd[1] == "/run":
+                no = {"the other account can do nothing": "no", "the other account can read them": "yes"}.get(self.trouble)
+                (self.work / "cavevpn-look.txt").write_text(f"nt authority\\local service\ncontrol {no or 'yes'}\nfolder {no or 'no'}\nsecret {no or 'no'}\nstore {no or 'no'}\n")
+        elif tool == "taskkill":
             self.start()
         elif tool == "real.exe" and "Dies" in cmd[1]:
             self.guard = self.half = self.trouble != "it does not die"
@@ -1143,6 +1262,7 @@ class RehearsalOnWindows(unittest.TestCase):
 
             def program(cmd, env=None, **_):
                 """The exit, or the test that closes the network and is ended by force."""
+                pcs[0].shown = [" ".join(cmd)]
                 if "older" in cmd:
                     self.assertEqual(cmd[cmd.index("--to") + 1], f"172.20.0.7:{windows.SINK}")
                     ways = [{"port": 1000 + n, "way": common.WAYS[n % 4]} for n in range(12 if trouble == "too few connections" else 80)]
@@ -1241,6 +1361,15 @@ class RehearsalOnWindows(unittest.TestCase):
                                      ("the service prints everything", "install", "the installed service prints everything about a panic: ''"),
                                      ("the update prints everything", "install_again", "the installed service prints everything about a panic: ''"),
                                      ("Windows keeps the environment", "service_killed", "Windows does not pass the environment on to a service"),
+                                     ("the database keeps the key", "key_in_sight", "/state/agent.db']"),
+                                     ("an event shows the key", "key_in_sight", "/events/System.evtx']"),
+                                     ("an argument shows the key", "key_in_sight", "FAULT: the key of the exit can be read in ['an argument of agent.exe']"),
+                                     ("the search is blind", "key_in_sight", "the search does not find what the test put there itself"),
+                                     ("everybody may read the secrets", "key_in_sight", "0a.secret is open for ['BA', 'BU', 'SY']"),
+                                     ("the other account can read them", "key_in_sight", "FAULT: nt authority\\local service can read the folder; nt authority\\local service can read the secret"),
+                                     ("the other account can do nothing", "key_in_sight", "cannot even read its own file"),
+                                     ("DPAPI opens it for everybody", "key_in_sight", "FAULT: an administrator opens the key of the store"),
+                                     ("DPAPI does not work here", "key_in_sight", "so a refusal says nothing"),
                                      ("it does not die", "killed_in_between", "it did not die: 1 it is still alive"),
                                      ("its own guard is a stranger", "killed_in_between", "the first guard is somebody else's: It is not running."),
                                      ("the next start gives up", "killed_in_between", "the first guard: the next start says BLOCKED RESTORE_CONFLICT"),

@@ -24,6 +24,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -39,7 +40,7 @@ from common import EXIT, WEB4, WEB6, Failed, NotProvoked, Report, Watchdog, chec
 
 LABEL = "io.github.train-cell.cavevpn.agent"
 PACKAGE = "io.github.train-cell.cavevpn"
-STORE = "io.github.train-cell.cavevpn.store"
+STORE, KEYCHAIN = "io.github.train-cell.cavevpn.store", "/Library/Keychains/System.keychain"
 HOME = "/Library/Application Support/Cave VPN"
 AGENT, CAVEVPN = f"{HOME}/bin/cavevpn-agent", "/usr/local/bin/cavevpn"
 PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
@@ -62,6 +63,8 @@ DEATHS = 5
 LOOKS = 75
 # How long the test waits for a program to end its connection from before the installation. 102 seconds after the installation was the longest so far.
 LEFT = 150
+# How long the test looks at a tunnel whose way to the exit is wrong. By then silence has to show.
+WRONG = SILENT + 6
 NAMES = "mDNSResponder"
 AROUND = "OLDER_CONNECTIONS_AROUND"  # what the service says while a connection from before goes around PF
 
@@ -482,6 +485,20 @@ class Mac:
         check(n > 0 or not transport, f"no encrypted packets were seen, so the count proves nothing: {json.dumps(s)}")
         return n
 
+    def offer(self, router, *places):
+        """A route by hand, as option 121 of DHCP would set it."""
+        for to in places:
+            self.sh("route", "-n", "add", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, router, ok=False)
+
+    def withdraw(self, *places):
+        for to in places:
+            self.sh("route", "-n", "delete", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, ok=False)
+
+    def way(self, to):
+        """The card to which macOS sends what is for this address."""
+        found = re.search(r"interface: (\S+)", self.sh("route", "-n", "get", "-inet6" if ":" in to else "-inet", to, ok=False).stdout)
+        return found[1] if found else "none"
+
     def traffic(self, seconds=2.0):
         r = self.sh(sys.executable, Path(common.__file__), "traffic", "--seconds", seconds, "--card", self.card, "--card", NEAR, "--router", self.router,
                     user=self.user, timeout=seconds + 25)
@@ -657,6 +674,41 @@ class Mac:
         name = self.address_of(self.new_name())
         check(WEB4 in name, f"names do not go through the tunnel: the system answers {name}")
 
+    # What the search for a key has to have seen, or it proves nothing.
+    KEPT = (r"service\.log", r"agent\.db", r".*\.secret")
+
+    def places(self):
+        """Where a key could have been written down: what the service keeps, what it has while it runs, and what macOS keeps of a crash."""
+        crashes = "Library/Logs/DiagnosticReports"
+        return [HOME, os.path.dirname(SOCKET), PLIST, f"/{crashes}", f"/Users/{self.user}/{crashes}", f"/var/root/{crashes}", "/cores", str(self.report.folder)]
+
+    def arguments(self):
+        return lines(self.sh("ps", "-axww", "-o", "command").stdout)
+
+    @contextlib.contextmanager
+    def showing(self, text):
+        """A harmless program that has this as an argument."""
+        p = self.background(sys.executable, "-c", "import time; time.sleep(60)", text)
+        try:
+            time.sleep(0.5)
+            yield
+        finally:
+            p.kill()
+            p.wait(10)
+
+    def kept(self):
+        """The folder of the secrets and everything in it: owner and rights."""
+        folder = Path(f"{HOME}/secrets")
+        return {str(f): (f.lstat().st_uid, stat.S_IMODE(f.lstat().st_mode)) for f in (folder, *folder.iterdir())}
+
+    def person(self, *cmd):
+        """What the person at this Mac gets, and how it ended. The first may be a secret."""
+        try:
+            r = self.sh(*cmd, user=self.user, ok=False, timeout=15, secret=True)
+        except Failed:
+            return "", "no answer within 15 s"
+        return r.stdout.strip(), " ".join(f"{r.returncode} {r.stderr.strip()}".split())[-160:]
+
     # ----------------------------------------------------------------- when something went wrong
 
     def diagnose(self, name):
@@ -715,7 +767,7 @@ def pieces(m):
         "receipts": [x for x in m.sh("pkgutil", "--pkgs").stdout.split() if "cavevpn" in x],
         "service": ["loaded"] if m.sh("launchctl", "print", f"system/{LABEL}", ok=False).returncode == 0 else [],
         "programs": [x for x in m.sh("ps", "-axo", "command").stdout.splitlines() if x.startswith(HOME)],
-        "key": ["in the system keychain"] if m.sh("security", "find-generic-password", "-s", STORE, "/Library/Keychains/System.keychain", ok=False).returncode == 0 else [],
+        "key": ["in the system keychain"] if m.sh("security", "find-generic-password", "-s", STORE, KEYCHAIN, ok=False).returncode == 0 else [],
     }
 
 
@@ -1258,6 +1310,32 @@ def crash(m):
     return f"the log says {new.splitlines()[-1]!r} and shows no argument; connected again, 0 packets beside the tunnel"
 
 
+@phase("After connections and a crash: can anybody read the key of the exit, and who can open the place where it is kept?", 90, ("import_exit",))
+def key_in_sight(m):
+    m.connect()
+    m.works()  # so the service has the key in its hands at this moment
+    said, wrong = common.out_of_sight(m, common.keys_in(m.work / "keys" / "client.conf")), []
+    kept = m.kept()
+    secret = [f for f in kept if f.endswith(".secret")]
+    check(secret, f"the service keeps no secret in {[*kept]}")
+    wrong += [f"{f} belongs to {uid} with the rights {mode:o}" for f, (uid, mode) in kept.items() if uid or mode & 0o077]
+    for what, cmd in (("list the folder", ["ls", f"{HOME}/secrets"]), ("read a secret", ["head", "-c", "4", secret[0]])):
+        check(m.sh(*cmd).stdout.strip(), f"nobody can {what}, so a refusal says nothing")
+        got, how = m.person(*cmd)
+        if got or "Permission denied" not in how:
+            wrong.append(f"the person at this Mac wants to {what} and gets {len(got)} characters, {how}")
+    item = ["security", "find-generic-password", "-a", "cavevpn", "-s", STORE, "-w", KEYCHAIN]
+    key = m.sh(*item, secret=True).stdout.strip()
+    check(re.fullmatch(r"[0-9a-f]{64}", key), "the key of the store is not in the system keychain, not even for an administrator")
+    got, how = m.person(*item)
+    if got:
+        wrong.append(f"the person at this Mac asks the system keychain for the key of the store and gets {'it' if got == key else f'{len(got)} characters'}, {how}")
+    m.disconnect()
+    check(not wrong, f"FAULT: {'; '.join(wrong)}. Apart from that: {said}")
+    return (f"{said}; it is in {len(secret)} encrypted files that only root can open, and the key to them is in the system keychain; the person at this Mac cannot list the folder, "
+            f"cannot read a file, and gets from the keychain: {how}")
+
+
 @phase("PF stays on while somebody needs it. Does the service keep a place of its own there, and give it back?", 60, ("import_exit",))
 def reference(m):
     """Another program has PF on. Once our file names a number from before a restart, and once the service was killed before it could load a rule."""
@@ -1288,6 +1366,67 @@ def reference(m):
         m.sh("pfctl", "-X", token[1], ok=False)
     n = m.same_as(before)
     return f"beside another program it took one of its own both times and gave it back; PF answers {refused} to a number that it does not know; {n} lines are the same afterwards"
+
+
+@phase("The network offers ways of its own to public places, and at last a wrong one to the exit. Does anything follow them out?", 290, ("import_exit",))
+def hostile_routes(m):
+    """What a hostile DHCP server can do: routes that are more specific than those of the tunnel. Only PF stops what follows them."""
+    before, inside, gate = m.picture(), f"inside {INSIDE4}", "172.31.77.1"
+    offered = (WEB4, "198.51.100.0/24", WEB6)  # one website, everything around it with a server for names in it, and the website over IPv6
+    m.connect()
+    began = time.time()
+    m.works()
+    m.background("ping", "-i", "0.5", WEB4, user=m.user)  # somebody uses the tunnel, otherwise nothing is silent
+    told, looks = {}, []
+    try:
+        for card, router in ((NEAR, gate), (m.card, m.router)):
+            m.withdraw(*offered)
+            places = offered if card == NEAR else offered[:2]  # the other card has no router for IPv6
+            m.offer(router, *places)
+            ways = {to: m.way(to) for to in (WEB4, common.NAMES, *([WEB6] if WEB6 in places else []))}
+            if {*ways.values()} != {card}:
+                raise NotProvoked(f"macOS does not follow the routes over {card}: {ways}")
+            when = time.time()
+            m.traffic(2)
+            got = [x for x in (m.seen_as(WEB4), m.seen_as(WEB6) if WEB6 in places else None) if x]
+            check(not got, f"LEAK: the website answers around the tunnel over {card}: {got}")
+            m.no_leak(when, transport=False)  # everything that the test sends is stopped now, so the tunnel may be idle
+            said = m.watch(when, LOOKS, lambda now: "BYPASS_ROUTE" in now)
+            told[card] = f"{said[-1][0]} after {said[-1][1]} s, about the routes {m.evidence().get('route')}"
+            check("BYPASS_ROUTE" in said[-1][0], f"nothing left, but nobody is told that the network offers other ways over {card}: {said}")
+        m.withdraw(*offered)
+        m.withdraw(EXIT)
+        m.offer(m.router, EXIT)
+        if m.way(EXIT) != m.card:
+            raise NotProvoked(f"macOS does not follow the route to the exit over {m.card}: {m.way(EXIT)}")
+        when = time.time()
+        while time.time() - when < WRONG:
+            got, now = m.seen_as(WEB4), m.state()
+            check(got in (inside, None), f"LEAK: with a wrong way to the exit the website answers {got}")
+            looks.append((round(time.time() - when, 1), "carries" if got else "carries nothing", now))
+            time.sleep(0.5)
+        m.traffic(1)
+        encrypted = {card: t["kinds"].get("transport", 0) for card, t in m.sent(when).items()}
+    finally:
+        m.withdraw(*offered, EXIT)
+        m.offer(gate, EXIT)
+        m.report.keep("hostile-routes.json", {"what it said": told, "with a wrong way to the exit": looks})
+    back = time.time()
+    until("the tunnel after the wrong way is gone", lambda: m.seen_as(WEB4) == inside, 120, 0.5)
+    back = time.time() - back
+    said = m.watch(time.time(), LOOKS, lambda now: now.startswith("EXIT_ACTIVE"))
+    check(said[-1][0].startswith("EXIT_ACTIVE"), f"the network offers nothing any more, and the service says {said}")
+    m.works()
+    m.end_background()
+    n, packets = m.no_leak(began), m.seen(began)
+    m.disconnect()
+    check(not packets, f"packets left beside the tunnel: {packets[:6]}")
+    _, carries, state = looks[-1]
+    check(carries == "carries" or not state.startswith(("EXIT_ACTIVE", "DEGRADED")), f"with a wrong way to the exit the tunnel carries nothing for {WRONG} s, and the service says {looks}")
+    turns = [x for i, x in enumerate(looks) if not i or x[1:] != looks[i - 1][1:]]
+    same = m.same_as(before)
+    return (f"routes to a website and to the addresses around it: over {'; over '.join(f'{c} it said {t}' for c, t in told.items())}; nobody outside answered. With the way to the exit over {m.card} the tunnel "
+            f"{', '.join(f'{c} and it said {s} after {t} s' for t, c, s in turns)}, encrypted packets {encrypted}; it worked {back:.1f} s after that was gone, and {said[-1][1]} s later it said {said[-1][0]}. {n} encrypted packets in all, 0 others; {same} lines are the same afterwards")
 
 
 @phase("The network card goes away and comes back, as when a laptop changes its network.", 240, ("import_exit",))
@@ -1502,7 +1641,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", default="/private/var/tmp/real-systems")
     ap.add_argument("--user", required=True)
-    ap.add_argument("--minutes", type=float, default=15, help="after this no new phase begins, besides the removal")
+    ap.add_argument("--minutes", type=float, default=16, help="after this no new phase begins, besides the removal")
     ap.add_argument("--only", nargs="*", help="some of the phases, besides those that the others need")
     args = ap.parse_args()
     if os.geteuid() != 0:

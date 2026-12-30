@@ -42,6 +42,7 @@ CAVEVPN = PROGRAMS / "cavevpn.exe"
 NAMES = r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig"
 INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
 DRIVER = "signed-wireguard-driver"
+SECRETS, ENTROPY = f"{DATA}\\secrets", "cavevpn secret store 1"  # internal/secrets/keeper_windows.go
 
 PICTURE = r"""
 $ErrorActionPreference = 'SilentlyContinue'
@@ -347,6 +348,52 @@ class Computer:
         said = self.sh("reg", "query", f"{SERVICES}\\{SERVICE}", "/v", "Environment", ok=False).stdout
         check(re.search(r"REG_MULTI_SZ\s+GOTRACEBACK=none\s*$", said), f"the installed service prints everything about a panic: {said.strip()!r}")
 
+    # What the search for a key has to have seen, or it proves nothing.
+    KEPT = (r"agent\.db", r".*\.secret", r"store-key\.dpapi", r"Application\.evtx", r"System\.evtx")
+
+    def places(self):
+        """Where a key could have been written down: what the service keeps, the events of Windows, where a service without a file for its log could say something, and what Windows keeps of a crash."""
+        root, data = Path(os.environ.get("SystemRoot", r"C:\Windows")), DATA.parent
+        return [DATA, self.work / "events", data / "Microsoft" / "Windows" / "WER", Path(os.environ.get("LOCALAPPDATA", data)) / "CrashDumps",
+                root / "System32" / "config" / "systemprofile" / "AppData" / "Local" / "CrashDumps", root / "Minidump", self.report.folder]
+
+    def arguments(self):
+        return json.loads(self.shell("ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object { $_.CommandLine })"))
+
+    @contextlib.contextmanager
+    def showing(self, text):
+        """A harmless program that has this as an argument."""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(0.5)
+            yield
+        finally:
+            p.kill()
+            p.wait(10)
+
+    def kept(self):
+        """The folder of the secrets and everything in it, with the rights of each as Windows writes them."""
+        return dict(x.split("|", 1) for x in json.loads(self.shell(
+            f"ConvertTo-Json -Compress @(@(Get-Item -Force '{SECRETS}') + @(Get-ChildItem -Force '{SECRETS}') | ForEach-Object {{ \"$($_.FullName)|$((Get-Acl -LiteralPath $_.FullName).Sddl)\" }})")))
+
+    def as_local_service(self, looks):
+        """What an account without administrator rights gets from these commands. Only the task planner can use one without a password, and it needs a file for the answers."""
+        public, task = Path(os.environ.get("PUBLIC", self.work)), "CaveVPNTest"
+        script, part, out = public / "cavevpn-look.cmd", public / "cavevpn-look.part", public / "cavevpn-look.txt"
+        out.unlink(missing_ok=True)
+        script.write_text("\r\n".join(["@echo off", f'whoami >"{part}"', *(f'{cmd} >nul 2>nul && (echo {name} yes>>"{part}") || (echo {name} no>>"{part}")' for name, cmd in looks.items()),
+                                       f'move /y "{part}" "{out}" >nul', ""]), encoding="ascii")
+        try:
+            self.sh("schtasks", "/create", "/f", "/tn", task, "/sc", "once", "/st", "23:59", "/ru", r"NT AUTHORITY\LOCAL SERVICE", "/tr", script)
+            self.sh("schtasks", "/run", "/tn", task)
+            until("the answers of the other account", out.exists, 30, 0.2)
+            who, *said = out.read_text(encoding="ascii", errors="replace").splitlines()
+            return who.strip(), dict(x.strip().rsplit(" ", 1) for x in said)
+        finally:
+            self.sh("schtasks", "/delete", "/f", "/tn", task, ok=False)
+            for file in (script, part, out):
+                file.unlink(missing_ok=True)
+
     def setup(self, what):
         return self.sh(self.package / "cavevpn-setup.exe", what, ok=False, timeout=120)
 
@@ -589,6 +636,37 @@ def service_killed(m):
     until("its channel", m.answers, 30, 0.3)
     there = time.time() - began
     return f"there again after {there:.1f} s: {m.settled()}; {passed}"
+
+
+@phase("After an import and a violent end: can anybody read the key of the exit, and who can open the place where it is kept?", 150, ("import_exit",))
+def key_in_sight(m):
+    events = m.work / "events"
+    events.mkdir(exist_ok=True)
+    for log in ("Application", "System"):
+        m.sh("wevtutil", "epl", log, events / f"{log}.evtx", "/ow:true")
+    said, wrong = common.out_of_sight(m, common.keys_in(m.work / "keys" / "client.conf")), []
+    kept = m.kept()
+    secret, store = [f for f in kept if f.endswith(".secret")], [f for f in kept if f.endswith("store-key.dpapi")]
+    check(secret and store, f"the service keeps no secret in {[*kept]}")
+    for file, rights in kept.items():
+        who = {*re.findall(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^;)]+)", rights)}
+        if who != {"SY", "BA"}:
+            wrong.append(f"{file} is open for {sorted(who) or 'everybody'}: {rights}")
+    who, got = m.as_local_service({"control": f'type "{Path(os.environ.get("PUBLIC", m.work)) / "cavevpn-look.cmd"}"', "folder": f'dir "{SECRETS}"', "secret": f'type "{secret[0]}"', "store": f'type "{store[0]}"'})
+    check(got.get("control") == "yes" and len(got) == 4, f"the other account ({who}) cannot even read its own file, so a refusal says nothing: {got}")
+    wrong += [f"{who} can read the {what}" for what in ("folder", "secret", "store") if got[what] != "no"]
+    # The file of the store as somebody has it who got a copy, for example from a backup: not even an administrator can open it.
+    mine, theirs = m.shell(
+        f"Add-Type -AssemblyName System.Security; $e = [Text.Encoding]::UTF8.GetBytes('{ENTROPY}'); "
+        "function look([byte[]]$b) { try { $null = [Security.Cryptography.ProtectedData]::Unprotect($b, $e, 'CurrentUser'); 'opened' } catch { 'refused' } }; "
+        "$own = [Security.Cryptography.ProtectedData]::Protect([byte[]](1..32), $e, 'CurrentUser'); "
+        f"(look $own) + ' ' + (look ([IO.File]::ReadAllBytes('{store[0]}')))").split()
+    check(mine == "opened", f"this account cannot open what it closed itself ({mine}), so a refusal says nothing")
+    if theirs != "refused":
+        wrong.append("an administrator opens the key of the store under his own account")
+    check(not wrong, f"FAULT: {'; '.join(wrong)}. Apart from that: {said}")
+    return (f"{said}; it is in {len(secret)} encrypted files, and their folder, they and the key to them are open for Local System and administrators only; {who} cannot list the folder and cannot read a file; "
+            "the key to them is protected with DPAPI, and an administrator under his own account is refused")
 
 
 @phase("The network stays closed after a violent end. Does cavevpn open it again?", 200, ("install", "baseline"))
