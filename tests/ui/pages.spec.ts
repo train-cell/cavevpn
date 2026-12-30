@@ -878,7 +878,8 @@ test.describe("settings and help", () => {
     await cave.open({ lang: "en" }, "settings");
     const field = cave.page.getByLabel("Public IP check service");
     await field.fill("http://example.org");
-    await field.press("Enter");
+    await button(cave, "Save").click();
+    await expect(field).toBeFocused();
     await expect(cave.page.getByText("Write a full address that starts with https://.")).toBeVisible();
     expect(await cave.commands()).toEqual([]);
   });

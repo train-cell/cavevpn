@@ -371,6 +371,15 @@ const C = texts({
   notCopied: ["Η αντιγραφή δεν έγινε. Επίλεξε το κείμενο και αντέγραψέ το.", "Nothing was copied. Select the text and copy it."],
 });
 
+/** After a refused form the keyboard goes on at the first field that needs another answer, unless the person has left meanwhile. */
+export function toFirstError(form: HTMLElement): void {
+  requestAnimationFrame(() => {
+    const now = document.activeElement;
+    // Safari gives a pressed button no focus. It is then on something around the form.
+    if (!now || form.contains(now) || now.contains(form)) form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+  });
+}
+
 /** A command for a terminal. It reaches the clipboard only when the person presses the button. */
 export function CommandLine({ text }: { text: string }): ReactElement {
   const t = useText(C);

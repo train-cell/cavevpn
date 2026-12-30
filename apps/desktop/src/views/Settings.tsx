@@ -5,7 +5,7 @@ import { Badge, Button, Segmented, Switch, TextField } from "@cavevpn/ui";
 import { go, useAgent, useApp, useFailure, usePending, useReady, useText, useUi } from "../app";
 import { texts } from "../lib/text";
 import { PlaceField } from "../places/PlaceField";
-import { FailureOf, Group, Loaded } from "./parts";
+import { FailureOf, Group, Loaded, toFirstError } from "./parts";
 import { Updates } from "./Updates";
 
 const T = texts({
@@ -95,12 +95,14 @@ export default function Settings(): ReactElement {
   );
 }
 
-function usePatch(): (name: string, patch: Patch) => void {
+/** The answer says whether the service took it. */
+function usePatch(): (name: string, patch: Patch) => Promise<boolean> {
   const app = useApp();
-  return (name, patch) =>
-    void app.actions.call(`prefs:${name}`, "preferences.patch", patch).then((result) => {
-      if (result.ok) app.agent.patch("service", (s) => ({ ...s, preferences: result.value }));
-    });
+  return async (name, patch) => {
+    const result = await app.actions.call(`prefs:${name}`, "preferences.patch", patch);
+    if (result.ok) app.agent.patch("service", (s) => ({ ...s, preferences: result.value }));
+    return result.ok;
+  };
 }
 
 /** Works without the service too, so that a person can always read the screen. */
@@ -116,7 +118,7 @@ export function Look(): ReactElement {
     app.ui.set((s) => ({ look: { ...s.look, ...change } }));
     // The screen follows at once. The service keeps the choice.
     if (saved) app.agent.patch("service", (s) => ({ ...s, preferences: { ...s.preferences, ...change } }));
-    if (ready) patch("look", change);
+    if (ready) void patch("look", change);
   };
   return (
     <Group title={t("look")}>
@@ -146,7 +148,7 @@ function Toggle({ name, label, hint, value }: { name: "launchAtLogin" | "closeTo
   const pending = usePending(`prefs:${name}`);
   return (
     <div>
-      <Switch label={label} hint={hint} checked={value} disabled={!ready} pending={pending} onChange={(on) => patch(name, { [name]: on })} />
+      <Switch label={label} hint={hint} checked={value} disabled={!ready} pending={pending} onChange={(on) => void patch(name, { [name]: on })} />
       <FailureOf name={`prefs:${name}`} />
     </div>
   );
@@ -183,7 +185,7 @@ function General({ preferences }: { preferences: Preferences }): ReactElement {
     <>
       <Group title={t("region")}>
         <div className="box">
-          <PlaceField label={t("region")} hint={t("regionText")} value={preferences.homeLocationId} onChange={(homeLocationId) => patch("region", { homeLocationId })} />
+          <PlaceField label={t("region")} hint={t("regionText")} value={preferences.homeLocationId} onChange={(homeLocationId) => void patch("region", { homeLocationId })} />
           <FailureOf name="prefs:region" />
         </div>
       </Group>
@@ -226,7 +228,9 @@ function LocalModel({ url, name }: { url: string | null; name: string | null }):
         onSubmit={(event) => {
           event.preventDefault();
           setTried(true);
-          if (wanted.url && wanted.name) patch("model", { localModelUrl: wanted.url, localModelName: wanted.name });
+          const form = event.currentTarget;
+          if (!wanted.url || !wanted.name) return toFirstError(form);
+          void patch("model", { localModelUrl: wanted.url, localModelName: wanted.name }).then((ok) => (ok ? undefined : toFirstError(form)));
         }}
       >
         <TextField label={t("modelUrl")} hint={t("modelUrlHint")} error={(tried && !wanted.url) || refused === "localModelUrl" ? t("modelUrlBad") : null} inputMode="url" spellCheck={false} autoComplete="off" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} />
@@ -237,7 +241,7 @@ function LocalModel({ url, name }: { url: string | null; name: string | null }):
             {t(on ? "save" : "modelTurnOn")}
           </Button>
           {on ? (
-            <Button variant="quiet" disabled={!ready || pending} onClick={() => patch("model", { localModelUrl: null, localModelName: null })}>
+            <Button variant="quiet" disabled={!ready || pending} onClick={() => void patch("model", { localModelUrl: null, localModelName: null })}>
               {t("modelTurnOff")}
             </Button>
           ) : null}
@@ -269,7 +273,8 @@ function Verifier({ saved }: { saved: string | null }): ReactElement {
           // Not an address. The message says what to write.
         }
         setBad(!good);
-        if (good) patch("verifier", { exitIpVerifierUrl: value || null });
+        if (good) void patch("verifier", { exitIpVerifierUrl: value || null });
+        else toFirstError(event.currentTarget);
       }}
     >
       <TextField label={t("verifier")} hint={t("verifierHint")} error={bad ? t("badUrl") : null} inputMode="url" placeholder="https://" value={text} onChange={(e) => setText(e.target.value)} />
