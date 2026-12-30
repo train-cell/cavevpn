@@ -39,6 +39,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `task.py demo-app` makes a program of the demo, with an icon to open by double click. It has a name of its own and nothing in it that could reach the service.
 - A benchmark that measures any build of the interface from the outside, and a budget that fails when starting, searching, dragging, resting or memory get worse.
 - Strict and combined protection are offered only on a computer that can keep them. Elsewhere the app says why, also before connecting with a profile that asks for them, and never chooses something weaker by itself.
+- Gateway: a guest whose access ends by itself, after 30 days at most.
+- Gateway: a phone scans a QR code instead of typing keys. Its private key never reaches the gateway.
+- Gateway: a device gets a new key without being locked out. The old one works until the new one has answered.
+- Gateway: every change names the devices that it touches, and every refused rule says why.
+- The whole panel of a gateway opens in the window of the app.
 - Libraries for WireGuard profile parsing, policy rendering, DNS rules, SQLite storage, recovery journal and gateway enrollment, with unit tests.
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
@@ -137,6 +142,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A failed copy of a command is told beside the command, also in a dialog.
 - Every rule and exception of a long list is shown. The app read only the first page.
 - The label of a state has its colour again.
+- Combined protection through a gateway can be confirmed. The gateway now says which filters it uses for this computer.
+- Gateway: each address family of an exit needs its own right answer.
+- Gateway: turning the history off no longer deletes it. The last hour is one hour, also when nobody had the panel open.
+- Gateway: a service that you open for a group has an end unless you say otherwise.
+- A slow gateway no longer holds up Connect and Disconnect.
+- Gateway: when a service breaks, its log holds no key and no name.
 - Windows: when the network offers a route of its own to some addresses, the app says so and keeps the tunnel for everything else. It could take that for a lost route and end the connection.
 - Windows: when the driver of WireGuard is missing, the app says where to put it. It said to install Cave VPN again, which does not bring the driver.
 - Windows: local filters no longer ask for the driver of WireGuard. They use no tunnel, but without the driver they were refused.
