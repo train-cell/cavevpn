@@ -37,14 +37,15 @@ zeroize = "1"
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSError", "NSBundle", "NSGeometry", "objc2-core-foundation"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger"] }
+rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# Without this feature every question has the buttons "OK" and "Cancel".
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }

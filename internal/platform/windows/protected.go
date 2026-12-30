@@ -10,6 +10,10 @@ import "errors"
 // program, or that the answer is not certain.
 var ErrUnprotected = errors.New("somebody who is no administrator can change the program")
 
+// programAccess gives administrators everything and everybody else the right to
+// read and to start. The P keeps out what the folder above would add.
+const programAccess = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
+
 const (
 	sidSystem         = "S-1-5-18"
 	sidAdministrators = "S-1-5-32-544"

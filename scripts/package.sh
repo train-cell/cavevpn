@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the packages into dist/, with checksums and packages.json.
-# Usage: scripts/package.sh all|linux-arm64|linux-x64|linux-desktop-arm64|linux-desktop-x64|macos-arm64|windows-x64
+# Usage: scripts/package.sh all|linux-arm64|linux-x64|linux-desktop-arm64|linux-desktop-x64|macos-arm64|macos-x64|windows-x64
 #
 # "all" empties dist/ first and builds every package that this computer can build.
 #
@@ -19,6 +19,7 @@ service_knows_its_version() {
   said="$(cd "$ROOT" && go run -trimpath -ldflags="$SERVICE_FLAGS" ./cmd/cavevpn-agent version)"
   [ "$said" = "$VERSION" ] || { echo "the service says version $said, not $VERSION" >&2; exit 1; }
 }
+mac_target() { [ "$(uname -s)" != Darwin ] || uname -m | sed "s/^/macos-/; s/x86_64/x64/"; }
 TARGET="${1:-}"
 if [ -z "$TARGET" ]; then
   sed -n 's/^# //p; /^set/q' "$0" >&2
@@ -34,8 +35,13 @@ case "$TARGET" in
   linux-x64) old=("$DIST"/cavevpn-gateway_*_amd64.deb) ;;
   linux-desktop-arm64) old=("$DIST"/cave-vpn_*_arm64.deb "$DIST"/cave-vpn-*.aarch64.rpm) ;;
   linux-desktop-x64) old=("$DIST"/cave-vpn_*_amd64.deb "$DIST"/cave-vpn-*.x86_64.rpm) ;;
-  macos-arm64) old=("$DIST"/cavevpn_*_macos-arm64*) ;;
-  windows-x64) old=("$DIST"/cavevpn-windows_*_x64-*) ;;
+  macos-arm64 | macos-x64)
+    # A Mac builds for its own processor.
+    [ "$TARGET" = "$(mac_target)" ] || { echo "$TARGET is built on such a Mac, and this computer makes $(mac_target)" >&2; exit 2; }
+    old=("$DIST"/cavevpn_*_"$TARGET"*)
+    ;;
+  # The installer holds the service of the package from which it was made.
+  windows-x64) old=("$DIST"/cavevpn-windows_*_x64-* "$DIST"/cavevpn_*_windows-x64-*) ;;
   *) echo "unknown target: $TARGET" >&2; exit 2 ;;
 esac
 rm -rf "${old[@]}"
@@ -99,12 +105,13 @@ build_macos_pkg() {
   service_knows_its_version
   [ -n "${CAVEVPN_MACOS_UNBOUND:-}" ] || build_resolver macos
   export CAVEVPN_MACOS_UNBOUND
-  "$ROOT/scripts/desktop/macos-pkg.sh" "$DIST/cavevpn_${VERSION}_macos-arm64_unsigned.pkg" "$VERSION"
+  "$ROOT/scripts/desktop/macos-pkg.sh" "$DIST/cavevpn_${VERSION}_$(mac_target)_unsigned.pkg" "$VERSION"
 }
 
-# The service part only. The window has to be built on Windows itself with
-# scripts/desktop/bundle.sh. The driver of the WireGuard project is missing on
-# purpose: only that project can sign it, and this script does not fetch it.
+# The service part only. On Windows, scripts/desktop/windows/installer.sh makes
+# an installer from it that also holds the window. The driver of the WireGuard
+# project is missing on purpose: only that project can sign it, and this script
+# does not fetch it.
 build_windows_x64_bundle() {
   local label="cavevpn-windows_${VERSION}_x64-service-unsigned"
   local stage
@@ -178,7 +185,7 @@ case "$TARGET" in
   linux-x64)   build_server_deb amd64 ;;
   linux-desktop-arm64) build_linux_desktop arm64 ;;
   linux-desktop-x64)   build_linux_desktop amd64 ;;
-  macos-arm64) build_macos_pkg ;;
+  macos-arm64 | macos-x64) build_macos_pkg ;;
   windows-x64) build_windows_x64_bundle ;;
 esac
 
@@ -189,7 +196,7 @@ esac
   # macOS has shasum, a plain Fedora has only sha256sum. Both write the same lines.
   sum="shasum -a 256"
   command -v shasum >/dev/null || sum=sha256sum
-  $sum *.tar.gz *.deb *.rpm *.pkg | tee SHA256SUMS.txt
+  $sum *.tar.gz *.deb *.rpm *.pkg *.exe | tee SHA256SUMS.txt
 )
 
 python3 - "$DIST" <<'PY'
@@ -208,10 +215,11 @@ kinds = {
     "cave-vpn": ("linux", "WebKitGTK 4.1, systemd 249, nftables 1.0.2"),
     "cavevpn-gateway": ("linux", "systemd 249, nftables 1.0.2, Unbound 1.16"),
     "cavevpn-windows": ("windows", "Windows service, no app"),
+    r"cavevpn_[^_]*_windows": ("windows", "WebView2 of Windows 11, Windows service"),
     "cavevpn": ("macos", "WebKit of macOS, launchd"),
 }
 pkgs = []
-for f in sorted([f for kind in ("*.tar.gz", "*.deb", "*.rpm", "*.pkg") for f in d.glob(kind)]):
+for f in sorted([f for kind in ("*.tar.gz", "*.deb", "*.rpm", "*.pkg", "*.exe") for f in d.glob(kind)]):
     system, runtime = next(v for k, v in kinds.items() if re.match(k + r"[_-]", f.name))
     machine = re.search(r"arm64|aarch64|amd64|x86_64|x64", f.name)[0]
     digest = hashlib.sha256(f.read_bytes()).hexdigest()

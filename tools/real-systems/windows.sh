@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The steps of .github/workflows/real-systems.yml for Windows, in the bash of Git.
 #   windows.sh build             the test programs, which are never shipped
-#   windows.sh run PACKAGE.tar.gz [wireguard.dll]
+#   windows.sh run PACKAGE.tar.gz|INSTALLER.exe [wireguard.dll] [phases ...]
 #   windows.sh show              what was seen, for the log and the page of the run
 set -euo pipefail
 
@@ -24,10 +24,15 @@ case "${1:-}" in
     ;;
   run)
     mkdir -p "$TEMP_DIR/package"
-    tar -xzf "$(cygpath -u "${2:?package}")" -C "$(cygpath -u "$TEMP_DIR/package")"
-    set -- "$1" "$2" "${3:-}" "$TEMP_DIR"/package/*/
-    [ -z "$3" ] || cp "$3" "$4"
-    PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1 python tools/real-systems/windows.py run --package "$4" --tools "$TOOLS" --out "$OUT" --work "$TEMP_DIR/work"
+    package="$TEMP_DIR/package"
+    case "${2:?package}" in
+      *.exe) cp "$2" "$package/" ;;
+      *) tar -xzf "$(cygpath -u "$2")" -C "$(cygpath -u "$package")"; package="$(echo "$package"/*/)" ;;
+    esac
+    shift 2
+    # Beside the installer or the setup, as a person puts it there.
+    case "${1:-}" in *.dll) cp "$1" "$package"; shift ;; esac
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1 python tools/real-systems/windows.py run --package "$package" --tools "$TOOLS" --out "$OUT" --work "$TEMP_DIR/work" ${1:+--only "$@"}
     ;;
   show)
     [ -f "$OUT/summary.md" ] || { echo "nothing was tested"; exit 0; }

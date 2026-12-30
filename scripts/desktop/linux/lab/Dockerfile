@@ -13,14 +13,16 @@ COPY client/ /
 RUN rm -r /etc/systemd/network && systemctl enable cvlab-reset.service NetworkManager systemd-resolved \
     && useradd --create-home --uid 1000 ada && useradd --create-home --uid 1001 bob
 COPY deb/ /packages/
-RUN apt-get install -y --no-install-recommends --download-only /packages/*0.1.0*.deb
+ARG VERSION
+RUN apt-get install -y --no-install-recommends --download-only /packages/*_${VERSION}*.deb
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 
 # The same with the libraries that the package asks for, which take longer to
 # install than everything else in a test.
 FROM ubuntu AS ubuntu-ready
-RUN dpkg-deb -f /packages/*0.1.0*.deb Depends | sed 's/([^)]*)//g; s/,/ /g' \
+ARG VERSION
+RUN dpkg-deb -f /packages/*_${VERSION}*.deb Depends | sed 's/([^)]*)//g; s/,/ /g' \
     | xargs apt-get install -y --no-install-recommends --no-upgrade
 # Every desktop has it. The tests read the window with it, like a screen reader.
 RUN apt-get install -y --no-install-recommends at-spi2-core
@@ -33,10 +35,12 @@ COPY client/ /
 RUN rm -r /etc/systemd/network && systemctl enable cvlab-reset.service NetworkManager systemd-resolved firewalld \
     && useradd --create-home --uid 1000 ada && useradd --create-home --uid 1001 bob
 COPY rpm/ /packages/
-RUN dnf install -y --setopt=install_weak_deps=False --setopt=keepcache=True --downloadonly /packages/*0.1.0*.rpm
+ARG VERSION
+RUN dnf install -y --setopt=install_weak_deps=False --setopt=keepcache=True --downloadonly /packages/*-${VERSION}*.rpm
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 
 FROM fedora AS fedora-ready
-RUN rpm -qp --requires /packages/*0.1.0*.rpm | grep -v '^rpmlib' | sed 's/ [<>=].*//' | sort -u \
+ARG VERSION
+RUN rpm -qp --requires /packages/*-${VERSION}*.rpm | grep -v '^rpmlib' | sed 's/ [<>=].*//' | sort -u \
     | xargs -d '\n' dnf install -y --setopt=install_weak_deps=False

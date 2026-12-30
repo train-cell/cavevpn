@@ -35,7 +35,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-NEXT = "0.1.1"
+VERSION = json.loads((ROOT / "package.json").read_text())["version"]
+NEXT = "{}.{}.{}".format(*VERSION.split(".")[:2], int(VERSION.split(".")[2]) + 1)
 sys.path.insert(0, str(ROOT / "tools"))
 import release_check  # noqa: E402 - needs the path above
 
@@ -165,7 +166,7 @@ def up(packages):
     for s in SYSTEMS:
         for target in ("",) if s is Computer else ("", "-ready"):
             how = ["-f", str(pc / "Dockerfile.vm")] if s is Computer else ["--target", s.name + target]
-            subprocess.run(["docker", "build", "-q", "-t", s.box + target, *how, str(pc)], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["docker", "build", "-q", "-t", s.box + target, "--build-arg", f"VERSION={VERSION}", *how, str(pc)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([*COMPOSE, "up", "-d", "--build", "inet", "isp", "exit1", "exit2", "pc-ubuntu"], check=True)
     online(Ubuntu)
     lab.PC = Ubuntu.box
@@ -214,7 +215,7 @@ def trust(pc):
 # --------------------------------------------------------------- the person
 
 
-def install(pc, version="0.1.0", person="1000", ok=True):
+def install(pc, version=VERSION, person="1000", ok=True):
     env = f"SUDO_UID={person} " if person else ""
     # sudo sets this for whoever types it. A shell of the administrator has none.
     return sh(pc.box, "export " + env + "; " + pc.install.format(file=file_of(pc, version)) if env else pc.install.format(file=file_of(pc, version)), ok=ok, timeout=300)
@@ -268,7 +269,7 @@ def anything_left(pc, but_settings=False):
                       "command -v nft >/dev/null && nft list tables | grep cavevpn; ip link show cavevpn0 2>/dev/null; ip rule | grep 17238; true", ok=False).stdout.strip()
 
 
-def connected(pc, line, version="0.1.0", profile="strict"):
+def connected(pc, line, version=VERSION, profile="strict"):
     """Installed, two exits saved, and all traffic through the first one."""
     install(pc, version)
     lab.prepare()
@@ -484,9 +485,9 @@ def the_version_before_again(pc, line):
     connected(pc, line)
     install(pc, NEXT)
     active_again()
-    sh(pc.box, pc.back.format(file=file_of(pc, "0.1.0")), timeout=200)
+    sh(pc.box, pc.back.format(file=file_of(pc, VERSION)), timeout=200)
     active_again()
-    check(lab.ask("service.status")["service"]["agentVersion"] == "0.1.0", "the newer version is still running")
+    check(lab.ask("service.status")["service"]["agentVersion"] == VERSION, "the newer version is still running")
     check(units(pc) == WORKING, f"{units(pc)}")
     r = line.no_leak()
     return f"0 of {r['Frames']} frames leaked, both exits still there, connected again without anybody"
@@ -608,6 +609,26 @@ def removed_while_connected(pc, line):
     check(left == "", f"left behind: {left}")
     check(sh(pc.box, "ls /var/lib/cavevpn/agent").stdout != "", "the settings are gone")
     return "says that traffic goes out without the VPN now, network open, only /var/lib/cavevpn is left"
+
+
+def removed_during_a_change(pc, line):
+    """The exit does not answer, so the service is in the middle of connecting and the network is closed already."""
+    install(pc)
+    lab.prepare()
+    exit_answers(1, False)
+    try:
+        operation = lab.ask("connection.connect", {"profileId": "strict", "exitId": lab.exit_id(1)})["operationId"]
+        until("the middle of the change", lambda: lab.ask("core.snapshot")["state"] == "CONNECTING" and lab.seen_as() is None)
+        now = lab.ask("operations.get", {"operationId": operation})
+        check(now["result"] == "pending", f"the change was over before the removal: {now}")
+        remove(pc)
+    finally:
+        exit_answers(1, True)
+    check(not installed(pc), "it is still installed")
+    open_network(pc)
+    left = anything_left(pc, but_settings=True)
+    check(left == "", f"left behind: {left}")
+    return f"removed at the step {now['stage']}, network open, nothing left"
 
 
 def back_after_a_removal(pc, line):
@@ -1068,7 +1089,7 @@ SKIP_THE_GUIDE, FIRST_EXIT, CONNECT = (559, 758), (180, 248), (1128, 665)
 
 SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the_workshop, upgrade_while_connected,
              upgrade_that_was_cut_off, the_version_before_again, what_does_not_fit, what_the_administrator_chose_stays,
-             restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
+             restart_of_the_computer, removed_while_connected, removed_during_a_change, back_after_a_removal, removed_after_a_crash,
              removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
              own_resolver, unbound_of_ubuntu, somebody_without_access, another_server, a_new_person, app_connects, three_places_say_the_same, without_a_tray]
 # With a kernel of its own. The rest says nothing new there, or needs a screen.
@@ -1092,7 +1113,7 @@ def test(only, systems, record=None):
                 bad += 1
                 print(f"FAIL  {name}: {type(e).__name__} {e}", flush=True)
         if record and not only:  # a part of the scenarios is no trial of the package
-            digest = sh(pc.box, f"sha256sum {file_of(pc, '0.1.0')}").stdout.split()[0]
+            digest = sh(pc.box, f"sha256sum {file_of(pc, VERSION)}").stdout.split()[0]
             release_check.record(record, digest, "ubuntu" if pc is Computer else pc.name, "lab", good, bad - before)
     print(f"{bad} failed")
     return bad

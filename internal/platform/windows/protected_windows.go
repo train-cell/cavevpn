@@ -8,10 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// programAccess gives administrators everything and everybody else the right to
-// read and to start. The P keeps out what the folder above would add.
-const programAccess = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
-
 // ProgramDir is the only place the service runs from.
 func ProgramDir() (string, error) {
 	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)

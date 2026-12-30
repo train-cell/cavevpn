@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs before anything is copied. A package for the other kind of processor would
+# install a service that cannot start.
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+wanted=@ARCH@
+
+# "uname -m" says what this script runs as, and Rosetta changes that.
+here=x86_64
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || here=arm64
+if [ "$here" != "$wanted" ]; then
+	echo "PLATFORM_UNSUPPORTED: this package is for Macs with $wanted, and this one has $here. Nothing was changed." >&2
+	exit 1
+fi
