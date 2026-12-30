@@ -50,7 +50,9 @@ cd "$ROOT/apps/desktop/src-tauri"
 "$CLI" build --ci "${bundles[@]}" -- --locked
 
 program="$TARGET/release/cave-vpn"
-[ -f "$program" ] || program="$program.exe"
+# The other way round would not do: the bash of Git finds "cave-vpn" when only
+# "cave-vpn.exe" is there.
+[ ! -f "$program.exe" ] || program="$program.exe"
 "$python" "$ROOT/scripts/desktop/check_release.py" "$program" "$ROOT/apps/desktop/dist"
 if [ -n "${CAVEVPN_CHECK_LATER:-}" ]; then
   # Inside a container without pnpm. Whoever started it checks this copy.
