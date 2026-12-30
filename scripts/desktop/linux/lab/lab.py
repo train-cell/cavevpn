@@ -610,6 +610,26 @@ def removed_while_connected(pc, line):
     return "says that traffic goes out without the VPN now, network open, only /var/lib/cavevpn is left"
 
 
+def removed_during_a_change(pc, line):
+    """The exit does not answer, so the service is in the middle of connecting and the network is closed already."""
+    install(pc)
+    lab.prepare()
+    exit_answers(1, False)
+    try:
+        operation = lab.ask("connection.connect", {"profileId": "strict", "exitId": lab.exit_id(1)})["operationId"]
+        until("the middle of the change", lambda: lab.ask("core.snapshot")["state"] == "CONNECTING" and lab.seen_as() is None)
+        now = lab.ask("operations.get", {"operationId": operation})
+        check(now["result"] == "pending", f"the change was over before the removal: {now}")
+        remove(pc)
+    finally:
+        exit_answers(1, True)
+    check(not installed(pc), "it is still installed")
+    open_network(pc)
+    left = anything_left(pc, but_settings=True)
+    check(left == "", f"left behind: {left}")
+    return f"removed at the step {now['stage']}, network open, nothing left"
+
+
 def back_after_a_removal(pc, line):
     """The exits are still there, and the services start again."""
     connected(pc, line)
@@ -1068,7 +1088,7 @@ SKIP_THE_GUIDE, FIRST_EXIT, CONNECT = (559, 758), (180, 248), (1128, 665)
 
 SCENARIOS = [honest_computer, first_installation, nobody_known, nothing_from_the_workshop, upgrade_while_connected,
              upgrade_that_was_cut_off, the_version_before_again, what_does_not_fit, what_the_administrator_chose_stays,
-             restart_of_the_computer, removed_while_connected, back_after_a_removal, removed_after_a_crash,
+             restart_of_the_computer, removed_while_connected, removed_during_a_change, back_after_a_removal, removed_after_a_crash,
              removed_while_the_service_hangs, removal_that_cannot_undo, nothing_stays_when_asked, others_stay_as_they_are, account_of_somebody_else,
              own_resolver, unbound_of_ubuntu, somebody_without_access, another_server, a_new_person, app_connects, three_places_say_the_same, without_a_tray]
 # With a kernel of its own. The rest says nothing new there, or needs a screen.

@@ -1316,6 +1316,11 @@ def install_again(m):
 
 @phase("After removal: is anything left besides the profiles?", 150, ("install",))
 def uninstall(m):
+    connected = ""
+    if m.driver:  # the worst moment: strict mode has closed the network, and the exit may not even answer
+        m.ask("connection.connect", {"profileId": "strict"})
+        until("the block of strict mode", lambda: not m.open_now(), 30, 0.5)
+        connected = f"removed at {m.state()} in strict mode, with the network closed; "
     r = m.setup("uninstall")
     m.report.keep("uninstall.txt", r.stdout + r.stderr)
     check(r.returncode == 0, f"it ends with {r.returncode}: {r.stdout}{r.stderr}")
@@ -1325,7 +1330,7 @@ def uninstall(m):
     check(not m.listed(), f"Windows still lists it: {m.listed()}")
     n = m.same_as(m.usual)
     check(m.open_now(), "the network is closed")
-    return f"no program, service, filter or rule is left, and {n} lines of system state are the same as before the installation; the profiles stay in {DATA}, as the setup says"
+    return connected + f"no program, service, filter or rule is left, and {n} lines of system state are the same as before the installation; the profiles stay in {DATA}, as the setup says"
 
 
 def run(args):

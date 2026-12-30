@@ -10,6 +10,7 @@
 !define CAVE_HOME "$PROGRAMFILES64\Cave VPN"
 
 !define MUI_CUSTOMFUNCTION_GUIINIT ProposeAnUpdate
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(whatGoes)"
 
 Var SetupCode
 Var SetupSaid
@@ -25,6 +26,8 @@ Var SetupSaid
   LangString nobodyYet 1032 "Το Cave VPN εγκαταστάθηκε, αλλά μένει ένα βήμα πριν το χρησιμοποιήσεις."
   LangString noDriver 1033 "Cave VPN is installed, but the WireGuard driver is missing, so it cannot connect yet.$\n$\nOnly the WireGuard project can sign the driver. Get wireguard.dll for amd64 from https://download.wireguard.com/wireguard-nt/, put it beside this installer and run the installer again."
   LangString noDriver 1032 "Το Cave VPN εγκαταστάθηκε, αλλά λείπει ο οδηγός του WireGuard και δεν μπορεί να συνδεθεί ακόμα.$\n$\nΤον οδηγό μπορεί να τον υπογράψει μόνο το έργο WireGuard. Πάρε το wireguard.dll για amd64 από το https://download.wireguard.com/wireguard-nt/, βάλ' το δίπλα σε αυτό το πρόγραμμα εγκατάστασης και τρέξε το ξανά."
+  LangString whatGoes 1033 "This removes the window, the service and its block. A connection ends, and this computer uses its ordinary network again. Profiles and keys stay unless you choose otherwise."
+  LangString whatGoes 1032 "Αφαιρούνται το παράθυρο, η υπηρεσία και το μπλοκάρισμα. Αν υπάρχει σύνδεση, κλείνει, και ο υπολογιστής χρησιμοποιεί ξανά το κανονικό του δίκτυο. Τα προφίλ και τα κλειδιά μένουν, εκτός αν διαλέξεις αλλιώς."
   LangString stillThere 1033 "The service could not be removed, so nothing else was removed either. Restart the computer and try again."
   LangString stillThere 1032 "Η υπηρεσία δεν αφαιρέθηκε, οπότε δεν αφαιρέθηκε ούτε κάτι άλλο. Κάνε επανεκκίνηση και δοκίμασε ξανά."
 

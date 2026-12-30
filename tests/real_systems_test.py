@@ -1163,6 +1163,8 @@ class PretendedPC(PretendedFilters, windows.Computer):
         self.detours, self.gone = [DETOUR], 0  # how often somebody asked since the exit went away
         self.away = False  # the card to the exit
         self.docker, self.asked = "STOPPED" if "docker" in (args.trouble or "") else "RUNNING", []
+        self.installer = Path("cavevpn_0.1.0_windows-x64-setup_unsigned.exe") if args.window else None
+        self.apps, self.shows, self.guide, self.asks = [], False, True, False
 
     def send(self, *packets):
         self.packets += [(time.time(), frame(p)) for p in packets]
@@ -1176,6 +1178,41 @@ class PretendedPC(PretendedFilters, windows.Computer):
 
     def own_addresses(self):
         return ["10.0.0.4", "172.20.0.1", "127.0.0.1"]
+
+    def app_started(self):
+        self.shows = True
+        if not self.apps or self.trouble == "a second start makes a second app":
+            self.pids += 1
+            self.apps.append(self.pids)
+
+    def processes(self, program):
+        return {pid: "me" for pid in self.apps} if program == "cave-vpn.exe" else super().processes(program)
+
+    def says(self):
+        return "External exit active" if self.on else "VPN is off"
+
+    def window(self, what, *more, ok=True):
+        """What tools/real-systems/window.ps1 would see and do."""
+        done = types.SimpleNamespace(returncode=0, stdout="")
+        if what == "look":
+            state = [self.says() if self.trouble != "the window says something else" else "External exit active"]
+            done.stdout = json.dumps({"titles": ["Cave VPN"] * self.shows + ["Closing the window"] * self.asks, "state": state if self.shows else [], "panel": [],
+                                      "words": ["OK", "Cancel" if self.trouble == "the question does not name the end" else "Quit the app"] if self.asks else ["Lisbon"]})
+        elif what == "press":
+            there = {"OK": self.asks, "Look around without turning anything on": self.guide, "Connect": not self.on, "Disconnect": self.on}.get(more[0], True)
+            if not self.shows or not there:
+                done.returncode = 1
+            elif more[0] == "OK":
+                self.asks = self.shows = False
+                if self.trouble == "closing ends the app":
+                    self.apps = []
+            elif more[0] in ("Connect", "Disconnect"):
+                self.on = more[0] == "Connect"
+            elif more[0].startswith("Look"):
+                self.guide = False
+        elif what == "close":
+            self.asks = True
+        return done
 
     def container_calls(self, at, gets_out):
         """A datagram of the container on its cable, and the same one over the ordinary card with the address of this computer. Or Windows refuses it before."""
@@ -1318,12 +1355,17 @@ class PretendedPC(PretendedFilters, windows.Computer):
 
     def answer(self, cmd):
         tool = Path(cmd[0]).name
-        if tool == "cavevpn-setup.exe":
-            if cmd[1] == "uninstall":
-                self.live, self.guard, self.on = 0, False, False
+        if tool in ("cavevpn-setup.exe", "uninstall.exe") or cmd[0] == str(self.installer):
+            if "uninstall" in " ".join([tool, *cmd[1:]]):
+                self.live, self.guard, self.on, self.apps, self.shows = 0, False, False, [], False
                 windows.PROGRAMS.rmdir()
+                if self.trouble != "the start menu keeps it":
+                    windows.LINK.unlink(missing_ok=True)
             else:
                 windows.PROGRAMS.mkdir(exist_ok=True)
+                self.apps, self.shows = [], False
+                if self.installer:
+                    windows.LINK.touch()
                 self.setups += 1
                 self.start()
             return 0, "done"
@@ -1337,6 +1379,12 @@ class PretendedPC(PretendedFilters, windows.Computer):
         if tool == "reg" and cmd[1] == "query" and "Environment" in cmd:
             loud = {"the service prints everything": 1, "the update prints everything": 2}.get(self.trouble, 9) <= self.setups
             return (1, "") if loud else (0, "\r\nHKEY_LOCAL_MACHINE\\x\r\n    Environment    REG_MULTI_SZ    GOTRACEBACK=none\r\n\r\n")
+        if tool == "reg" and cmd[2] == windows.LISTED[0][0]:
+            return (0, "\r\n    DisplayVersion    REG_SZ    0.1.0\r\n\r\n") if self.installer and windows.PROGRAMS.exists() else (1, "")
+        if tool == "reg" and "Cave VPN" in cmd:  # what starts with the computer
+            return 1, ""
+        if tool == "icacls":
+            return 0, f"{cmd[1]} BUILTIN\\Users:(I)({'F' if self.trouble == 'everybody can change the program' else 'RX'})\r\n"
         if tool == "reg" and cmd[1] == "add" and "Environment" in cmd:
             return 0, "done"
         if tool == "sc" and cmd[2] == f"{windows.SERVICE}Test":
@@ -1356,6 +1404,8 @@ class PretendedPC(PretendedFilters, windows.Computer):
             if cmd[1] == "/run":
                 no = {"the other account can do nothing": "no", "the other account can read them": "yes"}.get(self.trouble)
                 (self.work / "cavevpn-look.txt").write_text(f"nt authority\\local service\ncontrol {no or 'yes'}\nfolder {no or 'no'}\nsecret {no or 'no'}\nstore {no or 'no'}\n")
+        elif tool == "taskkill" and cmd[-1] == "cave-vpn.exe":
+            self.apps, self.shows = [], False
         elif tool == "taskkill":
             if not self.ended(cmd[-1]):
                 self.leaky = self.leaky or self.on and self.trouble == "nobody holds the network meanwhile"
@@ -1368,6 +1418,10 @@ class PretendedPC(PretendedFilters, windows.Computer):
                 self.real_guard()
             return 0, "12 filters now, 8 for the next start"
         elif tool == "cavevpn.exe":
+            if cmd[1] == "version":
+                return 0, "0.1.0\n"
+            if cmd[1] == "status":
+                return 0, f"{self.says()}.\n"
             if cmd[1] == "recover":
                 self.guard = self.half = False
             if cmd[1] == "doctor":
@@ -1409,6 +1463,8 @@ class PretendedPC(PretendedFilters, windows.Computer):
             return 1, "open pipe: not found"
         if about := self.about_filters(args):
             return about
+        if args[0] == "connection.connect":
+            self.on = True
         if args[0] == "run":
             if args[1] == "connection.connect" and not self.driver:
                 return 1, json.dumps({"reasonCode": "PROFILE_UNSUPPORTED", "params": {"missing": [windows.DRIVER]}})
@@ -1434,12 +1490,15 @@ class PretendedPC(PretendedFilters, windows.Computer):
 
 
 class RehearsalOnWindows(unittest.TestCase):
-    def play(self, driver=False, leaky=False, trouble=None):
+    def play(self, driver=False, leaky=False, trouble=None, window=False):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             pcs = []
 
             def program(cmd, env=None, **_):
-                """The exit, or the test that closes the network and is ended by force."""
+                """The exit, the app, or the test that closes the network and is ended by force."""
+                if "cave-vpn.exe" in str(cmd[0]):
+                    pcs[0].app_started()
+                    return types.SimpleNamespace(pid=1)
                 pcs[0].shown = [" ".join(cmd)]
                 if "older" in cmd:
                     self.assertEqual(cmd[cmd.index("--to") + 1], f"172.20.0.7:{windows.SINK}")
@@ -1469,15 +1528,15 @@ class RehearsalOnWindows(unittest.TestCase):
                 pcs[0].guard = False
                 return "opened"
             with mock.patch.multiple(windows, Computer=pc, subprocess=nothing, open_the_network=opened, PROGRAMS=Path(d) / "programs", DATA=Path(d) / "data", OLDER=moment,
-                                     CAVEVPN=Path(d) / "cavevpn.exe"):
-                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, only=None, driver=driver, leaky=leaky, trouble=trouble))
+                                     CAVEVPN=Path(d) / "cavevpn.exe", LINK=Path(d) / "Cave VPN.lnk"):
+                code = windows.run(types.SimpleNamespace(package=d, tools=d, out=f"{d}/out", work=f"{d}/work", minutes=5, only=None, driver=driver, leaky=leaky, trouble=trouble, window=window))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
 
     def test_without_the_driver(self):
         code, seen = self.play()
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] == "FAIL"}, {})
         self.assertEqual((code, [*seen]), (0, [p[0] for p in windows.PHASES]))
-        self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["connected", "killed_connected", "other_ways", "network_moves", "strict_holds"])
+        self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["window_opens", "window_connects", "connected", "killed_connected", "other_ways", "network_moves", "strict_holds"])
         self.assertIn("1 packets without data", seen["guard"]["text"])
         self.assertIn("1 datagrams were stopped and 1 left as they should; for datagrams Windows names a filter of ours 1 times", seen["guard"]["text"])
         self.assertIn("RECOVERING then OFF", seen["service_killed"]["text"])
@@ -1519,8 +1578,25 @@ class RehearsalOnWindows(unittest.TestCase):
     def test_with_the_driver(self):
         code, seen = self.play(driver=True)
         self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] == "FAIL"}, {})
-        self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["refused"])
+        self.assertEqual([n for n, p in seen.items() if p["result"] == "SKIP"], ["refused", "window_opens", "window_connects"])
         self.assertRegex(seen["strict_holds"]["text"], r"it said EXIT_ACTIVE after .*, CHECKING TUNNEL_SILENT after .*, BLOCKED NO_HANDSHAKE after")
+
+    def test_with_the_installer(self):
+        for driver, skipped in ((True, ["refused"]), (False, ["window_connects", "connected", "killed_connected", "other_ways", "network_moves", "strict_holds"])):
+            with self.subTest(driver=driver):
+                code, seen = self.play(driver=driver, window=True)
+                self.assertEqual({n: p["text"] for n, p in seen.items() if p["result"] == "FAIL"}, {})
+                self.assertEqual((code, [n for n, p in seen.items() if p["result"] == "SKIP"]), (0, skipped))
+                self.assertEqual("in strict mode, with the network closed" in seen["uninstall"]["text"], driver)
+
+    def test_trouble_with_the_window(self):
+        for trouble, where, text in (("the window says something else", "window_opens", "both to say 'VPN is off'"), ("everybody can change the program", "window_opens", "can change the program"),
+                                     ("the question does not name the end", "window_connects", "no button that names the end"), ("closing ends the app", "window_connects", "closing the window ended the app"),
+                                     ("a second start makes a second app", "window_connects", "a second start made a second app"), ("the start menu keeps it", "uninstall", "Windows still lists it")):
+            with self.subTest(trouble), mock.patch.object(windows.Computer.both_say, "__defaults__", (0.3,)), mock.patch.object(windows.Computer, "LISTS", 0.3):
+                code, seen = self.play(driver=True, window=True, trouble=trouble)
+                self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
+                self.assertIn(text, seen[where]["text"])
 
     def test_trouble_while_it_is_connected(self):
         for trouble, where, text in (("nobody holds the network meanwhile", "killed_connected", "beside the tunnel: {'kinds'"), ("the website answers around it", "other_ways", "LEAK: the website answers"),
