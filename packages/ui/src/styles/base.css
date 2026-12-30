@@ -80,7 +80,7 @@ a {
 }
 
 /* One ring for everything that can take the focus: 2px, 3px away. */
-:focus-visible {
+:is(:focus-visible, [data-show="focus"]) {
   outline: 2px solid var(--cv-focus);
   outline-offset: 3px;
 }

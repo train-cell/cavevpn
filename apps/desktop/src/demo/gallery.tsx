@@ -107,6 +107,9 @@ function Gallery(): ReactElement {
               <Button variant={variant} data-show="pressed">
                 pressed
               </Button>
+              <Button variant={variant} data-show="focus">
+                focus
+              </Button>
               <Button variant={variant} disabled>
                 disabled
               </Button>
@@ -132,6 +135,9 @@ function Gallery(): ReactElement {
         </Cell>
         <Cell name="error">
           <TextField label={say("Όνομα", "Name")} error={say("Γράψε ένα όνομα.", "Write a name.")} defaultValue="" />
+        </Cell>
+        <Cell name="focus">
+          <TextField label={say("Όνομα", "Name")} data-show="focus" defaultValue="Cave" />
         </Cell>
         <Cell name="disabled">
           <TextField label={say("Όνομα", "Name")} disabled defaultValue="Cave" />
