@@ -15,9 +15,8 @@ import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
 import { AddressKindField, type AddressKind } from "./AddressKind";
 import { CheckService } from "./CheckService";
-import { Copyable } from "./Copyable";
 import { ExitByHand, NOTHING_TYPED, type Typed } from "./ExitByHand";
-import { FailureOf } from "./parts";
+import { CommandLine, FailureOf } from "./parts";
 
 const T = texts({
   add: ["Προσθήκη εξόδου", "Add exit"],
@@ -410,13 +409,13 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("installTitle")}</h3>
             <p className="cv-muted">{t("installText")}</p>
-            <Copyable text={EXIT_SERVER.install} />
+            <CommandLine text={EXIT_SERVER.install} />
           </li>
         ) : null}
         <li>
           <h3>{t("keyTitle")}</h3>
           <p className="cv-muted">{t("keyText")}</p>
-          <Copyable text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
+          <CommandLine text={(pc === "first" ? EXIT_SERVER.init : EXIT_SERVER.add)(key.publicKey)} />
           <p className="cv-muted">{t("compare")}</p>
           <Fingerprint value={key.fingerprint} label={t("print")} />
         </li>
@@ -424,7 +423,7 @@ function ServerSteps(): ReactElement {
           <li>
             <h3>{t("confirmTitle")}</h3>
             <p className="cv-muted">{t("confirmText")}</p>
-            <Copyable text={EXIT_SERVER.confirm} />
+            <CommandLine text={EXIT_SERVER.confirm} />
           </li>
         ) : null}
         <li>

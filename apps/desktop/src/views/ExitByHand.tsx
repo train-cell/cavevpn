@@ -3,7 +3,7 @@ import type { ExitDraft } from "@cavevpn/contracts";
 import { Alert, Fingerprint, Segmented, Skeleton, TextField } from "@cavevpn/ui";
 import { useApp, useFailure, useText } from "../app";
 import { texts } from "../lib/text";
-import { Copyable } from "./Copyable";
+import { CommandLine } from "./parts";
 import { NO_VALUES, fieldOf, typedText, unwritable, type TypedField, type TypedKey, type TypedValues } from "./typedExit";
 
 const T = texts({
@@ -172,7 +172,7 @@ export function ExitByHand({ id, typed, onChange, replaces, word, onDraft }: ByH
       ) : made ? (
         <div className="stack stack--tight">
           <p className="cv-muted">{t("madeText")}</p>
-          <Copyable text={made.publicKey} isKey />
+          <CommandLine text={made.publicKey} isKey />
           <Fingerprint value={made.fingerprint} label={t("print")} />
           {error("ownKey") ? <Alert tone="bad" live="alert" title={error("ownKey")!} /> : null}
         </div>

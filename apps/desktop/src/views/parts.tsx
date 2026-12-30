@@ -367,6 +367,7 @@ export function ReviewDialog({ change, also = [], onApplied }: { change: PolicyC
 
 const C = texts({
   copy: ["Αντιγραφή εντολής", "Copy command"],
+  copyKey: ["Αντιγραφή δημόσιου κλειδιού", "Copy public key"],
   copied: ["Αντιγράφηκε.", "Copied."],
   notCopied: ["Η αντιγραφή δεν έγινε. Επίλεξε το κείμενο και αντέγραψέ το.", "Nothing was copied. Select the text and copy it."],
 });
@@ -380,8 +381,8 @@ export function toFirstError(form: HTMLElement): void {
   });
 }
 
-/** A command for a terminal. It reaches the clipboard only when the person presses the button. */
-export function CommandLine({ text }: { text: string }): ReactElement {
+/** A command for a terminal, or a public key. It reaches the clipboard only when the person presses the button. */
+export function CommandLine({ text, isKey = false }: { text: string; isKey?: boolean }): ReactElement {
   const t = useText(C);
   const [told, tell] = useState<"copied" | "notCopied" | null>(null);
   // That it worked is soon old news. That it did not stays until the next try.
@@ -394,7 +395,7 @@ export function CommandLine({ text }: { text: string }): ReactElement {
   return (
     <div className="command">
       <code>{text}</code>
-      <IconButton label={t("copy")} icon={<Copy size={18} aria-hidden="true" />} onClick={copy} />
+      <IconButton label={t(isKey ? "copyKey" : "copy")} icon={<Copy size={18} aria-hidden="true" />} onClick={copy} />
       {/* Here and not in a toast, because a dialog covers those, also for a screen reader. */}
       <p role="status" className={told === "notCopied" ? "command__failed" : undefined}>
         {told ? t(told) : null}

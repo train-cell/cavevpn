@@ -276,7 +276,7 @@ function Binding({ binding, onInvite }: { binding: GatewayBinding; onInvite: () 
             <h3>{t("join1")}</h3>
             <p className="cv-muted">{t("join1Text")}</p>
             <p className="cv-field__label">{t("deviceKey")}</p>
-            <CommandLine text={binding.devicePublicKey} />
+            <CommandLine text={binding.devicePublicKey} isKey />
             <p className="cv-field__label">{t("devicePrint")}</p>
             <Fingerprint value={binding.deviceFingerprint} label={t("devicePrint")} />
           </li>
