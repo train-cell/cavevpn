@@ -12,6 +12,7 @@ import { routeText } from "../state/facts";
 import { isConfirmed } from "../state/agent";
 import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
+import { CheckService } from "./CheckService";
 import { FailureOf } from "./parts";
 
 const T = texts({
@@ -75,7 +76,7 @@ const T = texts({
   no: ["Όχι", "No"],
   ip: ["Αναμενόμενη δημόσια IP", "Expected public IP"],
   ipYes: ["Την ορίζει το αρχείο", "Set by the file"],
-  ipNo: ["Δεν υπάρχει. Θα την επιβεβαιώσεις μετά την πρώτη σύνδεση.", "Not set. You confirm it after the first connection."],
+  ipNo: ["Δεν υπάρχει. Με υπηρεσία ελέγχου μπορείς να την επιβεβαιώσεις μετά την πρώτη σύνδεση.", "Not set. With a check service you can confirm it after the first connection."],
   problems: ["Το αρχείο δεν μπορεί να χρησιμοποιηθεί", "The file cannot be used"],
   line: ["γραμμή {n}", "line {n}"],
   other: ["Άλλο αρχείο", "Another file"],
@@ -422,6 +423,7 @@ function DraftFacts({ draft }: { draft: ExitDraft }): ReactElement {
           </div>
         ))}
       </dl>
+      {draft.problems.length ? null : <CheckService />}
       {draft.warnings.map((code) => (
         <Alert key={code} tone="wait" title={word(code)} />
       ))}

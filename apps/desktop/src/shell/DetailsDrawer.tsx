@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { Eye, EyeOff, MessageCircleQuestion, RefreshCw } from "lucide-react";
 import type { Operation, Snapshot } from "@cavevpn/contracts";
 import { Alert, Button, Drawer, errorText, reasonText } from "@cavevpn/ui";
-import { useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
+import { go, useAgent, useApp, useFailure, useLang, usePanel, usePending, useReady, useText, useUi } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { PROTECTS } from "../state/facts";
 import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from "../lib/format";
 import { texts } from "../lib/text";
 import { ACTIVE_STATES, newestOperation } from "../state/connection";
 import { stageName, type CheckName, type StatusTone } from "../state/status";
+import { CheckService, useCheckService } from "../views/CheckService";
 import { AdviceText, useAdvice } from "./Advice";
 import { StatusIcon, useStatus } from "./StatusStrip";
 
@@ -33,10 +34,12 @@ const T = texts({
   unsupported: ["Δεν υποστηρίζεται", "Not supported"],
   expired: ["Ο έλεγχος έληξε", "The check has expired"],
   never: ["Δεν έχει ελεγχθεί", "Never checked"],
-  "ip.not-configured": ["Δεν έχει οριστεί αναμενόμενη IP", "No expected IP is set"],
+  "ip.not-configured": ["Δεν ελέγχεται τώρα", "Not checked now"],
+  expected: ["Η έξοδος έχει αναμενόμενη IP.", "The exit has an expected IP."],
+  notExpected: ["Η έξοδος δεν έχει αναμενόμενη IP.", "The exit has no expected IP."],
   "ip.pending": ["Σε έλεγχο", "Checking"],
   "ip.verified": ["Είναι η αναμενόμενη", "It is the expected one"],
-  "ip.observed": ["Παρατηρήθηκε, δεν την έχεις επιβεβαιώσει", "Seen, not confirmed by you"],
+  "ip.observed": ["Παρατηρήθηκε, χωρίς πλήρη επιβεβαίωση", "Seen, not fully confirmed"],
   "ip.stale": ["Ο έλεγχος είναι παλιός", "The check is old"],
   "ip.mismatch": ["Διαφέρει από την αναμενόμενη", "It is not the expected one"],
   "ip.unreachable": ["Η υπηρεσία ελέγχου δεν απάντησε", "The check service did not answer"],
@@ -44,11 +47,13 @@ const T = texts({
   checking: ["Έλεγχος…", "Checking…"],
   reveal: ["Προβολή IP", "Show IP"],
   hide: ["Απόκρυψη", "Hide"],
-  revealText: ["Ρωτά την υπηρεσία ελέγχου που έχεις ορίσει, μέσα από την τρέχουσα διαδρομή. Η τιμή κρύβεται μετά από 30 δευτερόλεπτα.", "Asks the check service you have set, over the current route. The value is hidden after 30 seconds."],
+  revealText: ["Η προβολή ρωτά την υπηρεσία ελέγχου μέσα από την τρέχουσα διαδρομή. Η τιμή κρύβεται μετά από 30 δευτερόλεπτα.", "Showing it asks the check service over the current route. The value is hidden after 30 seconds."],
   hidden: ["Κρυμμένη", "Hidden"],
   noIp: ["Δεν βρέθηκε δημόσια IP.", "No public IP was found."],
   confirm: ["Αυτή είναι η σωστή IP της εξόδου", "This is the right IP of the exit"],
   confirmText: ["Σύγκρινέ την με την IP του server σου. Από εδώ και πέρα κάθε άλλη θα θεωρείται λάθος.", "Compare it with the IP of your server. From now on any other one counts as wrong."],
+  onlySeen: ["Επιβεβαιώνεις μόνο ό,τι φαίνεται εδώ. {family} δεν φάνηκε: αν η έξοδος δηλώνει και τέτοια διεύθυνση, η επιβεβαίωση μένει μισή μέχρι να φανεί.", "You confirm only what is shown here. No {family} was seen: if the exit declares such an address too, the confirmation stays incomplete until it is seen."],
+  settings: ["Άνοιγμα ρυθμίσεων", "Open settings"],
   session: ["Συνεδρία", "Session"],
   down: ["Λήψη", "Download"],
   up: ["Αποστολή", "Upload"],
@@ -296,26 +301,39 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
     if (result.ok && alive.current && document.hasFocus()) setSeen({ v4: result.value.exitIpV4, v6: result.value.exitIpV6 });
   };
   const values = seen ? [seen.v4, seen.v6].filter((v): v is string => v !== null) : [];
+  const asks = useCheckService();
+  const nothing = status === "not-configured" && !seen;
+  const unseen = seen && panel.active ? panel.active.families.filter((family) => seen[family === "ipv4" ? "v4" : "v6"] === null) : [];
   return (
     <section className="stack stack--tight" aria-labelledby="ip-title">
       <h3 id="ip-title">{t("exitIp")}</h3>
       <ul className="proofs">
-        <Line label={t(`ip.${status}`)} tone={status === "verified" && !PROTECTS.has(snapshot.state) ? "neutral" : IP_TONE[status]} value={seen ? "" : t("hidden")} note={checkedAt ? formatClock(checkedAt, lang) : null} />
+        <Line label={t(`ip.${status}`)} tone={status === "verified" && !PROTECTS.has(snapshot.state) ? "neutral" : IP_TONE[status]} value={seen || nothing ? "" : t("hidden")} note={checkedAt ? formatClock(checkedAt, lang) : null} why={nothing && panel.active ? t(panel.active.exitIpStatus === "not-configured" ? "notExpected" : "expected") : null} />
       </ul>
       {seen ? (
         <div className="ip" data-testid="ip" role="status">
           {values.length ? values.map((v) => <code key={v}>{v}</code>) : <p>{t("noIp")}</p>}
         </div>
       ) : null}
-      <p className="cv-field__hint">{t("revealText")}</p>
-      <div className="row">
-        <Button icon={seen ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />} pending={pending ? t("checking") : null} onClick={() => (seen ? setSeen(null) : void show())}>
-          {t(seen ? "hide" : "reveal")}
-        </Button>
-      </div>
+      <CheckService />
+      {asks === false ? (
+        <div className="row">
+          <Button onClick={() => go(app, "settings")}>{t("settings")}</Button>
+        </div>
+      ) : (
+        <>
+          <p className="cv-field__hint">{t("revealText")}</p>
+          <div className="row">
+            <Button icon={seen ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />} pending={pending ? t("checking") : null} onClick={() => (seen ? setSeen(null) : void show())}>
+              {t(seen ? "hide" : "reveal")}
+            </Button>
+          </div>
+        </>
+      )}
       {seen && values.length > 0 && panel.active && status !== "verified" ? (
         <>
           <p className="cv-field__hint">{t("confirmText")}</p>
+          {unseen.length ? <p className="cv-field__hint">{t("onlySeen", { family: unseen.map((family) => (family === "ipv4" ? "IPv4" : "IPv6")).join(", ") })}</p> : null}
           <Button pending={confirming ? t("checking") : null} onClick={() => void app.actions.call("confirm-ip", "exits.confirmIp", { exitId: panel.active!.exitId }).then((r) => (r.ok ? app.agent.load("exits") : undefined))}>
             {t("confirm")}
           </Button>

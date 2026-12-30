@@ -67,3 +67,69 @@ test("a copy that did not work is told beside the command, inside the dialog", a
   }
   await expect(cave.page.locator(".cv-toast")).toHaveCount(0);
 });
+
+test.describe("the public address of an exit", () => {
+  const details = async (cave: Cave): Promise<Locator> => {
+    await button(cave, "Details").click();
+    return cave.page.locator(".cv-drawer");
+  };
+  const service = (cave: Cave, exitIpVerifierUrl: string | null): Promise<void> =>
+    cave.page.evaluate(async (url) => {
+      const { agent } = window.caveDemo!;
+      await agent.call("preferences.patch", { exitIpVerifierUrl: url });
+      agent.push({ exitIp: { status: "not-configured", checkedAt: null } });
+      agent.setLink("connecting");
+      agent.setLink("ready");
+    }, exitIpVerifierUrl);
+
+  test("says who is asked for it, how often and what they see", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+    const drawer = await details(cave);
+    await expect(drawer).toContainText("asked when the connection opens and then about every 5 minutes, or every 30 with the type Movie. It sees the public IP of the exit.");
+    await expect(drawer.getByRole("button", { name: "Show IP" })).toBeVisible();
+  });
+
+  for (const [status, text] of [["stale", "The exit has an expected IP."], ["not-configured", "The exit has no expected IP."]] as const) {
+    test(`is not checked without a service, and the expected one is told apart: ${status}`, async ({ cave }) => {
+      await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+      await cave.page.evaluate((exitIpStatus) => window.caveDemo!.agent.setExits((all) => all.map((e) => (e.exitId === "exit-fra" ? { ...e, exitIpStatus } : e))), status);
+      await service(cave, null);
+      const drawer = await details(cave);
+      await expect(drawer).toContainText("Not checked now");
+      await expect(drawer).toContainText(text);
+      await expect(drawer).toContainText("because you have set no check service");
+      await expect(drawer.getByRole("button", { name: "Show IP" })).toHaveCount(0);
+      await drawer.getByRole("button", { name: "Open settings" }).click();
+      await expect(cave.page).toHaveURL(/#\/settings$/);
+      await expect(cave.page.getByLabel("Public IP check service")).toBeVisible();
+    });
+  }
+
+  test("is told in the same words when a file is added", async ({ cave }) => {
+    const dialog = await add(cave);
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    await expect(dialog).toContainText("It sees the public IP of the exit.");
+    await dialog.getByRole("button", { name: "Cancel" }).or(dialog.getByRole("button", { name: "Close" })).first().click();
+    await service(cave, null);
+    await button(cave, "Add exit").first().click();
+    await dialog.getByRole("button", { name: "Choose file" }).click();
+    await expect(dialog).toContainText("because you have set no check service");
+  });
+
+  test("is confirmed only for the family that was seen", async ({ cave }) => {
+    await cave.open({ scene: "EXIT_ACTIVE", lang: "en" });
+    await cave.page.evaluate(() => {
+      const { agent } = window.caveDemo!;
+      agent.push({ exitIp: { status: "observed", checkedAt: null } });
+      const call = agent.call.bind(agent);
+      agent.call = (async (command: never, payload: never) => {
+        const answer: object = await call(command, payload);
+        return command === "health.run" ? { ...answer, exitIpV6: null } : answer;
+      }) as typeof agent.call;
+    });
+    const drawer = await details(cave);
+    await expect(drawer).toContainText("Seen, not fully confirmed");
+    await drawer.getByRole("button", { name: "Show IP" }).click();
+    await expect(drawer).toContainText("You confirm only what is shown here. No IPv6 was seen");
+  });
+});
