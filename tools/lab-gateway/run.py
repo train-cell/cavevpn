@@ -2415,6 +2415,57 @@ def gateway_lost(w: World) -> None:
         no_house_router(w.lab)
 
 
+@test("E08-08 changed identity")
+def gateway_changed(w: World) -> None:
+    """The gateway really gets another certificate, and then another SSH key,
+    after the app has learned the first ones."""
+    gw = w.lab.gw
+    key, restart = "/var/lib/cavevpn-gateway/channel.key", "systemctl restart cavevpn-gatewayd"
+    try:
+        pc, gateway = joined(w, "Study")
+        pc.person("mkdir -p -m 700 ~/.ssh; ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519")
+        gw.run(f"echo '{pc.person('cat ~/.ssh/id_ed25519.pub').strip()}' >> /srv/owner/.ssh/authorized_keys")
+        pc.person("ssh -T -o StrictHostKeyChecking=accept-new owner@10.83.10.2 true")
+
+        def opens() -> str:
+            """Nothing when the app reaches the administration, else its reason."""
+            try:
+                s = pc.ask("gatewayAdmin.open", {"gatewayId": gateway["gatewayId"], "fingerprint": gateway["gatewayFingerprint"], "sshTarget": "owner@10.83.10.2"})
+            except Failed as e:
+                return str(e)
+            pc.ask("gatewayAdmin.close", {"sessionId": s["sessionId"]})
+            return ""
+
+        trusted = lambda: pc.run("find /etc/ssl /usr/local/share/ca-certificates -type f | sort | xargs sha256sum; cat /home/ann/.ssh/known_hosts")
+        code = lambda: json.loads(gw.run("curl -s -m 2 http://localhost:7879/v1/identity", check=False) or "{}").get("code")
+        check(opens() == "", "with the certificate and the SSH key that the computer knows, the app reaches the administration")
+        before = trusted()
+
+        gw.run(f"cp -p {key} /root/channel.kept; rm {key}; {restart}")
+        try:
+            until(code, "the gateway runs with another certificate", 30)
+            check(code() != gateway["gatewayFingerprint"], "the gateway made itself another certificate, and its own console shows another code")
+            said = opens()
+            check("GATEWAY_KEY_DIFFERS" in said, "the app refuses it with the reason that the key of the gateway differs")
+        finally:
+            gw.run(f"cp -p /root/channel.kept {key}; rm /root/channel.kept; {restart}")
+        until(lambda: code() == gateway["gatewayFingerprint"], "the gateway has its certificate back", 30)
+        check(opens() == "", "with the old certificate the app goes on")
+
+        gw.run("mkdir /root/ssh.kept; mv /etc/ssh/ssh_host_* /root/ssh.kept; ssh-keygen -A > /dev/null; systemctl restart ssh")
+        try:
+            said = opens()
+            check("SSH_HOST_CHANGED" in said, "another SSH key is refused as well, with its own reason")
+        finally:
+            gw.run("rm /etc/ssh/ssh_host_*; mv /root/ssh.kept/* /etc/ssh/; rmdir /root/ssh.kept; systemctl restart ssh")
+        check(opens() == "", "with the old SSH key the app goes on")
+        check(trusted() == before, "no refusal changed which certificates and SSH hosts the computer trusts")
+        w.panel.p.kill()
+        w.panel = w.sign_in(gw)
+    finally:
+        docker("rm", "-f", PREFIX + "pc", check=False)
+
+
 @test("speed")
 def speed(w: World) -> None:
     p, gw = w.panel, w.lab.gw
@@ -2519,7 +2570,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "keys_and_guests", "gateway_lost", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "keys_and_guests", "gateway_lost", "gateway_changed", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
