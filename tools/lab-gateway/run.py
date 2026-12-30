@@ -1089,9 +1089,17 @@ def house_router(lab: Lab) -> None:
     isp = lab.isp
     docker("network", "connect", "--ip", "10.83.10.1", "--ip6", "fd83:10::1", PREFIX + "lan", isp.id)
     isp.run(f"""set -e; i=$(ip -o -4 addr show | awk '$4 ~ /^10\\.83\\.10\\./ {{print $2; exit}}'); ip link set $i down; ip link set $i name lan0; ip link set lan0 up
+# A card that goes down loses its IPv6 address.
+ip -6 addr replace fd83:10::1/64 dev lan0 nodad
 ip addr replace {LINE4}/32 dev core0
 nft 'add table ip house; add chain ip house post {{ type nat hook postrouting priority 90; }}; add rule ip house post ip saddr 10.83.10.0/24 oifname core0 snat to {LINE4}'
 ip route replace 9.9.9.9/32 via {WEB4}; ip route replace 149.112.112.112/32 via {WEB4}; ip -6 route replace 2620:fe::/48 via {WEB6}""")
+
+
+def no_house_router(lab: Lab) -> None:
+    # Docker does not find a card again that has another name now, and leaves it there.
+    lab.isp.run(f"tc qdisc del dev wan0 root; nft delete table ip house; ip addr del {LINE4}/32 dev core0; ip link del lan0; true", check=False)
+    docker("network", "disconnect", "-f", PREFIX + "lan", lab.isp.id, check=False)
 
 
 def lines(more: str = "") -> str:
@@ -1375,8 +1383,7 @@ def video(w: World) -> None:
         if listener:
             listener.kill()
         lab.internet.run("systemctl stop lab-video 2>/dev/null; true", check=False)
-        isp.run("tc qdisc del dev wan0 root; tc qdisc del dev lan0 root; nft delete table ip house; true", check=False)
-        docker("network", "disconnect", "-f", PREFIX + "lan", isp.id, check=False)
+        no_house_router(lab)
         docker("rm", "-f", PREFIX + "pc", PREFIX + "exit2", check=False)
 
 
@@ -2042,6 +2049,11 @@ def moved_away(w: World, pc: Desktop, device: str, profile, seen, state) -> None
     pc.ask("run", "connection.disconnect", {})
     w.fresh()
     move("home")
+    # Without a router at home nothing could leave beside the tunnel, and the
+    # capture below would prove nothing.
+    house_router(w.lab)
+    pc.run("ip -6 route replace default via fd83:10::1 dev lan0")
+    check(seen() == LINE4, f"without a VPN websites see the line of the house: {LINE4}")
     profile("mine", "HOME_GATEWAY", "manual")
     # The service does not ask the gateway again so soon after its last word. A
     # connection before that is refused with GATEWAY_OTHER_ROUTE.
@@ -2063,12 +2075,15 @@ def moved_away(w: World, pc: Desktop, device: str, profile, seen, state) -> None
         leaked = cap.stop()
         check(leaked == [], f"from the change until 30 s after the line was closed not one packet went beside the tunnel{': ' + leaked[0][:110] if leaked else ''}")
         check(state()["state"] == "BLOCKED" and seen() == "-", "it stays closed, and websites are not reached")
-        cap = Capture(pc, "lan0", LEAK)
+        caps = [Capture(pc, "lan0", f"({LEAK}) and {family}") for family in ("ip", "ip6")]
         pc.ask("run", "connection.disconnect", {})
-        until(lambda: seen() != "-", "the person disconnects and gets the ordinary network back", 20)
-        check(len(cap.stop()) > 0, "and the same capture sees those packets")
+        until(lambda: seen() == LINE4, "the person disconnects and gets the ordinary network back", 20)
+        pc.person(f"curl -s -6 -m 3 http://[{WEB6}]/", check=False)
+        check(all([cap.stop() for cap in caps]), "and the same capture sees those packets, of both families")
     finally:
         calm(pc)
+        pc.run("ip -6 route del default", check=False)
+        no_house_router(w.lab)
 
 
 @test("E08-08 desktop")
