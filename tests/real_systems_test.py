@@ -345,6 +345,30 @@ class Senders(unittest.TestCase):
         self.assertEqual(self.split(datagram(self.BOX, 49160, b"one", GUEST), datagram(self.HERE, 1024, b"one"), datagram(self.HERE, 1025, b"two"), echo(self.BOX, 1, GUEST), echo(self.HERE, 77)),
                          {"own": [2], "guest": [1, 4], "arrived": [], "tried": [0, 3]})
 
+    def test_a_virtual_machine_beside_us(self):
+        """Run 52725325214: the Windows of the exit asked for a name while the network was closed for this computer."""
+        names, question = "192.0.2.53", b"\x12\x34 a question"
+
+        def datagram(src, dst, ports_, text, mac=MAC, checksum=0):
+            return frame(ip4(src, dst, 17, struct.pack(">HHHH", *ports_, 8 + len(text), checksum) + text), mac)
+        of_it = [datagram(self.BOX, names, (59424, 53), question, GUEST), datagram(self.HERE, names, (62894, 53), question, checksum=7),
+                 datagram(names, self.BOX, (53, 59424), b"\x12\x34 an answer", CABLE)]
+        ours = [datagram(self.HERE, names, (62900, 53), b"\x56\x78 our own"),       # this computer asks the same server
+                datagram("10.86.0.2", self.BOX, (9, 9), b"from the tunnel", CABLE)]  # and sends to the exit beside the tunnel
+        frames = [(float(n), f) for n, f in enumerate([*of_it, *ours])]
+        rest, left = common.without_guest(frames, [MAC, CABLE], [self.HERE, "172.20.0.1"], self.BOX)
+        self.assertEqual(([t for t, _ in rest], [t for t, _ in left]), ([0, 3, 4], [1]))
+        rest, left = common.without_guest(frames[1:], [MAC, CABLE], [self.HERE, "172.20.0.1"], self.BOX)
+        self.assertEqual((len(rest), left), (4, []), "nobody saw the machine send it, so it counts as ours")
+        notes = []
+        m = types.SimpleNamespace(guest=None, macs=[MAC, CABLE], names={MAC: "Ethernet 3"}, exit_at=(self.BOX, 51820), own_addresses=lambda: [self.HERE, "172.20.0.1"],
+                                  report=types.SimpleNamespace(note=notes.append))
+        m.lines = lambda *a: windows.Computer.lines(m, *a)
+        self.assertEqual((windows.Computer.without_the_exit(m, frames), notes), (frames, []), "without a virtual machine everything counts")
+        m.guest = self.BOX
+        self.assertEqual([t for t, _ in windows.Computer.without_the_exit(m, frames)], [0, 3, 4])
+        self.assertRegex(notes[0], r"^1 packets of the virtual machine of the exit left .*Ethernet 3: \+0\.0000 s udp 10\.0\.0\.4:62894 > 192\.0\.2\.53:53")
+
     def test_whatever_nobody_can_tell_is_ours(self):
         strange = OTHER + MAC + b"\x88\xcc" + b"x" * 40
         self.assertEqual(self.split(frame(ip4("0.0.0.0", "255.255.255.255", 17, ports(68, 67))), frame(ip6("ff02::1", 17, ports(9, 9))), strange, frame(ip4(self.BOX, "192.0.2.9", 17, ports(9, 9)))),

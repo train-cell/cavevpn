@@ -195,6 +195,15 @@ def by_sender(frames, macs, own, guest):
     return out
 
 
+def without_guest(frames, macs, own, guest):
+    """The frames without those of a guest, and what of it left over our card. Only what surely is of the guest goes: a packet that
+    it was seen to send first, and answers from an address that it asked. All else stays and counts as ours."""
+    out = by_sender(frames, macs, own, guest)
+    asked = {to for _, (to, _, _) in out["tried"]}
+    of_it = {id(f) for _, f in out["guest"]} | {id(f) for _, f in out["arrived"] if network(f)[0] in asked}
+    return [x for x in frames if id(x[1]) not in of_it], out["guest"]
+
+
 HOUSEWORK6 = {131, 132, 133, 135, 136, 143}  # neighbor discovery and multicast membership, as in internal/policy
 
 

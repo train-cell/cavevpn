@@ -156,6 +156,7 @@ class Computer:
         self.dog = Watchdog(Path(__file__).resolve(), self.report.folder)
         self.driver = (self.package / "wireguard.dll").exists()
         self.exit_at = (common.EXIT, PORT)
+        self.guest = None  # the address of the exit, once it is a virtual machine on this computer
         self.captures = 0
         way = json.loads(self.shell("Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 "
                                     "NextHop, InterfaceIndex, InterfaceAlias | ConvertTo-Json -Compress"))
@@ -282,7 +283,17 @@ class Computer:
             said = self.sh("pktmon", "stop").stdout
             self.lost = " / ".join(x.strip() for x in said.splitlines() if "lost" in x.lower()) or None
             self.sh("pktmon", "etl2pcap", etl, "--out", png, timeout=90)
-            packets += common.read_pcapng(png.read_bytes())
+            packets += self.without_the_exit(list(common.read_pcapng(png.read_bytes())))
+
+    def without_the_exit(self, packets):
+        """The exit has a Windows of its own, and that one asks for names when it likes. The guard does not see a virtual machine, as
+        ADR 0004 says. Its packets are none of this computer, so they do not count here, but the report has them."""
+        if not self.guest:
+            return packets
+        packets, left = common.without_guest(packets, self.macs, self.own_addresses(), self.guest)
+        if left:
+            self.report.note(f"{len(left)} packets of the virtual machine of the exit left over a card of this computer: {self.lines(left, 0, float('inf'), left[0][0])[:4]}")
+        return packets
 
     def tally(self, packets, start=0.0, end=float("inf"), exit_at=None):
         """The same packet can be seen at more than one place of a card. That changes a count, but never one of zero."""
@@ -565,7 +576,7 @@ def import_exit(m):
     if m.driver:
         keys.mkdir(parents=True, exist_ok=True)  # Docker makes no folder of its own here
         at = m.container("cavevpn-exit", "-plain", "-dir", "C:\\keys", options=("--isolation", "hyperv", "-v", f"{keys}:C:\\keys"))
-        m.exit_at, m.macs = (at, PORT), m.addresses_of_cards()
+        m.exit_at, m.guest, m.macs = (at, PORT), at, m.addresses_of_cards()
     else:
         p = subprocess.Popen([str(m.tools / "exit.exe"), "-plain", "-dir", str(keys)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
