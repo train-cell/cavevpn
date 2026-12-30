@@ -35,9 +35,19 @@ concurrency:
 jobs:
   # The same service, rights and installation steps as in the real package, but
   # without the window, which takes most of the time. So the answer comes soon.
+  # Two versions of macOS, because one ended the service where the other did not.
+  # The package promises macOS 14 as well, and nobody has tried that one.
   macos:
-    name: macOS, the service
-    runs-on: macos-latest
+    name: macOS, the service (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            results: macos
+          - os: macos-15
+            results: macos-15
     timeout-minutes: 25
     permissions:
       contents: read
@@ -64,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: macos
+          name: ${{ matrix.results }}
           path: ${{ runner.temp }}/results
           retention-days: 14
 
