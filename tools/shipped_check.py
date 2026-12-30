@@ -12,6 +12,7 @@ searched there. Instead the names in it, which carry a hash of the content,
 have to be exactly those of apps/desktop/dist, and that folder is searched.
 """
 import io
+import os
 import re
 import sys
 import tarfile
@@ -36,7 +37,7 @@ def fingerprints(folder):
 
 def contents(path, data=None):
     """Name and bytes of every file in a folder or package, however deep."""
-    name = str(path)
+    name = str(path).replace(os.sep, "/")
     if data is None and Path(path).is_dir():
         for p in sorted(Path(path).rglob("*")):
             if p.is_file() and not p.is_symlink():
