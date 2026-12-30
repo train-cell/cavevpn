@@ -2357,6 +2357,64 @@ def window_connects(w: World) -> None:
         docker("rm", "-f", PREFIX + "pc", check=False)
 
 
+def joined(w: World, name: str) -> tuple[Desktop, dict]:
+    """A computer with the app's service that is a device of the gateway."""
+    pc = Desktop(w.lab.internet.run("ldns-key2ds -n -2 /lab/root.key").strip().replace("\t", " "))
+    w.fresh()
+    e = w.panel.ask("POST", "/v1/enrollments", {"name": name, "groupId": "home"})
+    b = pc.ask("gateway.enroll", {"invite": e["invite"], "label": "Home"})
+    gateway = {"gatewayId": b["gatewayId"], "gatewayFingerprint": e["gatewayCode"]}
+    w.panel.ask("POST", f"/v1/enrollments/{e['device']['id']}/confirm", {"publicKey": b["devicePublicKey"], "fingerprint": b["deviceFingerprint"]})
+    until(lambda: pc.refuses("gateway.confirm", gateway) == "", "the computer is a device of the gateway", 40)
+    return pc, gateway
+
+
+@test("T05 gateway lost")
+def gateway_lost(w: World) -> None:
+    """The gateway at home loses its power under a connected computer, while the
+    router of the house would take everything."""
+    gw = w.lab.gw
+    try:
+        pc, gateway = joined(w, "Kitchen")
+        house_router(w.lab)
+        pc.run("ip -6 route replace default via fd83:10::1 dev lan0")
+        seen = lambda: pc.person(f"curl -s -m 4 http://{WEB4}/ || echo -", check=False).strip().splitlines()[-1]
+        state = lambda: pc.ask("core.snapshot", {})
+        online = lambda: state()["state"] == "HOME_ACTIVE" and seen() == HOME4
+        check(seen() == LINE4, f"without a VPN websites see the line of the house: {LINE4}")
+        pc.ask("profiles.save", {"profile": {"profileId": "home", "displayName": "home", "routingMode": "HOME_GATEWAY", "dnsPolicy": "gateway", "failureMode": "strict", "preferredExitId": None, "allowedExitIds": [], "lanAccess": False, "preset": "none", "revision": 0, "gatewayId": gateway["gatewayId"], "autoConnect": {"onLogin": False, "onUntrustedWifi": False, "trustedNetworkIds": [], "onlyOnAcPower": False}}})
+        o = pc.ask("run", "connection.connect", {"profileId": "home"})
+        check(o["result"] == "ok", f"the app connects: {o.get('reasonCode')}")
+        until(online, "the computer goes out through the gateway", 40)
+        busy(pc)
+        cap = Capture(pc, "lan0", LEAK)
+        gw.power_loss()
+        try:
+            begin = time.monotonic()
+            check(seen() == "-", "from the first moment the computer reaches nothing")
+            until(lambda: state()["state"] != "HOME_ACTIVE", "the app no longer says that the computer goes out through the house", 95)
+            s = state()
+            note(f"{time.monotonic() - begin:.0f} s after the power went the app says {s['state']}, {s['reasonCode']}")
+            time.sleep(15)
+            check(seen() == "-" and state()["state"] != "HOME_ACTIVE", "it stays so")
+            leaked = cap.stop()
+            check(leaked == [], f"in all that time not one packet for a website or a name server went beside the tunnel{': ' + leaked[0][:110] if leaked else ''}")
+        finally:
+            gw.power_on()
+        w.panel.p.kill()
+        w.panel = w.sign_in(gw)
+        took = until(online, "the computer is back when the gateway is back", 120)
+        note(f"{took:.0f} s after the gateway was up the computer was online again, and nobody touched it")
+        caps = [Capture(pc, "lan0", f"({LEAK}) and {family}") for family in ("ip", "ip6")]
+        pc.ask("run", "connection.disconnect", {})
+        until(lambda: seen() == LINE4, "the person disconnects and gets the ordinary network back", 20)
+        pc.person(f"curl -s -6 -m 3 http://[{WEB6}]/", check=False)
+        check(all([cap.stop() for cap in caps]), "after that the same capture sees those packets, of both families")
+    finally:
+        docker("rm", "-f", PREFIX + "pc", check=False)
+        no_house_router(w.lab)
+
+
 @test("speed")
 def speed(w: World) -> None:
     p, gw = w.panel, w.lab.gw
@@ -2461,7 +2519,7 @@ def main() -> int:
     w = World(lab, pathlib.Path(o.deb).read_bytes(), pathlib.Path(o.old).read_bytes() if o.old else b"")
     w.minutes = o.minutes
     last = max((i for i, t in enumerate(tests) if t[0] in o.names), default=len(tests) - 1)
-    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "keys_and_guests", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
+    skip = {"invitation_ends", "names", "boundaries", "local_access", "quick_return", "silent_provider", "interrupted_changes", "two_homes", "one_card", "crash_tells_nothing", "keys_and_guests", "gateway_lost", "foreign_backup", "package_life", "untouched_ubuntu", "untouched_debian", "desktop_joins", "window_connects", "speed", "one_family", "small_packets", "same_addresses", "foreign_routes", "exit_confirmation_needs_a_new_connection", "exit_restart", "capture_can_see_a_leak"}
     long = {"video"}  # only when somebody names it
     bad = 0
     for i, (name, ids, f) in enumerate(tests):
