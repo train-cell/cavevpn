@@ -11,17 +11,23 @@ and the Internet.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
 import re
 import shlex
+import signal
 import subprocess
+import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterator
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "tests" / "lab"))
+import host_guard  # noqa: E402
 IMAGE = "cvgw-lab:dev"
 PREFIX = "cvgw-"
 NETS = {"lan": 10, "wan": 20, "core": 30, "mgmt": 40}
@@ -339,6 +345,49 @@ class Lab:
             docker("rm", "-f", *ids)
         for net in NETS:
             docker("network", "rm", PREFIX + net, check=False)
+
+    def left(self) -> list[str]:
+        """What is still there after that."""
+        return [x for what in (("ps", "-a", "--format", "{{.Names}}"), ("network", "ls", "--format", "{{.Name}}"))
+                for x in docker(*what, "--filter", f"name=^{PREFIX}").stdout.decode().split()]
+
+
+@contextlib.contextmanager
+def borrowed(lab: Lab, keep: Callable[[], object], patience: float = 20) -> Iterator[dict[str, list[str]]]:
+    """The computer on which the lab runs. It gets everything back, also when
+    somebody stops the lab in the middle. Afterwards the answer holds what is
+    different."""
+    def stop(number: int, _: object) -> None:
+        raise KeyboardInterrupt(signal.Signals(number).name)
+
+    lab.down()  # an earlier one is not how this computer looks
+    before, different = host_guard.state(), {}
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    was = {n: signal.getsignal(n) for n in signals}
+    for n in signals:
+        signal.signal(n, stop)
+    try:
+        yield different
+    finally:
+        # A second signal would leave half of the lab behind.
+        for n in signals:
+            signal.signal(n, signal.SIG_IGN)
+        try:
+            if not keep():
+                lab.down()
+                begin = time.monotonic()
+                while True:
+                    different.clear()
+                    different.update(host_guard.changes(before, host_guard.state()))
+                    if left := lab.left():
+                        different["the lab"] = left
+                    # A network needs a moment to disappear.
+                    if not different or time.monotonic() - begin > patience:
+                        break
+                    time.sleep(0.5)
+        finally:
+            for n in signals:
+                signal.signal(n, was[n])
 
 
 class Capture:

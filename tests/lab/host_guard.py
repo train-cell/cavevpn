@@ -4,9 +4,14 @@ any host interface address or host routing table entry.
 
 Run automatically before every `lab-up`. Exits non-zero on any collision.
 Never modifies any host network configuration (strictly read-only).
+
+It also remembers how the network of this computer looks, so that a lab can
+tell afterwards whether it left everything as it was.
 """
 import ipaddress
 import json
+import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -99,6 +104,58 @@ def check_guard(v4_addrs, v6_addrs, routes_v4, routes_v6, own=()):
                 if r is not None and r.subnet_of(n) and not any(r.subnet_of(o) for o in mine):
                     bad.append(f"host IPv{version} route {cols[0]} collides with lab {n}")
     return bad
+
+
+def passing(address):
+    """Addresses that come and go without anybody changing something."""
+    return address.partition("%")[0].partition("/")[0].lower().startswith(("fe8", "fe9", "fea", "feb", "ff"))
+
+
+def state():
+    """The network of this computer, each part as lines. It only reads. What
+    changes by itself is left out: temporary and link-local addresses, and what
+    the computer knows about its neighbours."""
+    if not LINUX:
+        found = {"addresses": set(), "routes": set()}
+        card = ""
+        for line in says("ifconfig", check=True).splitlines():
+            cols = line.split()
+            if not line[:1].isspace():
+                card = line.partition(":")[0]
+            elif cols[0] in ("inet", "inet6") and "temporary" not in cols and not passing(cols[1]):
+                found["addresses"].add(f"{card} {' '.join(cols[1:4])}")
+        for family in ("inet", "inet6"):
+            for cols in map(str.split, says("netstat", "-rn", "-f", family, check=True).splitlines()):
+                # L and W are neighbours, m is for groups of computers.
+                if len(cols) > 3 and cols[0] != "Destination" and not set(cols[2]) & set("LWm") and not passing(cols[0]):
+                    found["routes"].add(f"{cols[0]} via {cols[1]} on {cols[3]}")
+        found["names"] = {line.strip() for line in says("scutil", "--dns", check=True).splitlines() if re.search(r"nameserver|domain", line)}
+        return {part: sorted(lines) for part, lines in found.items()}
+    read = lambda *cmd: json.loads(says("ip", "-json", *cmd, check=True) or "[]")
+    found = {
+        "addresses": {f"{card['ifname']} {a['local']}/{a['prefixlen']}" for card in read("address", "show")
+                      for a in card.get("addr_info", []) if "local" in a and not a.get("temporary") and not passing(a["local"])},
+        "routes": {" ".join(f"{k} {r[k]}" for k in ("type", "dst", "gateway", "dev", "table", "metric") if k in r)
+                   for family in ("-4", "-6") for r in read(family, "route", "show", "table", "all")
+                   if r.get("table") != "local" and not passing(r.get("dst", ""))},
+        "rules": {json.dumps(r, sort_keys=True) for family in ("-4", "-6") for r in read(family, "rule", "show")},
+    }
+    for part, files in (("names", ["/etc/resolv.conf"]), ("forwarding", ["/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/all/forwarding"])):
+        found[part] = {f"{file}: {line}" for file in files for line in (pathlib.Path(file).read_text().splitlines() if os.path.exists(file) else ["is not there"])}
+    # Only root may read it, and nobody becomes root for this.
+    if os.geteuid() == 0:
+        found["firewall"] = set(says("nft", "-s", "list", "ruleset", check=True).splitlines())
+    return {part: sorted(lines) for part, lines in found.items()}
+
+
+def changes(before, after):
+    """What is different, by part. A part that can no longer be read is, too."""
+    found = {}
+    for part in sorted({*before, *after}):
+        was, now = set(before.get(part, ["cannot be read"])), set(after.get(part, ["cannot be read"]))
+        if was != now:
+            found[part] = [*(f"- {x}" for x in sorted(was - now)), *(f"+ {x}" for x in sorted(now - was))]
+    return found
 
 
 def main():

@@ -26,7 +26,7 @@ import traceback
 from collections.abc import Iterator
 
 import player
-from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, copy, docker, refusals, ssh_server, start
+from lab import BOOT, DNS4, EXIT4, EXIT6, HOME4, HOME6, HERE, PREFIX, WEB4, WEB6, Capture, Computer, Desktop, Failed, Lab, Machine, Panel, borrowed, copy, docker, refusals, ssh_server, start
 
 PASSWORD = "lab only password"
 results: dict[str, dict] = {}
@@ -2563,7 +2563,29 @@ def main() -> int:
     a.add_argument("--minutes", type=float, default=World.minutes, help="length of the test named video. Its result needs 30, less is for trying it out")
     a.add_argument("names", nargs="*", help="only these tests, plus the ones they build on")
     o = a.parse_args()
-    lab = Lab()
+    lab, bad, different, stopped = Lab(), 0, {}, ""
+    try:
+        with borrowed(lab, lambda: o.keep or o.stop and bad) as different:
+            bad = run_tests(lab, o)
+    except KeyboardInterrupt as e:
+        stopped = str(e) or "SIGINT"
+    for part, lines in different.items():
+        print(f"   the computer that ran the lab is not as it was: {part}\n" + "\n".join("      " + x for x in lines), flush=True)
+    if stopped:
+        print(f"stopped in the middle by {stopped}, and the lab is {'still there' if o.keep else 'down'}")
+        return 130
+    if not (o.keep or o.stop and bad):
+        # Addresses of a real computer stay out of the file.
+        results["the_computer_of_the_lab"] = {"ids": "P08-01", "result": "fail" if different else "pass", "seconds": 0, "evidence": [f"different: {part}" for part in different] or ["after the lab this computer has the same addresses, routes and name servers as before, and nothing of the lab is left"]}
+        bad += bool(different)
+    if o.out:
+        pathlib.Path(o.out).write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
+    print(f"{sum(r['result'] == 'pass' for r in results.values())} passed, {bad} failed")
+    return 1 if bad else 0
+
+
+def run_tests(lab: Lab, o: argparse.Namespace) -> int:
+    """The tests. The answer is how many failed."""
     begin = time.monotonic()
     lab.up()
     print(f"the lab is up ({time.monotonic() - begin:.0f} s)", flush=True)
@@ -2602,12 +2624,7 @@ def main() -> int:
                 break
         results[name] |= {"seconds": round(time.monotonic() - t, 1), "evidence": list(notes)}
         print(f"   {results[name]['result']} ({results[name]['seconds']} s)", flush=True)
-    if o.out:
-        pathlib.Path(o.out).write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
-    print(f"{sum(r['result'] == 'pass' for r in results.values())} passed, {bad} failed")
-    if not (o.keep or o.stop and bad):
-        lab.down()
-    return 1 if bad else 0
+    return bad
 
 
 if __name__ == "__main__":
