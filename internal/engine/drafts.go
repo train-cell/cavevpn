@@ -392,7 +392,7 @@ func (e *Engine) exitsSave(c *call) (*change, *agentapi.Error) {
 		return false
 	})
 	e.mu.Unlock()
-	x.LocationID, x.LocationKind, x.CostNote = req.LocationID, req.LocationKind, req.CostNote
+	x.LocationID, x.LocationKind, x.CostNote, x.AddressKind = req.LocationID, req.LocationKind, req.CostNote, req.AddressKind
 	if req.Handle == nil {
 		return e.putExit(x, "", "", nil), nil
 	}

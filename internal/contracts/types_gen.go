@@ -327,6 +327,7 @@ type Exit struct {
 	UsedByProfileIDs []string `json:"usedByProfileIds,omitempty"`
 	Rank             *int64   `json:"rank,omitempty"`
 	RankReason       *string  `json:"rankReason,omitempty"`
+	AddressKind      *string  `json:"addressKind,omitempty"`
 }
 
 type ExitDraft struct {
@@ -433,6 +434,7 @@ type ExitsSaveRequest struct {
 	LocationKind  string  `json:"locationKind"`
 	CostNote      *string `json:"costNote,omitempty"`
 	ReplaceExitID *string `json:"replaceExitId,omitempty"`
+	AddressKind   *string `json:"addressKind,omitempty"`
 }
 
 type FavoritesSetRequest struct {

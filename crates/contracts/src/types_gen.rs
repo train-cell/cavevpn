@@ -337,6 +337,22 @@ pub struct Exit {
         skip_serializing_if = "Option::is_none"
     )]
     pub rank_reason: Option<String>,
+    #[serde(
+        rename = "addressKind",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub address_kind: Option<ExitAddressKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExitAddressKind {
+    #[serde(rename = "dedicated")]
+    Dedicated,
+    #[serde(rename = "fixed")]
+    Fixed,
+    #[serde(rename = "shared")]
+    Shared,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

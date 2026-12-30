@@ -156,6 +156,7 @@ export interface Exit {
   usedByProfileIds?: Array<string>;
   rank?: number | null;
   rankReason?: string | null;
+  addressKind?: "dedicated" | "fixed" | "shared" | null;
 }
 
 export interface FilterCategory {
@@ -787,6 +788,7 @@ export interface CommandMap {
       locationKind: "physical" | "declared" | "unknown";
       costNote?: string | null;
       replaceExitId?: string;
+      addressKind?: "dedicated" | "fixed" | "shared" | null;
     };
     response: Exit;
   };

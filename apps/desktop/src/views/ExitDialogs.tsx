@@ -13,6 +13,7 @@ import { isConfirmed } from "../state/agent";
 import { carryingExit, isBroken } from "../state/connection";
 import type { Dialog } from "../state/ui";
 import { AdviceText, useAdvice } from "../shell/Advice";
+import { AddressKindField, type AddressKind } from "./AddressKind";
 import { CheckService } from "./CheckService";
 import { Copyable } from "./Copyable";
 import { ExitByHand, NOTHING_TYPED, type Typed } from "./ExitByHand";
@@ -252,7 +253,7 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
   const [source, setSource] = useState<Source>(dialog.source ?? "wireguard");
   const [draft, setDraft] = useState<ExitDraft | null>(null);
   const [replace, setReplace] = useState<string | null>(null);
-  const [details, setDetails] = useState<Details>({ label: "", locationId: dialog.locationId ?? null, locationKind: "declared", costNote: "" });
+  const [details, setDetails] = useState<Details>({ label: "", locationId: dialog.locationId ?? null, locationKind: "declared", costNote: "", addressKind: null });
   const [typed, setTyped] = useState<Typed>(NOTHING_TYPED);
   const [tried, setTried] = useState(false);
   const word = useWord();
@@ -519,13 +520,15 @@ interface Details {
   locationId: string | null;
   locationKind: Exit["locationKind"];
   costNote: string;
+  addressKind: AddressKind | null;
 }
-const fromExit = (exit: Exit): Details => ({ label: exit.label, locationId: exit.locationId, locationKind: exit.locationKind, costNote: exit.costNote ?? "" });
-const toSave = (d: Details): Pick<RequestOf<"exits.save">, "label" | "locationId" | "locationKind" | "costNote"> => ({
+const fromExit = (exit: Exit): Details => ({ label: exit.label, locationId: exit.locationId, locationKind: exit.locationKind, costNote: exit.costNote ?? "", addressKind: exit.addressKind ?? null });
+const toSave = (d: Details): Pick<RequestOf<"exits.save">, "label" | "locationId" | "locationKind" | "costNote" | "addressKind"> => ({
   label: d.label.trim(),
   locationId: d.locationId,
   locationKind: d.locationId === null ? "unknown" : d.locationKind === "unknown" ? "declared" : d.locationKind,
   costNote: d.costNote.trim() || null,
+  ...(d.addressKind ? { addressKind: d.addressKind } : {}),
 });
 
 function DetailFields({ value, onChange, tried }: { value: Details; onChange: (next: Details) => void; tried: boolean }): ReactElement {
@@ -539,6 +542,7 @@ function DetailFields({ value, onChange, tried }: { value: Details; onChange: (n
         <Segmented label={t("placeKind")} name="place-kind" value={value.locationKind === "physical" ? "physical" : "declared"} onChange={(locationKind) => onChange({ ...value, locationKind })} choices={(["declared", "physical"] as const).map((v) => ({ value: v, label: t(`pk.${v}`) }))} />
       ) : null}
       <TextField label={t("cost")} hint={t("costHint")} value={value.costNote} maxLength={80} onChange={(e) => onChange({ ...value, costNote: e.target.value })} />
+      <AddressKindField value={value.addressKind} onChange={(addressKind) => onChange({ ...value, addressKind })} />
     </div>
   );
 }

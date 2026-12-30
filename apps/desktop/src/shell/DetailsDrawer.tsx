@@ -9,6 +9,7 @@ import { formatAge, formatBytes, formatClock, formatDuration, formatRate } from 
 import { texts } from "../lib/text";
 import { ACTIVE_STATES, newestOperation } from "../state/connection";
 import { stageName, type CheckName, type StatusTone } from "../state/status";
+import { AddressKindNote } from "../views/AddressKind";
 import { CheckService, useCheckService } from "../views/CheckService";
 import { AdviceText, useAdvice } from "./Advice";
 import { StatusIcon, useStatus } from "./StatusStrip";
@@ -315,6 +316,7 @@ function PublicIp({ snapshot }: { snapshot: Snapshot }): ReactElement {
           {values.length ? values.map((v) => <code key={v}>{v}</code>) : <p>{t("noIp")}</p>}
         </div>
       ) : null}
+      {panel.active?.addressKind ? <AddressKindNote kind={panel.active.addressKind} /> : null}
       <CheckService />
       {asks === false ? (
         <div className="row">

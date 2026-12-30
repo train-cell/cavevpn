@@ -756,7 +756,7 @@ export class DemoAgent implements Bridge {
       return this.done("update-install");
     },
     "exits.deviceKey": () => ({ handle: "key-demo", publicKey: KEY_DEVICE, fingerprint: PRINT_DEVICE, expiresAt: at(900) }),
-    "exits.save": ({ handle, label, locationId, locationKind, costNote, replaceExitId }) => {
+    "exits.save": ({ handle, label, locationId, locationKind, costNote, addressKind, replaceExitId }) => {
       const old = this.exits.find((e) => e.exitId === replaceExitId);
       if (replaceExitId && !old) throw new AgentError(apiError("NOT_FOUND", false));
       const { activeExitId, requestedExitId, state, operation } = this.snapshot;
@@ -768,7 +768,7 @@ export class DemoAgent implements Bridge {
       for (let n = 2; others.has(label); n++) label = `${wanted} (${n})`;
       // Nothing is known yet about a server that has just been named.
       const unknown = { rank: null, rankReason: null, rttMs: null, lastCheckedAt: null, health: "unknown", exitIpStatus: "not-configured", families: ["ipv4"] } satisfies Partial<Exit>;
-      const saved: Exit = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, usedByProfileIds: [] }), ...(old && !handle ? {} : unknown), label, locationId, locationKind, costNote: costNote ?? null };
+      const saved: Exit = { ...(old ?? { ...demoExits()[0]!, exitId: `exit-${++this.count}`, favorite: false, usedByProfileIds: [] }), ...(old && !handle ? {} : unknown), label, locationId, locationKind, costNote: costNote ?? null, addressKind: addressKind ?? null };
       this.exits = [...this.exits.filter((e) => e.exitId !== saved.exitId), saved];
       if (inUse) this.exchange(old);
       return saved;

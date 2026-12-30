@@ -374,3 +374,16 @@ test.describe("the public address of an exit", () => {
     await expect(drawer).toContainText("You confirm only what is shown here. No IPv6 was seen");
   });
 });
+
+test("a note about the kind of address is kept with the exit and explained in the details", async ({ cave }) => {
+  const dialog = await edit(cave, "Φρανκφούρτη 1", { scene: "EXIT_ACTIVE" });
+  const kind = dialog.getByLabel("Kind of public IP (optional)");
+  await expect(kind).toHaveAccessibleDescription("You note it yourself. The app cannot find it out.");
+  await kind.selectOption("Only mine");
+  await expect(kind).toHaveAccessibleDescription(/every site that sees it can link it to you/);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await button(cave, "Details").click();
+  await expect(cave.page.locator(".cv-drawer")).toContainText("Your own note about the IP: Only mine. Nobody else uses it, so every site that sees it can link it to you.");
+  expect((await cave.sent()).map((s) => s.payload)).toEqual([expect.objectContaining({ addressKind: "dedicated", replaceExitId: "exit-fra" })]);
+});
