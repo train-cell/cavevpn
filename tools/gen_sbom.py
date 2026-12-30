@@ -25,8 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = Path(__file__).resolve().parent / "licences"
-# The resolver in the Linux packages. Its build fails when these versions or
-# texts are not the ones that went into the program.
+# The resolver in the packages of the desktop app. Its build fails when these
+# versions or texts are not the ones that went into the program.
 RESOLVER = ROOT / "scripts" / "desktop" / "unbound"
 
 # In the order in which we choose when a package offers several. Apache-2.0
@@ -44,6 +44,7 @@ ALLOWED = (
     "CC0-1.0",
     "MPL-2.0",
     "OFL-1.1",
+    "ZPL-2.1",
 )
 # OFL-1.1 is a licence for fonts and says nothing sensible about code.
 FONTS = re.compile(r"^@fontsource(-variable)?/")
@@ -64,6 +65,7 @@ READ_BY_HAND = {
     ("modernc.org/sqlite", "LICENSE-SQLITE"): "SQLite itself is in the public domain",
     ("modernc.org/memory", "LICENSE-LOGO"): "the address of a picture that we do not ship",
     ("unbound", "COPYRIGHT-bison"): "a parser made by Bison, whose exception allows any terms",
+    ("mingw-w64", "COPYING.MinGW-w64-runtime.txt"): "ZPL-2.1 and short permissive texts; the LGPL in it is only for headers from Wine",
 }
 
 DESKTOP = "cavevpn-desktop-shell"
@@ -423,16 +425,19 @@ def npm():
 def resolver():
     """Debian's sources inside the bundled Unbound."""
     versions = dict(re.findall(r"^([A-Z]+)=(.*)$", (RESOLVER / "versions.env").read_text(encoding="utf-8"), re.M))
-    names = {"unbound": "UNBOUND", "openssl": "OPENSSL", "libevent": "LIBEVENT", "zlib": "ZLIB", "libzstd": "ZSTD"}
-    folders = sorted(p.name for p in (RESOLVER / "licences").iterdir() if p.is_dir())
-    if folders != sorted(names):
-        raise Problem(f"the bundled resolver has licence texts for {', '.join(folders)}, expected {', '.join(sorted(names))}")
-    for name, key in names.items():
-        found, texts = speaking_files(name, RESOLVER / "licences" / name)
-        yield Component(
-            "deb", name, versions[key], found, folder=RESOLVER / "licences" / name, shipped=True, texts=texts,
-            source=f"https://snapshot.debian.org/package/{name}/{urllib.parse.quote(versions[key])}/",
-        )
+    by_hand = {"mingw-w64": "ZPL-2.1"}  # its one text is in READ_BY_HAND
+    everywhere = {"unbound": "UNBOUND", "openssl": "OPENSSL", "libevent": "LIBEVENT", "zlib": "ZLIB", "libzstd": "ZSTD"}
+    for place, names in (("licences", everywhere), ("licences-windows", {"mingw-w64": "MINGW"})):
+        folders = sorted(p.name for p in (RESOLVER / place).iterdir() if p.is_dir())
+        if folders != sorted(names):
+            raise Problem(f"the bundled resolver has licence texts for {', '.join(folders)}, expected {', '.join(sorted(names))}")
+        for name, key in names.items():
+            folder = RESOLVER / place / name
+            found, texts = speaking_files(name, folder)
+            yield Component(
+                "deb", name, versions[key], found or by_hand[name], folder=folder, shipped=True, texts=texts,
+                source=f"https://snapshot.debian.org/package/{name}/{urllib.parse.quote(versions[key])}/",
+            )
 
 
 # --- the result ---------------------------------------------------------------
@@ -486,7 +491,7 @@ All parts are used as published, without changes. The source of each one, includ
 
 Cave VPN talks to these if they are installed. They keep their own licences: WireGuard in the Linux kernel and `wireguard-tools` (GPL-2.0), nftables (GPL-2.0) and, on the gateway and the exit server, the Unbound of their system (BSD-3-Clause).
 
-The Linux packages of the desktop app bring their own Unbound. It is built from the sources of Debian, with its security fixes, and contains OpenSSL, libevent, zlib and zstd. They are listed below with Debian's version numbers.
+The desktop app brings its own Unbound. It is built from the sources of Debian, with its security fixes, and contains OpenSSL. On Linux it also contains libevent, zlib and zstd, and on Windows the C library of mingw-w64. They are listed below with Debian's version numbers.
 """
 
 

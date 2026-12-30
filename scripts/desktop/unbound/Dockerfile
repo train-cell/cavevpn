@@ -50,5 +50,36 @@ RUN cd unbound; lib="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"; \
 COPY check.sh licences.sh /build/
 RUN /build/check.sh /out/unbound | tee /out/result.txt; /build/licences.sh /build /out/licences
 
-FROM scratch
+# The same sources for the other two systems, with Debian's patches in them. zlib,
+# zstd and libevent stay out there: nothing that the agent configures needs them.
+FROM sources AS trees
+RUN dpkg-source -x openssl_*.dsc openssl; \
+    export SOURCE_DATE_EPOCH="$(cd unbound; dpkg-parsechangelog -STimestamp)"; \
+    printf 'UNBOUND=%s\nOPENSSL=%s\nSOURCE_DATE_EPOCH=%s\n' "$UNBOUND" "$OPENSSL" "$SOURCE_DATE_EPOCH" > versions; \
+    (cd unbound; ./configure > /dev/null; make util/configlexer.c util/configparser.c > /dev/null; make distclean > /dev/null 2>&1 || true); \
+    test -s unbound/util/configparser.c; test -s unbound/util/configlexer.c; \
+    find unbound openssl versions -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +; \
+    mkdir /out; tar --sort=name --owner=0 --group=0 --numeric-owner -cf - versions unbound openssl | gzip -9n > /out/unbound-sources.tar.gz
+
+# Built on Linux for Windows, as the project itself does it.
+FROM trees AS build-windows
+ARG MINGW
+RUN apt-get -o Acquire::Retries=5 install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 "mingw-w64-x86-64-dev=$MINGW" perl; \
+    apt-get -o Acquire::Retries=5 -o APT::Sandbox::User=root source --download-only "mingw-w64=$MINGW"
+# What the authors of mingw-w64 want to see beside every program with their library.
+# Its archive comes with a signature next to it.
+RUN mkdir -p /out/licences/mingw-w64; \
+    tar -xOf "$(find . -maxdepth 1 -name 'mingw-w64_*.orig.tar.*' ! -name '*.asc')" \
+      --wildcards '*/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt' > /out/licences/mingw-w64/COPYING.MinGW-w64-runtime.txt; \
+    test -s /out/licences/mingw-w64/COPYING.MinGW-w64-runtime.txt
+COPY options.sh windows.sh check-windows.sh /build/
+RUN /build/windows.sh /build /out/unbound.exe; /build/check-windows.sh /out/unbound.exe | tee /out/result.txt
+
+FROM scratch AS source
+COPY --from=trees /out/ /
+
+FROM scratch AS windows
+COPY --from=build-windows /out/ /
+
+FROM scratch AS linux
 COPY --from=build /out/ /

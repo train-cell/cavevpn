@@ -73,7 +73,8 @@ class Resolver(unittest.TestCase):
 
     def setUp(self):
         real, self.folder = gen_sbom.RESOLVER, Path(tempfile.mkdtemp(prefix="cavevpn-resolver-"))
-        shutil.copytree(real / "licences", self.folder / "licences")
+        for place in ("licences", "licences-windows"):
+            shutil.copytree(real / place, self.folder / place)
         shutil.copy(real / "versions.env", self.folder)
         gen_sbom.RESOLVER = self.folder
         self.addCleanup(shutil.rmtree, self.folder)
@@ -82,7 +83,7 @@ class Resolver(unittest.TestCase):
     def test_every_part_is_listed_with_its_version_and_texts(self):
         found = list(gen_sbom.resolver())
         judge(found)
-        self.assertEqual(["unbound", "openssl", "libevent", "zlib", "libzstd"], [c.name for c in found])
+        self.assertEqual(["unbound", "openssl", "libevent", "zlib", "libzstd", "mingw-w64"], [c.name for c in found])
         self.assertTrue(all(c.shipped and c.texts and re.match(r"(1:)?[0-9]+\.[0-9]", c.version) for c in found), found)
         self.assertTrue(any("NLnet Labs" in text for text in found[0].texts))
         self.assertTrue(any("SipHash" in text for text in found[0].texts))
@@ -94,9 +95,12 @@ class Resolver(unittest.TestCase):
             judge(gen_sbom.resolver())
 
     def test_a_library_that_nobody_listed_stops_the_check(self):
-        (self.folder / "licences/expat").mkdir()
-        with self.assertRaises(Problem):
-            list(gen_sbom.resolver())
+        for place in ("licences", "licences-windows"):
+            with self.subTest(place):
+                (self.folder / place / "expat").mkdir()
+                with self.assertRaises(Problem):
+                    list(gen_sbom.resolver())
+                (self.folder / place / "expat").rmdir()
 
     def test_a_text_that_nobody_has_read_stops_the_check(self):
         (self.folder / "licences/zlib/NOTICE").write_text("Ask us before you use this.")
