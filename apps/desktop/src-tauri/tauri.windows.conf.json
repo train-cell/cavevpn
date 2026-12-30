@@ -1,0 +1,18 @@
+{
+  "bundle": {
+    "publisher": "Cave VPN",
+    "homepage": "https://github.com/train-cell/cavevpn",
+    "windows": {
+      "webviewInstallMode": { "type": "skip" },
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["English", "Greek"],
+        "customLanguageFiles": {
+          "English": "../../../scripts/desktop/windows/English.nsh",
+          "Greek": "../../../scripts/desktop/windows/Greek.nsh"
+        },
+        "installerHooks": "../../../scripts/desktop/windows/hooks.nsh"
+      }
+    }
+  }
+}

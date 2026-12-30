@@ -4,7 +4,8 @@
 #
 # The packages are not signed with a developer certificate and are never
 # published from here. The Linux ones also carry the service. Build those with
-# scripts/desktop/linux/build.sh, which uses the oldest system they run on.
+# scripts/desktop/linux/build.sh, which uses the oldest system they run on. The
+# one for Windows does too: scripts/desktop/windows/installer.sh.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -26,7 +27,16 @@ CLI="$("$ROOT/scripts/desktop/tools.sh")"
 
 # Source paths end up in panic messages. They would name the person who built
 # the package.
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$ROOT=/src"
+cargo_home="$CARGO_HOME" root="$ROOT" python=python3
+if command -v cygpath >/dev/null; then
+  # The compiler writes them as Windows does, and the bash of Git must not turn
+  # the new names into folders of its own.
+  cargo_home="$(cygpath -w "$CARGO_HOME")" root="$(cygpath -w "$ROOT")"
+  export MSYS2_ENV_CONV_EXCL=RUSTFLAGS
+  # "python3" can be the stub that only opens the shop of Microsoft.
+  python3 -c '' 2>/dev/null || python=python
+fi
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/src"
 
 linux=()
 bundles=(--bundles "$(IFS=,; echo "$*")")
@@ -41,12 +51,12 @@ cd "$ROOT/apps/desktop/src-tauri"
 
 program="$TARGET/release/cave-vpn"
 [ -f "$program" ] || program="$program.exe"
-python3 "$ROOT/scripts/desktop/check_release.py" "$program" "$ROOT/apps/desktop/dist"
+"$python" "$ROOT/scripts/desktop/check_release.py" "$program" "$ROOT/apps/desktop/dist"
 if [ -n "${CAVEVPN_CHECK_LATER:-}" ]; then
   # Inside a container without pnpm. Whoever started it checks this copy.
   cp "$program" "$CAVEVPN_CHECK_LATER"
 else
-  python3 "$ROOT/tools/shipped_check.py" "$program"
+  "$python" "$ROOT/tools/shipped_check.py" "$program"
 fi
 
 mkdir -p "$OUT"

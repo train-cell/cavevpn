@@ -102,9 +102,10 @@ build_macos_pkg() {
   "$ROOT/scripts/desktop/macos-pkg.sh" "$DIST/cavevpn_${VERSION}_macos-arm64_unsigned.pkg" "$VERSION"
 }
 
-# The service part only. The window has to be built on Windows itself with
-# scripts/desktop/bundle.sh. The driver of the WireGuard project is missing on
-# purpose: only that project can sign it, and this script does not fetch it.
+# The service part only. On Windows, scripts/desktop/windows/installer.sh makes
+# an installer from it that also holds the window. The driver of the WireGuard
+# project is missing on purpose: only that project can sign it, and this script
+# does not fetch it.
 build_windows_x64_bundle() {
   local label="cavevpn-windows_${VERSION}_x64-service-unsigned"
   local stage
