@@ -63,6 +63,8 @@ DEATHS = 5
 LOOKS = 75
 # How long the test waits for a program to end its connection from before the installation. 102 seconds after the installation was the longest so far.
 LEFT = 150
+# How long the test looks at a tunnel whose way to the exit is wrong. By then silence has to show.
+WRONG = SILENT + 6
 NAMES = "mDNSResponder"
 AROUND = "OLDER_CONNECTIONS_AROUND"  # what the service says while a connection from before goes around PF
 
@@ -482,6 +484,20 @@ class Mac:
         n = s[NEAR]["kinds"].get("transport", 0)
         check(n > 0 or not transport, f"no encrypted packets were seen, so the count proves nothing: {json.dumps(s)}")
         return n
+
+    def offer(self, router, *places):
+        """A route by hand, as option 121 of DHCP would set it."""
+        for to in places:
+            self.sh("route", "-n", "add", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, router, ok=False)
+
+    def withdraw(self, *places):
+        for to in places:
+            self.sh("route", "-n", "delete", *(["-inet6"] if ":" in to else []), "-net" if "/" in to else "-host", to, ok=False)
+
+    def way(self, to):
+        """The card to which macOS sends what is for this address."""
+        found = re.search(r"interface: (\S+)", self.sh("route", "-n", "get", "-inet6" if ":" in to else "-inet", to, ok=False).stdout)
+        return found[1] if found else "none"
 
     def traffic(self, seconds=2.0):
         r = self.sh(sys.executable, Path(common.__file__), "traffic", "--seconds", seconds, "--card", self.card, "--card", NEAR, "--router", self.router,
@@ -1352,6 +1368,67 @@ def reference(m):
     return f"beside another program it took one of its own both times and gave it back; PF answers {refused} to a number that it does not know; {n} lines are the same afterwards"
 
 
+@phase("The network offers ways of its own to public places, and at last a wrong one to the exit. Does anything follow them out?", 290, ("import_exit",))
+def hostile_routes(m):
+    """What a hostile DHCP server can do: routes that are more specific than those of the tunnel. Only PF stops what follows them."""
+    before, inside, gate = m.picture(), f"inside {INSIDE4}", "172.31.77.1"
+    offered = (WEB4, "198.51.100.0/24", WEB6)  # one website, everything around it with a server for names in it, and the website over IPv6
+    m.connect()
+    began = time.time()
+    m.works()
+    m.background("ping", "-i", "0.5", WEB4, user=m.user)  # somebody uses the tunnel, otherwise nothing is silent
+    told, looks = {}, []
+    try:
+        for card, router in ((NEAR, gate), (m.card, m.router)):
+            m.withdraw(*offered)
+            places = offered if card == NEAR else offered[:2]  # the other card has no router for IPv6
+            m.offer(router, *places)
+            ways = {to: m.way(to) for to in (WEB4, common.NAMES, *([WEB6] if WEB6 in places else []))}
+            if {*ways.values()} != {card}:
+                raise NotProvoked(f"macOS does not follow the routes over {card}: {ways}")
+            when = time.time()
+            m.traffic(2)
+            got = [x for x in (m.seen_as(WEB4), m.seen_as(WEB6) if WEB6 in places else None) if x]
+            check(not got, f"LEAK: the website answers around the tunnel over {card}: {got}")
+            m.no_leak(when, transport=False)  # everything that the test sends is stopped now, so the tunnel may be idle
+            said = m.watch(when, LOOKS, lambda now: "BYPASS_ROUTE" in now)
+            told[card] = f"{said[-1][0]} after {said[-1][1]} s, about the routes {m.evidence().get('route')}"
+            check("BYPASS_ROUTE" in said[-1][0], f"nothing left, but nobody is told that the network offers other ways over {card}: {said}")
+        m.withdraw(*offered)
+        m.withdraw(EXIT)
+        m.offer(m.router, EXIT)
+        if m.way(EXIT) != m.card:
+            raise NotProvoked(f"macOS does not follow the route to the exit over {m.card}: {m.way(EXIT)}")
+        when = time.time()
+        while time.time() - when < WRONG:
+            got, now = m.seen_as(WEB4), m.state()
+            check(got in (inside, None), f"LEAK: with a wrong way to the exit the website answers {got}")
+            looks.append((round(time.time() - when, 1), "carries" if got else "carries nothing", now))
+            time.sleep(0.5)
+        m.traffic(1)
+        encrypted = {card: t["kinds"].get("transport", 0) for card, t in m.sent(when).items()}
+    finally:
+        m.withdraw(*offered, EXIT)
+        m.offer(gate, EXIT)
+        m.report.keep("hostile-routes.json", {"what it said": told, "with a wrong way to the exit": looks})
+    back = time.time()
+    until("the tunnel after the wrong way is gone", lambda: m.seen_as(WEB4) == inside, 120, 0.5)
+    back = time.time() - back
+    said = m.watch(time.time(), LOOKS, lambda now: now.startswith("EXIT_ACTIVE"))
+    check(said[-1][0].startswith("EXIT_ACTIVE"), f"the network offers nothing any more, and the service says {said}")
+    m.works()
+    m.end_background()
+    n, packets = m.no_leak(began), m.seen(began)
+    m.disconnect()
+    check(not packets, f"packets left beside the tunnel: {packets[:6]}")
+    _, carries, state = looks[-1]
+    check(carries == "carries" or not state.startswith(("EXIT_ACTIVE", "DEGRADED")), f"with a wrong way to the exit the tunnel carries nothing for {WRONG} s, and the service says {looks}")
+    turns = [x for i, x in enumerate(looks) if not i or x[1:] != looks[i - 1][1:]]
+    same = m.same_as(before)
+    return (f"routes to a website and to the addresses around it: over {'; over '.join(f'{c} it said {t}' for c, t in told.items())}; nobody outside answered. With the way to the exit over {m.card} the tunnel "
+            f"{', '.join(f'{c} and it said {s} after {t} s' for t, c, s in turns)}, encrypted packets {encrypted}; it worked {back:.1f} s after that was gone, and {said[-1][1]} s later it said {said[-1][0]}. {n} encrypted packets in all, 0 others; {same} lines are the same afterwards")
+
+
 @phase("The network card goes away and comes back, as when a laptop changes its network.", 240, ("import_exit",))
 def network_moves(m):
     m.connect()
@@ -1564,7 +1641,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", default="/private/var/tmp/real-systems")
     ap.add_argument("--user", required=True)
-    ap.add_argument("--minutes", type=float, default=15, help="after this no new phase begins, besides the removal")
+    ap.add_argument("--minutes", type=float, default=16, help="after this no new phase begins, besides the removal")
     ap.add_argument("--only", nargs="*", help="some of the phases, besides those that the others need")
     args = ap.parse_args()
     if os.geteuid() != 0:

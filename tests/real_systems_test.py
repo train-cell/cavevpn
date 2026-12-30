@@ -494,6 +494,7 @@ class PretendedMac(macos.Mac):
         self.live, self.pids, self.repair, self.dead, self.tries = 0, 100, 0, 0, []
         self.broken, self.strays = args.broken, []
         self.half, self.breaks = False, 0  # the last one ended before it could note its guard, and how many of them in a row
+        self.table, self.warned = {}, False  # routes that somebody else has set, and whether the service has said so
         self.log, self.file, self.needed = "2026-12-30T00:00:00Z cavevpn-agent: from before\n", "", []
 
     def places(self):
@@ -652,7 +653,19 @@ class PretendedMac(macos.Mac):
         return [f"en0: +0.1 s udp 192.168.64.10:49179 > 192.0.2.17:443, 60 bytes on the wire {c}" for c, t in self.sent(start, end).items() for _ in range(t["leaks"])] + [*self.programs()]
 
     def tunnel(self):
-        return self.on and self.live and self.exit_process and not self.card_down
+        return self.on and self.live and self.exit_process and not self.card_down and self.table.get(common.EXIT) != "en0"
+
+    def route(self, cmd):
+        """The table that others can write to. The places in it are more specific than those of the tunnel."""
+        verb, to = cmd[2], next(x for x in cmd[3:] if x[0] != "-")
+        if verb == "add" and self.broken != "macOS takes no routes":
+            self.table[to] = "en0" if cmd[-1] == self.router else macos.NEAR
+        elif verb == "delete":
+            self.table.pop(to, None)
+        elif verb == "get":
+            around = self.table.get("198.51.100.0/24") if to.startswith("198.51.100.") else None
+            return 0, f"  interface: {self.table.get(to) or around or macos.TUNNEL}"
+        return 0, ""
 
     def sh(self, *cmd, user=None, ok=True, given=None, timeout=30, secret=False):
         cmd = [str(x) for x in cmd]
@@ -738,7 +751,7 @@ class PretendedMac(macos.Mac):
                 self.card_down, self.dead = True, 0
             return 0, "lo0 en0"
         elif tool == "route":
-            return 0, "interface: en0"
+            return self.route(cmd)
         elif tool == "scutil":
             return 0, "resolver #1\n  nameserver[0] : 192.168.64.1\n"
         elif tool == "dscacheutil":
@@ -750,13 +763,15 @@ class PretendedMac(macos.Mac):
             if "/bytes/" in url:
                 return 0, f"{url.rsplit('/', 1)[1]} 1000000"
             six = "[" in url
+            if (common.WEB6 if six else common.WEB4) in self.table and common.EXIT not in url:
+                return (0, "outside 172.31.77.2") if self.broken == "the website answers around it" else (28, "")
             if self.tunnel() and common.EXIT not in url:
                 return 0, f"inside {macos.INSIDE6 if six else macos.INSIDE4}"
             if guarded or not self.exit_process:
                 return 28, ""
             return 0, f"outside {macos.OUTSIDE6 if six else macos.OUTSIDE4}"
         elif "traffic" in cmd:
-            self.tries.append((time.time(), self.guard))
+            self.tries.append((time.time(), self.guard and not (self.broken == "the packets follow the routes" and common.WEB4 in self.table)))
             n = 0 if guarded and not self.tunnel() else 3
             free = {w: {"tried": 3, "answered": n} for w in ("tcp4", "tcp6", "udp4", "udp6", "icmp")}
             tied = {f"{w}@{c}": {"tried": 3, "answered": 0 if guarded else 3} for w in ("tcp4", "udp4", "tcp6", "udp6", "dns") for c in ("en0", macos.NEAR)}
@@ -782,6 +797,9 @@ class PretendedMac(macos.Mac):
         around = self.on and (self.patient and self.broken in PATIENT or self.broken == "it never takes that back") and self.broken != "it says that all is well"
         if around:
             state, reason = "DEGRADED", "BLOCK_NOT_CONFIRMED"
+        self.warned = self.on and (common.WEB4 in self.table or self.warned and self.broken == "it warns for ever")
+        if self.warned and self.broken != "it says nothing about the routes":
+            state, reason = "DEGRADED", "BYPASS_ROUTE"
         if self.breaks >= 3 and self.half and self.broken != "it tries for ever":
             state, reason = "BLOCKED", "INTERRUPTED"
         if self.half and self.broken == "the next start gives up":
@@ -808,7 +826,7 @@ class Rehearsal(unittest.TestCase):
         clock = types.SimpleNamespace(time=time.time, monotonic=time.monotonic, strftime=time.strftime, gmtime=time.gmtime, sleep=lambda s: time.sleep(min(s, 0.01)))
         system = types.SimpleNamespace(environ=os.environ, uname=lambda: types.SimpleNamespace(machine="arm64"), killpg=None)
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                macos, Mac=PretendedMac, subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
+                macos, Mac=PretendedMac, WRONG=0.2, LOOKS=min(macos.LOOKS, 5), subprocess=nothing, time=clock, os=system, end=lambda _: None, open_the_network=lambda: "opened"), \
                 mock.patch.object(macos.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
             code = macos.run(types.SimpleNamespace(package="x.pkg", tools=d, out=f"{d}/out", work=f"{d}/work", user="runner", minutes=5, only=None, broken=broken))
             return code, {p["phase"]: p for p in json.loads((Path(d) / "out" / "results.json").read_text())}
@@ -823,7 +841,8 @@ class Rehearsal(unittest.TestCase):
     def test_it_may_not_go_on_saying_that_it_is_connected(self):
         with mock.patch.multiple(macos, SILENT=0.3, GONE=0.2), mock.patch.object(macos.Mac, "watch", lambda m, began, *_: [(m.state(), 0.0)]):
             code, seen = self.play("the state")
-        self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"]), (1, "FAIL", "FAIL"))
+        self.assertEqual((code, seen["exit_dies"]["result"], seen["network_moves"]["result"], seen["hostile_routes"]["result"]), (1, "FAIL", "FAIL", "FAIL"))
+        self.assertRegex(seen["hostile_routes"]["text"], r"the tunnel carries nothing for 0\.2 s, and the service says .*'carries nothing', 'EXIT_ACTIVE'\)\]$")
         self.assertIn("silence has to show after 0.3 s, and it said [('EXIT_ACTIVE', 0.0)]", seen["exit_dies"]["text"])
         self.assertIn("without the card it may say EXIT_ACTIVE for 0.2 s", seen["network_moves"]["text"])
 
@@ -905,6 +924,11 @@ class Rehearsal(unittest.TestCase):
                                     ("everybody may read the secrets", "key_in_sight", "FAULT: /s/0a.secret belongs to 0 with the rights 644. Apart from that: neither key"),
                                     ("the person can read them", "key_in_sight", "wants to read a secret and gets 4 characters"),
                                     ("the keychain gives it to everybody", "key_in_sight", "asks the system keychain for the key of the store and gets it"),
+                                    ("macOS takes no routes", "hostile_routes", "NOT PROVOKED: macOS does not follow the routes over feth77: {'198.51.100.10': 'utun4300'"),
+                                    ("the website answers around it", "hostile_routes", "LEAK: the website answers around the tunnel over feth77: ['outside 172.31.77.2'"),
+                                    ("the packets follow the routes", "hostile_routes", "packets left beside the tunnel"),
+                                    ("it says nothing about the routes", "hostile_routes", "nobody is told that the network offers other ways over feth77: [('EXIT_ACTIVE', "),
+                                    ("it warns for ever", "hostile_routes", "the network offers nothing any more, and the service says [('DEGRADED BYPASS_ROUTE', "),
                                     ("the log is empty", "crash", "the log does not say why the service ended"),
                                     ("the log shows more than the reason", "crash", "the log shows where and with what it broke: ['goroutine 1 [running]:', 'main.f(0xa1b2)']"),
                                     ("it believes an old number", "reference", "with a number from before a restart (1234567890123456789) the service has [] in PF"),
