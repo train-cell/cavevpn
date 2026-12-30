@@ -46,6 +46,10 @@ GONE = 60  # seconds after which it has to say that the exit is gone
 LOOKS = 75
 INSIDE4, INSIDE6 = "10.77.201.2", "fd77:0:201::2"
 DRIVER = "signed-wireguard-driver"
+# Where Windows itself knows the app: the list of programs, what starts with the computer, and the start menu.
+LISTED = [(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Cave VPN",)]
+STARTS = [(rf"{root}\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Cave VPN") for root in ("HKCU", "HKLM")]
+LINK = DATA.parent / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Cave VPN.lnk"
 SECRETS, ENTROPY = f"{DATA}\\secrets", "cavevpn secret store 1"  # internal/secrets/keeper_windows.go
 
 PICTURE = r"""
@@ -155,6 +159,7 @@ class Computer:
         os.environ["CAVEVPN_REAL_PROGRAM"] = str(self.tools / "real.exe")
         self.dog = Watchdog(Path(__file__).resolve(), self.report.folder)
         self.driver = (self.package / "wireguard.dll").exists()
+        self.installer = next(iter(self.package.glob("cavevpn_*-setup_unsigned.exe")), None)  # the one with a window
         self.exit_at = (common.EXIT, PORT)
         self.guest = None  # the address of the exit, once it is a virtual machine on this computer
         self.captures = 0
@@ -451,8 +456,63 @@ class Computer:
             for file in (script, part, out):
                 file.unlink(missing_ok=True)
 
+    LISTS = 20  # seconds that the uninstaller may take for the entries, after the programs are gone
+
     def setup(self, what):
-        return self.sh(self.package / "cavevpn-setup.exe", what, ok=False, timeout=120)
+        if not self.installer:
+            return self.sh(self.package / "cavevpn-setup.exe", what, ok=False, timeout=120)
+        if what == "install":
+            return self.sh(self.installer, "/S", ok=False, timeout=180)
+        r = self.sh(PROGRAMS / "uninstall.exe", "/S", ok=False, timeout=120)
+        with contextlib.suppress(Failed):  # it goes on from a copy of itself, and the phase looks at what is left
+            until("the end of the removal", lambda: not PROGRAMS.exists(), 90, 0.5)
+            until("the end of the entries", lambda: not self.listed(), self.LISTS, 0.5)
+        return r
+
+    def listed(self):
+        """Where Windows still knows the app: the list of programs, the start with the computer and the start menu."""
+        return [x for x in (*LISTED, *STARTS) if self.sh("reg", "query", *x, ok=False).returncode == 0] + [str(LINK)] * LINK.exists()
+
+    # ---------------------------------------------------------------- the window
+
+    def window(self, what, *more, ok=True):
+        """tools/real-systems/window.ps1 reads the window as a screen reader does."""
+        return self.sh("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path(__file__).with_name("window.ps1"), what, *more, ok=ok, timeout=60)
+
+    def look(self):
+        return json.loads(self.window("look").stdout)
+
+    def press(self, name):
+        try:
+            until(f"the button {name}", lambda: self.window("press", name, ok=False).returncode == 0, 25, 0.5)
+        except Failed as e:
+            raise Failed(f"{e}; the window says {self.look()}") from None
+
+    def terminal(self):
+        """The first line of "cavevpn status", which names the state in the same words as the window."""
+        return (self.sh(CAVEVPN, "status", "--lang", "en", ok=False).stdout.splitlines() or [""])[0].rstrip(".")
+
+    def both_say(self, words, seconds=40):
+        """The window and the terminal, about the same moment."""
+        last = {}
+
+        def same():
+            last.update(terminal=self.terminal(), window=self.look())
+            return last["terminal"].startswith(words) and any(w.startswith(last["terminal"]) for w in last["window"]["state"])
+        try:
+            until(f"both to say {words!r}", same, seconds, 0.3)
+        except Failed as e:
+            raise Failed(f"{e}; the last look was {last}") from None
+        return last["window"]
+
+    def screen(self, name):
+        self.window("picture", self.report.folder / f"window-{name}.png")
+
+    def start_app(self):
+        """As the person at the screen does. Returns its number."""
+        p = subprocess.Popen([PROGRAMS / "cave-vpn.exe"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until("the window", lambda: "Cave VPN" in self.look()["titles"], 60, 0.5)
+        return p.pid
 
     def real(self, test, timeout=170, env=None):
         """One of the tests that use the code of the product on the real system, internal/platform/windows/real_windows_test.go."""
@@ -478,6 +538,10 @@ class Computer:
                     f.write(f"### {title} [{r.returncode}]\n{r.stdout}{r.stderr}\n")
         with contextlib.suppress(Exception):
             self.picture(keep=f"failed-{name}")
+        if self.installer:
+            with contextlib.suppress(Exception):
+                self.screen(f"failed-{name}")
+                self.report.note(f"the window says {self.look()}")
 
     def dropped(self, seconds):
         """What Windows threw away in that time. The names come from the lists that the test kept while its filters were there."""
@@ -522,9 +586,9 @@ class Computer:
 PHASES = []
 
 
-def phase(what, limit, needs=(), driver=False):
+def phase(what, limit, needs=(), driver=False, window=False):
     def add(f):
-        PHASES.append((f.__name__, what, limit, needs, driver, f))
+        PHASES.append((f.__name__, what, limit, needs, driver, window, f))
         return f
     return add
 
@@ -537,7 +601,8 @@ def install(m):
     check(not empty, f"the pictures of the system are empty, so comparing them proves nothing: {empty}")
     r = m.setup("install")
     m.report.keep("install.txt", r.stdout + r.stderr)
-    check(r.returncode == 0 and "done" in r.stdout, f"the setup ends with {r.returncode}: {r.stdout}{r.stderr}")
+    check(r.returncode == 0 and (m.installer or "done" in r.stdout), f"the setup ends with {r.returncode}: {r.stdout}{r.stderr}")
+    check(not (PROGRAMS / "new").exists(), "the installer left its own copies behind")
     line = m.sh("sc", "qc", SERVICE).stdout
     check(str(PROGRAMS / "cavevpn-agent.exe").lower() in line.lower() and "LocalSystem" in line, f"the service is registered as {line}")
     m.quiet()
@@ -589,7 +654,7 @@ def import_exit(m):
             p.kill()
     d = m.ask("exits.inspect", {"format": "wireguard", "content": conf})
     check(not d["problems"], f"the file has problems: {d['problems']}")
-    m.ask("exits.save", {"handle": d["handle"], "label": "Exit", "locationId": None, "locationKind": "unknown", "costNote": None})
+    m.ask("exits.save", {"handle": d["handle"], "label": "Lisbon", "locationId": None, "locationKind": "unknown", "costNote": None})
     m.add_profile("manual", "manual")
     m.add_profile("strict", "strict")
     return f"{len(m.ask('exits.list')['items'])} exit at {m.exit_at[0]}, and its key is in the store of the service"
@@ -1034,6 +1099,64 @@ def older(m):
     return f"{text}; {m.same_as(before, 40)} lines are the same as before"
 
 
+@phase("The window: does it open, and does it say the same as the service?", 200, ("import_exit",), window=True)
+def window_opens(m):
+    version = m.sh("reg", "query", *LISTED[0], "/v", "DisplayVersion").stdout.split()[-1]
+    check(version == m.sh(CAVEVPN, "version").stdout.strip() and LINK.exists(), f"Windows lists version {version}, and the start menu {'has it' if LINK.exists() else 'does not'}")
+    weak = [x for x in m.sh("icacls", PROGRAMS / "cave-vpn.exe").stdout.splitlines() if re.search(r"\\Users:|Everyone:", x) and not re.search(r"\((I\))?\(?RX\)", x)]
+    check(not weak, f"people who are no administrators can change the program: {weak}")
+    began = time.monotonic()
+    m.start_app()
+    m.press("Look around without turning anything on")
+    m.both_say("VPN is off")
+    took = time.monotonic() - began
+    m.screen("off")
+    names = m.look()["words"]
+    check(any(x.startswith("Lisbon") for x in names), f"the exit is not in the list: {names}")
+    return f"version {version} in the list of programs and in the start menu; the window and the terminal say VPN is off {took:.0f} s after the start, and the exit is in its list"
+
+
+@phase("The window: does Connect connect, and does the connection outlive the window?", 260, ("window_opens", "baseline"), driver=True, window=True)
+def window_connects(m):
+    with m.one_way_out():
+        before, packets = m.picture(), []
+        m.press("Lisbon")
+        with m.counting(packets):
+            m.press("Connect")
+            m.both_say("External exit active", 60)
+            began = time.time()
+            m.works()
+            m.screen("connected")
+            # Closing explains itself once and hides the window. Only the button that says so ends the app.
+            old = m.processes("cave-vpn.exe")
+            m.window("close")
+            until("the question about closing", lambda: "Closing the window" in m.look()["titles"], 20, 0.5)
+            m.screen("closing")
+            words = m.look()["words"]
+            check("Quit the app" in words, f"the question has no button that names the end of the app: {words}")
+            m.press("OK")
+            until("the window to be gone", lambda: not m.look()["titles"], 20, 0.5)
+            check(m.processes("cave-vpn.exe") == old, "closing the window ended the app")
+            m.works()
+            m.start_app()
+            check(m.processes("cave-vpn.exe") == old, f"a second start made a second app: {old} became {m.processes('cave-vpn.exe')}")
+            m.both_say("External exit active")
+            # And when it ends by force, the service goes on.
+            m.sh("taskkill", "/f", "/im", "cave-vpn.exe")
+            m.works()
+            m.start_app()
+            m.both_say("External exit active")
+            m.traffic(2)
+            end = time.time()
+        t = m.tally(packets, began, end)
+        check(t["leaks"] == 0 and t["kinds"].get("transport"), f"beside the tunnel: {t}")
+        m.press("Disconnect")
+        m.both_say("VPN is off")
+        n = m.same_as(before)
+    return (f"one press on Connect; closed, opened again and ended by force: still connected, one app, {t['kinds']['transport']} encrypted packets and 0 beside them; "
+            f"one press on Disconnect and {n} lines are as before")
+
+
 @phase("Connected through the real driver.", 200, ("import_exit", "baseline"), driver=True)
 def connected(m):
     with m.one_way_out():
@@ -1184,7 +1307,7 @@ def install_again(m):
     r = m.setup("install")
     check(r.returncode == 0, f"it ends with {r.returncode}: {r.stdout}{r.stderr}")
     until("the new service", lambda: m.pid() not in (0, old) and m.answers(), 40, 0.5)
-    rest = [x.name for x in PROGRAMS.iterdir() if x.suffix in (".old", ".new")]
+    rest = [x.name for x in PROGRAMS.iterdir() if x.suffix in (".old", ".new") or x.name == "new"]
     check(not rest, f"left from the update: {rest}")
     m.quiet()
     m.settled()
@@ -1198,6 +1321,8 @@ def uninstall(m):
     check(r.returncode == 0, f"it ends with {r.returncode}: {r.stdout}{r.stderr}")
     check(not PROGRAMS.exists(), f"the programs are still there: {[x.name for x in PROGRAMS.iterdir()] if PROGRAMS.exists() else ''}")
     check(m.sh("sc", "query", SERVICE, ok=False).returncode == 1060, "the service is still registered")
+    check(not m.processes("cave-vpn.exe"), "the window is still open")
+    check(not m.listed(), f"Windows still lists it: {m.listed()}")
     n = m.same_as(m.usual)
     check(m.open_now(), "the network is closed")
     return f"no program, service, filter or rule is left, and {n} lines of system state are the same as before the installation; the profiles stay in {DATA}, as the setup says"
@@ -1210,10 +1335,13 @@ def run(args):
     m.start_docker()
     done, started = set(), time.monotonic()
     try:
-        for name, what, limit, needs, driver, f in PHASES:
+        for name, what, limit, needs, driver, window, f in PHASES:
             if args.only and name not in args.only:
                 continue
             began = time.monotonic()
+            if window and not m.installer:
+                m.report.add(name, what, "SKIP", "for the package with a window", 0)
+                continue
             if driver and not m.driver or name == "refused" and m.driver:
                 m.report.add(name, what, "SKIP", "for machines with the driver, which is not in the package" if driver else "the driver is there", 0)
                 continue
