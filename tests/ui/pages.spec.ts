@@ -281,6 +281,15 @@ test.describe("changes with a preview", () => {
     await expect.poll(() => cave.commands()).toEqual(["policy.preview"]);
   });
 
+  test("the check of a profile says what it does on the network of now", async ({ cave }) => {
+    await cave.open({ scene: "OFF", lang: "en" }, "profiles");
+    await cave.page.getByLabel("Name").fill("Travel");
+    await button(cave, "Check").click();
+    const here = cave.page.getByRole("dialog").getByRole("region", { name: "On this network" });
+    await expect(here.getByRole("listitem")).toHaveText(["On this network it connects only when you ask for it.", /^While you are connected, you do not reach the other devices of this network/]);
+    await expect(cave.page.getByRole("dialog")).not.toContainText("cannot connect yet");
+  });
+
   test("a profile says what it stops when the protection is lost, and what stays open", async ({ cave }) => {
     await cave.open({ scene: "OFF", lang: "en" }, "profiles");
     const main = cave.page.locator("main");

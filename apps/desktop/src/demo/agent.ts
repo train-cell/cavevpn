@@ -1,4 +1,4 @@
-import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type ServiceStatus, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
+import { AgentError, type AgentEvent, type ApiError, type Bridge, type Capabilities, type ChangePreview, type Command, type Exception, type Exit, type ExitDraft, type LinkState, type MetricSummary, type Operation, type Preferences, type Profile, type RequestOf, type ResponseOf, type ServiceStatus, type Snapshot, type UpdateStatus } from "@cavevpn/contracts";
 import { apiError } from "../bridge/errors";
 import { asksStrict, cannotPause, strictLacks } from "../state/abilities";
 import { ACTIVE_STATES, MOVING_STATES, isBroken, mismatches, needsIp } from "../state/connection";
@@ -386,6 +386,14 @@ export class DemoAgent implements Bridge {
   private play(steps: (() => void)[]): void {
     this.stop();
     this.script = steps.map((step, i) => this.clock.after(350 * (i + 1), step));
+  }
+
+  /** What a profile does on the network of now. */
+  private here({ autoConnect, lanAccess, preset, routingMode }: Profile): NonNullable<ChangePreview["here"]> {
+    const trusted = autoConnect.trustedNetworkIds.includes(this.network);
+    const notes = [autoConnect.onUntrustedWifi ? (trusted ? "HERE_TRUSTED" : "HERE_BY_ITSELF") : autoConnect.onLogin ? "HERE_WHEN_YOU_SIGN_IN" : "HERE_ONLY_BY_HAND"];
+    if (routingMode !== "LOCAL_FILTER") notes.push(preset === "combined" ? "HERE_LAN_NEVER" : lanAccess && trusted ? "HERE_LAN_OPEN" : "HERE_LAN_CLOSED");
+    return { notes, ...(preset === "combined" && !this.preferences.exitIpVerifierUrl ? { missing: ["exit-ip-verifier"] } : {}) };
   }
 
   /** While the administrator has a profile here, one that protects less is refused, with the field that is in the way. */
@@ -832,7 +840,9 @@ export class DemoAgent implements Bridge {
       const changeId = `chg-${++this.count}`;
       const lines: ResponseOf<"policy.preview">["lines"] = [];
       const warnings: string[] = [];
+      let here: ChangePreview["here"];
       if (profile) {
+        here = this.here(profile);
         this.checkProfile(profile);
         const old = this.profiles.find((p) => p.profileId === profile.profileId)!;
         const label = (id: string | null): string => this.exits.find((e) => e.exitId === id)?.label ?? "";
@@ -875,7 +885,7 @@ export class DemoAgent implements Bridge {
         lines.push({ path: "resolver", before: name(this.filters.resolverId), after: name(resolverId), risk: "none" });
         this.changes.set(changeId, () => (this.filters = { ...this.filters, resolverId }));
       }
-      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
+      return { changeId, kind, draftHash: "demo", baseRevision: 19, lines, warnings, ...(here ? { here } : {}), affectedDevices: 1, expiresAt: new Date(this.clock.now() + 300_000).toISOString(), needsConfirmation: kind !== "resolver" };
     },
     "policy.apply": ({ changeId }) => {
       const change = this.changes.get(changeId);

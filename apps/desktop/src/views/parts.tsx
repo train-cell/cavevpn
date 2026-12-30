@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { ArrowRight, Copy } from "lucide-react";
 import type { ApiError, ChangePreview, Exit, Profile, RequestOf } from "@cavevpn/contracts";
-import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, reasonText, useToast, type Lang, type ReasonText } from "@cavevpn/ui";
+import { Alert, Badge, Button, IconButton, Modal, Skeleton, errorText, lackText, reasonText, useToast, type Lang, type ReasonText } from "@cavevpn/ui";
 import { reload, useAgent, useApp, useFailure, useLang, usePending, useReady, useText } from "../app";
 import { clock, useTicker } from "../lib/clock";
 import { formatAge, formatTime } from "../lib/format";
@@ -37,6 +37,8 @@ const T = texts({
   until: ["Ο έλεγχος ισχύει έως τις {time}.", "This review is valid until {time}."],
   expired: ["Ο έλεγχος έληξε. Κάνε νέο πριν από την εφαρμογή.", "The review has expired. Make a new one before you apply."],
   applied: ["Η αλλαγή στάλθηκε στην υπηρεσία.", "The change was sent to the service."],
+  here: ["Σε αυτό το δίκτυο", "On this network"],
+  lacks: ["Αυτό το προφίλ δεν μπορεί να συνδεθεί ακόμη", "This profile cannot connect yet"],
 });
 
 /** A list from the agent in every state it can be in. */
@@ -258,6 +260,17 @@ export function Diff({ preview }: { preview: ChangePreview }): ReactElement {
           </li>
         ))}
       </ul>
+      {preview.here?.notes.length ? (
+        <section className="here" aria-labelledby="here-title">
+          <h3 id="here-title">{t("here")}</h3>
+          <ul>
+            {preview.here.notes.map((code) => (
+              <li key={code}>{reasonText(code, lang).title}.</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {preview.here?.missing?.length ? <Alert tone="wait" title={t("lacks")}>{lackText(preview.here.missing, lang)}</Alert> : null}
       {notes.map(({ code, title, next }) => (
         <Alert key={code} tone="wait" title={title}>
           {next || null}

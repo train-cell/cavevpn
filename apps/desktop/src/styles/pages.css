@@ -245,6 +245,23 @@ td > .row--tight {
   color: var(--cv-text-2);
 }
 
+/* What a profile does on the network of now */
+
+.here {
+  display: grid;
+  gap: 4px;
+}
+
+.here h3 {
+  font: var(--cv-type-small);
+  color: var(--cv-text-2);
+}
+
+.here ul {
+  display: grid;
+  gap: 4px;
+}
+
 /* Chart */
 
 .chart {
