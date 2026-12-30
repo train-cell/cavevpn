@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 import { FileUp } from "lucide-react";
-import type { Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
+import type { ApiError, Exit, ExitDraft, RequestOf } from "@cavevpn/contracts";
 import { Alert, Button, ChoiceCards, Fingerprint, Modal, Segmented, Skeleton, TextField, reasonText, useToast } from "@cavevpn/ui";
 import { go, openDialog, useAgent, useApp, useFailure, useLang, usePanel, usePending, useText } from "../app";
 import { geoIndex } from "../atlas/assets";
@@ -167,7 +167,7 @@ function SaveFailure({ name }: { name: string }): ReactElement | null {
   const t = useText(T);
   const failure = useFailure(name);
   const store = useAgent((s) => s.service.data?.service.secretStore ?? "ready");
-  if (!failure) return null;
+  if (!failure || badLabel(failure)) return null;
   if (store === "locked" && failure.reasonCode !== "AGENT_UNREACHABLE") {
     return (
       <Alert tone="bad" live="alert" title={t("secretStore")}>
@@ -177,6 +177,12 @@ function SaveFailure({ name }: { name: string }): ReactElement | null {
   }
   return <FailureOf name={name} />;
 }
+
+/** After the messages are there, the keyboard goes to the first field that has one. */
+const toFirstError = (part: RefObject<HTMLElement | null>): void => void requestAnimationFrame(() => part.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+
+/** The service refuses a name of invisible characters, which looks empty and is not. */
+const badLabel = (failure: ApiError | null): boolean => failure?.reasonCode === "INVALID_REQUEST" && failure.safeParams?.["field"] === "label";
 
 function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-add" }>; onClose: () => void }): ReactElement {
   const app = useApp();
@@ -191,6 +197,7 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
   const [tried, setTried] = useState(false);
   const reading = usePending("exit:file");
   const saving = usePending("exit:save");
+  const fields = useRef<HTMLDivElement>(null);
   useEffect(() => () => app.actions.forget("exit:file", "exit:save", "exit:key"), [app]);
 
   const pick = async (): Promise<void> => {
@@ -204,9 +211,9 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
   };
   const save = async (): Promise<void> => {
     setTried(true);
-    if (!draft || !details.label.trim()) return;
+    if (!draft || !details.label.trim()) return toFirstError(fields);
     const result = await app.actions.call("exit:save", "exits.save", { handle: draft.handle, ...toSave(details), ...(replace ? { replaceExitId: replace } : {}) });
-    if (!result.ok) return;
+    if (!result.ok) return toFirstError(fields);
     const saved = result.value;
     app.agent.patch("exits", (all) => [...all.filter((e) => e.exitId !== saved.exitId), saved]);
     void app.agent.load("exits");
@@ -296,7 +303,7 @@ function AddDialog({ dialog, onClose }: { dialog: Extract<Dialog, { kind: "exit-
         </div>
       ) : null}
       {step === 3 ? (
-        <div className="stack stack--tight">
+        <div ref={fields} className="stack stack--tight">
           <DetailFields value={details} onChange={setDetails} tried={tried} />
           <p className="cv-muted">{t("noConnect")}</p>
           <SaveFailure name="exit:save" />
@@ -418,9 +425,10 @@ const toSave = (d: Details): Pick<RequestOf<"exits.save">, "label" | "locationId
 
 function DetailFields({ value, onChange, tried }: { value: Details; onChange: (next: Details) => void; tried: boolean }): ReactElement {
   const t = useText(T);
+  const refused = badLabel(useFailure("exit:save"));
   return (
     <div className="form">
-      <TextField label={t("label")} value={value.label} maxLength={60} error={tried && !value.label.trim() ? t("labelBad") : null} onChange={(e) => onChange({ ...value, label: e.target.value })} />
+      <TextField label={t("label")} value={value.label} maxLength={60} error={(tried && !value.label.trim()) || refused ? t("labelBad") : null} onChange={(e) => onChange({ ...value, label: e.target.value })} />
       <PlaceField label={t("place")} hint={t("placeText")} value={value.locationId} onChange={(locationId) => onChange({ ...value, locationId })} />
       {value.locationId !== null ? (
         <Segmented label={t("placeKind")} name="place-kind" value={value.locationKind === "physical" ? "physical" : "declared"} onChange={(locationKind) => onChange({ ...value, locationKind })} choices={(["declared", "physical"] as const).map((v) => ({ value: v, label: t(`pk.${v}`) }))} />
@@ -495,13 +503,14 @@ function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }
   const [tried, setTried] = useState(false);
   const saving = usePending("exit:save");
   const reading = usePending("exit:file");
+  const fields = useRef<HTMLDivElement>(null);
   useEffect(() => () => app.actions.forget("exit:file", "exit:save"), [app]);
   if (!exit || !details) return <Gone onClose={onClose} name="exit:save" />;
   const save = async (): Promise<void> => {
     setTried(true);
-    if (!details.label.trim()) return;
+    if (!details.label.trim()) return toFirstError(fields);
     const result = await app.actions.call("exit:save", "exits.save", { ...toSave(details), replaceExitId: exitId, ...(draft && draft.problems.length === 0 ? { handle: draft.handle } : {}) });
-    if (!result.ok) return;
+    if (!result.ok) return toFirstError(fields);
     app.agent.patch("exits", (all) => all.map((e) => (e.exitId === exitId ? result.value : e)));
     const name = details.label.trim();
     toast(result.value.label === name ? t("saved") : t("savedAs", { name, label: result.value.label }));
@@ -522,7 +531,7 @@ function EditDialog({ exitId, onClose }: { exitId: string; onClose: () => void }
         </>
       }
     >
-      <div className="stack stack--tight">
+      <div ref={fields} className="stack stack--tight">
         <DetailFields value={details} onChange={setDetails} tried={tried} />
         <div className="box">
           <h3>{t("replace")}</h3>
