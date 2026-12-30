@@ -5,6 +5,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- An exit can be typed by hand, without a file. Editing shows what changes, and the exit in use can be changed with a way back. A note says which kind of address an exit has.
+- The check of a profile says what it does on the network you are on now: whether it connects by itself, whether the printer answers, and what it still needs.
+- The details of a connection can check how large a packet gets to the exit. Where large packets get lost some pages hang, and the app says what to write into the file of the exit. The exit itself is asked, and only when you press the button.
+- The panel names the filters that combined protection lacks, and says when another account controls the connection.
+- The settings show the action log, with the result of every change, and can delete it.
+- A filter list that nobody has updated for weeks says so. It goes on filtering, and nothing is downloaded by itself.
+- The text of the app can be enlarged from 100 to 200 percent, with Ctrl or Cmd and +, − or 0, in the settings and in the menu of macOS.
+- The first-run guide asks about the history of measurements and about the action log.
+- A warning before a speed test while the movie profile is active.
+- `cavevpn restore-settings` brings back the daily copy of the settings when the database is damaged.
+- Both maps show names of countries and cities, more of them as you come closer.
+- Exits can be filtered by IPv6, DNS in the tunnel and confirmed address.
+- The card of a country lists its exits and cities, also in small windows.
 - A speed test on the page with measurements: download, upload and response time, without a VPN and through each exit, side by side. A guided comparison measures with the VPN, pauses it, measures without it and resumes it. It asks first. The service ends the pause by itself after five minutes at the latest, also when the window is closed. A profile that cannot be paused has no comparison. Nothing is asked before you choose a server and press the button. The test takes the way of your other programs, also measures the response time while the line is busy, and gives no number when the way changes meanwhile or when the server is in your own network. `cavevpn speed` does the same in a terminal. On Linux it was compared with lines of a known rate; a real server, of Cloudflare or with LibreSpeed, has not been tried yet.
 - `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
@@ -110,6 +123,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- An exit that declares an IPv4 and an IPv6 address needs an answer for each of them. Before, one answer counted for both, also in a profile that stops without a confirmed address.
+- A wrong exit address that had already been seen still counts when the check service is switched off in the same moment. Before, it was forgotten, and a connection with strict protection went on.
+- Combined protection names every filter that is missing. With all of them off it said that everything was in place.
+- While somebody is signed in, another account on the same computer can no longer change that person's connection. The administrator can.
+- A change of the profile in use that never had its turn, because something newer came first, is taken back at once. Before, it waited for an answer until the service started again.
+- An exit that does not answer is marked in the list and on both maps, and is no longer counted as available.
+- An empty search on the map returns to your choice, or to the exit in use.
+- The map stays under two fingers while you zoom.
+- Long routes on the globe no longer end in empty space.
+- Recent places are no longer stored, and the old ones are deleted.
+- A change that was undone stays visible until it is read.
+- A failed copy of a command is told beside the command, also in a dialog.
+- Every rule and exception of a long list is shown. The app read only the first page.
+- The label of a state has its colour again.
 - Windows: when the network offers a route of its own to some addresses, the app says so and keeps the tunnel for everything else. It could take that for a lost route and end the connection.
 - Windows: when the driver of WireGuard is missing, the app says where to put it. It said to install Cave VPN again, which does not bring the driver.
 - Windows: local filters no longer ask for the driver of WireGuard. They use no tunnel, but without the driver they were refused.
