@@ -16,6 +16,7 @@
     "bench:compare": "node bench/run.mjs"
   },
   "dependencies": {
+    "@cavevpn/admin-web": "workspace:*",
     "@cavevpn/atlas": "workspace:*",
     "@cavevpn/contracts": "workspace:*",
     "@cavevpn/ui": "workspace:*",

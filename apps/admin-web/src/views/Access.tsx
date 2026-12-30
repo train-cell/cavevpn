@@ -22,6 +22,7 @@ const text = {
   reason: ["Αιτιολογία", "Reason"],
   always: ["Μέχρι να την κλείσεις", "Until you close it"],
   until: ["Έως {when}", "Until {when}"],
+  ending: ["Τέλος", "End"],
   end: ["Κλείσε", "Close"],
   endOf: ["Κλείσε την πρόσβαση στο {to}", "Close access to {to}"],
   titleAdd: ["Πρόσβαση στο {to}", "Access to {to}"],
@@ -98,7 +99,7 @@ function Rules({ policy }: { policy: Policy }): ReactElement {
         { key: "reason", title: say("reason"), cell: (r) => r.reason },
         {
           key: "end",
-          title: "",
+          title: say("ending"),
           cell: (r) => (
             <Button aria-label={say("endOf", { to: target(r) })} onClick={() => void changes.propose(say("titleEnd", { to: target(r) }), { kind: "rule.remove", ruleId: r.id })}>
               {say("end")}

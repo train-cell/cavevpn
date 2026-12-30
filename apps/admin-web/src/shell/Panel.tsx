@@ -93,7 +93,7 @@ function Tail({ look }: { look: Store<Look> | undefined }): ReactElement {
       </Badge>
       <div className="gw-row gw-row--tight">
         {look ? <LookButtons look={look} /> : null}
-        {live.transport.kind === "browser" ? <IconButton side="top" label={say("out")} icon={<LogOut size={18} aria-hidden="true" />} onClick={() => void signOut()} /> : null}
+        <IconButton side="top" label={say("out")} icon={<LogOut size={18} aria-hidden="true" />} onClick={() => void signOut()} />
       </div>
     </div>
   );
@@ -115,10 +115,12 @@ function LookButtons({ look }: { look: Store<Look> }): ReactElement {
 
 function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }): ReactElement {
   const say = useText(text);
-  const { live, changes } = useTools();
+  const { live, changes, self } = useTools();
   const [view, go] = useView(own);
   const { data: status } = useThing("status");
   const main = useRef<HTMLElement>(null);
+  // Inside the app there is a main part already, and this is a region of its window.
+  const Main = own ? "main" : "section";
   const first = useRef(true);
   const current = VIEWS.find((v) => v.id === view)!;
   const name = status?.label && status.label !== "home" ? status.label : "";
@@ -138,8 +140,8 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
   }, [view]);
 
   return (
-    <ToolsContext value={useMemo(() => ({ live, changes, go }), [live, changes, go])}>
-      <a className="gw-skip" href="#main" onClick={(event) => (event.preventDefault(), main.current?.focus())}>
+    <ToolsContext value={useMemo(() => ({ live, changes, go, self }), [live, changes, go, self])}>
+      <a className="gw-skip" href="#gw-main" onClick={(event) => (event.preventDefault(), main.current?.focus())}>
         {say("skip")}
       </a>
       <div className="gw-frame">
@@ -162,12 +164,13 @@ function Inside({ look, own }: { look: Store<Look> | undefined; own: boolean }):
           </nav>
           <Tail look={look} />
         </header>
-        <main id="main" ref={main} className="gw-main" tabIndex={-1}>
+        {/* A page without any control still has to scroll with the keyboard. */}
+        <Main id="gw-main" ref={main} className="gw-main" tabIndex={0} aria-label={own ? undefined : title}>
           <div className="gw-main__band">
             <ChangeBand />
           </div>
           <Page key={view} view={current} own={own} />
-        </main>
+        </Main>
       </div>
       <ChangeDialogs />
     </ToolsContext>
@@ -257,12 +260,18 @@ export interface AdminPanelProps {
   /** The browser's own settings. The desktop app gives its language instead. */
   look?: Store<Look>;
   lang?: Lang;
+  /** The clock of the app, when it has one of its own. */
+  now?: () => number;
+  /** The code of this computer, when it is a device of this gateway itself. */
+  self?: string;
+  /** The session is over. The app asks for the password itself, so the panel shows no page for it. */
+  onEnd?: (how: "ended" | "left") => void;
 }
 
-export function AdminPanel({ transport, look, lang }: AdminPanelProps): ReactElement {
+export function AdminPanel({ transport, look, lang, now, self, onEnd }: AdminPanelProps): ReactElement {
   const [tools] = useState(() => {
-    const live = new Live(transport);
-    return { live, changes: new Changes(live), go: () => undefined };
+    const live = new Live(transport, now);
+    return { live, changes: new Changes(live), go: () => undefined, self };
   });
   const state = useStore(tools.live.store, (s) => s);
   const chosen = useSyncExternalStore(look?.subscribe ?? nothing, () => look?.get().lang ?? lang ?? "el");
@@ -270,11 +279,16 @@ export function AdminPanel({ transport, look, lang }: AdminPanelProps): ReactEle
     void tools.live.open();
     return () => tools.live.stop();
   }, [tools]);
+  const gone = onEnd !== undefined && (state.phase === "signed-out" || state.phase === "setup");
+  const how = state.farewell === "left" ? "left" : "ended";
+  useEffect(() => {
+    if (gone) onEnd(how);
+  }, [gone, how, onEnd]);
   return (
     <LangContext value={chosen}>
       <ToolsContext value={tools}>
         <ToastProvider>
-          <div className="gw-panel">{state.phase === "signed-in" ? <Inside look={look} own={Boolean(look)} /> : <Outside look={look} state={state} />}</div>
+          <div className="gw-panel">{state.phase === "signed-in" ? <Inside look={look} own={Boolean(look)} /> : gone ? null : <Outside look={look} state={state} />}</div>
         </ToastProvider>
       </ToolsContext>
     </LangContext>

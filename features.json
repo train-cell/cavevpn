@@ -840,7 +840,7 @@
       "proof": [
         "internal/enrollment/enrollment_test.go::TestJoiningNeedsBothSides",
         "internal/gatewayclient/module_test.go::TestJoiningNeedsBothSides",
-        "tests/ui/pages.spec.ts::approves an invited device with the two things that its own screen shows",
+        "tests/ui/pages.spec.ts::invites a device, compares the code and waits for the device itself",
         "tools/lab-gateway/run.py::enrollment",
         "tools/lab-gateway/run.py::desktop_joins"
       ]

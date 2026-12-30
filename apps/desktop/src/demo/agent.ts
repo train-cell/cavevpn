@@ -71,7 +71,7 @@ type PathSize = NonNullable<ResponseOf<"health.run">["pathSize"]>;
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 /** What the service answers without asking which version of the settings the window has seen. */
-const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "audit.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
+const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "audit.list", "gateway.inspect", "gatewayAdmin.read", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
 
 /** What works without room on the disk: nothing of it is written down, and the way back to the network does not wait for that. */
 const UNWRITTEN: ReadonlySet<Command> = new Set(["connection.disconnect", "exits.inspect", "exits.deviceKey", "health.run", "advice.ask", "diagnostics.save", "speed.cancel", "updates.check", "updates.verify", "gatewayAdmin.open", "gatewayAdmin.close", "gatewayAdmin.request"]);
@@ -752,6 +752,10 @@ export class DemoAgent implements Bridge {
     },
     "gatewayAdmin.open": () => ({ sessionId: "adm-1", expiresAt: at(1800) }),
     "gatewayAdmin.close": () => ({}),
+    "gatewayAdmin.read": async ({ sessionId, path, query }) => {
+      const { status, body } = path === "/v1/events/next" ? await this.gateway.news(query?.["after"]) : this.gateway.answer({ sessionId, method: "GET", path, ...(query ? { body: query } : {}) });
+      return { status, body: body as Record<string, unknown> };
+    },
     "gatewayAdmin.request": (request) => {
       if (request.method !== "GET" && !request.idempotencyKey) throw new AgentError({ ...apiError("INVALID_REQUEST"), safeParams: { reason: "WISH_KEY_MISSING" } });
       const { status, body } = this.gateway.answer(request);

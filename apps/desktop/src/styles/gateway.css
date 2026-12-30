@@ -1,0 +1,33 @@
+/* The administration of a gateway, above the rest of the app. */
+
+.gateway-window {
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+  overflow: hidden;
+}
+
+.gateway-window[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.gateway-window__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px 8px 20px;
+  border-bottom: 1px solid var(--cv-line);
+}
+
+.gateway-window__head h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gateway-window__body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}

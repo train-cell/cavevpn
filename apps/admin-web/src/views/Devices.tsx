@@ -43,7 +43,7 @@ const text = {
   cave: ["Cave VPN", "Cave VPN"],
   other: ["Άλλη εφαρμογή WireGuard", "Another WireGuard app"],
   step1: ["1. Δώσε την πρόσκληση", "1. Hand over the invitation"],
-  step1Cave: ["Στην εφαρμογή Cave VPN άνοιξε «Συσκευές», «Σύνδεση με πύλη» και επικόλλησέ την.", "In the Cave VPN app open “Devices”, “Join a gateway” and paste it."],
+  step1Cave: ["Στην εφαρμογή Cave VPN άνοιξε «Συσκευές», πάτησε «Προσθήκη πύλης» και επικόλλησέ την.", "In the Cave VPN app open “Devices”, press “Add gateway” and paste it."],
   step1Other: ["Στο κινητό ή στην τηλεόραση διάλεξε «Νέα σήραγγα από την αρχή», άσε την εφαρμογή να φτιάξει κλειδιά και συμπλήρωσε αυτά:", "On the phone or TV choose “Create from scratch”, let the app generate the keys and fill in these:"],
   invitation: ["Πρόσκληση", "Invitation"],
   addresses: ["Διευθύνσεις", "Addresses"],
@@ -91,6 +91,8 @@ const text = {
   revokeSelf: ["Αν διαβάζεις αυτή τη σελίδα από αυτή τη συσκευή, βεβαιώσου πρώτα ότι μπαίνεις στην κονσόλα της πύλης. Εκεί δουλεύει η εντολή sudo cavectl devices.", "If you read this page on that very device, first make sure you can reach the gateway's console. The command sudo cavectl devices works there."],
   revoking: ["Ανακαλείται", "Revoking"],
   revokedNow: ["Η πρόσβαση της συσκευής «{name}» ανακλήθηκε", "Access of “{name}” was revoked"],
+  thisOne: ["Αυτός ο υπολογιστής", "This computer"],
+  revokeThis: ["Αυτός είναι ο υπολογιστής που χρησιμοποιείς. Χάνει αμέσως τη σύνδεσή του με την πύλη και βγαίνεις από τη διαχείριση.", "This is the computer you are using. It loses its connection to the gateway at once, and you leave the administration."],
   forget: ["Αφαίρεσε από τη λίστα", "Remove from the list"],
 } as const;
 
@@ -122,6 +124,7 @@ function describe(d: Device, say: Say, f: ReturnType<typeof useFormat>, now: num
 }
 
 function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: string) => void }): ReactElement {
+  const { self } = useTools();
   const say = useText(text);
   const names = useNames();
   const f = useFormat();
@@ -135,7 +138,10 @@ function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: st
             <button type="button" className="gw-line" onClick={() => onOpen(d.id)}>
               <span className="gw-line__text">
                 <strong>{d.name}</strong>
-                <span>{names.group(d.groupId)}</span>
+                <span>
+                  {names.group(d.groupId)}
+                  {isSelf(d, self) ? `, ${say("thisOne")}` : null}
+                </span>
               </span>
               <Badge tone={tone}>{words}</Badge>
               <ChevronRight size={18} aria-hidden="true" />
@@ -146,6 +152,10 @@ function List({ devices, onOpen }: { devices: readonly Device[]; onOpen: (id: st
     </ul>
   );
 }
+
+/** Only the app knows which device it runs on. */
+const isSelf = (d: Device, self: string | undefined): boolean => self !== undefined && d.code !== "" && plainCode(d.code) === plainCode(self);
+const plainCode = (code: string): string => code.replace(/[^0-9a-f]/gi, "").toUpperCase();
 
 function useCall(): { busy: string; error: Refusal | null; run: (name: string, call: () => Promise<unknown>) => Promise<boolean>; clear: () => void } {
   const { live } = useTools();
@@ -342,7 +352,7 @@ function Invite({ groups, started, onClose }: { groups: readonly Group[]; starte
 }
 
 function Details({ device, groups, onClose }: { device: Device; groups: readonly Group[]; onClose: () => void }): ReactElement {
-  const { live, changes } = useTools();
+  const { live, changes, self } = useTools();
   const say = useText(text);
   const names = useNames();
   const f = useFormat();
@@ -475,7 +485,13 @@ function Details({ device, groups, onClose }: { device: Device; groups: readonly
         <div className="gw-stack">
           <Problem error={error} />
           <p>{say("revokeWhat")}</p>
-          <p className="cv-muted">{say("revokeSelf")}</p>
+          {self === undefined ? (
+            <p className="cv-muted">{say("revokeSelf")}</p>
+          ) : isSelf(device, self) ? (
+            <Alert tone="wait" title={say("thisOne")}>
+              <p>{say("revokeThis")}</p>
+            </Alert>
+          ) : null}
         </div>
       </Modal>
     </Drawer>

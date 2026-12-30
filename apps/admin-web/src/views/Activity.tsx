@@ -90,7 +90,7 @@ const total = (m: Metrics, name: string, direction?: string): number | null => {
   const known = (s?.points ?? []).flatMap((p) => (p.value === null ? [] : [p.value]));
   return s?.available && known.length > 0 ? known.reduce((a, b) => a + b, 0) : null;
 };
-const newest = (m: Metrics, name: string): number | null => m.series.find((x) => x.name === name)?.points.findLast((p) => p.value !== null)?.value ?? null;
+const newest = (m: Metrics, name: string): number | null => m.series.find((x) => x.name === name)?.points.filter((p) => p.value !== null).at(-1)?.value ?? null;
 
 function Numbers({ m }: { m: Metrics }): ReactElement {
   const say = useText(text);

@@ -11,6 +11,8 @@ export interface Tools {
   live: Live;
   changes: Changes;
   go: (view: string) => void;
+  /** The code of this computer, when it is a device of this gateway itself. */
+  self?: string;
 }
 export const ToolsContext = createContext<Tools | null>(null);
 export const useTools = (): Tools => useContext(ToolsContext)!;
@@ -24,11 +26,12 @@ export function useThing<K extends Thing>(thing: K): Read<Things[K]> {
 
 /** The time, for texts such as "3 minutes ago". Stands still while nobody looks. */
 export function useNow(every = 1000): number {
-  const [now, set] = useState(Date.now);
+  const { live } = useTools();
+  const [now, set] = useState(live.now);
   useEffect(() => {
-    const timer = setInterval(() => document.visibilityState === "visible" && set(Date.now()), every);
+    const timer = setInterval(() => document.visibilityState === "visible" && set(live.now()), every);
     return () => clearInterval(timer);
-  }, [every]);
+  }, [every, live]);
   return now;
 }
 

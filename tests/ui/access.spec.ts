@@ -50,28 +50,43 @@ test("nothing inside a page can scroll the window around it", async ({ cave }) =
   expect(moved).toEqual([0, 0]);
 });
 
-test("axe finds nothing in the administration of the gateway", async ({ cave }) => {
-  await cave.open({ lang: "el", theme: "dark", gateway: "active" }, "devices");
-  await cave.page.getByLabel("Κωδικός διαχειριστή").fill("demo");
-  await cave.page.keyboard.press("Enter");
-  await expect(cave.page.getByRole("rowheader", { name: /Κινητό/ })).toBeVisible();
-  await scan(cave, "lists");
-  await cave.page.getByRole("button", { name: /^Έγκριση/ }).click();
-  const dialog = cave.page.getByRole("dialog");
-  await dialog.getByRole("checkbox").check({ force: true });
-  await dialog.getByRole("button", { name: "Έγκριση" }).click();
-  await expect(dialog.getByLabel("Δημόσιο κλειδί της συσκευής")).toHaveAttribute("aria-invalid", "true");
-  // The button comes back a moment after the mistakes are named.
-  await expect(dialog.locator("[aria-busy='true'], [data-waiting], :disabled")).toHaveCount(0);
-  await scan(cave, "approval with two mistakes");
-  await cave.page.keyboard.press("Escape");
-  await cave.advance(5 * 60_000 + 1000);
-  await cave.page.getByRole("button", { name: /^Ανάκληση: Φορητός/ }).click();
-  await dialog.getByRole("checkbox").check({ force: true });
-  await dialog.getByRole("button", { name: "Ανάκληση" }).click();
-  await expect(dialog.getByLabel("Κωδικός διαχειριστή")).toBeFocused();
-  await scan(cave, "password again");
-});
+for (const [theme, lang, width, height] of [["dark", "el", 1440, 932], ["light", "en", 480, 640], ["high-contrast", "el", 960, 640]] as const) {
+  test(`axe finds nothing in the administration of the gateway (${theme}, ${width} by ${height})`, async ({ cave }) => {
+    test.setTimeout(3 * test.info().project.timeout);
+    const say = (el: string, en: string): string => (lang === "el" ? el : en);
+    await cave.page.setViewportSize({ width, height });
+    await cave.open({ lang, theme, gateway: "active" }, "devices");
+    await cave.page.getByLabel(say("Κωδικός διαχειριστή", "Administrator password")).fill("demo");
+    await cave.page.keyboard.press("Enter");
+    const panel = cave.page.locator("dialog.gateway-window");
+    const links = panel.getByRole("navigation").getByRole("link");
+    await expect(links).toHaveCount(7);
+    for (const link of await links.all()) {
+      await link.click();
+      await expect(panel.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(panel.locator(".cv-skeleton")).toHaveCount(0);
+      await scan(cave, (await link.innerText()).trim());
+      // A page may be longer than the window and never wider.
+      expect(await panel.evaluate((it) => [...it.querySelectorAll(".gateway-window__body, .gw-panel, .gw-main")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className))).toEqual([]);
+    }
+    await links.nth(1).click();
+    await panel.getByRole("button", { name: say("Κάλεσε συσκευή", "Invite a device") }).click();
+    await cave.page.getByLabel(say("Όνομα της συσκευής", "Name of the device")).fill("Tablet");
+    await cave.page.keyboard.press("Enter");
+    await expect(cave.page.getByText(/^cavevpn-invite:/)).toBeVisible();
+    await scan(cave, "invitation");
+    await cave.page.keyboard.press("Escape");
+    await cave.advance(5 * 60_000 + 1000);
+    await panel.getByRole("button", { name: /Φορητός/ }).click();
+    await scan(cave, "one device");
+    await panel.getByRole("button", { name: say("Ανακάλεσε την πρόσβαση", "Revoke access") }).click();
+    const asked = cave.page.getByRole("dialog", { name: /Φορητός/ }).last();
+    await scan(cave, "revocation");
+    await asked.getByRole("button", { name: say("Ανακάλεσε την πρόσβαση", "Revoke access") }).click();
+    await expect(cave.page.locator("input[type=password]")).toBeFocused();
+    await scan(cave, "password again");
+  });
+}
 
 test("axe finds nothing in the states, the drawer and the dialogs", async ({ cave }) => {
   test.setTimeout(4 * test.info().project.timeout);

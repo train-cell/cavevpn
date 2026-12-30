@@ -266,7 +266,7 @@ export type Policy = {
   verifier: string;
   dedicated: boolean;
   management: Service[];
-  drops: Record<string, never> | null;
+  drops: Record<string, number> | null;
 };
 
 export type Filter = {
@@ -375,7 +375,7 @@ export type Metrics = {
   series: Array<{
     name: string;
     unit: string;
-    labels: Record<string, never>;
+    labels: Record<string, string>;
     points: Array<{
       at: string;
       /** null is a gap, not zero */
@@ -431,7 +431,7 @@ export type NewSettings = {
 /** A file for cavectl restore. It holds no private key and no password. */
 export type Backup = {
   sha256: string;
-  backup: Record<string, never>;
+  backup: Record<string, unknown>;
 };
 
 export type Code = {
