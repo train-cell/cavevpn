@@ -750,6 +750,52 @@ func TestExceptionsAndRulesOfOnesOwn(t *testing.T) {
 	})
 }
 
+// Weeks go by and nobody presses "Update". The person is told, and neither the
+// filters nor the connection look any different. Nothing is downloaded.
+func TestOldListIsNoFault(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		w.serve("malware", "old.example\n")
+		update := func() {
+			t.Helper()
+			a.wantOp(a.op(a.ask("filters.update", set{"category": "malware", "sourceId": "hagezi-tif-medium"})), "ok", "")
+		}
+		update()
+		a.ask("filters.setCategory", set{"category": "malware", "enabled": true})
+		list := func() map[string]any {
+			t.Helper()
+			return a.ask("filters.list", set{})["categories"].([]any)[3].(map[string]any)
+		}
+		fresh, before := list(), a.snap()
+		if _, old := fresh["oldSince"]; old || fresh["listState"] != "downloaded" {
+			t.Fatalf("%v", fresh)
+		}
+		serve := w.download
+		asked := 0
+		w.download = func(s filters.Source, etag string) (*filters.List, error) { asked++; return serve(s, etag) }
+		time.Sleep(8 * 24 * time.Hour)
+		a.until("LOCAL_FILTERS")
+		old := list()
+		if old["oldSince"] == nil {
+			t.Error("nobody says that the list is old")
+		}
+		delete(old, "oldSince")
+		if !reflect.DeepEqual(old, fresh) {
+			t.Errorf("%v became %v", fresh, old)
+		}
+		if s := a.snap(); s.State != before.State || s.ReasonCode != nil || !slices.Equal(s.FiltersActive, before.FiltersActive) {
+			t.Errorf("the state is %s %v with %v", s.State, s.ReasonCode, s.FiltersActive)
+		}
+		if asked != 0 || !w.dns.blocks("old.example") {
+			t.Errorf("%d downloads without the person", asked)
+		}
+		update()
+		if x := list(); x["oldSince"] != nil || asked != 1 {
+			t.Errorf("after an update: %v", x)
+		}
+	})
+}
+
 // An exception for ads does not open a name that is blocked as dangerous.
 func TestExceptionDoesNotCoverMalware(t *testing.T) {
 	in(t, func(w *world) {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/train-cell/cavevpn/internal/agentapi"
 	"github.com/train-cell/cavevpn/internal/contracts"
-	"github.com/train-cell/cavevpn/internal/dns"
 	"github.com/train-cell/cavevpn/internal/exits"
 	"github.com/train-cell/cavevpn/internal/filters"
 	"github.com/train-cell/cavevpn/internal/ipc"
@@ -705,18 +704,9 @@ func (e *Engine) Status() contracts.ServiceStatus {
 	return s
 }
 
-// FilterAge is the age of the oldest downloaded list in use. It is false when
-// none is.
-func (e *Engine) FilterAge() (time.Duration, bool) {
-	var oldest time.Time
-	for _, c := range []string{dns.Ads, dns.Trackers, dns.Phishing, dns.Malware} {
-		r := e.lib.Record(c)
-		if r.Enabled && r.File != "" && e.lib.Usable(c) && !r.LastGood.IsZero() && (oldest.IsZero() || r.LastGood.Before(oldest)) {
-			oldest = r.LastGood
-		}
-	}
-	return max(e.now().Sub(oldest), 0), !oldest.IsZero()
-}
+// FilterAge is the age of the oldest filter list in use. It is false when none
+// is.
+func (e *Engine) FilterAge() (time.Duration, bool) { return e.lib.Age(e.now()) }
 
 // Counters reads the tunnel and adds what the resolver counted.
 func (e *Engine) Counters() agentapi.CounterSource { return counters{e} }

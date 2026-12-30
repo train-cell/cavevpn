@@ -172,6 +172,7 @@ export interface FilterCategory {
     url: string;
     approxRules: number | null;
   }>;
+  oldSince?: string | null;
 }
 
 export interface GatewayBinding {

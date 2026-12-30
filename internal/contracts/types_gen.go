@@ -449,6 +449,7 @@ type FilterCategory struct {
 	LastGoodFetch    *string                              `json:"lastGoodFetch"`
 	ReasonCode       *string                              `json:"reasonCode,omitempty"`
 	AvailableSources []FilterCategoryAvailableSourcesItem `json:"availableSources,omitempty"`
+	OldSince         *string                              `json:"oldSince,omitempty"`
 }
 
 type FilterCategoryAvailableSourcesItem struct {

@@ -545,6 +545,8 @@ pub struct FilterCategory {
         skip_serializing_if = "Option::is_none"
     )]
     pub available_sources: Option<Vec<FilterCategoryAvailableSourcesItem>>,
+    #[serde(rename = "oldSince", default, skip_serializing_if = "Option::is_none")]
+    pub old_since: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

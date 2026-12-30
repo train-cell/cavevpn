@@ -280,8 +280,9 @@ func TestStatusAndTotals(t *testing.T) {
 		if err != nil || *c.DNSQueries != 10 || *c.DNSBlocked != 3 {
 			t.Errorf("%+v %v", c, err)
 		}
-		if _, ok := w.eng.FilterAge(); ok {
-			t.Error("an age without a download")
+		// The lists that came with the product are younger than this clock.
+		if d, ok := w.eng.FilterAge(); !ok || d != 0 {
+			t.Errorf("age %v %v", d, ok)
 		}
 		w.serve("ads", "fresh-ads.example")
 		a.op(a.ask("filters.update", set{"category": "ads", "sourceId": "hagezi-light"}))

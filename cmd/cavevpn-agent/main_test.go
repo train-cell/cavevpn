@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	lists "github.com/train-cell/cavevpn/data/filters"
 	"github.com/train-cell/cavevpn/internal/engine/rescue"
@@ -35,7 +36,7 @@ func TestVersionsAreToldApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ads := l.Category("ads", 0).Version; ads == nil || p["filters"].Version != *ads {
+	if ads := l.Category("ads", 0, time.Now()).Version; ads == nil || p["filters"].Version != *ads {
 		t.Errorf("filters: %q", p["filters"].Version)
 	}
 	for _, c := range []string{"app", "atlas"} {

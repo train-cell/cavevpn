@@ -114,6 +114,14 @@
         },
         "additionalProperties": false
       }
+    },
+    "oldSince": {
+      "description": "The list counts as old since this moment: 30 days after lastGoodFetch, or 7 for phishing and malware. It is missing or null while the list is not old. An old list filters as before. A new one comes only when the person asks for it.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
     }
   },
   "additionalProperties": false

@@ -684,7 +684,7 @@ func (e *Engine) filtersList(*call) (any, *agentapi.Error) {
 	e.mu.Unlock()
 	out := contracts.FiltersListResponse{ResolverID: id, AnsweredBy: by, Providers: []contracts.FiltersListResponseProvidersItem{}}
 	for _, c := range []string{dns.Ads, dns.Trackers, dns.Phishing, dns.Malware, dns.Personal} {
-		out.Categories = append(out.Categories, e.lib.Category(c, n))
+		out.Categories = append(out.Categories, e.lib.Category(c, n, e.now()))
 	}
 	for _, p := range resolver.Catalog() {
 		out.Providers = append(out.Providers, contracts.FiltersListResponseProvidersItem{ResolverID: p.ID, Name: p.DisplayName, PolicyURL: p.PolicyURL,
@@ -712,7 +712,7 @@ func (e *Engine) filtersSetCategory(c *call) (*change, *agentapi.Error) {
 	}
 	n := len(e.personal())
 	ch.result = func(int64) any {
-		x := e.lib.Category(req.Category, n)
+		x := e.lib.Category(req.Category, n, e.now())
 		x.Enabled = req.Enabled
 		return x
 	}
