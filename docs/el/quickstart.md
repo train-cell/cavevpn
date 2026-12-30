@@ -118,6 +118,8 @@ sudo cavevpn doctor     # τι ισχύει τώρα
 sudo cavevpn recover    # ρωτά και μετά επαναφέρει το δίκτυο
 ```
 
+Αν η εφαρμογή λέει ότι οι ρυθμίσεις δεν διαβάζονται, σταμάτησε την υπηρεσία και γράψε `sudo cavevpn restore-settings`. Φέρνει πίσω το αντίγραφο της ημέρας (`agent.db.backup`), λέει από πότε είναι και ρωτά πρώτα. Αν η υπηρεσία λειτουργεί ακόμη, σου λέει πώς σταματά.
+
 Στα Windows, σε τερματικό με δικαιώματα διαχειριστή: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor` και `recover`. Σε πύλη ή server εξόδου: `sudo cavectl doctor`. [Περισσότερα, στα αγγλικά](../ipc.md#when-nobody-answers)
 
 ## Αφαίρεση

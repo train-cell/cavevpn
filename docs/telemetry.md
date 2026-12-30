@@ -13,9 +13,9 @@ Most of this page is about the app on a computer. A home gateway counts for itse
 | Current session | on | Numbers of the running connection, in memory | When the connection ends |
 | History | off | The same numbers per minute and per hour, in `history.db` | Minutes after 24 hours, hours after 7 days |
 | Speed tests | only when you press "Measure" | The last result of each way. With history also in `history.db`, encrypted | In memory: when the service ends. In the file: after 7 days, or with "Delete history" |
+| Action log | **on** | The time, kind, role, result and reason of each change, in the database of the service. No name, no address | After 7 days, or at once when you clear it or switch it off |
 | Report | only on request | A short list of settings and codes, shown first | The preview expires after 10 minutes |
-| Action log | **on** | Time, kind and result of each change that the service accepted, and whether an administrator made it. No names, domains or keys | After 7 days, or with "Delete history" |
-| Last operations | on | Kind, start, end and reason of the last 200 connections, pauses and changes, so that the app can say after a restart how they ended | When 200 newer ones came |
+| Last operations | on | Kind, start, end and reason of the last 200 connections, pauses and changes, so that the app can say after a restart how they ended | When 200 newer ones came, after 7 days, or when you clear the action log |
 
 - `history.db` lives in the private folder of the service and only the service can read it. Together with SQLite's journal it never grows beyond 32 MiB. A full history is about a tenth of that.
 - Stopping and deleting are two separate actions. When history is turned off, nothing more is written from that moment. What is already stored stays readable and keeps expiring after 24 hours and 7 days, also when the service was not running in between: expired rows are removed at the next start, before anything can read them.
@@ -23,7 +23,7 @@ Most of this page is about the app on a computer. A home gateway counts for itse
 - Everything counts from the moment in which a tunnel comes into use. The service reads the counters then, before it says that it is connected. When not even that works within a second, it counts from the first reading that does. What passes between the last reading and the end of a tunnel is not counted: up to 5 seconds with a window, up to 30 without.
 - A reading looks back at the time since the one before it, up to 30 seconds. When readings fail or come late, for example because the computer is very busy, the next one covers their time as well. So the amount stays right, and only its spread over that time is an average. After you turn history on or delete it, only the part from that moment on is stored.
 - When an exit was seen at a wrong address, that address is kept in the recovery journal until the right one is seen or you accept it. Otherwise a restart would open a connection that has to stay closed. It is the address of the exit and not yours. It is encrypted with a key from the database of the service, and only the service can read either file.
-- The action log and the last operations are in `agent.db`, with your settings, and in the copy of it that the service makes once a day. **Settings, Action log** turns the log off. A change that was refused is not in it, and no page shows the log yet.
+- The action log is separate and has its own switch. Clearing it or switching it off also removes the times of finished connections from the list of operations and from the recovery journal. The daily copy of the settings never holds any of this. The answers to requests are remembered for up to two days, so that a repeated request does not run twice. Clearing the log removes them too.
 - When something goes wrong with a measurement, the value is missing. The connection does not notice.
 
 ## Why no name or address can get in
@@ -55,7 +55,30 @@ The results of speed tests are the one exception. They name the server you chose
 | `vpn_process_cpu_seconds_total` | seconds | total | `process` | agent process | 30 s / 30 s |
 | `vpn_memory_bytes` | bytes | last | `process` | agent process | 30 s / 30 s |
 
-Labels have fixed values: `leg` is `local` for the way to a home gateway and `exit` for the way to an exit server, `direction` is `rx` or `tx`, `family` is `v4` or `v6`, `outcome` is `ok`, `error` or `timeout`, `cause` is `dns`, `exit` or `other`, `check` is `tunnel`, `dns`, `egress` or `block`, `process` is `agent`. Together they make 36 series, and there can never be more.
+Labels have fixed values: `leg` is `local` for the way to a home gateway and `exit` for the way to an exit server, `direction` is `rx` or `tx`, `family` is `v4` or `v6`, `outcome` is `ok`, `error` or `timeout`, `cause` is `dns`, `exit` or `other`, `check` is `tunnel`, `route`, `dns`, `egress`, `block` or `exit-address`, `process` is `agent`. Together they make 36 series, and there can never be more.
+
+### Failures and missing numbers
+
+A number that is missing is a gap (`null`) and never a zero. Nothing is measured without a connection or filters, and with only the filters on, everything about the tunnel is missing.
+
+| Name | What counts as a failure | The value is missing when | Do this |
+|---|---|---|---|
+| `vpn_tunnel_up` | 0: the interface of the tunnel is gone | A reading failed, or only the local filters run | Wait, the service makes it again |
+| `vpn_handshake_age_seconds` | None. A tunnel without traffic has an old handshake too | There was no handshake yet, or a reading failed | More than about 180 seconds while data flows: see whether the exit is on |
+| `vpn_transfer_bytes_total` | None | A reading failed. The next one that works covers its time | Nothing |
+| `vpn_connect_duration_seconds` | `outcome` is `error`: the attempt ended with an error or with a block. A cancelled one is not counted | Nobody tried to connect | Read the reason in **Details** |
+| `vpn_reconnects_total` | None. It counts how often a lost connection came back, and not one that stayed away | Readings failed. 0 means that they worked and nothing was lost | When it grows, `cause` says what gets lost. Often `exit`: look at the server or the line |
+| `vpn_probe_duration_seconds` | None. Failed checks are in the next row | No check got an answer from the exit. With local filters nobody there is asked | Nothing |
+| `vpn_probe_failures_total` | `timeout`: no answer in time. `error`: every other failure | Readings failed. 0 means that no check failed | One alone is nothing. Many in a row are a silent exit |
+| `vpn_dns_queries_total` | None | The resolver of this computer does not run, for example because the exit or the gateway answers | Nothing |
+| `vpn_dns_blocked_total` | None. A name that does not exist is not a blocked one | The same | Nothing |
+| `vpn_dns_lookup_duration_seconds` | `timeout`: no answer in time. `error`: every other failure | No check of the DNS ran | [Names that fail](en/dns.md#when-something-does-not-work) |
+| `vpn_firewall_drops_total` | None. A dropped packet is no attack | The counters of the firewall cannot be read. **On Windows it is always missing**, because the filters of Windows do not count | Nothing. A drop is the block at work |
+| `vpn_protection_check` | 0: the check failed. For `exit-address` only when a wrong address was seen | The check is running, its result is unknown or too old, or the system cannot do it. For `exit-address` also when no service is set, when it does not answer, or when you did not confirm the address yet | Read the reason in **Details** |
+| `vpn_policy_rollbacks_total` | None. It counts changes that were taken back | Readings failed. 0 means that no change was taken back | Make the change again and confirm it |
+| `vpn_filter_age_seconds` | None. A list counts as old after 30 days, one for phishing or malware after 7. It filters all the same | No list is in use | Update the lists |
+| `vpn_process_cpu_seconds_total` | None | The system did not say it. The app and its window are not counted | Nothing |
+| `vpn_memory_bytes` | None | The same | Nothing |
 
 What the numbers do not say:
 
@@ -65,30 +88,6 @@ What the numbers do not say:
 - Blocked DNS questions are counted only when the resolver counts them itself. Names that do not exist are never counted as blocked.
 - Traffic is counted on this computer's own tunnel. The gateway's way to the exit is not added to it.
 - On macOS and Windows the memory of the agent is what its Go runtime holds, because the exact figure needs system libraries.
-
-### What a bad value and a missing one mean
-
-A missing value is `null` and a gap in the picture. It is never zero. All values are missing while the VPN is off or paused, and when the service could not read them in time.
-
-| Name | A failure is | Missing when | Do this |
-|---|---|---|---|
-| `vpn_tunnel_up` | 0: the interface is gone | Filters run without a VPN | Wait, the service makes it again |
-| `vpn_handshake_age_seconds` | More than about 180 seconds while data flows | There was no handshake yet | See whether the exit is on |
-| `vpn_transfer_bytes_total` | It cannot fail. No traffic is 0 | The counter began again | Nothing |
-| `vpn_connect_duration_seconds` | `outcome=error` | Nobody tried to connect | Read the reason in Details |
-| `vpn_reconnects_total` | Every one is a lost connection. `cause` says what was lost | The connection is too new | Often `exit`: look at the server or the line |
-| `vpn_probe_duration_seconds` | It counts only checks that worked | There was no check, or the exit has no such family | Nothing |
-| `vpn_probe_failures_total` | `error`: refused. `timeout`: no answer in time | The connection is too new | One alone is nothing. Many in a row are a silent exit |
-| `vpn_dns_queries_total` | It cannot fail | The resolver on this computer does not run, for example with the DNS of the exit | Nothing |
-| `vpn_dns_blocked_total` | It cannot fail | As above | Nothing |
-| `vpn_dns_lookup_duration_seconds` | `error` or `timeout` | There was no check yet | [Names that fail](en/dns.md#when-something-does-not-work) |
-| `vpn_firewall_drops_total` | It cannot fail. A drop is the block at work | **Always on Windows**, whose firewall does not count what a rule stopped | Nothing |
-| `vpn_protection_check` | 0: this check failed | The proof is too old, or nobody knows the answer | Read the reason in Details |
-| `vpn_policy_rollbacks_total` | Every one is a change that nobody confirmed | The connection is too new | Make the change again and confirm it |
-| `vpn_filter_age_seconds` | It cannot fail. A high age is an old list | No list is in use | Update the lists |
-| `vpn_process_cpu_seconds_total`, `vpn_memory_bytes` | They cannot fail | The system gave no number | Nothing |
-
-`vpn_protection_check` has no entry for the route and none for the address of the exit. Both are checked, and **Details** shows them.
 
 ## How `metrics.summary` answers
 
@@ -146,6 +145,8 @@ You can choose Cloudflare's service or a server with [LibreSpeed](https://github
   "excluded": ["ip-addresses", "domains", "keys", "network-names", "file-paths", "server-names", "locations"]
 }
 ```
+
+[This schema](../packages/contracts/files/diagnostics-report.schema.json) names every field and what it may say. Tests compare real reports with it.
 
 `recentCode` appears only when asked for. It says how many seconds ago something happened, not at what time.
 

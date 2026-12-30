@@ -261,6 +261,21 @@ func TestTheDictionaryIsTheOneOfTheContract(t *testing.T) {
 			t.Errorf("%s is not documented", name)
 		}
 	}
+	// What a failure is, when the number is missing and what to do, in both languages.
+	for file, part := range map[string]string{"../../docs/telemetry.md": "### Failures and missing numbers", "../../docs/el/telemetry.md": "## Αποτυχίες και τιμές που λείπουν"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, table, _ := strings.Cut(string(b), part)
+		for name := range seen {
+			_, row, _ := strings.Cut(table, "| `"+name+"` | ")
+			row, _, _ = strings.Cut(row, "\n")
+			if cells := strings.Split(row, " | "); len(cells) != 3 || slices.Contains(cells, "") || cells[2] == " |" {
+				t.Errorf("%s does not say what a failure and a missing value of %s is and what to do", file, name)
+			}
+		}
+	}
 	if len(seen) != len(metric.Properties.Name.Enum) {
 		t.Errorf("the contract names %d metrics, the catalog has %d", len(metric.Properties.Name.Enum), len(seen))
 	}

@@ -9,7 +9,7 @@ This works on Linux, macOS and Windows. On macOS and Windows it has run only on 
 ## What you decide
 
 - **The provider.** Quad9, Mullvad DNS or Cloudflare. Nothing changes before you choose one. The provider sees the names you look up and the address they come from: your own without a VPN, the one of the exit with it.
-- **The lists.** Ads, trackers, phishing, malware and your own names. Small starter lists for ads and trackers come with the app. The files for phishing and malware are only placeholders, so download a list for these two.
+- **The lists.** Ads, trackers, phishing, malware and your own names. Small starter lists for ads and trackers come with the app. The files for phishing and malware are only placeholders, so download a list for these two. Nothing is downloaded by itself. After 30 days a list counts as old, one for phishing or malware after 7, and the app says so. It filters as before until you press "Update".
 - **Exceptions.** A name on a list for ads or trackers can be allowed for up to 24 hours. Names on a list for phishing or malware cannot. An exception ends on time also when the clock is set back or the computer starts with an old one. After a sudden loss of power it can last up to a minute longer.
 
 "Why is it blocked?" shows which list and which rule stopped a name. It looks at the lists on your computer and asks nobody.

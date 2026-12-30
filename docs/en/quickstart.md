@@ -118,6 +118,8 @@ sudo cavevpn doctor     # what is in place
 sudo cavevpn recover    # asks, then gives the network back
 ```
 
+If the app says that the settings cannot be read, stop the service and type `sudo cavevpn restore-settings`. It brings back the copy of the day (`agent.db.backup`), says from when it is, and asks first. Without a stopped service it tells you how to stop it.
+
 On Windows, in a terminal with administrator rights: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor`, and `recover`. On a gateway or an exit server: `sudo cavectl doctor`. [More](../ipc.md#when-nobody-answers)
 
 ## Remove it
