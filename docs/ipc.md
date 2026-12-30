@@ -22,6 +22,10 @@ The message shapes live in [`packages/contracts/v1`](../packages/contracts/v1). 
 
 The agent asks the operating system who is on the other end. It accepts root and the user IDs recorded at installation, and nothing in a message can change that. Everyone else gets `PERMISSION_DENIED` and the connection closes.
 
+### Who controls the connection
+
+A connection belongs to the account that asked for it, and `controlledBy` in the snapshot says whether that is the caller. While that account is signed in, a change from another one is refused with `CONFLICT` and the reason `CONTROLLED_BY_OTHER`. That covers the connection and what it depends on: a filter that it uses, the DNS provider and the address service. The administrator always may. Once the owner has signed out, anybody who may use the service can take over. When the system does not say who is signed in, the owner counts as signed in. On macOS somebody who is there only over SSH counts as signed out.
+
 ## Requests
 
 | Kind | Rule |
@@ -82,8 +86,9 @@ The app may not open, or the agent may not run. The program `cavevpn` works with
 
 - **Your own exit server.** `exits.deviceKey` creates this computer's key and returns only the public part, because the server needs it before it can write the import file. `exits.inspect` with the format `cavevpn-exit` then matches the file to that key.
 - **A home gateway.** `invite` in `gateway.inspect` and `gateway.enroll` is either the public invitation text or a handle from `exits.inspect` with the format `gateway-invite`.
-- **Gateway administration.** `gatewayAdmin.open` opens the pinned channel and nothing more. Signing in is `POST /v1/session` through `gatewayAdmin.request`. The agent keeps cookies and CSRF tokens in memory and never returns them. `ifMatch` and `idempotencyKey` inside the request are the gateway's own, not the agent's: create one key for each thing the person does and reuse it on a retry. Query values for a `GET` travel in `body`.
-- **Editing an exit.** `exits.save` needs a `handle` for new content. With `replaceExitId` and no `handle` it changes only the label, location and cost note.
+- **Gateway administration.** `gatewayAdmin.open` opens the pinned channel and nothing more. Signing in is `POST /v1/session` through `gatewayAdmin.request`. The agent keeps cookies and CSRF tokens in memory and never returns them. `ifMatch` and `idempotencyKey` inside the request are the gateway's own, not the agent's: create one key for each thing the person does and reuse it on a retry. Query values for a `GET` travel in `body`. `gatewayAdmin.read` asks for the same with `GET` and holds up nobody: a slow gateway does not delay Connect or Disconnect. While the service still waits, the same question asked again joins the first one.
+- **A new key for this computer.** `gateway.enroll` takes an invitation of the same gateway also while the computer belongs to it. `next` in `gateway.inspect` is the computer with its new key until the gateway has taken it. The key in use stays in `binding` and works until then. An invitation of another gateway is refused.
+- **Editing an exit.** `exits.save` needs a `handle` for new content. With `replaceExitId` and no `handle` it changes only the label, location and cost note. With a `handle` for the exit in use it is a pending change: `policy.confirm` keeps it, and `policy.rollback` or one minute without an answer brings the old one back. After confirming there is no way back. It is refused with `EXIT_IN_USE` unless the connection is up. `exits.inspect` with `replaceExitId` returns `changes`, field by field, without values.
 - **Comparing exits.** `exits.measure` makes a real WireGuard handshake without touching routes. It runs only when the person asks, at a limited rate. It skips the exit in use, because a second handshake with the same key would disturb it, and it is refused while a strict guard is active.
 - **Exit address.** `exits.confirmIp` accepts the address the agent measured itself. The app never sends an address.
 - **Fingerprints.** Every part shows a public key through [`internal/fingerprint`](../internal/fingerprint/fingerprint.go), so the text is the same on both sides.
@@ -148,6 +153,12 @@ A living exit answers a handshake within that time, also when it is slow. While 
 
 When no question gets an answer at all, only the 20 seconds decide. Until then the agent cannot tell a dead exit from a slow line, and the connection stays.
 
+### Checking now
+
+`health.run` looks at the connection when somebody asks for it. A check within two seconds of the last one gets that result. The address service is asked once in ten seconds, and so is a connection that is closed. Every proof carries its time, so an answer that is given again does not look new.
+
+With `pathSize` among the `checks` the exit is asked how large a packet gets through. The first answer is `pending`, so ask again until it is not. Many exits do not answer. Nothing is changed by itself: the person writes the number into the file of the exit.
+
 ### Silence never takes a wrong answer back
 
 Whoever could give the right answer may be kept from giving it. A question that got a wrong answer therefore counts as answered wrongly until the right answer comes to the same question:
@@ -209,7 +220,7 @@ In a profile that is not strict the guard is set again three times at once. Afte
 
 Everything is closed before the connection is tried, in every profile, and stays closed until it works. The state says why, for example `BLOCKED` with `NO_ROUTE_TO_EXIT`. The agent tries again when the network is back. `connection.disconnect` and `cavevpn recover` open everything. Filters without a VPN stop no traffic, so after a pause of those alone nothing is closed.
 
-- **A sign-in page.** In a hotel the page cannot open while everything is closed. The state is `BLOCKED` with `CAPTIVE_PORTAL`, and the person disconnects, signs in and connects again.
+- **A sign-in page.** In a hotel the page cannot open while everything is closed. The state is `BLOCKED` with `CAPTIVE_PORTAL`, and the person disconnects, signs in and connects again. If the system does not know of a page, a new Wi-Fi on which the exit does not answer gives `NO_HANDSHAKE_ON_WIFI`.
 - **An exit with a name.** Nobody can look up a name while everything is closed, so the last known address is used. If the exit has moved during the pause, it stays closed until the person disconnects and connects again.
 - **An administrator who asks for strict protection during the pause.** If the service starts again before the pause is over, a profile that is not strict is not allowed any more. It is not connected again, and everything stays closed: `BLOCKED` with `POLICY_MANAGED`. The person connects with the profile of the administrator, or disconnects.
 

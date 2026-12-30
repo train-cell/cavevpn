@@ -64,7 +64,7 @@ The setup wrote `cavevpn-exit.json`. It holds no private key. Copy it to your co
 scp you@server:cavevpn-exit.json .
 ```
 
-Give the exit a name and a place, save it, and press **Connect**. The app compares the address websites see with the one the file declares.
+Give the exit a name and a place, save it, and press **Connect**. If you entered a **Public IP check service** in **Settings**, the app also compares the address that websites see with the one in the file. Without one it says that nobody has checked it. If the file declares an IPv4 and an IPv6 address, each of them needs an answer of its own.
 
 ## More computers
 
@@ -82,7 +82,14 @@ Each computer has a key of its own. A removed key stops at once and is not accep
 sudo cavectl doctor
 ```
 
-It checks the programs, the tunnel, the firewall and the names, and says what to do. If the app never gets an answer, the provider's own firewall is the usual reason.
+It checks the programs, the tunnel, the firewall and the names, and says what to do. If the app never gets an answer, the provider's own firewall is the usual reason. Everything else: [when it does not work](trouble.md).
+
+| You are here | Way back |
+|---|---|
+| The package is installed (step 3) | `sudo apt purge cavevpn-gateway`. Nothing else has changed yet |
+| It is set up, not confirmed (step 4) | Do nothing. After five minutes the server is as before |
+| It is confirmed | `sudo cavectl uninstall`. The firewall and the settings of the server return to what they were |
+| The file is in the app (step 5) | Remove the exit in the app. The server does not notice |
 
 ## Update and remove
 
@@ -101,6 +108,6 @@ The keys and the list of computers are gone then. Remove the exit in the apps to
 
 - It does not make you anonymous. The company that rents you the server sees the connections that leave it and knows who pays.
 - It does not hide its own key from that company. The key is a file that only root can read, but a copy of the disk or a snapshot holds it.
-- It does not know the names of websites by itself. It asks Quad9 over an encrypted connection. Quad9 sees the names and the address of the exit, not yours. If you prefer another provider, add `--resolver mullvad-dns` or `--resolver cloudflare-1111` to both `exit init` commands.
+- It does not know the names of websites by itself. It asks Quad9 over an encrypted connection. Quad9 sees the names and the address of the exit, not yours. If you prefer another provider, add `--resolver mullvad-dns` or `--resolver cloudflare-1111` to both `exit init` commands, or [your own name server](gateway.md#your-own-name-server).
 - Some websites refuse addresses of data centres. Cave VPN tells you and does not change country by itself.
 - Traffic between the exit and a website is as safe as the website's own encryption.

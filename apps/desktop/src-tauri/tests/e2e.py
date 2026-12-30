@@ -32,10 +32,14 @@ def key(*keys):
     subprocess.run(["xdotool", "key", "--clearmodifiers", *keys], check=True)
 
 
+def windows(name):
+    found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", name], capture_output=True, text=True)
+    return found.stdout.split()
+
+
 def explanation():
     """The window that says once what closing does."""
-    found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Closing the window"], capture_output=True, text=True)
-    return found.stdout.split()
+    return windows("Closing the window")
 
 
 def close_for_the_first_time(s):
@@ -473,7 +477,8 @@ def a_picked_file_goes_to_the_agent_and_not_to_the_page():
         since = s.mark
         s.count += 1
         s.agent.order(f"order import#{s.count}")
-        time.sleep(1.5)
+        assert s.until(lambda: windows("Add an exit from a file"), 15), "no window to choose a file"
+        time.sleep(1)  # until it takes the keys
         key("ctrl+l")
         subprocess.run(["xdotool", "type", "--delay", "15", str(path)], check=True)
         time.sleep(0.5)

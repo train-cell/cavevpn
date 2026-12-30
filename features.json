@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "checkedAt": "2026-12-28",
   "services": [
     {
@@ -25,9 +25,9 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -38,7 +38,11 @@
       "proof": [
         "tests/ui/places.spec.ts::finds places in Greek and English, with and without accents",
         "tests/ui/globe.spec.ts::a click on an exit selects it and does not connect",
-        "tests/ui/globe.spec.ts::a computer without 3D graphics gets the flat map and every place"
+        "tests/ui/globe.spec.ts::a computer without 3D graphics gets the flat map and every place",
+        "tests/ui/globe.spec.ts::exits in close cities share signs, and none is lost or hidden at any scale"
+      ],
+      "also": [
+        "Mullvad"
       ]
     },
     {
@@ -64,8 +68,8 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -77,6 +81,13 @@
         "tests/ui/connection.spec.ts::one press from the start connects to the chosen exit",
         "internal/engine/enginetest/policy_test.go::TestConnectByItself",
         "tools/lab-engine/agent_lab.py::wifi_without_a_name"
+      ],
+      "also": [
+        "Surfshark",
+        "TunnelBear",
+        "hide.me Windows",
+        "CyberGhost macOS",
+        "IPVanish"
       ]
     },
     {
@@ -102,8 +113,8 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -116,7 +127,11 @@
         "internal/engine/enginetest/connect_test.go::TestPause",
         "internal/engine/enginetest/pause_test.go::TestPauseEndsAndNothingCanBegin",
         "internal/engine/enginetest/connect_test.go::TestStrictCannotPause",
-        "internal/engine/enginetest/connect_test.go::TestSleepAndNetworkChange"
+        "internal/engine/enginetest/connect_test.go::TestSleepAndNetworkChange",
+        "tools/lab-engine/agent_lab.py::a_pause_ends_without_a_way_to_the_exit"
+      ],
+      "also": [
+        "IVPN"
       ]
     },
     {
@@ -142,8 +157,8 @@
       },
       "stage": "M4",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -179,8 +194,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "verified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -193,6 +208,10 @@
         "tools/lab/run_lab_tests.py::exit_disappears",
         "tools/lab/run_lab_tests.py::exit_without_ipv6",
         "tools/lab/run_lab_tests.py::leak_test_can_fail"
+      ],
+      "also": [
+        "IVPN",
+        "Windscribe"
       ]
     },
     {
@@ -218,8 +237,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -259,8 +278,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -274,6 +293,12 @@
         "internal/engine/enginetest/settings_test.go::TestLocalFilters",
         "internal/engine/enginetest/connect_test.go::TestPause",
         "internal/engine/enginetest/pause_test.go::TestPauseEndsAndNothingCanBegin"
+      ],
+      "also": [
+        "ExpressVPN",
+        "Proton VPN",
+        "Bitdefender VPN",
+        "IPVanish"
       ]
     },
     {
@@ -282,12 +307,12 @@
       "url": "https://windscribe.com/features",
       "checkedAt": "2026-12-28",
       "what": {
-        "en": "Says why a name is blocked without asking anybody. Keeps working when the path takes only smaller packets.",
-        "el": "Λέει γιατί αποκλείεται ένα όνομα χωρίς να ρωτά κανέναν. Συνεχίζει να δουλεύει όταν η διαδρομή δέχεται μόνο μικρότερα πακέτα."
+        "en": "Says why a name is blocked without asking anybody. Keeps working when the path takes only smaller packets. Finds the largest packet that gets to the exit.",
+        "el": "Λέει γιατί αποκλείεται ένα όνομα χωρίς να ρωτά κανέναν. Συνεχίζει να δουλεύει όταν η διαδρομή δέχεται μόνο μικρότερα πακέτα. Βρίσκει το μεγαλύτερο πακέτο που φτάνει στην έξοδο."
       },
       "limit": {
-        "en": "The packet size has no page of its own.",
-        "el": "Το μέγεθος πακέτου δεν έχει δική του σελίδα."
+        "en": "The packet size is checked only when you ask, and many exits do not answer.",
+        "el": "Το μέγεθος πακέτου ελέγχεται μόνο όταν το ζητήσεις, και πολλές έξοδοι δεν απαντούν."
       },
       "privacy": {
         "en": "The name that you type is not stored.",
@@ -299,8 +324,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -313,7 +338,8 @@
         "internal/dns/dns_test.go::TestDecide",
         "tools/lab/run_lab_tests.py::smaller_mtu",
         "tools/lab/run_lab_tests.py::smaller_path_behind_exit",
-        "tests/ui/pages.spec.ts::says why a domain is blocked and offers an exception that ends"
+        "tests/ui/pages.spec.ts::says why a domain is blocked and offers an exception that ends",
+        "internal/engine/enginetest/pathsize_test.go::TestPathSize"
       ]
     },
     {
@@ -326,8 +352,8 @@
         "el": "Δύο τρόποι αποκλεισμού: με το χέρι, ή αυστηρός, που κρατά και μετά από κατάρρευση ή επανεκκίνηση."
       },
       "limit": {
-        "en": "Strict is not offered on macOS. If the power fails just after connecting, the next start can be open for a moment. No ports are opened towards you.",
-        "el": "Ο αυστηρός δεν προσφέρεται στο macOS. Αν κοπεί το ρεύμα αμέσως μετά τη σύνδεση, η επόμενη εκκίνηση μπορεί να είναι για λίγο ανοιχτή. Δεν ανοίγουν θύρες προς εσένα."
+        "en": "Strict is not offered on macOS. On Windows the block does not hold virtual machines. If the power fails just after connecting, the next start can be open for a moment. No ports are opened towards you.",
+        "el": "Ο αυστηρός τρόπος δεν προσφέρεται στο macOS. Στα Windows ο αποκλεισμός δεν κρατά τις εικονικές μηχανές. Αν κοπεί το ρεύμα αμέσως μετά τη σύνδεση, η επόμενη εκκίνηση μπορεί να είναι ανοιχτή για μια στιγμή. Δεν ανοίγουν θύρες προς εσένα."
       },
       "privacy": {
         "en": "Nothing leaves outside the tunnel in strict mode.",
@@ -339,10 +365,10 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "implemented_unverified",
-        "windows-x64": "implemented_unverified"
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
       },
       "tests": [
         "T05",
@@ -355,7 +381,22 @@
         "tools/lab/run_lab_tests.py::restart_computer",
         "tools/lab/run_lab_tests.py::manual_does_not_survive_restart",
         "tools/lab/run_lab_tests.py::hostile_dhcp",
-        "internal/engine/enginetest/guard_test.go::TestStrictWithoutItsGuardAtTheStart"
+        "internal/engine/enginetest/guard_test.go::TestStrictWithoutItsGuardAtTheStart",
+        "tools/real-systems/macos.py::exit_dies",
+        "tools/real-systems/macos.py::service_killed",
+        "tools/real-systems/windows.py::strict_holds",
+        "tools/real-systems/windows.py::killed_connected"
+      ],
+      "also": [
+        "NordVPN",
+        "McAfee Secure VPN",
+        "Mullvad",
+        "Proton VPN",
+        "TunnelBear",
+        "Norton VPN",
+        "PrivateVPN",
+        "VPN Unlimited",
+        "F-Secure VPN"
       ]
     },
     {
@@ -364,12 +405,12 @@
       "url": "https://support.cyberghostvpn.com/hc/en-us/articles/360021003560-How-to-Use-the-Advanced-Features-from-CyberGhost-VPN-on-macOS",
       "checkedAt": "2026-12-28",
       "what": {
-        "en": "A change is shown before it counts, with what it opens, and is undone if you do not confirm it.",
-        "el": "Κάθε αλλαγή φαίνεται πριν ισχύσει, με το τι ανοίγει, και αναιρείται αν δεν την επιβεβαιώσεις."
+        "en": "A change is shown before it counts, with what it opens, and is undone if you do not confirm it. The preview says what the profile does on the present network.",
+        "el": "Κάθε αλλαγή φαίνεται πριν ισχύσει, με το τι ανοίγει, και αναιρείται αν δεν την επιβεβαιώσεις. Η προεπισκόπηση λέει τι κάνει το προφίλ στο τωρινό δίκτυο."
       },
       "limit": {
-        "en": "A sign-in page of a network is not passed by itself. You are told how the profile and the network collide.",
-        "el": "Η σελίδα εισόδου ενός δικτύου δεν παρακάμπτεται αυτόματα. Βλέπεις πώς συγκρούονται προφίλ και δίκτυο."
+        "en": "A sign-in page of a network is never passed by itself, and only Linux with NetworkManager recognizes one.",
+        "el": "Η σελίδα εισόδου ενός δικτύου δεν περνά ποτέ μόνη της, και μόνο το Linux με NetworkManager την αναγνωρίζει."
       },
       "privacy": {
         "en": "Stays on your computer.",
@@ -381,8 +422,8 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -394,7 +435,9 @@
         "tests/ui/pages.spec.ts::a new rule shows its difference first, then waits for a confirmation, and time undoes it",
         "internal/engine/enginetest/policy_test.go::TestPreviewsAreExact",
         "tools/lab-engine/agent_lab.py::change_is_undone",
-        "internal/engine/enginetest/policy_test.go::TestSignInPageDoesNotOpenAStrictProfile"
+        "internal/engine/enginetest/policy_test.go::TestSignInPageDoesNotOpenAStrictProfile",
+        "tools/lab-engine/agent_lab.py::a_hotel_wants_a_sign_in",
+        "internal/engine/enginetest/here_test.go::TestWhatAProfileDoesOnThisNetwork"
       ]
     },
     {
@@ -420,9 +463,9 @@
       },
       "stage": "M4",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -432,6 +475,12 @@
         "internal/exits/exits_test.go::TestRankUsesOnlyMeasurements",
         "internal/exits/exits_test.go::TestChooseNeverLowersARequirement",
         "tests/ui/places.spec.ts::a thousand exits keep their order and only the visible ones are in the page"
+      ],
+      "also": [
+        "ExpressVPN",
+        "Kaspersky VPN",
+        "hide.me Windows",
+        "AdGuard VPN"
       ]
     },
     {
@@ -457,9 +506,9 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -494,9 +543,9 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -529,8 +578,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -543,6 +592,10 @@
         "tools/lab/run_lab_tests.py::public_addresses_as_lan",
         "tools/lab-engine/agent_lab.py::rule_stays_home",
         "internal/engine/enginetest/policy_test.go::TestRulesThatAreRefused"
+      ],
+      "also": [
+        "Windscribe",
+        "Bitdefender VPN"
       ]
     },
     {
@@ -568,9 +621,9 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -592,8 +645,8 @@
         "el": "Διαλέγεις ποιος απαντά στο DNS, με κρυπτογραφημένη σύνδεση και έλεγχο του ονόματός του."
       },
       "limit": {
-        "en": "When the provider is away there is no answer instead of an unencrypted one.",
-        "el": "Όταν λείπει ο πάροχος δεν υπάρχει απάντηση, αντί για μια χωρίς κρυπτογράφηση."
+        "en": "When the provider is away there is no answer instead of an unencrypted one. Your own name server can be used at a gateway or an exit, not in the app.",
+        "el": "Όταν ο πάροχος δεν απαντά δεν υπάρχει απάντηση, ποτέ μη κρυπτογραφημένη. Δικός σου server ονομάτων μπαίνει σε πύλη ή έξοδο, όχι στην εφαρμογή."
       },
       "privacy": {
         "en": "Before switching on it says who will see the questions.",
@@ -605,8 +658,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -618,6 +671,11 @@
         "internal/resolver/lab_test.go::TestResolvesValidatesAndFilters",
         "internal/resolver/lab_test.go::TestReasonsAreToldApart",
         "tools/lab-engine/agent_lab.py::provider_gone"
+      ],
+      "also": [
+        "Mozilla VPN",
+        "Private Internet Access",
+        "VPN Unlimited"
       ]
     },
     {
@@ -630,8 +688,8 @@
         "el": "Προστατεύει ολόκληρο τον υπολογιστή και όχι ένα πρόγραμμα."
       },
       "limit": {
-        "en": "On Linux, a container with an address of its own on the real network card (macvlan or ipvlan) goes past it.",
-        "el": "Στο Linux την παρακάμπτει ένα container με δική του διεύθυνση πάνω στην πραγματική κάρτα δικτύου (macvlan ή ipvlan)."
+        "en": "On Linux, a container with an address of its own on the real network card (macvlan or ipvlan) goes past it. On macOS, some connections that other programs opened before the installation may do so. On Windows, virtual machines of Hyper-V do, and perhaps WSL 2 and Windows Sandbox.",
+        "el": "Στο Linux την παρακάμπτει ένα container με δική του διεύθυνση πάνω στην πραγματική κάρτα δικτύου (macvlan ή ipvlan). Στο macOS μπορεί να την παρακάμπτουν κάποιες συνδέσεις που άνοιξαν άλλα προγράμματα πριν από την εγκατάσταση. Στα Windows την παρακάμπτουν οι εικονικές μηχανές του Hyper-V, και ίσως το WSL 2 και το Windows Sandbox."
       },
       "privacy": {
         "en": "The leak tests watch the wire outside the computer.",
@@ -643,10 +701,10 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "verified",
-        "macos-arm64": "implemented_unverified",
-        "windows-x64": "implemented_unverified"
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
       },
       "tests": [
         "T05",
@@ -656,7 +714,9 @@
         "tools/lab/run_lab_tests.py::connect_and_verify",
         "tools/lab/run_lab_tests.py::exit_disappears",
         "tools/lab/run_lab_tests.py::containers",
-        "tools/lab/run_lab_tests.py::containers_come_and_go"
+        "tools/lab/run_lab_tests.py::containers_come_and_go",
+        "tools/real-systems/macos.py::every_packet",
+        "tools/real-systems/windows.py::guard"
       ]
     },
     {
@@ -682,10 +742,10 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
-        "windows-x64": "verified"
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
       },
       "tests": [
         "T07"
@@ -704,20 +764,16 @@
       "url": "https://www.purevpn.com/features",
       "checkedAt": "2026-12-28",
       "what": {
-        "en": "A check of what a browser gives away.",
-        "el": "Έλεγχος του τι αποκαλύπτει ένας browser."
-      },
-      "limit": {
-        "en": "Not in the first version. See the roadmap.",
-        "el": "Δεν υπάρχει στην πρώτη έκδοση. Δες το ROADMAP."
+        "en": "A check of what a browser gives away, for example the local address through WebRTC.",
+        "el": "Έλεγχος του τι αποκαλύπτει ένας browser, για παράδειγμα την τοπική διεύθυνση μέσω WebRTC."
       },
       "privacy": {
         "en": "It will need no service of others.",
         "el": "Δεν θα χρειάζεται υπηρεσία τρίτων."
       },
       "needs": {
-        "en": "Nothing that costs money.",
-        "el": "Τίποτε που κοστίζει."
+        "en": "A test page of our own that tells a local address from a public one.",
+        "el": "Δική μας σελίδα δοκιμής που ξεχωρίζει μια τοπική από μια δημόσια διεύθυνση."
       },
       "stage": "ROADMAP",
       "platforms": {
@@ -752,8 +808,8 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -765,7 +821,8 @@
         "internal/engine/enginetest/address_test.go::TestMovieAsksLessOften",
         "internal/engine/enginetest/settings_test.go::TestNoSilentReplacementOfAnExit",
         "apps/desktop/tests/unit/rules.test.ts::locks the safety fields of combined protection and leaves them alone for a movie",
-        "tools/lab-gateway/run.py::video"
+        "tools/lab-gateway/run.py::video",
+        "tools/lab-engine/agent_lab.py::a_film_is_not_disturbed"
       ]
     },
     {
@@ -791,8 +848,8 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "implemented_unverified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -828,8 +885,8 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -868,9 +925,9 @@
       },
       "stage": "M0",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -891,8 +948,8 @@
         "el": "Η ανάκτηση δουλεύει χωρίς την εφαρμογή, χωρίς την υπηρεσία και χωρίς Internet."
       },
       "limit": {
-        "en": "The guides have pictures of macOS only.",
-        "el": "Οι οδηγοί έχουν εικόνες μόνο από macOS."
+        "en": "The pictures in the guides come from the demo and look the same on every system.",
+        "el": "Οι εικόνες στους οδηγούς είναι από την επίδειξη και μοιάζουν ίδιες σε κάθε σύστημα."
       },
       "privacy": {
         "en": "Undoes only what Cave VPN did.",
@@ -904,10 +961,10 @@
       },
       "stage": "M6",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "implemented_unverified",
-        "windows-x64": "implemented_unverified"
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
       },
       "tests": [
         "T09",
@@ -917,7 +974,9 @@
         "tests/lab/agent_scenarios.py::recovery_works_without_the_agent",
         "tools/lab/run_lab_tests.py::recover_without_a_journal",
         "tools/lab/run_lab_tests.py::recover_beside_foreign_changes",
-        "tests/ui/pages.spec.ts::the way out is readable without the service"
+        "tests/ui/pages.spec.ts::the way out is readable without the service",
+        "tools/real-systems/macos.py::recover",
+        "tools/real-systems/windows.py::recover"
       ]
     },
     {
@@ -943,10 +1002,10 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "verified",
-        "macos-arm64": "implemented_unverified",
-        "windows-x64": "implemented_unverified"
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
       },
       "tests": [
         "T04",
@@ -955,7 +1014,13 @@
       "proof": [
         "tools/lab/run_lab_tests.py::exit_without_ipv6",
         "tools/lab/run_lab_tests.py::ipv6_only_network",
-        "tools/lab/run_lab_tests.py::connect_and_verify"
+        "tools/lab/run_lab_tests.py::connect_and_verify",
+        "tools/real-systems/macos.py::every_packet",
+        "tools/real-systems/windows.py::connected"
+      ],
+      "also": [
+        "hide.me Windows",
+        "PureVPN"
       ]
     },
     {
@@ -981,8 +1046,8 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -1019,9 +1084,9 @@
       },
       "stage": "M0",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -1057,8 +1122,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -1096,8 +1161,8 @@
       },
       "stage": "M5",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -1110,6 +1175,12 @@
         "internal/engine/enginetest/policy_test.go::TestWifiWithoutAnIdentity",
         "internal/engine/enginetest/policy_test.go::TestLocalNetworkOnlyWhereTrusted",
         "tests/ui/pages.spec.ts::a trusted network is chosen by its identity and not by its name"
+      ],
+      "also": [
+        "McAfee Secure VPN",
+        "CyberGhost macOS",
+        "Private Internet Access",
+        "VPN Unlimited"
       ]
     },
     {
@@ -1126,8 +1197,8 @@
         "el": "Δεν αντιγράφονται στις άλλες συσκευές σου."
       },
       "privacy": {
-        "en": "Recent places are forgotten when the app closes.",
-        "el": "Οι πρόσφατοι τόποι ξεχνιούνται όταν κλείνει η εφαρμογή."
+        "en": "They never leave this computer. The recent places are kept here too.",
+        "el": "Δεν φεύγουν ποτέ από αυτόν τον υπολογιστή. Εδώ μένουν και οι πρόσφατοι τόποι."
       },
       "needs": {
         "en": "Nothing that costs money.",
@@ -1135,9 +1206,9 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -1170,8 +1241,8 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -1185,6 +1256,506 @@
         "internal/gatewaystore/store_test.go::TestBackupHasNoSecretsAndRevivesNobody",
         "tools/lab-gateway/run.py::revocation"
       ]
+    },
+    {
+      "id": "F-TWO-HOPS",
+      "source": "NordVPN",
+      "url": "https://nordvpn.com/features/",
+      "checkedAt": "2026-12-28",
+      "also": [
+        "Surfshark",
+        "Proton VPN",
+        "IVPN",
+        "Mozilla VPN"
+      ],
+      "what": {
+        "en": "Two hops: your gateway at home and then an exit. When the exit is away, nothing goes out at home in its place.",
+        "el": "Δύο βήματα: η πύλη στο σπίτι σου και μετά μια έξοδος. Όταν λείπει η έξοδος, τίποτα δεν βγαίνει από το σπίτι στη θέση της."
+      },
+      "limit": {
+        "en": "Only inside your home network. Two exits one behind the other are not built, and two hops do not make you anonymous.",
+        "el": "Μόνο μέσα στο δίκτυο του σπιτιού. Δύο έξοδοι η μία πίσω από την άλλη δεν υπάρχουν, και δύο βήματα δεν σε κάνουν ανώνυμο."
+      },
+      "privacy": {
+        "en": "The gateway is yours. The exit sees the connections, not which device made them.",
+        "el": "Η πύλη είναι δική σου. Η έξοδος βλέπει τις συνδέσεις, όχι ποια συσκευή τις έκανε."
+      },
+      "needs": {
+        "en": "A Linux computer at home that stays on, and an exit.",
+        "el": "Έναν υπολογιστή Linux στο σπίτι που μένει ανοιχτός, και μια έξοδο."
+      },
+      "stage": "M4",
+      "platforms": {
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [],
+      "proof": [
+        "tools/lab-gateway/run.py::two_paths",
+        "tools/lab-gateway/run.py::desktop_joins"
+      ]
+    },
+    {
+      "id": "F-OWN-ADDRESS",
+      "source": "NordVPN",
+      "url": "https://nordvpn.com/features/",
+      "checkedAt": "2026-12-28",
+      "also": [
+        "Private Internet Access",
+        "PureVPN"
+      ],
+      "what": {
+        "en": "The address of your exit server is yours alone. You note which one is right, and another one is noticed.",
+        "el": "Η διεύθυνση του server εξόδου σου είναι μόνο δική σου. Σημειώνεις ποια είναι η σωστή, και κάθε άλλη γίνεται αντιληπτή."
+      },
+      "limit": {
+        "en": "The app makes no address, it comes with the server you rent. Whether it is static or shared is not recorded. An address that you alone use can be linked to you.",
+        "el": "Η εφαρμογή δεν φτιάχνει διεύθυνση, έρχεται με τον server που νοικιάζεις. Δεν καταγράφεται αν είναι σταθερή ή κοινή. Μια διεύθυνση που έχεις μόνο εσύ οδηγεί σε εσένα."
+      },
+      "privacy": {
+        "en": "Nobody is asked before you name a service for it.",
+        "el": "Κανένας δεν ερωτάται πριν ορίσεις υπηρεσία γι' αυτό."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M3",
+      "platforms": {
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "implemented_unverified",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [],
+      "proof": [
+        "tools/lab-engine/agent_lab.py::a_wrong_address_stays_closed",
+        "tools/lab-gateway/run.py::address_check"
+      ]
+    },
+    {
+      "id": "F-FILMS-GAMES-P2P",
+      "source": "Private Internet Access",
+      "url": "https://www.privateinternetaccess.com/vpn-features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Films, games and P2P take the same tunnel as everything else, TCP as well as UDP.",
+        "el": "Ταινίες, παιχνίδια και P2P περνούν από την ίδια σήραγγα με όλα τα άλλα, σε TCP και σε UDP."
+      },
+      "limit": {
+        "en": "Nobody can connect to you from outside, which some P2P programs and games would like. The way is longer, so the response time grows. Your exit provider has rules too.",
+        "el": "Κανείς δεν μπορεί να συνδεθεί σε εσένα απέξω, κάτι που θα ήθελαν κάποια προγράμματα P2P και παιχνίδια. Ο δρόμος είναι μακρύτερος, άρα ο χρόνος απόκρισης μεγαλώνει. Κανόνες έχει και ο πάροχος της εξόδου σου."
+      },
+      "privacy": {
+        "en": "Nothing records which programs you use.",
+        "el": "Τίποτα δεν καταγράφει ποια προγράμματα χρησιμοποιείς."
+      },
+      "needs": {
+        "en": "An exit of your own or a WireGuard profile. Its provider may charge for it.",
+        "el": "Δική σου έξοδο ή προφίλ WireGuard. Ο πάροχός της μπορεί να χρεώνει."
+      },
+      "stage": "M4",
+      "platforms": {
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
+      },
+      "tests": [],
+      "proof": [
+        "tools/lab/run_lab_tests.py::connect_and_verify",
+        "tools/lab-gateway/run.py::video",
+        "tools/real-systems/macos.py::connected",
+        "tools/real-systems/windows.py::connected"
+      ]
+    },
+    {
+      "id": "F-TV-NAMES-ONLY",
+      "source": "Cloudflare WARP",
+      "url": "https://developers.cloudflare.com/warp-client/warp-modes/",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A path for a TV at the home gateway, and one where only names go through the gateway. Both say that your address stays.",
+        "el": "Μια διαδρομή για τηλεόραση στην πύλη του σπιτιού, και μία όπου μόνο τα ονόματα περνούν από την πύλη. Και οι δύο λένε ότι η διεύθυνσή σου μένει."
+      },
+      "limit": {
+        "en": "Names alone change no region and encrypt nothing else. The TV has to be able to use WireGuard. No real TV was tried.",
+        "el": "Μόνο τα ονόματα δεν αλλάζουν περιοχή και δεν κρυπτογραφούν τίποτα άλλο. Η τηλεόραση πρέπει να μπορεί WireGuard. Πραγματική τηλεόραση δεν έχει δοκιμαστεί."
+      },
+      "privacy": {
+        "en": "The gateway counts, and keeps no names.",
+        "el": "Η πύλη μετρά, και δεν κρατά ονόματα."
+      },
+      "needs": {
+        "en": "A Linux computer at home that stays on.",
+        "el": "Έναν υπολογιστή Linux στο σπίτι που μένει ανοιχτός."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [],
+      "proof": [
+        "tools/lab-gateway/run.py::television"
+      ]
+    },
+    {
+      "id": "F-SPLIT-TUNNEL",
+      "source": "NordVPN",
+      "url": "https://nordvpn.com/features/",
+      "checkedAt": "2026-12-28",
+      "also": [
+        "Surfshark",
+        "IVPN",
+        "Norton VPN",
+        "Bitdefender VPN",
+        "AdGuard VPN",
+        "Kaspersky VPN",
+        "Hotspot Shield",
+        "Astrill",
+        "VyprVPN"
+      ],
+      "what": {
+        "en": "Chosen programs outside the tunnel, or only chosen ones inside it.",
+        "el": "Κάποια προγράμματα έξω από τη σήραγγα, ή μόνο κάποια μέσα σε αυτήν."
+      },
+      "needs": {
+        "en": "A rule for each program in the guard of each system, and leak tests of its own.",
+        "el": "Κανόνας ανά πρόγραμμα στη φραγή κάθε συστήματος, και δικά του τεστ διαρροών."
+      },
+      "privacy": {
+        "en": "A program outside the tunnel shows your own address. The window would have to say so all the time.",
+        "el": "Ένα πρόγραμμα έξω από τη σήραγγα δείχνει τη δική σου διεύθυνση. Το παράθυρο θα έπρεπε να το λέει συνέχεια."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-BROWSER-EXTENSION",
+      "source": "Norton VPN",
+      "url": "https://support.norton.com/sp/en/us/home/current/solutions/v117552006",
+      "checkedAt": "2026-12-28",
+      "also": [
+        "Mozilla VPN",
+        "AdGuard VPN",
+        "Astrill"
+      ],
+      "what": {
+        "en": "An extension that shows what a browser gives away and has rules for single websites.",
+        "el": "Μια επέκταση που δείχνει τι αποκαλύπτει ο browser και έχει κανόνες για συγκεκριμένους ιστοτόπους."
+      },
+      "needs": {
+        "en": "A security review of its own.",
+        "el": "Δικό της έλεγχο ασφαλείας."
+      },
+      "privacy": {
+        "en": "An extension can read pages, so it must ask for as few rights as possible.",
+        "el": "Μια επέκταση μπορεί να διαβάσει σελίδες, άρα πρέπει να ζητά όσο λιγότερα δικαιώματα γίνεται."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-POST-QUANTUM",
+      "source": "NordVPN",
+      "url": "https://nordvpn.com/features/",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Keys that a future quantum computer cannot break.",
+        "el": "Κλειδιά που δεν σπάει ένας μελλοντικός κβαντικός υπολογιστής."
+      },
+      "needs": {
+        "en": "A published and reviewed method that both ends of the tunnel speak. A preshared key in a WireGuard file is used, but it is not the same.",
+        "el": "Δημοσιευμένη και ελεγμένη μέθοδο που ξέρουν και οι δύο άκρες της σήραγγας. Ένα preshared key σε αρχείο WireGuard χρησιμοποιείται, αλλά δεν είναι το ίδιο."
+      },
+      "privacy": {
+        "en": "Whoever records your traffic today might read it in the future.",
+        "el": "Όποιος καταγράφει σήμερα την κίνησή σου ίσως τη διαβάσει στο μέλλον."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-START-PROGRAM",
+      "source": "PureVPN",
+      "url": "https://www.purevpn.com/features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A program of your choice starts after the connection is proven.",
+        "el": "Ένα πρόγραμμα που διάλεξες ξεκινά αφού αποδειχθεί η σύνδεση."
+      },
+      "needs": {
+        "en": "It has to start as you and never as administrator, and never from an imported file.",
+        "el": "Να ξεκινά με τα δικά σου δικαιώματα, ποτέ ως διαχειριστής, και ποτέ από αρχείο που εισήγαγες."
+      },
+      "privacy": {
+        "en": "The name of the program would stay on this computer.",
+        "el": "Το όνομα του προγράμματος θα έμενε σε αυτόν τον υπολογιστή."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-QR-INVITATION",
+      "source": "IPVanish",
+      "url": "https://apps.apple.com/us/app/ipvanish-vpn-fast-secure/id763638165?platform=watch",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A phone scans a code to join your gateway, and nobody types a key.",
+        "el": "Το κινητό σκανάρει έναν κωδικό για να μπει στην πύλη σου, και κανείς δεν πληκτρολογεί κλειδί."
+      },
+      "limit": {
+        "en": "The phone makes its own key in the WireGuard app afterwards. Nobody has tried it with a real phone yet.",
+        "el": "Το κινητό φτιάχνει μετά δικό του κλειδί στην εφαρμογή WireGuard. Κανείς δεν το έχει δοκιμάσει ακόμη με πραγματικό κινητό."
+      },
+      "privacy": {
+        "en": "The code holds no private key. Whoever photographs it gains nothing.",
+        "el": "Ο κωδικός δεν έχει ιδιωτικό κλειδί. Όποιος τον φωτογραφίσει δεν κερδίζει τίποτα."
+      },
+      "needs": {
+        "en": "A gateway at home and the WireGuard app.",
+        "el": "Μια πύλη στο σπίτι και την εφαρμογή WireGuard."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [
+        "T02"
+      ],
+      "proof": [
+        "apps/admin-web/tests/e2e/devices.spec.ts::a phone scans a picture, a TV gets a file, and nobody has to type a key"
+      ]
+    },
+    {
+      "id": "F-PHONES",
+      "source": "NordVPN",
+      "url": "https://nordvpn.com/features/",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Apps for Android and iOS.",
+        "el": "Εφαρμογές για Android και iOS."
+      },
+      "needs": {
+        "en": "An app of its own on the VPN service of each system. Until then a phone can use the WireGuard app.",
+        "el": "Ξεχωριστή εφαρμογή πάνω στην υπηρεσία VPN κάθε συστήματος. Ως τότε ένα κινητό μπορεί να χρησιμοποιήσει την εφαρμογή WireGuard."
+      },
+      "privacy": {
+        "en": "The same rules as on the computer.",
+        "el": "Οι ίδιοι κανόνες με τον υπολογιστή."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-TV-ROUTER-APPS",
+      "source": "ExpressVPN",
+      "url": "https://www.expressvpn.com/features",
+      "checkedAt": "2026-12-28",
+      "also": [
+        "Private Internet Access"
+      ],
+      "what": {
+        "en": "Apps for TVs and routers.",
+        "el": "Εφαρμογές για τηλεοράσεις και router."
+      },
+      "needs": {
+        "en": "Devices to test with. It must never take over the whole network at home.",
+        "el": "Συσκευές για δοκιμές. Δεν πρέπει ποτέ να πάρει στα χέρια της όλο το δίκτυο του σπιτιού."
+      },
+      "privacy": {
+        "en": "The same rules as on the computer.",
+        "el": "Οι ίδιοι κανόνες με τον υπολογιστή."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-OUTSIDE-AUDIT",
+      "source": "Proton VPN",
+      "url": "https://protonvpn.com/features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A published review by somebody outside the project.",
+        "el": "Δημοσιευμένος έλεγχος από κάποιον έξω από το έργο."
+      },
+      "needs": {
+        "en": "Somebody who does it. Nobody has so far.",
+        "el": "Κάποιον να τον κάνει. Ως τώρα δεν τον έχει κάνει κανείς."
+      },
+      "privacy": {
+        "en": "Until then you have the code, the tests and our word.",
+        "el": "Ως τότε έχεις τον κώδικα, τα τεστ και τον λόγο μας."
+      },
+      "stage": "ROADMAP",
+      "platforms": {
+        "linux-arm64": "planned",
+        "linux-x64": "planned",
+        "macos-arm64": "planned",
+        "windows-x64": "planned"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-PORT-FORWARDING",
+      "source": "Private Internet Access",
+      "url": "https://www.privateinternetaccess.com/vpn-features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A port that opens your computer to the Internet through the exit.",
+        "el": "Μια θύρα που ανοίγει τον υπολογιστή σου στο Internet μέσα από την έξοδο."
+      },
+      "why": {
+        "en": "The exit cannot open a connection to you, and that is one of the promises.",
+        "el": "Η έξοδος δεν μπορεί να ανοίξει σύνδεση προς εσένα, και αυτό είναι μία από τις υποσχέσεις."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-IP-ROTATION",
+      "source": "Surfshark",
+      "url": "https://surfshark.com/features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "An address that keeps changing.",
+        "el": "Διεύθυνση που αλλάζει συνέχεια."
+      },
+      "why": {
+        "en": "It needs a fleet of servers. Here the exit has one address that you know and that can be checked.",
+        "el": "Χρειάζεται στόλο από server. Εδώ η έξοδος έχει μία διεύθυνση που την ξέρεις και ελέγχεται."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-FALSE-GPS",
+      "source": "Surfshark",
+      "url": "https://surfshark.com/features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "A false GPS position for apps.",
+        "el": "Ψεύτικη θέση GPS για εφαρμογές."
+      },
+      "why": {
+        "en": "It deceives other apps and protects no traffic.",
+        "el": "Ξεγελά άλλες εφαρμογές και δεν προστατεύει καμία κίνηση."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-HIDE-THE-VPN",
+      "source": "Surfshark",
+      "url": "https://surfshark.com/features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Hiding from the network that a VPN is used.",
+        "el": "Απόκρυψη από το δίκτυο ότι χρησιμοποιείται VPN."
+      },
+      "why": {
+        "en": "WireGuard can be recognized. A network that forbids VPNs can stop this one, and we do not promise otherwise.",
+        "el": "Το WireGuard αναγνωρίζεται. Ένα δίκτυο που απαγορεύει τα VPN μπορεί να σταματήσει και αυτό, και δεν υποσχόμαστε κάτι άλλο."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-SERVERS-WITHOUT-DISKS",
+      "source": "ExpressVPN",
+      "url": "https://www.expressvpn.com/features",
+      "checkedAt": "2026-12-28",
+      "what": {
+        "en": "Servers that keep nothing on a disk.",
+        "el": "Server που δεν γράφουν τίποτα σε δίσκο."
+      },
+      "why": {
+        "en": "On a server that you rent, nobody can promise what its owner copies. Our counters stay in memory, the keys are on the disk.",
+        "el": "Σε server που νοικιάζεις, κανείς δεν μπορεί να υποσχεθεί τι αντιγράφει ο ιδιοκτήτης του. Οι μετρητές μας μένουν στη μνήμη, τα κλειδιά είναι στον δίσκο."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
     }
   ],
   "tools": [
@@ -1211,10 +1782,10 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "implemented_unverified",
-        "windows-x64": "implemented_unverified"
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
+        "macos-arm64": "hosted",
+        "windows-x64": "hosted"
       },
       "tests": [
         "T04",
@@ -1224,7 +1795,9 @@
       ],
       "proof": [
         "tools/lab/run_lab_tests.py::connect_and_verify",
-        "tools/lab-engine/agent_lab.py::connects"
+        "tools/lab-engine/agent_lab.py::connects",
+        "tools/real-systems/macos.py::connected",
+        "tools/real-systems/windows.py::connected"
       ]
     },
     {
@@ -1235,10 +1808,6 @@
       "what": {
         "en": "A second protocol behind the same leak tests.",
         "el": "Δεύτερο πρωτόκολλο πίσω από τα ίδια τεστ διαρροών."
-      },
-      "limit": {
-        "en": "Not in the first version. See the roadmap.",
-        "el": "Δεν υπάρχει στην πρώτη έκδοση. Δες το ROADMAP."
       },
       "privacy": {
         "en": "Has to pass the same tests.",
@@ -1256,7 +1825,12 @@
         "windows-x64": "planned"
       },
       "tests": [],
-      "proof": []
+      "proof": [],
+      "also": [
+        "Proton VPN",
+        "TunnelBear",
+        "Hotspot Shield"
+      ]
     },
     {
       "id": "T-GW-SETUP",
@@ -1281,8 +1855,8 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -1308,8 +1882,8 @@
         "el": "Η συσκευή φτιάχνει το δικό της κλειδί. Μια πρόσκληση λήγει σε πέντε λεπτά. Η συσκευή που αφαιρείται μένει έξω."
       },
       "limit": {
-        "en": "A phone needs the official WireGuard app and a key of its own.",
-        "el": "Ένα τηλέφωνο χρειάζεται την επίσημη εφαρμογή WireGuard και δικό του κλειδί."
+        "en": "A phone needs the official WireGuard app and a key of its own. A device that has joined has no end date, it stays until you remove it.",
+        "el": "Ένα κινητό χρειάζεται την επίσημη εφαρμογή WireGuard και δικό του κλειδί. Μια συσκευή που μπήκε δεν έχει ημερομηνία λήξης, μένει μέχρι να την αφαιρέσεις."
       },
       "privacy": {
         "en": "The gateway never makes or returns a private key.",
@@ -1321,8 +1895,8 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -1361,8 +1935,8 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -1401,8 +1975,8 @@
       },
       "stage": "M6",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -1410,7 +1984,7 @@
         "E12"
       ],
       "proof": [
-        "tools/lab-gateway/run.py::speed"
+        "tools/lab/bench.py"
       ]
     },
     {
@@ -1421,10 +1995,6 @@
       "what": {
         "en": "A network between your own devices.",
         "el": "Δίκτυο ανάμεσα στις δικές σου συσκευές."
-      },
-      "limit": {
-        "en": "Not in the first version. See the roadmap.",
-        "el": "Δεν υπάρχει στην πρώτη έκδοση. Δες το ROADMAP."
       },
       "privacy": {
         "en": "Would stay apart from the VPN.",
@@ -1442,7 +2012,12 @@
         "windows-x64": "planned"
       },
       "tests": [],
-      "proof": []
+      "proof": [],
+      "also": [
+        "NordVPN",
+        "NetBird",
+        "Tailscale"
+      ]
     },
     {
       "id": "T-ROLE-BOUNDARIES",
@@ -1467,8 +2042,8 @@
       },
       "stage": "M2",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "not_applicable",
         "windows-x64": "not_applicable"
       },
@@ -1507,9 +2082,9 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
-        "macos-arm64": "verified",
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
         "windows-x64": "implemented_unverified"
       },
       "tests": [
@@ -1544,8 +2119,8 @@
       },
       "stage": "M1",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -1580,8 +2155,8 @@
       },
       "stage": "M3",
       "platforms": {
-        "linux-arm64": "verified",
-        "linux-x64": "implemented_unverified",
+        "linux-arm64": "lab",
+        "linux-x64": "lab",
         "macos-arm64": "implemented_unverified",
         "windows-x64": "implemented_unverified"
       },
@@ -1594,6 +2169,327 @@
         "internal/engine/enginetest/speed_console_test.go::TestSpeedInATerminal",
         "tests/ui/speed.spec.ts::asks first, shows its steps and ends connected with both results"
       ]
+    },
+    {
+      "id": "F-EXIT-BY-HAND",
+      "what": {
+        "en": "An exit can be typed by hand, without a file. New details show what they change, and the exit in use is exchanged with a way back.",
+        "el": "Μια έξοδος γράφεται και με το χέρι, χωρίς αρχείο. Τα νέα στοιχεία δείχνουν τι αλλάζουν, και η έξοδος που χρησιμοποιείται αλλάζει με δρόμο επιστροφής."
+      },
+      "limit": {
+        "en": "The exchange of the exit in use has been tried with a simulated system and not over a real tunnel.",
+        "el": "Η αλλαγή της εξόδου που χρησιμοποιείται δοκιμάστηκε με προσομοίωση του συστήματος και όχι σε πραγματική σήραγγα."
+      },
+      "privacy": {
+        "en": "The private key goes to the service on this computer and is not shown again.",
+        "el": "Το ιδιωτικό κλειδί πηγαίνει στην υπηρεσία αυτού του υπολογιστή και δεν εμφανίζεται ξανά."
+      },
+      "needs": {
+        "en": "The address and the public key of a WireGuard server.",
+        "el": "Τη διεύθυνση και το δημόσιο κλειδί ενός server WireGuard."
+      },
+      "stage": "M3",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [
+        "T18"
+      ],
+      "proof": [
+        "tests/ui/exits.spec.ts::goes through the same check as a file, and the page keeps no key",
+        "tests/ui/exits.spec.ts::are kept only when a person says that they work",
+        "internal/engine/enginetest/exchange_test.go::TestExitInUseIsExchanged",
+        "internal/engine/enginetest/exchange_test.go::TestUnconfirmedExitIsNotKept"
+      ]
+    },
+    {
+      "id": "F-GUEST-DEVICES",
+      "what": {
+        "en": "A guest gets into the gateway for a time that you choose, and then the access ends by itself.",
+        "el": "Ένας επισκέπτης μπαίνει στην πύλη για όσο χρόνο διαλέξεις, και μετά η πρόσβαση τελειώνει μόνη της."
+      },
+      "limit": {
+        "en": "30 days at most, and the time is not extended. A new invitation begins again.",
+        "el": "Έως 30 ημέρες, και ο χρόνος δεν παρατείνεται. Μια νέα πρόσκληση αρχίζει από την αρχή."
+      },
+      "privacy": {
+        "en": "The gateway keeps the end of the access and nothing about what the guest does.",
+        "el": "Η πύλη κρατά πότε τελειώνει η πρόσβαση και τίποτα για το τι κάνει ο επισκέπτης."
+      },
+      "needs": {
+        "en": "A gateway at home.",
+        "el": "Μια πύλη στο σπίτι."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [
+        "T02"
+      ],
+      "proof": [
+        "internal/enrollment/enrollment_test.go::TestAGuestLeavesWhenTheTimeIsOver",
+        "apps/admin-web/tests/e2e/devices.spec.ts::a guest is told apart from the others, with the time when its access ends"
+      ]
+    },
+    {
+      "id": "F-DEVICE-NEW-KEY",
+      "what": {
+        "en": "A device of the gateway gets a new key, and the old one works until the new one has answered.",
+        "el": "Μια συσκευή της πύλης παίρνει νέο κλειδί, και το παλιό δουλεύει μέχρι να απαντήσει το νέο."
+      },
+      "limit": {
+        "en": "For a key that somebody else may have, revoke the access instead.",
+        "el": "Για κλειδί που μπορεί να το έχει κάποιος άλλος, ανακάλεσε καλύτερα την πρόσβαση."
+      },
+      "privacy": {
+        "en": "The new private key never leaves the device.",
+        "el": "Το νέο ιδιωτικό κλειδί δεν φεύγει ποτέ από τη συσκευή."
+      },
+      "needs": {
+        "en": "A gateway at home.",
+        "el": "Μια πύλη στο σπίτι."
+      },
+      "stage": "M2",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "not_applicable",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [
+        "T02",
+        "E08-02"
+      ],
+      "proof": [
+        "internal/gatewayclient/module_test.go::TestANewKeyTakesOverOnlyWhenItWorks",
+        "internal/gatewayclient/module_test.go::TestALostAnswerDoesNotLoseTheNewKey",
+        "apps/admin-web/tests/e2e/devices.spec.ts::a device changes its key, and the old one works until the new one has answered"
+      ]
+    },
+    {
+      "id": "F-SIGNED-UPDATES",
+      "what": {
+        "en": "An update is installed only with a valid signature. If the new version does not work, the old one comes back.",
+        "el": "Μια ενημέρωση εγκαθίσταται μόνο με έγκυρη υπογραφή. Αν η νέα έκδοση δεν δουλεύει, επιστρέφει η παλιά."
+      },
+      "limit": {
+        "en": "Switched off in every build so far, because the project has no key for signing yet.",
+        "el": "Είναι κλειστό σε κάθε πακέτο ως τώρα, γιατί το έργο δεν έχει ακόμη κλειδί υπογραφής."
+      },
+      "privacy": {
+        "en": "Nobody is asked before you agree.",
+        "el": "Κανένας δεν ερωτάται πριν συμφωνήσεις."
+      },
+      "needs": {
+        "en": "Nothing that costs you money.",
+        "el": "Τίποτε που σου κοστίζει."
+      },
+      "stage": "M6",
+      "platforms": {
+        "linux-arm64": "tests",
+        "linux-x64": "tests",
+        "macos-arm64": "tests",
+        "windows-x64": "implemented_unverified"
+      },
+      "tests": [],
+      "proof": [
+        "internal/updates/updates_test.go::TestE10_07ManifestsThatMustNotPass",
+        "internal/updates/updates_test.go::TestANewServiceProvesItselfOrTheOldOneReturns",
+        "internal/updates/updates_test.go::TestWithoutKeyOrConsentNothingIsAsked"
+      ]
+    },
+    {
+      "id": "F-INTEL-MACS",
+      "what": {
+        "en": "Macs with an Intel processor, with a package of their own.",
+        "el": "Mac με επεξεργαστή Intel, με δικό τους πακέτο."
+      },
+      "limit": {
+        "en": "It has run only on a hosted Mac with macOS 15.",
+        "el": "Έχει τρέξει μόνο σε Mac του GitHub με macOS 15."
+      },
+      "privacy": {
+        "en": "The same rules as on other Macs.",
+        "el": "Οι ίδιοι κανόνες με τα άλλα Mac."
+      },
+      "needs": {
+        "en": "macOS 14 or later. The package for Intel is built apart from the one for Apple silicon.",
+        "el": "macOS 14 ή νεότερο. Το πακέτο για Intel χτίζεται χωριστά από αυτό για Apple silicon."
+      },
+      "stage": "M5",
+      "platforms": {
+        "linux-arm64": "not_applicable",
+        "linux-x64": "not_applicable",
+        "macos-arm64": "hosted",
+        "windows-x64": "not_applicable"
+      },
+      "tests": [],
+      "proof": [
+        "tools/real-systems/macos.py::install",
+        "tools/real-systems/macos.py::connected",
+        "tools/real-systems/macos.py::every_packet"
+      ]
+    }
+  ],
+  "suites": [
+    {
+      "id": "F-SERVER-FLEET",
+      "what": {
+        "en": "Thousands of ready servers in many countries.",
+        "el": "Χιλιάδες έτοιμοι server σε πολλές χώρες."
+      },
+      "why": {
+        "en": "This project runs no server. You bring an exit of your own.",
+        "el": "Αυτό το έργο δεν έχει κανέναν server. Φέρνεις δική σου έξοδο."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-DDOS-PROTECTION",
+      "what": {
+        "en": "Protection of the exit against floods of traffic (DDoS).",
+        "el": "Προστασία της εξόδου από πλημμύρα κίνησης (DDoS)."
+      },
+      "why": {
+        "en": "Only the network in front of a server can do that. Some providers of servers include it.",
+        "el": "Μόνο το δίκτυο μπροστά από έναν server μπορεί να το κάνει. Κάποιοι πάροχοι server το έχουν μέσα."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-CLOSED-PROTOCOLS",
+      "what": {
+        "en": "Protocols that belong to one company.",
+        "el": "Πρωτόκολλα που ανήκουν σε μία εταιρεία."
+      },
+      "why": {
+        "en": "Nobody else can check or run them.",
+        "el": "Κανένας άλλος δεν μπορεί να τα ελέγξει ή να τα τρέξει."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-ANTIVIRUS",
+      "what": {
+        "en": "An antivirus.",
+        "el": "Antivirus."
+      },
+      "why": {
+        "en": "It is another kind of program, with data that has to be renewed every hour. The filters stop names, not files.",
+        "el": "Είναι άλλο είδος προγράμματος, με δεδομένα που ανανεώνονται κάθε ώρα. Τα φίλτρα κόβουν ονόματα, όχι αρχεία."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-PASSWORDS",
+      "what": {
+        "en": "A password manager.",
+        "el": "Διαχειριστής κωδικών."
+      },
+      "why": {
+        "en": "Passwords do not belong in a program that changes the network.",
+        "el": "Οι κωδικοί δεν έχουν θέση σε πρόγραμμα που αλλάζει το δίκτυο."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-DARK-WEB",
+      "what": {
+        "en": "A watch for your data in stolen lists (dark web monitoring).",
+        "el": "Παρακολούθηση για δεδομένα σου σε κλεμμένες λίστες (dark web monitoring)."
+      },
+      "why": {
+        "en": "You would have to give somebody your addresses and accounts. We want none of that.",
+        "el": "Θα έπρεπε να δώσεις σε κάποιον τις διευθύνσεις και τους λογαριασμούς σου. Δεν θέλουμε τίποτα από αυτά."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-IDENTITY-SERVICES",
+      "what": {
+        "en": "Identity services: alarms, insurance and help after a theft of your identity.",
+        "el": "Υπηρεσίες ταυτότητας: ειδοποιήσεις, ασφάλιση και βοήθεια μετά από κλοπή ταυτότητας."
+      },
+      "why": {
+        "en": "They need a company with people, contracts and your personal data.",
+        "el": "Χρειάζονται εταιρεία με ανθρώπους, συμβόλαια και τα προσωπικά σου στοιχεία."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
+    },
+    {
+      "id": "F-CLOUD-STORAGE",
+      "what": {
+        "en": "Backup and storage in a cloud.",
+        "el": "Αντίγραφα και αποθήκευση σε cloud."
+      },
+      "why": {
+        "en": "It needs a server of somebody and your personal files.",
+        "el": "Χρειάζεται server κάποιου και τα προσωπικά σου αρχεία."
+      },
+      "platforms": {
+        "linux-arm64": "rejected",
+        "linux-x64": "rejected",
+        "macos-arm64": "rejected",
+        "windows-x64": "rejected"
+      },
+      "tests": [],
+      "proof": []
     }
   ]
 }

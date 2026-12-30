@@ -37,11 +37,11 @@ func TestReportNamesThePlaceAndNothingElse(t *testing.T) {
 	if how := os.Getenv("CRASH_TEST"); how != "" {
 		done := make(chan struct{})
 		go func() {
-			defer close(done)
 			if os.Getenv("CRASH_PLAIN") == "" {
 				defer Report()
 			}
 			breaks(how, s)
+			close(done) // not deferred: that also runs on the way to the report, and the test could end before it
 		}()
 		<-done
 		return

@@ -731,8 +731,12 @@ export class DemoAgent implements Bridge {
     },
     "dns.explain": ({ name }) => {
       const exception = this.exceptions.find((e) => name === e.domain || (e.includeSubdomains && name.endsWith(`.${e.domain}`)));
-      const blocked = !exception && /^(ads?|track)/.test(name);
-      return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? "ads" : null, matchedRule: blocked ? name : null, listSource: blocked ? "Cave VPN baseline" : null, listVersion: blocked ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
+      const own = this.personal.find((e) => name === e.domain || (e.includeSubdomains && name.endsWith(`.${e.domain}`)));
+      const listed = !own && /^(ads?|track)/.test(name);
+      const blocked = !exception && (own !== undefined || listed);
+      const rule = own ? (name === own.domain ? name : `*.${own.domain}`) : name;
+      const list = blocked && listed;
+      return { name, decision: blocked ? "blocked" : "allowed", category: blocked ? (own ? "personal" : "ads") : null, matchedRule: blocked ? rule : null, listSource: list ? "Cave VPN baseline" : null, listVersion: list ? "2026.12.28" : null, exceptionId: exception?.id ?? null, policyRevision: 19, resolver: "local", reasonCodes: [] };
     },
     "gateway.inspect": ({ invite }) => ({ binding: this.binding, next: this.nextKey, offer: invite ? { gatewayId: "gw-1", label: "Σπίτι", gatewayFingerprint: PRINT, expiresAt: at(900) } : null }),
     "gateway.enroll": ({ label, invite }) => {

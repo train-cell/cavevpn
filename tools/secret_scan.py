@@ -34,6 +34,8 @@ ALLOWED = {
     "2v7x3dY3d2b9z6s4f8g1h2j3k4l5m6n7o8p9q0r1s2U=",
     # Passwords and people that tests have made up.
     "correct-horse-battery-9841", "correct-horse-battery-99", "/home/ada", "/home/ann", "/home/bob", r"C:\Users\me", r"C:\Users\maria",
+    # Not a folder: the name under which macOS keeps who is signed in.
+    "/Users/ConsoleUser",
     # Not an address: the name of an icon. And the account that git uses at GitHub.
     "128x128@2x.png", "git@github.com",
     # The public resolvers that the app offers or knows.

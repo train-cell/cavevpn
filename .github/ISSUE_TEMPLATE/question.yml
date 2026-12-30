@@ -1,0 +1,21 @@
+name: Question
+description: Something is not clear, in the app or in the documents
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        When something does not work, [this page](https://github.com/train-cell/cavevpn/blob/main/docs/en/trouble.md) may be faster ([Ελληνικά](https://github.com/train-cell/cavevpn/blob/main/docs/el/trouble.md)).
+        Do not include private keys, IP addresses, domains you visit or WireGuard files.
+        You can write in English or Greek.
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to know?
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where did you look, or which code did the app show?
+      placeholder: Settings, docs/en/exit.md, NO_HANDSHAKE

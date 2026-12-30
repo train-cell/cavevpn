@@ -39,6 +39,7 @@ var outside = map[string][]string{
 	"internal/platform/darwin/tunnel_darwin.go": {"The server of the exit or home gateway in use"},
 	"internal/platform/linux/verify_linux.go":   {"`192.0.2.1` and `2001:db8::1`", "The DNS of the exit or home gateway"},
 	"internal/platform/windows/host_windows.go": {"`192.0.2.1` and `2001:db8::1`", "The DNS of the exit or home gateway"},
+	"internal/pathsize/pathsize.go":             {"The exit itself, inside the tunnel"},
 	"internal/resolver/program.go":              {here},
 	"internal/resolver/service.go":              {"The DNS provider you chose"}, // Unbound is the program that asks
 	"internal/secrets/keychain.go":              {here},
@@ -67,6 +68,7 @@ var reaching = map[string]*regexp.Regexp{
 	"github.com/train-cell/cavevpn/internal/dns": regexp.MustCompile(`^(Exchange|Addresses)$`),
 	"golang.org/x/sys/unix":                      regexp.MustCompile(`^(Connect|Sendto|Sendmsg.*)$`),
 	"golang.org/x/sys/windows":                   regexp.MustCompile(`^(Connect.*|WSASend.*|CreateProcess.*)$`),
+	"golang.org/x/net/icmp":                      regexp.MustCompile(`^ListenPacket$`),
 	"golang.org/x/crypto/ssh":                    regexp.MustCompile(`^(Dial|NewClient.*)$`),
 }
 

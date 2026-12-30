@@ -360,9 +360,20 @@ func (w *world) call(uid, name string, q any, into any) *agentapi.Error {
 	return nil
 }
 
+// ok also does what the app tells a person whose gateway is silent: it tries
+// again. A busy machine loses a datagram now and then, and WireGuard waits
+// longer for the next one than a question lasts.
 func (w *world) ok(name string, q, into any) {
 	w.t.Helper()
-	if err := w.call("501", name, q, into); err != nil {
+	err := w.call("501", name, q, into)
+	for range 2 {
+		if err == nil || err.Params["reason"] != "GATEWAY_SILENT" {
+			break
+		}
+		w.t.Logf("%s: no answer, once more", name)
+		err = w.call("501", name, q, into)
+	}
+	if err != nil {
 		w.t.Fatalf("%s: %s %v %v", name, err.Code, err.Params, err.Cause)
 	}
 }
@@ -530,7 +541,9 @@ func TestJoiningNeedsBothSides(t *testing.T) {
 	w.in.mu.Lock()
 	w.in.drop = 1 // the first answer gets lost, and asking again must be harmless
 	w.in.mu.Unlock()
-	w.ok("gateway.confirm", confirm, &b)
+	if err := w.call("501", "gateway.confirm", confirm, &b); err != nil {
+		t.Fatalf("one lost answer was too much: %+v", err)
+	}
 	if b.Status != "active" || b.ExpiresAt != nil || b.Group == nil {
 		t.Fatalf("%+v", b)
 	}

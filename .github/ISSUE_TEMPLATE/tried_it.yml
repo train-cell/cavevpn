@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: Cave VPN version
-      description: Settings, then Help. For a source build, the commit.
+      description: Settings, beside the updates, or `cavevpn version`. For a source build, the commit.
     validations:
       required: true
   - type: checkboxes

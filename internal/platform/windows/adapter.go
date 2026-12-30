@@ -637,14 +637,27 @@ func (a *Adapter) stopTunnel() error {
 	return w.close()
 }
 
-// dropLink also removes a link that a crashed process left behind.
+// linkGoes is how long Windows may take to remove the link of a process that
+// has ended.
+var linkGoes = 10 * time.Second
+
+// dropLink also removes a link that a crashed process left behind. One of a
+// process that has just ended goes by itself. It gets the time for that, because
+// not every program that cleans up can load the driver: the setup in a folder of
+// downloads must not.
 func (a *Adapter) dropLink() error {
 	if a.running() != nil {
 		return a.stopTunnel()
 	}
-	if !a.sys.linkExists() {
-		return nil
+	for end := time.Now().Add(linkGoes); a.sys.linkExists(); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			return a.takeLink()
+		}
 	}
+	return nil
+}
+
+func (a *Adapter) takeLink() error {
 	w, err := a.sys.openTunnel()
 	if err != nil {
 		return err

@@ -5,6 +5,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- An exit can be typed by hand, without a file. Editing shows what changes, and the exit in use can be changed with a way back. A note says which kind of address an exit has.
+- The check of a profile says what it does on the network you are on now: whether it connects by itself, whether the printer answers, and what it still needs.
+- The details of a connection can check how large a packet gets to the exit. Where large packets get lost some pages hang, and the app says what to write into the file of the exit. The exit itself is asked, and only when you press the button.
+- The panel names the filters that combined protection lacks, and says when another account controls the connection.
+- The settings show the action log, with the result of every change, and can delete it.
+- A filter list that nobody has updated for weeks says so. It goes on filtering, and nothing is downloaded by itself.
+- The text of the app can be enlarged from 100 to 200 percent, with Ctrl or Cmd and +, − or 0, in the settings and in the menu of macOS.
+- The first-run guide asks about the history of measurements and about the action log.
+- A warning before a speed test while the movie profile is active.
+- `cavevpn restore-settings` brings back the daily copy of the settings when the database is damaged.
+- Both maps show names of countries and cities, more of them as you come closer.
+- Exits can be filtered by IPv6, DNS in the tunnel and confirmed address.
+- The card of a country lists its exits and cities, also in small windows.
 - A speed test on the page with measurements: download, upload and response time, without a VPN and through each exit, side by side. A guided comparison measures with the VPN, pauses it, measures without it and resumes it. It asks first. The service ends the pause by itself after five minutes at the latest, also when the window is closed. A profile that cannot be paused has no comparison. Nothing is asked before you choose a server and press the button. The test takes the way of your other programs, also measures the response time while the line is busy, and gives no number when the way changes meanwhile or when the server is in your own network. `cavevpn speed` does the same in a terminal. On Linux it was compared with lines of a known rate; a real server, of Cloudflare or with LibreSpeed, has not been tried yet.
 - `cavectl doctor` says when another network of the machine has the addresses of the tunnel.
 - Desktop app with a real window, a tray icon that shows the state at a glance, and one notification per problem. It opens with the last known state marked as not confirmed, survives a restart of the service, and never changes the VPN when it closes.
@@ -26,12 +39,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `task.py demo-app` makes a program of the demo, with an icon to open by double click. It has a name of its own and nothing in it that could reach the service.
 - A benchmark that measures any build of the interface from the outside, and a budget that fails when starting, searching, dragging, resting or memory get worse.
 - Strict and combined protection are offered only on a computer that can keep them. Elsewhere the app says why, also before connecting with a profile that asks for them, and never chooses something weaker by itself.
+- Gateway: a guest whose access ends by itself, after 30 days at most.
+- Gateway: a phone scans a QR code instead of typing keys. Its private key never reaches the gateway.
+- Gateway: a device gets a new key without being locked out. The old one works until the new one has answered.
+- Gateway: every change names the devices that it touches, and every refused rule says why.
+- The whole panel of a gateway opens in the window of the app.
 - Libraries for WireGuard profile parsing, policy rendering, DNS rules, SQLite storage, recovery journal and gateway enrollment, with unit tests.
 - Versioned JSON Schema contracts shared by Rust, Go and TypeScript.
 - Linux: real tunnels, routes, resolver settings and a firewall guard, with NetworkManager or systemd-resolved. The guard survives a crash and loads before the network after a restart.
 - Linux: a new tunnel is checked before applications may use it, and no packet of theirs leaves in the meantime.
-- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on a hosted virtual Mac. In the last two runs no packet left beside the tunnel. An ordinary Mac has not been tried.
-- Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. Both have run on a hosted Windows Server 2025. Windows 11 has not been tried.
+- macOS: WireGuard inside the agent and a guard in a firewall anchor of its own. It has run only on hosted Macs, and nothing left beside the tunnel there. An ordinary Mac has not been tried.
+- Windows: a service, a tunnel through the signed WireGuard driver, and a guard in the Windows Filtering Platform that also holds while Windows starts. They have run on a hosted Windows Server 2025. Windows 11 has not been tried.
+- Windows: an installer that brings the window, the service and the guard in one file, puts Cave VPN in the start menu and takes everything away again. It has no signature, so Windows warns before it opens.
+- macOS: a package of its own for Macs with an Intel processor.
 - macOS and Windows: only the person who installs Cave VPN may use the app at first, not everybody on the computer. When it is not clear who that is, nobody is let in and the installer prints the command.
 - The app keeps its keys encrypted, with a key of the operating system. A locked store is reported, and keys are never written in the clear instead. A gateway and an exit server keep theirs in files that only root can read.
 - A lab that runs the real Linux adapter on Ubuntu and Fedora and captures packets on the provider's side.
@@ -110,7 +130,28 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Text for a reason code comes from one table, so the app, the recovery program and the documentation say the same.
 
 ### Fixed
+- An exit that declares an IPv4 and an IPv6 address needs an answer for each of them. Before, one answer counted for both, also in a profile that stops without a confirmed address.
+- A wrong exit address that had already been seen still counts when the check service is switched off in the same moment. Before, it was forgotten, and a connection with strict protection went on.
+- Combined protection names every filter that is missing. With all of them off it said that everything was in place.
+- While somebody is signed in, another account on the same computer can no longer change that person's connection. The administrator can.
+- A change of the profile in use that never had its turn, because something newer came first, is taken back at once. Before, it waited for an answer until the service started again.
+- An exit that does not answer is marked in the list and on both maps, and is no longer counted as available.
+- An empty search on the map returns to your choice, or to the exit in use.
+- The map stays under two fingers while you zoom.
+- Long routes on the globe no longer end in empty space.
+- Recent places are no longer stored, and the old ones are deleted.
+- A change that was undone stays visible until it is read.
+- A failed copy of a command is told beside the command, also in a dialog.
+- Every rule and exception of a long list is shown. The app read only the first page.
+- The label of a state has its colour again.
+- Combined protection through a gateway can be confirmed. The gateway now says which filters it uses for this computer.
+- Gateway: each address family of an exit needs its own right answer.
+- Gateway: turning the history off no longer deletes it. The last hour is one hour, also when nobody had the panel open.
+- Gateway: a service that you open for a group has an end unless you say otherwise.
+- A slow gateway no longer holds up Connect and Disconnect.
+- Gateway: when a service breaks, its log holds no key and no name.
 - Windows: when the network offers a route of its own to some addresses, the app says so and keeps the tunnel for everything else. It could take that for a lost route and end the connection.
+- Windows: `cavevpn-setup uninstall` from the folder of the download also works while the VPN is connected. It could stop halfway, with the service gone and the programs still there, because it did not wait until Windows had taken the link of the VPN away.
 - Windows: when the driver of WireGuard is missing, the app says where to put it. It said to install Cave VPN again, which does not bring the driver.
 - Windows: local filters no longer ask for the driver of WireGuard. They use no tunnel, but without the driver they were refused.
 - When the home gateway closed the path of a device behind an exit, it answered the website that was still sending with a reset. That packet left over the line of the house, so the provider could see the address of the website. Such answers are dropped now without a word.

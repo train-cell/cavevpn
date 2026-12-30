@@ -20,6 +20,7 @@ const T = texts({
   explain: ["Εξήγησέ το", "Explain this"],
   explaining: ["Ετοιμάζω…", "Preparing…"],
   meaning: ["Τι σημαίνει", "What it means"],
+  byRules: ["Η υπηρεσία το εξηγεί με σταθερούς κανόνες, από τους ελέγχους παρακάτω.", "The service explains it by fixed rules, from the checks below."],
   proof: ["Στοιχεία ελέγχου", "Proof"],
   tunnel: ["Αυθεντικοποίηση σήραγγας", "Tunnel authentication"],
   route: ["Πραγματική διαδρομή", "Real route"],
@@ -261,6 +262,7 @@ function Meaning({ snapshot }: { snapshot: Snapshot }): ReactElement {
         </Button>
       </div>
       {snapshot.controlledBy === "other" || snapshot.controlledBy === "administrator" ? <p className="cv-muted" data-testid="controlled-by">{t(`by.${snapshot.controlledBy}`)}</p> : null}
+      {advice.text || failure ? null : <p className="cv-muted">{t("byRules")}</p>}
       <div role="status" data-testid="advice">
         {advice.text ? <AdviceText key={advice.text.adviceId} advice={advice.text} /> : null}
       </div>

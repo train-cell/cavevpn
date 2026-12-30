@@ -10,6 +10,8 @@ There is no release yet. What has been proven, and on which system, is in the [f
 |---|---|
 | [Quick start](en/quickstart.md) | Look at the app without risk, install it, connect, and remove it again |
 | [Try it on a Mac or on Windows](en/testers.md) | For testers: how to build, install and remove it there, and what nobody has tried |
+| [When it does not work](en/trouble.md) | From what the window says to what you do: wait, try again, disconnect or recover |
+| [Everyday use](en/everyday.md) | A film evening, unknown Wi-Fi, trying a filter, changing a key, looking after it |
 | [DNS and local filters](en/dns.md) | What the filters block, what they cannot do, and what to do when names fail |
 | [Measurements and privacy](telemetry.md) | Which numbers stay on your computer, for how long, and which calls go out |
 | [Updates](updates.md) | How an update is checked and installed, and how the old version comes back |

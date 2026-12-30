@@ -59,6 +59,8 @@ Ads and trackers are on from the start. For phishing and malware, download a lis
 
 The window says that filters are on and the VPN is off. When a page does not open, **Why is it blocked?** names the list. More: [DNS and local filters](dns.md).
 
+**Way back:** press **Turn filters off** on the map. The computer asks its names as before.
+
 ### I have a WireGuard file
 
 1. Press **Add exit** and choose the `.conf` file. The guide has the same button in its last step.
@@ -67,6 +69,8 @@ The window says that filters are on and the VPN is off. When a page does not ope
 4. Press **Connect**. It is one press, because the app has already made the profile **VPN**: straight to your exit, with the DNS of the exit, and nothing that starts by itself.
 
 Websites now see the address of that server. A country you gave the exit is your own note. It proves nothing about where the server stands.
+
+**Way back:** press **Disconnect**. Websites see your own address again. The exit stays in the list until you remove it.
 
 ### I want an exit of my own
 
@@ -103,6 +107,8 @@ A printer or another device at home stays reachable if you add a rule for it in 
 
 ## When something is wrong
 
+**[When it does not work](trouble.md)** asks you what you see and leads you to the answer: a sign-in page, another VPN, a gateway that sleeps, a wrong address, a lost connection.
+
 `cavevpn status` says in a terminal what the service does right now, and `cavevpn speed` measures your line. Neither needs administrator rights.
 
 If the app does not open, or the Internet stays cut, these work without the app, without the service and without the Internet:
@@ -111,6 +117,8 @@ If the app does not open, or the Internet stays cut, these work without the app,
 sudo cavevpn doctor     # what is in place
 sudo cavevpn recover    # asks, then gives the network back
 ```
+
+If the app says that the settings cannot be read, stop the service and type `sudo cavevpn restore-settings`. It brings back the copy of the day (`agent.db.backup`), says from when it is, and asks first. Without a stopped service it tells you how to stop it.
 
 On Windows, in a terminal with administrator rights: `& "$env:ProgramFiles\Cave VPN\cavevpn.exe" doctor`, and `recover`. On a gateway or an exit server: `sudo cavectl doctor`. [More](../ipc.md#when-nobody-answers)
 
@@ -122,6 +130,10 @@ sudo apt purge cave-vpn     # deletes them too
 ```
 
 On macOS and Windows: [the page for testers](testers.md). On Fedora: `sudo dnf remove cave-vpn`, and delete `/var/lib/cavevpn` yourself if you want the settings gone. The connection ends first and the network is given back. If that is not possible, the removal stops and says what to do. Other VPNs and your own firewall rules are not touched.
+
+## What next
+
+[Everyday use](everyday.md): a film evening, a Wi-Fi you do not know, a filter you want to try, a new key.
 
 ## Check it yourself
 
