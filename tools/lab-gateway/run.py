@@ -1414,6 +1414,23 @@ def combined_protection(w: World) -> None:
     lab.gw.run("cat /tmp/kept.rpz > /var/lib/cavevpn-filters/malware.rpz; rm /tmp/kept.rpz; systemctl restart 'cavevpn-resolver@*'")
     until(lambda: c.sees() == EXIT4, "with the list back the path opens", 60)
     calm(c.m)
+
+    # The helper ends the connections of a device right after it closes the path.
+    # Only the rule is set here, so the website goes on sending to a closed path.
+    c.m.run(f"systemd-run -q --unit=lab-flow-one sh -c 'curl -s -N http://{WEB4}/stream > /dev/null'")
+    time.sleep(2)
+    own = next(x for x in c.invite["addresses"] if ":" not in x).split("/")[0]
+    mark = lab.gw.run(f"nft get element inet cavevpn peer4 '{{ {own} }}' | grep -o '0xca7e[0-9a-f]*' | head -1").strip()
+    inner = lab.gw.run("ip -br link | grep -o '^cavevpnr[0-9]*' | head -1").strip()
+    lab.gw.run(f"nft add element inet cavevpn closed '{{ {mark} }}'")
+    cap, late = Capture(lab.isp, "wan0", LEAK), Capture(lab.gw, inner, f"tcp and src host {WEB4}")
+    time.sleep(3)
+    came = len(late.stop())
+    nothing(cap, "a website that is still sending when the path closes gets no answer through the house")
+    check(came > 0, "and it was still sending")
+    calm(c.m)
+    lab.gw.run(f"nft delete element inet cavevpn closed '{{ {mark} }}'", check=False)
+    until(lambda: c.sees() == EXIT4, "the path is open again", 60)
     w.c2.m.run(f"rm -f /tmp/kept; systemd-run -q --unit=lab-flow-one sh -c 'curl -s -N http://{WEB4}:8081/stream > /tmp/kept'")
     for what, how in {"the whole namespace": "ip netns del $(ip netns | awk '/cavevpn-x/ {print $1; exit}')", "its routes": "ip route flush table $(ip rule | awk '/iif cavevpn0/ && $NF != \"main\" {print $NF}' | sort -n | head -1)"}.items():
         busy(c.m)
