@@ -93,3 +93,27 @@ func TestLongListsComeInPages(t *testing.T) {
 		}
 	})
 }
+
+// The same name again with another reach changes the rule. There is only one
+// for each name.
+func TestPersonalRuleChangesItsReach(t *testing.T) {
+	in(t, func(w *world) {
+		a := w.filtering()
+		one := a.ask("personalRules.add", set{"domain": "news.example", "includeSubdomains": true})
+		two := a.ask("personalRules.add", set{"domain": "news.example", "includeSubdomains": false})
+		if two["id"] != one["id"] || two["includeSubdomains"] != false {
+			t.Errorf("%v became %v", one, two)
+		}
+		check := func() {
+			t.Helper()
+			if n := len(a.ask("personalRules.list", set{})["items"].([]any)); n != 1 || w.dns.blocks("www.news.example") || !w.dns.blocks("news.example") {
+				t.Errorf("%d rules", n)
+			}
+		}
+		check()
+		w.restart()
+		a = w.app(ann)
+		a.until("LOCAL_FILTERS")
+		check()
+	})
+}

@@ -851,15 +851,20 @@ func (e *Engine) personalRulesAdd(c *call) (*change, *agentapi.Error) {
 		return nil, refuseWith("INVALID_REQUEST", map[string]any{"field": "domain"})
 	}
 	have := e.personal()
-	for _, r := range have {
-		if r.Domain == name && r.IncludeSubdomains == req.IncludeSubdomains {
+	r := storage.PersonalRule{ID: randomID("rule"), Domain: name, CreatedAt: e.now()}
+	for _, old := range have {
+		if old.Domain != name {
+			continue
+		}
+		if old.IncludeSubdomains == req.IncludeSubdomains {
 			return nil, because("CONFLICT", "ALREADY_THERE")
 		}
+		r = old // there is one rule for each name, so this one changes
 	}
-	if len(have) >= maxPersonal {
+	if _, there := have[r.ID]; !there && len(have) >= maxPersonal {
 		return nil, because("CONFLICT", "TOO_MANY")
 	}
-	r := storage.PersonalRule{ID: randomID("rule"), Domain: name, IncludeSubdomains: req.IncludeSubdomains, CreatedAt: e.now()}
+	r.IncludeSubdomains = req.IncludeSubdomains
 	have[r.ID] = r
 	return e.changePersonal(have, &change{
 		result: contracts.PersonalRulesAddResponse{ID: r.ID, Domain: r.Domain, IncludeSubdomains: r.IncludeSubdomains, CreatedAt: stamp(r.CreatedAt)},
