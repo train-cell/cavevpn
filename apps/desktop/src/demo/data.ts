@@ -143,6 +143,22 @@ export const demoRules = (moved: boolean): ResponseOf<"service.status">["rules"]
   ...(moved ? [{ ruleId: "rule-2", source: "this-device", destination: "192.168.1.60/32", service: "cast", action: "allow" as const, expiresAt: null, reason: "Τηλεόραση", builtin: false, networkId: null, inactiveReason: "RULE_NAMES_NO_NETWORK" }] : []),
 ];
 
+type Action = ResponseOf<"audit.list">["items"][number];
+/** Newest first, as the service sends them. */
+export const demoActions = (): Action[] =>
+  (
+    [
+      [4, "connect", "ok"],
+      [6, "profile-saved", "ok"],
+      [58, "disconnect", "ok"],
+      [190, "connect", "error", "NO_HANDSHAKE"],
+      [1500, "policy-applied", "taken-back"],
+      [1502, "exit-saved", "ok"],
+      [2900, "filter-updated", "ok"],
+      [4300, "recovery", "ok", null, "administrator"],
+    ] as const satisfies readonly (readonly [minutes: number, kind: Action["kind"], result: Action["result"], reasonCode?: string | null, role?: Action["role"]])[]
+  ).map(([minutes, kind, result, reasonCode, role], n): Action => ({ at: at(-60 * minutes), kind, role: role ?? "user", result, reasonCode: reasonCode ?? null, revision: 19 - n }));
+
 export type UpdateMode = "off" | "idle" | "ready" | "nokey" | "system";
 export const demoUpdates = (mode: UpdateMode): UpdateStatus[] =>
   (["app", "service", "atlas", "filters"] as const).map((channel) => {

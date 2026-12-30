@@ -8,6 +8,7 @@ import { COMMAND } from "../lib/keys";
 import { texts } from "../lib/text";
 import { PlaceField } from "../places/PlaceField";
 import { TEXT_SIZES, type TextSize } from "../state/ui";
+import { ActionLog } from "./ActionLog";
 import { FailureOf, Group, Loaded, toFirstError } from "./parts";
 import { Updates } from "./Updates";
 
@@ -42,7 +43,7 @@ const T = texts({
   kept: ["Τι κρατά αυτός ο υπολογιστής", "What this computer keeps"],
   keptText: ["Τίποτα από αυτά δεν φεύγει από τον υπολογιστή. Αλλάζεις γνώμη όποτε θέλεις, στις Ρυθμίσεις.", "None of it leaves this computer. You can change your mind at any time, in Settings."],
   audit: ["Αρχείο ενεργειών", "Action log"],
-  auditHint: ["Ώρα, είδος και αποτέλεσμα κάθε αλλαγής, έως 7 ημέρες. Χωρίς domains και χωρίς κλειδιά.", "Time, kind and result of each change, for up to 7 days. No domains and no keys."],
+  auditHint: ["Ώρα, είδος και αποτέλεσμα κάθε αλλαγής, έως 7 ημέρες. Χωρίς domains και χωρίς κλειδιά. Αν το κλείσεις, σβήνεται.", "Time, kind and result of each change, for up to 7 days. No domains and no keys. Turning it off deletes it."],
   model: ["Μοντέλο σε αυτόν τον υπολογιστή", "A model on this computer"],
   modelText: ["Προαιρετικό. Γράφει μια εξήγηση κάτω από το κείμενο των κανόνων. Παίρνει μόνο κωδικούς και αριθμούς, ποτέ ονόματα ή διευθύνσεις. Το Cave VPN δεν κατεβάζει μοντέλο: χρειάζεται ένα που τρέχεις ήδη εδώ.", "Optional. It writes an explanation below the text of the rules. It gets only codes and numbers, never names or addresses. Cave VPN does not download a model: you need one that you already run here."],
   modelOn: ["Ανοιχτό", "On"],
@@ -214,6 +215,7 @@ function General({ preferences }: { preferences: Preferences }): ReactElement {
       <Group title={t("privacy")}>
         <div className="lines">
           <Records preferences={preferences} />
+          <ActionLog />
           <Verifier key={preferences.exitIpVerifierUrl ?? ""} saved={preferences.exitIpVerifierUrl} />
         </div>
       </Group>

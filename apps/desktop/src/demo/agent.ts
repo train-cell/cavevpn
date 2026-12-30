@@ -10,7 +10,7 @@ import { DemoGateway, OWN_DEVICE } from "./gateway";
 import { inEnglish } from "./names";
 import { DemoSpeed, SERVERS, type SpeedChoice, type SpeedEnd, type SpeedPast } from "./speed";
 import { wayNow, whyNotNow } from "../state/speed";
-import { SCENES, at, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, oldFilters, type ResolverMode, type SceneName, type UpdateMode } from "./data";
+import { SCENES, at, demoActions, demoBinding, demoCapabilities, demoExits, demoFilters, demoPreferences, demoProfiles, demoRules, demoService, demoSnapshot, demoUpdates, freshFilters, managedProfile, oldFilters, type ResolverMode, type SceneName, type UpdateMode } from "./data";
 
 export interface DemoOptions {
   scene: SceneName;
@@ -70,7 +70,7 @@ const onOff = (on: boolean): string => (on ? "on" : "off");
 type Handlers = { [C in Command]?: (payload: RequestOf<C>) => ResponseOf<C> | Promise<ResponseOf<C>> };
 
 /** What the service answers without asking which version of the settings the window has seen. */
-const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
+const READS: ReadonlySet<Command> = new Set(["core.snapshot", "capabilities.get", "operations.get", "profiles.list", "exits.list", "networks.list", "filters.list", "exceptions.list", "personalRules.list", "audit.list", "gateway.inspect", "policy.preview", "dns.explain", "metrics.summary", "speed.results", "diagnostics.preview", "recovery.inspect", "service.status"]);
 
 /** What works without room on the disk: nothing of it is written down, and the way back to the network does not wait for that. */
 const UNWRITTEN: ReadonlySet<Command> = new Set(["connection.disconnect", "exits.inspect", "exits.deviceKey", "health.run", "advice.ask", "diagnostics.save", "speed.cancel", "updates.check", "updates.verify", "gatewayAdmin.open", "gatewayAdmin.close", "gatewayAdmin.request"]);
@@ -101,6 +101,7 @@ export class DemoAgent implements Bridge {
   private preferences: Preferences;
   private rules: ReturnType<typeof demoRules>;
   private updates: UpdateStatus[];
+  private actions = demoActions();
   private exceptions: Exception[] = [{ id: "ex-1", domain: "cdn.example.org", includeSubdomains: true, categories: ["ads", "trackers"], createdAt: at(-600), expiresAt: at(3000) }];
   private personal = [{ id: "pr-1", domain: "tracker.example.net", includeSubdomains: true, createdAt: at(-86_400) }];
   private binding: ResponseOf<"gateway.inspect">["binding"];
@@ -907,8 +908,14 @@ export class DemoAgent implements Bridge {
       return {};
     },
     "speed.results": () => this.speed.read(),
+    "audit.list": ({ cursor, limit }) => {
+      const from = Number(cursor ?? 0);
+      const to = from + (limit ?? 100);
+      return { items: this.actions.slice(from, to), nextCursor: to < this.actions.length ? String(to) : null };
+    },
     // Deleting and storing are two separate things, as in the product.
     "history.clear": ({ scope }) => {
+      if (scope !== "metrics") this.actions = [];
       if (scope !== "audit") {
         this.stored = false;
         this.speed.clear();

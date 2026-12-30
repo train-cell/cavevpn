@@ -965,6 +965,53 @@ test("every page says honestly that the service is away", async ({ cave }) => {
   }
 });
 
+test.describe("the action log", () => {
+  test("shows what changed, how it ended and by whom, and nothing that names a server", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    expect(await cave.commands()).not.toContain("audit.list");
+    await cave.page.getByRole("button", { name: "Show the action log" }).click();
+    const dialog = cave.page.getByRole("dialog", { name: "Action log" });
+    const row = (name: string) => dialog.getByRole("row").filter({ hasText: name });
+    await expect(row("Change of rules or of a profile")).toContainText("Taken back");
+    await expect(row("Network given back")).toContainText("Administrator");
+    await expect(row("Disconnection")).toContainText("Done");
+    // The reason of a failure stands below its row.
+    await expect(dialog).toContainText("The exit did not answer");
+    await expect(dialog).not.toContainText("Frankfurt");
+  });
+
+  test("is deleted only after a second question, and then it is empty", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    const show = cave.page.getByRole("button", { name: "Show the action log" });
+    await show.click();
+    const dialog = cave.page.getByRole("dialog", { name: "Action log" });
+    await dialog.getByRole("button", { name: "Delete the log" }).click();
+    await expect(dialog).toContainText("This cannot be undone.");
+    expect(await cave.commands()).not.toContain("history.clear");
+    await dialog.getByRole("button", { name: "Yes, delete it" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await cave.sent()).at(-1)).toMatchObject({ command: "history.clear", payload: { scope: "audit" } });
+    await show.click();
+    await expect(dialog).toContainText("There is no action");
+    await expect(dialog.getByRole("button", { name: "Delete the log" })).toHaveCount(0);
+  });
+
+  test("loads older entries one page at a time", async ({ cave }) => {
+    await cave.open({ lang: "en" }, "settings");
+    await cave.page.evaluate(() => {
+      const agent = window.caveDemo!.agent;
+      const call = agent.call.bind(agent);
+      agent.call = ((command: "audit.list", payload: object) => call(command, command === "audit.list" ? { ...payload, limit: 5 } : payload)) as typeof agent.call;
+    });
+    await cave.page.getByRole("button", { name: "Show the action log" }).click();
+    const dialog = cave.page.getByRole("dialog", { name: "Action log" });
+    await expect(dialog.getByRole("row")).toHaveCount(1 + 5 + 1);
+    await dialog.getByRole("button", { name: "Older ones" }).click();
+    await expect(dialog.getByRole("row", { name: "Network given back" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Older ones" })).toHaveCount(0);
+  });
+});
+
 test.describe("updates", () => {
   const service = (cave: import("../../apps/desktop/e2e/harness").Cave) => cave.page.getByTestId("update-service");
 
