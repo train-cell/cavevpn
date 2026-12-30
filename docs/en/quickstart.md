@@ -95,7 +95,7 @@ You choose in **Profiles**, under **If protection is lost**.
 - **I decide.** Blocks when the tunnel drops or the app cannot go on with it, until the connection is back or you disconnect. You can pause it for 5, 15 or 30 minutes, and the pause says what it opens. When it ends, everything is closed until the connection is back, or until you disconnect. After a restart of the computer it is off, and a first connection that fails changes nothing.
 - **Block**, the strict mode. Nothing leaves outside the tunnel, not even after a crash or while the computer starts. It has no pause. Two gaps remain. If the power fails in the moment after you press connect, before the block is on the disk, the next start is open until the service has connected again. And a Docker container with an address of its own on the real network card (`macvlan`, `ipvlan`) goes past it. **Combined protection** adds the filters and cannot be weakened.
 
-macOS cannot keep the strict promise while it starts, so the app does not offer it there. On Windows nobody has checked yet whether programs in WSL 2, Hyper-V or Windows Sandbox are stopped too, so do not count on it.
+macOS cannot keep the strict promise while it starts, so the app does not offer it there. **On Windows the block does not hold for virtual machines.** In a test, a container of Hyper-V sent two questions for names past it while there was no tunnel. WSL 2 and Windows Sandbox are not tried and may do the same. Close them before you rely on the block.
 
 A printer or another device at home stays reachable if you add a rule for it in **Firewall**. The rule names one service on one network and can end by itself.
 
