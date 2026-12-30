@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -154,7 +155,11 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.log.Error("changes made by other programs will not be noticed", "cause", cause(werr))
 	}
 	e.done.Add(1)
-	go func() { defer e.done.Done(); e.watchMachine(ctx, changes) }()
+	go func() {
+		defer e.done.Done()
+		defer crash.Report()
+		e.watchMachine(ctx, changes)
+	}()
 	return nil
 }
 

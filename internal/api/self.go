@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/train-cell/cavevpn/internal/combined"
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/gatewaystore"
 	"github.com/train-cell/cavevpn/internal/invite"
 	"github.com/train-cell/cavevpn/internal/nethelper"
@@ -107,6 +108,7 @@ func (s *Server) ServeInside(ctx context.Context, c net.PacketConn) error {
 			defer func() { <-running }()
 			ctx, cancel := context.WithTimeout(ctx, requestTime)
 			defer cancel()
+			defer crash.Report()
 			if out, err := invite.Seal(s.Key, s.inside(ctx, from.Addr().Unmap(), q)); err == nil {
 				_, _ = c.WriteTo(out, to)
 			}

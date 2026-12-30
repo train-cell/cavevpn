@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/gatewayhost"
 )
 
@@ -60,6 +61,9 @@ var commonCommands = []command{
 }
 
 func main() {
+	// An import reads a private key, and what a terminal shows is copied into questions.
+	defer crash.Report()
+	crash.Signals()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	code := newCLI().main(ctx, os.Args[1:])
 	stop()

@@ -20,6 +20,11 @@ StateDirectory=cavevpn-gateway
 StateDirectoryMode=0700
 UMask=0077
 
+# This program holds passwords and sessions. When it breaks, neither its memory nor the arguments
+# of its functions may end up on the disk or in the journal.
+LimitCORE=0
+Environment=GOTRACEBACK=none
+
 CapabilityBoundingSet=
 AmbientCapabilities=
 SystemCallFilter=@system-service

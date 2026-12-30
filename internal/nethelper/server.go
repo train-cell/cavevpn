@@ -11,6 +11,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -66,6 +67,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		wg.Add(1)
 		go func() {
 			defer func() { <-seats; wg.Done() }()
+			defer crash.Report()
 			s.talk(ctx, c, uid == 0)
 		}()
 	}
@@ -123,6 +125,7 @@ func (s *Server) talk(ctx context.Context, c net.Conn, root bool) {
 			go func() {
 				defer wg.Done()
 				defer end()
+				defer crash.Report()
 				for {
 					select {
 					case <-ctx.Done():
@@ -139,6 +142,7 @@ func (s *Server) talk(ctx context.Context, c net.Conn, root bool) {
 		wg.Add(1)
 		go func() {
 			defer func() { <-room; wg.Done() }()
+			defer crash.Report()
 			result, err := s.handle(ctx, q)
 			r := response{ID: q.ID}
 			if err == nil {

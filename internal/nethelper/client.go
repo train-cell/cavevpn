@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -59,6 +60,7 @@ func (c *Client) connect(ctx context.Context) error {
 }
 
 func (c *Client) read(conn net.Conn) {
+	defer crash.Report()
 	in := bufio.NewReaderSize(conn, 64<<10)
 	for {
 		line, err := readLine(in)

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/train-cell/cavevpn/internal/crash"
 	"github.com/train-cell/cavevpn/internal/netstate"
 )
 
@@ -315,7 +316,10 @@ func (e *Engine) probeAll(ctx context.Context, v netstate.View) []Health {
 	out := make([]Health, len(used))
 	var wg sync.WaitGroup
 	for i, p := range used {
-		wg.Go(func() { out[i] = e.probe(ctx, v, p) })
+		wg.Go(func() {
+			defer crash.Report()
+			out[i] = e.probe(ctx, v, p)
+		})
 	}
 	wg.Wait()
 	return out

@@ -9,9 +9,13 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/train-cell/cavevpn/internal/crash"
 )
 
 func main() {
+	defer crash.Report()
+	crash.Signals()
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "net-helper:", err)
 		os.Exit(1)
