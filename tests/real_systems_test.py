@@ -562,6 +562,9 @@ class PretendedMac(macos.Mac):
         self.breaks += 1
         return [*rules, "another rule"]
 
+    def attempts(self):
+        return {*range(min(self.breaks, 1) if self.broken == "the kills come too early" else self.breaks)}
+
     def logged(self):
         return self.log
 
@@ -916,7 +919,8 @@ class Rehearsal(unittest.TestCase):
                                     ("its own guard is a stranger", "killed_in_between", "killed while closing, its own guard is somebody else's: It is not running."),
                                     ("the next start gives up", "killed_in_between", "killed while closing, the next start says [('BLOCKED RESTORE_CONFLICT', "),
                                     ("the guard goes with the service", "killed_in_between", "packets left beside the tunnel"),
-                                    ("it tries for ever", "broken_off", "after three starts that broke off it says [('EXIT_ACTIVE', "),
+                                    ("it tries for ever", "broken_off", "after three starts that broke off, all of them in the journal, it says [('EXIT_ACTIVE', "),
+                                    ("the kills come too early", "broken_off", "NOT PROVOKED: 2 starts were killed, and the journal has 1 attempts that did not end"),
                                     ("the log shows the key", "key_in_sight", "/state/service.log']"),
                                     ("the database keeps the key", "key_in_sight", "/state/agent.db']"),
                                     ("an argument shows the key", "key_in_sight", "FAULT: the key of the exit can be read in ['an argument of /x/cavevpn-agent']"),
@@ -939,6 +943,15 @@ class Rehearsal(unittest.TestCase):
                 self.assertEqual((code, seen[where]["result"]), (1, "FAIL"))
                 self.assertIn(text, seen[where]["text"])
                 self.assertNotRegex(json.dumps(seen), f"{re.escape(KEY[:-1])}|{re.escape(SHARED[:-1])}|abababab")
+
+    def test_what_the_journal_says_about_attempts(self):
+        """As internal/journal writes it: a sum, and what happened."""
+        said = ['{"t":"begin","op":{"id":"a","kind":"connect","gen":1,"at":"2026-12-30T00:00:00Z"}}', '{"t":"want","want":{"mode":"DIRECT"}}', '{"t":"end","id":"a"}', '{"t":"end"}',
+                '{"t":"begin","op":{"id":"b","kind":"connect","gen":2,"at":"2026-12-30T00:00:00Z"}}', '{"t":"begin","op":{"id":"c","ki']
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(macos, "HOME", d):
+            (Path(d) / "agent").mkdir()
+            (Path(d) / "agent" / "journal").write_text("\n".join(f"0123abcd {x}" for x in said))
+            self.assertEqual(macos.Mac.attempts(), {"b"})
 
     def test_every_way_to_write_a_key_down(self):
         """The first bytes give base64 a + and a /, which addresses of the web write in another way."""

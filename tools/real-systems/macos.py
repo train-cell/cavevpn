@@ -602,6 +602,19 @@ class Mac:
         raise NotProvoked(f"the service was never caught between new rules in PF and its note, which says {self.noted()[0]!r}")
 
     @staticmethod
+    def attempts():
+        """The attempts to connect that the journal of the service has as begun and not as ended. These are what the next start counts."""
+        begun = set()
+        for line in Path(f"{HOME}/agent/journal").read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):  # the last line may be half written
+                x = json.loads(line[9:])  # a sum stands before it
+                if x["t"] == "begin":
+                    begun.add(x["op"]["id"])
+                elif x["t"] == "end":
+                    begun.discard(x.get("id"))
+        return begun
+
+    @staticmethod
     def logged():
         """What the service has written before it ended, each time. Only an administrator can read it."""
         with contextlib.suppress(OSError):
@@ -1261,7 +1274,8 @@ def killed_in_between(m):
 
 @phase("The service breaks off three times while it connects again. Does it stay closed then, and wait for a person?", 170, ("import_exit",))
 def broken_off(m):
-    """Otherwise a fault that ends the service would repeat for ever. In this profile the person decides, and nobody has said that the network may be open."""
+    """Otherwise a fault that ends the service would repeat for ever. In this profile the person decides, and nobody has said that the network may be open.
+    A start first closes everything, and only then does its attempt begin. So each one is killed while it opens the guard for its tunnel."""
     before = m.picture()
     m.connect()
     old = m.pid()
@@ -1272,7 +1286,10 @@ def broken_off(m):
         else:
             began = time.time()
             m.kill_service()
-        m.caught(0 if n else old, rules, last)
+        m.caught(0 if n else old, rules, last, 1)
+        begun = len(m.attempts())
+        if begun != n + 1:
+            raise NotProvoked(f"{n + 1} starts were killed, and the journal has {begun} attempts that did not end")
     until("the next start", lambda: m.sh("launchctl", "bootstrap", "system", PLIST, ok=False).returncode == 0, 20, 0.5)
     up = time.time()
     until("its channel", m.answers, 30)
@@ -1281,12 +1298,12 @@ def broken_off(m):
     time.sleep(5)
     now = m.state()
     m.no_leak(began, transport=False)
-    check(said[-1][0] == now == "BLOCKED INTERRUPTED", f"after three starts that broke off it says {said}, and a little later {now}")
+    check(said[-1][0] == now == "BLOCKED INTERRUPTED", f"after three starts that broke off, all of them in the journal, it says {said}, and a little later {now}")
     m.connect()  # the person has decided
     m.works()
     m.disconnect()
     n = m.same_as(before)
-    return f"it says {now} and stays closed, 0 packets beside the tunnel; connecting by hand works; {n} lines are the same afterwards"
+    return f"three attempts are in the journal as begun and not ended; it says {now} and stays closed, 0 packets beside the tunnel; connecting by hand works; {n} lines are the same afterwards"
 
 
 @phase("The service ends as in a crash. Does its log say so, and nothing else?", 90, ("import_exit",))
